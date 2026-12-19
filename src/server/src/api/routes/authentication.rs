@@ -83,6 +83,9 @@ pub async fn authentication_middleware(
         }
         let actor = authenticated.principal.actor_id;
         let caller = if let Some(run) = authenticated.script_run_id {
+            request
+                .extensions_mut()
+                .insert(crate::token_safety::ScriptRun);
             citadel_stacks::StackCaller::Action { actor, run }
         } else if authenticated.principal.is_administrator()
             && authenticated.principal.credential_id.is_none()

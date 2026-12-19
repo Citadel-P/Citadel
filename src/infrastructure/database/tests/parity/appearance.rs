@@ -43,7 +43,7 @@ async fn radius_restart_defaults_to_small_and_preserves_saved_preferences() {
         .await
         .unwrap();
     let migration = MigrationRunner::migrate(&database.url).await.unwrap();
-    assert_eq!(migration.already_applied, 1);
+    assert_eq!(migration.already_applied, crate::migration_count());
     assert_eq!(migration.applied, 0);
     let after: Vec<serde_json::Value> = sqlx::query_scalar(read_saved)
         .fetch_all(&mut connection)

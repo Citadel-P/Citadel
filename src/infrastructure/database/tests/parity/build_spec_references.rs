@@ -23,7 +23,7 @@ async fn build_reference_insert_and_concurrent_edits_match_recursive_retention()
             WHERE jsonb_path_exists(spec,'$.** ? (@ == $id)',jsonb_build_object('id',r.id::text)))")
         .execute(&mut writer).await.unwrap();
     let outcome = MigrationRunner::migrate(&db.url).await.unwrap();
-    assert_eq!(outcome.already_applied, 1);
+    assert_eq!(outcome.already_applied, crate::migration_count());
     assert_eq!(outcome.applied, 0);
     async fn check(conn: &mut PgConnection, keys: &[i32]) {
         let (scanned,indexed,expected):(Vec<Uuid>,Vec<Uuid>,Vec<Uuid>)=sqlx::query_as(

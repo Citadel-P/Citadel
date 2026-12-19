@@ -33,6 +33,27 @@ impl PostgresBackupSecretResolver {
 }
 
 impl BackupSecretResolver for PostgresBackupSecretResolver {
+    fn resolve_many<'a>(
+        &'a self,
+        ids: &'a [Uuid],
+        target: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<zeroize::Zeroizing<String>>, BackupError>> {
+        Box::pin(async move {
+            let values = self
+                .resolver
+                .resolve_many(ids, "BackupRepository", target)
+                .await
+                .map_err(|e| BackupError::Validation(e.to_string()))?;
+            ids.iter()
+                .map(|id| {
+                    values
+                        .get(id)
+                        .cloned()
+                        .ok_or_else(|| BackupError::Validation("Secret unavailable.".into()))
+                })
+                .collect()
+        })
+    }
     fn resolve(
         &self,
         id: Uuid,

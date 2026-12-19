@@ -91,6 +91,14 @@ impl PostgresSwarmServiceRepository {
                     ActivityStatus::Success,
                 )
                 .await?;
+                crate::persistence::postgres::bindings::lifecycle::remove_workload(
+                    &mut tx,
+                    actor_id,
+                    citadel_bindings::ResourceBindingScope::SwarmService,
+                    claim.id,
+                )
+                .await
+                .map_err(storage)?;
                 sqlx::query("DELETE FROM swarmservices WHERE id=$1 AND controlstate='Processing'")
                     .bind(claim.id)
                     .execute(&mut *tx)

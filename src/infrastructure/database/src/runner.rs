@@ -376,11 +376,19 @@ mod tests {
     #[test]
     fn embedded_manifest_and_baseline_are_consistent() {
         let manifest = validate_manifest().expect("embedded catalog should be valid");
-        assert_eq!(MIGRATIONS.len(), 1);
         assert_eq!(
-            manifest["0001"].sha256,
-            sha256(MIGRATIONS[0].sql.as_bytes())
+            MIGRATIONS
+                .iter()
+                .map(|migration| migration.file)
+                .collect::<Vec<_>>(),
+            ["0001_initial.sql", "0002_secret_credentials.sql"]
         );
+        for migration in MIGRATIONS {
+            assert_eq!(
+                manifest[migration.id].sha256,
+                sha256(migration.sql.as_bytes())
+            );
+        }
         assert_eq!(manifest.len(), MIGRATIONS.len());
         assert_eq!(MIGRATIONS[0].id, "0001");
         assert!(!MIGRATIONS[0].sql.contains("__EFMigrationsHistory"));

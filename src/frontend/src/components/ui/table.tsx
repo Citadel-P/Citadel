@@ -2,6 +2,8 @@ import * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
+export const TableDetailLabelContext = React.createContext(false);
+
 function Table({ className, ...props }: React.ComponentProps<'table'>) {
   return (
     <div

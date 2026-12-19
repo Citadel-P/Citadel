@@ -41,6 +41,7 @@ database_string_enum! {
     pub enum ActivityResourceType {
         Platform,
         Credential,
+        Binding,
         Registry,
         Deployment,
         Stack,
@@ -102,6 +103,10 @@ database_string_enum! {
         PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
         CredentialChanged,
+        BindingChanged,
+        StackBindingChanged,
+        DeploymentBindingChanged,
+        SwarmServiceBindingChanged,
         RegistryCreated,
         RegistryRenamed,
         RegistryUpdated,
@@ -275,6 +280,10 @@ impl ActivityEventType {
             | Self::PlatformProtectionsChanged
             | Self::PlatformRenamed
             | Self::PlatformNodeAgentLifecycle => ActivityResourceType::Platform,
+            Self::BindingChanged => ActivityResourceType::Binding,
+            Self::StackBindingChanged => ActivityResourceType::Stack,
+            Self::DeploymentBindingChanged => ActivityResourceType::Deployment,
+            Self::SwarmServiceBindingChanged => ActivityResourceType::SwarmService,
             Self::CredentialChanged => ActivityResourceType::Credential,
             Self::RegistryCreated
             | Self::RegistryRenamed

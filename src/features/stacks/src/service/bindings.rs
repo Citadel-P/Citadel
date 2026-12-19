@@ -202,10 +202,14 @@ mod environment_tests {
                 &["services: {web: {image: 'caddy:${TAG:?sentinel}'}}".to_owned()],
             )
             .unwrap();
-        let bindings = crate::ResolvedStackBindings { entries: vec![] };
+        let bindings = crate::ResolvedStackBindings {
+            evidence: Default::default(),
+            entries: vec![],
+        };
         let error = resolve_environment(&model, &bindings, &source).unwrap_err();
         assert!(!error.to_string().contains("sentinel"));
         let file_only = crate::ResolvedStackBindings {
+            evidence: Default::default(),
             entries: vec![crate::StackBinding {
                 name: "PRIVATE_KEY".into(),
                 value: "sentinel".to_owned().into(),

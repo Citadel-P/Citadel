@@ -4,22 +4,18 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 mod model;
 pub use model::{
-    BindingValidation, ResourceBinding, ResourceBindingKind, ResourceBindingScope,
-    ResourceBindings, SecretDefinition, SecretDeliveryMode, SecretProvider, SecretProviderType,
-    SecretUseScope,
+    BindingUse, BindingValidation, ResourceBinding, ResourceBindingKind, ResourceBindingScope,
+    ResourceBindings, SecretDefinition, SecretDeliveryMode, SecretProviderType, SecretUseScope,
 };
 mod commands;
 pub use commands::{
-    ExternalSecretInput, ExternalSecretPatch, NewResourceBinding, ResourceBindingInput,
-    SecretProviderInput, SecretProviderPatch, StoredSecretProviderInput, StoredSecretProviderPatch,
+    BindingChange, BindingEntry, BindingSource, ExternalSecretInput, ExternalSecretPatch,
 };
 mod validation;
-pub use validation::{validate_binding, validate_provider, validate_provider_token_reuse};
-
-pub(crate) use validation::validate_external_secret;
+pub use validation::validate_binding;
 
 mod repository;
-pub use repository::BindingRepository;
+pub use repository::{BindingMutation, BindingRepository};
 mod error;
 use citadel_primitives::PatchField;
 pub use error::{BindingError, SecretValueError};
@@ -30,5 +26,5 @@ mod service;
 pub use service::SecretService;
 pub mod secret_providers;
 pub use secret_providers::{
-    SecretProviderTester, SecretTestResult, TestExternalSecretInput, TestSecretProviderInput,
+    SecretProviderTester, SecretTestResult, TestSecretProviderInput, VaultReference,
 };

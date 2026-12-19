@@ -121,7 +121,7 @@ function isScriptEndpointAllowed(pathStr: string, tag: string) {
     !lower.startsWith('/api/v1/installation') &&
     !lower.startsWith('/api/v1/scripts') &&
     !lower.startsWith('/api/v1/resourcebindings/secrets') &&
-    !lower.startsWith('/api/v1/resourcebindings/secret-providers') &&
+    !lower.startsWith('/api/v1/credentials/vault-kv2') &&
     !lower.includes('/terminal') &&
     !lower.includes('/exec')
   );

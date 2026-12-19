@@ -26,11 +26,12 @@ pub(super) async fn verify_credentials(
             let envelope = envelope.as_deref().ok_or_else(failed)?;
             // The existing protector zeroizes plaintext when it is dropped.
             if *kind == 3 {
-                let (method, destination, revision) =
+                let (method, destination, mount_path, revision) =
                     serde_json::from_value(context.clone().ok_or_else(failed)?)
                         .map_err(|_| failed())?;
                 let sealed = citadel_credentials::SealedCredential {
                     scope: citadel_credentials::Scope {
+                        mount_path,
                         method,
                         destination,
                     },

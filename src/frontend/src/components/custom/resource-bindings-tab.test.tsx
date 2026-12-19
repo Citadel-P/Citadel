@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { ResourceBindingScope } from '@/api/generated/api.types';
 import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
@@ -7,7 +7,10 @@ import { useSwarmServiceGroup } from '@/features/swarm-services/hooks/useSwarmSe
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { EditExternalSecretDialog, ResourceBindingsTab } from './resource-bindings-tab';
+import { BindingComponents } from '@/features/bindings';
+import { RegularResourceView } from '@/pages/regular-resource';
+import { EditExternalSecretDialog } from '@/features/bindings/secret-fields';
+import { ResourceBindingsTab } from './resource-bindings-tab';
 
 const resource = { id: 'r1', rowVersion: 1, spec: { image: { $type: 'External' } } };
 const workloads = [
@@ -63,14 +66,14 @@ async function renderBindings(
       const input = await request.json();
       saved.push(input);
       await delays.post?.();
-      const entry = { ...other, id: 'new', ...(input as object) };
+      const entry = { ...other, id: 'new', ...(input as object), ...(input as { source: object }).source };
       entries = [...entries, entry];
       return bindings();
     }),
     http.patch(url, async ({ request }) => {
-      const input = (await request.json()) as { id: string; name: string; value: string };
+      const input = (await request.json()) as { id: string; name: string; source: { value: string } };
       saved.push(input);
-      entries = entries.map((entry) => (entry.id === input.id ? { ...entry, ...input } : entry));
+      entries = entries.map((entry) => (entry.id === input.id ? { ...entry, ...input, ...input.source } : entry));
       return bindings();
     }),
   );
@@ -92,7 +95,7 @@ async function renderBindings(
   }
   async function addDraft(name: string) {
     await user.click(screen.getByRole('button', { name: 'Add Binding' }));
-    await user.click(screen.getByText('Add variable'));
+    await user.click(screen.getByRole('menuitem', { name: 'Variable' }));
     await user.type(screen.getByPlaceholderText('DATABASE_URL'), name);
     await user.type(screen.getByPlaceholderText('Value'), 'draft');
   }
@@ -117,8 +120,8 @@ it.each(workloads)('renames the saved $scope value while the bindings refresh is
     await save();
     await waitFor(() =>
       expect(saved).toEqual([
-        expect.objectContaining({ id: 'other', name: 'OTHER', value: 'new' }),
-        expect.objectContaining({ id: 'other', name: 'RENAMED', value: 'new' }),
+        expect.objectContaining({ id: 'other', name: 'OTHER', source: { kind: 'Variable', value: 'new' } }),
+        expect.objectContaining({ id: 'other', name: 'RENAMED', source: { kind: 'Variable', value: 'new' } }),
       ]),
     );
   } finally {
@@ -173,7 +176,7 @@ it.each(workloads)('keeps a $scope draft when another binding changes', async (w
   expect(screen.getByPlaceholderText('Value')).toHaveValue('draft');
   await save();
   await screen.findByText('DRAFT_KEY');
-  expect(saved).toEqual([expect.objectContaining({ name: 'DRAFT_KEY', value: 'draft', kind: 'Variable' })]);
+  expect(saved).toEqual([expect.objectContaining({ name: 'DRAFT_KEY', source: { value: 'draft', kind: 'Variable' } })]);
   expect(screen.getByText('remote')).toBeVisible();
 });
 
@@ -195,9 +198,12 @@ it.each([
     http.get('*/api/v1/resourceBindings/secrets', () => HttpResponse.json({ secrets: [], capabilities: {} })),
     http.get('*/api/v1/resourceBindings/:scope/:id', () => HttpResponse.json({ entries: [], effectiveEntries: [] })),
   );
-  const { user, rerender } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />);
+  const fake = new FakeRealtimeConnection();
+  const { user, rerender } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
+    groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: () => fake.start() },
+  });
   await user.click(screen.getByRole('button', { name: 'Add Binding' }));
-  await user.click(screen.getByText('Add variable'));
+  await user.click(screen.getByRole('menuitem', { name: 'Variable' }));
   await user.type(screen.getByPlaceholderText('Value'), 'draft');
   rerender(<ResourceBindingsTab {...props} />);
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -220,7 +226,7 @@ it('tests a stored secret reference without saving and blocks repeat tests and s
       providers={[]}
       input={{
         name: 'APP',
-        providerId: 'vault',
+        credentialId: 'vault',
         externalPath: ' /apps/test/ ',
         externalKey: 'api-key',
         externalVersion: null,
@@ -237,7 +243,7 @@ it('tests a stored secret reference without saving and blocks repeat tests and s
     await user.click(test);
     await waitFor(() =>
       expect(requestStarted).toHaveBeenCalledWith({
-        providerId: 'vault',
+        credentialId: 'vault',
         externalPath: 'apps/test',
         externalKey: 'api-key',
         externalVersion: null,
@@ -250,4 +256,596 @@ it('tests a stored secret reference without saving and blocks repeat tests and s
   }
   await waitFor(() => expect(save).toBeEnabled());
   expect(onSave).not.toHaveBeenCalled();
+});
+
+it.each(workloads)(
+  'saves an encrypted secret in one request on $scope without caching its value',
+  async ({ scope }) => {
+    const posted = vi.fn();
+    const url = '*/api/v1/resourceBindings/' + scope + '/r1';
+    const empty = { entries: [], effectiveEntries: [] };
+    server.use(
+      http.get('*/api/v1/resourceBindings/secrets', () => HttpResponse.json({ secrets: [], capabilities: {} })),
+      http.get(url, () => HttpResponse.json(empty)),
+      http.post(url, async ({ request }) => {
+        posted(await request.json());
+        return HttpResponse.json(empty);
+      }),
+    );
+    const { user, queryClient } = renderCitadel(<ResourceBindingsTab scope={scope} resourceId="r1" />, {
+      groups: { realtimeTransport: 'Disabled' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Add Binding' }));
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+    await user.click(screen.getByRole('menuitem', { name: 'Secret' }));
+    await user.type(screen.getByPlaceholderText('DATABASE_URL'), 'DB_PASSWORD');
+    const field = screen.getByLabelText('Secret value');
+    expect(field).toHaveAttribute('type', 'password');
+    await user.type(field, 'synthetic-private-value');
+    await user.click(screen.getByRole('button', { name: 'Add secret' }));
+    await waitFor(() => expect(posted).toHaveBeenCalledTimes(1));
+    expect(posted).toHaveBeenCalledWith({
+      name: 'DB_PASSWORD',
+      source: { kind: 'Encrypted', value: 'synthetic-private-value' },
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(JSON.stringify(queryClient.getQueriesData({}))).not.toContain('synthetic-private-value');
+    expect(
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state.variables),
+      ),
+    ).not.toContain('synthetic-private-value');
+  },
+);
+
+it('requires confirmation of both revisions before restoring a shadowed global', async () => {
+  const entry = {
+    id: 'local',
+    name: 'REGION',
+    kind: 'Variable',
+    value: 'west',
+    revision: 'local-version',
+    inheritedRevision: 'global-version',
+    inheritedKind: 'Secret',
+    inheritedSecretId: 'shared',
+    inheritedSecretRevision: 'current',
+  };
+  const restored = vi.fn();
+  server.use(
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        secrets: [
+          {
+            id: 'shared',
+            revision: 'current',
+            global: true,
+            name: 'REGION',
+            credentialId: 'vault',
+            credentialName: 'production',
+            externalPath: 'apps/web',
+            externalKey: 'region',
+            externalVersion: 3,
+            providerType: 'VaultCompatibleKvV2',
+          },
+        ],
+        capabilities: {},
+      }),
+    ),
+    http.get('*/api/v1/resourceBindings/Stack/r1', () =>
+      HttpResponse.json({ entries: [entry], effectiveEntries: [entry] }),
+    ),
+    http.delete('*/api/v1/resourceBindings/Stack/r1/local', async ({ request }) => {
+      restored(await request.json());
+      return HttpResponse.json({ entries: [], effectiveEntries: [] });
+    }),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Restore inherited value' }));
+  expect(screen.getByText('Citadel variable')).toBeVisible();
+  expect(await screen.findByText('REGION · production · Global · apps/web · region · v3')).toBeVisible();
+  expect(restored).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Restore inherited value' }));
+  await waitFor(() =>
+    expect(restored).toHaveBeenCalledWith({ expected: 'local-version', inherited: 'global-version' }),
+  );
+});
+
+it('offers only usable connections and submits a KV reference without probing it', async () => {
+  const submitted = vi.fn();
+  const probe = vi.fn();
+  const url = '*/api/v1/resourceBindings/Stack/r1';
+  const empty = { entries: [], effectiveEntries: [] };
+  server.use(
+    http.get(url, () => HttpResponse.json(empty)),
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({ secrets: [], capabilities: { canWrite: true } }),
+    ),
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: [
+          { id: 'kv1', name: 'production', method: 'VaultKvV2', canUse: true },
+          { id: 'kv2', name: 'restricted', method: 'VaultKvV2', canUse: false },
+          { id: 'git', name: 'repository', method: 'Token', canUse: true },
+        ],
+        capabilities: { canWrite: false },
+      }),
+    ),
+    http.post('*/api/v1/resourceBindings/secrets/external/test', () => {
+      probe();
+      return HttpResponse.json({ success: true });
+    }),
+    http.post(url, async ({ request }) => {
+      submitted(await request.json());
+      return HttpResponse.json(empty);
+    }),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await user.click(screen.getByRole('button', { name: 'Add Binding' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Secret' }));
+  await user.type(screen.getByPlaceholderText('DATABASE_URL'), 'PASSWORD');
+  await user.click(screen.getByLabelText('Source'));
+  const production = await screen.findByText('Vault / OpenBao · production');
+  expect(screen.queryByText(/restricted|repository|Connect secret provider/)).toBeNull();
+  await user.click(production);
+  await user.type(screen.getByPlaceholderText('apps/api/prod'), 'db/main');
+  await user.type(screen.getByPlaceholderText('api_key'), 'password');
+  expect(screen.getByRole('button', { name: 'Test access' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Add secret' }));
+  await waitFor(() =>
+    expect(submitted).toHaveBeenCalledWith({
+      name: 'PASSWORD',
+      source: {
+        kind: 'VaultKvV2',
+        credentialId: 'kv1',
+        externalPath: 'db/main',
+        externalKey: 'password',
+        externalVersion: null,
+      },
+    }),
+  );
+  expect(probe).not.toHaveBeenCalled();
+});
+
+it('shows unassigned secrets in the table for cleanup only', async () => {
+  mockGlobalBindings(true, []);
+  server.use(
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [] })),
+    http.get('*/api/v1/resourceBindings/secrets', ({ request }) => {
+      const include = new URL(request.url).searchParams.get('includeUnassigned');
+      return HttpResponse.json({
+        secrets:
+          include === 'true'
+            ? [{ id: 'unused', name: 'OLD_KEY', global: false, credentialId: 'kv', credentialName: 'production' }]
+            : [],
+        capabilities: { canWrite: true },
+      });
+    }),
+  );
+  const { user } = renderBindingsPage('/bindings?status=Unassigned');
+  expect(await screen.findByText('OLD_KEY')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Test access' })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Select binding' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Open menu' }));
+  expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  const deleted = vi.fn();
+  server.use(
+    http.delete('*/api/v1/resourceBindings/secrets/unused', () => {
+      deleted();
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  await user.click(screen.getByRole('menuitem', { name: 'Delete secret' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Confirm Delete secret' }));
+  const submit = dialog.getByRole('button', { name: 'Delete secret' });
+  expect(submit).toBeDisabled();
+  expect(deleted).not.toHaveBeenCalled();
+  await user.type(dialog.getByLabelText('Enter OLD_KEY to confirm'), 'OLD_KEY');
+  await user.click(submit);
+  await waitFor(() => expect(deleted).toHaveBeenCalledOnce());
+});
+
+it('blocks restore until the inherited definition matches the reviewed revision', async () => {
+  const entry = {
+    id: 'local',
+    name: 'TOKEN',
+    kind: 'Variable',
+    value: 'sample',
+    revision: 'local',
+    inheritedKind: 'Secret',
+    inheritedSecretId: 'secret',
+    inheritedRevision: 'new-binding',
+    inheritedSecretRevision: 'new-source',
+  };
+  let stale = true;
+  server.use(
+    http.get('*/api/v1/resourceBindings/Stack/r1', () =>
+      HttpResponse.json({ entries: [entry], effectiveEntries: [entry] }),
+    ),
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        capabilities: {},
+        secrets: [
+          {
+            id: 'secret',
+            revision: stale ? 'old-source' : 'new-source',
+            name: 'TOKEN',
+            global: true,
+            credentialId: 'vault',
+            credentialName: 'vault',
+            providerType: 'VaultCompatibleKvV2',
+            externalPath: stale ? 'apps/old' : 'apps/new',
+            externalKey: 'key',
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Restore inherited value' }));
+  const refresh = await screen.findByRole('button', { name: 'Refresh sources' });
+  const confirm = screen.getByRole('button', { name: 'Restore inherited value' });
+  expect(confirm).toBeDisabled();
+  expect(screen.queryByText(/apps\/old/)).not.toBeInTheDocument();
+  stale = false;
+  await user.click(refresh);
+  expect(await screen.findByText(/apps\/new/)).toBeVisible();
+  expect(confirm).toBeEnabled();
+});
+
+it('refreshes a conflicted saved reference and preserves the draft until canceled', async () => {
+  let version = 'initial';
+  const patch = vi.fn();
+  mockGlobalBindings(true, []);
+  server.use(
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [] })),
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        capabilities: { canWrite: true },
+        secrets: [
+          {
+            id: 'secret',
+            name: 'TOKEN',
+            global: true,
+            credentialId: 'kv',
+            credentialName: 'Vault',
+            providerType: 'VaultCompatibleKvV2',
+            externalPath: version,
+            externalKey: 'token',
+            updatedAt: '2026-10-10T00:00:00Z',
+            revision: version,
+          },
+        ],
+      }),
+    ),
+    http.patch('*/api/v1/resourceBindings/secrets/external/secret', async ({ request }) => {
+      patch(await request.json());
+      version = 'changed';
+      return HttpResponse.json({ status: 409 }, { status: 409 });
+    }),
+  );
+  const { user } = renderBindingsPage();
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit reference' }));
+  await user.type(screen.getByDisplayValue('initial'), '/draft');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  const confirmation = within(await screen.findByRole('dialog', { name: 'Confirm Update reference' }));
+  expect(confirmation.getByRole('button', { name: 'Update reference' })).toBeDisabled();
+  await user.type(confirmation.getByLabelText('Enter TOKEN to confirm'), 'TOKEN');
+  await user.click(confirmation.getByRole('button', { name: 'Update reference' }));
+  expect(await screen.findByText(/This saved secret changed/)).toBeVisible();
+  expect(patch).toHaveBeenCalledWith(expect.objectContaining({ expected: 'initial', confirmImpact: true }));
+  expect(screen.getByDisplayValue('initial/draft')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit reference' }));
+  expect(await screen.findByDisplayValue('changed')).toBeEnabled();
+});
+
+function mockGlobalBindings(canWrite: boolean, entries: unknown[], secrets: unknown[] = [], usage: unknown[] = []) {
+  const capabilities = { canRead: true, canWrite, canExecute: false };
+  server.use(
+    http.get('*/api/v1/resourceBindings/global', () => HttpResponse.json({ entries, capabilities, usage })),
+    http.get('*/api/v1/resourceBindings/secrets', () => HttpResponse.json({ secrets, capabilities })),
+  );
+}
+
+function renderGlobalBindings(canWrite: boolean, entries: unknown[], route = '/bindings') {
+  mockGlobalBindings(canWrite, entries);
+  return renderBindingsPage(route);
+}
+
+function renderBindingsPage(route = '/bindings', fake = new FakeRealtimeConnection()) {
+  return renderCitadel(<RegularResourceView type="Binding" Components={BindingComponents} showTaskSheet={false} />, {
+    route,
+    groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: () => fake.start() },
+  });
+}
+
+it.each([false, true])('offers creation in the empty global table only to writers (canWrite=%s)', async (canWrite) => {
+  const { user } = renderGlobalBindings(canWrite, [], '/bindings?type=Secret');
+  const table = within(await screen.findByRole('table', { busy: false }));
+  await user.click(table.getByRole('button', { name: 'Clear filters' }));
+  expect(await table.findByText('No bindings yet')).toBeVisible();
+  expect(table.getByText(/Global variables and secrets/)).toBeVisible();
+  if (!canWrite) {
+    expect(table.queryByRole('button', { name: 'Add Binding' })).toBeNull();
+    return;
+  }
+  await user.click(table.getByRole('button', { name: 'Add Binding' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Variable' }));
+  expect(screen.getByRole('dialog', { name: 'Add variable' })).toBeVisible();
+});
+
+it('links the empty local table to inherited bindings without requiring write access', async () => {
+  server.use(
+    http.get('*/api/v1/resourceBindings/secrets', () => HttpResponse.json({ secrets: [], capabilities: {} })),
+    http.get('*/api/v1/resourceBindings/Stack/r1', () =>
+      HttpResponse.json({
+        entries: [],
+        effectiveEntries: [{ id: 'key', name: 'REGION', kind: 'Variable', value: 'eu-west', isInherited: true }],
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" disabled />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  const table = within(await screen.findByRole('table'));
+  expect(await table.findByText('No local bindings yet')).toBeVisible();
+  expect(table.queryByRole('button', { name: 'Add Binding' })).toBeNull();
+  await user.click(table.getByRole('button', { name: 'View inherited' }));
+  expect(table.getByText('eu-west')).toBeVisible();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Global Bindings' })).toBeNull();
+});
+
+it('keeps global navigation in the toolbar and offers only relevant actions on inherited secrets', async () => {
+  const local = { id: 'key', name: 'REGION', kind: 'Variable', value: 'eu-west' };
+  const secret = {
+    id: 'password',
+    name: 'DB_PASSWORD',
+    kind: 'Secret',
+    secretId: 'db',
+    isInherited: true,
+    revision: 'v1',
+  };
+  server.use(
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        capabilities: { canRead: true },
+        secrets: [{ id: 'db', name: 'DB_PASSWORD', providerType: 'InternalEncrypted' }],
+      }),
+    ),
+    http.get('*/api/v1/resourceBindings/Deployment/r1', () =>
+      HttpResponse.json({ entries: [local], effectiveEntries: [local, secret] }),
+    ),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Deployment} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  expect(await screen.findByRole('radio', { name: 'Local 1' })).toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'All 2' }));
+  expect(screen.getAllByText('DB_PASSWORD')).toHaveLength(1);
+  expect(screen.getByText('********')).toBeVisible();
+  expect(screen.getAllByRole('checkbox', { name: 'Select binding' })).toHaveLength(1);
+  expect(await screen.findByRole('link', { name: 'Global Bindings' })).toHaveAttribute('href', '/bindings');
+  await user.click(screen.getByRole('radio', { name: 'Inherited 1' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Open menu' }));
+  expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  await user.click(screen.getByRole('menuitem', { name: 'Override' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Override secret' });
+  expect(within(dialog).getByDisplayValue('DB_PASSWORD')).toHaveAttribute('readonly');
+});
+
+it('keeps the workload scope and pending state when reopening the external secret menu', async () => {
+  const pending = holdRequest();
+  const probe = vi.fn();
+  const entry = { id: 'key', name: 'TOKEN', kind: 'Secret', secretId: 'db' };
+  server.use(
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({
+        capabilities: { canWrite: true },
+        secrets: [
+          { id: 'db', credentialId: 'vault', credentialName: 'production', providerType: 'VaultCompatibleKvV2' },
+        ],
+      }),
+    ),
+    http.get('*/api/v1/resourceBindings/Stack/r1', () =>
+      HttpResponse.json({ entries: [entry], effectiveEntries: [entry] }),
+    ),
+    http.post('*/api/v1/resourceBindings/secrets/external/test', async ({ request }) => {
+      probe(Object.fromEntries(new URL(request.url).searchParams), await request.json());
+      await pending.wait();
+      return HttpResponse.json({ success: true, message: 'Reference found' });
+    }),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Stack} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await screen.findByText('production');
+  try {
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Test access' }));
+    await waitFor(() => expect(probe).toHaveBeenCalledWith({ scope: 'Stack', resourceId: 'r1' }, { secretId: 'db' }));
+    await user.click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(screen.getByRole('menuitem', { name: 'Test access' })).toHaveAttribute('aria-disabled', 'true');
+  } finally {
+    pending.release();
+  }
+  await waitFor(() =>
+    expect(screen.getByRole('menuitem', { name: 'Test access' })).not.toHaveAttribute('aria-disabled'),
+  );
+});
+
+it.each([false, true])('shows global binding controls only with write access (canWrite=%s)', async (canWrite) => {
+  renderGlobalBindings(canWrite, [{ id: 'key', name: 'REGION', kind: 'Variable', value: 'eu-west' }]);
+  expect(await screen.findByText('eu-west')).toBeVisible();
+  expect(screen.queryByText('Manage saved secrets')).toBeNull();
+  for (const name of ['Add Binding', 'Open menu']) {
+    expect(screen.queryAllByRole('button', { name })).toHaveLength(canWrite ? 1 : 0);
+  }
+  expect(screen.queryAllByRole('checkbox', { name: 'Select binding' })).toHaveLength(canWrite ? 1 : 0);
+});
+
+it('refreshes global bindings and saved sources on the authorized group invalidation', async () => {
+  const fake = new FakeRealtimeConnection();
+  let label = 'first';
+  const definitions = vi.fn(() => HttpResponse.json({ secrets: [], capabilities: {} }));
+  server.use(
+    http.get('*/api/v1/resourceBindings/global', () =>
+      HttpResponse.json({
+        entries: [{ id: 'key', name: label, kind: 'Variable' }],
+        capabilities: {},
+      }),
+    ),
+    http.get('*/api/v1/resourceBindings/secrets', definitions),
+  );
+  function GlobalBindings() {
+    const { items } = BindingComponents.useData!('');
+    return <span>{items[0]?.name}</span>;
+  }
+  renderCitadel(<GlobalBindings />, {
+    groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: () => fake.start() },
+  });
+  expect(await screen.findByText('first')).toBeVisible();
+  await waitFor(() => expect(definitions).toHaveBeenCalled());
+  const reads = definitions.mock.calls.length;
+  label = 'second';
+  act(() => fake.emit('GlobalBindingsChanged', null));
+  expect(await screen.findByText('second')).toBeVisible();
+  await waitFor(() => expect(definitions.mock.calls.length).toBeGreaterThan(reads));
+});
+
+const saved = { id: 'db', name: 'Database password', providerType: 'InternalEncrypted', global: true, revision: 'r1' };
+const aliases = ['DB_TOKEN', 'BACKUP_TOKEN'].map((name) => ({
+  name,
+  id: name,
+  kind: 'Secret',
+  secretId: 'db',
+  revision: 'binding',
+}));
+
+it('shows shared secret usage once per visible resource, without an extra saved row', async () => {
+  mockGlobalBindings(
+    false,
+    aliases,
+    [saved],
+    aliases.map(({ id }) => ({
+      bindingId: id,
+      secretId: 'db',
+      resourceId: 's1',
+      name: 'frontend',
+      resourceType: 'Stack',
+    })),
+  );
+  const { user } = renderBindingsPage();
+  await user.click(await screen.findByRole('button', { name: 'View usage for DB_TOKEN' }));
+  expect(screen.getAllByText('frontend')).toHaveLength(1);
+  expect(screen.getByText('Shared by DB_TOKEN, BACKUP_TOKEN')).toBeVisible();
+  expect(screen.getAllByRole('row')).toHaveLength(3);
+  expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull();
+});
+
+it('replaces an encrypted source for all aliases without caching the new value', async () => {
+  mockGlobalBindings(true, aliases, [saved]);
+  const patch = vi.fn();
+  server.use(
+    http.patch('*/api/v1/resourceBindings/secrets/internal/db', async ({ request }) => {
+      patch(await request.json());
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user, queryClient } = renderBindingsPage();
+  const row = await screen.findByRole('row', { name: /DB_TOKEN/ });
+  await user.click(within(row).getByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Replace value' }));
+  expect(screen.getByText(/every consumer/)).toBeVisible();
+  await user.type(screen.getByLabelText('New secret value'), 'replacement');
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Replace for all' }));
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith({ value: 'replacement', confirmImpact: true, expected: 'r1' }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(
+    JSON.stringify(
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state.variables),
+    ),
+  ).not.toContain('replacement');
+});
+
+it('selects a saved secret directly from the filtered table', async () => {
+  mockGlobalBindings(true, [{ id: 'var', kind: 'Variable', name: 'REGION' }], [saved]);
+  const { user } = renderBindingsPage('/bindings?status=Saved');
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  expect(screen.queryByText('REGION')).toBeNull();
+  await user.click(screen.getByRole('menuitem', { name: 'Use in binding' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add secret' }));
+  expect(dialog.getByText(/Database password/)).toBeVisible();
+  expect(dialog.queryByText('Manage saved secrets')).toBeNull();
+});
+
+it.each(['global', 'secrets'])('waits for a complete inventory after a failed initial %s read', async (failed) => {
+  mockGlobalBindings(true, aliases, [saved]);
+  server.use(
+    http.get('*/api/v1/resourceBindings/' + failed, () => HttpResponse.json({ status: 503 }, { status: 503 })),
+  );
+  const { user } = renderBindingsPage();
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByText(/Showing previously loaded/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add Binding' })).toBeNull();
+  mockGlobalBindings(true, aliases, [saved]);
+  await user.click(retry);
+  expect(await screen.findByText('DB_TOKEN')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add Binding' })).toBeEnabled();
+});
+
+it('clears cached binding rows and counts when access is revoked', async () => {
+  const fake = new FakeRealtimeConnection();
+  mockGlobalBindings(true, aliases, [saved]);
+  renderBindingsPage('/bindings', fake);
+  await screen.findByText('DB_TOKEN');
+  expect(screen.getByText(/^2 bindings$/i)).toBeVisible();
+  server.use(http.get('*/api/v1/resourceBindings/secrets', () => HttpResponse.json({ status: 403 }, { status: 403 })));
+  act(() => fake.emit('GlobalBindingsChanged', null));
+  await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.queryByText(/^2 bindings$/i)).toBeNull();
+  expect(screen.queryByText('DB_TOKEN')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add Binding' })).toBeNull();
+});
+
+it('keeps the previous complete rows when a usage refresh fails and retries the whole inventory', async () => {
+  const fake = new FakeRealtimeConnection();
+  mockGlobalBindings(true, aliases, [saved]);
+  const { user } = renderBindingsPage('/bindings', fake);
+  await screen.findByText('DB_TOKEN');
+  mockGlobalBindings(true, [], [{ ...saved, name: 'Unpaired' }]);
+  server.use(http.get('*/api/v1/resourceBindings/global', () => HttpResponse.json({ status: 503 }, { status: 503 })));
+  act(() => fake.emit('GlobalBindingsChanged', null));
+  expect(await screen.findByText(/Showing previously loaded/)).toBeVisible();
+  expect(screen.getByText('DB_TOKEN')).toBeVisible();
+  expect(screen.queryByText('Unpaired')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add Binding' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull();
+  mockGlobalBindings(true, [], [saved]);
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Saved')).toBeVisible();
+  expect(screen.queryByText('DB_TOKEN')).toBeNull();
 });

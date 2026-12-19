@@ -74,6 +74,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Credenti
 async fn list(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     headers: HeaderMap,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
@@ -84,7 +85,7 @@ async fn list(
             .await,
         &headers,
     )?;
-    let credentials = api_result(
+    let mut credentials = api_result(
         state
             .credentials
             .list(principal.actor_id, principal.is_administrator())
@@ -92,6 +93,9 @@ async fn list(
             .map_err(credential_error),
         &headers,
     )?;
+    if script.is_some() {
+        credentials.retain(|c| c.scope.method != citadel_credentials::Method::VaultKvV2);
+    }
     let authorized = api_result(
         authorized_credentials(&state.identity, &principal, credentials).await,
         &headers,
@@ -122,6 +126,7 @@ async fn list(
 async fn get(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
 ) -> HttpResult {
@@ -141,6 +146,9 @@ async fn get(
             .map_err(credential_error),
         &headers,
     )?;
+    if script.is_some() && credential.scope.method == citadel_credentials::Method::VaultKvV2 {
+        return api_result(Err(ApiError::NotFound), &headers);
+    }
     let grant = api_result(
         state
             .identity
@@ -175,10 +183,11 @@ async fn get(
 async fn get_config(
     state: State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
 ) -> HttpResult {
-    get(state, principal, path, headers).await
+    get(state, principal, script, path, headers).await
 }
 
 #[utoipa::path(
@@ -198,6 +207,7 @@ async fn get_config(
 async fn create(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     headers: HeaderMap,
     input: Result<Json<CredentialInput>, JsonRejection>,
 ) -> HttpResult {
@@ -215,6 +225,9 @@ async fn create(
         }),
         &headers,
     )?;
+    if script.is_some() && matches!(input.method, CredentialMethod::VaultKvV2) {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
     let credential = api_result(
         state
             .credentials
@@ -228,6 +241,11 @@ async fn create(
         &headers,
     )?;
     publish(&state);
+    if credential.scope.method == citadel_credentials::Method::VaultKvV2
+        && let Some(hub) = &state.realtime
+    {
+        hub.publish_resource_change("Binding", Uuid::nil(), "secretDefinitionChanged");
+    }
     Ok(no_store(
         Json(CredentialView::from(credential)).into_response(),
     ))
@@ -254,11 +272,15 @@ async fn create(
 async fn update(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
     input: Result<Json<CredentialPatch>, JsonRejection>,
 ) -> HttpResult {
     let (principal, id) = principal_and_id(principal, path, &headers)?;
+    if script.is_some() {
+        require_script_credential(&state, &principal, id, &headers).await?;
+    }
     api_result(
         state
             .identity
@@ -286,6 +308,11 @@ async fn update(
         &headers,
     )?;
     publish(&state);
+    if credential.scope.method == citadel_credentials::Method::VaultKvV2
+        && let Some(hub) = &state.realtime
+    {
+        hub.publish_resource_change("Binding", Uuid::nil(), "secretDefinitionChanged");
+    }
     Ok(no_store(
         Json(CredentialView::from(credential)).into_response(),
     ))
@@ -312,11 +339,15 @@ async fn update(
 async fn replace(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
     input: Result<Json<ReplaceCredentialMaterial>, JsonRejection>,
 ) -> HttpResult {
     let (principal, id) = principal_and_id(principal, path, &headers)?;
+    if script.is_some() {
+        require_script_credential(&state, &principal, id, &headers).await?;
+    }
     api_result(
         state
             .identity
@@ -343,21 +374,48 @@ async fn replace(
         }),
         &headers,
     )?;
-    let credential = api_result(
-        state
-            .credentials
-            .replace(
-                principal.actor_id,
-                principal.is_administrator(),
-                id,
-                input.row_version,
-                input.material.into(),
-            )
-            .await
-            .map_err(credential_error),
-        &headers,
-    )?;
+    let result = match (input.destination, input.mount_path, input.material) {
+        (Some(destination), Some(mount), material) => {
+            state
+                .credentials
+                .configure_vault(
+                    principal.actor_id,
+                    principal.is_administrator(),
+                    id,
+                    input.row_version,
+                    citadel_credentials::Scope {
+                        method: citadel_credentials::Method::VaultKvV2,
+                        destination,
+                        mount_path: Some(mount),
+                    },
+                    material.map(Into::into),
+                    input.confirm_redirect,
+                )
+                .await
+        }
+        (None, None, Some(material)) => {
+            state
+                .credentials
+                .replace(
+                    principal.actor_id,
+                    principal.is_administrator(),
+                    id,
+                    input.row_version,
+                    material.into(),
+                )
+                .await
+        }
+        _ => Err(citadel_credentials::CredentialError::Validation(
+            "Provide material or complete KV v2 settings.".into(),
+        )),
+    };
+    let credential = api_result(result.map_err(credential_error), &headers)?;
     publish(&state);
+    if credential.scope.method == citadel_credentials::Method::VaultKvV2
+        && let Some(hub) = &state.realtime
+    {
+        hub.publish_resource_change("Binding", Uuid::nil(), "secretDefinitionChanged");
+    }
     Ok(no_store(
         Json(CredentialView::from(credential)).into_response(),
     ))
@@ -380,6 +438,7 @@ async fn replace(
 async fn delete(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     headers: HeaderMap,
     input: Result<Json<DeleteCredentialsInput>, JsonRejection>,
 ) -> HttpResult {
@@ -391,6 +450,9 @@ async fn delete(
         &headers,
     )?;
     for id in &input.ids {
+        if script.is_some() {
+            require_script_credential(&state, &principal, *id, &headers).await?;
+        }
         api_result(
             state
                 .identity
@@ -411,6 +473,26 @@ async fn delete(
     )?;
     publish(&state);
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+}
+
+async fn require_script_credential(
+    state: &CredentialsHttpState,
+    principal: &ActorPrincipal,
+    id: Uuid,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    let credential = api_result(
+        state
+            .credentials
+            .get(principal.actor_id, principal.is_administrator(), id)
+            .await
+            .map_err(credential_error),
+        headers,
+    )?;
+    if credential.scope.method == citadel_credentials::Method::VaultKvV2 {
+        return api_result(Err(ApiError::NotFound), headers);
+    }
+    Ok(())
 }
 
 fn require_actor(principal: Option<Extension<ActorPrincipal>>) -> Result<ActorPrincipal, ApiError> {
@@ -467,10 +549,14 @@ fn publish(state: &CredentialsHttpState) {
 async fn usage(
     State(state): State<CredentialsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
 ) -> HttpResult {
     let (principal, id) = principal_and_id(principal, path, &headers)?;
+    if script.is_some() {
+        require_script_credential(&state, &principal, id, &headers).await?;
+    }
     api_result(
         state
             .identity
@@ -544,6 +630,14 @@ async fn test_credential(
             .map_err(credential_error),
         &headers,
     )?;
+    if value.scope.method == citadel_credentials::Method::VaultKvV2 {
+        return api_result(
+            Err(crate::api::error::ApiError::Validation(
+                "Use Test connection for a secret provider.".into(),
+            )),
+            &headers,
+        );
+    }
     let git = value.scope.method.usage() == "Git";
     let target = if git {
         ResourceType::GitRepository

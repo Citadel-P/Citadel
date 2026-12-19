@@ -890,13 +890,27 @@ async fn deployment_file_import_is_atomic() {
         name: name.into(),
         value: if secret { "secret-sentinel" } else { "demo" }.into(),
         secret,
-        override_inherited: false,
+        inherited_revision: None,
     };
     let mut spec = local_spec(None);
     spec.environment_variables = Some(vec!["SITE".into(), "TOKEN".into()]);
     let binding_id = Uuid::now_v7();
     sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable','CONFIG_GREETING','Global','hi')")
         .bind(binding_id).execute(&pool).await.unwrap();
+    let inherited_revision = {
+        use citadel_bindings::{BindingRepository, ResourceBindingScope};
+        citadel_adapters::persistence::postgres::bindings::PostgresBindingRepository::new(
+            pool.clone(),
+        )
+        .get_bindings(ResourceBindingScope::Global, None)
+        .await
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|r| r.name == "CONFIG_GREETING")
+        .unwrap()
+        .revision
+    };
     let link = citadel_primitives::file_binding::FileBinding {
         name: "CONFIG_GREETING".into(),
         binding_id,
@@ -920,7 +934,7 @@ async fn deployment_file_import_is_atomic() {
         .unwrap()
         .push(link.name.clone());
     let mut imported = entry(&link.name, false);
-    imported.override_inherited = true;
+    imported.inherited_revision = Some(inherited_revision);
     shadow.environment_import = vec![imported];
     let create = |spec| CreateDeployment {
         name: format!("import-{suffix}"),
@@ -1128,4 +1142,53 @@ async fn deployment_file_import_is_atomic() {
         .resolve(created.id, &[], file.bindings.as_ref().unwrap(), None)
         .await
         .unwrap();
+
+    let mut import = local_spec(None);
+    import.environment_variables = Some(vec![link.name.clone()]);
+    import.environment_import = vec![entry(&link.name, true)];
+    let mut candidate = create(import);
+    candidate.name = format!("second-{suffix}");
+    assert!(matches!(
+        store.create(actor, true, &candidate).await,
+        Err(DeploymentError::Conflict(_))
+    ));
+    candidate.spec.environment_import[0].inherited_revision =
+        shadow.environment_import[0].inherited_revision.clone();
+    sqlx::query("UPDATE resourcebindings SET value='changed' WHERE id=$1")
+        .bind(binding_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.create(actor, true, &candidate).await,
+        Err(DeploymentError::Conflict(_))
+    ));
+    use citadel_bindings::{BindingRepository, ResourceBindingScope};
+    let bindings =
+        citadel_adapters::persistence::postgres::bindings::PostgresBindingRepository::new(
+            pool.clone(),
+        );
+    candidate.spec.environment_import[0].inherited_revision = Some(
+        bindings
+            .get_bindings(ResourceBindingScope::Global, None)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|e| e.id == binding_id)
+            .unwrap()
+            .revision,
+    );
+    let second = store.create(actor, true, &candidate).await.unwrap();
+    let secret = bindings
+        .get_bindings(ResourceBindingScope::Deployment, Some(second.id))
+        .await
+        .unwrap()
+        .entries[0]
+        .secret_id
+        .unwrap();
+    let claims = store.claim_delete(actor, true, &[second.id]).await.unwrap();
+    store.complete_delete(actor, &claims).await.unwrap();
+    let retained:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM secretdefinitions WHERE id=$1) OR EXISTS(SELECT FROM secretusegrants WHERE resourceid=$2)").bind(secret).bind(second.id).fetch_one(&pool).await.unwrap();
+    assert!(!retained);
 }

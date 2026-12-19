@@ -26,13 +26,15 @@ pub enum Method {
     DockerHub,
     GitHub,
     Custom,
+    VaultKvV2,
 }
 
 impl Method {
     pub fn usage(self) -> &'static str {
         match self {
             Self::Basic | Self::Token | Self::SshKey => "Git",
-            _ => "Registry",
+            Self::Custom | Self::GitHub | Self::DockerHub => "Registry",
+            Self::VaultKvV2 => "SecretProvider",
         }
     }
     pub fn name(self) -> &'static str {
@@ -43,12 +45,14 @@ impl Method {
             Self::DockerHub => "DockerHub",
             Self::GitHub => "GitHub",
             Self::Custom => "Custom",
+            Self::VaultKvV2 => "VaultKvV2",
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Scope {
+    pub mount_path: Option<String>,
     pub method: Method,
     pub destination: String,
 }

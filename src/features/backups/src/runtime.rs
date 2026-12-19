@@ -138,6 +138,19 @@ pub trait BackupSourcePlanner: Send + Sync {
 }
 
 pub trait BackupSecretResolver: Send + Sync {
+    fn resolve_many<'a>(
+        &'a self,
+        ids: &'a [Uuid],
+        target: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<zeroize::Zeroizing<String>>, BackupError>> {
+        Box::pin(async move {
+            let mut values = Vec::with_capacity(ids.len());
+            for id in ids {
+                values.push(self.resolve(*id, target).await?)
+            }
+            Ok(values)
+        })
+    }
     fn resolve(
         &self,
         id: Uuid,

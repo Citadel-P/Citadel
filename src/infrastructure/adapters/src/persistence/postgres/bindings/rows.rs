@@ -1,4 +1,11 @@
 use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
+
+pub(super) fn source_revision(row: &PgRow) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(row.get::<&str, _>("source_version")))
+}
+
 pub(super) fn map_binding(row: PgRow, inherited: bool) -> Result<ResourceBinding, BindingError> {
     let kind = parse_binding_kind(&row.try_get::<String, _>("kind").map_err(storage)?)?;
     Ok(ResourceBinding {
@@ -20,6 +27,12 @@ pub(super) fn map_binding(row: PgRow, inherited: bool) -> Result<ResourceBinding
             .transpose()?,
         target_path: row.try_get("targetpath").map_err(storage)?,
         is_inherited: inherited,
+        revision: row.get("evidence"),
+        secret_revision: (kind == ResourceBindingKind::Secret).then(|| source_revision(&row)),
+        inherited_secret_revision: None,
+        inherited_secret_id: None,
+        inherited_kind: None,
+        inherited_revision: None,
     })
 }
 
@@ -30,41 +43,16 @@ pub(super) fn map_secret_definition(row: PgRow) -> Result<SecretDefinition, Bind
         provider_type: parse_provider_type(
             &row.try_get::<String, _>("providertype").map_err(storage)?,
         )?,
-        provider_id: row.try_get("providerid").map_err(storage)?,
+        credential_id: row.try_get("credentialid").map_err(storage)?,
         external_path: row.try_get("externalpath").map_err(storage)?,
         external_key: row.try_get("externalkey").map_err(storage)?,
         external_version: row.try_get("externalversion").map_err(storage)?,
+        revision: source_revision(&row),
+        credential_name: row.try_get("credentialname").map_err(storage)?,
+        global: row.try_get("isglobal").map_err(storage)?,
+        updated_at: row.try_get("updatedat").map_err(storage)?,
         created_at: row.try_get("createdat").map_err(storage)?,
     })
-}
-
-pub(super) fn map_secret_provider(row: PgRow) -> Result<SecretProvider, BindingError> {
-    let config: Value =
-        serde_json::from_str(&row.try_get::<String, _>("configuration").map_err(storage)?)
-            .map_err(storage)?;
-    Ok(SecretProvider {
-        id: row.try_get("id").map_err(storage)?,
-        name: row.try_get("name").map_err(storage)?,
-        provider_type: SecretProviderType::VaultCompatibleKvV2,
-        address: config
-            .get("Address")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        mount_path: config
-            .get("MountPath")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        created_at: row.try_get("createdat").map_err(storage)?,
-    })
-}
-
-pub(super) fn binding_kind(v: ResourceBindingKind) -> &'static str {
-    match v {
-        ResourceBindingKind::Variable => "Variable",
-        ResourceBindingKind::Secret => "Secret",
-    }
 }
 
 pub(super) fn parse_binding_kind(v: &str) -> Result<ResourceBindingKind, BindingError> {
@@ -89,19 +77,9 @@ pub(super) fn parse_scope(v: &str) -> Result<ResourceBindingScope, BindingError>
     }
 }
 
-pub(super) fn delivery_mode(v: SecretDeliveryMode) -> &'static str {
-    match v {
-        SecretDeliveryMode::EnvironmentVariable => "EnvironmentVariable",
-        SecretDeliveryMode::MountedFile => "MountedFile",
-        SecretDeliveryMode::NativePlatformSecret => "NativePlatformSecret",
-    }
-}
-
 pub(super) fn parse_delivery(v: &str) -> Result<SecretDeliveryMode, BindingError> {
     match v {
         "EnvironmentVariable" => Ok(SecretDeliveryMode::EnvironmentVariable),
-        "MountedFile" => Ok(SecretDeliveryMode::MountedFile),
-        "NativePlatformSecret" => Ok(SecretDeliveryMode::NativePlatformSecret),
         _ => Err(BindingError::Storage(format!(
             "Unknown Secret delivery mode '{v}'."
         ))),

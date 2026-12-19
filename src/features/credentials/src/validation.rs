@@ -67,7 +67,41 @@ pub fn registry_authority(value: &str) -> Result<String, Error> {
 impl Scope {
     pub fn normalize(&mut self) -> Result<(), Error> {
         let target = self.destination.trim().trim_end_matches('/');
+        if self.method != Method::VaultKvV2 && self.mount_path.is_some() {
+            return Err(invalid());
+        }
         self.destination = match self.method {
+            Method::VaultKvV2 => {
+                let url = Url::parse(target).map_err(|_| invalid())?;
+                if target.len() > 512
+                    || !(target.starts_with("https://") || target.starts_with("http://"))
+                    || url.host_str().is_none()
+                    || !url.username().is_empty()
+                    || url.password().is_some()
+                    || url.query().is_some()
+                    || url.fragment().is_some()
+                    || target.contains('\\')
+                    || target.chars().any(char::is_whitespace)
+                    || url.port() == Some(0)
+                {
+                    return Err(invalid());
+                }
+                let mount = self
+                    .mount_path
+                    .as_deref()
+                    .ok_or_else(invalid)?
+                    .trim_matches(|c: char| c == '/' || c.is_whitespace());
+                if mount.is_empty()
+                    || mount.len() > 512
+                    || mount.split('/').any(|s| matches!(s, "" | "." | ".."))
+                    || mount.contains(['?', '#', '\\', '%'])
+                    || mount.chars().any(char::is_control)
+                {
+                    return Err(Error::Validation("Enter a valid KV mount path.".into()));
+                }
+                self.mount_path = Some(mount.into());
+                target.to_owned()
+            }
             Method::DockerHub if target.eq_ignore_ascii_case("docker.io") => "docker.io".into(),
             Method::GitHub if target.eq_ignore_ascii_case("ghcr.io") => "ghcr.io".into(),
             Method::Custom => registry_authority(target)?,
@@ -97,7 +131,7 @@ impl Scope {
     }
     pub fn validate_material(&self, m: &Material) -> Result<(), Error> {
         let user = m.username.as_deref().unwrap_or_default();
-        let valid_user = if self.method == Method::Token {
+        let valid_user = if matches!(self.method, Method::Token | Method::VaultKvV2) {
             m.username.is_none()
         } else {
             !user.is_empty()
@@ -110,6 +144,7 @@ impl Scope {
         let valid_secret = match self.method {
             Method::SshKey => unencrypted_key(&m.secret) && !user.contains('@'),
             Method::DockerHub | Method::GitHub => m.secret.len() >= 10,
+            Method::VaultKvV2 => m.secret.bytes().all(|b| b.is_ascii_graphic()),
             Method::Custom => m.secret.len() >= 6,
             _ => true,
         };
@@ -207,6 +242,7 @@ pub fn git_remote(
     }
     if let Some(s) = scope {
         let mut actual = Scope {
+            mount_path: None,
             method: s.method,
             destination: format!(
                 "{}://{}",
@@ -226,6 +262,23 @@ pub fn git_remote(
 mod tests {
     use super::*;
     #[test]
+    fn vault_settings_use_the_same_bounds_for_probe_and_save() {
+        let mut scope = Scope {
+            method: Method::VaultKvV2,
+            destination: "https://vault.example/".into(),
+            mount_path: Some(" / kv / ".into()),
+        };
+        scope.normalize().unwrap();
+        assert_eq!(scope.mount_path.as_deref(), Some("kv"));
+        scope.mount_path = Some("x".repeat(512));
+        scope.normalize().unwrap();
+        scope.mount_path = Some("x".repeat(513));
+        assert!(scope.normalize().is_err());
+        scope.mount_path = Some("kv".into());
+        scope.destination = format!("https://vault.example/{}", "a".repeat(512));
+        assert!(scope.normalize().is_err());
+    }
+    #[test]
     fn registry_authorities_must_be_unambiguous_to_docker() {
         assert!(registry_authority("private").is_err());
         assert_eq!(registry_authority("private:443").unwrap(), "private:443");
@@ -236,6 +289,7 @@ mod tests {
     #[test]
     fn ssh_requires_a_key_and_matching_login() {
         let scope = Scope {
+            mount_path: None,
             method: Method::SshKey,
             destination: "ssh://git.example".into(),
         };
@@ -251,6 +305,7 @@ mod tests {
     #[test]
     fn target_is_bound_to_transport_host_and_port() {
         let scope = Scope {
+            mount_path: None,
             method: Method::Token,
             destination: "https://git.example".into(),
         };

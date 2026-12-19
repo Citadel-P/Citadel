@@ -209,8 +209,8 @@ export async function adoption({ page, routes, platform, id, expect, captureThem
 }
 
 export async function backblaze({ page, routes, lookups, platform, id, fixture, expect, captureThemes }) {
-  const secrets = ["restic-password", "b2-key-id", "b2-application-key"].map(
-    (name, i) => ({ id: id(801 + i), name }),
+  const secrets = ["RESTIC_PASSWORD", "B2_KEY_ID", "B2_APPLICATION_KEY"].map(
+    (name, i) => ({ id: id(801 + i), name, providerType: "InternalEncrypted" }),
   );
   const destination = {
     endpoint: "https://s3.us-west-002.backblazeb2.com",
@@ -244,18 +244,19 @@ export async function backblaze({ page, routes, lookups, platform, id, fixture, 
   const capabilities = repository.capabilities;
   routes["/resourceBindings/global"] = { entries: [], capabilities };
   routes["/resourceBindings/secrets"] = { secrets: [], capabilities };
-  routes["/resourceBindings/secret-providers"] = { providers: [] };
+  routes["/credentials"] = { credentials: [], capabilities };
   routes["/backupPolicies"] = { policies: [], capabilities: policy.capabilities };
   routes["/backupRepositories"].repositories = [{ ...repository, status: "Uninitialized" }];
   const dialog = page.getByRole("dialog");
   await captureThemes("bindings", async (capture) => {
-    await page.getByRole("button", { name: "Add Binding" }).click();
-    await page.getByRole("menuitem", { name: "Create stored secret" }).click();
-    await dialog.getByPlaceholder("API_KEY").fill(secrets[2].name);
-    const value = dialog.getByPlaceholder("Secret value");
+    await page.locator('[data-slot="data-table"]').getByRole("button", { name: "Add Binding" }).click();
+    await page.getByRole("menuitem", { name: "Secret", exact: true }).click();
+    await dialog.getByPlaceholder("DATABASE_URL").fill(secrets[2].name);
+    const value = dialog.getByLabel("Secret value");
     await expect(value).toHaveAttribute("type", "password");
     await value.fill("example-only");
     await value.blur();
+    await expect(dialog.getByRole("button", { name: "Add secret" })).toBeEnabled();
     await capture("backblaze-secret", dialog);
   });
 

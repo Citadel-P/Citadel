@@ -126,6 +126,21 @@ pub trait StackSourceMaterializerPort: Send + Sync {
 }
 
 pub trait StackBindingResolverPort: Send + Sync {
+    fn verify<'a>(
+        &'a self,
+        _target: Uuid,
+        evidence: &'a citadel_primitives::environment::BindingEvidence,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async move {
+            if evidence.keys.is_empty() {
+                Ok(())
+            } else {
+                Err(StackError::Validation(
+                    "Cannot verify binding sources.".into(),
+                ))
+            }
+        })
+    }
     fn resolve<'a>(
         &'a self,
         stack_id: Uuid,

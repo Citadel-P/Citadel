@@ -1,5 +1,7 @@
 import { StockFeatures, Column } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { useContext } from 'react';
+import { TableDetailLabelContext } from '@/components/ui/table';
 
 interface SortButtonProps<T extends object> {
   cellName: string;
@@ -7,6 +9,7 @@ interface SortButtonProps<T extends object> {
 }
 
 const SortableCell = <T extends object>({ column, cellName }: SortButtonProps<T>) => {
+  if (useContext(TableDetailLabelContext)) return cellName;
   const sort = column.getIsSorted();
   const Icon = sort === 'asc' ? ArrowUp : sort === 'desc' ? ArrowDown : ArrowUpDown;
   return (
@@ -21,7 +24,7 @@ const SortableCell = <T extends object>({ column, cellName }: SortButtonProps<T>
         className={
           sort
             ? 'size-4 text-foreground'
-            : 'size-4 opacity-60 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+            : 'size-4 opacity-60 max-md:hidden [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
         }
       />
     </button>

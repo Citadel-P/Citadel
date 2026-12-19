@@ -305,6 +305,32 @@ async fn exercise_adoption(external: bool) {
         .as_object_mut()
         .unwrap()
         .remove("Cmd");
+    let global_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO resourcebindings(id,scope,name,kind,value) VALUES($1,'Global','api_key','Variable','original')")
+        .bind(global_id).execute(&f.pool).await.unwrap();
+    for value in ["original", "changed"] {
+        sqlx::query("UPDATE resourcebindings SET value=$2 WHERE id=$1")
+            .bind(global_id)
+            .bind(value)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            send_json(
+                &f,
+                Method::POST,
+                &adopt_url,
+                f.administrator.clone(),
+                input.clone()
+            )
+            .await
+            .status(),
+            StatusCode::CONFLICT
+        );
+        let fresh = json_body(send(&f, &draft_url, Some(f.administrator.clone())).await).await;
+        assert!(fresh["inheritedRevisions"]["API_KEY"].is_string());
+        input["inheritedRevisions"] = fresh["inheritedRevisions"].clone();
+    }
     let (first, second) = tokio::join!(
         send_json(
             &f,

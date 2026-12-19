@@ -25,6 +25,7 @@ pub struct ApplicationGroupReader {
     pub image_store: Arc<dyn citadel_platforms::image_mutations::ImageMutationStore>,
     pub image_updates: Arc<citadel_platforms::image_updates::ImageUpdateService>,
     pub credentials: Arc<citadel_credentials::CredentialService>,
+    pub bindings: Arc<dyn citadel_bindings::BindingRepository>,
     pub registries: Arc<dyn citadel_registries::RegistryRepository>,
     pub copy_eligibility: Option<Arc<citadel_resource_copies::CopyService>>,
     pub backup_coverage:
@@ -509,6 +510,30 @@ impl ApplicationGroupReader {
             Topic::Stack(..) | Topic::Stacks | Topic::StackInfo(..) => Stack,
             Topic::ManagedSwarmServices | Topic::SwarmService(..) | Topic::SwarmServices(..) => {
                 SwarmService
+            }
+            Topic::Bindings => {
+                self.permission_with_lease(p, Binding, None, None, lease)
+                    .await?;
+                let owner = e.map(|e| e.resource_id).filter(|id| !id.is_nil());
+                let mut resources = BTreeMap::<_, Vec<_>>::new();
+                for usage in self
+                    .bindings
+                    .global_usage(actor, owner)
+                    .await
+                    .map_err(failure)?
+                {
+                    resources.entry(usage.resource_id).or_default().push(usage);
+                }
+                let mut snapshot = GroupSnapshot {
+                    scope: Some(SnapshotScope::BindingUsage { owner, resources }),
+                    ..Default::default()
+                };
+                if e.is_none_or(|e| e.resource_type == "Binding" && e.resource_id.is_nil()) {
+                    snapshot
+                        .events
+                        .push(ClientEvent::new("GlobalBindingsChanged", vec![Value::Null]));
+                }
+                return Ok(snapshot);
             }
             Topic::Credentials => {
                 let resources = self.credentials.list(actor, admin).await.map_err(failure)?;

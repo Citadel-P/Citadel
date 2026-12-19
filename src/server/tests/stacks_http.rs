@@ -403,6 +403,7 @@ impl StackBindingResolverPort for FixtureBindings {
     ) -> BoxFuture<'a, Result<ResolvedStackBindings, StackError>> {
         Box::pin(async move {
             Ok(ResolvedStackBindings {
+                evidence: Default::default(),
                 entries: [
                     ("APP_MODE", "prod", false),
                     ("API_KEY", "fixture-secret-value", true),

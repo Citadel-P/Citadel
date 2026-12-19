@@ -286,8 +286,6 @@ export enum SecretProviderType {
 
 export enum SecretDeliveryMode {
   EnvironmentVariable = "EnvironmentVariable",
-  MountedFile = "MountedFile",
-  NativePlatformSecret = "NativePlatformSecret",
 }
 
 export enum SearchStatusTone {
@@ -857,6 +855,7 @@ export enum CredentialMethod {
   DockerHub = "DockerHub",
   GitHub = "GitHub",
   Custom = "Custom",
+  VaultKvV2 = "VaultKvV2",
 }
 
 export enum CpuArchitecture {
@@ -1193,6 +1192,7 @@ export enum ActivityStatus {
 export enum ActivityResourceType {
   Platform = "Platform",
   Credential = "Credential",
+  Binding = "Binding",
   Registry = "Registry",
   Deployment = "Deployment",
   Stack = "Stack",
@@ -1240,6 +1240,10 @@ export enum ActivityEventType {
   PlatformProtectionsChanged = "PlatformProtectionsChanged",
   PlatformNodeAgentLifecycle = "PlatformNodeAgentLifecycle",
   CredentialChanged = "CredentialChanged",
+  BindingChanged = "BindingChanged",
+  StackBindingChanged = "StackBindingChanged",
+  DeploymentBindingChanged = "DeploymentBindingChanged",
+  SwarmServiceBindingChanged = "SwarmServiceBindingChanged",
   RegistryCreated = "RegistryCreated",
   RegistryRenamed = "RegistryRenamed",
   RegistryUpdated = "RegistryUpdated",
@@ -1395,6 +1399,8 @@ export enum ActivityEventType {
   ServiceAccountTokenRevoked = "ServiceAccountTokenRevoked",
 }
 
+export type AccessTest = SavedSecretTest | TestExternalSecretInput;
+
 export interface AccessTokenResponse {
   accessToken: string;
 }
@@ -1480,6 +1486,7 @@ export interface AddUserRoleRequest {
 export interface AdoptContainerInput {
   description?: string | null;
   importSensitiveEnvironmentAsSecrets?: boolean;
+  inheritedRevisions?: Record<string, string>;
   name: string;
   previewFingerprint: string;
   spec: DeploymentSpec;
@@ -2257,6 +2264,51 @@ export interface BackupVolumePreview {
   nodeHostname?: string | null;
 }
 
+export interface BindingInput {
+  expected?: string | null;
+  /** @format uuid */
+  id?: string | null;
+  incoming?: string | null;
+  inherited?: string | null;
+  name: string;
+  source: BindingSourceInput;
+}
+
+export type BindingSourceInput =
+  | {
+      kind: "Variable";
+      value: string;
+    }
+  | {
+      kind: "Existing";
+      /** @format uuid */
+      secretId: string;
+    }
+  | {
+      kind: "Encrypted";
+      value: string;
+    }
+  | {
+      /** @format uuid */
+      credentialId: string;
+      externalKey: string;
+      externalPath: string;
+      /** @format int32 */
+      externalVersion?: number | null;
+      kind: "VaultKvV2";
+    };
+
+export interface BindingUseView {
+  /** @format uuid */
+  bindingId: string | null;
+  name: string;
+  /** @format uuid */
+  resourceId: string;
+  resourceType: string;
+  /** @format uuid */
+  secretId: string | null;
+}
+
 export interface BuildAgentPoolActivitySnapshot {
   architecture: string;
   /** @format int32 */
@@ -2692,6 +2744,7 @@ export interface ContainerActionOutcomeView {
 export interface ContainerAdoptionDraft {
   canImportSensitiveEnvironmentValues: boolean;
   draft: AdoptionDeploymentDraft;
+  inheritedRevisions: Record<string, string>;
   issues: AdoptionIssue[];
   previewFingerprint: string;
   source: AdoptionSource;
@@ -3228,6 +3281,7 @@ export interface CredentialInput {
   destination: string;
   material: CredentialMaterial;
   method: CredentialMethod;
+  mountPath?: string | null;
   name: string;
   tagIds?: string[];
 }
@@ -3273,6 +3327,7 @@ export interface CredentialView {
   /** @format int64 */
   materialRevision: number;
   method: CredentialMethod;
+  mountPath?: string | null;
   name: string;
   /** @format int64 */
   rowVersion: number;
@@ -3574,6 +3629,11 @@ export interface DatabaseConnectionsView {
    * @min 0
    */
   sharedBuffersBytes?: number | null;
+}
+
+export interface DeleteBinding {
+  expected: string;
+  inherited?: string | null;
 }
 
 export interface DeleteContainerOptions {
@@ -3951,8 +4011,8 @@ export interface EdgeStatusView {
 }
 
 export interface EnvironmentImport {
+  inheritedRevision?: string | null;
   name: string;
-  overrideInherited?: boolean;
   secret: boolean;
   value: string;
 }
@@ -3983,23 +4043,26 @@ export type ExternalRepository =
     };
 
 export interface ExternalSecretInput {
+  /** @format uuid */
+  credentialId: string;
   externalKey: string;
   externalPath: string;
   /** @format int32 */
   externalVersion?: number | null;
   name: string;
-  /** @format uuid */
-  providerId: string;
 }
 
 export interface ExternalSecretPatch {
+  confirmImpact?: boolean;
+  /** @format uuid */
+  credentialId?: string | null;
+  /** Current secret definition revision, including the linked credential. */
+  expected: string;
   externalKey?: string | null;
   externalPath?: string | null;
   /** @format int32 */
   externalVersion?: number | null;
   name?: string | null;
-  /** @format uuid */
-  providerId?: string | null;
 }
 
 export interface FileBinding {
@@ -4228,6 +4291,7 @@ export interface GithubPackageVersion {
 
 export type GlobalBindingsResponse = ResourceBindingsView & {
   capabilities: ResourceCapabilitiesView;
+  usage: BindingUseView[];
 };
 
 export interface GlobalSearchGroup {
@@ -5509,16 +5573,6 @@ export interface NewRegistry {
   tagIds?: string[];
 }
 
-export interface NewResourceBinding {
-  kind: ResourceBindingKind;
-  name: string;
-  secretDeliveryMode?: SecretDeliveryMode | null;
-  /** @format uuid */
-  secretId?: string | null;
-  targetPath?: string | null;
-  value?: string | null;
-}
-
 export interface NewTag {
   color: string;
   name: string;
@@ -6694,6 +6748,22 @@ export type PublicActivityEventInfo =
       provider: OidcProviderActivitySnapshot;
     }
   | {
+      $type: "BindingChanged";
+      action: string;
+    }
+  | {
+      $type: "StackBindingChanged";
+      action: string;
+    }
+  | {
+      $type: "DeploymentBindingChanged";
+      action: string;
+    }
+  | {
+      $type: "SwarmServiceBindingChanged";
+      action: string;
+    }
+  | {
       $type: "CredentialChanged";
       action: string;
     }
@@ -7462,9 +7532,18 @@ export interface RenameUserRequest {
 }
 
 export interface ReplaceCredentialMaterial {
-  material: CredentialMaterial;
+  confirmRedirect?: boolean;
+  destination?: string | null;
+  material?: CredentialMaterial | null;
+  mountPath?: string | null;
   /** @format int64 */
   rowVersion: number;
+}
+
+export interface ReplaceInternalSecretInput {
+  confirmImpact: boolean;
+  expected: string;
+  value: string;
 }
 
 export interface ReplacePlatformPolicy {
@@ -7564,18 +7643,6 @@ export interface ResourceBackupVolumeView {
   status?: BackupCoverageStatus | null;
 }
 
-export interface ResourceBindingInput {
-  /** @format uuid */
-  id: string;
-  kind: ResourceBindingKind;
-  name: string;
-  secretDeliveryMode?: SecretDeliveryMode | null;
-  /** @format uuid */
-  secretId?: string | null;
-  targetPath?: string | null;
-  value?: string | null;
-}
-
 export interface ResourceBindingSnapshot {
   kind: ResourceBindingKind;
   name: string;
@@ -7590,15 +7657,22 @@ export interface ResourceBindingSnapshot {
 export interface ResourceBindingView {
   /** @format uuid */
   id: string;
+  inheritedKind?: ResourceBindingKind | null;
+  inheritedRevision?: string | null;
+  /** @format uuid */
+  inheritedSecretId?: string | null;
+  inheritedSecretRevision?: string | null;
   isInherited: boolean;
   kind: ResourceBindingKind;
   name: string;
   /** @format uuid */
   resourceId: string | null;
+  revision: string;
   scope: ResourceBindingScope;
   secretDeliveryMode: SecretDeliveryMode | null;
   /** @format uuid */
   secretId: string | null;
+  secretRevision?: string | null;
   targetPath: string | null;
   value: string | null;
 }
@@ -7915,6 +7989,11 @@ export interface SavedDashboardView {
   summary: DashboardSummaryView;
 }
 
+export interface SavedSecretTest {
+  /** @format uuid */
+  secretId: string;
+}
+
 export interface ScaleSwarmServiceInput {
   /** @format int32 */
   replicas: number;
@@ -8147,50 +8226,26 @@ export interface ScriptView {
 export interface SecretDefinitionView {
   /** @format date-time */
   createdAt: string;
+  /** @format uuid */
+  credentialId: string | null;
+  credentialName?: string | null;
   externalKey: string | null;
   externalPath: string | null;
   /** @format int32 */
   externalVersion: number | null;
+  global: boolean;
   /** @format uuid */
   id: string;
   name: string;
-  /** @format uuid */
-  providerId: string | null;
   providerType: SecretProviderType;
+  revision: string;
+  /** @format date-time */
+  updatedAt: string;
 }
 
 export interface SecretDefinitionsResponse {
   capabilities: ResourceCapabilitiesView;
   secrets: SecretDefinitionView[];
-}
-
-export interface SecretProviderInput {
-  address: string;
-  mountPath: string;
-  name: string;
-  token: string;
-}
-
-export interface SecretProviderPatch {
-  address?: string | null;
-  mountPath?: string | null;
-  name?: string | null;
-  token?: string | null;
-}
-
-export interface SecretProviderView {
-  address: string;
-  /** @format date-time */
-  createdAt: string;
-  /** @format uuid */
-  id: string;
-  mountPath: string;
-  name: string;
-  providerType: SecretProviderType;
-}
-
-export interface SecretProvidersResponse {
-  providers: SecretProviderView[];
 }
 
 export interface SecretTestResult {
@@ -9480,12 +9535,12 @@ export interface TeamsResponse {
 }
 
 export interface TestExternalSecretInput {
+  /** @format uuid */
+  credentialId: string;
   externalKey: string;
   externalPath: string;
   /** @format int32 */
   externalVersion?: number | null;
-  /** @format uuid */
-  providerId: string;
 }
 
 export interface TestOidcDiscoveryRequest {
@@ -9496,10 +9551,9 @@ export interface TestOidcDiscoveryRequest {
 
 export interface TestSecretProviderInput {
   address: string;
-  mountPath: string;
-  name?: string | null;
   /** @format uuid */
-  providerId?: string | null;
+  credentialId?: string | null;
+  mountPath: string;
   token?: string | null;
 }
 
@@ -13816,6 +13870,37 @@ export class Api<
     createCredential: (data: CredentialInput, params: RequestParams = {}) =>
       this.request<CredentialView, ProblemDetails>({
         path: `/api/v1/credentials`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags ResourceBindings
+     * @name TestVaultKvV2SecretProviderConnection
+     * @summary Test a Vault-compatible KV v2 Secret provider connection
+     * @request POST:/api/v1/credentials/vault-kv2/test
+     * @secure
+     * @response `200` `SecretTestResult` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    testVaultKvV2SecretProviderConnection: (
+      data: TestSecretProviderInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<SecretTestResult, ProblemDetails>({
+        path: `/api/v1/credentials/vault-kv2/test`,
         method: "POST",
         body: data,
         secure: true,
@@ -20012,7 +20097,7 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     updateGlobalResourceBinding: (
-      data: ResourceBindingInput,
+      data: BindingInput,
       params: RequestParams = {},
     ) =>
       this.request<ResourceBindingsView, ProblemDetails>({
@@ -20043,7 +20128,7 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     createGlobalResourceBinding: (
-      data: NewResourceBinding,
+      data: BindingInput,
       params: RequestParams = {},
     ) =>
       this.request<ResourceBindingsView, ProblemDetails>({
@@ -20074,158 +20159,18 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    deleteGlobalResourceBinding: (id: string, params: RequestParams = {}) =>
+    deleteGlobalResourceBinding: (
+      id: string,
+      data: DeleteBinding,
+      params: RequestParams = {},
+    ) =>
       this.request<ResourceBindingsView, ProblemDetails>({
         path: `/api/v1/resourceBindings/global/${id}`,
         method: "DELETE",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags ResourceBindings
-     * @name ListSecretProviders
-     * @summary List Secret providers
-     * @request GET:/api/v1/resourceBindings/secret-providers
-     * @secure
-     * @response `200` `SecretProvidersResponse` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    listSecretProviders: (params: RequestParams = {}) =>
-      this.request<SecretProvidersResponse, ProblemDetails>({
-        path: `/api/v1/resourceBindings/secret-providers`,
-        method: "GET",
-        secure: true,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags ResourceBindings
-     * @name CreateVaultKvV2SecretProvider
-     * @summary Create a Vault-compatible KV v2 Secret provider
-     * @request POST:/api/v1/resourceBindings/secret-providers/vault-kv2
-     * @secure
-     * @response `200` `SecretProviderView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    createVaultKvV2SecretProvider: (
-      data: SecretProviderInput,
-      params: RequestParams = {},
-    ) =>
-      this.request<SecretProviderView, ProblemDetails>({
-        path: `/api/v1/resourceBindings/secret-providers/vault-kv2`,
-        method: "POST",
         body: data,
         secure: true,
         type: ContentType.Json,
         format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags ResourceBindings
-     * @name TestVaultKvV2SecretProviderConnection
-     * @summary Test a Vault-compatible KV v2 Secret provider connection
-     * @request POST:/api/v1/resourceBindings/secret-providers/vault-kv2/test
-     * @secure
-     * @response `200` `SecretTestResult` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    testVaultKvV2SecretProviderConnection: (
-      data: TestSecretProviderInput,
-      params: RequestParams = {},
-    ) =>
-      this.request<SecretTestResult, ProblemDetails>({
-        path: `/api/v1/resourceBindings/secret-providers/vault-kv2/test`,
-        method: "POST",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags ResourceBindings
-     * @name UpdateVaultKvV2SecretProvider
-     * @summary Update a Vault-compatible KV v2 Secret provider
-     * @request PATCH:/api/v1/resourceBindings/secret-providers/vault-kv2/{id}
-     * @secure
-     * @response `200` `SecretProviderView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    updateVaultKvV2SecretProvider: (
-      id: string,
-      data: SecretProviderPatch,
-      params: RequestParams = {},
-    ) =>
-      this.request<SecretProviderView, ProblemDetails>({
-        path: `/api/v1/resourceBindings/secret-providers/vault-kv2/${id}`,
-        method: "PATCH",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags ResourceBindings
-     * @name DeleteSecretProvider
-     * @summary Delete a Secret provider
-     * @request DELETE:/api/v1/resourceBindings/secret-providers/{id}
-     * @secure
-     * @response `204` `void` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    deleteSecretProvider: (id: string, params: RequestParams = {}) =>
-      this.request<void, ProblemDetails>({
-        path: `/api/v1/resourceBindings/secret-providers/${id}`,
-        method: "DELETE",
-        secure: true,
         ...params,
       }),
 
@@ -20248,6 +20193,7 @@ export class Api<
      */
     listSecretDefinitions: (
       query?: {
+        includeUnassigned?: boolean;
         scope?: ResourceBindingScope;
         /** @format uuid */
         resourceId?: string;
@@ -20354,12 +20300,18 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     testExternalSecret: (
-      data: TestExternalSecretInput,
+      data: AccessTest,
+      query?: {
+        scope?: ResourceBindingScope;
+        /** @format uuid */
+        resourceId?: string;
+      },
       params: RequestParams = {},
     ) =>
       this.request<SecretTestResult, ProblemDetails>({
         path: `/api/v1/resourceBindings/secrets/external/test`,
         method: "POST",
+        query: query,
         body: data,
         secure: true,
         type: ContentType.Json,
@@ -20397,6 +20349,38 @@ export class Api<
         secure: true,
         type: ContentType.Json,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags ResourceBindings
+     * @name ReplaceInternalSecret
+     * @summary Replace an encrypted secret for every consumer
+     * @request PATCH:/api/v1/resourceBindings/secrets/internal/{id}
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    replaceInternalSecret: (
+      id: string,
+      data: ReplaceInternalSecretInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/resourceBindings/secrets/internal/${id}`,
+        method: "PATCH",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 
@@ -20477,7 +20461,7 @@ export class Api<
     updateResourceBinding: (
       scope: string,
       resourceId: string,
-      data: ResourceBindingInput,
+      data: BindingInput,
       params: RequestParams = {},
     ) =>
       this.request<ResourceBindingsView, ProblemDetails>({
@@ -20511,7 +20495,7 @@ export class Api<
     createResourceBinding: (
       scope: string,
       resourceId: string,
-      data: NewResourceBinding,
+      data: BindingInput,
       params: RequestParams = {},
     ) =>
       this.request<ResourceBindingsView, ProblemDetails>({
@@ -20546,12 +20530,15 @@ export class Api<
       scope: string,
       resourceId: string,
       id: string,
+      data: DeleteBinding,
       params: RequestParams = {},
     ) =>
       this.request<ResourceBindingsView, ProblemDetails>({
         path: `/api/v1/resourceBindings/${scope}/${resourceId}/${id}`,
         method: "DELETE",
+        body: data,
         secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

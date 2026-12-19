@@ -39,31 +39,26 @@ and [S3 application key permissions](https://www.backblaze.com/docs/cloud-storag
 
 ## 2. Store three secrets in Citadel
 
-Open **Configuration → Bindings** and select **Add Binding → Create stored secret**.
-Choose **Internal encrypted** if the source selector is available. Enter a name
-and value, then select **Create**. Repeat for each row in the table.
+Open **Configuration → Bindings** and select **Add Binding → Secret**. Choose **Citadel encrypted secret**. Enter a name and value and save each row. These global secrets can be reused by other authorized workloads.
+
+![Adding B2_APPLICATION_KEY as a Citadel encrypted secret with the value masked](../../../public/screenshots/backblaze-secret.png)
+![Adding B2_APPLICATION_KEY as a Citadel encrypted secret with the value masked](../../../public/screenshots/backblaze-secret-dark.png)
 
 | Secret name | Value to store | Repository field |
 | --- | --- | --- |
-| `b2-key-id` | Backblaze **keyID** | **Access Key Secret** |
-| `b2-application-key` | Backblaze **applicationKey** | **Secret Key Secret** |
-| `restic-password` | A new, strong password generated for this repository | **Password Secret** |
+| `B2_KEY_ID` | Backblaze **keyID** | **Access Key Secret** |
+| `B2_APPLICATION_KEY` | Backblaze **applicationKey** | **Secret Key Secret** |
+| `RESTIC_PASSWORD` | A new, strong password generated for this repository | **Password Secret** |
 
 > **Keep the Restic password outside Citadel too.** Save it in a password
 > manager along with the bucket, endpoint and prefix. If you lose the only
 > [repository password](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html),
 > working B2 credentials alone cannot decrypt your snapshots.
 
-![Create Stored Secret with the name b2-application-key and a masked example value](../../../public/screenshots/backblaze-secret.png)
-![Create Stored Secret with the name b2-application-key and a masked example value](../../../public/screenshots/backblaze-secret-dark.png)
+Check that each value is masked. In the next step, select the saved secrets by name.
 
-Check the **Bindings** table for all three names. Each row should show **Secret**
-with a masked value. Creating a stored secret here also adds a global key with
-the same name, so you can skip **Add secret key**. In the next step, select
-the stored secrets by name.
-
-![Bindings showing b2-key-id, b2-application-key and restic-password as three masked secrets](../../../public/screenshots/backblaze-bindings.png)
-![Bindings showing b2-key-id, b2-application-key and restic-password as three masked secrets](../../../public/screenshots/backblaze-bindings-dark.png)
+![Global Bindings showing B2_KEY_ID, B2_APPLICATION_KEY and RESTIC_PASSWORD as masked secrets](../../../public/screenshots/backblaze-bindings.png)
+![Global Bindings showing B2_KEY_ID, B2_APPLICATION_KEY and RESTIC_PASSWORD as masked secrets](../../../public/screenshots/backblaze-bindings-dark.png)
 
 ## 3. Connect the bucket
 

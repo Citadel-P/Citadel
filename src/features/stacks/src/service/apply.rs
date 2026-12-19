@@ -602,10 +602,13 @@ pub(super) async fn execute_apply(
         .filter(|file| file.project || consumed.contains(&file.path))
         .flat_map(|file| file.bindings.iter().flatten().cloned())
         .collect::<Vec<_>>();
-    let resolved = match bindings
-        .resolve(claim.stack_id, &names, &links, Some(claim.row_version))
-        .await
-    {
+    let resolution = tokio::select! {
+        biased;
+        () = cancellation.cancelled() => Err(StackError::Cancelled),
+        result = tokio::time::timeout(timeout, bindings.resolve(claim.stack_id, &names, &links, Some(claim.row_version))) =>
+            result.unwrap_or_else(|_| Err(StackError::Validation("Binding resolution timed out.".into()))),
+    };
+    let resolved = match resolution {
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
@@ -738,6 +741,9 @@ pub(super) async fn execute_apply(
     if let Some(source) = release_source.as_ref()
         && let Err(error) = store.record_apply_source(&claim, source).await
     {
+        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+    }
+    if let Err(error) = bindings.verify(claim.stack_id, &resolved.evidence).await {
         return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
     }
     let progress = StackProgress {

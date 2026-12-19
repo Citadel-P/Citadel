@@ -210,6 +210,26 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         let (_, _, material) = credentials.resolve_git(login, &url).await.unwrap();
         assert!(material.secret == "fixture-login-material");
     }
+    use citadel_credentials::CredentialRepository;
+    let vault_id = sqlx::query_scalar("SELECT id FROM credentials WHERE method='VaultKvV2'")
+        .fetch_one(&target)
+        .await
+        .unwrap();
+    let sealed = crate::persistence::postgres::credentials::PostgresCredentialRepository::new(
+        target.clone(),
+    )
+    .material(vault_id)
+    .await
+    .unwrap();
+    assert_eq!(sealed.scope.mount_path.as_deref(), Some("secret"));
+    assert_eq!(sealed.scope.destination, "https://vault.example.test/Team");
+    assert!(
+        sealed
+            .open(vault_id, &AesGcmSecretProtector::new(&[7; 32]).unwrap())
+            .unwrap()
+            .secret
+            == "fixture-login-material"
+    );
     let ssh_id = sqlx::query_scalar("SELECT id FROM credentials WHERE method='SshKey'")
         .fetch_one(&target)
         .await
@@ -314,6 +334,7 @@ async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
             2 => (Method::Custom, "registry.example.test:5000"),
             3 => (Method::Basic, "https://git.example.test"),
             4 => (Method::SshKey, "ssh://git.example.test"),
+            5 => (Method::VaultKvV2, "https://vault.example.test/Team"),
             _ => (Method::Token, "https://git.example.test"),
         };
         let row = service
@@ -325,11 +346,13 @@ async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        mount_path: (method == Method::VaultKvV2).then(|| "secret".into()),
                         method,
                         destination: destination.into(),
                     },
                     material: Material {
-                        username: (method != Method::Token).then(|| "fixture".into()),
+                        username: (!matches!(method, Method::Token | Method::VaultKvV2))
+                            .then(|| "fixture".into()),
                         secret: if method == Method::SshKey {
                             fixture_ssh_key()
                         } else {

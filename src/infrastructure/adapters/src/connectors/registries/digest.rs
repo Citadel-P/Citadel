@@ -173,6 +173,7 @@ mod tests {
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        mount_path: None,
                         method: Method::GitHub,
                         destination: "ghcr.io".into(),
                     },

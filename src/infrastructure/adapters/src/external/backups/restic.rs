@@ -2339,6 +2339,44 @@ impl ResticOperation<'_> {
             })
     }
 
+    async fn repository_credentials(
+        &self,
+        repo: &BackupRepository,
+    ) -> Result<Vec<(&'static str, zeroize::Zeroizing<String>)>, String> {
+        let mut keys = vec!["RESTIC_PASSWORD"];
+        let mut ids = vec![repo.password_secret_id];
+        if let BackupRepositorySpec::S3Compatible {
+            access_key_secret_id,
+            secret_key_secret_id,
+            session_token_secret_id,
+            ..
+        } = &repo.spec
+        {
+            keys.extend(["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]);
+            ids.extend([*access_key_secret_id, *secret_key_secret_id]);
+            if let Some(id) = session_token_secret_id {
+                keys.push("AWS_SESSION_TOKEN");
+                ids.push(*id);
+            }
+        }
+        let values = self
+            .executor
+            .secrets
+            .resolve_many(&ids, repo.id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if values.len() != keys.len() {
+            return Err("Missing repository credentials.".into());
+        }
+        let mut environment = keys.into_iter().zip(values).collect::<Vec<_>>();
+        if let Some(region) = s3_region(&repo.spec) {
+            environment.push((
+                "AWS_DEFAULT_REGION",
+                zeroize::Zeroizing::new(region.to_string()),
+            ));
+        }
+        Ok(environment)
+    }
     async fn agent_repository_environment(
         &self,
         repository: &BackupRepository,
@@ -2366,55 +2404,13 @@ impl ResticOperation<'_> {
                 }
             }
         };
-        let mut environment = std::collections::HashMap::from([
-            (
-                "RESTIC_PASSWORD".to_owned(),
-                self.executor
-                    .secrets
-                    .resolve(repository.password_secret_id, repository.id)
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .to_string(),
-            ),
-            ("RESTIC_REPOSITORY".to_owned(), location),
-        ]);
-        if let Some(region) = s3_region(&repository.spec) {
-            environment.insert("AWS_DEFAULT_REGION".into(), region.into());
-        }
-        let BackupRepositorySpec::S3Compatible {
-            access_key_secret_id,
-            secret_key_secret_id,
-            session_token_secret_id,
-            ..
-        } = &repository.spec
-        else {
-            return Ok(environment);
-        };
-        for (id, key) in [
-            (*access_key_secret_id, "AWS_ACCESS_KEY_ID"),
-            (*secret_key_secret_id, "AWS_SECRET_ACCESS_KEY"),
-        ] {
-            environment.insert(
-                key.to_owned(),
-                self.executor
-                    .secrets
-                    .resolve(id, repository.id)
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .to_string(),
-            );
-        }
-        if let Some(id) = *session_token_secret_id {
-            environment.insert(
-                "AWS_SESSION_TOKEN".to_owned(),
-                self.executor
-                    .secrets
-                    .resolve(id, repository.id)
-                    .await
-                    .map_err(|error| error.to_string())?
-                    .to_string(),
-            );
-        }
+        let mut environment = self
+            .repository_credentials(repository)
+            .await?
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value.to_string()))
+            .collect::<std::collections::HashMap<_, _>>();
+        environment.insert("RESTIC_REPOSITORY".to_owned(), location);
         Ok(environment)
     }
     async fn base_args(
@@ -2422,12 +2418,6 @@ impl ResticOperation<'_> {
         name: &str,
         repo: &BackupRepository,
     ) -> Result<(Vec<OsString>, Vec<(OsString, OsString)>), String> {
-        let password = self
-            .executor
-            .secrets
-            .resolve(repo.password_secret_id, repo.id)
-            .await
-            .map_err(|e| e.to_string())?;
         let mut args = vec![
             "run".into(),
             "--rm".into(),
@@ -2438,15 +2428,9 @@ impl ResticOperation<'_> {
             "--label".into(),
             "com.citadel.system-role=backup-helper".into(),
             "--env".into(),
-            "RESTIC_PASSWORD".into(),
-            "--env".into(),
             "RESTIC_REPOSITORY".into(),
         ];
-        let mut env = vec![("RESTIC_PASSWORD".into(), OsString::from(password.as_str()))];
-        if let Some(region) = s3_region(&repo.spec) {
-            args.extend(["--env".into(), "AWS_DEFAULT_REGION".into()]);
-            env.push(("AWS_DEFAULT_REGION".into(), region.into()));
-        }
+        let mut env = Vec::new();
         match &repo.spec {
             BackupRepositorySpec::FileSystem { location, path, .. } => {
                 let path = if *location == BackupExecutionLocation::Core {
@@ -2464,9 +2448,6 @@ impl ResticOperation<'_> {
                 endpoint,
                 bucket,
                 prefix,
-                access_key_secret_id,
-                secret_key_secret_id,
-                session_token_secret_id,
                 ..
             } => {
                 let endpoint = endpoint.trim().trim_end_matches('/');
@@ -2477,48 +2458,18 @@ impl ResticOperation<'_> {
                     format!("s3:{endpoint}/{bucket}/{prefix}")
                 };
                 env.push(("RESTIC_REPOSITORY".into(), repository.into()));
-                for (id, key) in [
-                    (*access_key_secret_id, "AWS_ACCESS_KEY_ID"),
-                    (*secret_key_secret_id, "AWS_SECRET_ACCESS_KEY"),
-                ] {
-                    let secret = self
-                        .executor
-                        .secrets
-                        .resolve(id, repo.id)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    args.extend(["--env".into(), key.into()]);
-                    env.push((key.into(), OsString::from(secret.as_str())));
-                }
-                if let Some(id) = *session_token_secret_id {
-                    let secret = self
-                        .executor
-                        .secrets
-                        .resolve(id, repo.id)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    args.extend(["--env".into(), "AWS_SESSION_TOKEN".into()]);
-                    env.push(("AWS_SESSION_TOKEN".into(), OsString::from(secret.as_str())));
-                }
             }
+        }
+        for (key, value) in self.repository_credentials(repo).await? {
+            args.extend(["--env".into(), key.into()]);
+            env.push((key.into(), OsString::from(value.as_str())));
         }
         Ok((args, env))
     }
-
     async fn direct_repository_environment(
         &self,
         repository: &BackupRepository,
     ) -> Result<(OsString, Vec<(OsString, OsString)>), String> {
-        let password = self
-            .executor
-            .secrets
-            .resolve(repository.password_secret_id, repository.id)
-            .await
-            .map_err(|error| error.to_string())?;
-        let mut environment = vec![("RESTIC_PASSWORD".into(), OsString::from(password.as_str()))];
-        if let Some(region) = s3_region(&repository.spec) {
-            environment.push(("AWS_DEFAULT_REGION".into(), region.into()));
-        }
         let location = match &repository.spec {
             BackupRepositorySpec::FileSystem { location, path, .. } => {
                 if *location != BackupExecutionLocation::Core {
@@ -2532,34 +2483,10 @@ impl ResticOperation<'_> {
                 endpoint,
                 bucket,
                 prefix,
-                access_key_secret_id,
-                secret_key_secret_id,
-                session_token_secret_id,
                 ..
             } => {
                 let endpoint = endpoint.trim().trim_end_matches('/');
                 let prefix = prefix.as_deref().unwrap_or("").trim_matches('/');
-                for (id, key) in [
-                    (*access_key_secret_id, "AWS_ACCESS_KEY_ID"),
-                    (*secret_key_secret_id, "AWS_SECRET_ACCESS_KEY"),
-                ] {
-                    let value = self
-                        .executor
-                        .secrets
-                        .resolve(id, repository.id)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    environment.push((key.into(), OsString::from(value.as_str())));
-                }
-                if let Some(id) = *session_token_secret_id {
-                    let value = self
-                        .executor
-                        .secrets
-                        .resolve(id, repository.id)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    environment.push(("AWS_SESSION_TOKEN".into(), OsString::from(value.as_str())));
-                }
                 if prefix.is_empty() {
                     format!("s3:{endpoint}/{bucket}").into()
                 } else {
@@ -2567,6 +2494,12 @@ impl ResticOperation<'_> {
                 }
             }
         };
+        let environment = self
+            .repository_credentials(repository)
+            .await?
+            .into_iter()
+            .map(|(key, value)| (key.into(), OsString::from(value.as_str())))
+            .collect();
         Ok((location, environment))
     }
 

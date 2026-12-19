@@ -6,12 +6,13 @@ use citadel_bindings::BindingRepository;
 use citadel_bindings::BindingValidation;
 use citadel_bindings::ExternalSecretInput;
 use citadel_bindings::ExternalSecretPatch;
-use citadel_bindings::NewResourceBinding;
+#[path = "secret_value_resolution/fixture.rs"]
+mod fixture;
+
 use citadel_bindings::ResourceBindingKind;
 use citadel_bindings::ResourceBindingScope;
 use citadel_bindings::SecretDeliveryMode;
-use citadel_bindings::SecretProviderInput;
-use citadel_bindings::SecretProviderPatch;
+
 use citadel_bindings::SecretService;
 use citadel_bindings::validate_binding;
 use citadel_database::MigrationRunner;
@@ -192,95 +193,123 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
         target_path: None,
     })
     .unwrap();
+    let (admin, credentials, provider) = fixture::vault(
+        &pool,
+        Arc::new(AesGcmSecretProtector::new(&[17; 32]).unwrap()),
+        "https://vault.example.test/".into(),
+        "/secret/",
+        "vault-token",
+    )
+    .await;
+    let change = |id, expected, entry| citadel_bindings::BindingChange {
+        actor: admin,
+        id,
+        scope: ResourceBindingScope::Global,
+        resource_id: None,
+        expected,
+        inherited: None,
+        incoming: None,
+        entry,
+    };
     let bindings = store
-        .create_binding(&NewResourceBinding {
-            name: "TOKEN".into(),
-            kind: ResourceBindingKind::Secret,
-            scope: Some(ResourceBindingScope::Global),
-            resource_id: None,
-            value: None,
-            secret_id: Some(secret.id),
-            secret_delivery_mode: Some(SecretDeliveryMode::EnvironmentVariable),
-            target_path: None,
-        })
+        .change_binding(change(
+            None,
+            None,
+            Some(citadel_bindings::BindingEntry {
+                name: "TOKEN".into(),
+                source: citadel_bindings::BindingSource::Existing(secret.id),
+            }),
+        ))
         .await
         .unwrap();
+    assert!(!bindings.credential_usage_changed);
+    let bindings = bindings.value;
     assert_eq!(bindings.entries.len(), 1);
     assert_eq!(bindings.entries[0].value, None);
-
-    let provider = service
-        .create_secret_provider(SecretProviderInput {
-            name: format!("vault-{suffix}"),
-            address: "https://vault.example.test/".into(),
-            mount_path: "/secret/".into(),
-            token: "vault-token".into(),
-        })
-        .await
-        .unwrap();
     let provider_configuration: String =
-        sqlx::query_scalar("SELECT configuration FROM secretproviders WHERE id=$1")
-            .bind(provider.id)
+        sqlx::query_scalar("SELECT protectedconfiguration FROM credentials WHERE id=$1")
+            .bind(provider)
             .fetch_one(&pool)
             .await
             .unwrap();
     assert!(!provider_configuration.contains("vault-token"));
 
-    let updated_provider = service
-        .update_secret_provider(
-            provider.id,
-            SecretProviderPatch {
-                name: Some(format!("vault-updated-{suffix}")),
-                ..SecretProviderPatch::default()
+    let updated_provider = credentials
+        .update(
+            admin,
+            true,
+            provider,
+            citadel_credentials::UpdateCredential {
+                row_version: 1,
+                name: Some(format!("updated-{suffix}")),
+                description: citadel_primitives::PatchField::Missing,
+                tag_ids: None,
             },
         )
         .await
         .unwrap();
-    assert_eq!(updated_provider.address, "https://vault.example.test");
-    assert_eq!(updated_provider.mount_path, "secret");
+    assert_eq!(
+        updated_provider.scope.destination,
+        "https://vault.example.test"
+    );
+    assert_eq!(updated_provider.scope.mount_path.as_deref(), Some("secret"));
     let preserved_configuration: String =
-        sqlx::query_scalar("SELECT configuration FROM secretproviders WHERE id=$1")
-            .bind(provider.id)
+        sqlx::query_scalar("SELECT protectedconfiguration FROM credentials WHERE id=$1")
+            .bind(provider)
             .fetch_one(&pool)
             .await
             .unwrap();
     assert_eq!(preserved_configuration, provider_configuration);
 
     let external_secret = store
-        .create_external_secret(&ExternalSecretInput {
-            name: format!("METADATA_{suffix}").to_uppercase(),
-            provider_id: provider.id,
-            external_path: "services/citadel".into(),
-            external_key: "token".into(),
-            external_version: Some(3),
-        })
+        .create_external_secret(
+            admin,
+            &ExternalSecretInput {
+                name: format!("METADATA_{suffix}").to_uppercase(),
+                credential_id: provider,
+                external_path: "services/citadel".into(),
+                external_key: "token".into(),
+                external_version: Some(3),
+            },
+        )
         .await
         .unwrap();
     let omitted_version: ExternalSecretPatch =
-        serde_json::from_value(json!({"externalKey":"rotated-token"})).unwrap();
+        serde_json::from_value(json!({"expected":external_secret.revision,"confirmImpact":true,"externalKey":"rotated-token"})).unwrap();
     let external_secret = store
-        .update_external_secret(external_secret.id, &omitted_version)
+        .update_external_secret(admin, external_secret.id, &omitted_version)
         .await
         .unwrap();
+    assert!(!external_secret.credential_usage_changed);
+    let external_secret = external_secret.value;
     assert_eq!(
         external_secret.external_key.as_deref(),
         Some("rotated-token")
     );
     assert_eq!(external_secret.external_version, Some(3));
-    let cleared_version: ExternalSecretPatch =
-        serde_json::from_value(json!({"externalVersion":null})).unwrap();
+    let cleared_version: ExternalSecretPatch = serde_json::from_value(
+        json!({"expected":external_secret.revision,"confirmImpact":true,"externalVersion":null}),
+    )
+    .unwrap();
     let external_secret = store
-        .update_external_secret(external_secret.id, &cleared_version)
+        .update_external_secret(admin, external_secret.id, &cleared_version)
         .await
         .unwrap();
+    assert!(!external_secret.credential_usage_changed);
+    let external_secret = external_secret.value;
     assert_eq!(external_secret.external_version, None);
     store
-        .delete_secret_definition(external_secret.id)
+        .delete_secret_definition(admin, external_secret.id)
         .await
         .unwrap();
 
-    store.delete_secret_provider(provider.id).await.unwrap();
+    credentials.delete(admin, &[provider]).await.unwrap();
     store
-        .delete_binding(bindings.entries[0].id, ResourceBindingScope::Global, None)
+        .change_binding(change(
+            Some(bindings.entries[0].id),
+            Some(bindings.entries[0].revision.clone()),
+            None,
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -292,9 +321,13 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
         .fetch_one(&pool)
         .await
         .unwrap(),
-        0,
-        "an unreferenced secret created for a binding must not leak"
+        1,
+        "a separately saved definition survives removal of its binding"
     );
+    store
+        .delete_secret_definition(admin, secret.id)
+        .await
+        .unwrap();
     registry_store
         .delete_registries(actor, &[registry.id])
         .await

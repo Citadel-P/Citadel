@@ -77,9 +77,12 @@ when validation succeeds. Failed validation leaves the current selections and
 repository readiness unchanged. Updates are blocked while the repository is in use;
 retry if a concurrent edit or expired validation prevents saving.
 
-Create replacement secret entries instead of overwriting shared secret values.
-Other repositories may still use those entries. Revoke old provider credentials
-after the update and a successful backup from the intended execution location.
+Create replacement secrets for S3 credentials. Citadel blocks changes to saved
+values and external references used by any repository, including archived ones.
+This protection cannot prevent changes in Vault or OpenBao. Keep the original
+encryption password available for restores. Revoke old S3 credentials only after
+a successful backup from the intended execution location and after checking that
+no other repository needs them.
 
 Repository maintenance requires **Execute** permission. Expand **Maintenance** to validate, check, or prune a ready repository. Save pending
 edits before running maintenance. Initialize is available for repositories that are

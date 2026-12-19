@@ -1,6 +1,16 @@
 {
   "components": {
     "schemas": {
+      "AccessTest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SavedSecretTest"
+          },
+          {
+            "$ref": "#/components/schemas/TestExternalSecretInput"
+          }
+        ]
+      },
       "ActivitiesView": {
         "properties": {
           "pagedResult": {
@@ -61,6 +71,10 @@
           "PlatformProtectionsChanged",
           "PlatformNodeAgentLifecycle",
           "CredentialChanged",
+          "BindingChanged",
+          "StackBindingChanged",
+          "DeploymentBindingChanged",
+          "SwarmServiceBindingChanged",
           "RegistryCreated",
           "RegistryRenamed",
           "RegistryUpdated",
@@ -221,6 +235,7 @@
         "enum": [
           "Platform",
           "Credential",
+          "Binding",
           "Registry",
           "Deployment",
           "Stack",
@@ -367,6 +382,15 @@
           },
           "importSensitiveEnvironmentAsSecrets": {
             "type": "boolean"
+          },
+          "inheritedRevisions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "name": {
             "type": "string"
@@ -3243,6 +3267,177 @@
         ],
         "type": "object"
       },
+      "BindingInput": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "incoming": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inherited": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/BindingSourceInput"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "type": "object"
+      },
+      "BindingSourceInput": {
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Variable"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Existing"
+                ],
+                "type": "string"
+              },
+              "secretId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "secretId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Encrypted"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "type": "string",
+                "writeOnly": true
+              }
+            },
+            "required": [
+              "value",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "credentialId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "externalKey": {
+                "type": "string"
+              },
+              "externalPath": {
+                "type": "string"
+              },
+              "externalVersion": {
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "VaultKvV2"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "credentialId",
+              "externalPath",
+              "externalKey",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "BindingUseView": {
+        "properties": {
+          "bindingId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "resourceId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "secretId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bindingId",
+          "secretId",
+          "resourceType",
+          "resourceId",
+          "name"
+        ],
+        "type": "object"
+      },
       "BuildAgentPoolActivitySnapshot": {
         "properties": {
           "architecture": {
@@ -4831,6 +5026,15 @@
           "draft": {
             "$ref": "#/components/schemas/AdoptionDeploymentDraft"
           },
+          "inheritedRevisions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/AdoptionIssue"
@@ -4849,7 +5053,8 @@
           "draft",
           "issues",
           "previewFingerprint",
-          "canImportSensitiveEnvironmentValues"
+          "canImportSensitiveEnvironmentValues",
+          "inheritedRevisions"
         ],
         "type": "object"
       },
@@ -6711,6 +6916,12 @@
           "method": {
             "$ref": "#/components/schemas/CredentialMethod"
           },
+          "mountPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -6756,7 +6967,8 @@
           "SshKey",
           "DockerHub",
           "GitHub",
-          "Custom"
+          "Custom",
+          "VaultKvV2"
         ],
         "type": "string"
       },
@@ -6870,6 +7082,12 @@
           "method": {
             "$ref": "#/components/schemas/CredentialMethod"
           },
+          "mountPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -6941,6 +7159,24 @@
           "Saturday"
         ],
         "type": "string"
+      },
+      "DeleteBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "inherited": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expected"
+        ],
+        "type": "object"
       },
       "DeleteContainerOptions": {
         "properties": {
@@ -8401,11 +8637,14 @@
       },
       "EnvironmentImport": {
         "properties": {
+          "inheritedRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
-          },
-          "overrideInherited": {
-            "type": "boolean"
           },
           "secret": {
             "type": "boolean"
@@ -8530,7 +8769,12 @@
         ]
       },
       "ExternalSecretInput": {
+        "additionalProperties": false,
         "properties": {
+          "credentialId": {
+            "format": "uuid",
+            "type": "string"
+          },
           "externalKey": {
             "type": "string"
           },
@@ -8546,22 +8790,33 @@
           },
           "name": {
             "type": "string"
-          },
-          "providerId": {
-            "format": "uuid",
-            "type": "string"
           }
         },
         "required": [
           "name",
-          "providerId",
+          "credentialId",
           "externalPath",
           "externalKey"
         ],
         "type": "object"
       },
       "ExternalSecretPatch": {
+        "additionalProperties": false,
         "properties": {
+          "confirmImpact": {
+            "type": "boolean"
+          },
+          "credentialId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected": {
+            "description": "Current secret definition revision, including the linked credential.",
+            "type": "string"
+          },
           "externalKey": {
             "type": [
               "string",
@@ -8586,15 +8841,11 @@
               "string",
               "null"
             ]
-          },
-          "providerId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
+        "required": [
+          "expected"
+        ],
         "type": "object"
       },
       "FileBinding": {
@@ -9537,9 +9788,16 @@
             "properties": {
               "capabilities": {
                 "$ref": "#/components/schemas/ResourceCapabilitiesView"
+              },
+              "usage": {
+                "items": {
+                  "$ref": "#/components/schemas/BindingUseView"
+                },
+                "type": "array"
               }
             },
             "required": [
+              "usage",
               "capabilities"
             ],
             "type": "object"
@@ -11023,12 +11281,14 @@
         "type": "object"
       },
       "InternalSecretInput": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string"
           },
           "value": {
-            "type": "string"
+            "type": "string",
+            "writeOnly": true
           }
         },
         "required": [
@@ -12179,50 +12439,6 @@
           "name",
           "status",
           "configuration"
-        ],
-        "type": "object"
-      },
-      "NewResourceBinding": {
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/ResourceBindingKind"
-          },
-          "name": {
-            "type": "string"
-          },
-          "secretDeliveryMode": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SecretDeliveryMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "secretId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "targetPath": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "value": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "name",
-          "kind"
         ],
         "type": "object"
       },
@@ -15639,6 +15855,78 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "BindingChanged"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "StackBindingChanged"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "DeploymentBindingChanged"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "SwarmServiceBindingChanged"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "CredentialChanged"
                 ],
                 "type": "string"
@@ -18622,8 +18910,30 @@
       "ReplaceCredentialMaterial": {
         "additionalProperties": false,
         "properties": {
+          "confirmRedirect": {
+            "type": "boolean"
+          },
+          "destination": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "material": {
-            "$ref": "#/components/schemas/CredentialMaterial"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CredentialMaterial"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mountPath": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rowVersion": {
             "format": "int64",
@@ -18631,8 +18941,28 @@
           }
         },
         "required": [
-          "rowVersion",
-          "material"
+          "rowVersion"
+        ],
+        "type": "object"
+      },
+      "ReplaceInternalSecretInput": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmImpact": {
+            "type": "boolean"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "expected",
+          "confirmImpact",
+          "value"
         ],
         "type": "object"
       },
@@ -18884,55 +19214,6 @@
         ],
         "type": "object"
       },
-      "ResourceBindingInput": {
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/ResourceBindingKind"
-          },
-          "name": {
-            "type": "string"
-          },
-          "secretDeliveryMode": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SecretDeliveryMode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "secretId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "targetPath": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "value": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "kind"
-        ],
-        "type": "object"
-      },
       "ResourceBindingKind": {
         "enum": [
           "Variable",
@@ -19001,6 +19282,35 @@
             "format": "uuid",
             "type": "string"
           },
+          "inheritedKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResourceBindingKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inheritedRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inheritedSecretId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inheritedSecretRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "isInherited": {
             "type": "boolean"
           },
@@ -19017,6 +19327,9 @@
               "null"
             ]
           },
+          "revision": {
+            "type": "string"
+          },
           "scope": {
             "$ref": "#/components/schemas/ResourceBindingScope"
           },
@@ -19032,6 +19345,12 @@
           },
           "secretId": {
             "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secretRevision": {
             "type": [
               "string",
               "null"
@@ -19060,7 +19379,8 @@
           "secretId",
           "secretDeliveryMode",
           "targetPath",
-          "isInherited"
+          "isInherited",
+          "revision"
         ],
         "type": "object"
       },
@@ -19609,6 +19929,19 @@
           "Dns"
         ],
         "type": "string"
+      },
+      "SavedSecretTest": {
+        "additionalProperties": false,
+        "properties": {
+          "secretId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secretId"
+        ],
+        "type": "object"
       },
       "ScaleSwarmServiceInput": {
         "additionalProperties": false,
@@ -20331,6 +20664,19 @@
             "format": "date-time",
             "type": "string"
           },
+          "credentialId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credentialName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "externalKey": {
             "type": [
               "string",
@@ -20350,6 +20696,9 @@
               "null"
             ]
           },
+          "global": {
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -20357,26 +20706,29 @@
           "name": {
             "type": "string"
           },
-          "providerId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "providerType": {
             "$ref": "#/components/schemas/SecretProviderType"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
           "providerType",
-          "providerId",
+          "credentialId",
           "externalPath",
           "externalKey",
           "externalVersion",
-          "createdAt"
+          "createdAt",
+          "updatedAt",
+          "revision",
+          "global"
         ],
         "type": "object"
       },
@@ -20400,63 +20752,9 @@
       },
       "SecretDeliveryMode": {
         "enum": [
-          "EnvironmentVariable",
-          "MountedFile",
-          "NativePlatformSecret"
+          "EnvironmentVariable"
         ],
         "type": "string"
-      },
-      "SecretProviderInput": {
-        "properties": {
-          "address": {
-            "type": "string"
-          },
-          "mountPath": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "address",
-          "mountPath",
-          "token"
-        ],
-        "type": "object"
-      },
-      "SecretProviderPatch": {
-        "properties": {
-          "address": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "mountPath": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "token": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
       },
       "SecretProviderType": {
         "enum": [
@@ -20464,53 +20762,6 @@
           "VaultCompatibleKvV2"
         ],
         "type": "string"
-      },
-      "SecretProviderView": {
-        "properties": {
-          "address": {
-            "type": "string"
-          },
-          "createdAt": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "mountPath": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "providerType": {
-            "$ref": "#/components/schemas/SecretProviderType"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "providerType",
-          "address",
-          "mountPath",
-          "createdAt"
-        ],
-        "type": "object"
-      },
-      "SecretProvidersResponse": {
-        "properties": {
-          "providers": {
-            "items": {
-              "$ref": "#/components/schemas/SecretProviderView"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "providers"
-        ],
-        "type": "object"
       },
       "SecretTestResult": {
         "properties": {
@@ -25380,7 +25631,12 @@
         "type": "object"
       },
       "TestExternalSecretInput": {
+        "additionalProperties": false,
         "properties": {
+          "credentialId": {
+            "format": "uuid",
+            "type": "string"
+          },
           "externalKey": {
             "type": "string"
           },
@@ -25393,45 +25649,37 @@
               "integer",
               "null"
             ]
-          },
-          "providerId": {
-            "format": "uuid",
-            "type": "string"
           }
         },
         "required": [
-          "providerId",
+          "credentialId",
           "externalPath",
           "externalKey"
         ],
         "type": "object"
       },
       "TestSecretProviderInput": {
+        "additionalProperties": false,
         "properties": {
           "address": {
             "type": "string"
           },
-          "mountPath": {
-            "type": "string"
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
+          "credentialId": {
             "format": "uuid",
             "type": [
               "string",
               "null"
             ]
           },
+          "mountPath": {
+            "type": "string"
+          },
           "token": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "writeOnly": true
           }
         },
         "required": [
@@ -39278,6 +39526,115 @@
         "summary": "Create a Credential",
         "tags": [
           "Credentials"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/credentials/vault-kv2/test": {
+      "post": {
+        "operationId": "testVaultKvV2SecretProviderConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestSecretProviderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretTestResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Test a Vault-compatible KV v2 Secret provider connection",
+        "tags": [
+          "ResourceBindings"
         ],
         "x-citadel-principal": "actor",
         "x-citadel-public": true,
@@ -57607,7 +57964,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ResourceBindingInput"
+                "$ref": "#/components/schemas/BindingInput"
               }
             }
           },
@@ -57724,7 +58081,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewResourceBinding"
+                "$ref": "#/components/schemas/BindingInput"
               }
             }
           },
@@ -57840,6 +58197,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteBinding"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -57946,565 +58313,18 @@
         "x-citadel-setup-exempt": false
       }
     },
-    "/api/v1/resourceBindings/secret-providers": {
-      "get": {
-        "operationId": "listSecretProviders",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SecretProvidersResponse"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "List Secret providers",
-        "tags": [
-          "ResourceBindings"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": true,
-        "x-citadel-setup-exempt": false
-      }
-    },
-    "/api/v1/resourceBindings/secret-providers/vault-kv2": {
-      "post": {
-        "operationId": "createVaultKvV2SecretProvider",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretProviderInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SecretProviderView"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "Create a Vault-compatible KV v2 Secret provider",
-        "tags": [
-          "ResourceBindings"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": true,
-        "x-citadel-setup-exempt": false
-      }
-    },
-    "/api/v1/resourceBindings/secret-providers/vault-kv2/test": {
-      "post": {
-        "operationId": "testVaultKvV2SecretProviderConnection",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TestSecretProviderInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SecretTestResult"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "Test a Vault-compatible KV v2 Secret provider connection",
-        "tags": [
-          "ResourceBindings"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": true,
-        "x-citadel-setup-exempt": false
-      }
-    },
-    "/api/v1/resourceBindings/secret-providers/vault-kv2/{id}": {
-      "patch": {
-        "operationId": "updateVaultKvV2SecretProvider",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretProviderPatch"
-              }
-            },
-            "application/merge-patch+json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecretProviderPatch"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SecretProviderView"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "Update a Vault-compatible KV v2 Secret provider",
-        "tags": [
-          "ResourceBindings"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": true,
-        "x-citadel-setup-exempt": false
-      }
-    },
-    "/api/v1/resourceBindings/secret-providers/{id}": {
-      "delete": {
-        "operationId": "deleteSecretProvider",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "Delete a Secret provider",
-        "tags": [
-          "ResourceBindings"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": true,
-        "x-citadel-setup-exempt": false
-      }
-    },
     "/api/v1/resourceBindings/secrets": {
       "get": {
         "operationId": "listSecretDefinitions",
         "parameters": [
+          {
+            "in": "query",
+            "name": "includeUnassigned",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "in": "query",
             "name": "scope",
@@ -58894,11 +58714,30 @@
     "/api/v1/resourceBindings/secrets/external/test": {
       "post": {
         "operationId": "testExternalSecret",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ResourceBindingScope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resourceId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TestExternalSecretInput"
+                "$ref": "#/components/schemas/AccessTest"
               }
             }
           },
@@ -59127,6 +58966,129 @@
           }
         ],
         "summary": "Update an external Secret definition",
+        "tags": [
+          "ResourceBindings"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/resourceBindings/secrets/internal/{id}": {
+      "patch": {
+        "operationId": "replaceInternalSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceInternalSecretInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Replace an encrypted secret for every consumer",
         "tags": [
           "ResourceBindings"
         ],
@@ -59390,7 +59352,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ResourceBindingInput"
+                "$ref": "#/components/schemas/BindingInput"
               }
             }
           },
@@ -59526,7 +59488,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewResourceBinding"
+                "$ref": "#/components/schemas/BindingInput"
               }
             }
           },
@@ -59669,6 +59631,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteBinding"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

@@ -415,6 +415,22 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Provider")]
         provider: Box<OidcProviderActivitySnapshot>,
     },
+    BindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
+    StackBindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
+    DeploymentBindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
+    SwarmServiceBindingChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
     CredentialChanged {
         #[serde(rename = "Action")]
         action: String,
@@ -1564,6 +1580,12 @@ impl ActivityEventInfo {
             Self::OidcProviderUpdated { .. } => ActivityEventType::OidcProviderUpdated,
             Self::OidcProviderRenamed { .. } => ActivityEventType::OidcProviderRenamed,
             Self::OidcProviderDeleted { .. } => ActivityEventType::OidcProviderDeleted,
+            Self::BindingChanged { .. } => ActivityEventType::BindingChanged,
+            Self::StackBindingChanged { .. } => ActivityEventType::StackBindingChanged,
+            Self::DeploymentBindingChanged { .. } => ActivityEventType::DeploymentBindingChanged,
+            Self::SwarmServiceBindingChanged { .. } => {
+                ActivityEventType::SwarmServiceBindingChanged
+            }
             Self::CredentialChanged { .. } => ActivityEventType::CredentialChanged,
             Self::RegistryCreated { .. } => ActivityEventType::RegistryCreated,
             Self::RegistryUpdated { .. } => ActivityEventType::RegistryUpdated,

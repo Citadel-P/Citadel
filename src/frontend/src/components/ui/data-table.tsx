@@ -17,7 +17,15 @@ import {
   useTable,
 } from '@tanstack/react-table';
 
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableDetailLabelContext,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { ChevronDown } from 'lucide-react';
 import { Button } from './button';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -181,7 +189,7 @@ export function DataTable<TData extends Identifiable>({
     <PageEmptyStateProvider value={undefined}>
       <div
         data-slot="data-table"
-        className={!data.length ? '@container' : undefined}
+        className={cn('min-w-0', !data.length && '@container')}
         data-table-actions={reset && onSelectionChange ? true : undefined}>
         {isLoading && !data.length && (
           <span role="status" className="sr-only">
@@ -250,18 +258,20 @@ export function DataTable<TData extends Identifiable>({
                     </TableRow>
                     {showingDetails && (
                       <TableRow className="group/rowid bg-muted/15">
-                        <TableCell colSpan={span} className="whitespace-normal">
+                        <TableCell colSpan={span} className="py-1 whitespace-normal">
                           <dl className="divide-y">
                             {secondary.map((header) => {
                               const cell = cells[header.index];
                               return (
                                 <div
                                   key={header.id}
-                                  className="flex flex-wrap items-center justify-between gap-x-4 py-1">
-                                  <dt className="text-xs font-medium text-muted-foreground">
-                                    {flexRender(header.column.columnDef.header, header.getContext())}
+                                  className="grid min-h-10 grid-cols-[fit-content(32%)_minmax(0,1fr)] items-center gap-3 py-1.5">
+                                  <dt className="text-xs font-medium wrap-anywhere text-muted-foreground">
+                                    <TableDetailLabelContext value>
+                                      {flexRender(header.column.columnDef.header, header.getContext())}
+                                    </TableDetailLabelContext>
                                   </dt>
-                                  <dd className="mobile-table-value min-w-0 max-w-full wrap-anywhere">
+                                  <dd className="mobile-table-value min-w-0 max-w-full justify-self-end text-right wrap-anywhere">
                                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                   </dd>
                                 </div>

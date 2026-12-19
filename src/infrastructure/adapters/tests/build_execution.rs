@@ -704,6 +704,7 @@ async fn build_registry_credentials_are_loaded_only_for_authenticated_registries
                 description: None,
                 tag_ids: vec![],
                 scope: citadel_credentials::Scope {
+                    mount_path: None,
                     method: citadel_credentials::Method::Custom,
                     destination: "registry.example.test".into(),
                 },

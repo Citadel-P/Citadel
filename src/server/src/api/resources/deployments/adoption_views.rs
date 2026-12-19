@@ -81,6 +81,7 @@ pub struct ContainerAdoptionDraft {
     pub issues: Vec<AdoptionIssue>,
     pub preview_fingerprint: String,
     pub can_import_sensitive_environment_values: bool,
+    pub inherited_revisions: std::collections::BTreeMap<String, String>,
 }
 
 impl TryFrom<citadel_deployments::adoption::ContainerAdoptionDraft> for ContainerAdoptionDraft {
@@ -99,6 +100,7 @@ impl TryFrom<citadel_deployments::adoption::ContainerAdoptionDraft> for Containe
                 .collect::<Result<_, _>>()?,
             preview_fingerprint: value.preview_fingerprint,
             can_import_sensitive_environment_values: value.can_import_sensitive_environment_values,
+            inherited_revisions: value.inherited_revisions,
         })
     }
 }

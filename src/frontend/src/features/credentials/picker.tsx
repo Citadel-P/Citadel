@@ -37,7 +37,7 @@ export function gitDestination(target: string) {
 }
 
 type Props = {
-  usage: Usage;
+  usage: Exclude<Usage, 'SecretProvider'>;
   target: string;
   provider?: RegistryKind;
   existing?: { authenticated: boolean; credentialId?: string | null };
@@ -215,7 +215,7 @@ function AccessHint({
   destination,
   allowAnonymous,
 }: {
-  usage: Usage;
+  usage: Exclude<Usage, 'SecretProvider'>;
   destination: string;
   allowAnonymous: boolean;
 }) {

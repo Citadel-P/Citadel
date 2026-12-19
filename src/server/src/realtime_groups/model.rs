@@ -101,14 +101,44 @@ impl Group {
                     _ => false,
                 };
         }
+        if matches!(self.topic(), Topic::Bindings) {
+            return match event.resource_type {
+                "Binding" => {
+                    event.event_kind == "resourceBindingChanged"
+                        || (event.event_kind == "secretDefinitionChanged"
+                            && event.resource_id.is_nil())
+                }
+                "Deployment" | "Stack" | "SwarmService" => matches!(
+                    event.event_kind,
+                    "created"
+                        | "updated"
+                        | "update"
+                        | "applied"
+                        | "reconciled"
+                        | "stateReconciled"
+                        | "renamed"
+                        | "deleted"
+                        | "deleteRecovered"
+                        | "imported"
+                        | "resourceChanged"
+                        | "ownerChanged"
+                ),
+                "Build" | "BackupRepository" => {
+                    matches!(event.event_kind, "ownerChanged" | "resourceChanged")
+                }
+                _ => false,
+            };
+        }
         if event.resource_type == "Binding" {
             return matches!(
                 event.event_kind,
-                "resourceBindingChanged" | "secretDefinitionChanged" | "secretProviderChanged"
-            ) && matches!(
-                self.topic(),
-                Topic::Deployment(_) | Topic::Stack(_) | Topic::SwarmService(_)
-            ) && event.affects_resource(self.id());
+                "resourceBindingChanged" | "secretDefinitionChanged"
+            ) && match self.topic() {
+                Topic::Deployment(_) | Topic::Stack(_) | Topic::SwarmService(_) => {
+                    event.affects_resource(self.id())
+                }
+                _ => false,
+            };
         }
         if event.resource_type == "Tag" {
             let kind = match self.topic() {
@@ -400,6 +430,7 @@ impl Group {
             }
             // Association mutations publish a Credential event after commit.
             // Routine Git syncs must not reload every open credential picker.
+            Topic::Bindings => false,
             Topic::Credentials => event.resource_type == "Credential",
             Topic::Registries => event.resource_type == "Registry",
             Topic::GitRepo(..) | Topic::GitRepositories => event.resource_type == "GitRepository",
@@ -493,6 +524,10 @@ pub enum RowStyle {
 }
 #[derive(PartialEq, Eq)]
 pub enum SnapshotScope {
+    BindingUsage {
+        owner: Option<Uuid>,
+        resources: BTreeMap<Uuid, Vec<citadel_bindings::BindingUse>>,
+    },
     Workload(citadel_platforms::MetricMembership),
     PinnedPlatforms(BTreeSet<Uuid>),
     DashboardExpiry(tokio::time::Instant),
@@ -641,7 +676,51 @@ impl GroupSubscription {
                 })],
             ));
         }
-        self.scope = snapshot.scope;
+        // A private consumer change must produce no client event unless it
+        // changes the usage visible to this subscription.
+        if let Some(SnapshotScope::BindingUsage {
+            owner,
+            mut resources,
+        }) = snapshot.scope
+        {
+            let changed = match (&mut self.scope, owner) {
+                (
+                    Some(SnapshotScope::BindingUsage {
+                        resources: current, ..
+                    }),
+                    Some(id),
+                ) => {
+                    if current.get(&id) == resources.get(&id) {
+                        false
+                    } else {
+                        if let Some(rows) = resources.remove(&id) {
+                            current.insert(id, rows);
+                        } else {
+                            current.remove(&id);
+                        }
+                        true
+                    }
+                }
+                (previous, _) => {
+                    let next = Some(SnapshotScope::BindingUsage {
+                        owner: None,
+                        resources,
+                    });
+                    let changed = *previous != next;
+                    *previous = next;
+                    changed
+                }
+            };
+            if matches!(&self.scope, Some(SnapshotScope::BindingUsage {resources, ..}) if resources.len()>limit)
+            {
+                return Err(RealtimeReadError::SnapshotCapacity);
+            }
+            if changed && events.is_empty() {
+                events.push(ClientEvent::new("GlobalBindingsChanged", vec![Value::Null]));
+            }
+        } else {
+            self.scope = snapshot.scope;
+        }
         if self.group.dashboard.is_some()
             && let [update] = events.as_slice()
         {
@@ -951,11 +1030,7 @@ mod tests {
         };
         for kind in ["deployment", "stack", "swarm-service"] {
             let group = Group::parse(&format!("{kind}:{id}")).unwrap();
-            for change in [
-                "resourceBindingChanged",
-                "secretDefinitionChanged",
-                "secretProviderChanged",
-            ] {
+            for change in ["resourceBindingChanged", "secretDefinitionChanged"] {
                 event.event_kind = change;
                 event.resource_id = id;
                 assert!(group.affected_by(&event));
@@ -1014,6 +1089,93 @@ mod tests {
             event.platform_id = None;
             assert!(group.affected_by(&event));
         }
+    }
+
+    #[test]
+    fn binding_usage_changes_only_invalidate_visible_consumers() {
+        let group = Group::parse("bindings").unwrap();
+        let id = Uuid::now_v7();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: None,
+            resource_type: "Binding",
+            resource_id: id,
+            event_kind: "resourceBindingChanged",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        assert!(group.affected_by(&event));
+        for (resource, kind) in [
+            ("Deployment", "updated"),
+            ("Stack", "applied"),
+            ("SwarmService", "deleted"),
+            ("BackupRepository", "resourceChanged"),
+            ("Build", "ownerChanged"),
+        ] {
+            event.resource_type = resource;
+            event.event_kind = kind;
+            assert!(group.affected_by(&event));
+        }
+        event.event_kind = "buildLogs";
+        assert!(!group.affected_by(&event));
+
+        let mut sub = GroupSubscription::new(group);
+        let secret = Uuid::now_v7();
+        let snapshot = |owner, visible| GroupSnapshot {
+            scope: Some(SnapshotScope::BindingUsage {
+                owner,
+                resources: if visible {
+                    BTreeMap::from([(
+                        id,
+                        vec![citadel_bindings::BindingUse {
+                            binding_id: None,
+                            secret_id: Some(secret),
+                            resource_type: "Stack".into(),
+                            resource_id: id,
+                            name: "example".into(),
+                        }],
+                    )])
+                } else {
+                    BTreeMap::new()
+                },
+            }),
+            ..Default::default()
+        };
+        assert_eq!(sub.apply(snapshot(None, false), 10).unwrap().len(), 1);
+        assert!(sub.apply(snapshot(Some(id), false), 10).unwrap().is_empty());
+        let changes = sub.apply(snapshot(Some(id), true), 10).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].target, "GlobalBindingsChanged");
+        assert_eq!(changes[0].arguments, vec![Value::Null]);
+        assert!(
+            sub.apply(snapshot(Some(Uuid::now_v7()), false), 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(sub.apply(snapshot(Some(id), true), 10).unwrap().is_empty());
+        assert_eq!(sub.apply(snapshot(Some(id), false), 10).unwrap().len(), 1);
+        assert!(sub.apply(snapshot(None, false), 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn global_bindings_ignore_private_workload_changes() {
+        let group = Group::parse("bindings").unwrap();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: None,
+            resource_type: "Binding",
+            resource_id: Uuid::nil(),
+            event_kind: "resourceBindingChanged",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        assert!(group.affected_by(&event));
+        event.event_kind = "secretDefinitionChanged";
+        assert!(group.affected_by(&event));
+        event.resource_id = Uuid::now_v7();
+        assert!(!group.affected_by(&event));
     }
 
     #[test]

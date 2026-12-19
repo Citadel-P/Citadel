@@ -40,28 +40,11 @@ pub fn validate_binding(input: BindingValidation<'_>) -> Result<(), BindingError
                         .to_owned(),
                 ));
             }
-            match input.delivery {
-                Some(SecretDeliveryMode::EnvironmentVariable) if input.target_path.is_some() => {
-                    return Err(BindingError::Validation(
-                        "Environment variable Secrets cannot define a target path.".to_owned(),
-                    ));
-                }
-                Some(SecretDeliveryMode::MountedFile) => {
-                    validate_target_path(input.target_path)?;
-                }
-                Some(SecretDeliveryMode::NativePlatformSecret) => {
-                    return Err(BindingError::Validation(
-                        "Native platform Secret delivery is not supported yet.".to_owned(),
-                    ));
-                }
-                _ => {}
-            }
-            if input.scope == ResourceBindingScope::Global
-                && input.delivery != Some(SecretDeliveryMode::EnvironmentVariable)
+            if input.delivery != Some(SecretDeliveryMode::EnvironmentVariable)
+                || input.target_path.is_some()
             {
                 return Err(BindingError::Validation(
-                    "Only environment variable Secret delivery is supported for global bindings."
-                        .to_owned(),
+                    "Only environment variable delivery is supported.".into(),
                 ));
             }
         }
@@ -69,40 +52,23 @@ pub fn validate_binding(input: BindingValidation<'_>) -> Result<(), BindingError
     Ok(())
 }
 
-fn validate_target_path(target_path: Option<&str>) -> Result<(), BindingError> {
-    let Some(path) = target_path.filter(|path| !path.trim().is_empty()) else {
-        return Err(BindingError::Validation(
-            "Mounted file Secrets require a target path.".to_owned(),
-        ));
-    };
-    let path = path.trim();
-    if !path.starts_with('/')
-        || path.contains('\\')
-        || path == "/"
-        || path.ends_with('/')
-        || path.split('/').any(|segment| matches!(segment, "." | ".."))
-        || matches!(path, "/etc/passwd" | "/etc/shadow")
-        || ["/proc/", "/sys/", "/dev/"]
-            .iter()
-            .any(|prefix| path.starts_with(prefix))
-    {
-        return Err(BindingError::Validation(
-            "Mounted file Secret target path is not a safe absolute container file path."
-                .to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 impl ExternalSecretInput {
-    pub fn validate(&self) -> Result<(), BindingError> {
-        validate_external_secret(
-            &self.name,
-            self.provider_id,
-            &self.external_path,
-            &self.external_key,
-            self.external_version,
-        )
+    pub fn normalized(&self) -> Result<Self, BindingError> {
+        validate_name(&self.name, "Secret")?;
+        let reference = VaultReference {
+            credential_id: self.credential_id,
+            external_path: self.external_path.clone(),
+            external_key: self.external_key.clone(),
+            external_version: self.external_version,
+        }
+        .normalized()?;
+        Ok(Self {
+            name: self.name.trim().into(),
+            credential_id: reference.credential_id,
+            external_path: reference.external_path,
+            external_key: reference.external_key,
+            external_version: reference.external_version,
+        })
     }
 }
 
@@ -110,9 +76,14 @@ impl ExternalSecretPatch {
     pub fn merge(&self, current: &SecretDefinition) -> Result<ExternalSecretInput, BindingError> {
         let merged = ExternalSecretInput {
             name: self.name.clone().unwrap_or_else(|| current.name.clone()),
-            provider_id: self.provider_id.or(current.provider_id).ok_or_else(|| {
-                BindingError::Validation("External Secrets require a Secret provider.".to_owned())
-            })?,
+            credential_id: self
+                .credential_id
+                .or(current.credential_id)
+                .ok_or_else(|| {
+                    BindingError::Validation(
+                        "External Secrets require a Secret provider.".to_owned(),
+                    )
+                })?,
             external_path: self
                 .external_path
                 .clone()
@@ -127,90 +98,7 @@ impl ExternalSecretPatch {
                 .external_version
                 .merge_optional(current.external_version.as_ref()),
         };
-        merged.validate()?;
-        Ok(merged)
-    }
-}
-
-pub(crate) fn validate_external_secret(
-    name: &str,
-    provider_id: Uuid,
-    path: &str,
-    key: &str,
-    version: Option<i32>,
-) -> Result<(), BindingError> {
-    validate_name(name, "Secret")?;
-    let mut chars = name.chars();
-    let valid_name = chars
-        .next()
-        .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
-        && chars.all(|character| character == '_' || character.is_ascii_alphanumeric());
-    if !valid_name {
-        return Err(BindingError::Validation(
-            "Secret name must be a valid environment variable name.".to_owned(),
-        ));
-    }
-    if provider_id.is_nil()
-        || path.trim().is_empty()
-        || path.len() > 512
-        || key.trim().is_empty()
-        || key.len() > 256
-        || version.is_some_and(|value| value <= 0)
-    {
-        return Err(BindingError::Validation(
-            "External Secrets require a provider, path, and key within the supported limits; their version must be greater than zero.".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-pub fn validate_provider(name: &str, address: &str, mount_path: &str) -> Result<(), BindingError> {
-    validate_name(name, "Secret provider")?;
-    let valid_address = address.starts_with("http://") || address.starts_with("https://");
-    if !valid_address || mount_path.trim_matches('/').is_empty() {
-        return Err(BindingError::Validation(
-            "Vault address must be an absolute HTTP or HTTPS URL and mount path is required."
-                .to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-/// Stored credentials may only be reused for their configured endpoint, including
-/// its scheme and path. Require an explicit credential when moving the provider.
-pub fn validate_provider_token_reuse(
-    current: &str,
-    requested: &str,
-    replacement_supplied: bool,
-) -> Result<(), BindingError> {
-    if !replacement_supplied
-        && current.trim().trim_end_matches('/') != requested.trim().trim_end_matches('/')
-    {
-        return Err(BindingError::Validation(
-            "Enter a Vault token when changing the provider address.".into(),
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod provider_credential_tests {
-    use super::*;
-
-    #[test]
-    fn stored_credentials_are_bound_to_the_entire_endpoint() {
-        let current = "https://vault.example/team";
-        assert!(
-            validate_provider_token_reuse(current, " https://vault.example/team/ ", false).is_ok()
-        );
-        for other in [
-            "https://other.example/team",
-            "http://vault.example/team",
-            "https://vault.example/other",
-        ] {
-            assert!(validate_provider_token_reuse(current, other, false).is_err());
-            assert!(validate_provider_token_reuse(current, other, true).is_ok());
-        }
+        merged.normalized()
     }
 }
 
@@ -242,7 +130,7 @@ mod tests {
         assert!(
             validate_binding(input(
                 None,
-                Some(SecretDeliveryMode::MountedFile),
+                Some(SecretDeliveryMode::EnvironmentVariable),
                 Some("/proc/token"),
             ))
             .is_err()
@@ -250,10 +138,10 @@ mod tests {
         assert!(
             validate_binding(input(
                 None,
-                Some(SecretDeliveryMode::MountedFile),
+                Some(SecretDeliveryMode::EnvironmentVariable),
                 Some("/run/secrets/token"),
             ))
-            .is_ok()
+            .is_err()
         );
     }
 
@@ -272,7 +160,7 @@ mod tests {
         assert!(validate_binding(valid).is_ok());
         assert!(
             validate_binding(BindingValidation {
-                delivery: Some(SecretDeliveryMode::MountedFile),
+                delivery: Some(SecretDeliveryMode::EnvironmentVariable),
                 target_path: Some("/run/secrets/token"),
                 ..valid
             })
@@ -286,17 +174,22 @@ mod tests {
             id: Uuid::now_v7(),
             name: "TOKEN".into(),
             provider_type: SecretProviderType::VaultCompatibleKvV2,
-            provider_id: Some(Uuid::now_v7()),
+            credential_id: Some(Uuid::now_v7()),
             external_path: Some("services/citadel".into()),
             external_key: Some("token".into()),
             external_version: Some(3),
             created_at: Utc::now(),
+            updated_at: Utc::now(),
+            revision: "revision".into(),
+            credential_name: None,
+            global: true,
         };
-        let omitted: ExternalSecretPatch = serde_json::from_str("{}").unwrap();
+        let omitted: ExternalSecretPatch =
+            serde_json::from_str(r#"{"expected":"revision"}"#).unwrap();
         assert_eq!(omitted.merge(&current).unwrap().external_version, Some(3));
 
         let cleared: ExternalSecretPatch =
-            serde_json::from_str(r#"{"externalVersion":null}"#).unwrap();
+            serde_json::from_str(r#"{"expected":"revision","externalVersion":null}"#).unwrap();
         assert_eq!(cleared.merge(&current).unwrap().external_version, None);
     }
 }

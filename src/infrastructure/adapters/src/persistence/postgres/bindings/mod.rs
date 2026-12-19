@@ -1,12 +1,11 @@
 use chrono::Utc;
 use citadel_bindings::{
-    BindingError, BindingRepository, ExternalSecretInput, ExternalSecretPatch, NewResourceBinding,
-    ResourceBinding, ResourceBindingInput, ResourceBindingKind, ResourceBindingScope,
-    ResourceBindings, SecretDefinition, SecretDeliveryMode, SecretProvider, SecretProviderType,
-    StoredSecretProviderInput, StoredSecretProviderPatch,
+    BindingChange, BindingError, BindingRepository, BindingSource, ExternalSecretInput,
+    ExternalSecretPatch, ResourceBinding, ResourceBindingKind, ResourceBindingScope,
+    ResourceBindings, SecretDefinition, SecretDeliveryMode, SecretProviderType,
 };
 use futures_util::future::BoxFuture;
-use serde_json::{Value, json};
+
 use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
@@ -14,7 +13,11 @@ mod queries;
 use queries::*;
 mod rows;
 use rows::*;
+mod changes;
+pub(crate) mod lifecycle;
 mod repository;
+mod vault;
+mod workload;
 pub use repository::PostgresBindingRepository;
 
 pub mod secret_resolver;

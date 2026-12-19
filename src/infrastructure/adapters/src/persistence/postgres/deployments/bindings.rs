@@ -1,31 +1,28 @@
 use std::sync::Arc;
 
-use citadel_bindings::SecretProtector;
+use citadel_bindings::{ResourceBindingScope, SecretProtector, SecretValueError};
 use citadel_deployments::{
     DeploymentBindingResolverPort, DeploymentBindingSnapshot, DeploymentError,
     ResolvedDeploymentBinding, ResolvedDeploymentBindings,
 };
 use futures_util::future::BoxFuture;
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
 
 #[derive(Clone)]
 pub struct PostgresDeploymentBindingResolver {
-    pool: PgPool,
     secrets: PostgresSecretValueResolver,
 }
 
 impl PostgresDeploymentBindingResolver {
-    pub fn with_resolver(pool: PgPool, secrets: PostgresSecretValueResolver) -> Self {
-        Self { pool, secrets }
+    pub fn with_resolver(secrets: PostgresSecretValueResolver) -> Self {
+        Self { secrets }
     }
 
     pub fn new(pool: PgPool, protector: Arc<dyn SecretProtector>) -> Result<Self, DeploymentError> {
         Ok(Self {
-            pool: pool.clone(),
             secrets: PostgresSecretValueResolver::new(pool, protector)
                 .map_err(|error| DeploymentError::Storage(error.to_string()))?,
         })
@@ -33,6 +30,19 @@ impl PostgresDeploymentBindingResolver {
 }
 
 impl DeploymentBindingResolverPort for PostgresDeploymentBindingResolver {
+    fn verify<'a>(
+        &'a self,
+        target: Uuid,
+        evidence: &'a citadel_primitives::environment::BindingEvidence,
+    ) -> BoxFuture<'a, Result<(), DeploymentError>> {
+        Box::pin(async move {
+            self.secrets
+                .verify_workload(ResourceBindingScope::Deployment, target, evidence)
+                .await
+                .map_err(binding_error)
+        })
+    }
+
     fn resolve<'a>(
         &'a self,
         deployment_id: Uuid,
@@ -41,97 +51,42 @@ impl DeploymentBindingResolverPort for PostgresDeploymentBindingResolver {
         apply_version: Option<i64>,
     ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
         Box::pin(async move {
-            let effective = super::super::bindings::files::effective(
-                &self.pool,
-                "Deployment",
-                deployment_id,
-                referenced_names,
-                links,
-                true,
-            )
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| {
-                DeploymentError::Validation(super::super::bindings::files::REVIEW.into())
-            })?;
-            if let Some(version) = apply_version {
-                super::super::bindings::files::stage_sources(
-                    &self.pool,
-                    "Deployment",
+            let (bindings, evidence) = self
+                .secrets
+                .resolve_workload(
+                    ResourceBindingScope::Deployment,
                     deployment_id,
-                    version,
                     referenced_names,
                     links,
-                    &effective,
+                    apply_version,
                 )
                 .await
-                .map_err(storage)?;
-            }
-            let mut entries = Vec::with_capacity(effective.len());
-            for row in effective {
-                let name: String = row.try_get("name").map_err(storage)?;
-                let kind: String = row.try_get("kind").map_err(storage)?;
-                let scope: String = row.try_get("scope").map_err(storage)?;
-                let secret_id: Option<Uuid> = row.try_get("secretid").map_err(storage)?;
-                let delivery: Option<String> =
-                    row.try_get("secretdeliverymode").map_err(storage)?;
-                let target_path: Option<String> = row.try_get("targetpath").map_err(storage)?;
-                let secret = kind == "Secret";
-                let value = if secret {
-                    if delivery.as_deref() != Some("EnvironmentVariable") {
-                        return Err(DeploymentError::Validation(format!(
-                            "Secret '{name}' must use environment-variable delivery for a Deployment."
-                        )));
-                    }
-                    let secret_id = secret_id.ok_or_else(|| {
-                        DeploymentError::Validation(format!(
-                            "Secret binding '{name}' has no Secret reference."
-                        ))
-                    })?;
-                    self.secrets
-                        .resolve(secret_id, "Deployment", deployment_id)
-                        .await
-                        .map_err(|error| {
-                            DeploymentError::Validation(format!(
-                                "Secret '{name}' could not be resolved: {error}"
-                            ))
-                        })?
-                } else {
-                    Zeroizing::new(
-                        row.try_get::<Option<String>, _>("value")
-                            .map_err(storage)?
-                            .ok_or_else(|| {
-                                DeploymentError::Validation(format!(
-                                    "Variable '{name}' has no value."
-                                ))
-                            })?,
-                    )
-                };
-                let snapshot = DeploymentBindingSnapshot {
-                    name: name.clone(),
-                    kind: kind.clone(),
-                    scope,
-                    value: if secret {
-                        "********".to_owned()
-                    } else {
-                        value.to_string()
+                .map_err(binding_error)?;
+            let entries = bindings
+                .into_iter()
+                .map(|binding| ResolvedDeploymentBinding {
+                    snapshot: DeploymentBindingSnapshot {
+                        value: binding.snapshot_value(),
+                        name: binding.name.clone(),
+                        kind: binding.kind,
+                        scope: binding.scope,
+                        secret_id: binding.secret_id,
+                        secret_delivery_mode: binding.delivery,
+                        target_path: binding.target_path,
                     },
-                    secret_id,
-                    secret_delivery_mode: delivery,
-                    target_path,
-                };
-                entries.push(ResolvedDeploymentBinding {
-                    name,
-                    value,
-                    secret,
-                    snapshot,
-                });
-            }
-            Ok(ResolvedDeploymentBindings { entries })
+                    name: binding.name,
+                    value: binding.value,
+                    secret: binding.secret_id.is_some(),
+                })
+                .collect();
+            Ok(ResolvedDeploymentBindings { entries, evidence })
         })
     }
 }
 
-fn storage(error: impl std::fmt::Display) -> DeploymentError {
-    DeploymentError::Storage(error.to_string())
+fn binding_error(error: SecretValueError) -> DeploymentError {
+    match error {
+        SecretValueError::Storage(message) => DeploymentError::Storage(message),
+        _ => DeploymentError::Validation(error.to_string()),
+    }
 }

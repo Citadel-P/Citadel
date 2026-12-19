@@ -1,8 +1,4 @@
 import {
-  ResourceBindingKind,
-  SecretDeliveryMode,
-  type ResourceBindingInput,
-  type NewResourceBinding,
   type SecretDefinitionView,
   type ExternalSecretInput,
   type TestExternalSecretInput,
@@ -10,67 +6,22 @@ import {
 
 export const EXTERNAL_SECRET_INPUT: ExternalSecretInput = {
   name: '',
-  providerId: '',
+  credentialId: '',
   externalPath: '',
   externalKey: '',
   externalVersion: null,
 };
 
-export const newVariableInput = (): NewResourceBinding => ({
-  name: '',
-  kind: ResourceBindingKind.Variable,
-  value: '',
-  secretId: null,
-  secretDeliveryMode: null,
-  targetPath: null,
-});
-
-export const newSecretInput = (secret?: SecretDefinitionView): NewResourceBinding => ({
-  name: secret?.name ?? '',
-  kind: ResourceBindingKind.Secret,
-  value: null,
-  secretId: secret?.id ?? null,
-  secretDeliveryMode: SecretDeliveryMode.EnvironmentVariable,
-  targetPath: null,
-});
-
-export const normalizeEntryInput = (entry: NewResourceBinding): NewResourceBinding => ({
-  name: entry.name,
-  kind: entry.kind,
-  value: entry.kind === ResourceBindingKind.Variable ? (entry.value ?? '') : null,
-  secretId: entry.kind === ResourceBindingKind.Secret ? entry.secretId : null,
-  secretDeliveryMode:
-    entry.kind === ResourceBindingKind.Secret
-      ? (entry.secretDeliveryMode ?? SecretDeliveryMode.EnvironmentVariable)
-      : null,
-  targetPath: entry.kind === ResourceBindingKind.Secret ? (entry.targetPath ?? null) : null,
-});
-
-export const toUpdateInput = (id: string, entry: NewResourceBinding): ResourceBindingInput => ({
-  id,
-  ...normalizeEntryInput(entry),
-});
-
-export const hasDuplicateEntryName = (entries: NewResourceBinding[]): boolean => {
-  const names = new Set<string>();
-  for (const entry of entries) {
-    const name = entry.name.trim().toLowerCase();
-    if (names.has(name)) return true;
-    names.add(name);
-  }
-
-  return false;
-};
-
 export const normalizeExternalSecretInput = (input: ExternalSecretInput): ExternalSecretInput => ({
   ...input,
-  externalPath: input.externalPath.trim().replace(/^\/+|\/+$/g, ''),
+  externalPath: input.externalPath.replace(/^[\s/]+|[\s/]+$/g, ''),
+  externalKey: input.externalKey.trim(),
   externalVersion: input.externalVersion ?? null,
 });
 
 export const toExternalSecretInput = (secret: SecretDefinitionView): ExternalSecretInput => ({
   name: secret.name,
-  providerId: secret.providerId ?? '',
+  credentialId: secret.credentialId ?? '',
   externalPath: secret.externalPath ?? '',
   externalKey: secret.externalKey ?? '',
   externalVersion: secret.externalVersion ?? null,
@@ -79,9 +30,31 @@ export const toExternalSecretInput = (secret: SecretDefinitionView): ExternalSec
 export const toExternalSecretTestInput = (input: ExternalSecretInput): TestExternalSecretInput => {
   const normalized = normalizeExternalSecretInput(input);
   return {
-    providerId: normalized.providerId,
+    credentialId: normalized.credentialId,
     externalPath: normalized.externalPath,
     externalKey: normalized.externalKey,
     externalVersion: normalized.externalVersion,
   };
 };
+
+export const bindingSources = ['Citadel', 'Vault / OpenBao', 'Restricted'];
+
+export function bindingSource(secret?: SecretDefinitionView) {
+  if (secret?.providerType === 'InternalEncrypted') return 'Citadel';
+  return secret?.credentialId ? 'Vault / OpenBao' : 'Restricted';
+}
+
+export function savedSecretLabel(secret: SecretDefinitionView, localScope = 'Local') {
+  const connection = secret.credentialName ?? bindingSource(secret);
+  const scope = secret.global ? 'Global' : localScope;
+  return [
+    secret.name,
+    connection,
+    scope,
+    secret.externalPath,
+    secret.externalKey,
+    secret.externalVersion ? 'v' + secret.externalVersion : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}

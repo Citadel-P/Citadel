@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub(crate) struct GlobalBindingsResponse {
     #[serde(flatten)]
     pub(crate) bindings: ResourceBindingsView,
+    pub(crate) usage: Vec<BindingUseView>,
     pub(crate) capabilities: ResourceCapabilitiesView,
 }
 
@@ -21,12 +22,6 @@ pub(crate) struct GlobalBindingsResponse {
 pub(crate) struct SecretDefinitionsResponse {
     pub(crate) secrets: Vec<SecretDefinitionView>,
     pub(crate) capabilities: ResourceCapabilitiesView,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SecretProvidersResponse {
-    pub(crate) providers: Vec<SecretProviderView>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -47,6 +42,12 @@ pub struct ResourceBindingView {
     #[schema(required = true)]
     pub target_path: Option<String>,
     pub is_inherited: bool,
+    pub revision: String,
+    pub secret_revision: Option<String>,
+    pub inherited_secret_revision: Option<String>,
+    pub inherited_secret_id: Option<Uuid>,
+    pub inherited_kind: Option<ResourceBindingKind>,
+    pub inherited_revision: Option<String>,
 }
 
 impl From<ResourceBindingView> for citadel_bindings::ResourceBinding {
@@ -62,6 +63,12 @@ impl From<ResourceBindingView> for citadel_bindings::ResourceBinding {
             secret_delivery_mode: value.secret_delivery_mode.map(|item| item.into()),
             target_path: value.target_path,
             is_inherited: value.is_inherited,
+            revision: value.revision,
+            secret_revision: value.secret_revision,
+            inherited_secret_revision: value.inherited_secret_revision,
+            inherited_secret_id: value.inherited_secret_id,
+            inherited_kind: value.inherited_kind.map(Into::into),
+            inherited_revision: value.inherited_revision,
         }
     }
 }
@@ -79,6 +86,12 @@ impl From<citadel_bindings::ResourceBinding> for ResourceBindingView {
             secret_delivery_mode: value.secret_delivery_mode.map(|item| item.into()),
             target_path: value.target_path,
             is_inherited: value.is_inherited,
+            revision: value.revision,
+            secret_revision: value.secret_revision,
+            inherited_secret_revision: value.inherited_secret_revision,
+            inherited_secret_id: value.inherited_secret_id,
+            inherited_kind: value.inherited_kind.map(Into::into),
+            inherited_revision: value.inherited_revision,
         }
     }
 }
@@ -123,7 +136,7 @@ pub struct SecretDefinitionView {
     pub name: String,
     pub provider_type: SecretProviderType,
     #[schema(required = true)]
-    pub provider_id: Option<Uuid>,
+    pub credential_id: Option<Uuid>,
     #[schema(required = true)]
     pub external_path: Option<String>,
     #[schema(required = true)]
@@ -131,6 +144,10 @@ pub struct SecretDefinitionView {
     #[schema(required = true)]
     pub external_version: Option<i32>,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub revision: String,
+    pub credential_name: Option<String>,
+    pub global: bool,
 }
 
 impl From<SecretDefinitionView> for citadel_bindings::SecretDefinition {
@@ -139,11 +156,15 @@ impl From<SecretDefinitionView> for citadel_bindings::SecretDefinition {
             id: value.id,
             name: value.name,
             provider_type: value.provider_type.into(),
-            provider_id: value.provider_id,
+            credential_id: value.credential_id,
             external_path: value.external_path,
             external_key: value.external_key,
             external_version: value.external_version,
             created_at: value.created_at,
+            updated_at: value.updated_at,
+            revision: value.revision,
+            credential_name: value.credential_name,
+            global: value.global,
         }
     }
 }
@@ -154,48 +175,39 @@ impl From<citadel_bindings::SecretDefinition> for SecretDefinitionView {
             id: value.id,
             name: value.name,
             provider_type: value.provider_type.into(),
-            provider_id: value.provider_id,
+            credential_id: value.credential_id,
             external_path: value.external_path,
             external_key: value.external_key,
             external_version: value.external_version,
             created_at: value.created_at,
+            updated_at: value.updated_at,
+            revision: value.revision,
+            credential_name: value.credential_name,
+            global: value.global,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct SecretProviderView {
-    pub id: Uuid,
-    pub name: String,
-    pub provider_type: SecretProviderType,
-    pub address: String,
-    pub mount_path: String,
-    pub created_at: DateTime<Utc>,
+pub(crate) struct BindingUseView {
+    #[schema(required = true)]
+    binding_id: Option<Uuid>,
+    #[schema(required = true)]
+    secret_id: Option<Uuid>,
+    resource_type: String,
+    resource_id: Uuid,
+    name: String,
 }
 
-impl From<SecretProviderView> for citadel_bindings::SecretProvider {
-    fn from(value: SecretProviderView) -> Self {
+impl From<citadel_bindings::BindingUse> for BindingUseView {
+    fn from(value: citadel_bindings::BindingUse) -> Self {
         Self {
-            id: value.id,
+            binding_id: value.binding_id,
+            secret_id: value.secret_id,
+            resource_type: value.resource_type,
+            resource_id: value.resource_id,
             name: value.name,
-            provider_type: value.provider_type.into(),
-            address: value.address,
-            mount_path: value.mount_path,
-            created_at: value.created_at,
-        }
-    }
-}
-
-impl From<citadel_bindings::SecretProvider> for SecretProviderView {
-    fn from(value: citadel_bindings::SecretProvider) -> Self {
-        Self {
-            id: value.id,
-            name: value.name,
-            provider_type: value.provider_type.into(),
-            address: value.address,
-            mount_path: value.mount_path,
-            created_at: value.created_at,
         }
     }
 }

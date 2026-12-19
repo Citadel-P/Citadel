@@ -251,6 +251,14 @@ pub(crate) async fn reconcile(
                     ActivityEventInfo::swarm_service_deleted(service),
                     ActivityStatus::Success,
                 ));
+                crate::persistence::postgres::bindings::lifecycle::remove_workload(
+                    tx,
+                    actor,
+                    citadel_bindings::ResourceBindingScope::SwarmService,
+                    id,
+                )
+                .await
+                .map_err(storage)?;
                 sqlx::query("DELETE FROM swarmservices WHERE id=$1")
                     .bind(id)
                     .execute(&mut **tx)
