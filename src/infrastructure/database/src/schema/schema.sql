@@ -4901,8 +4901,9 @@ ALTER TABLE resourcebindings ADD CONSTRAINT binding_target CHECK ((scope='Global
     ADD CONSTRAINT binding_delivery CHECK (targetpath IS NULL AND
         (secretdeliverymode IS NULL OR secretdeliverymode='EnvironmentVariable'));
 
-ALTER TABLE secretusegrants ADD COLUMN ownerbindingid uuid;
-CREATE INDEX ix_inline_owner ON secretusegrants(ownerbindingid) WHERE ownerbindingid IS NOT NULL;
+ALTER TABLE secretdefinitions ADD COLUMN isinline boolean NOT NULL DEFAULT false;
+ALTER TABLE secretusegrants ADD COLUMN consumerowned boolean NOT NULL DEFAULT false;
+CREATE INDEX ix_secretusegrants_target ON secretusegrants (scope, resourceid, secretid);
 
 CREATE OR REPLACE FUNCTION workload_binding_sources(workload text, owner_id uuid, keys text[]) RETURNS TABLE(id uuid, name text, kind text, scope text, value text, secretid uuid, secretdeliverymode text, targetpath text, allowed boolean, revision jsonb)
     LANGUAGE sql STABLE
@@ -4947,16 +4948,6 @@ CREATE OR REPLACE FUNCTION workload_binding_sources(workload text, owner_id uuid
 $$;
 
 DROP TABLE secretproviders;
-
-ALTER TABLE secretdefinitions ADD COLUMN isinline boolean NOT NULL DEFAULT false;
-ALTER TABLE secretusegrants ADD COLUMN consumerowned boolean NOT NULL DEFAULT false;
-
-UPDATE secretdefinitions d SET isinline=true
-WHERE EXISTS (SELECT FROM secretusegrants g WHERE g.secretid=d.id AND g.ownerbindingid IS NOT NULL);
-UPDATE secretusegrants SET consumerowned=true WHERE ownerbindingid IS NOT NULL;
-ALTER TABLE secretusegrants DROP COLUMN ownerbindingid;
-
-CREATE INDEX ix_secretusegrants_target ON secretusegrants (scope, resourceid, secretid);
 
 INSERT INTO permissions (id, permissionlevel, resourcetype, roleid, specificpermissions)
 VALUES ('4c64f607-ab83-478b-b740-2ab141ebad26', 1, 11, '30000000-0000-0000-0000-000000000002', 0);

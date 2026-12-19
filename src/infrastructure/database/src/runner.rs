@@ -381,12 +381,7 @@ mod tests {
                 .iter()
                 .map(|migration| migration.file)
                 .collect::<Vec<_>>(),
-            [
-                "0001_initial.sql",
-                "0002_secret_credentials.sql",
-                "0003_secret_grant_lifecycle.sql",
-                "0004_operator_binding_read.sql"
-            ]
+            ["0001_initial.sql", "0002_secret_credentials.sql"]
         );
         for migration in MIGRATIONS {
             assert_eq!(

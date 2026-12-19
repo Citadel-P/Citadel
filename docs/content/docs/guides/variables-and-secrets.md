@@ -65,6 +65,9 @@ Examples:
 
 In **Bindings**, create a secret named `POSTGRES_PASSWORD`. The table shows variable values and masks secrets.
 
+![Stack bindings in the All view with three local keys, a masked POSTGRES_PASSWORD and an inherited DB_HOST](../../../public/screenshots/stack-bindings.png)
+![Stack bindings in the All view with three local keys, a masked POSTGRES_PASSWORD and an inherited DB_HOST](../../../public/screenshots/stack-bindings-dark.png)
+
 Your compose file references the secret key:
 
 ```yaml

@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 2,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "fe8095a6ddc4ca6165ac82010abf039326aab0b9705c86439602eee738014112"
+    "sha256": "1b9e89617de2ef633bebd5f0196ea0aeba371b86b314aab138bb19e2d8a229c7"
   },
   "migrations": [
     {
@@ -17,23 +17,7 @@
       "id": "0002",
       "name": "secret_credentials",
       "file": "0002_secret_credentials.sql",
-      "sha256": "0829b693e037619f89591166e74c532f09be4be1adabe9a8c552bf625209e823",
-      "transactional": true,
-      "generatedBy": "citadel-xtask-v1"
-    },
-    {
-      "id": "0003",
-      "name": "secret_grant_lifecycle",
-      "file": "0003_secret_grant_lifecycle.sql",
-      "sha256": "7cb40f06cd5f9a7900d658146ab9d43373b545c67aae1191a555f7bc32cbb6ff",
-      "transactional": true,
-      "generatedBy": "citadel-xtask-v1"
-    },
-    {
-      "id": "0004",
-      "name": "operator_binding_read",
-      "file": "0004_operator_binding_read.sql",
-      "sha256": "e96e71c2352ed8673690ae494df6e898d053b4b556e349f9f9632b4873eaed86",
+      "sha256": "13154f40f4d3521f4c344d6a73f714d6f58f46a67e2c0429591770ecc7fc1134",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

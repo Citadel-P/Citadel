@@ -41,11 +41,14 @@ and [S3 application key permissions](https://www.backblaze.com/docs/cloud-storag
 
 Open **Configuration → Bindings** and select **Add Binding → Secret**. Choose **Citadel encrypted secret**. Enter a name and value and save each row. These global secrets can be reused by other authorized workloads.
 
+![Adding B2_APPLICATION_KEY as a Citadel encrypted secret with the value masked](../../../public/screenshots/backblaze-secret.png)
+![Adding B2_APPLICATION_KEY as a Citadel encrypted secret with the value masked](../../../public/screenshots/backblaze-secret-dark.png)
+
 | Secret name | Value to store | Repository field |
 | --- | --- | --- |
-| `b2-key-id` | Backblaze **keyID** | **Access Key Secret** |
-| `b2-application-key` | Backblaze **applicationKey** | **Secret Key Secret** |
-| `restic-password` | A new, strong password generated for this repository | **Password Secret** |
+| `B2_KEY_ID` | Backblaze **keyID** | **Access Key Secret** |
+| `B2_APPLICATION_KEY` | Backblaze **applicationKey** | **Secret Key Secret** |
+| `RESTIC_PASSWORD` | A new, strong password generated for this repository | **Password Secret** |
 
 > **Keep the Restic password outside Citadel too.** Save it in a password
 > manager along with the bucket, endpoint and prefix. If you lose the only
@@ -53,6 +56,9 @@ Open **Configuration → Bindings** and select **Add Binding → Secret**. Choos
 > working B2 credentials alone cannot decrypt your snapshots.
 
 Check that each value is masked. In the next step, select the saved secrets by name.
+
+![Global Bindings showing B2_KEY_ID, B2_APPLICATION_KEY and RESTIC_PASSWORD as masked secrets](../../../public/screenshots/backblaze-bindings.png)
+![Global Bindings showing B2_KEY_ID, B2_APPLICATION_KEY and RESTIC_PASSWORD as masked secrets](../../../public/screenshots/backblaze-bindings-dark.png)
 
 ## 3. Connect the bucket
 
