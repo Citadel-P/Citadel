@@ -1,3 +1,4 @@
+import { serializeData } from '@/lib/serialize-data';
 import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -21,7 +22,7 @@ import {
 import { ResourceType } from '@/api/types';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useResourceFilter, useTaskSheet } from '@/lib/atoms';
-import { useAppContext } from '@/lib/context/app-context';
+import { useAlertFeed, usePlatformContext } from '@/lib/context/app-context';
 import { ActorCell, TargetCell, ResourceSelectorField } from '@/components/custom/common';
 import { StateBadge, isFailedRunStatus } from '@/components/custom/state-badge';
 import { useMutate, useRead, useStreamProgress } from '@/lib/hooks';
@@ -58,7 +59,7 @@ import {
   SwarmServiceProgressItem,
   NodeAgentProgress,
 } from '@/api/generated/api.types';
-import { formatActivityEvent, formatActivityTitle, serializeData } from '@/lib/utils';
+import { formatActivityEvent, formatActivityTitle } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -77,7 +78,7 @@ import { DockerTaskProgress, type DockerOperation } from './docker-task-progress
 import { BackupRunSheet } from './backup-run-sheet';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { LogViewer } from '@/components/custom/log-viewer';
+import { TaskLogs } from './task-progress';
 
 interface PullImageParams {
   platformId?: string;
@@ -197,7 +198,7 @@ function TaskStreamLayout({ title, refName, type, state, dockerProgress, stages,
         />
       ) : (
         <div className="pt-0 pb-4 px-4">
-          <LogViewer logs={state.logs} autoScroll enableSearch={false} />
+          <TaskLogs logs={state.logs} autoScroll enableSearch={false} />
         </div>
       )}
     </>
@@ -256,7 +257,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
 
 function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   const { data, isLoading } = useRead('getAlertEvent', { id: alertEventId });
-  const { liveAlertEvents } = useAppContext();
+  const { liveAlertEvents } = useAlertFeed();
   const { mutateAsync: acknowledgeAlertEvents, isPending: isAcknowledging } = useMutate('acknowledgeAlertEvents');
   const { mutateAsync: resolveAlertEvents, isPending: isResolving } = useMutate('resolveAlertEvents');
 
@@ -533,6 +534,14 @@ function overrideChanges(info: Pick<InfoOf<'DeploymentSecurityOverridesChanged'>
   );
 }
 
+function renderRename(resource: string, { oldName, newName }: { oldName: string; newName: string }) {
+  return (
+    <span className="text-sm text-muted-foreground">
+      {resource} renamed from <b>{oldName}</b> to <b>{newName}</b>.
+    </span>
+  );
+}
+
 const activityInfoRenderers: ActivityInfoRendererMap = {
   DashboardCreated: (info, activity) => (
     <div className="flex flex-col gap-4">
@@ -651,17 +660,9 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   DeploymentOperationRejected: renderOperationRejected,
   DeploymentDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
 
-  DeploymentRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Deployment renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  DeploymentRenamed: (info) => renderRename('Deployment', info),
 
-  ServiceAccountRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Service Account renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  ServiceAccountRenamed: (info) => renderRename('Service Account', info),
 
   UserCreated: (info, activity) => (
     <SpecViewer spec={info.user} resourceId={activity.resourceId} title="Initial access configuration" />
@@ -674,11 +675,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </div>
   ),
 
-  UserRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      User renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  UserRenamed: (info) => renderRename('User', info),
 
   UserDeleted: (info, activity) => (
     <SpecViewer spec={info.user} resourceId={activity.resourceId} title="Deleted access configuration" />
@@ -692,11 +689,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <MonacoDiff original={info.oldTeam} modified={info.newTeam} format="json" title="Access changes" />
   ),
 
-  TeamRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Team renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  TeamRenamed: (info) => renderRename('Team', info),
 
   TeamDeleted: (info, activity) => (
     <SpecViewer spec={info.team} resourceId={activity.resourceId} title="Deleted access configuration" />
@@ -710,11 +703,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <MonacoDiff original={info.oldRole} modified={info.newRole} format="json" title="Permission changes" />
   ),
 
-  RoleRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Role renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  RoleRenamed: (info) => renderRename('Role', info),
 
   RoleDeleted: (info, activity) => (
     <SpecViewer spec={info.role} resourceId={activity.resourceId} title="Deleted permission configuration" />
@@ -821,11 +810,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   StackPaused: (info) => <KeyValueBlock label="Container IDs" value={info.containerIds} />,
   StackWebhookReceived: (info) => <WebhookActivityDetails info={info} />,
 
-  StackRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Deployment renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  StackRenamed: (info) => renderRename('Stack', info),
   StackDeleted: (info, activity) => (
     <SpecViewer spec={info.stack} resourceId={activity.resourceId} title="Deleted configuration" />
   ),
@@ -850,11 +835,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     />
   ),
 
-  BuildRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Build renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  BuildRenamed: (info) => renderRename('Build', info),
 
   BuildDeleted: (info, activity) => (
     <SpecViewer
@@ -917,11 +898,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <MonacoDiff original={info.oldPool} modified={info.newPool} format="yaml" title="Configuration changes" />
   ),
 
-  BuildAgentPoolRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Build pool renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  BuildAgentPoolRenamed: (info) => renderRename('Build pool', info),
 
   BuildAgentPoolDeleted: (info, activity) => (
     <SpecViewer spec={info.pool} resourceId={activity.resourceId} title="Deleted configuration" />
@@ -945,11 +922,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <SpecViewer spec={info.alertRule} resourceId={activity.resourceId} title="Initial configuration" />
   ),
 
-  AlertRuleRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Alert rule renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  AlertRuleRenamed: (info) => renderRename('Alert rule', info),
 
   PlatformCreated: (info, activity) => (
     <SpecViewer spec={info.platform} resourceId={activity.resourceId} title="Initial configuration" />
@@ -978,11 +951,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </span>
   ),
 
-  PlatformRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Platform renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  PlatformRenamed: (info) => renderRename('Platform', info),
 
   PlatformNodeAgentLifecycle: (info) => (
     <div className="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -1006,11 +975,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <SpecViewer spec={info.registry} resourceId={activity.resourceId} title="Deleted configuration" />
   ),
 
-  RegistryRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Container Registry renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  RegistryRenamed: (info) => renderRename('Container Registry', info),
 
   GitRepoCreated: (info, activity) => (
     <SpecViewer spec={info.gitRepo} resourceId={activity.resourceId} title="Initial configuration" />
@@ -1024,11 +989,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <SpecViewer spec={info.gitRepo} resourceId={activity.resourceId} title="Deleted configuration" />
   ),
 
-  GitRepoRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Git Repository renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  GitRepoRenamed: (info) => renderRename('Git Repository', info),
 
   GitRepoCloned: (info, activity) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
@@ -1066,11 +1027,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <MonacoDiff original={info.oldProvider} modified={info.newProvider} format="json" title="Configuration changes" />
   ),
 
-  OidcProviderRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      OIDC provider renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  OidcProviderRenamed: (info) => renderRename('OIDC provider', info),
 
   OidcProviderDeleted: (info, activity) => (
     <SpecViewer spec={info.provider} resourceId={activity.resourceId} title="Deleted configuration" />
@@ -1087,11 +1044,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <MonacoDiff original={info.oldScript} modified={info.newScript} format="json" title="Configuration changes" />
   ),
 
-  ScriptRenamed: (info) => (
-    <span className="text-sm text-muted-foreground">
-      Script renamed from <b>{info.oldName}</b> to <b>{info.newName}</b>.
-    </span>
-  ),
+  ScriptRenamed: (info) => renderRename('Script', info),
 
   ScriptDeleted: (info, activity) => (
     <SpecViewer spec={info.script} resourceId={activity.resourceId} title="Deleted configuration" />
@@ -1548,7 +1501,7 @@ function PullImageAttempt({
   const [registry, setRegistry] = useState<Pick<AuthorizedRegistryView, 'id' | 'name'>>();
   const state = useImagePullProgress(payload);
   const queryClient = useQueryClient();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const platformId = payload.platformId ?? currentPlatform?.id;
   useEffect(() => {
     if (state.isSuccess && !state.error)
@@ -1907,7 +1860,7 @@ export const TaskSheet = memo(function TaskSheet({ type, onClose }: { type: Reso
 export default TaskSheet;
 
 function useImagePullProgress(params: PullImageParams) {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [registryFilter] = useResourceFilter<{ item: AuthorizedRegistryView }>('Registry');
 
   const registryId = params.sourceImageId ? params.registryId : (params.registryId ?? registryFilter?.item?.id);

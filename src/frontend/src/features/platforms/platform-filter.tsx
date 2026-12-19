@@ -2,10 +2,11 @@ import { PlatformView } from '@/api/generated/api.types';
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { CommandGroup, CommandItem } from '@/components/ui/command';
 import { StateIndicator } from '@/components/custom/state-indicator';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { Check, Server } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useContext, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 const PLATFORM_QUERY_KEY = 'platformId';
@@ -31,19 +32,21 @@ export const useResourcePlatformFilter = () => {
 export const ResourcePlatformFilter = () => {
   const [open, setOpen] = useState(false);
   const { selectedPlatformId, setSelectedPlatformId } = useResourcePlatformFilter();
-  const { data, isLoading } = useRead('listPlatforms');
-  const platforms = useMemo(() => data?.data.platforms ?? [], [data?.data.platforms]);
-  const selectedPlatform = useMemo(
-    () => platforms.find((platform) => platform.id === selectedPlatformId),
-    [platforms, selectedPlatformId],
-  );
+  const shell = useContext(PlatformInventoryContext);
+  const { data, isLoading } = useRead('listPlatforms', undefined, {
+    enabled: (query) =>
+      !shell?.platformsLive &&
+      (!shell?.platforms?.length || !query.state.data?.data.platforms?.length || open || !!selectedPlatformId),
+  });
+  const platforms = shell?.platforms ?? data?.data.platforms;
+  const selectedPlatform = platforms?.find((platform) => platform.id === selectedPlatformId);
 
   const selectPlatform = (platform: PlatformView) => {
     setSelectedPlatformId(platform.id);
     setOpen(false);
   };
 
-  if (!isLoading && platforms.length === 0) return null;
+  if (!isLoading && !platforms?.length) return null;
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -57,14 +60,14 @@ export const ResourcePlatformFilter = () => {
       <ResourceFilterDropdown
         label="Platform"
         icon={Server}
-        disabled={isLoading}
+        disabled={isLoading && !platforms?.length}
         open={open}
         onOpenChange={setOpen}
         contentClassName="w-80"
         searchPlaceholder="Search platforms..."
         emptyMessage="No platforms found.">
         <CommandGroup>
-          {platforms.map((platform) => (
+          {platforms?.map((platform) => (
             <CommandItem
               key={platform.id}
               value={`${platform.name} ${platform.id}`}

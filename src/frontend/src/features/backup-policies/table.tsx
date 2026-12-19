@@ -1,3 +1,4 @@
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import {
   ActivityResourceType,
   BackupSourceSpec,
@@ -6,19 +7,16 @@ import {
   ResourceControlState,
 } from '@/api/generated/api.types';
 import { createResourceTargetColumn, type ResourceTargetValue } from '@/components/custom/resource-target-column';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { LastRunCell } from '@/components/custom/last-run-cell';
 import { Timestamp } from '@/components/custom/timestamp';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { TagChips } from '@/features/tags/components';
-import { useSelectedResources } from '@/lib/atoms';
+import { DataTable } from '@/components/ui/data-table';
+import { useSetSelectedResources } from '@/lib/atoms';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useRead } from '@/lib/hooks';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useAtomValue } from 'jotai';
 import { CalendarClock, Database, HardDrive } from 'lucide-react';
@@ -38,12 +36,9 @@ export function BackupPoliciesTable({
 }: {
   items: BackupPolicyListItem[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: BackupPolicyView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<BackupPolicyView>>;
 }) {
-  const [, setSelectedResources] = useSelectedResources<BackupPolicyView>('BackupPolicy');
+  const setSelectedResources = useSetSelectedResources<BackupPolicyView>('BackupPolicy');
   const formatDateTime = useProfileDateTimeFormatter();
   const visible = useAtomValue(backupPolicyColumnsAtom);
   const sourceNames = useSourceNames(visible.source === false ? [] : items);
@@ -60,33 +55,11 @@ export function BackupPoliciesTable({
 }
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: BackupPolicyView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<BackupPolicyView>>,
   formatDateTime: DateTimeFormatter,
   sourceNames: ReturnType<typeof useSourceNames>,
 ): ColumnDef<StockFeatures, BackupPolicyListItem>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select backup policy"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<BackupPolicyListItem>('Select backup policy'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -130,19 +103,8 @@ const columns = (
         String(getBackupPolicyLastRunAt(rowB.original) ?? ''),
       ),
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  tagsColumn<BackupPolicyListItem>(),
+  actionsColumn(actions),
 ];
 
 export const getBackupPolicyLastRunAt = (policy: Pick<BackupPolicyView, 'latestRun'>) =>

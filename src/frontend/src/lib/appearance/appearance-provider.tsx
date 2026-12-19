@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { jwtDecode } from 'jwt-decode';
 import { toast } from 'sonner';
 import { UserTheme } from '@/api/generated/api.types';
 import { useApiClientContext } from '@/api/api-client-context';
 import { useAuthContext } from '@/features/auth/auth-context';
-import { AppearanceContext } from './appearance-context';
+import { useRead } from '@/lib/hooks';
+import { AppearanceContext, PreferencesUserContext } from './appearance-context';
 import { DEFAULT_APPEARANCE, appearanceFromProfile, appearancePatch } from './appearance-config';
 import { applyAppearanceToDocument, SYSTEM_MODE_QUERY } from './apply-appearance';
 import { readAppearance, readBootstrapAppearance, setAppearanceUser, writeAppearance } from './appearance-storage';
@@ -40,11 +41,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     controller: new AbortController(),
   });
   const [systemDark, setSystemDark] = useState(() => window.matchMedia(SYSTEM_MODE_QUERY).matches);
-  const query = useQuery({
-    queryKey: ['appearance', userId],
-    enabled: Boolean(userId),
-    queryFn: ({ signal }) => apiClient.api.getProfilePreferences({ signal }),
-  });
+  const query = useRead('getProfilePreferences', undefined, { enabled: !!userId, cacheRevision: userId });
   const apply = useCallback((value: AppearancePreferences, id?: string) => {
     current.current = value;
     setPreferences(value);
@@ -58,10 +55,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     // Account changes must replace the cached appearance before the next paint.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     apply(readAppearance(userId), userId);
-    // Generic profile readers must not reuse a different account's cached preferences.
-    queryClient.removeQueries({ queryKey: ['getProfilePreferences'] });
     return () => session.current.controller.abort();
-  }, [userId, isAuthReady, apply, queryClient]);
+  }, [userId, isAuthReady, apply]);
   useEffect(() => {
     if (query.data && userId && !session.current.edited) apply(appearanceFromProfile(query.data.data), userId);
   }, [query.data, userId, apply]);
@@ -86,7 +81,6 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       apply({ ...current.current, ...patch }, active.userId);
       active.edited = true;
       if (!active.userId) return;
-      void queryClient.cancelQueries({ queryKey: ['appearance', active.userId] });
       Object.assign(active.pending, patch);
       if (active.saving) return;
       active.saving = true;
@@ -113,7 +107,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
           }
           if (session.current === active) {
             active.edited = false;
-            void queryClient.invalidateQueries({ queryKey: ['appearance', active.userId] });
+            // A read started before the patch cannot acknowledge the saved preferences.
+            void queryClient.cancelQueries({ queryKey: ['getProfilePreferences'] });
             void queryClient.invalidateQueries({ queryKey: ['getProfilePreferences'] });
           }
         } finally {
@@ -139,5 +134,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     }),
     [preferences, systemDark, update],
   );
-  return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
+  return (
+    <PreferencesUserContext.Provider value={userId}>
+      <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>
+    </PreferencesUserContext.Provider>
+  );
 }

@@ -1,3 +1,6 @@
+import { advancedSection, validateNonNegativeRequired } from './advanced';
+export { getSwarmResourceProfile, getSwarmResourcesForProfile } from './advanced';
+import { resourceDetails } from '@/components/custom/resource-details';
 import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
@@ -14,15 +17,11 @@ import {
   ManagedSwarmServiceView,
   PlatformType,
   SwarmServiceConfigReference,
-  RestartCondition,
-  SwarmServiceResources,
   SchedulingMode,
   SwarmServiceSecretReference,
   SwarmServiceSpec,
   SwarmServiceImageInfo,
   SwarmNetworkView,
-  UpdateFailureAction,
-  UpdateOrder,
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import {
@@ -31,57 +30,20 @@ import {
   defineRowField,
   defineSection,
   FieldInput,
-  FieldSwitch,
-  FieldTextArea,
   FormShell,
   ItemSelector,
 } from '@/components/custom/form-builder';
 import { MultiResourceSelectorField, ResourceSelectorField } from '@/components/custom/common';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { MonacoToArrayEditor, MonacoToDictionaryEditor } from '@/lib/monaco';
-import { ResourceTagSelector } from '@/features/tags/components';
-import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { ServiceMountsField, ServicePortsField, ServiceReferencesField } from './service-fields';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
-import {
-  findResourceProfile,
-  ResourceProfileSelector,
-  resourceProfiles,
-  type ResourceProfile,
-} from '@/components/custom/resource-profile-selector';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { PackagePlus } from 'lucide-react';
 
-type FormValue = CreateSwarmServiceInput & { rowVersion?: number };
+export type FormValue = CreateSwarmServiceInput & { rowVersion?: number };
 
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
-const NANO_CPUS_PER_CPU = 1_000_000_000;
-const BYTES_PER_MEBIBYTE = 1024 * 1024;
-
-export const getSwarmResourceProfile = (resources: SwarmServiceResources | null | undefined): ResourceProfile => {
-  if (resources?.reservationNanoCpus != null || resources?.reservationMemoryBytes != null) return 'custom';
-
-  return findResourceProfile(
-    resources?.limitNanoCpus == null ? null : Number(resources.limitNanoCpus) / NANO_CPUS_PER_CPU,
-    resources?.limitMemoryBytes == null ? null : Number(resources.limitMemoryBytes) / BYTES_PER_MEBIBYTE,
-  );
-};
-
-export const getSwarmResourcesForProfile = (profile: ResourceProfile): SwarmServiceResources | null => {
-  if (profile === 'automatic') return null;
-
-  const limits = resourceProfiles[profile];
-  if (limits.cpuCores == null || limits.memoryMiB == null) return null;
-
-  return {
-    limitNanoCpus: limits.cpuCores * NANO_CPUS_PER_CPU,
-    limitMemoryBytes: limits.memoryMiB * BYTES_PER_MEBIBYTE,
-    reservationNanoCpus: null,
-    reservationMemoryBytes: null,
-  };
-};
-
 const imageSources = {
   External: { label: 'External', description: 'Pull a tagged image from a container registry.' },
   Build: { label: 'Build', description: 'Use the latest successful output from a Build Project.' },
@@ -96,23 +58,6 @@ const updateBehaviors = {
   Disabled: { label: 'Disabled', description: 'Do not check this image for updates.' },
   Notify: { label: 'Notify only', description: 'Report when a newer image digest is available.' },
   AutoDeploy: { label: 'Auto deploy', description: 'Apply an available image update automatically.' },
-};
-
-const restartConditions = {
-  None: { label: 'Never', description: 'Do not restart failed tasks.' },
-  OnFailure: { label: 'On failure', description: 'Restart only tasks that fail.' },
-  Any: { label: 'Always', description: 'Restart tasks after any exit.' },
-};
-
-const updateOrders = {
-  StopFirst: { label: 'Stop first', description: 'Stop the old task before starting its replacement.' },
-  StartFirst: { label: 'Start first', description: 'Start the replacement before stopping the old task.' },
-};
-
-const failureActions = {
-  Pause: { label: 'Pause', description: 'Pause the rollout after a task failure.' },
-  Continue: { label: 'Continue', description: 'Continue the rollout after a task failure.' },
-  Rollback: { label: 'Rollback', description: 'Ask Swarm to roll back the failed update.' },
 };
 
 const defaultSpec = (): SwarmServiceSpec => ({
@@ -283,6 +228,7 @@ export const SwarmServiceForm = ({
   );
 
   const currentSpec = { ...original.spec, ...(update.spec ?? {}) } as SwarmServiceSpec;
+  const { healthCheck, restartPolicy, updatePolicy } = currentSpec;
   const currentPlatformId = String(update.platformId ?? original.platformId ?? '');
   const inventoryArgs = useMemo(() => ({ platformId: currentPlatformId }), [currentPlatformId]);
   const networksQuery = useRead('listSwarmNetworks', inventoryArgs, { enabled: !!currentPlatformId });
@@ -348,45 +294,13 @@ export const SwarmServiceForm = ({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<FormValue>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField<FormValue, 'name'>({
-                      key: 'name',
-                      label: 'Name',
-                      required: true,
-                      description: 'Internal identifier for this managed Service.',
-                      validate: (value) => (String(value ?? '').trim() ? null : 'Name is required.'),
-                      render: (value, set) => (
-                        <FieldInput
-                          value={value}
-                          placeholder="e.g. production-web"
-                          onChange={(name) => set({ name })}
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'description'>({
-                      key: 'description',
-                      label: 'Description',
-                      description: 'Optional description of this Service.',
-                      render: (value, set) => (
-                        <FieldTextArea markdown value={value ?? ''} onChange={(description) => set({ description })} />
-                      ),
-                    }),
-                    defineField<FormValue, 'tagIds'>({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      description: 'Optional tags for filtering and grouping this Service.',
-                      render: (value, set) => (
-                        <ResourceTagSelector
-                          value={value ?? []}
-                          disabled={disabled}
-                          onChange={(tagIds) => set({ tagIds })}
-                        />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Internal identifier for this managed Service.',
+                  namePlaceholder: 'e.g. production-web',
+                  descriptionHint: 'Optional description of this Service.',
+                  tagsHint: 'Optional tags for filtering and grouping this Service.',
+                  disabled,
+                  validateName: (value) => (String(value ?? '').trim() ? null : 'Name is required.'),
                 }),
               ]
             : []),
@@ -770,562 +684,15 @@ export const SwarmServiceForm = ({
           }),
         ],
       }),
-      Advanced: defineSection<FormValue>({
-        title: 'Advanced',
-        items: [
-          defineGroupField<FormValue>({
-            id: 'resources',
-            label: 'Resources and Placement',
-            title: 'Resources and Placement',
-            description: 'Set task resource limits and control which nodes can run the Service.',
-            items: [
-              defineField<FormValue, 'spec.resources'>({
-                key: 'spec.resources',
-                label: 'Resources',
-                description: 'Choose how much CPU and memory to allocate to each task.',
-                render: (value, set) => (
-                  <ResourceProfileSelector
-                    limits={{
-                      cpuCores: value?.limitNanoCpus == null ? null : value.limitNanoCpus / NANO_CPUS_PER_CPU,
-                      memoryMiB: value?.limitMemoryBytes == null ? null : value.limitMemoryBytes / BYTES_PER_MEBIBYTE,
-                    }}
-                    onLimitsChange={({ cpuCores, memoryMiB }) =>
-                      set((prev) => ({
-                        spec: {
-                          ...prev.spec!,
-                          resources: {
-                            ...prev.spec?.resources,
-                            limitNanoCpus: cpuCores == null ? null : Math.round(cpuCores * NANO_CPUS_PER_CPU),
-                            limitMemoryBytes: memoryMiB == null ? null : Math.round(memoryMiB * BYTES_PER_MEBIBYTE),
-                          },
-                        },
-                      }))
-                    }
-                    value={getSwarmResourceProfile(value)}
-                    disabled={disabled}
-                    onChange={(profile) =>
-                      set((previous) => ({
-                        spec: { ...previous.spec!, resources: getSwarmResourcesForProfile(profile) },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField<FormValue, 'spec.placementConstraints'>({
-                key: 'spec.placementConstraints',
-                label: 'Placement Constraints',
-                description: 'Configure one Docker placement constraint per line.',
-                render: (value, set) => (
-                  <MonacoToArrayEditor
-                    value={value ?? []}
-                    helperText="# node.labels.region==eu-west"
-                    language="string_list"
-                    onChange={(placementConstraints) =>
-                      set((previous) => ({
-                        spec: { ...previous.spec!, placementConstraints: placementConstraints ?? [] },
-                      }))
-                    }
-                  />
-                ),
-              }),
-            ],
-          }),
-          ...(imageType === 'External'
-            ? [
-                defineGroupField<FormValue>({
-                  id: 'webhook',
-                  label: 'Webhook',
-                  title: 'Webhook',
-                  description: 'Trigger an image update check from a Git provider, CI system, or external caller.',
-                  requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
-                  items: [
-                    defineField<FormValue, 'spec.webhook'>({
-                      key: 'spec.webhook',
-                      label: 'Enabled',
-                      render: (value, set) => (
-                        <WebhookConfigField
-                          resourceType="swarm-service"
-                          resourceId={id}
-                          execution="update"
-                          showBranchFilter={false}
-                          value={value ?? { enabled: false }}
-                          disabled={disabled}
-                          enableDisabled={!!duplicateFrom || !automatedOperationsEnabled}
-                          onChange={(webhook) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                webhook,
-                                updateBehavior:
-                                  webhook.enabled && previous.spec?.updateBehavior === UpdateBehavior.Disabled
-                                    ? UpdateBehavior.Notify
-                                    : previous.spec?.updateBehavior,
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                  ],
-                }),
-              ]
-            : []),
-          defineGroupField<FormValue>({
-            id: 'process',
-            label: 'Process',
-            title: 'Process',
-            description: 'Override the image process and task execution context.',
-            items: [
-              defineField<FormValue, 'spec.command'>({
-                key: 'spec.command',
-                label: 'Command',
-                description: 'Override the image entrypoint, one argument per line.',
-                render: (value, set) => (
-                  <MonacoToArrayEditor
-                    value={value ?? []}
-                    helperText="# /usr/bin/server"
-                    language="string_list"
-                    onChange={(command) => set((previous) => ({ spec: { ...previous.spec!, command: command ?? [] } }))}
-                  />
-                ),
-              }),
-              defineField<FormValue, 'spec.arguments'>({
-                key: 'spec.arguments',
-                label: 'Arguments',
-                description: 'Arguments passed to the Service command, one per line.',
-                render: (value, set) => (
-                  <MonacoToArrayEditor
-                    value={value ?? []}
-                    helperText="# --port=8080"
-                    language="string_list"
-                    onChange={(argumentsValue) =>
-                      set((previous) => ({
-                        spec: { ...previous.spec!, arguments: argumentsValue ?? [] },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField<FormValue, 'spec.user'>({
-                key: 'spec.user',
-                label: 'User',
-                description: 'Optional user or UID used to run the task process.',
-                render: (value, set) => (
-                  <FieldInput
-                    value={value ?? ''}
-                    placeholder="e.g. 1000:1000"
-                    onChange={(user) => set((previous) => ({ spec: { ...previous.spec!, user: user || null } }))}
-                  />
-                ),
-              }),
-              defineField<FormValue, 'spec.readOnlyRoot'>({
-                key: 'spec.readOnlyRoot',
-                label: 'Read-only root filesystem',
-                description:
-                  'Prevent tasks from writing to the container filesystem. Writable mounts can still store data.',
-                render: (value, set) => (
-                  <FieldSwitch
-                    id="swarm-service-read-only-root"
-                    checked={!!value}
-                    onChange={(readOnlyRoot) => set((previous) => ({ spec: { ...previous.spec!, readOnlyRoot } }))}
-                  />
-                ),
-              }),
-              defineField<FormValue, 'spec.workingDirectory'>({
-                key: 'spec.workingDirectory',
-                label: 'Working Directory',
-                description: 'Optional working directory inside the task container.',
-                render: (value, set) => (
-                  <FieldInput
-                    value={value ?? ''}
-                    placeholder="e.g. /app"
-                    onChange={(workingDirectory) =>
-                      set((previous) => ({
-                        spec: { ...previous.spec!, workingDirectory: workingDirectory || null },
-                      }))
-                    }
-                  />
-                ),
-              }),
-            ],
-          }),
-          defineGroupField<FormValue>({
-            id: 'health-check',
-            label: 'Health Check',
-            title: 'Health Check',
-            description: 'Override the image health check for every Service task.',
-            items: [
-              defineField<FormValue, 'spec.healthCheck'>({
-                key: 'spec.healthCheck',
-                label: 'Enabled',
-                render: (value, set) => (
-                  <FieldSwitch
-                    id="swarm-service-health-check"
-                    checked={!!value}
-                    onChange={(enabled) =>
-                      set((previous) => ({
-                        spec: {
-                          ...previous.spec!,
-                          healthCheck: enabled ? { test: ['CMD', 'true'] } : null,
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              ...(currentSpec.healthCheck
-                ? [
-                    defineField<FormValue, 'spec.healthCheck.test'>({
-                      key: 'spec.healthCheck.test',
-                      label: 'Test',
-                      description: 'Health command in Docker test-array form.',
-                      render: (value, set) => (
-                        <MonacoToArrayEditor
-                          value={value ?? []}
-                          helperText="# CMD\ncurl\n-f\nhttp://localhost/health"
-                          language="string_list"
-                          onChange={(test) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                healthCheck: { ...previous.spec!.healthCheck!, test: test ?? [] },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.healthCheck.intervalNanoseconds'>({
-                      key: 'spec.healthCheck.intervalNanoseconds',
-                      label: 'Interval',
-                      description: 'Seconds between checks.',
-                      validate: validateNonNegativeOptional('Health check interval'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={nanosecondsToSeconds(value)}
-                          placeholder="Seconds"
-                          onChange={(item) => setHealthNumber(set, 'intervalNanoseconds', item)}
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.healthCheck.timeoutNanoseconds'>({
-                      key: 'spec.healthCheck.timeoutNanoseconds',
-                      label: 'Timeout',
-                      description: 'Seconds before a check is considered failed.',
-                      validate: validateNonNegativeOptional('Health check timeout'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={nanosecondsToSeconds(value)}
-                          placeholder="Seconds"
-                          onChange={(item) => setHealthNumber(set, 'timeoutNanoseconds', item)}
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.healthCheck.retries'>({
-                      key: 'spec.healthCheck.retries',
-                      label: 'Retries',
-                      description: 'Consecutive failures required before the task is unhealthy.',
-                      validate: validateNonNegativeOptional('Health check retries'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={value ?? ''}
-                          onChange={(retries) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                healthCheck: {
-                                  ...previous.spec!.healthCheck!,
-                                  retries: optionalNumber(retries),
-                                },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.healthCheck.startPeriodNanoseconds'>({
-                      key: 'spec.healthCheck.startPeriodNanoseconds',
-                      label: 'Start Period',
-                      description: 'Startup grace period in seconds.',
-                      validate: validateNonNegativeOptional('Health check start period'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={nanosecondsToSeconds(value)}
-                          placeholder="Seconds"
-                          onChange={(item) => setHealthNumber(set, 'startPeriodNanoseconds', item)}
-                        />
-                      ),
-                    }),
-                  ]
-                : []),
-            ],
-          }),
-          defineGroupField<FormValue>({
-            id: 'lifecycle',
-            label: 'Lifecycle',
-            title: 'Lifecycle',
-            description: 'Configure graceful shutdown and task restart behavior.',
-            items: [
-              defineField<FormValue, 'spec.stopGracePeriodNanoseconds'>({
-                key: 'spec.stopGracePeriodNanoseconds',
-                label: 'Stop Grace Period',
-                description: 'Seconds allowed for a task to stop cleanly.',
-                validate: validateNonNegativeOptional('Stop grace period'),
-                render: (value, set) => (
-                  <FieldInput
-                    type="number"
-                    min={0}
-                    value={nanosecondsToSeconds(value)}
-                    placeholder="Seconds"
-                    onChange={(item) =>
-                      set((previous) => ({
-                        spec: {
-                          ...previous.spec!,
-                          stopGracePeriodNanoseconds: secondsToNanoseconds(item),
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              defineField<FormValue, 'spec.restartPolicy'>({
-                key: 'spec.restartPolicy',
-                label: 'Restart Policy',
-                render: (value, set) => (
-                  <FieldSwitch
-                    id="swarm-service-restart-policy"
-                    checked={!!value}
-                    onChange={(enabled) =>
-                      set((previous) => ({
-                        spec: {
-                          ...previous.spec!,
-                          restartPolicy: enabled ? { condition: RestartCondition.Any } : null,
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              ...(currentSpec.restartPolicy
-                ? [
-                    defineField<FormValue, 'spec.restartPolicy.condition'>({
-                      key: 'spec.restartPolicy.condition',
-                      label: 'Restart Condition',
-                      render: (value, set) => (
-                        <ItemSelector
-                          value={value}
-                          collection={restartConditions}
-                          onChange={(condition: RestartCondition) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                restartPolicy: { ...previous.spec!.restartPolicy!, condition },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.restartPolicy.delayNanoseconds'>({
-                      key: 'spec.restartPolicy.delayNanoseconds',
-                      label: 'Restart Delay',
-                      description: 'Seconds before restarting a task.',
-                      validate: validateNonNegativeOptional('Restart delay'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={nanosecondsToSeconds(value)}
-                          placeholder="Seconds"
-                          onChange={(item) => setRestartNumber(set, 'delayNanoseconds', item)}
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.restartPolicy.maximumAttempts'>({
-                      key: 'spec.restartPolicy.maximumAttempts',
-                      label: 'Maximum Attempts',
-                      validate: validateNonNegativeOptional('Maximum attempts'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={value ?? ''}
-                          onChange={(maximumAttempts) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                restartPolicy: {
-                                  ...previous.spec!.restartPolicy!,
-                                  maximumAttempts: optionalNumber(maximumAttempts),
-                                },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.restartPolicy.windowNanoseconds'>({
-                      key: 'spec.restartPolicy.windowNanoseconds',
-                      label: 'Evaluation Window',
-                      description: 'Restart evaluation window in seconds.',
-                      validate: validateNonNegativeOptional('Restart window'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={nanosecondsToSeconds(value)}
-                          placeholder="Seconds"
-                          onChange={(item) => setRestartNumber(set, 'windowNanoseconds', item)}
-                        />
-                      ),
-                    }),
-                  ]
-                : []),
-            ],
-          }),
-          defineGroupField<FormValue>({
-            id: 'update-policy',
-            label: 'Rolling Update',
-            title: 'Rolling Update',
-            description: 'Control how Swarm replaces tasks when the Service changes.',
-            items: [
-              defineField<FormValue, 'spec.updatePolicy'>({
-                key: 'spec.updatePolicy',
-                label: 'Enabled',
-                render: (value, set) => (
-                  <FieldSwitch
-                    id="swarm-service-update-policy"
-                    checked={!!value}
-                    onChange={(enabled) =>
-                      set((previous) => ({
-                        spec: {
-                          ...previous.spec!,
-                          updatePolicy: enabled
-                            ? {
-                                parallelism: 1,
-                                order: UpdateOrder.StopFirst,
-                                failureAction: UpdateFailureAction.Pause,
-                              }
-                            : null,
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              ...(currentSpec.updatePolicy
-                ? [
-                    defineField<FormValue, 'spec.updatePolicy.parallelism'>({
-                      key: 'spec.updatePolicy.parallelism',
-                      label: 'Parallelism',
-                      description: 'Maximum number of tasks updated simultaneously.',
-                      validate: validateNonNegativeRequired('Parallelism'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={value ?? 1}
-                          onChange={(parallelism) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                updatePolicy: {
-                                  ...previous.spec!.updatePolicy!,
-                                  parallelism: Number(parallelism),
-                                },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.updatePolicy.delayNanoseconds'>({
-                      key: 'spec.updatePolicy.delayNanoseconds',
-                      label: 'Delay',
-                      description: 'Seconds between update batches.',
-                      validate: validateNonNegativeOptional('Update delay'),
-                      render: (value, set) => (
-                        <FieldInput
-                          type="number"
-                          min={0}
-                          value={nanosecondsToSeconds(value)}
-                          placeholder="Seconds"
-                          onChange={(delay) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                updatePolicy: {
-                                  ...previous.spec!.updatePolicy!,
-                                  delayNanoseconds: secondsToNanoseconds(delay),
-                                },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.updatePolicy.order'>({
-                      key: 'spec.updatePolicy.order',
-                      label: 'Order',
-                      render: (value, set) => (
-                        <ItemSelector
-                          value={value}
-                          collection={updateOrders}
-                          onChange={(order: UpdateOrder) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                updatePolicy: { ...previous.spec!.updatePolicy!, order },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<FormValue, 'spec.updatePolicy.failureAction'>({
-                      key: 'spec.updatePolicy.failureAction',
-                      label: 'Failure Action',
-                      render: (value, set) => (
-                        <ItemSelector
-                          value={value}
-                          collection={failureActions}
-                          onChange={(failureAction: UpdateFailureAction) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                updatePolicy: { ...previous.spec!.updatePolicy!, failureAction },
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                  ]
-                : []),
-            ],
-          }),
-          defineField<FormValue, 'spec.labels'>({
-            key: 'spec.labels',
-            label: 'Labels',
-            description: 'User-defined key/value metadata applied to the Docker Service.',
-            render: (value, set) => (
-              <MonacoToDictionaryEditor
-                value={value ?? {}}
-                helperText="# KEY=value"
-                language="key_value"
-                onChange={(labels) => set((previous) => ({ spec: { ...previous.spec!, labels: labels ?? {} } }))}
-              />
-            ),
-          }),
-        ],
+      Advanced: advancedSection({
+        disabled,
+        imageType,
+        automatedOperationsEnabled,
+        id,
+        duplicateFrom,
+        healthCheck,
+        restartPolicy,
+        updatePolicy,
       }),
     }),
     [
@@ -1336,10 +703,10 @@ export const SwarmServiceForm = ({
       configurationNames,
       configOptions,
       configsQuery.isLoading,
-      currentSpec.healthCheck,
-      currentSpec.restartPolicy,
+      healthCheck,
+      restartPolicy,
       currentSpec.schedulingMode,
-      currentSpec.updatePolicy,
+      updatePolicy,
       disabled,
       imageType,
       id,
@@ -1432,29 +799,6 @@ export const SwarmServiceForm = ({
   );
 };
 
-const optionalNumber = (value: string | number | undefined | null): number | null =>
-  value === '' || value == null ? null : Number(value);
-
-const secondsToNanoseconds = (value: string | number | undefined | null): number | null => {
-  const seconds = optionalNumber(value);
-  return seconds == null ? null : seconds * 1_000_000_000;
-};
-
-const nanosecondsToSeconds = (value: string | number | undefined | null): number | '' => {
-  const nanoseconds = optionalNumber(value);
-  return nanoseconds == null ? '' : nanoseconds / 1_000_000_000;
-};
-
-const validateNonNegativeOptional = (label: string) => (value: unknown) => {
-  if (value === '' || value == null) return null;
-  return Number.isFinite(Number(value)) && Number(value) >= 0 ? null : `${label} cannot be negative.`;
-};
-
-const validateNonNegativeRequired = (label: string) => (value: unknown) => {
-  if (value === '' || value == null) return `${label} is required.`;
-  return Number.isFinite(Number(value)) && Number(value) >= 0 ? null : `${label} cannot be negative.`;
-};
-
 const validatePorts = (
   value: Array<{ targetPort: number | string; publishedPort?: number | string | null }> | undefined,
 ) =>
@@ -1471,30 +815,6 @@ const validateMounts = (value: Array<{ source: string; target: string }> | undef
   value?.some((mount) => !mount.source.trim() || !mount.target.trim())
     ? 'Every mount requires a source and target.'
     : null;
-
-const setHealthNumber = (
-  set: (change: (previous: Partial<FormValue>) => Partial<FormValue>) => void,
-  key: 'intervalNanoseconds' | 'timeoutNanoseconds' | 'startPeriodNanoseconds',
-  value: string | number,
-) =>
-  set((previous) => ({
-    spec: {
-      ...previous.spec!,
-      healthCheck: { ...previous.spec!.healthCheck!, [key]: secondsToNanoseconds(value) },
-    },
-  }));
-
-const setRestartNumber = (
-  set: (change: (previous: Partial<FormValue>) => Partial<FormValue>) => void,
-  key: 'delayNanoseconds' | 'windowNanoseconds',
-  value: string | number,
-) =>
-  set((previous) => ({
-    spec: {
-      ...previous.spec!,
-      restartPolicy: { ...previous.spec!.restartPolicy!, [key]: secondsToNanoseconds(value) },
-    },
-  }));
 
 const toCreateInput = (value: FormValue): CreateSwarmServiceInput => ({
   name: value.name.trim(),

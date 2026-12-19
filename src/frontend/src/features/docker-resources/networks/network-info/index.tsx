@@ -1,3 +1,4 @@
+import { resourceActions } from '@/components/custom/resource-form-parts';
 import { networkUsageLabel } from '../network-presentation';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Box, Network, Share2 } from 'lucide-react';
@@ -9,7 +10,6 @@ import { IPAMInfoTable } from './ipam-info-table';
 import { useRead } from '@/lib/hooks';
 import { StateBadge } from '@/components/custom/state-badge';
 import { RequiredDockerInfoComponents } from '@/pages/types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { NetworkInfoActions } from './actions';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { SystemBadge } from '@/components/custom/system-badge';
@@ -27,9 +27,7 @@ export const NetworkInfoComponents: RequiredDockerInfoComponents<NetworkView> = 
       />
     ),
     NameSuffix: ({ resource }) => (resource.isSystem ? <SystemBadge description="Docker system network" /> : null),
-    ActionButtons: ({ resource }) => {
-      return <GenericActionBarButtons resource={resource} actions={Object.values(NetworkInfoActions)} />;
-    },
+    ActionButtons: resourceActions(NetworkInfoActions),
   },
 
   SubHeader: ({ resource }) => (hasCapability(resource, 'canRead') ? <NetworkOverview network={resource} /> : null),

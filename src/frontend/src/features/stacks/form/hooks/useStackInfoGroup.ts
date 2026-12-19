@@ -3,14 +3,14 @@ import { RealtimeConnection } from '@/lib/realtime-connection';
 import { ContainerRuntimeView, PlatformStatus, ProblemDetails } from '@/api/generated/api.types';
 import { useDockerDaemonGroup, ContainerEvent } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { normalizeDockerId } from '@/lib/utils';
 import type { ContainerStatePatch } from '@/features/docker-resources/containers/hooks/container-order';
 
 export const useStackInfoGroup = (stackId?: string, platformId?: string) => {
   const { data, isLoading } = useRead('getContainersData', { stackId });
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
 
   const containerData = useMemo(() => data?.data?.containers ?? [], [data?.data?.containers]);
   const [liveContainers, setLiveContainers] = useState<Record<string, Partial<ContainerRuntimeView>>>({});

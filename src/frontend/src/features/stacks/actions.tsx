@@ -1,7 +1,7 @@
+import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { DuplicateWorkloadAction } from '@/components/custom/resource-copies/duplicate-actions';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { Eye, Trash } from 'lucide-react';
-import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
@@ -67,8 +67,7 @@ export const deployAction: ToggleAction<StackView, any> = {
     requiredCapabilities: ['canRead', 'canApply'],
     useHandler: ({ resources }) => {
       const { open: openSheet } = useTaskSheet('Stack');
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
+      const { selected, multiSelect } = singleSelection(resources);
 
       return {
         canExecute:
@@ -85,8 +84,7 @@ export const deployAction: ToggleAction<StackView, any> = {
     requiredCapabilities: ['canRead', 'canApply'],
     useHandler: ({ resources }) => {
       const { open: openSheet } = useTaskSheet('Stack');
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
+      const { selected, multiSelect } = singleSelection(resources);
 
       return {
         isPending: selected?.status === StackReleaseStatus.Applying,
@@ -128,8 +126,7 @@ export const syncAction: ActionConfig<StackView, any> = {
   requiredCapabilities: ['canWrite'],
   useHandler: ({ resources, title }) => {
     const queryClient = useQueryClient();
-    const selected = Array.isArray(resources) ? resources[0] : resources;
-    const multiSelect = Array.isArray(resources) && resources.length > 1;
+    const { selected, multiSelect } = singleSelection(resources);
     const canCheck = !!selected && !multiSelect && canCheckDrift(selected);
     // Observe the report loaded by the stack page without issuing extra checks per table row.
     const { data, error, isFetching, refetch } = useRead(
@@ -198,8 +195,7 @@ export const syncAction: ActionConfig<StackView, any> = {
 
 export function useStackUpdateCheck(resources: StackView | StackView[]) {
   const queryClient = useQueryClient();
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
+  const { selected, multiSelect } = singleSelection(resources);
   const { mutateAsync, isPending } = useActionMutation('checkStackUpdates', { title: 'Check for updates', resources });
   const disabledReason = multiSelect
     ? 'Select one stack to check for updates.'
@@ -288,27 +284,7 @@ const { dropdown, group } = createActionsBuilder<StackView>()
   .addAction(startAction)
   .addAction(stopAction)
   .addAction(pauseAction)
-  .addAction({
-    key: 'details',
-    type: 'command',
-    separatorBefore: true,
-    icon: Eye,
-    useHandler: ({ resources }) => {
-      const navigate = useNavigate();
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
-      const canExecute = !!selected && !multiSelect;
-
-      return {
-        canExecute,
-        isPending: false,
-        run: () => {
-          if (!canExecute || !selected) return;
-          navigate(`/stacks/edit/${selected.id}/`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/stacks/edit/${id}/`), key: 'details', separatorBefore: true, icon: Eye })
   .addAction({
     key: 'delete',
     type: 'command',

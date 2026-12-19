@@ -1,17 +1,13 @@
-import { collectionGroup } from '@/lib/collection-scope';
+import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
-import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
-import { useMemo } from 'react';
+import { useCollectionStructuralSharing, useCurrentRead } from '@/hooks/useQueryReconciliation';
 import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
 
 export const useGitReposGroup = () => {
   const { selectedTagNames, filterReady } = useResourceTagFilter();
-  const readArgs = useMemo(
-    () => (selectedTagNames.length ? { query: { tags: selectedTagNames } } : undefined),
-    [selectedTagNames],
-  );
-  const groupName = collectionGroup('git-repositories', selectedTagNames);
+  const { groupName, readArgs } = useCollectionScope('git-repositories', selectedTagNames);
+  const currentRead = useCurrentRead('listGitRepositories', readArgs);
   const structuralSharing = useCollectionStructuralSharing(groupName);
   const query = useRead('listGitRepositories', readArgs, {
     enabled: filterReady,
@@ -25,6 +21,7 @@ export const useGitReposGroup = () => {
     enabled: filterReady,
     field: 'gitRepositories',
     query,
+    currentRead,
   });
   return { error, refetch, isFetching, gitRepos, capabilities, isLoading, selectedTagNames };
 };

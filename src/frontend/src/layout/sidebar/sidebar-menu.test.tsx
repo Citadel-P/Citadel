@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
   bindings: true,
 }));
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({ unresolvedAlertCount: 3 }),
+  useAlertFeed: () => ({ unresolvedAlertCount: 3 }),
+  useApplicationInfo: () => undefined,
 }));
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),

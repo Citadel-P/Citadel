@@ -1,8 +1,16 @@
 import { collectionGroup } from '@/lib/collection-scope';
-import { replaceEqualDeep, useQueryClient, type Query } from '@tanstack/react-query';
+import { resourceQueryKey } from '@/api/dispatch';
+import { hashKey, replaceEqualDeep, useQueryClient, type Query } from '@tanstack/react-query';
 import { useCallback, useContext } from 'react';
 import { RealtimeContext } from '@/lib/context/realtime-context';
-import type { KnownResourceName } from '@/api/types';
+import type { KnownResourceName, ResourceArgs } from '@/api/types';
+
+// Another observer can start or supersede the shared request between renders.
+export function useCurrentRead<K extends KnownResourceName>(operation: K, args?: Partial<ResourceArgs<K>>) {
+  const client = useQueryClient();
+  const key = hashKey(resourceQueryKey(operation, args));
+  return useCallback(() => client.getQueryCache().get(key)?.promise, [client, key]);
+}
 
 // These lists keep live rows separately. A fallback GET must replace them even
 // when its rows are identical to the last HTTP baseline.

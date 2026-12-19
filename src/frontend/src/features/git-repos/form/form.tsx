@@ -3,6 +3,7 @@ import { containsCredential } from '@/lib/form-drafts';
 import { AlertMessage } from '@/components/custom/alert-message';
 import {
   GitRepositoryConfigResponse,
+  RepoCommand,
   NewGitRepository,
   GitRepositoryPatch,
   GitRepositorySyncMode,
@@ -27,6 +28,66 @@ import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { ResourceTagSelector } from '@/features/tags/components';
 
 type GitRepositoryInput = NewGitRepository | GitRepositoryPatch;
+
+function commandGroup(
+  key: 'onPull' | 'onClone',
+  label: string,
+  description: string,
+  original: RepoCommand | null | undefined,
+  disabled?: boolean,
+) {
+  return defineGroupField<GitRepositoryInput>({
+    id: key === 'onPull' ? 'on_pull' : 'on_clone',
+    label,
+    title: label,
+    description,
+    items: [
+      defineField({
+        key: `${key}.path`,
+        disabled,
+        label: 'Path',
+        render: (val, set) => (
+          <FieldInput
+            value={val}
+            onChange={(v) =>
+              set((prev) => ({
+                [key]: {
+                  commands: prev[key]?.commands ?? original?.commands ?? [],
+                  path: v,
+                },
+              }))
+            }
+            placeholder="Command working directory"
+          />
+        ),
+      }),
+      defineField({
+        key: `${key}.commands`,
+        disabled,
+        label: 'Commands',
+        required: false,
+        render: (value, set) =>
+          disabled ? (
+            <MonacoEditor value={(value ?? []).join('\n')} readOnly language="string_list" />
+          ) : (
+            <MonacoToArrayEditor
+              value={value}
+              language="string_list"
+              helperText="# Add one shell command per line"
+              onChange={(commands) =>
+                set((prev) => ({
+                  [key]: {
+                    path: prev[key]?.path ?? original?.path ?? './',
+                    commands: commands ?? [],
+                  },
+                }))
+              }
+            />
+          ),
+      }),
+    ],
+  });
+}
 
 export const GitRepoForm = ({
   mode,
@@ -246,109 +307,20 @@ export const GitRepoForm = ({
             ],
           }),
 
-          defineGroupField<GitRepositoryInput>({
-            id: 'on_pull',
-            label: 'On Pull',
-            title: 'On Pull',
-            description: 'Run on Core after updating an existing checkout, even when its commit is unchanged.',
-            items: [
-              defineField({
-                key: 'onPull.path',
-                disabled,
-                label: 'Path',
-                render: (val, set) => (
-                  <FieldInput
-                    value={val}
-                    onChange={(v) =>
-                      set((prev) => ({
-                        onPull: {
-                          commands: prev.onPull?.commands ?? original.onPull?.commands ?? [],
-                          path: v,
-                        },
-                      }))
-                    }
-                    placeholder="Command working directory"
-                  />
-                ),
-              }),
-              defineField({
-                key: 'onPull.commands',
-                disabled,
-                label: 'Commands',
-                required: false,
-                render: (value, set) =>
-                  disabled ? (
-                    <MonacoEditor value={(value ?? []).join('\n')} readOnly language="string_list" />
-                  ) : (
-                    <MonacoToArrayEditor
-                      value={value}
-                      language="string_list"
-                      helperText="# Add one shell command per line"
-                      onChange={(commands) =>
-                        set((prev) => ({
-                          onPull: {
-                            path: prev.onPull?.path ?? original.onPull?.path ?? './',
-                            commands: commands ?? [],
-                          },
-                        }))
-                      }
-                    />
-                  ),
-              }),
-            ],
-          }),
-
-          defineGroupField<GitRepositoryInput>({
-            id: 'on_clone',
-            label: 'On Clone',
-            title: 'On Clone',
-            description: 'Run on Core after a fresh clone. Commands must be safe to run again if the cache is rebuilt.',
-            items: [
-              defineField({
-                key: 'onClone.path',
-                disabled,
-                label: 'Path',
-                render: (val, set) => (
-                  <FieldInput
-                    value={val}
-                    onChange={(v) =>
-                      set((prev) => ({
-                        onClone: {
-                          commands: prev.onClone?.commands ?? original.onClone?.commands ?? [],
-                          path: v,
-                        },
-                      }))
-                    }
-                    placeholder="Command working directory"
-                  />
-                ),
-              }),
-              defineField({
-                key: 'onClone.commands',
-                disabled,
-                label: 'Commands',
-                required: false,
-                render: (value, set) =>
-                  disabled ? (
-                    <MonacoEditor value={(value ?? []).join('\n')} readOnly language="string_list" />
-                  ) : (
-                    <MonacoToArrayEditor
-                      value={value}
-                      language="string_list"
-                      helperText="# Add one shell command per line"
-                      onChange={(commands) =>
-                        set((prev) => ({
-                          onClone: {
-                            path: prev.onClone?.path ?? original.onClone?.path ?? './',
-                            commands: commands ?? [],
-                          },
-                        }))
-                      }
-                    />
-                  ),
-              }),
-            ],
-          }),
+          commandGroup(
+            'onPull',
+            'On Pull',
+            'Run on Core after updating an existing checkout, even when its commit is unchanged.',
+            original.onPull,
+            disabled,
+          ),
+          commandGroup(
+            'onClone',
+            'On Clone',
+            'Run on Core after a fresh clone. Commands must be safe to run again if the cache is rebuilt.',
+            original.onClone,
+            disabled,
+          ),
         ],
       }),
       Advanced: defineSection<GitRepositoryInput>({

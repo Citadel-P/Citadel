@@ -1,11 +1,11 @@
 import type { VolumeView } from '@/api/generated/api.types';
 import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useLocation, useParams } from 'react-router';
 
 export const VolumeBackupCoverage = ({ volume, compact = false }: { volume: VolumeView; compact?: boolean }) => {
   const { platformId } = useParams<{ platformId: string }>();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const location = useLocation();
   const platform = platformId ?? currentPlatform?.id;
   const coverage = volume.backupCoverage;

@@ -172,9 +172,7 @@ export interface TabElement<T> {
   Label?: React.FC;
   /** Optional route segment used when a tab is represented in the URL */
   slug?: string;
-  /** Wether this tab is disabled */
-  disabled?(resource: T): boolean;
-  /** Comtent for this tab */
+  disabled?(): boolean;
   Content: React.FC<ResourceContentProps<T>>;
   /** Per-tab header configuration for the tab header right area */
   Header?: TabHeaderOptions;
@@ -219,7 +217,7 @@ interface ResourceInfoHookResult<T> extends ResourceReadState {
   error?: unknown;
 }
 
-interface HeaderOptions {
+export interface HeaderOptions {
   /** Custom actions beside the page title. */
   Actions?: React.FC;
   /** Presentation of the page header only. */
@@ -266,11 +264,6 @@ export type ActionData = {
   onClick?: () => void | Promise<unknown>;
   variant?: 'link' | 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | null | undefined;
 };
-
-export interface ResourceFormProps<T> {
-  mode: 'add' | 'edit';
-  resource?: T;
-}
 
 export type ButtonActionComponent<T = any> = React.FC<{ resource: T }>;
 export type ButtonGroupComponent<T = any> = React.FC<{ resources: T[] }>;

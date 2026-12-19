@@ -1,3 +1,4 @@
+import { resourceActions } from '@/components/custom/resource-form-parts';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { resourceQueryKey } from '@/api/dispatch';
@@ -12,7 +13,6 @@ import { ContainerInfoTable } from './container-info-table';
 import { useRead } from '@/lib/hooks';
 import { StateBadge } from '@/components/custom/state-badge';
 import { RequiredDockerInfoComponents } from '@/pages/types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { VolumeOverview } from './volume-overview';
 import { VolumeInfoActions } from './actions';
 import { volumeUsage } from '../volume-usage';
@@ -33,9 +33,7 @@ export const VolumeInfoComponents: RequiredDockerInfoComponents<VolumeView> = {
       );
     },
     NameSuffix: ({ resource }) => (resource.isSystem ? <SystemBadge description="Citadel system volume" /> : null),
-    ActionButtons: ({ resource }) => {
-      return <GenericActionBarButtons resource={resource} actions={Object.values(VolumeInfoActions)} />;
-    },
+    ActionButtons: resourceActions(VolumeInfoActions),
   },
 
   SubHeader: ({ resource }) => (hasCapability(resource, 'canRead') ? <VolumeOverview volume={resource} /> : null),

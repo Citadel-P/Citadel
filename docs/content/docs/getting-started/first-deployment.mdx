@@ -25,7 +25,7 @@ If you only want the website available on the Docker host, use the
 3. Choose **External** under **Image Source**, select **Docker Hub**, and enter `nginx:alpine` in **Image**.
 4. Under **Networks**, select `bridge`.
 5. In the **Ports** editor, paste `8080:80/tcp` on its own line without a leading `#`. This publishes host port `8080` to container port `80`. Choose another host port if `8080` is in use.
-6. Select **Save**, then **Deploy**. Enter `hello-web` in the confirmation dialog, select **Deploy**, and wait for the operation to finish.
+6. Select **Save**, then **Deploy**. Enter `hello-web` in the confirmation dialog and select **Deploy**. When the deployment succeeds, close the dialog.
 7. Open [http://localhost:8080](http://localhost:8080) on the Docker host. From another machine, replace `localhost` with the Docker host’s reachable address. If you changed the host port, use that port in the URL.
 
 You should see the Nginx welcome page.

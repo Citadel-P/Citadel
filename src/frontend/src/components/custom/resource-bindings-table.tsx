@@ -5,7 +5,7 @@ import SortableCell from '@/components/custom/sortable-cell';
 import { BindingKindBadge } from './binding-kind-badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { ActionData } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { KeyRound, Variable } from 'lucide-react';
@@ -29,7 +29,7 @@ export const ResourceBindingsDataTable = ({
     React.FC<{ resource: ResourceBindingView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
   >;
 }) => {
-  const [, setSelectedResources] = useSelectedResources<ResourceBindingView>('Binding');
+  const setSelectedResources = useSetSelectedResources<ResourceBindingView>('Binding');
   const secretNames = useMemo(() => new Map(secrets.map((secret) => [secret.id, secret.name])), [secrets]);
   const cols = useMemo(() => columns({ secretNames, actions }), [actions, secretNames]);
 

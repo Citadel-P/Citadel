@@ -132,9 +132,9 @@ export type PlatformStatsBatchView =
       containersPaused: number;
       containersStopped: number;
       imageCount: number;
-      imageUsedBytes: number | null;
+      imageUsedBytes?: number | null;
       memTotal: number;
-      volumeUsedBytes: number | null;
+      volumeUsedBytes?: number | null;
       stat: PlatformStatView;
     };
 

@@ -1,20 +1,18 @@
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { ScriptSummaryView, ResourceControlState } from '@/api/generated/api.types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { LastRunCell } from '@/components/custom/last-run-cell';
 import { Timestamp } from '@/components/custom/timestamp';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
+import { useSetSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { CalendarClock } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
-import { TagChips } from '../tags/components';
 
 export function ScriptsTable({
   items,
@@ -23,12 +21,9 @@ export function ScriptsTable({
 }: {
   items: ScriptSummaryView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: ScriptSummaryView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<ScriptSummaryView>>;
 }) {
-  const [, setSelectedResources] = useSelectedResources<ScriptSummaryView>('Script');
+  const setSelectedResources = useSetSelectedResources<ScriptSummaryView>('Script');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
 
@@ -36,32 +31,10 @@ export function ScriptsTable({
 }
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: ScriptSummaryView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<ScriptSummaryView>>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, ScriptSummaryView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select script"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<ScriptSummaryView>('Select script'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -85,19 +58,8 @@ const columns = (
     sortFn: (rowA, rowB) =>
       String(rowA.original.latestRun?.queuedAt ?? '').localeCompare(String(rowB.original.latestRun?.queuedAt ?? '')),
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  tagsColumn<ScriptSummaryView>(),
+  actionsColumn(actions),
 ];
 
 const ScriptNameRow = ({ script }: { script: ScriptSummaryView }) => {

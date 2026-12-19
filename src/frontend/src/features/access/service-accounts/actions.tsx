@@ -1,6 +1,7 @@
+import { editAction } from '@/components/custom/resource-actions';
 import { ServiceAccountView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { Archive, Pencil } from 'lucide-react';
+import { Archive } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
 export const {
@@ -8,23 +9,7 @@ export const {
   group: ServiceAccountGroupActions,
   info: ServiceAccountInfoActions,
 } = createActionsBuilder<ServiceAccountView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    useHandler: ({ resources }) => {
-      const navigate = useNavigate();
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const canExecute = !!selected && (!Array.isArray(resources) || resources.length === 1);
-      return {
-        canExecute,
-        isPending: false,
-        run: () => {
-          if (canExecute && selected) return navigate(`/access/service-accounts/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction(editAction((id) => `/access/service-accounts/edit/${id}`))
   .addAction({
     key: 'archive',
     type: 'command',

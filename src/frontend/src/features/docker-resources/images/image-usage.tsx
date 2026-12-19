@@ -9,7 +9,7 @@ import { Timestamp } from '@/components/custom/timestamp';
 import { Link } from 'react-router';
 import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { useRead } from '@/lib/hooks';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { Button } from '@/components/ui/button';
 import type { ImageUsage as ImageUsageView, ImageUsageEntry } from '@/api/generated/api.types';
 
@@ -143,7 +143,7 @@ export function ImageUsage({
   managedOnly?: boolean;
   children?: (content: ReactNode, refresh: ReactNode) => ReactNode;
 }) {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [offsets, setOffsets] = useState([0]);
   const offset = offsets[offsets.length - 1];
   const showingPreview = initialUsage !== undefined && offset === 0;

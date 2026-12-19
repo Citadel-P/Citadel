@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { type PlatformView } from '@/api/generated/api.types';
 import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
 import { usePlatformsGroup } from './hooks/usePlatformsGroup';
@@ -10,9 +11,8 @@ const EMPTY_PLATFORMS: never[] = [];
 export const PlatformComponents: RegularResourceComponents<PlatformView> = {
   Icon: CitadelIcons.Platform,
   header: {
+    joined: false,
     subtitle: 'Connect platforms for real-time monitoring, alerts, and container workloads.',
-    showSearch: true,
-    showAdd: true,
     showTagFilter: true,
     addButtonUrl: '/platforms/add',
   },
@@ -33,9 +33,5 @@ export const PlatformComponents: RegularResourceComponents<PlatformView> = {
       capabilities,
     };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter((v) => v.name?.toLowerCase().includes(s) || v.id?.toLowerCase().includes(s));
-  },
+  filterItems: filterByNameAndId,
 };

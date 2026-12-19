@@ -1,63 +1,29 @@
-import { WorkloadHealthFilter, WorkloadHealthColumns, useWorkloadHealthFilter } from '@/features/workload-health/table';
-import { useMemo } from 'react';
-import { BackupStatusFilter, useBackupStatusFilter } from '@/features/backup-policies/table-coverage';
-import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
-import { ActionBar } from '@/components/custom/action-bar';
+import { workloadFilters, useWorkloadFilters } from '@/components/custom/workload-list';
+import { filterByNameAndId } from '@/lib/resource-search';
+import { RegularResourceComponents } from '@/pages/types';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { StackDropdownActions, StackGroupActions } from './actions';
 import { StacksTable } from './table';
 import { useStacksGroup } from './hooks/useStacksGroup';
 import { CitadelIcons } from '@/lib/icons';
-import { UpdatesAvailableFilter, useUpdatesAvailableFilter } from '@/components/custom/updates-available-filter';
 import { hasStackUpdateAvailable } from './update-status';
 import { type StackView } from '@/api/generated/api.types';
-
-const EMPTY_STACKS: never[] = [];
 
 export const StackComponents: RegularResourceComponents<StackView> = {
   Icon: CitadelIcons.Stack,
   header: {
-    joined: true,
     subtitle: 'Run and manage stacks on your servers.',
-    showSearch: true,
-    showAdd: true,
-    showTagFilter: true,
-    showPlatformFilter: true,
-    Filters: () => (
-      <>
-        <UpdatesAvailableFilter />
-        <BackupStatusFilter />
-        <WorkloadHealthFilter kind="Stack" />
-      </>
-    ),
-    Extra: () => <WorkloadHealthColumns kind="Stack" />,
-    activeFilterParams: ['updates', 'backupStatus', 'health'],
+    ...workloadFilters('Stack'),
   },
 
-  Content: ({ items, actions, isLoading }) => <StacksTable items={items} actions={actions} isLoading={isLoading} />,
+  Content: StacksTable,
   DropdownActions: StackDropdownActions,
-  GroupActions: ({ items }) => {
-    return <ActionBar type="Stack" items={items} actions={Object.values(StackGroupActions)} />;
-  },
+  GroupActions: resourceGroupActions('Stack', StackGroupActions),
 
-  useData: function (): ResourceDataHookResult<any> {
+  useData() {
     const { stacks, capabilities, isLoading, error, refetch, isFetching } = useStacksGroup();
-    const { updatesAvailableOnly } = useUpdatesAvailableFilter();
-    const backupItems = useBackupStatusFilter(stacks ?? EMPTY_STACKS);
-    const { items: coveredItems, pausedFilterParams } = useWorkloadHealthFilter(backupItems, 'Stack');
-    const items = useMemo(
-      () => (updatesAvailableOnly ? coveredItems.filter(hasStackUpdateAvailable) : coveredItems),
-      [coveredItems, updatesAvailableOnly],
-    );
-    return { error, refetch, isFetching, items, pausedFilterParams, isLoading, capabilities };
+    const filters = useWorkloadFilters('Stack', stacks, hasStackUpdateAvailable);
+    return { ...filters, error, refetch, isFetching, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };

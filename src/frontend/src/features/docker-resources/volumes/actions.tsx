@@ -1,6 +1,7 @@
+import { inspectAction } from '../inspect-action';
 import { PlatformType, VolumeView } from '@/api/generated/api.types';
-import { useAppContext } from '@/lib/context/app-context';
-import { SearchCode, Trash } from 'lucide-react';
+import { usePlatformContext } from '@/lib/context/app-context';
+import { Trash } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router';
 import { actionTargetName } from '@/lib/action-feedback';
 import { useActionMutation } from '@/lib/hooks';
@@ -21,30 +22,7 @@ function deletionUnavailableReason(selected: VolumeView[], type?: PlatformType) 
 }
 
 const volumeActions = createActionsBuilder<VolumeView>()
-  .addAction({
-    key: 'inspect',
-    type: 'command',
-    icon: SearchCode,
-    requiredCapabilities: ['canInspect'],
-    useHandler: ({ resources }) => {
-      const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      let canExecute = !!selected;
-      if (Array.isArray(resources)) {
-        canExecute &&= resources.length === 1;
-      }
-      return {
-        canExecute,
-        isPending: false,
-        run: () => {
-          if (!canExecute || !selected) return;
-          const nodeQuery = selected.dockerNodeId ? `?dockerNodeId=${encodeURIComponent(selected.dockerNodeId)}` : '';
-          navigate(`/platforms/${currentPlatform?.id}/volumes/${selected.id}/${nodeQuery}`);
-        },
-      };
-    },
-  })
+  .addAction(inspectAction<VolumeView>('volumes', (item) => item.id))
   .addAction({
     key: 'delete',
     type: 'command',
@@ -54,7 +32,7 @@ const volumeActions = createActionsBuilder<VolumeView>()
     destructive: true,
     resourceType: 'Volume',
     useHandler: ({ resources, title }) => {
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       const { resourceId } = useParams();
       const navigate = useNavigate();
       const selected = Array.isArray(resources) ? resources : [resources];

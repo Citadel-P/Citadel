@@ -2,7 +2,7 @@ import { act, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
 import { WorkloadOverridesSection } from './workload-overrides';
 import { RuntimeFindings } from './runtime-findings';
@@ -110,18 +110,14 @@ it('shows the locked rule, its explanation and a link for a readable platform', 
     ),
   );
   const { user } = renderCitadel(
-    <AppContext.Provider
+    <PlatformInventoryContext.Provider
       value={{
         platforms: [{ id: 'p' } as PlatformView],
-        currentPlatform: undefined,
-        applicationInfo: undefined,
+        platformsLive: false,
         isLoading: false,
-        unresolvedAlertCount: 0,
-        liveAlertEvents: {},
-        receivedAlertEventIds: [],
       }}>
       <WorkloadProtectionsIndicator platformId="p" kind="Stack" resourceId="s" />
-    </AppContext.Provider>,
+    </PlatformInventoryContext.Provider>,
   );
   await user.click(await screen.findByRole('button', { name: 'Platform protections: Evaluate' }));
   const card = within(await screen.findByRole('dialog', { name: 'Platform protections' }));

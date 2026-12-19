@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Trash } from 'lucide-react';
 import { DropdownActionButton } from '@/components/custom/dropdown-with-dialog';
 import { ActionButton, ActionWithDialog } from '@/components/custom/action-with-dialog';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useMutate } from '@/lib/hooks';
 import { requestErrorMessage } from '@/lib/request-error';
 import { deletionUnavailableReason, type ImageDeleteTarget } from './delete-image-action';
@@ -36,7 +36,7 @@ function useImageDeletion(platformId: string, ids: string[]) {
 }
 
 export const DeleteImageDropdown: DropdownActionComponent<ImageDeleteTarget> = ({ resource, onAction }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const { deletion, run } = useImageDeletion(currentPlatform?.id ?? '', [resource.dockerImageId]);
   const disabled = deletionUnavailableReason(resource) !== undefined || deletion.isPending;
   return (
@@ -88,7 +88,7 @@ export function DeleteImageDialog({
   detail?: boolean;
   onClose: () => void;
 }) {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const navigate = useNavigate();
   const [platformId] = useState(currentPlatform?.id ?? '');
   const [ids] = useState(() => [...new Set(resources.map((resource) => resource.dockerImageId))].sort());

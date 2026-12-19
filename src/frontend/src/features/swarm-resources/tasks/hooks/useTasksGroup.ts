@@ -1,6 +1,6 @@
 import type { PlatformCapabilitiesView, SwarmServiceView, SwarmTaskView } from '@/api/generated/api.types';
 import type { SwarmInventoryUpdate } from '@/features/platforms/hooks/useDockerDaemonGroup';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 import { getTaskName } from '@/lib/utils';
 import { useCallback, useContext, useMemo, useState } from 'react';
@@ -71,7 +71,7 @@ export const useServiceTasksGroup = (platformId: string, serviceId: string | nul
 };
 
 export const useTaskInfoGroup = (platformId: string, resourceId: string) => {
-  const currentPlatform = useContext(AppContext)?.currentPlatform;
+  const currentPlatform = useContext(PlatformContext)?.currentPlatform;
   const args = useMemo(() => ({ platformId, resourceId }), [platformId, resourceId]);
   const query = useRead('getSwarmTask', args);
   const task = useLiveSwarmResource(

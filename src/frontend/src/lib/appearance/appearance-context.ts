@@ -13,5 +13,7 @@ export interface AppearanceContextValue {
   setDensity: (value: AppearancePreferences['density']) => void;
   resetAppearance: () => void;
 }
+// Share the account-scoped read without subscribing every timestamp to theme changes.
+export const PreferencesUserContext = createContext<string | undefined>(undefined);
 export const AppearanceContext = createContext<AppearanceContextValue | undefined>(undefined);
 export const useAppearance = () => useRequiredContext(AppearanceContext);

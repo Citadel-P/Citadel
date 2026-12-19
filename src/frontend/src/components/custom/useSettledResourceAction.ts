@@ -1,6 +1,6 @@
 import type { KnownResourceName, ResourceType, UseMutateVariables } from '@/api/types';
 import { ownsErrorFeedback, runFollowUp, runWithProgress } from '@/lib/action-feedback';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMutate } from '@/lib/hooks';
 import { notifyRequestError, requestErrorStatus } from '@/lib/request-error';
 import { useLocation, useNavigate } from 'react-router';
@@ -57,19 +57,21 @@ export function useSettledResourceAction<T extends Item>(
   };
 }
 
+export type RemoveOptions<T, K extends KnownResourceName> = SettledOptions & {
+  type: ResourceType;
+  listPath?: string;
+  mutateKey: K;
+  variables: (item: T) => UseMutateVariables<K>;
+  onRemoved?: () => void | Promise<unknown>;
+  message: (success: number, total: number) => string;
+};
+
 export function useRemoveResourceAction<T extends Item, K extends KnownResourceName>(
   items: T[],
-  options: SettledOptions & {
-    type: ResourceType;
-    listPath?: string;
-    mutateKey: K;
-    variables: (item: T) => UseMutateVariables<K>;
-    onRemoved?: () => void | Promise<unknown>;
-    message: (success: number, total: number) => string;
-  },
+  options: RemoveOptions<T, K>,
 ) {
   const { mutateAsync } = useMutate(options.mutateKey, ownsErrorFeedback);
-  const [, setSelected] = useSelectedResources<T>(options.type);
+  const setSelected = useSetSelectedResources<T>(options.type);
   const location = useLocation();
   const navigate = useNavigate();
   const path = useRef<string | null>(null);

@@ -1,25 +1,12 @@
-import { Trash } from 'lucide-react';
+import { deleteAction } from '@/components/custom/resource-actions';
 import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { AuthorizedRegistryView } from '@/api/generated/api.types';
+import { AlertRuleView } from '@/api/generated/api.types';
 
-export const { info: AlertRuleActions } = createActionsBuilder<AuthorizedRegistryView>()
+export const { info: AlertRuleActions } = createActionsBuilder<AlertRuleView>()
   .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash,
+    ...deleteAction('AlertRule'),
     mutateKey: 'deleteAlertRules',
-    confirm: true,
-    destructive: true,
-    resourceType: 'AlertRule',
-    canExecute: () => true,
-    useVariables: (resource) => {
-      return {
-        data: {
-          ids: [(resource as AuthorizedRegistryView).id],
-        },
-      };
-    },
     useSuccessHandler: () => {
       const navigate = useNavigate();
       return () => {

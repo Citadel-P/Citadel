@@ -1,16 +1,9 @@
+import { editAction, removeEachAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileBackupRepository } from './cache';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { BackupRepositoryView } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { CheckCircle2, DatabaseZap, Eye, RefreshCw, Scissors, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { CheckCircle2, DatabaseZap, Eye, RefreshCw, Scissors } from 'lucide-react';
 import { useRepositoryOperations, type RepositoryOperation } from './operations';
-
-const singleSelection = (resources: BackupRepositoryView | BackupRepositoryView[]) => {
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
-  return { selected, multiSelect };
-};
 
 const useRepositoryOperation = (
   resources: BackupRepositoryView | BackupRepositoryView[],
@@ -26,24 +19,7 @@ const useRepositoryOperation = (
 };
 
 const { dropdown, group, info } = createActionsBuilder<BackupRepositoryView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Eye,
-    requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/backup-repositories/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/backup-repositories/edit/${id}`), icon: Eye, requiredCapabilities: ['canRead'] })
   .addAction({
     key: 'validate',
     type: 'command',
@@ -72,29 +48,17 @@ const { dropdown, group, info } = createActionsBuilder<BackupRepositoryView>()
     requiredCapabilities: ['canExecute'],
     useHandler: ({ resources }) => useRepositoryOperation(resources, 'prune'),
   })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash2,
-    confirm: true,
-    destructive: true,
-    separatorBefore: true,
-    resourceType: 'BackupRepository',
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources : [resources];
-      const reconcile = useReconcileBackupRepository();
-      return useRemoveResourceAction(selected, {
-        type: 'BackupRepository',
-        listPath: '/backup-repositories',
-        title,
-        mutateKey: 'archiveBackupRepository',
-        variables: (item) => ({ id: item.id }),
-        onRemoved: () => reconcile(),
-        message: (count, total) => `${count} of ${total} ${total === 1 ? 'repository' : 'repositories'} archived`,
-      });
-    },
-  })
+  .addAction(
+    removeEachAction({
+      separatorBefore: true,
+      type: 'BackupRepository',
+      listPath: '/backup-repositories',
+      mutateKey: 'archiveBackupRepository',
+      variables: (item) => ({ id: item.id }),
+      useOnRemoved: useReconcileBackupRepository,
+      message: (count, total) => `${count} of ${total} ${total === 1 ? 'repository' : 'repositories'} archived`,
+    }),
+  )
   .build();
 
 export const BackupRepositoryDropdownActions = dropdown;

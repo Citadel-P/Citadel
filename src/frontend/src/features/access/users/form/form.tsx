@@ -1,13 +1,7 @@
+import { accessOverridesSection, RoleField, TeamField } from '../../access-fields';
 import { PasswordFeedback } from '@/components/custom/password-feedback';
 import { useSetupContext } from '@/features/setup/setup-context';
-import {
-  PatchUserRequest,
-  CreateUserRequest,
-  ResourceAccessInput,
-  ResourceInfo,
-  LicenseCapability,
-  RoleType,
-} from '@/api/generated/api.types';
+import { PatchUserRequest, CreateUserRequest, UserView } from '@/api/generated/api.types';
 import {
   FormShell,
   defineField,
@@ -18,25 +12,16 @@ import {
   type FieldChange,
   type FieldItemConfig,
 } from '@/components/custom/form-builder';
-import { IdSearchMultiSelectField, extractIds } from '@/components/custom/common';
-import { MultiSelect } from '@/components/ui/multi-select';
-import { useTeamsList } from '@/features/access/teams/hooks/useTeamsList';
-import { ResourceOverridesField } from '@/features/access/overrides/resource-overrides-field';
+import { extractIds } from '@/components/custom/common';
 import { Constants } from '@/lib/constants';
 import { useState, useMemo, useCallback } from 'react';
-import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
+import { useMutate, useSaveResource } from '@/lib/hooks';
 import { useParams } from 'react-router';
-import { useDebounce } from '@/hooks/useDebounce';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
-import { LicenseFeatureIndicator } from '@/components/custom/license-feature-indicator';
 
 type UserInput = CreateUserRequest | PatchUserRequest;
 
-type UserFormResource = Partial<UserInput> & {
-  teams?: ResourceInfo[] | null;
-  roles?: ResourceInfo[] | null;
-};
+type UserFormResource = Partial<UserView> & Pick<PatchUserRequest, 'teamIds' | 'roleIds'>;
 
 const normalizeUserResource = (resource?: UserFormResource): UserInput => {
   if (!resource) {
@@ -48,31 +33,6 @@ const normalizeUserResource = (resource?: UserFormResource): UserInput => {
     teamIds: extractIds(resource.teamIds ?? resource.teams),
     roleIds: extractIds(resource.roleIds ?? resource.roles),
   } as UserInput;
-};
-
-const TeamMultiSelectField = ({ value, onChange }: { value: string[] | null; onChange: (ids: string[]) => void }) => {
-  const [teamSearch, setTeamSearch] = useState('');
-  const debouncedSearch = useDebounce(teamSearch, 300);
-  const { pagedUsers, isLoading } = useTeamsList(debouncedSearch || undefined, 20);
-  const options = useMemo(
-    () => (pagedUsers?.items ?? []).map((team) => ({ label: team.name, value: team.id })),
-    [pagedUsers],
-  );
-
-  return (
-    <IdSearchMultiSelectField
-      value={value}
-      onChange={onChange}
-      options={options}
-      isLoading={isLoading}
-      searchValue={teamSearch}
-      onSearchValueChange={setTeamSearch}
-      loadingPlaceholder="Loading teams..."
-      selectPlaceholder="Select teams..."
-      searchingEmptyIndicator="Searching teams..."
-      emptyIndicator="No teams found."
-    />
-  );
 };
 
 export const UserForm = ({
@@ -95,27 +55,8 @@ export const UserForm = ({
     [formKey],
   );
   const queryClient = useQueryClient();
-  const { hasCapability } = useLicenseEntitlements();
-  const canAssignCustomRoles = hasCapability(LicenseCapability.CustomAccessControl);
-
   const { mutateAsync: createUser } = useMutate('createUser');
   const { mutateAsync: updateUser } = useMutate('updateUser');
-
-  const { data: rolesData, isLoading: rolesLoading } = useRead('listRoles');
-  const roleOptions = useMemo(
-    () =>
-      (rolesData?.data?.roles ?? []).map((role) => {
-        const requiresTeamLicense = role.roleType === RoleType.Custom && !canAssignCustomRoles;
-        return {
-          label: role.name,
-          value: role.id,
-          disabled: requiresTeamLicense,
-          disabledReason: requiresTeamLicense ? 'Requires a Team license' : undefined,
-          trailing: requiresTeamLicense ? <LicenseFeatureIndicator edition="Team" /> : undefined,
-        };
-      }),
-    [canAssignCustomRoles, rolesData],
-  );
 
   const refreshData = useCallback(() => {
     localStorage.removeItem(`user:${id ?? 'new'}`);
@@ -293,7 +234,7 @@ export const UserForm = ({
                 label: 'Teams',
                 description: 'Add this user to teams. Users inherit all roles assigned to their teams.',
                 render: (value, set) => (
-                  <TeamMultiSelectField value={extractIds(value)} onChange={(ids) => set({ teamIds: ids })} />
+                  <TeamField value={extractIds(value)} onChange={(ids) => set({ teamIds: ids })} />
                 ),
               }),
             ],
@@ -307,59 +248,18 @@ export const UserForm = ({
                 label: 'Roles',
                 description: 'Assign roles directly to this user to define what they can access and manage.',
                 render: (value, set) => (
-                  <div className="max-w-lg">
-                    <MultiSelect
-                      options={roleOptions}
-                      defaultValue={extractIds(value)}
-                      onValueChange={(vals) => set({ roleIds: vals })}
-                      placeholder={rolesLoading ? 'Loading...' : 'Select roles...'}
-                      disabled={rolesLoading}
-                      maxCount={5}
-                      animation={0}
-                      resetOnDefaultValueChange={true}
-                    />
-                  </div>
+                  <RoleField value={extractIds(value)} onChange={(roleIds) => set({ roleIds })} />
                 ),
               }),
             ],
           }),
         ],
       }),
-      Advanced: defineSection<UserInput>({
-        title: 'Advanced',
-        items: [
-          defineField({
-            key: 'resourceAccesses',
-            label: 'Overrides',
-            description:
-              'Grant this user direct access to specific resources outside of their team and role assignments.',
-            render: (value, set) => (
-              <ResourceOverridesField
-                value={(value as ResourceAccessInput[] | null) ?? []}
-                onChange={(next) =>
-                  set({
-                    resourceAccesses: next.map((entry) => ({
-                      ...entry,
-                      specificPermissions: entry.specificPermissions ?? [],
-                    })),
-                  })
-                }
-              />
-            ),
-          }),
-        ],
-      }),
+      Advanced: accessOverridesSection(
+        'Grant this user direct access to specific resources outside of their team and role assignments.',
+      ),
     }),
-    [
-      passwordMinimumLength,
-      passwordMaximumLength,
-      mode,
-      roleOptions,
-      rolesLoading,
-      confirmPassword,
-      setConfirmPassword,
-      update,
-    ],
+    [passwordMinimumLength, passwordMaximumLength, mode, confirmPassword, setConfirmPassword, update],
   );
 
   return (

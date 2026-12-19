@@ -1,6 +1,6 @@
 import { FolderInput, PackagePlus, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import {
   canDeleteContainers,
@@ -29,7 +29,7 @@ export const { info: ContainerInfoActions } = createActionsBuilder<ContainerDeta
     requiredCapabilities: ['canInspect'],
     useHandler: ({ resources }) => {
       const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       const selected = Array.isArray(resources) ? resources[0] : resources;
       const canExecute =
         !!selected &&
@@ -54,7 +54,7 @@ export const { info: ContainerInfoActions } = createActionsBuilder<ContainerDeta
     requiredCapabilities: ['canInspect'],
     useHandler: ({ resources }) => {
       const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       const selected = Array.isArray(resources) ? resources[0] : resources;
       const canExecute =
         (currentPlatform?.type === PlatformType.Docker || currentPlatform?.type === PlatformType.DockerSwarm) &&
@@ -93,7 +93,7 @@ export const { info: ContainerInfoActions } = createActionsBuilder<ContainerDeta
     },
     useSuccessHandler: () => {
       const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       return () => {
         navigate(`/platforms/${currentPlatform?.id}/containers`);
       };

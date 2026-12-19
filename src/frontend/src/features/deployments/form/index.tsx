@@ -1,29 +1,22 @@
+import {
+  WorkloadStatus,
+  WorkloadDiagnostics,
+  bindingsTab,
+  workloadConfigTab,
+} from '@/components/custom/workload-form-parts';
+import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { cn } from '@/lib/utils';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { WorkloadNetworkAction } from '@/features/docker-resources/networks/workload-network-action';
-import { WorkloadHealthCard, WorkloadContainerHealthCard } from '@/features/workload-health/card';
-import { DuplicateWorkload } from '@/components/custom/resource-copies/duplicate-workload';
+import { WorkloadContainerHealthCard } from '@/features/workload-health/card';
+import { DuplicateWorkloadButton } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
-import { ResourceBackupIndicator } from '@/features/backup-policies/resource-backup-indicator';
-import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
-import { StateIndicator } from '@/components/custom/state-indicator';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
-import {
-  Activity,
-  Box,
-  Braces,
-  ChartNoAxesCombined,
-  ScrollText,
-  SlidersHorizontal,
-  Terminal,
-  Waypoints,
-} from 'lucide-react';
+import { Box, Braces, ChartNoAxesCombined, ScrollText, Terminal } from 'lucide-react';
 import { DeploymentForm } from './form';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { DeploymentActions, hasUnlinkedApplyFailure } from './actions';
-import { StateBadge } from '@/components/custom/state-badge';
 import { useDeploymentGroup } from './hooks/useDeploymentGroup';
 import {
   ActivityStatus,
@@ -48,37 +41,26 @@ import { DeploymentContainerInfoTable } from '@/features/docker-resources/contai
 import { useContainerInfoGroup } from '@/features/docker-resources/containers/hooks/useContainerInfoGroup';
 import { DeploymentExec } from '@/features/docker-resources/containers/container-info/container-exec';
 import { DeploymentStats } from '@/features/docker-resources/containers/container-info/container-stats';
-import { ActivitiesTab } from '@/features/activities';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { DeploymentLogs } from '@/features/docker-resources/containers/container-info/container-logs';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { UpdateAvailableNotice } from '@/components/custom/common';
-import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import { useState } from 'react';
 import { useRead } from '@/lib/hooks';
 import { canShowCachedResource, requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 import Loader from '@/components/ui/loader';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 
 const groupedDeploymentActions = [DeploymentActions.start, DeploymentActions.stop, DeploymentActions.pauseToggle];
 
-export const DeploymentFormComponents: RequiredFormComponents = {
+export const DeploymentFormComponents: RequiredFormComponents<DeploymentView> = {
   AddForm: {
-    Content: () => {
-      return <DeploymentForm mode="add" />;
-    },
+    Content: () => <DeploymentForm mode="add" />,
   },
   EditForm: {
     Header: {
       alignActions: 'start',
-      Indicator: ({ resource }: { resource: DeploymentView }) => (
-        <StateBadge
-          indicator={<StateIndicator value={resource.status} className="mr-0" />}
-          value={resource.status}
-          isProcessing={resource.controlState === ResourceControlState.Processing}
-        />
-      ),
+      Indicator: WorkloadStatus,
       PrimaryAction: DeploymentActions.deployToggle,
       ActionButtons: ({ resource }) => (
         <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
@@ -90,17 +72,10 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           <DeploymentActions.delete resource={resource} />
         </div>
       ),
-      Tags: ({ resource }: { resource: DeploymentView }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="Deployment"
-          resourceId={resource.id}
-          tags={resource.tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      Tags: resourceTags('Deployment'),
       SecondaryActions: ({ resource }: { resource: DeploymentView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <DuplicateDeploymentConfigButton deployment={resource} />
+          <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Deployment} />
           <DeploymentActions.checkUpdates resource={resource} />
         </div>
       ),
@@ -108,32 +83,9 @@ export const DeploymentFormComponents: RequiredFormComponents = {
     SubHeader: ({ resource }: { resource: DeploymentView }) => {
       return <DeploymentSubHeader latestActivity={resource.latestActivityView ?? null} deployment={resource} />;
     },
-    TabActions: ({ resource }: { resource: DeploymentView }) => (
-      <div role="group" aria-label="Deployment diagnostics" className="flex items-center gap-1.5">
-        <WorkloadNetworkAction resource={resource} kind="Deployment" />
-        <WorkloadHealthCard resource={resource} kind="Deployment" triggerVariant="icon" />
-        <ResourceBackupIndicator
-          source={{ $type: 'Deployment', deploymentId: resource.id }}
-          coverage={resource.backupCoverage}
-        />
-        <WorkloadProtectionsIndicator platformId={resource.platformId} kind="Deployment" resourceId={resource.id} />
-      </div>
-    ),
+    TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="Deployment" />,
     Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource, metadataChanged }: { resource: DeploymentView; metadataChanged?: boolean }) => {
-          return (
-            <DeploymentForm
-              mode="edit"
-              bindingNotice={!!resource.bindingStatus}
-              metadataChanged={metadataChanged}
-              disabled={!hasCapability(resource, 'canWrite')}
-            />
-          );
-        },
-      },
+      workloadConfigTab(DeploymentForm),
       {
         label: 'Container',
         Icon: Box,
@@ -146,46 +98,14 @@ export const DeploymentFormComponents: RequiredFormComponents = {
           );
         },
       },
-      {
-        label: 'Bindings',
-        Icon: Waypoints,
-        disabled: (resource: DeploymentView): boolean => !hasCapability(resource, 'canViewResourceBindings'),
-        Content: ({ resource }: { resource: DeploymentView }) => {
-          return (
-            <ResourceBindingsTab
-              scope={ResourceBindingScope.Deployment}
-              resourceId={resource.id}
-              disabled={!hasCapability(resource, 'canWrite')}
-            />
-          );
-        },
-      },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }: { resource: DeploymentView }) => {
-          return <ActivitiesTab resourceId={resource.id} resourceType="Deployment" />;
-        },
-      },
+      bindingsTab(ResourceBindingScope.Deployment),
+      activitiesTab('Deployment'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
       const { deployment, isLoading, error, refetch, isFetching } = useDeploymentGroup(id);
       return { error, refetch, isFetching, item: deployment, isLoading };
     },
   },
-};
-
-const DuplicateDeploymentConfigButton = ({ deployment }: { deployment: DeploymentView }) => {
-  return (
-    <DuplicateWorkload
-      kind={ResourceCopyKind.Deployment}
-      sourceId={deployment.id}
-      sourceName={deployment.name}
-      copyEligibility={deployment.copyEligibility}
-      configurationHref={`/deployments/add?duplicateFrom=${deployment.id}`}
-      disabled={!hasCapability(deployment, 'canRead') || !hasCapability(deployment, 'canWrite')}
-    />
-  );
 };
 
 const DeploymentSubHeader = ({

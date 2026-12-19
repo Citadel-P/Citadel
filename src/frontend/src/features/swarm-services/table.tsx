@@ -1,3 +1,5 @@
+import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { useHealthColumn } from '@/features/workload-health/table';
 import { WorkloadHealthCard, WorkloadMemberHealthCard } from '@/features/workload-health/card';
 import { healthOrder, workloadHealthStatus } from '@/features/workload-health/health';
@@ -8,15 +10,13 @@ import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ManagedSwarmServiceView, ResourceControlState, SwarmTaskView } from '@/api/generated/api.types';
 import { PlatformStatusCell } from '@/components/custom/common';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { Badge } from '@/components/ui/badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { EmptyValue, TagChips } from '@/features/tags/components';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { getTaskName } from '@/lib/utils';
 import { truncate } from '@/lib/truncate';
 import { ActionData } from '@/pages/types';
@@ -54,7 +54,7 @@ export const SwarmServicesTable = ({
   isLoading: boolean;
   actions: SwarmServiceActions;
 }) => {
-  const [, setSelected] = useSelectedResources<ManagedSwarmServiceView>('SwarmService');
+  const setSelected = useSetSelectedResources<ManagedSwarmServiceView>('SwarmService');
   const rows = useMemo<ManagedServiceTableRow[]>(
     () =>
       items.map((service) => ({
@@ -85,6 +85,7 @@ export const SwarmServicesTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columns={columns}
       data={rows}
       isLoading={isLoading}
@@ -97,27 +98,10 @@ export const SwarmServicesTable = ({
 };
 
 const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, ManagedServiceTableRow>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all Services"
-      />
-    ),
-    cell: ({ row }) =>
-      isServiceRow(row.original) ? (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label="Select Service"
-        />
-      ) : null,
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<ManagedServiceTableRow>(
+    (item) => (isServiceRow(item) ? 'Select Service' : null),
+    'Select all Services',
+  ),
   {
     id: 'name',
     accessorFn: (row) => (isServiceRow(row) ? row.service.name : getTaskName(row.task)),

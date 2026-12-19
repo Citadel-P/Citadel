@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useMutate } from '@/lib/hooks';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router';
@@ -15,7 +15,7 @@ type VolumeFormInput = Omit<CreateVolumeInput, 'labels' | 'options'> & { labels?
 
 export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
   const navigate = useNavigate();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const { mutateAsync, isPending } = useMutate('createVolume');
   const isSwarmPlatform = currentPlatform?.type === PlatformType.DockerSwarm;
 

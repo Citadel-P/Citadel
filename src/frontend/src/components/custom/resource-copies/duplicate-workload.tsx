@@ -23,7 +23,8 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead } from '@/lib/hooks';
-import { copyDataDisabledReason } from './duplicate-actions';
+import { hasCapabilities } from '@/lib/resource-capabilities';
+import { copyDataDisabledReason, duplicateConfigurationPath, type CopySource } from './duplicate-actions';
 import { useResourceCopyGroup } from './useResourceCopyGroup';
 import { requestErrorMessage } from '@/lib/request-error';
 import { ResourceCopyDataMode } from '@/api/generated/api.types';
@@ -41,6 +42,25 @@ const steps = [
   { id: 'review', title: 'Review', description: 'Confirm and create' },
 ] as const;
 const finished = (status?: string) => ['Succeeded', 'Failed', 'Cancelled', 'Cleaned'].includes(status ?? '');
+
+export function DuplicateWorkloadButton({
+  resource,
+  kind,
+}: {
+  resource: CopySource & { name: string };
+  kind: ResourceCopyKind;
+}) {
+  return (
+    <DuplicateWorkload
+      kind={kind}
+      sourceId={resource.id}
+      sourceName={resource.name}
+      copyEligibility={resource.copyEligibility}
+      configurationHref={duplicateConfigurationPath(kind, resource)}
+      disabled={!hasCapabilities(resource, ['canRead', 'canWrite'])}
+    />
+  );
+}
 
 export function DuplicateWorkload({
   kind,

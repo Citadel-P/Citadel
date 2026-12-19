@@ -1,5 +1,5 @@
+import { editAction, removeEachAction, singleSelection } from '@/components/custom/resource-actions';
 import { useActionMutation } from '@/lib/hooks';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import {
   BuildAgentPoolProvider,
   BuildAgentPoolValidationStatus,
@@ -8,8 +8,7 @@ import {
 } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useQueryClient } from '@tanstack/react-query';
-import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 
 export const invalidateBuildPoolQueries = async (queryClient: ReturnType<typeof useQueryClient>, id?: string) => {
@@ -21,31 +20,8 @@ export const invalidateBuildPoolQueries = async (queryClient: ReturnType<typeof 
   }
 };
 
-const singleSelection = (resources: AuthorizedPool | AuthorizedPool[]) => {
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
-  return { selected, multiSelect };
-};
-
 const { dropdown, group, info } = createActionsBuilder<AuthorizedPool>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/build-pools/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/build-pools/edit/${id}`), requiredCapabilities: ['canRead'] })
   .addAction({
     key: 'test',
     type: 'command',
@@ -77,28 +53,19 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedPool>()
       };
     },
   })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash2,
-    confirm: true,
-    destructive: true,
-    resourceType: 'BuildAgentPool',
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources : [resources];
-      const queryClient = useQueryClient();
-      return useRemoveResourceAction(selected, {
-        type: 'BuildAgentPool',
-        listPath: '/build-pools',
-        title,
-        mutateKey: 'archiveBuildAgentPool',
-        variables: (pool) => ({ id: pool.id }),
-        onRemoved: () => queryClient.invalidateQueries({ queryKey: ['listBuildAgentPools'] }),
-        message: (count) => `${count} ${count === 1 ? 'build pool' : 'build pools'} archived`,
-      });
-    },
-  })
+  .addAction(
+    removeEachAction({
+      type: 'BuildAgentPool',
+      listPath: '/build-pools',
+      mutateKey: 'archiveBuildAgentPool',
+      variables: (pool) => ({ id: pool.id }),
+      useOnRemoved: () => {
+        const queryClient = useQueryClient();
+        return () => queryClient.invalidateQueries({ queryKey: ['listBuildAgentPools'] });
+      },
+      message: (count) => `${count} ${count === 1 ? 'build pool' : 'build pools'} archived`,
+    }),
+  )
   .build();
 
 export const BuildPoolDropdownActions = dropdown;

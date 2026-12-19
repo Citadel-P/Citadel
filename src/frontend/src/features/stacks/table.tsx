@@ -1,10 +1,10 @@
-import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { Timestamp } from '@/components/custom/timestamp';
+import { actionsColumn, platformColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
+import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
 import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { StateBadge } from '@/components/custom/state-badge';
-import { DataTable, DataTableEmptyState, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable, DataTableEmptyState } from '@/components/ui/data-table';
 import {
   AutoUpdateStatus,
   ImageUpdateState,
@@ -14,19 +14,17 @@ import {
   StackView,
 } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
+import { sortFns, type ColumnDef, type StockFeatures } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
-import { PlatformStatusCell, UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
+import { useSetSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
+import { UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { truncate } from '@/lib/truncate';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { formatId } from '@/lib/utils';
 import { FileText, GitBranch } from 'lucide-react';
-import { EmptyValue, TagChips } from '@/features/tags/components';
+import { EmptyValue } from '@/features/tags/components';
 import {
   getLatestStackUpdateCheckTime,
   getStackGitUpdateState,
@@ -44,12 +42,9 @@ export const StacksTable = ({
   items: StackView[];
   isLoading: boolean;
   emptyState?: DataTableEmptyState;
-  actions: Record<
-    string,
-    React.FC<{ resource: StackView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<StackView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<StackView>('Stack');
+  const setSelectedResources = useSetSelectedResources<StackView>('Stack');
   const showHealth = useHealthColumn('Stack');
   const cols = useMemo(
     () => columns(actions ?? {}).filter((column) => showHealth || column.id !== 'probeHealth'),
@@ -58,6 +53,7 @@ export const StacksTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columns={cols}
       data={items}
       isLoading={isLoading}
@@ -68,31 +64,9 @@ export const StacksTable = ({
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: StackView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<StackView>>,
 ): ColumnDef<StockFeatures, StackView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select stack"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<StackView>('Select stack'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -116,43 +90,22 @@ const columns = (
     sortFn: (rowA, rowB) => getStackSourceLabel(rowA.original).localeCompare(getStackSourceLabel(rowB.original)),
   },
   {
-    accessorKey: 'updateStatus',
+    id: 'updateStatus',
+    accessorFn: getStackUpdateStatus,
     header: ({ column }) => <SortableCell cellName="Update status" column={column} />,
     cell: ({ row }) => <StackUpdateStatusCell stack={row.original} />,
-    sortFn: (rowA, rowB) => getStackUpdateStatus(rowA.original).localeCompare(getStackUpdateStatus(rowB.original)),
+    sortFn: sortFns.text,
   },
 
-  {
-    accessorKey: 'platform',
-    header: ({ column }) => <SortableCell cellName="Platform" column={column} />,
-    cell: ({ row }) => (
-      <PlatformStatusCell
-        status={row.original.platformStatus!}
-        id={row.original.platformId!}
-        name={row.original.platformName ?? ''}
-      />
-    ),
-    sortFn: (rowA, rowB) => (rowA.original.platformName! < rowB.original.platformName! ? 1 : -1),
-  },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
+  platformColumn<StackView>(),
+  tagsColumn<StackView>(),
   workloadHealthColumn('Stack'),
   backupColumn<StackView>((row) => ({
     coverage: row.backupCoverage,
     source: { $type: 'Stack', stackId: row.id },
     returnTo: `/stacks/edit/${row.id}/`,
   })),
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  actionsColumn(actions),
 ];
 
 const StackNameRow = ({ stack }: { stack: StackView }) => {
@@ -210,7 +163,6 @@ const StackSourceCell = ({ stack }: { stack: StackView }) => {
 };
 
 const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
-  const formatDateTime = useProfileDateTimeFormatter();
   const states = getStackImageUpdateStates(stack);
   const gitState = getStackGitUpdateState(stack);
   const warning = getStackGitWarning(gitState);
@@ -237,7 +189,7 @@ const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
             <h4 className="text-sm font-medium leading-none text-foreground">{stack.name}</h4>
             {updatedAt && (
               <p className="text-xs text-muted-foreground">
-                Checked <Timestamp value={updatedAt} formatDateTime={formatDateTime} className="text-inherit" />
+                Checked <ProfileTimestamp value={updatedAt} className="text-inherit" />
               </p>
             )}
           </div>

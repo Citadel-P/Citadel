@@ -1,8 +1,9 @@
+import { filterByText } from '@/lib/resource-search';
 import { SwitchFilter } from '@/features/tags/components';
 import { SquareStack } from 'lucide-react';
 import { useMemo } from 'react';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { AlertEventDropdownActions, AlertEventGroupActions } from './actions';
 import { AlertEventsTable } from './table';
 import { useAlertEventsList } from './hooks/useAlertEventsList';
@@ -17,7 +18,6 @@ const EMPTY_ALERT_EVENTS: never[] = [];
 export const AlertEventComponents: RequiredComponents = {
   Icon: CitadelIcons.Alert,
   header: {
-    joined: true,
     title: 'Alerts',
     subtitle: 'View past alerts and track their status and resolution.',
     showSearch: false,
@@ -27,9 +27,7 @@ export const AlertEventComponents: RequiredComponents = {
   },
   Content: ({ actions }) => <AlertEventsContent actions={actions as any} />,
   DropdownActions: AlertEventDropdownActions,
-  GroupActions: ({ items }) => {
-    return <ActionBar type="Alert" items={items} actions={Object.values(AlertEventGroupActions)} />;
-  },
+  GroupActions: resourceGroupActions('Alert', AlertEventGroupActions),
 
   useData: function (): ResourceDataHookResult<any> {
     const { pagedAlertEvents, isLoading, error, refetch, isFetching } = useAlertEventsList();
@@ -42,19 +40,8 @@ export const AlertEventComponents: RequiredComponents = {
       capabilities: undefined,
     };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.message?.toLowerCase().includes(s) ||
-        v.type?.toLowerCase().includes(s) ||
-        v.resourcePath?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) =>
+    filterByText(items, search, (item) => [item.name, item.message, item.type, item.resourcePath, item.id]),
 };
 
 function AlertEventsContent({ actions }: { actions: RequiredComponents['DropdownActions'] }) {

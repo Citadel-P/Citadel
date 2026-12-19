@@ -1,25 +1,23 @@
+import { actionsColumn, platformColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { parseCitadelDate } from '@/lib/date-time';
-import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { Timestamp } from '@/components/custom/timestamp';
+import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
 import { backupColumn } from '@/features/backup-policies/table-coverage';
-import { DataTable, DataTableEmptyState, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable, DataTableEmptyState } from '@/components/ui/data-table';
 import { AutoUpdateStatus, DeploymentView, ResourceControlState } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
+import { sortFns, type ColumnDef, type StockFeatures } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { useSetSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
 import { HardDrive } from 'lucide-react';
 import { formatId } from '@/lib/utils';
-import { PlatformStatusCell, UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
+import { UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { truncate } from '@/lib/truncate';
-import { EmptyValue, TagChips } from '@/features/tags/components';
+import { EmptyValue } from '@/features/tags/components';
 
 export const DeploymentsTable = ({
   items,
@@ -30,12 +28,9 @@ export const DeploymentsTable = ({
   items: DeploymentView[];
   isLoading: boolean;
   emptyState?: DataTableEmptyState;
-  actions: Record<
-    string,
-    React.FC<{ resource: DeploymentView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<DeploymentView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<DeploymentView>('Deployment');
+  const setSelectedResources = useSetSelectedResources<DeploymentView>('Deployment');
   const showHealth = useHealthColumn('Deployment');
   const cols = useMemo(
     () => columns(actions ?? {}).filter((column) => showHealth || column.id !== 'probeHealth'),
@@ -44,6 +39,7 @@ export const DeploymentsTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columns={cols}
       data={items}
       isLoading={isLoading}
@@ -54,31 +50,9 @@ export const DeploymentsTable = ({
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: DeploymentView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<DeploymentView>>,
 ): ColumnDef<StockFeatures, DeploymentView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select deployment"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<DeploymentView>('Select deployment'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -86,7 +60,8 @@ const columns = (
     sortFn: (rowA: any, rowB: any): number => rowA.original?.name?.localeCompare(rowB.original?.name),
   },
   {
-    accessorKey: 'image',
+    id: 'image',
+    accessorFn: (row) => row.imageName ?? '',
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,
     cell: ({ row }) => {
       if (!row.original.imageName) return <EmptyValue />;
@@ -102,49 +77,24 @@ const columns = (
         </div>
       );
     },
-    sortFn: (rowA, rowB) => (rowA.original.platformName! < rowB.original.platformName! ? 1 : -1),
+    sortFn: sortFns.text,
   },
   {
-    accessorKey: 'updateStatus',
+    id: 'updateStatus',
+    accessorFn: (row) => row.autoUpdateState?.status ?? AutoUpdateStatus.Unknown,
     header: ({ column }) => <SortableCell cellName="Update status" column={column} />,
     cell: ({ row }) => <DeploymentUpdateStatusCell deployment={row.original} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.autoUpdateState?.status ?? AutoUpdateStatus.Unknown)! <
-      (rowB.original.autoUpdateState?.status ?? AutoUpdateStatus.Unknown)!
-        ? 1
-        : -1,
+    sortFn: sortFns.text,
   },
-  {
-    accessorKey: 'platform',
-    header: ({ column }) => <SortableCell cellName="Platform" column={column} />,
-    cell: ({ row }) => (
-      <PlatformStatusCell
-        status={row.original.platformStatus}
-        id={row.original.platformId}
-        name={row.original.platformName ?? ''}
-      />
-    ),
-    sortFn: (rowA, rowB) => (rowA.original.platformName! < rowB.original.platformName! ? 1 : -1),
-  },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
+  platformColumn<DeploymentView>(),
+  tagsColumn<DeploymentView>(),
   workloadHealthColumn('Deployment'),
   backupColumn<DeploymentView>((row) => ({
     coverage: row.backupCoverage,
     source: { $type: 'Deployment', deploymentId: row.id },
     returnTo: `/deployments/edit/${row.id}/`,
   })),
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  actionsColumn(actions),
 ];
 
 const DeploymentNameRow = ({ deployment }: { deployment: DeploymentView }) => {
@@ -179,7 +129,6 @@ const DeploymentNameRow = ({ deployment }: { deployment: DeploymentView }) => {
 };
 
 const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView }) => {
-  const formatDateTime = useProfileDateTimeFormatter();
   const state = deployment.autoUpdateState;
   if (!state) return <span className="text-muted-foreground text-sm">Not checked</span>;
   const status = state.status;
@@ -208,12 +157,7 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
             <p className="text-xs text-muted-foreground">
               {parseCitadelDate(state.lastCheckedAt) ? (
                 <>
-                  Checked{' '}
-                  <Timestamp
-                    value={state.lastCheckedAt}
-                    formatDateTime={formatDateTime}
-                    className="text-xs text-inherit"
-                  />
+                  Checked <ProfileTimestamp value={state.lastCheckedAt} className="text-xs text-inherit" />
                 </>
               ) : status === AutoUpdateStatus.UpToDate ? (
                 'Not checked since deployment'

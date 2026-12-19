@@ -3,7 +3,7 @@ import { Users } from './users';
 import { Teams } from './teams';
 import { Roles, AddRoleButton } from './roles';
 import { useUsersList } from './users/hooks/useUsersList';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { UserDropdownActions, UserGroupActions } from './users/actions';
 import { useTeamsList } from './teams/hooks/useTeamsList';
 import { TeamDropdownActions, TeamGroupActions } from './teams/actions';
@@ -25,9 +25,7 @@ export const AccessComponents: TabbedResourceComponents = {
       label: 'Users',
       Icon: CitadelIcons.User,
       slug: 'users',
-      Content: ({ items, isLoading, actions }) => {
-        return <Users items={items} isLoading={isLoading} actions={actions} />;
-      },
+      Content: Users,
       Header: {
         showAdd: true,
         showSearch: false,
@@ -35,9 +33,7 @@ export const AccessComponents: TabbedResourceComponents = {
         addButtonUrl: '/access/users/add',
       },
       DropdownActions: UserDropdownActions,
-      GroupActions: ({ items }) => {
-        return <ActionBar type="User" items={items} actions={Object.values(UserGroupActions)} />;
-      },
+      GroupActions: resourceGroupActions('User', UserGroupActions),
       useData: () => {
         const { pagedUsers, isLoading, error, refetch, isFetching } = useUsersList();
         return { error, refetch, isFetching, items: pagedUsers as any, isLoading };
@@ -48,12 +44,8 @@ export const AccessComponents: TabbedResourceComponents = {
       Icon: CitadelIcons.Team,
       slug: 'teams',
       DropdownActions: TeamDropdownActions,
-      GroupActions: ({ items }) => {
-        return <ActionBar type="Team" items={items} actions={Object.values(TeamGroupActions)} />;
-      },
-      Content: ({ items, isLoading, actions }) => {
-        return <Teams items={items} isLoading={isLoading} actions={actions} />;
-      },
+      GroupActions: resourceGroupActions('Team', TeamGroupActions),
+      Content: Teams,
       Header: {
         showAdd: true,
         showSearch: false,
@@ -69,9 +61,7 @@ export const AccessComponents: TabbedResourceComponents = {
       label: 'Roles',
       Icon: CitadelIcons.Role,
       slug: 'roles',
-      Content: ({ items, isLoading }) => {
-        return <Roles items={items} isLoading={isLoading} />;
-      },
+      Content: Roles,
       Header: {
         showSearch: false,
         Extra: AddRoleButton,
@@ -87,12 +77,8 @@ export const AccessComponents: TabbedResourceComponents = {
       Label: ServiceAccountsTabLabel,
       slug: 'service-accounts',
       DropdownActions: ServiceAccountDropdownActions,
-      GroupActions: ({ items }) => (
-        <ActionBar type="ServiceAccount" items={items} actions={Object.values(ServiceAccountGroupActions)} />
-      ),
-      Content: ({ items, isLoading, actions }) => (
-        <ServiceAccounts items={items} isLoading={isLoading} actions={actions} />
-      ),
+      GroupActions: resourceGroupActions('ServiceAccount', ServiceAccountGroupActions),
+      Content: ServiceAccounts,
       Header: {
         showAdd: false,
         showSearch: false,

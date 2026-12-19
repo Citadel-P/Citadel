@@ -15,4 +15,3 @@ export interface AppearancePreferences {
   contentLayout: UserContentLayout;
   density: UserUiDensity;
 }
-export type AppearanceField = keyof AppearancePreferences;

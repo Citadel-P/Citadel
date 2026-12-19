@@ -7,7 +7,7 @@ import {
   ResourceControlState,
 } from '@/api/generated/api.types';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { useStackInfoGroup } from './useStackInfoGroup';
@@ -34,18 +34,13 @@ function StackContainersProbe() {
 
 function renderProbe(fake: FakeRealtimeConnection) {
   return renderCitadel(
-    <AppContext.Provider
+    <PlatformContext.Provider
       value={{
         isLoading: false,
         currentPlatform: undefined,
-        platforms: undefined,
-        applicationInfo: undefined,
-        unresolvedAlertCount: 0,
-        liveAlertEvents: {},
-        receivedAlertEventIds: [],
       }}>
       <StackContainersProbe />
-    </AppContext.Provider>,
+    </PlatformContext.Provider>,
     {
       groups: {
         connectionFactory: () => fake.asRealtimeConnection(),

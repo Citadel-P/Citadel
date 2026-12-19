@@ -8,9 +8,9 @@ import {
 } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Badge } from '@/components/ui/badge';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext, PlatformInventoryContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
-import { ReactNode, useContext, useMemo } from 'react';
+import { ReactNode, use, useContext, useMemo } from 'react';
 import { LogViewer } from '@/components/custom/log-viewer';
 import { parseServiceLogs } from './service-logs';
 
@@ -58,13 +58,12 @@ export const SwarmLogs = ({
   tasks?: Parameters<typeof parseServiceLogs>[1];
   capabilities?: PlatformCapabilitiesView | null;
 }) => {
-  const appContext = useContext(AppContext);
-  const currentPlatform = appContext?.currentPlatform;
+  const currentPlatform = useContext(PlatformContext)?.currentPlatform;
   const canViewLogs = capabilities?.canViewLogs === true;
   const platform =
     currentPlatform?.id === platformId
       ? currentPlatform
-      : appContext?.platforms?.find((candidate) => candidate.id === platformId);
+      : use(PlatformInventoryContext)?.platforms?.find((candidate) => candidate.id === platformId);
   const isOnline = platform?.status === undefined || platform.status === PlatformStatus.Online;
   const serviceLogs = useRead(
     'getSwarmServiceLogs',

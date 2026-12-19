@@ -9,7 +9,7 @@ const { openTask, platform } = vi.hoisted(() => ({
   platform: { id: 'platform-1', name: 'Production host', capabilities: { canRead: true, canPull: true } },
 }));
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({
+  usePlatformContext: () => ({
     currentPlatform: platform,
   }),
 }));

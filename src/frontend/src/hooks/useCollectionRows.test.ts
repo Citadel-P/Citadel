@@ -17,6 +17,30 @@ it('deduplicates creates, reconciles filters and preserves feature-specific merg
   expect(collectionEvent(state, row, 'update', matches).rows).toEqual([row]);
 });
 
+it('keeps early events when the join completes before the first HTTP baseline', () => {
+  const removed = { ...row, id: 'b' };
+  const stale = [row, removed];
+  const renamed = { ...row, value: 2 };
+  const reload = vi.fn(async () => stale);
+  const initialProps: { snapshot: typeof stale | undefined } = { snapshot: undefined };
+  const read = Promise.resolve(stale);
+  const hook = renderHook(
+    ({ snapshot }) => useCollectionRows(snapshot, 'all', reload, undefined, { currentRead: () => read }),
+    { initialProps },
+  );
+
+  act(() => {
+    hook.result.current.onEvent(renamed, 'create');
+    hook.result.current.onDelete(removed.id);
+    hook.result.current.onJoinedGroup();
+  });
+  expect(reload).not.toHaveBeenCalled();
+  hook.rerender({ snapshot: stale });
+  expect(hook.result.current.rows).toEqual([renamed]);
+  hook.rerender({ snapshot: [row] });
+  expect(hook.result.current.rows).toEqual([row]);
+});
+
 it('guards deletes across cached snapshots and accepts a new scoped read on rejoin', async () => {
   const initial = [row];
   const reload = vi.fn(async () => [{ ...row, value: 2 }]);

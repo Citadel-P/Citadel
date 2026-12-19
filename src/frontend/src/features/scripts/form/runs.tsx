@@ -1,3 +1,4 @@
+import { runQueuedColumn } from '@/components/custom/run-columns';
 import { ScriptRunStatus, ScriptRunTrigger, ScriptRunView, AuthorizedScript } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { LastRunCell } from '@/components/custom/last-run-cell';
@@ -129,12 +130,7 @@ const runColumns = (
     ),
     sortFn: (rowA, rowB) => rowA.original.status.localeCompare(rowB.original.status),
   },
-  {
-    accessorKey: 'queuedAt',
-    header: ({ column }) => <SortableCell cellName="Queued" column={column} />,
-    cell: ({ row }) => <Timestamp value={row.original.queuedAt} formatDateTime={formatDateTime} />,
-    sortFn: (rowA, rowB) => String(rowA.original.queuedAt).localeCompare(String(rowB.original.queuedAt)),
-  },
+  runQueuedColumn(formatDateTime),
   {
     accessorKey: 'durationMs',
     header: ({ column }) => <SortableCell cellName="Result" column={column} />,

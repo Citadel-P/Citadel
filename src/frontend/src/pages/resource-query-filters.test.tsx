@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
 import { ActivityComponents } from '@/features/activities';
 import { AlertEventComponents } from '@/features/alerters/alert-events';
-import { AppContext } from '@/lib/context/app-context';
+import { AlertFeedContext } from '@/lib/context/app-context';
 import { RealtimeContext } from '@/lib/context/realtime-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -28,11 +28,7 @@ const respond = (totalCount: number) => {
   );
 };
 
-const app = {
-  currentPlatform: undefined,
-  platforms: [],
-  applicationInfo: undefined,
-  isLoading: false,
+const alertFeed = {
   unresolvedAlertCount: 0,
   liveAlertEvents: {},
   receivedAlertEventIds: [],
@@ -53,12 +49,12 @@ function renderList(list: keyof typeof screens, search = '') {
   const { config, type } = screens[list];
   return renderCitadel(
     <Provider store={createStore()}>
-      <AppContext.Provider value={app}>
+      <AlertFeedContext.Provider value={alertFeed}>
         <RealtimeContext.Provider value={realtime}>
           <RegularResourceView Components={config} type={type} showTaskSheet={false} />
         </RealtimeContext.Provider>
         <Location />
-      </AppContext.Provider>
+      </AlertFeedContext.Provider>
     </Provider>,
     { route: `/${list}${search}` },
   );

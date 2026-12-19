@@ -4,6 +4,7 @@
 import {
   StockFeatures,
   ColumnDef,
+  Cell,
   ExpandedState,
   RowSelectionState,
   Row,
@@ -20,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ChevronDown } from 'lucide-react';
 import { Button } from './button';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { useTableSelectionReset } from './table-selection';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
@@ -53,6 +54,8 @@ export const pageSelectionState = (table: SelectableTable): boolean | 'indetermi
   (table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate'));
 
 interface DataTableProps<TData extends Identifiable> {
+  /** Cells depend only on immutable row data, columns and this row's selection/expansion. */
+  memoizeRows?: boolean;
   columns: ColumnDef<StockFeatures, TData>[];
   data: TData[];
   isLoading: boolean;
@@ -73,6 +76,7 @@ interface Identifiable {
 }
 export function DataTable<TData extends Identifiable>({
   columns,
+  memoizeRows,
   data,
   isLoading,
   getRowId,
@@ -134,9 +138,7 @@ export function DataTable<TData extends Identifiable>({
         ({ column }) => column.id !== 'actions' && column.id !== 'select' && !primary.includes(column.id),
       )
     : [];
-  const hasDetails = secondary.length > 0;
   const detailIds = new Set(secondary.map(({ column }) => column.id));
-  const span = visibleColumns.length - secondary.length + Number(hasDetails);
   const columnClassName = (id: string) =>
     cn(
       id === 'select' && 'w-px pr-0',
@@ -149,6 +151,11 @@ export function DataTable<TData extends Identifiable>({
       compact && id === 'status' && (afterSelection ? 'w-24 px-0' : 'w-25'),
       compact && id !== 'select' && id !== 'actions' && 'mobile-table-value',
     );
+
+  const classes = new Map(visibleColumns.map(({ id }) => [id, columnClassName(id)]));
+  const hasDetails = secondary.length > 0;
+  const span = visibleColumns.length - secondary.length + Number(hasDetails);
+  const BodyCell = memoizeRows ? MemoizedCell : DataCell;
 
   useLayoutEffect(() => {
     onSelectionChangeRef.current = onSelectionChange;
@@ -209,18 +216,23 @@ export function DataTable<TData extends Identifiable>({
             {table.getRowModel().rows?.length ? (
               table.getRowModel().rows.map((row) => {
                 const showingDetails = hasDetails && detailId === row.id;
+                const selected = row.getIsSelected();
+                const expanded = memoizeRows && row.getIsExpanded();
                 const cells = row.getVisibleCells();
                 return (
                   <Fragment key={row.id}>
-                    <TableRow
-                      data-state={row.getIsSelected() && 'selected'}
-                      className={cn('group/rowid', getRowClassName?.(row))}>
+                    <TableRow data-state={selected && 'selected'} className={cn('group/rowid', getRowClassName?.(row))}>
                       {cells.map((cell) =>
-                        detailIds.has(cell.column.id) ? null : (
-                          <TableCell key={cell.id} className={columnClassName(cell.column.id)}>
-                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                          </TableCell>
-                        ),
+                        !detailIds.has(cell.column.id) ? (
+                          <BodyCell
+                            key={cell.id}
+                            cell={cell}
+                            className={classes.get(cell.column.id)}
+                            selected={cell.column.id === 'select' && selected}
+                            selectable={cell.column.id === 'select' && memoizeRows && row.getCanSelect()}
+                            expanded={expanded}
+                          />
+                        ) : null,
                       )}
                       {hasDetails && (
                         <TableCell className="px-0">
@@ -280,6 +292,31 @@ export function DataTable<TData extends Identifiable>({
     </PageEmptyStateProvider>
   );
 }
+
+function DataCell<T extends Identifiable>({
+  cell,
+  className,
+}: {
+  cell: Cell<StockFeatures, T, unknown>;
+  className?: string;
+  selected: boolean;
+  expanded?: boolean;
+  selectable?: boolean;
+}) {
+  return <TableCell className={className}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>;
+}
+
+// TanStack recreates cell wrappers. Compare immutable inputs and the row state captured before render.
+const MemoizedCell = memo(
+  DataCell,
+  (a, b) =>
+    a.cell.row.original === b.cell.row.original &&
+    a.cell.column.columnDef === b.cell.column.columnDef &&
+    a.className === b.className &&
+    a.selected === b.selected &&
+    a.expanded === b.expanded &&
+    a.selectable === b.selectable,
+) as typeof DataCell;
 
 function normalizeExpandedRows(value: unknown): ExpandedState {
   if (value === true) return true;

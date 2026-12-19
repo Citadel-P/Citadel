@@ -1,3 +1,4 @@
+import { filterByText } from '@/lib/resource-search';
 import { SectionHeader } from '@/components/custom/page-header';
 import {
   ResourceBindingView,
@@ -8,7 +9,7 @@ import {
   SecretProviderPatch,
 } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { IntegrationAddCard, IntegrationCard } from '@/components/custom/common';
 import { FieldInput } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
@@ -320,12 +321,10 @@ export const BindingComponents: RequiredComponents<ResourceBindingView> = {
     </div>
   ),
   DropdownActions: BindingDropdownActions,
-  GroupActions: ({ items }) => <ActionBar type="Binding" items={items} actions={Object.values(BindingGroupActions)} />,
+  GroupActions: resourceGroupActions('Binding', BindingGroupActions),
   header: {
-    joined: true,
     title: 'Bindings',
     subtitle: 'Manage global variables, secret keys, and providers inherited by Citadel resources.',
-    showSearch: true,
     showAdd: false,
     Extra: BindingsAddButton,
   },
@@ -338,14 +337,5 @@ export const BindingComponents: RequiredComponents<ResourceBindingView> = {
     );
     return { error, refetch, isFetching, items: entries, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (entry) =>
-        entry.name?.toLowerCase().includes(s) ||
-        entry.kind?.toLowerCase().includes(s) ||
-        entry.value?.toLowerCase().includes(s),
-    );
-  },
+  filterItems: (items, search) => filterByText(items, search, (item) => [item.name, item.kind, item.value]),
 };

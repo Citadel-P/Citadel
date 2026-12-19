@@ -1,3 +1,4 @@
+import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { GitRepoForm } from './form';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { GitRepoActions } from './actions';
@@ -9,14 +10,12 @@ import {
   AuthorizedGitRepositoryView,
   ResourceControlState,
 } from '@/api/generated/api.types';
-import { ActivitiesTab } from '@/features/activities';
 import { useGitRepoGroup } from './hooks/useGitRepoGroup';
 import { ActivityAlertZone } from '@/components/custom/task-sheet';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { truncate } from '@/lib/truncate';
-import { GitCommitHorizontalIcon, Activity, SlidersHorizontal } from 'lucide-react';
+import { GitCommitHorizontalIcon, SlidersHorizontal } from 'lucide-react';
 import { hasCapability } from '@/lib/resource-capabilities';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { GitRepositoryBrowseAction } from '../browser/browser-dialog';
 import { GitRepositorySyncStatus } from './sync-status';
 
@@ -50,14 +49,7 @@ export const GitRepoFormComponents: RequiredFormComponents = {
           />
         );
       },
-      Tags: ({ resource }: { resource: AuthorizedGitRepositoryView }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="GitRepository"
-          resourceId={resource.id}
-          tags={resource.tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      Tags: resourceTags('GitRepository'),
     },
     SubHeader: ({ resource }: { resource: AuthorizedGitRepositoryView }) => <GitRepoSubHeader resource={resource} />,
     Tabs: [
@@ -80,13 +72,7 @@ export const GitRepoFormComponents: RequiredFormComponents = {
           );
         },
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }: { resource: AuthorizedGitRepositoryView }) => {
-          return <ActivitiesTab resourceId={resource.id} resourceType="GitRepository" />;
-        },
-      },
+      activitiesTab('GitRepository'),
     ],
     useData: function (id?: string): ResourceFormDataHookResult {
       const { gitRepo, isLoading, error, refetch, isFetching } = useGitRepoGroup(id);

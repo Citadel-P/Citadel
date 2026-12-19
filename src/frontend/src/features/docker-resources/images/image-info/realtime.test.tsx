@@ -7,7 +7,7 @@ import { ImageInfoComponents } from './index';
 import type { RealtimeConnection } from '@/lib/realtime-connection';
 import type { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: { id: 'platform-1' } }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: { id: 'platform-1' } }) }));
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({ useDockerDaemonGroup: () => {} }));
 
 const realtime = vi.hoisted(() => ({ options: undefined as Parameters<typeof useRealtimeGroup>[0] | undefined }));

@@ -1,6 +1,5 @@
-import { collectionGroup } from '@/lib/collection-scope';
+import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
-import { useMemo } from 'react';
 import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
 import { useResourcePlatformFilter } from '@/features/platforms/platform-filter';
@@ -8,12 +7,10 @@ import { useResourcePlatformFilter } from '@/features/platforms/platform-filter'
 export const useStacksGroup = () => {
   const { selectedTagNames, filterReady } = useResourceTagFilter();
   const { selectedPlatformId } = useResourcePlatformFilter();
-  const readArgs = useMemo(() => {
-    const query: { catalog: true; tags?: string[]; platformId?: string } = { catalog: true };
-    if (selectedTagNames.length > 0) query.tags = selectedTagNames;
-    if (selectedPlatformId) query.platformId = selectedPlatformId;
-    return { query };
-  }, [selectedPlatformId, selectedTagNames]);
+  const { groupName, readArgs } = useCollectionScope('stacks', selectedTagNames, {
+    platformId: selectedPlatformId,
+    catalog: true,
+  });
   const query = useRead('listStacks', readArgs, {
     enabled: filterReady,
   });
@@ -21,7 +18,7 @@ export const useStacksGroup = () => {
   const capabilities = query.data?.data.capabilities;
 
   const stacks = useCollectionSubscription({
-    groupName: collectionGroup('stacks', selectedTagNames, selectedPlatformId || undefined),
+    groupName,
     eventName: 'StackCatalogUpdated',
     enabled: filterReady,
     field: 'stacks',

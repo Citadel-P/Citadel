@@ -7,7 +7,7 @@ import { useSwarmServiceGroup } from '@/features/swarm-services/hooks/useSwarmSe
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { ResourceBindingsTab } from './resource-bindings-tab';
+import { EditExternalSecretDialog, ResourceBindingsTab } from './resource-bindings-tab';
 
 const resource = { id: 'r1', rowVersion: 1, spec: { image: { $type: 'External' } } };
 const workloads = [
@@ -201,4 +201,53 @@ it.each([
   await user.type(screen.getByPlaceholderText('Value'), 'draft');
   rerender(<ResourceBindingsTab {...props} />);
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('tests a stored secret reference without saving and blocks repeat tests and saves while pending', async () => {
+  const requestStarted = vi.fn();
+  const onSave = vi.fn();
+  const pending = holdRequest();
+  server.use(
+    http.post('*/api/v1/resourceBindings/secrets/external/test', async ({ request }) => {
+      requestStarted(await request.json());
+      await pending.wait();
+      return HttpResponse.json({ success: true, message: 'Reference found' });
+    }),
+  );
+  const { user } = renderCitadel(
+    <EditExternalSecretDialog
+      open
+      providers={[]}
+      input={{
+        name: 'APP',
+        providerId: 'vault',
+        externalPath: ' /apps/test/ ',
+        externalKey: 'api-key',
+        externalVersion: null,
+      }}
+      isPending={false}
+      onInputChange={vi.fn()}
+      onOpenChange={vi.fn()}
+      onSave={onSave}
+    />,
+  );
+  const test = screen.getByRole('button', { name: 'Test' });
+  const save = screen.getByRole('button', { name: 'Save' });
+  try {
+    await user.click(test);
+    await waitFor(() =>
+      expect(requestStarted).toHaveBeenCalledWith({
+        providerId: 'vault',
+        externalPath: 'apps/test',
+        externalKey: 'api-key',
+        externalVersion: null,
+      }),
+    );
+    expect(test).toBeDisabled();
+    expect(save).toBeDisabled();
+  } finally {
+    pending.release();
+  }
+  await waitFor(() => expect(save).toBeEnabled());
+  expect(onSave).not.toHaveBeenCalled();
 });

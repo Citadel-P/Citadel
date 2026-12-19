@@ -31,9 +31,6 @@ export function sourceKey(source: BackupSourceSpec): string {
   }
 }
 
-export const sameVolume = (left: VolumeTarget, right: VolumeTarget) =>
-  left.name === right.name && (left.dockerNodeId ?? null) === (right.dockerNodeId ?? null);
-
 export function isWorkloadBackupVolume(sourceType: BackupSourceSpec['$type'], volume: BackupVolumePreview): boolean {
   if (volume.kind === 'BindMount')
     return (

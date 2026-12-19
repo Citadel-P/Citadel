@@ -1,12 +1,12 @@
 import { EmptyValue } from '@/features/tags/components';
-import { ImageContainer, ImageInspectionView, PlatformView } from '@/api/generated/api.types';
-import { useAppContext } from '@/lib/context/app-context';
+import { ImageContainer, ImageInspectionView } from '@/api/generated/api.types';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { DataTable } from '@/components/ui/data-table';
 import { PortsDisplay } from '@/components/custom/ports-display';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { DockerContainerCell, DockerNetworksCell, DockerVolumesCell } from '@/components/custom/common';
 
-const columns = (currentPlatform: PlatformView | undefined): ColumnDef<StockFeatures, ImageContainer>[] => [
+const columns = (platformId: string | undefined): ColumnDef<StockFeatures, ImageContainer>[] => [
   {
     accessorKey: 'name',
     header: () => <span>Name</span>,
@@ -15,19 +15,19 @@ const columns = (currentPlatform: PlatformView | undefined): ColumnDef<StockFeat
         name={row.original.name}
         id={row.original.id}
         state={row.original.state}
-        platformId={currentPlatform?.id ?? ''}
+        platformId={platformId ?? ''}
       />
     ),
   },
   {
     accessorKey: 'networks',
     header: () => <span>Networks</span>,
-    cell: ({ row }) => <DockerNetworksCell networks={row.original.networks} platformId={currentPlatform?.id} />,
+    cell: ({ row }) => <DockerNetworksCell networks={row.original.networks} platformId={platformId} />,
   },
   {
     accessorKey: 'volumes',
     header: () => <span>Volumes</span>,
-    cell: ({ row }) => <DockerVolumesCell volumes={row.original.volumes} platformId={currentPlatform?.id} />,
+    cell: ({ row }) => <DockerVolumesCell volumes={row.original.volumes} platformId={platformId} />,
   },
   {
     accessorKey: 'ports',
@@ -37,11 +37,11 @@ const columns = (currentPlatform: PlatformView | undefined): ColumnDef<StockFeat
 ];
 
 export const ContainerInfoTable = ({ image }: { image: ImageInspectionView | undefined }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   if (!image) return <></>;
   return (
     <div className="min-w-0">
-      <DataTable columns={columns(currentPlatform)} data={image.containers} isLoading={false} />
+      <DataTable columns={columns(currentPlatform?.id)} data={image.containers} isLoading={false} />
     </div>
   );
 };

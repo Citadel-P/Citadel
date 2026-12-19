@@ -1,20 +1,18 @@
+import { actionsColumn, selectionColumn } from '@/components/custom/resource-columns';
 import { useMemo } from 'react';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import SortableCell from '@/components/custom/sortable-cell';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { PagedDataTable } from '@/components/custom/common';
 import { createResourceTargetColumn } from '@/components/custom/resource-target-column';
 import { StateBadge } from '@/components/custom/state-badge';
 import type { AlertEventView, AlertEventPage } from '@/api/generated/api.types';
-import { useAlertEventQuery, useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
-import { Checkbox } from '@/components/ui/checkbox';
+import { useAlertEventQuery, useSetSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { formatActivityEvent } from '@/lib/utils';
 import { useOpenAlertEventSheet } from './alert-task-sheet';
-import { canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
 
 const EMPTY_ROWS: AlertEventView[] = [];
 
@@ -25,13 +23,10 @@ export const AlertEventsTable = ({
 }: {
   pagedResult: AlertEventPage;
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: AlertEventView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<AlertEventView>>;
 }) => {
   const [query, setQuery] = useAlertEventQuery();
-  const [_, setSelectedResources] = useSelectedResources<AlertEventView>('Alert');
+  const setSelectedResources = useSetSelectedResources<AlertEventView>('Alert');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
 
@@ -50,32 +45,10 @@ export const AlertEventsTable = ({
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: AlertEventView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<AlertEventView>>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, AlertEventView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select alert event"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<AlertEventView>('Select alert event'),
   {
     accessorKey: 'type',
     header: ({ column }) => <SortableCell cellName="Alert type" column={column} />,
@@ -112,10 +85,7 @@ const columns = (
     cell: ({ row }) => <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />,
     sortFn: (rowA, rowB) => String(rowA.original.createdAt).localeCompare(String(rowB.original.createdAt)),
   },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original as any} actions={actions as any} />,
-  },
+  actionsColumn(actions),
 ];
 
 function AlertTypeCell({ event }: { event: AlertEventView }) {

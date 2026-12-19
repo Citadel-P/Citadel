@@ -1,6 +1,6 @@
 import { NetworkView, NetworkAttachmentView } from '@/api/generated/api.types';
 import { DataTable } from '@/components/ui/data-table';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { truncate } from '@/lib/truncate';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Box } from 'lucide-react';
@@ -50,7 +50,7 @@ const columns = (
 ];
 
 export const ContainerInfoTable = ({ network }: { network: NetworkView | undefined }) => {
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const containers: NetworkAttachmentRow[] = useMemo(
     () =>
       Object.entries(network?.containers ?? [])

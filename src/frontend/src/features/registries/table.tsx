@@ -1,18 +1,16 @@
-import { canSelectPageRows, DataTable, pageSelectionState } from '@/components/ui/data-table';
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
+import { DataTable } from '@/components/ui/data-table';
 import { RegistryStatus, AuthorizedRegistryView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
+import { sortFns, type ColumnDef, type StockFeatures } from '@tanstack/react-table';
 import { Link } from 'react-router';
 import { Globe, InfoIcon } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { ActionData } from '@/pages/types';
-import { useSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { DockerIcon, GitHubIcon } from '@/lib/icons';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { TagChips } from '@/features/tags/components';
 
 // The built-in default registry cannot be changed, so it is never selectable.
 const isSelectableRegistry = (registry: AuthorizedRegistryView) => !registry.isDefault;
@@ -35,37 +33,9 @@ const RenderProvider = ({ registry }: { registry: AuthorizedRegistryView }) => {
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: AuthorizedRegistryView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<AuthorizedRegistryView>>,
 ): ColumnDef<StockFeatures, AuthorizedRegistryView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => {
-      if (row.original.isDefault) {
-        return <></>;
-      }
-      return (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label="Select Container Registry"
-        />
-      );
-    },
-
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<AuthorizedRegistryView>((item) => (isSelectableRegistry(item) ? 'Select Container Registry' : null)),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -73,12 +43,11 @@ const columns = (
     sortFn: (rowA: any, rowB: any, _columnId: any): number => rowA.original.name.localeCompare(rowB.original.name),
   },
   {
-    accessorKey: 'provider',
+    id: 'provider',
+    accessorKey: 'type',
     header: ({ column }) => <SortableCell cellName="Provider" column={column} />,
     cell: ({ row }) => <RenderProvider registry={row.original} />,
-    sortFn: (rowA: any, rowB: any, _columnId: any): number => {
-      return rowA.original.type.localeCompare(rowB.original.type);
-    },
+    sortFn: sortFns.text,
   },
   {
     accessorKey: 'registryHost',
@@ -88,24 +57,8 @@ const columns = (
       return rowA.original.registryHost.localeCompare(rowB.original.registryHost);
     },
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => {
-      if (row.original.isDefault) {
-        return <></>;
-      }
-      return <RowActionMenu resource={row.original} actions={actions} />;
-    },
-  },
+  tagsColumn<AuthorizedRegistryView>(),
+  actionsColumn(actions, isSelectableRegistry),
 ];
 
 export const RegistriesTable = ({
@@ -115,12 +68,9 @@ export const RegistriesTable = ({
 }: {
   items: AuthorizedRegistryView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: AuthorizedRegistryView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<AuthorizedRegistryView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<AuthorizedRegistryView>('Registry');
+  const setSelectedResources = useSetSelectedResources<AuthorizedRegistryView>('Registry');
   const cols = useMemo(() => columns(actions ?? {}), [actions]);
 
   return (

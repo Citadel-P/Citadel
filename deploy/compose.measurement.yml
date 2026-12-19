@@ -28,7 +28,7 @@ services:
       POSTGRES_PASSWORD: citadel_measurement
       POSTGRES_DB: citadel_measurement
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U citadel_measurement -d citadel_measurement"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U citadel_measurement -d citadel_measurement"]
       interval: 2s
       timeout: 2s
       retries: 15

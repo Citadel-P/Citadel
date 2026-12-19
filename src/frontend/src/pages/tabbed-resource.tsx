@@ -1,27 +1,24 @@
 import { TableSelectionScope } from '@/components/ui/table-selection';
-import { canShowCachedResource } from '@/lib/request-error';
-import { ResourceReadError } from '@/components/custom/resource-read-error';
+import { ResourceListContent, useListSearch } from './resource-list';
 import { AppContent } from '@/components/custom/app-content';
 import { PluralResourceMap, ResourceType } from '@/api/types';
 import { SearchField } from '@/components/custom/search-field';
 import TaskSheet from '@/components/custom/task-sheet';
-import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useLocalStorage } from '@/lib/hooks';
 import {
   resourceTabBarClassName,
   resourceTabIndicatorClassName,
   resourceTabTriggerClassName,
 } from '@/components/custom/resource-tabs';
-import { Plus } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { PageEmptyStateProvider } from '@/components/ui/empty-state';
-import { resourceEmptyState } from './resource-empty-state';
+import { ResourceAddButton, resourceEmptyState } from './resource-empty-state';
 import { useNavigate, useParams } from 'react-router';
-import { ResourceHeader } from './resource-header';
+import { ResourceHeader, resourceAddAction } from './resource-header';
 import { TabElement, TabbedResourceComponents } from './types';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { hasCapability } from '@/lib/resource-capabilities';
 
 type TabbedResourceViewProps<T = any> = {
@@ -34,20 +31,10 @@ type TabbedResourceViewProps<T = any> = {
 export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = true }: TabbedResourceViewProps<T>) => {
   const navigate = useNavigate();
   const { platformId = '', tab: routeSegment } = useParams();
-  const [search, setSearch] = useState('');
-  const [searchKey, setSearchKey] = useState(0);
-  const clearSearch = () => {
-    setSearch('');
-    setSearchKey((key) => key + 1);
-  };
-  const [_, setSelected] = useSelectedResources(type);
-
+  const { search, setSearch, searchKey, clearSearch } = useListSearch();
+  const setSelected = useSetSelectedResources(type);
   const tabs = Components.Tabs;
-  const header = {
-    showSearch: true,
-    showAdd: true,
-    ...Components.header,
-  };
+  const header = Components.header ?? {};
 
   const [storedTab, setStoredTab] = useLocalStorage(`${type}-active-tab`, tabs[0].label);
 
@@ -68,56 +55,41 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
 
   const basePath = platformId ? `/platforms/${platformId}/${type.toLocaleLowerCase()}` : `/${type.toLowerCase()}`;
 
-  const navigateToTab = (t: (typeof tabs)[number]) => {
-    if (!t.slug) return;
-    navigate(`${basePath}/${t.slug}`);
-  };
-
   const handleTabChange = (label: string) => {
     setStoredTab(label);
-    const t = tabs.find((t) => t.label === label);
-    if (t) navigateToTab(t);
+    const slug = tabs.find((t) => t.label === label)?.slug;
+    if (slug) navigate(`${basePath}/${slug}`);
   };
 
-  // Header
   const tabHeader = activeTab.Header ?? {};
 
-  const showTopSearch = header.showSearch && !tabHeader.showSearch;
-
-  const showTabSearch = tabHeader.showSearch;
-  const showAdd = tabHeader.showAdd ?? header.showAdd;
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const addDisabled = !hasCapability(currentPlatform, 'canWrite');
+  const add = resourceAddAction(type, { ...header, ...tabHeader }, addDisabled, () =>
+    navigate(tabHeader.addButtonUrl ?? header.addButtonUrl ?? './add'),
+  );
 
   return (
     <div className="flex-col relative">
       <AppContent className="flex flex-col gap-(--section-gap)">
         <ResourceHeader
+          {...header}
           type={type}
           icon={Components.Icon}
-          title={header.title}
-          subtitle={header.subtitle}
-          itemLabel={header.itemLabel}
-          variant={header.variant}
-          Details={header.Details}
-          showSearch={showTopSearch}
-          showAdd={header.showAdd}
-          showTagFilter={header.showTagFilter}
-          showPlatformFilter={header.showPlatformFilter}
-          addDisabled={addDisabled}
-          addButtonTitle={header.addButtonTitle}
-          Extra={header.Extra}
-          Actions={header.Actions}
+          showSearch={header.showSearch !== false && !tabHeader.showSearch}
+          add={tabHeader.showAdd ? undefined : add}
           onSearch={setSearch}
           searchKey={searchKey}
-          onAdd={() => navigate('./add')}
         />
 
         {Components.SubHeader && <Components.SubHeader />}
 
-        <Tabs value={activeTab.label} onValueChange={handleTabChange} className="gap-(--section-gap)">
+        <Tabs
+          activationMode="manual"
+          value={activeTab.label}
+          onValueChange={handleTabChange}
+          className="gap-(--section-gap)">
           <div className={resourceTabBarClassName}>
-            {/* Tabs */}
             <TabsList
               aria-label="Resource sections"
               className="h-auto min-w-0 overflow-x-auto border-0"
@@ -127,17 +99,15 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
                   className={resourceTabTriggerClassName}
                   key={t.label}
                   value={t.label}
-                  disabled={t.disabled?.(null as any) ?? false}
-                  onClick={() => navigateToTab(t)}>
+                  disabled={t.disabled?.()}>
                   {t.Icon && <t.Icon aria-hidden="true" />}
                   {t.Label ? <t.Label /> : t.label}
                 </TabsTrigger>
               ))}
             </TabsList>
 
-            {/* Actions */}
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 px-2 py-1 empty:hidden">
-              {showTabSearch && (
+              {tabHeader.showSearch && (
                 <SearchField
                   key={searchKey}
                   placeholder={tabHeader.searchPlaceholder}
@@ -148,19 +118,12 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
                 />
               )}
 
-              {showAdd && (
-                <Button onClick={() => navigate(tabHeader.addButtonUrl ?? './add')} disabled={addDisabled}>
-                  <Plus className="h-3 w-3" />
-                  {tabHeader.addButtonTitle ?? header.addButtonTitle ?? `Add ${type}`}
-                </Button>
-              )}
-
+              {tabHeader.showAdd && add && <ResourceAddButton action={add} />}
               {tabHeader.Extra && <tabHeader.Extra />}
               {Components.TabActions && <Components.TabActions />}
             </div>
           </div>
 
-          {/* Content */}
           {tabs.map((t) => (
             <TabsContent key={t.label} value={t.label}>
               <PageEmptyStateProvider
@@ -170,14 +133,7 @@ export const TabbedResourceView = <T,>({ Components, type, tab, showTaskSheet = 
                   isFiltered: Boolean(search.trim()),
                   onClearFilters: clearSearch,
                   unfiltered: Components.emptyState,
-                  add:
-                    (t.Header?.showAdd ?? header.showAdd)
-                      ? {
-                          title: t.Header?.addButtonTitle ?? header.addButtonTitle ?? `Add ${type}`,
-                          disabled: addDisabled,
-                          onAdd: () => navigate(t.Header?.addButtonUrl ?? './add'),
-                        }
-                      : undefined,
+                  add,
                 })}>
                 <TabContentWrapper key={t.label} tab={t} Components={Components} search={search} />
               </PageEmptyStateProvider>
@@ -200,30 +156,17 @@ type TabContentWrapperProps<T> = {
 const TabContentWrapper = <T,>({ tab, Components, search }: TabContentWrapperProps<T>) => {
   const { items = [], isLoading = false, error, refetch, isFetching } = tab.useData?.() ?? {};
   const filtered = Components.filterItems ? Components.filterItems(items, search) : items;
-  const hasItems = Array.isArray(items)
-    ? items.length > 0
-    : Boolean((items as { items?: unknown[] } | undefined)?.items?.length);
-  const showContent = !error || (hasItems && canShowCachedResource(error));
   const GroupActions = tab.GroupActions ?? Components.GroupActions;
   return (
     <TableSelectionScope>
-      {!!error && (
-        <ResourceReadError
-          page
-          error={error}
-          refetch={refetch}
-          isFetching={isFetching}
-          stale={hasItems && showContent}
-        />
-      )}
-      {showContent && (
+      <ResourceListContent items={items} error={error} refetch={refetch} isFetching={isFetching}>
         <tab.Content
           items={filtered}
           actions={tab.DropdownActions ?? Components.DropdownActions ?? {}}
           isLoading={isLoading}
           isFiltered={!!search.trim()}
         />
-      )}
+      </ResourceListContent>
       {!error && GroupActions && <GroupActions items={items} />}
     </TableSelectionScope>
   );

@@ -2,10 +2,12 @@ import { UserDateTimeFormat, UserDateDisplay } from '@/api/generated/api.types';
 import { DateTimeFormatter, formatDateTime, getBrowserTimezone } from '@/lib/date-time';
 import { fromNow } from '@/lib/dayjs.helper';
 import { useRead } from '@/lib/hooks';
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
+import { PreferencesUserContext } from './appearance/appearance-context';
 
 export function useProfileDateTimeFormatter(): DateTimeFormatter {
-  const preferencesQuery = useRead('getProfilePreferences', undefined, { staleTime: Infinity });
+  const cacheRevision = useContext(PreferencesUserContext);
+  const preferencesQuery = useRead('getProfilePreferences', undefined, { staleTime: Infinity, cacheRevision });
   const preferences = preferencesQuery.data?.data;
 
   return useMemo(

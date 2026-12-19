@@ -14,7 +14,7 @@ import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
 import { useAuthContext } from '@/features/auth/auth-context';
 import { getInitials } from '@/features/profile/utils';
 import { useRead } from '@/lib/hooks';
-import { useAppContext } from '@/lib/context/app-context';
+import { useAlertFeed } from '@/lib/context/app-context';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { jwtDecode } from 'jwt-decode';
 import { ArrowRight, Bell, BellOff, LogOut, User } from 'lucide-react';
@@ -103,7 +103,7 @@ export function AlertBell() {
   const navigate = useNavigate();
   const openAlertSheet = useOpenAlertEventSheet();
   const formatDateTime = useProfileDateTimeFormatter();
-  const { unresolvedAlertCount, liveAlertEvents } = useAppContext();
+  const { unresolvedAlertCount, liveAlertEvents } = useAlertFeed();
   const latestEvents = useMemo(
     () =>
       Object.values(liveAlertEvents)

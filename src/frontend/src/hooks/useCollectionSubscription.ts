@@ -16,6 +16,7 @@ type CollectionSubscription<Key extends string, Row> = {
     dataUpdatedAt: number;
     refetch: () => Promise<{ isSuccess: boolean; data?: CollectionResult<Key, Row> }>;
   };
+  currentRead?: () => Promise<unknown> | undefined;
   merge?: (incoming: Row, existing: Row) => Row;
 };
 
@@ -25,6 +26,7 @@ export function useCollectionSubscription<Key extends string, Row extends { id: 
   enabled,
   field,
   query,
+  currentRead,
   merge,
 }: CollectionSubscription<Key, Row>) {
   const { refetch } = query;
@@ -37,7 +39,7 @@ export function useCollectionSubscription<Key extends string, Row extends { id: 
     groupName,
     reload,
     query.isSuccess ? query.dataUpdatedAt : undefined,
-    merge,
+    { merge, currentRead },
   );
   useRealtimeGroup({
     groupName,

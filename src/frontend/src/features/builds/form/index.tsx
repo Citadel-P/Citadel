@@ -1,12 +1,9 @@
-import { Activity, History, SlidersHorizontal } from 'lucide-react';
+import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { History } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AuthorizedProject, BuildRunStatus } from '@/api/generated/api.types';
-import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { ActivitiesTab } from '@/features/activities';
-import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
-import { hasCapability } from '@/lib/resource-capabilities';
 import { useRead } from '@/lib/hooks';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { RealtimeConnection } from '@/lib/realtime-connection';
@@ -33,18 +30,8 @@ export const BuildFormComponents: RequiredFormComponents<BuildFormResource> = {
         return <BuildHeaderIndicator build={build} />;
       },
       PrimaryAction: BuildInfoActions.build,
-      ActionButtons: ({ resource }) => {
-        const { edit: _edit, duplicate: _duplicate, ...actions } = BuildInfoActions;
-        return <GenericActionBarButtons resource={resource} actions={Object.values(actions)} />;
-      },
-      Tags: ({ resource }) => (
-        <ResourceHeaderTagsEditor
-          resourceType="Build"
-          resourceId={(resource as AuthorizedProject).id}
-          tags={(resource as AuthorizedProject).tags}
-          disabled={!hasCapability(resource, 'canWrite')}
-        />
-      ),
+      ActionButtons: resourceActions(BuildInfoActions, ['edit', 'duplicate']),
+      Tags: resourceTags('Build'),
       SecondaryActions: ({ resource }) => <BuildInfoActions.duplicate resource={resource} />,
     },
     SubHeader: ({ resource }) => {
@@ -60,30 +47,13 @@ export const BuildFormComponents: RequiredFormComponents<BuildFormResource> = {
       );
     },
     Tabs: [
-      {
-        label: 'Config',
-        Icon: SlidersHorizontal,
-        Content: ({ resource, metadataChanged }) => (
-          <BuildForm
-            mode="edit"
-            resource={resource as AuthorizedProject}
-            disabled={!hasCapability(resource, 'canWrite')}
-            metadataChanged={metadataChanged}
-          />
-        ),
-      },
+      configTab(BuildForm),
       {
         label: 'Runs',
         Icon: History,
         Content: ({ resource }) => <BuildRunsTab resource={resource as AuthorizedProject} />,
       },
-      {
-        label: 'Activities',
-        Icon: Activity,
-        Content: ({ resource }) => (
-          <ActivitiesTab resourceId={(resource as AuthorizedProject).id} resourceType="Build" />
-        ),
-      },
+      activitiesTab('Build'),
     ],
     useData(id: string) {
       const client = useQueryClient();

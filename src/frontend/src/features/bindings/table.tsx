@@ -1,4 +1,13 @@
-import { ResourceSelectorField } from '@/components/custom/common';
+import {
+  EXTERNAL_SECRET_INPUT,
+  normalizeExternalSecretInput,
+  toExternalSecretInput,
+  newVariableInput,
+  newSecretInput,
+  normalizeEntryInput,
+  toUpdateInput,
+  hasDuplicateEntryName,
+} from '@/lib/resource-binding-input';
 import {
   ExternalSecretInput,
   NewResourceBinding,
@@ -7,17 +16,12 @@ import {
   SecretDefinitionView,
   SecretProviderType,
   ExternalSecretPatch,
-  ResourceBindingInput,
 } from '@/api/generated/api.types';
 import {
   ResourceBindingAddDropdown,
+  BindingSecretSelector,
   CreateSecretDialog,
   EditExternalSecretDialog,
-  ENV_DELIVERY_MODE,
-  normalizeExternalSecretInput,
-  toInputFromView,
-  toExternalSecretInput,
-  toExternalSecretTestInput,
   useSecretCreation,
 } from '@/components/custom/resource-bindings-tab';
 import { Button } from '@/components/ui/button';
@@ -49,13 +53,6 @@ type EntryDialogMode = 'add-variable' | 'add-secret-key' | 'edit';
 
 const EMPTY_ENTRIES: ResourceBindingView[] = [];
 const EMPTY_SECRETS: SecretDefinitionView[] = [];
-const EXTERNAL_SECRET_INPUT: ExternalSecretInput = {
-  name: '',
-  providerId: '',
-  externalPath: '',
-  externalKey: '',
-  externalVersion: null,
-};
 
 export const BindingsAddButton = () => {
   const { data: configData } = useRead('getGlobalResourceBindings');
@@ -95,11 +92,10 @@ export const BindingsTable = ({
   const create = useMutate('createGlobalResourceBinding');
   const update = useMutate('updateGlobalResourceBinding');
   const updateExternalSecret = useMutate('updateExternalSecret');
-  const testExternalSecret = useMutate('testExternalSecret');
   const allEntries = data?.data.entries ?? EMPTY_ENTRIES;
   const canWrite = Boolean(data?.data.capabilities?.canWrite);
   const canCreateSecret = Boolean(secretsData?.data.capabilities.canWrite);
-  const originalInputs = useMemo(() => allEntries.map(toInputFromView), [allEntries]);
+  const originalInputs = useMemo(() => allEntries.map(normalizeEntryInput), [allEntries]);
   const secrets = useMemo(() => secretsData?.data.secrets ?? EMPTY_SECRETS, [secretsData?.data.secrets]);
   const [dialogMode, setDialogMode] = useState<EntryDialogMode>('add-variable');
   const [editingEntry, setEditingEntry] = useState<ResourceBindingView | null>(null);
@@ -148,13 +144,13 @@ export const BindingsTable = ({
     useCallback(
       async (secret?: SecretDefinitionView) => {
         if (!secret) return false;
-        const next = [...originalInputs, newSecretBindingInput(secret)];
+        const next = [...originalInputs, newSecretInput(secret)];
         if (hasDuplicateEntryName(next)) {
           toast.error('A variable or secret key with this name already exists.');
           return false;
         }
 
-        await createEntry(newSecretBindingInput(secret), 'Secret key added');
+        await createEntry(newSecretInput(secret), 'Secret key added');
         return true;
       },
       [createEntry, originalInputs],
@@ -192,9 +188,9 @@ export const BindingsTable = ({
       const next =
         dialogMode === 'edit' && editingEntry
           ? originalInputs.map((entry, index) =>
-              allEntries[index].id === editingEntry.id ? normalizeInput(entryInput) : entry,
+              allEntries[index].id === editingEntry.id ? normalizeEntryInput(entryInput) : entry,
             )
-          : [...originalInputs, normalizeInput(entryInput)];
+          : [...originalInputs, normalizeEntryInput(entryInput)];
 
       if (hasDuplicateEntryName(next)) {
         toast.error('A variable or secret key with this name already exists.');
@@ -202,9 +198,9 @@ export const BindingsTable = ({
       }
 
       if (dialogMode === 'edit') {
-        await updateEntry(editingEntry!.id, normalizeInput(entryInput), 'Entry updated');
+        await updateEntry(editingEntry!.id, normalizeEntryInput(entryInput), 'Entry updated');
       } else {
-        await createEntry(normalizeInput(entryInput), 'Entry created');
+        await createEntry(normalizeEntryInput(entryInput), 'Entry created');
       }
       setEntryDialogOpen(false);
       setEditingEntry(null);
@@ -246,22 +242,6 @@ export const BindingsTable = ({
     }
   };
 
-  const testStoredSecret = async () => {
-    try {
-      const result = await testExternalSecret.mutateAsync({
-        data: toExternalSecretTestInput(storedSecretInput),
-      } as any);
-
-      if (result.data.success) {
-        toast.success(result.data.message);
-      } else {
-        toast.error(result.data.message);
-      }
-    } catch {
-      toast.error(testExternalSecret.validationErrors ?? 'Failed to test external secret');
-    }
-  };
-
   return (
     <div className="flex w-full flex-col gap-6">
       <ResourceBindingsDataTable
@@ -287,11 +267,9 @@ export const BindingsTable = ({
         input={storedSecretInput}
         providers={providers}
         isPending={updateExternalSecret.isPending}
-        isTesting={testExternalSecret.isPending}
         onOpenChange={(open) => !open && setEditingStoredSecret(null)}
         onInputChange={setStoredSecretInput}
         onSave={saveStoredSecret}
-        onTest={testStoredSecret}
       />
       <CreateSecretDialog {...secretCreation.dialogProps} />
     </div>
@@ -320,7 +298,6 @@ const EntryEditorDialog = ({
   onEditStoredSecret?: (secret: SecretDefinitionView) => void;
 }) => {
   const isSecret = input.kind === ResourceBindingKind.Secret;
-  const selectedSecret = isSecret ? secrets.find((secret) => secret.id === input.secretId) : undefined;
   const canSave = input.name.trim().length > 0 && (!isSecret || Boolean(input.secretId));
 
   return (
@@ -350,27 +327,12 @@ const EntryEditorDialog = ({
 
           {isSecret ? (
             <div>
-              <Label>Secret</Label>
-              <div className="flex gap-2">
-                <ResourceSelectorField
-                  aria-label="Secret"
-                  items={secrets}
-                  selected={
-                    selectedSecret ?? (input.secretId ? { id: input.secretId, name: input.secretId } : undefined)
-                  }
-                  allowClear={false}
-                  disabled={secrets.length === 0}
-                  className="flex-1"
-                  placeholder={secrets.length ? 'Select secret' : 'No secrets'}
-                  searchPlaceholder="Search secrets..."
-                  onSelect={(secret) => secret && onInputChange((prev) => ({ ...prev, secretId: secret.id }))}
-                />
-                {selectedSecret?.providerType === SecretProviderType.VaultCompatibleKvV2 && onEditStoredSecret && (
-                  <Button type="button" variant="outline" onClick={() => onEditStoredSecret(selectedSecret)}>
-                    Edit Stored Secret
-                  </Button>
-                )}
-              </div>
+              <BindingSecretSelector
+                secrets={secrets}
+                secretId={input.secretId}
+                onSelect={(secretId) => onInputChange((prev) => ({ ...prev, secretId }))}
+                onEditStoredSecret={onEditStoredSecret}
+              />
               <div className="mt-1 text-xs text-muted-foreground">
                 The selected secret is redacted in logs and resolved during deployment.
               </div>
@@ -411,51 +373,7 @@ const getInitialEntryInput = (
   secrets: SecretDefinitionView[],
   entry?: ResourceBindingView,
 ): NewResourceBinding => {
-  if (entry) return toInputFromView(entry);
-  if (mode === 'add-secret-key') return newSecretBindingInput(secrets[0]);
+  if (entry) return normalizeEntryInput(entry);
+  if (mode === 'add-secret-key') return newSecretInput(secrets[0]);
   return newVariableInput();
-};
-
-const newVariableInput = (): NewResourceBinding => ({
-  name: '',
-  kind: ResourceBindingKind.Variable,
-  value: '',
-  secretId: null,
-  secretDeliveryMode: null,
-  targetPath: null,
-});
-
-const newSecretBindingInput = (secret?: SecretDefinitionView): NewResourceBinding => ({
-  name: secret?.name ?? '',
-  kind: ResourceBindingKind.Secret,
-  value: null,
-  secretId: secret?.id ?? null,
-  secretDeliveryMode: ENV_DELIVERY_MODE,
-  targetPath: null,
-});
-
-const normalizeInput = (entry: NewResourceBinding): NewResourceBinding => ({
-  name: entry.name,
-  kind: entry.kind,
-  value: entry.kind === ResourceBindingKind.Variable ? (entry.value ?? '') : null,
-  secretId: entry.kind === ResourceBindingKind.Secret ? entry.secretId : null,
-  secretDeliveryMode:
-    entry.kind === ResourceBindingKind.Secret ? (entry.secretDeliveryMode ?? ENV_DELIVERY_MODE) : null,
-  targetPath: entry.kind === ResourceBindingKind.Secret ? (entry.targetPath ?? null) : null,
-});
-
-const toUpdateInput = (id: string, entry: NewResourceBinding): ResourceBindingInput => ({
-  id,
-  ...normalizeInput(entry),
-});
-
-const hasDuplicateEntryName = (entries: NewResourceBinding[]): boolean => {
-  const names = new Set<string>();
-  for (const entry of entries) {
-    const name = entry.name.trim().toLowerCase();
-    if (names.has(name)) return true;
-    names.add(name);
-  }
-
-  return false;
 };

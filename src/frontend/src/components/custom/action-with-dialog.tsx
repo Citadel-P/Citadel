@@ -318,145 +318,15 @@ export const ActionWithDialog = ({
   );
 };
 
-export const ActionGroup = <T extends { id: string; name: string }>({
-  actions,
-  resource,
-}: {
-  actions: Record<string, React.ComponentType<{ resource: T; targetClassName?: string }>>;
-  resource: T;
-}) => {
-  const entries = Object.entries(actions);
-
-  return (
-    <div className="inline-flex overflow-hidden border border-border rounded-lg">
-      {entries.map(([key, Action]) => {
-        return (
-          <div key={key} className={cn('border-r border-border last:border-r-0')}>
-            <Action resource={resource} />
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-export const GroupActionWithDialog = <T extends { id: string; name: string }>({
-  name,
+export function GroupActionWithDialog({
   type,
-  title,
-  icon,
-  iconPosition,
-  disabled,
-  disabledReason,
-  onClick,
-  additional,
-  targetClassName,
-  variant,
-  description,
-}: {
-  name: string;
-  title: string;
+  ...props
+}: Omit<ComponentProps<typeof ActionWithDialog>, 'items' | 'open' | 'onOpenChange' | 'renderTrigger'> & {
   type: ResourceType;
-  icon: ReactNode;
-  iconPosition?: 'left' | 'right';
-  disabled?: boolean;
-  disabledReason?: string;
-  onClick?: () => void | Promise<unknown>;
-  additional?: ReactNode;
-  targetClassName?: string;
-  variant?: ButtonVariant;
-  description?: ReactNode;
-}) => {
-  const [open, setOpen] = useState(false);
-  const confirmButtonRef = useRef<HTMLButtonElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [selected, _] = useSelectedResources<T>(type);
-  const { input, setInput, isLoading, isConfirmDisabled, handleConfirm, reset } = useConfirmByName({
-    name,
-    disabled,
-    onConfirm: onClick,
-    onClose: () => setOpen(false),
-    open,
-  });
-  useDialogHotkeys({
-    enabled: open,
-    onConfirm: handleConfirm,
-    onCancel: () => setOpen(false),
-    confirmDisabled: isConfirmDisabled,
-    confirmButtonRef,
-  });
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(open) => {
-        setOpen(open);
-        reset();
-      }}>
-      <DialogTrigger asChild>
-        <ActionButton
-          className={targetClassName}
-          title={title}
-          icon={icon}
-          iconPosition={iconPosition}
-          disabled={disabled}
-          disabledReason={disabledReason}
-          onClick={() => setOpen(true)}
-          loading={isLoading}
-          variant={triggerVariant(variant)}
-        />
-      </DialogTrigger>
-      <DialogContent
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          inputRef.current?.focus();
-        }}>
-        <DialogHeader className="text-left">
-          <DialogTitle>Confirm {title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <div className="-mx-1 flex flex-col gap-4 overflow-x-auto px-1 whitespace-nowrap">
-          <ActionSelectionList items={selected} />
-          <p className="wrap-anywhere whitespace-normal">
-            Please enter{' '}
-            <button
-              type="button"
-              aria-label={`Copy ${name}`}
-              className="font-bold underline decoration-dotted"
-              onClick={() => {
-                void navigator.clipboard.writeText(name);
-                toast(`Copied "${name}" to clipboard!`);
-              }}>
-              {name}
-            </button>{' '}
-            below to confirm this action.
-            <br />
-            <span className="text-xs text-muted-foreground">You may click the name in bold to copy it</span>
-          </p>
-          <div className="pb-1">
-            <Input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              className="focus-visible:ring-1"
-            />
-            {additional}
-          </div>
-        </div>
-        <DialogFooter>
-          <ConfirmButton
-            ref={confirmButtonRef}
-            title={title}
-            icon={icon}
-            variant={variant}
-            disabled={isConfirmDisabled}
-            loading={isLoading}
-            onClick={handleConfirm}
-          />
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-};
+}) {
+  const [selected] = useSelectedResources<{ id: string; name: string }>(type);
+  return <ActionWithDialog {...props} items={selected} />;
+}
 
 ActionButton.displayName = 'ActionButton';
 

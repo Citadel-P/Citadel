@@ -1,6 +1,6 @@
 import { ReactNode, useMemo } from 'react';
 import { MonacoEditor } from '@/lib/monaco';
-import { serializeData } from '@/lib/utils';
+import { serializeData } from '@/lib/serialize-data';
 
 type InspectionPanelProps = {
   data: unknown;

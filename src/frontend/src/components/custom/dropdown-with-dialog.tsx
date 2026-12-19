@@ -1,4 +1,3 @@
-import { notifyRequestError } from '@/lib/request-error';
 import { Loader2, MoreHorizontal } from 'lucide-react';
 import { Button } from '../ui/button';
 import {
@@ -10,13 +9,9 @@ import {
 } from '../ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { forwardRef, ReactNode, startTransition, useRef, useState } from 'react';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
-import { toast } from 'sonner';
-import { Input } from '../ui/input';
-import { ConfirmButton } from './action-with-dialog';
+import { ActionWithDialog } from './action-with-dialog';
 import React from 'react';
 import { ActionData, DropdownActionComponent } from '@/pages/types';
-import { useDialogHotkeys } from '@/lib/hooks';
 
 export interface DropdownAction {
   id: string;
@@ -60,7 +55,7 @@ export const DropdownActions = ({ items }: DropdownActionsProps) => (
   </DropdownMenu>
 );
 
-export const RowActionMenu = <T extends { id: string; name: string }>({
+export const RowActionMenu = <T extends { id: string }>({
   actions,
   resource,
   onAction,
@@ -69,10 +64,7 @@ export const RowActionMenu = <T extends { id: string; name: string }>({
   resource: T;
   onAction?: (action: { key: string; data?: ActionData }) => void;
 }) => {
-  const [activeAction, setActiveAction] = useState<{
-    key: string;
-    data?: ActionData;
-  } | null>(null);
+  const [confirmation, setConfirmation] = useState<ActionData>();
 
   return (
     <>
@@ -81,14 +73,23 @@ export const RowActionMenu = <T extends { id: string; name: string }>({
         resource={resource}
         onActionSelect={(action) => {
           if (action.key === 'confirm') {
-            setActiveAction(action);
+            setConfirmation(action.data);
             return;
           }
 
           onAction?.(action);
         }}
       />
-      <ActionDialog key={activeAction?.key ?? 'closed'} action={activeAction} onClose={() => setActiveAction(null)} />
+      {confirmation && (
+        <ActionWithDialog
+          {...confirmation}
+          open
+          renderTrigger={false}
+          onOpenChange={(open) => {
+            if (!open) setConfirmation(undefined);
+          }}
+        />
+      )}
     </>
   );
 };
@@ -136,100 +137,6 @@ export const RowActionDropdown = <T,>({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-};
-
-const ActionDialog = ({
-  action,
-  onClose,
-}: {
-  action: { key: string; data?: ActionData } | null;
-  onClose: () => void;
-}) => {
-  const [input, setInput] = useState('');
-  const [loading, setIsLoading] = useState(false);
-  const confirmButtonRef = useRef<HTMLButtonElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const hasData = !!action?.data;
-  const isConfirmDisabled = action?.data ? action.data.disabled || action.data.name !== input || loading : true;
-
-  const handleConfirm = () => {
-    if (!action?.data) return;
-    try {
-      setIsLoading(true);
-      const maybePromise = action.data.onClick?.();
-      Promise.resolve(maybePromise)
-        .then(() => onClose())
-        .catch(notifyRequestError)
-        .finally(() => setIsLoading(false));
-    } catch (error) {
-      notifyRequestError(error);
-      setIsLoading(false);
-    }
-  };
-
-  useDialogHotkeys({
-    enabled: hasData,
-    onConfirm: handleConfirm,
-    onCancel: onClose,
-    confirmDisabled: isConfirmDisabled,
-    confirmButtonRef,
-  });
-
-  if (!hasData) return null;
-
-  const { name, title, icon, variant, description } = action.data!;
-
-  return (
-    <Dialog open={hasData} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          inputRef.current?.focus();
-        }}>
-        <DialogHeader className="text-left">
-          <DialogTitle>Confirm {title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <div className="flex flex-col gap-4">
-          <p className="wrap-anywhere">
-            Please enter{' '}
-            <button
-              type="button"
-              aria-label={`Copy ${name}`}
-              className="font-bold underline decoration-dotted"
-              onClick={() => {
-                void navigator.clipboard.writeText(name);
-                toast(`Copied "${name}" to clipboard!`);
-              }}>
-              {name}
-            </button>{' '}
-            below to confirm this action.
-            <br />
-            <span className="text-xs text-muted-foreground">You may click the name in bold to copy it</span>
-          </p>
-          <Input
-            ref={inputRef}
-            aria-label={`Enter ${name} to confirm`}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            className="focus-visible:ring-1"
-          />
-        </div>
-        <DialogFooter>
-          <ConfirmButton
-            ref={confirmButtonRef}
-            title={title}
-            icon={icon}
-            disabled={isConfirmDisabled}
-            loading={loading}
-            onClick={handleConfirm}
-            variant={variant}
-          />
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 };
 

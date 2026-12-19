@@ -15,10 +15,8 @@ export const DashboardComponents: RegularResourceComponents = {
   Icon: CitadelIcons.Dashboard,
   showTaskSheet: false,
   header: {
-    joined: true,
     subtitle: 'Create and manage dashboards for your infrastructure and workloads.',
     showAdd: false,
-    showSearch: true,
     Actions: CreateDashboardButton,
     Extra: DashboardHomePreference,
   },

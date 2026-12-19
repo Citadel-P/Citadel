@@ -1,7 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { truncate } from './truncate';
-import * as yaml from 'js-yaml';
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
@@ -35,32 +34,6 @@ export function toFixedNumber(
   }
 
   return input.toFixed(digits);
-}
-
-export function getEditedFields(dirtyFields: object | boolean, allValues: object): object {
-  if (dirtyFields === true || Array.isArray(dirtyFields)) {
-    return allValues;
-  }
-
-  return Object.fromEntries(
-    Object.keys(dirtyFields).map((key) => [
-      key,
-      getEditedFields(dirtyFields[key as keyof typeof dirtyFields], allValues[key as keyof typeof allValues]),
-    ]),
-  );
-}
-
-export function formatNumber(value: number): string {
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(1)}B`;
-  }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1)}M`;
-  }
-  if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(1)}k`;
-  }
-  return value.toString();
 }
 
 export function formatId(id?: string): string {
@@ -162,17 +135,6 @@ export function createEnvironmentParser(names: string[], resourceLabel: string, 
     return { key, references, error };
   };
 }
-
-export const serializeData = (data: unknown, format: 'json' | 'yaml' = 'yaml') => {
-  try {
-    if (format === 'yaml') {
-      return yaml.dump(data, { noRefs: true });
-    }
-    return JSON.stringify(data, null, 2);
-  } catch {
-    return format === 'yaml' ? '# Error serializing YAML' : '// Error serializing JSON';
-  }
-};
 
 export const isUnmanagedContainer = (container: {
   isSystem?: boolean;

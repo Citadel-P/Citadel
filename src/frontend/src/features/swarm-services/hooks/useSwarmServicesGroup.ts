@@ -1,7 +1,6 @@
-import { useMemo } from 'react';
 import type { ManagedSwarmServiceView } from '@/api/generated/api.types';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
-import { collectionGroup } from '@/lib/collection-scope';
+import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
 import { useResourcePlatformFilter } from '@/features/platforms/platform-filter';
@@ -16,14 +15,10 @@ export const useSwarmServicesGroup = (platformIdOverride?: string) => {
   const { selectedPlatformId } = useResourcePlatformFilter();
   const platformId = platformIdOverride ?? selectedPlatformId;
   const tags = platformIdOverride ? EMPTY_TAG_NAMES : selectedTagNames;
-  const scope = collectionGroup('managed-swarm-services', tags, platformId);
-  const args = useMemo(() => {
-    const query = { ...(tags.length ? { tags } : {}), ...(platformId ? { platformId } : {}) };
-    return Object.keys(query).length ? { query } : undefined;
-  }, [platformId, tags]);
-  const query = useRead('listManagedSwarmServices', args, { enabled: filterReady });
+  const { groupName, readArgs } = useCollectionScope('managed-swarm-services', tags, { platformId });
+  const query = useRead('listManagedSwarmServices', readArgs, { enabled: filterReady });
   const services = useCollectionSubscription({
-    groupName: scope,
+    groupName,
     eventName: 'ManagedSwarmServiceUpdated',
     enabled: filterReady,
     field: 'swarmServices',

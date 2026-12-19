@@ -1,28 +1,23 @@
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import {
   BuildAgentPoolConnectionMode,
   BuildAgentPoolValidationStatus,
   AuthorizedPool,
   ResourceControlState,
 } from '@/api/generated/api.types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { TagChips } from '@/features/tags/components';
-import { useSelectedResources } from '@/lib/atoms';
+import { DataTable } from '@/components/ui/data-table';
+import { useSetSelectedResources } from '@/lib/atoms';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Cpu, Server } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 
-type ActionMap = Record<
-  string,
-  React.FC<{ resource: AuthorizedPool; onAction?: (actionKey: string, actionData?: ActionData) => void }>
->;
+type ActionMap = Record<string, DropdownActionComponent<AuthorizedPool>>;
 
 export function BuildPoolsTable({
   items,
@@ -33,7 +28,7 @@ export function BuildPoolsTable({
   isLoading: boolean;
   actions: ActionMap;
 }) {
-  const [, setSelectedResources] = useSelectedResources<AuthorizedPool>('BuildAgentPool');
+  const setSelectedResources = useSetSelectedResources<AuthorizedPool>('BuildAgentPool');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
 
@@ -41,26 +36,7 @@ export function BuildPoolsTable({
 }
 
 const columns = (actions: ActionMap, formatDateTime: DateTimeFormatter): ColumnDef<StockFeatures, AuthorizedPool>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select build pool"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<AuthorizedPool>('Select build pool'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -84,19 +60,8 @@ const columns = (actions: ActionMap, formatDateTime: DateTimeFormatter): ColumnD
     ),
     sortFn: (rowA, rowB) => Number(rowA.original.maxActiveBuilders) - Number(rowB.original.maxActiveBuilders),
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  tagsColumn<AuthorizedPool>(),
+  actionsColumn(actions),
 ];
 
 const BuildPoolNameRow = ({ pool, formatDateTime }: { pool: AuthorizedPool; formatDateTime: DateTimeFormatter }) => (

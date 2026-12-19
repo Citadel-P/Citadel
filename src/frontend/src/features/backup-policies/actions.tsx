@@ -1,38 +1,14 @@
+import { editAction, removeEachAction, singleSelection } from '@/components/custom/resource-actions';
 import { useReconcileBackupPolicy } from './cache';
 import { invalidatePolicyCoverage } from './coverage';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
 import { BackupPolicyView, BackupQueueTrigger, ResourceControlState } from '@/api/generated/api.types';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
-import { Pencil, Play, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router';
-
-const singleSelection = (resources: BackupPolicyView | BackupPolicyView[]) => {
-  const selected = Array.isArray(resources) ? resources[0] : resources;
-  const multiSelect = Array.isArray(resources) && resources.length > 1;
-  return { selected, multiSelect };
-};
+import { Play } from 'lucide-react';
 
 const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
-  .addAction({
-    key: 'edit',
-    type: 'command',
-    icon: Pencil,
-    requiredCapabilities: ['canRead'],
-    useHandler: ({ resources }) => {
-      const { selected, multiSelect } = singleSelection(resources);
-      const navigate = useNavigate();
-
-      return {
-        canExecute: !!selected && !multiSelect,
-        run: () => {
-          if (!selected || multiSelect) return;
-          navigate(`/backup-policies/edit/${selected.id}`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/backup-policies/edit/${id}`), requiredCapabilities: ['canRead'] })
   .addAction({
     key: 'run',
     type: 'command',
@@ -61,29 +37,20 @@ const { dropdown, group, info } = createActionsBuilder<BackupPolicyView>()
       };
     },
   })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash2,
-    confirm: true,
-    destructive: true,
-    resourceType: 'BackupPolicy',
-    requiredCapabilities: ['canWrite'],
-    useHandler: ({ resources, title }) => {
-      const selected = Array.isArray(resources) ? resources : [resources];
-      const client = useQueryClient();
-      const reconcile = useReconcileBackupPolicy();
-      return useRemoveResourceAction(selected, {
-        type: 'BackupPolicy',
-        listPath: '/backup-policies',
-        title,
-        mutateKey: 'archiveBackupPolicy',
-        variables: (item) => ({ id: item.id }),
-        onRemoved: () => Promise.all([reconcile(), invalidatePolicyCoverage(client)]),
-        message: (count, total) => `${count} of ${total} ${total === 1 ? 'policy' : 'policies'} archived`,
-      });
-    },
-  })
+  .addAction(
+    removeEachAction({
+      type: 'BackupPolicy',
+      listPath: '/backup-policies',
+      mutateKey: 'archiveBackupPolicy',
+      variables: (item) => ({ id: item.id }),
+      useOnRemoved: () => {
+        const client = useQueryClient();
+        const reconcile = useReconcileBackupPolicy();
+        return () => Promise.all([reconcile(), invalidatePolicyCoverage(client)]);
+      },
+      message: (count, total) => `${count} of ${total} ${total === 1 ? 'policy' : 'policies'} archived`,
+    }),
+  )
   .build();
 
 export const BackupPolicyDropdownActions = dropdown;

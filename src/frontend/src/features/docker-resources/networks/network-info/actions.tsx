@@ -1,7 +1,7 @@
 import { canDeleteNetwork } from '../network-presentation';
 import { Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { NetworkView } from '@/api/generated/api.types';
 
@@ -18,7 +18,7 @@ export const { info: NetworkInfoActions } = createActionsBuilder<NetworkView>()
       return Array.isArray(r) ? r.every(canDeleteNetwork) : canDeleteNetwork(r);
     },
     useVariables: (resource) => {
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       return {
         data: {
           platformId: currentPlatform?.id ?? '',
@@ -28,7 +28,7 @@ export const { info: NetworkInfoActions } = createActionsBuilder<NetworkView>()
     },
     useSuccessHandler: () => {
       const navigate = useNavigate();
-      const { currentPlatform } = useAppContext();
+      const { currentPlatform } = usePlatformContext();
       return () => {
         navigate(`/platforms/${currentPlatform?.id}/networks`);
       };

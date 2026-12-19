@@ -3,11 +3,11 @@ import type { AvailableUpdate } from '@/api/generated/api.types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Link } from 'react-router';
-import { useAppContext } from '@/lib/context/app-context';
+import { useApplicationInfo } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 
 export function useAvailableUpdate() {
-  const { applicationInfo } = useAppContext();
+  const applicationInfo = useApplicationInfo();
   const { data: profile } = useRead('getCurrentProfile');
   return profile?.data.authorization.isAdministrator ? applicationInfo?.availableUpdate : undefined;
 }

@@ -17,7 +17,6 @@ import { SaveNoticeContext } from './context/save-notice';
 import { ResourceDeletionScope, ResourceReadsPaused } from './context/resource-deletion';
 import { ReadAdmissionContext } from './read-admission';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-
 import {
   Cancellable,
   KnownResourceName,
@@ -207,36 +206,6 @@ export function useConfirmByName(args: {
   const reset = () => setInput('');
 
   return { input, setInput, isLoading, isConfirmDisabled, handleConfirm, reset } as const;
-}
-
-export interface PromptHotkeysConfig {
-  onConfirm?: () => void;
-  onCancel?: () => void;
-  enabled?: boolean;
-  ignoreInputs?: boolean;
-  confirmDisabled?: boolean;
-}
-
-export function useStickySentinel(topOffsetPx: number = 0) {
-  const [isStuck, setIsStuck] = useState(false);
-  const [node, setNode] = useState<HTMLDivElement | null>(null);
-
-  const sentinelRef = useCallback((el: HTMLDivElement | null) => {
-    setNode(el);
-  }, []);
-
-  useEffect(() => {
-    if (!node) return;
-    const observer = new IntersectionObserver(([entry]) => setIsStuck(!entry.isIntersecting), {
-      root: null,
-      threshold: 1,
-      rootMargin: `-${topOffsetPx}px 0px 0px 0px`,
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [topOffsetPx, node]);
-
-  return { sentinelRef, isStuck } as const;
 }
 
 export function useHTTPErrorHandler() {
@@ -1188,10 +1157,4 @@ export function useSaveResource<TInput = any, TResponse = unknown>({
   };
 
   return { save, isPending };
-}
-
-export function useScrollToTop() {
-  return useCallback(() => {
-    document.getElementById('main-scroll-container')?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
 }

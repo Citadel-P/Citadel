@@ -1,3 +1,5 @@
+import { executionSection, scheduleSection } from './execution';
+import { resourceDetails } from '@/components/custom/resource-details';
 import { CitadelIcons } from '@/lib/icons';
 import { useReconcileBackupPolicy } from '../cache';
 import {
@@ -11,7 +13,6 @@ import {
   BackupRepositoryView,
   WebhookConfig,
   LicenseCapability,
-  BackupSourcePreview,
   VolumeView,
   LookupResourceType,
   PlatformConnectorType,
@@ -26,16 +27,12 @@ import {
   defineGroupField,
   defineSection,
   FieldInput,
-  FieldSwitch,
-  FieldTextArea,
   FormShell,
   ItemSelector,
 } from '@/components/custom/form-builder';
-import { TimezoneSelectField } from '@/components/custom/timezone-select';
-import { WebhookConfigField } from '@/components/custom/webhook-config-field';
-import { Badge } from '@/components/ui/badge';
+import { normalizeRunWebhook } from '@/components/custom/run-webhook';
+import { WorkloadSourcePreview } from './workload-source-preview';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
-import { ResourceTagSelector } from '@/features/tags/components';
 import { byteTransform } from '@/lib/bytes.helper';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
@@ -43,10 +40,10 @@ import { FolderOpen, Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { backupReturnPath, backupSourceFromSearch } from '../navigation';
-import { invalidatePolicyCoverage, isWorkloadBackupVolume, sourceKey } from '../coverage';
+import { invalidatePolicyCoverage, sourceKey } from '../coverage';
 import { useBackupRepositoriesGroup } from '@/features/backup-repositories/hooks/useBackupRepositoriesGroup';
 
-type BackupPolicyFormValue = Omit<BackupPolicyInput, 'runAsActorId'> & {
+export type BackupPolicyFormValue = Omit<BackupPolicyInput, 'runAsActorId'> & {
   id?: string;
   runAsActorId?: string | null;
   scheduleEnabled: boolean;
@@ -98,6 +95,30 @@ const sourceTypes = {
   },
 } as const;
 
+const workloadSources = {
+  Stack: {
+    kind: 'Stack',
+    key: 'source.stackId',
+    label: 'Stack',
+    description: 'Stack whose resolved Docker volumes will be backed up together.',
+    create: (stackId = '') => ({ $type: 'Stack', stackId }) as const,
+  },
+  Deployment: {
+    kind: 'Deployment',
+    key: 'source.deploymentId',
+    label: 'Deployment',
+    description: 'Deployment whose declared named volumes will be backed up together.',
+    create: (deploymentId = '') => ({ $type: 'Deployment', deploymentId }) as const,
+  },
+  SwarmService: {
+    kind: 'SwarmService',
+    key: 'source.swarmServiceId',
+    label: 'Swarm Service',
+    description: 'Managed Swarm Service whose current task Volumes will be backed up.',
+    create: (swarmServiceId = '') => ({ $type: 'SwarmService', swarmServiceId }) as const,
+  },
+} as const;
+
 const applicationSourceTypes = Object.fromEntries(
   Object.entries(sourceTypes).filter(([type]) => type !== 'CitadelSystem'),
 );
@@ -117,7 +138,7 @@ const consistencyTypes = {
 const emptyPolicy = (): BackupPolicyFormValue => ({
   name: '',
   description: '',
-  source: createCitadelSystemSource(),
+  source: createSource('CitadelSystem'),
   backupRepositoryId: '',
   enabled: true,
   scheduleEnabled: false,
@@ -160,7 +181,7 @@ export function BackupPolicyForm({
 
   const original = useMemo(() => {
     const value = toFormValue(resource);
-    if (mode === 'add' && !isAdministrator) value.source = createDeploymentSource();
+    if (mode === 'add' && !isAdministrator) value.source = createSource('Deployment');
     return initialSource ? { ...value, source: initialSource } : value;
   }, [resource, initialSource, mode, isAdministrator]);
   const currentSource = useMemo(() => mergeSource(original.source, update.source), [original.source, update.source]);
@@ -170,18 +191,9 @@ export function BackupPolicyForm({
     currentSource.$type === 'DockerVolume' || currentSource.$type === 'BindMount'
       ? String(currentSource.platformId ?? '')
       : '';
-  const currentStackId =
-    currentSource.$type === 'Stack'
-      ? String((currentSource as Extract<BackupSourceSpec, { $type: 'Stack' }>).stackId ?? '')
-      : '';
-  const currentDeploymentId =
-    currentSource.$type === 'Deployment'
-      ? String((currentSource as Extract<BackupSourceSpec, { $type: 'Deployment' }>).deploymentId ?? '')
-      : '';
-  const currentSwarmServiceId =
-    currentSource.$type === 'SwarmService'
-      ? String((currentSource as Extract<BackupSourceSpec, { $type: 'SwarmService' }>).swarmServiceId ?? '')
-      : '';
+  const currentStackId = currentSource.$type === 'Stack' ? currentSource.stackId : '';
+  const currentDeploymentId = currentSource.$type === 'Deployment' ? currentSource.deploymentId : '';
+  const currentSwarmServiceId = currentSource.$type === 'SwarmService' ? currentSource.swarmServiceId : '';
   const volumeListArgs = useMemo(() => ({ platformId: currentPlatformId, query: {} }), [currentPlatformId]);
   const volumeList = useRead('listVolumes', volumeListArgs, {
     enabled: currentSourceType === 'DockerVolume' && Boolean(currentPlatformId),
@@ -205,16 +217,19 @@ export function BackupPolicyForm({
     () => repositories.find((repository) => repository.id === currentBackupRepositoryId),
     [repositories, currentBackupRepositoryId],
   );
+  const workload =
+    currentSourceType === 'Stack' || currentSourceType === 'Deployment' || currentSourceType === 'SwarmService'
+      ? workloadSources[currentSourceType]
+      : undefined;
+  const preview =
+    workload &&
+    { Stack: stackPreview, Deployment: deploymentPreview, SwarmService: swarmServicePreview }[workload.kind];
+  const previewData = preview?.data?.data;
+  const previewLoading = Boolean(preview?.isLoading || preview?.isFetching);
   const currentSourcePlatformId =
     currentSourceType === 'DockerVolume' || currentSourceType === 'BindMount'
       ? currentPlatformId
-      : currentSourceType === 'Stack'
-        ? stackPreview.data?.data.platformId
-        : currentSourceType === 'Deployment'
-          ? deploymentPreview.data?.data.platformId
-          : currentSourceType === 'SwarmService'
-            ? swarmServicePreview.data?.data.platformId
-            : undefined;
+      : previewData?.platformId;
   const sourcePlatformArgs = useMemo(() => ({ id: currentSourcePlatformId ?? '' }), [currentSourcePlatformId]);
   const sourcePlatform = useRead('getPlatfom', sourcePlatformArgs, { enabled: Boolean(currentSourcePlatformId) });
   const isSwarmSourcePlatform = sourcePlatform.data?.data.type === PlatformType.DockerSwarm;
@@ -257,49 +272,13 @@ export function BackupPolicyForm({
         items: [
           ...(mode === 'add'
             ? [
-                defineGroupField<BackupPolicyFormValue>({
-                  id: 'details',
-                  label: 'Details',
-                  items: [
-                    defineField<BackupPolicyFormValue, 'name'>({
-                      key: 'name',
-                      label: 'Name',
-                      required: true,
-                      description: 'Unique name for this backup policy.',
-                      validate: (value) => (!String(value ?? '').trim() ? 'Name is required' : null),
-                      render: (value, set) => (
-                        <FieldInput
-                          value={value ?? ''}
-                          placeholder="daily-citadel-backup"
-                          disabled={disabled}
-                          onChange={(name) => set({ name })}
-                        />
-                      ),
-                    }),
-                    defineField<BackupPolicyFormValue, 'description'>({
-                      key: 'description',
-                      label: 'Description',
-                      required: false,
-                      description: 'Optional notes for operators.',
-                      render: (value, set) => (
-                        <FieldTextArea
-                          markdown
-                          value={value ?? ''}
-                          disabled={disabled}
-                          onChange={(description) => set({ description })}
-                        />
-                      ),
-                    }),
-                    defineField<BackupPolicyFormValue, 'tagIds'>({
-                      key: 'tagIds',
-                      label: 'Tags',
-                      required: false,
-                      description: 'Optional tags for filtering and grouping backup policies.',
-                      render: (value, set) => (
-                        <ResourceTagSelector value={value} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
-                      ),
-                    }),
-                  ],
+                resourceDetails({
+                  nameHint: 'Unique name for this backup policy.',
+                  namePlaceholder: 'daily-citadel-backup',
+                  descriptionHint: 'Optional notes for operators.',
+                  tagsHint: 'Optional tags for filtering and grouping backup policies.',
+                  disabled,
+                  validateName: (value) => (!String(value ?? '').trim() ? 'Name is required' : null),
                 }),
               ]
             : []),
@@ -324,22 +303,7 @@ export function BackupPolicyForm({
                       collection={availableSourceTypes}
                       descriptionPlacement="below"
                       disabled={disabled || isSourceLocked(resource)}
-                      onChange={(nextType: BackupSourceSpec['$type']) =>
-                        set({
-                          source:
-                            nextType === 'BindMount'
-                              ? { $type: 'BindMount', platformId: '', hostPath: '', dockerNodeId: null }
-                              : nextType === 'DockerVolume'
-                                ? createDockerVolumeSource()
-                                : nextType === 'Stack'
-                                  ? createStackSource()
-                                  : nextType === 'Deployment'
-                                    ? createDeploymentSource()
-                                    : nextType === 'SwarmService'
-                                      ? createSwarmServiceSource()
-                                      : createCitadelSystemSource(),
-                        })
-                      }
+                      onChange={(nextType: BackupSourceSpec['$type']) => set({ source: createSource(nextType) })}
                     />
                     {currentSourceType === 'CitadelSystem' && (
                       <div className="flex items-start gap-2 rounded-sm border bg-muted/50 p-3">
@@ -521,124 +485,31 @@ export function BackupPolicyForm({
                       : []),
                   ]
                 : []),
-              ...(currentSourceType === 'Stack'
+              ...(workload
                 ? [
-                    defineField<BackupPolicyFormValue, 'source.stackId'>({
-                      key: 'source.stackId',
-                      label: 'Stack',
+                    defineField<BackupPolicyFormValue>({
+                      key: workload.key,
+                      label: workload.label,
                       required: true,
                       disabled: isSourceLocked(resource),
-                      description: 'Stack whose resolved Docker volumes will be backed up together.',
-                      validate: (value) =>
-                        currentSourceType === 'Stack' && !String(value ?? '').trim() ? 'Stack is required' : null,
+                      description: workload.description,
+                      validate: (value) => (!String(value ?? '').trim() ? workload.label + ' is required' : null),
                       render: (value, set) => (
                         <div className="flex max-w-150 flex-col gap-4">
                           <ResourceSelectorField
-                            targetType={LookupResourceType.Stack}
+                            targetType={LookupResourceType[workload.kind]}
                             selected={value}
                             disabled={disabled || isSourceLocked(resource)}
-                            onSelect={(stack: { id: string } | undefined) =>
-                              set((prev) => ({
-                                source: {
-                                  ...(mergeSource(original.source, prev.source) as Extract<
-                                    BackupSourceSpec,
-                                    { $type: 'Stack' }
-                                  >),
-                                  $type: 'Stack',
-                                  stackId: stack?.id ?? '',
-                                },
-                              }))
+                            onSelect={(selection: { id: string } | undefined) =>
+                              set({ source: workload.create(selection?.id) })
                             }
-                            placeholder="Select Stack"
+                            placeholder={'Select ' + workload.label}
                           />
-                          <StackSourcePreview
-                            preview={stackPreview.data?.data}
-                            isLoading={stackPreview.isLoading || stackPreview.isFetching}
-                            hasSelection={Boolean(currentStackId)}
-                          />
-                        </div>
-                      ),
-                    }),
-                  ]
-                : []),
-              ...(currentSourceType === 'Deployment'
-                ? [
-                    defineField<BackupPolicyFormValue, 'source.deploymentId'>({
-                      key: 'source.deploymentId',
-                      label: 'Deployment',
-                      required: true,
-                      disabled: isSourceLocked(resource),
-                      description: 'Deployment whose declared named volumes will be backed up together.',
-                      validate: (value) =>
-                        currentSourceType === 'Deployment' && !String(value ?? '').trim()
-                          ? 'Deployment is required'
-                          : null,
-                      render: (value, set) => (
-                        <div className="flex max-w-150 flex-col gap-4">
-                          <ResourceSelectorField
-                            targetType={LookupResourceType.Deployment}
-                            selected={value}
-                            disabled={disabled || isSourceLocked(resource)}
-                            onSelect={(deployment: { id: string } | undefined) =>
-                              set((prev) => ({
-                                source: {
-                                  ...(mergeSource(original.source, prev.source) as Extract<
-                                    BackupSourceSpec,
-                                    { $type: 'Deployment' }
-                                  >),
-                                  $type: 'Deployment',
-                                  deploymentId: deployment?.id ?? '',
-                                },
-                              }))
-                            }
-                            placeholder="Select Deployment"
-                          />
-                          <DeploymentSourcePreview
-                            preview={deploymentPreview.data?.data}
-                            isLoading={deploymentPreview.isLoading || deploymentPreview.isFetching}
-                            hasSelection={Boolean(currentDeploymentId)}
-                          />
-                        </div>
-                      ),
-                    }),
-                  ]
-                : []),
-              ...(currentSourceType === 'SwarmService'
-                ? [
-                    defineField<BackupPolicyFormValue, 'source.swarmServiceId'>({
-                      key: 'source.swarmServiceId',
-                      label: 'Swarm Service',
-                      required: true,
-                      disabled: isSourceLocked(resource),
-                      description: 'Managed Swarm Service whose current task Volumes will be backed up.',
-                      validate: (value) =>
-                        currentSourceType === 'SwarmService' && !String(value ?? '').trim()
-                          ? 'Swarm Service is required'
-                          : null,
-                      render: (value, set) => (
-                        <div className="flex max-w-150 flex-col gap-4">
-                          <ResourceSelectorField
-                            targetType={LookupResourceType.SwarmService}
-                            selected={value}
-                            disabled={disabled || isSourceLocked(resource)}
-                            onSelect={(service: { id: string } | undefined) =>
-                              set((prev) => ({
-                                source: {
-                                  ...(mergeSource(original.source, prev.source) as Extract<
-                                    BackupSourceSpec,
-                                    { $type: 'SwarmService' }
-                                  >),
-                                  $type: 'SwarmService',
-                                  swarmServiceId: service?.id ?? '',
-                                },
-                              }))
-                            }
-                            placeholder="Select Swarm Service"
-                          />
-                          <SwarmServiceSourcePreview
-                            preview={swarmServicePreview.data?.data}
-                            isLoading={swarmServicePreview.isLoading || swarmServicePreview.isFetching}
-                            hasSelection={Boolean(currentSwarmServiceId)}
+                          <WorkloadSourcePreview
+                            kind={workload.kind}
+                            preview={previewData}
+                            isLoading={previewLoading}
+                            hasSelection={Boolean(value)}
                           />
                         </div>
                       ),
@@ -707,178 +578,21 @@ export function BackupPolicyForm({
           }),
         ],
       }),
-      Execution: defineSection<BackupPolicyFormValue>({
-        title: 'Execution',
-        items: [
-          defineGroupField<BackupPolicyFormValue>({
-            id: 'runtime',
-            label: 'Runtime',
-            items: [
-              defineField<BackupPolicyFormValue, 'enabled'>({
-                key: 'enabled',
-                label: 'Enabled',
-                description: 'Disabled policies can be saved but cannot run on schedule.',
-                render: (value, set) => (
-                  <FieldSwitch
-                    checked={value ?? true}
-                    id="backup-policy-enabled"
-                    disabled={disabled}
-                    onChange={(enabled) => set({ enabled })}
-                  />
-                ),
-              }),
-              defineField<BackupPolicyFormValue, 'runAsActorId'>({
-                key: 'runAsActorId',
-                label: 'Run as',
-                description: 'Permissions are evaluated at run time for this identity.',
-                render: (value, set) => (
-                  <ResourceSelectorField
-                    targetType={LookupResourceType.RunAsActor}
-                    selected={value ?? undefined}
-                    placeholder="Current user"
-                    disabled={disabled}
-                    onSelect={(actor) => set({ runAsActorId: actor?.id ?? null })}
-                  />
-                ),
-              }),
-              defineField<BackupPolicyFormValue, 'timeoutSeconds'>({
-                key: 'timeoutSeconds',
-                label: 'Timeout',
-                required: true,
-                description: 'Maximum backup duration in seconds.',
-                validate: (value) => {
-                  const n = Number(value);
-                  if (!Number.isInteger(n) || n < 60 || n > 86400) {
-                    return 'Timeout must be a whole number between 60 and 86,400 seconds';
-                  }
-                  return null;
-                },
-                render: (value, set) => (
-                  <FieldInput
-                    type="number"
-                    min={60}
-                    max={86400}
-                    step={1}
-                    value={value ?? ''}
-                    disabled={disabled}
-                    onChange={(timeoutSeconds) => set({ timeoutSeconds })}
-                  />
-                ),
-              }),
-              defineField<BackupPolicyFormValue, 'alertOnFailure'>({
-                key: 'alertOnFailure',
-                label: 'Alert On Failure',
-                description:
-                  'Alert when a scheduled or webhook backup fails, times out, is interrupted, or is rejected. Manual runs do not send failure alerts.',
-                render: (value, set) => (
-                  <FieldSwitch
-                    checked={value ?? true}
-                    id="backup-policy-alert-on-failure"
-                    disabled={disabled}
-                    onChange={(alertOnFailure) => set({ alertOnFailure })}
-                  />
-                ),
-              }),
-            ],
-          }),
-        ],
-      }),
-      Schedule: defineSection<BackupPolicyFormValue>({
-        title: 'Schedule',
-        items: [
-          defineGroupField<BackupPolicyFormValue>({
-            id: 'schedule',
-            label: 'Schedule',
-            description: 'Run this policy automatically from a cron expression.',
-            requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
-            items: [
-              defineField<BackupPolicyFormValue, 'scheduleEnabled'>({
-                key: 'scheduleEnabled',
-                label: 'Enabled',
-                render: (value, set) => (
-                  <FieldSwitch
-                    checked={value ?? false}
-                    id="backup-policy-schedule-enabled"
-                    disabled={disabled || (!value && !automatedOperationsEnabled)}
-                    onChange={(scheduleEnabled) => set({ scheduleEnabled })}
-                  />
-                ),
-              }),
-              defineField<BackupPolicyFormValue, 'cron'>({
-                key: 'cron',
-                label: 'Cron',
-                required: currentScheduleEnabled,
-                disabled: !currentScheduleEnabled,
-                validate: (value) =>
-                  currentScheduleEnabled && !String(value ?? '').trim()
-                    ? 'Cron is required when schedule is enabled'
-                    : null,
-                render: (value, set) => (
-                  <FieldInput
-                    value={value ?? ''}
-                    placeholder="0 2 * * *"
-                    disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
-                    onChange={(cron) => set({ cron })}
-                  />
-                ),
-              }),
-              defineField<BackupPolicyFormValue, 'timeZone'>({
-                key: 'timeZone',
-                label: 'Time Zone',
-                required: currentScheduleEnabled,
-                disabled: !currentScheduleEnabled,
-                render: (value, set) => (
-                  <TimezoneSelectField
-                    value={value ?? 'UTC'}
-                    disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
-                    onChange={(timeZone) => set({ timeZone })}
-                    className="w-full max-w-lg"
-                  />
-                ),
-              }),
-            ],
-          }),
-          defineGroupField<BackupPolicyFormValue>({
-            id: 'webhook',
-            label: 'Webhook',
-            description: 'Allow a webhook to queue this backup policy through the shared listener.',
-            requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
-            items: [
-              defineField<BackupPolicyFormValue, 'webhook'>({
-                key: 'webhook',
-                label: 'Enabled',
-                render: (value, set) => (
-                  <WebhookConfigField
-                    resourceType="backup-policy"
-                    resourceId={id}
-                    execution="run"
-                    value={value ?? { enabled: false }}
-                    disabled={disabled}
-                    enableDisabled={!automatedOperationsEnabled}
-                    onChange={(webhook) => set({ webhook: webhook as WebhookConfig })}
-                  />
-                ),
-              }),
-            ],
-          }),
-        ],
-      }),
+      Execution: executionSection({ disabled }),
+      Schedule: scheduleSection({ id, disabled, automatedOperationsEnabled, currentScheduleEnabled }),
     }),
     [
       availableSourceTypes,
+      workload,
+      previewData,
+      previewLoading,
       bindNodes.data?.data,
       bindNodes.isLoading,
       currentPlatformId,
-      currentDeploymentId,
-      currentSwarmServiceId,
       currentScheduleEnabled,
       currentSource,
       automatedOperationsEnabled,
-      currentStackId,
       currentSourceType,
-      deploymentPreview.data?.data,
-      deploymentPreview.isFetching,
-      deploymentPreview.isLoading,
       disabled,
       id,
       mode,
@@ -886,12 +600,6 @@ export function BackupPolicyForm({
       isSwarmSourcePlatform,
       repositoryCompatibilityMessage,
       resource,
-      stackPreview.data?.data,
-      stackPreview.isFetching,
-      stackPreview.isLoading,
-      swarmServicePreview.data?.data,
-      swarmServicePreview.isFetching,
-      swarmServicePreview.isLoading,
       volumeList.data?.data,
       volumeList.isFetching,
       volumeList.isLoading,
@@ -1038,334 +746,17 @@ function formatVolumeSize(value: number | string | null | undefined) {
   return Number.isFinite(bytes) && bytes >= 0 ? byteTransform(bytes, 2) : 'Size unavailable';
 }
 
-function StackSourcePreview({
-  preview,
-  isLoading,
-  hasSelection,
-}: {
-  preview?: BackupSourcePreview;
-  isLoading: boolean;
-  hasSelection: boolean;
-}) {
-  if (!hasSelection) {
-    return <div className="text-xs text-muted-foreground">Select a stack to preview resolved storage.</div>;
-  }
-
-  if (isLoading) {
-    return (
-      <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <LoaderCircle className="size-3.5 animate-spin" />
-        Loading stack storage...
-      </div>
-    );
-  }
-
-  if (!preview) return null;
-  const includedVolumes = preview.volumes.filter((volume) => isWorkloadBackupVolume('Stack', volume));
-
-  return (
-    <div className="rounded-sm border border-border/70 bg-muted/20 p-3">
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          <CitadelIcons.Stack className="size-3.5 text-muted-foreground" />
-          <span className="font-medium">{'stackName' in preview ? preview.stackName : ''}</span>
-          <span className="text-muted-foreground">on</span>
-          <span className="truncate text-muted-foreground">{preview.platformName}</span>
-        </div>
-
-        {includedVolumes.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {includedVolumes.map((volume) => (
-              <div
-                key={`${volume.dockerNodeId ?? ''}:${volume.name}`}
-                className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm border bg-background px-2 py-1 text-xs">
-                {volume.kind === 'BindMount' ? (
-                  <FolderOpen className="size-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <CitadelIcons.Volume className="size-3 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate" title={volume.name}>
-                  {volume.name}
-                </span>
-                {volume.nodeHostname && (
-                  <span className="truncate text-muted-foreground" title={volume.nodeHostname}>
-                    {volume.nodeHostname}
-                  </span>
-                )}
-                <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-3xs">
-                  {volumeKindLabel(volume.kind)}
-                </Badge>
-                {volume.isShared && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
-                    Shared
-                  </Badge>
-                )}
-                {volume.hasBackupCoverage && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
-                    {volume.kind === 'BindMount' ? 'Host-path policy configured' : 'Volume policy configured'}
-                  </Badge>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="text-xs text-muted-foreground">
-            No supported volumes or bind mounts were resolved for this stack.
-          </div>
-        )}
-
-        {preview.warnings.length > 0 && (
-          <div className="flex flex-col gap-1.5 border-t border-dashed pt-3">
-            {preview.warnings.map((warning) => (
-              <div key={warning} className="flex items-start gap-2 text-xs text-status-warning-foreground">
-                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                <span>{warning}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function DeploymentSourcePreview({
-  preview,
-  isLoading,
-  hasSelection,
-}: {
-  preview?: BackupSourcePreview;
-  isLoading: boolean;
-  hasSelection: boolean;
-}) {
-  if (!hasSelection) {
-    return <div className="text-xs text-muted-foreground">Select a deployment to preview resolved storage.</div>;
-  }
-
-  if (isLoading) {
-    return (
-      <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <LoaderCircle className="size-3.5 animate-spin" />
-        Loading deployment storage...
-      </div>
-    );
-  }
-
-  if (!preview) return null;
-
-  const includedVolumes = preview.volumes.filter((volume) => isWorkloadBackupVolume('Deployment', volume));
-  const excludedCount = preview.volumes.filter((volume) => !isWorkloadBackupVolume('Deployment', volume)).length;
-
-  return (
-    <div className="rounded-sm border border-border/70 bg-muted/20 p-3">
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          <CitadelIcons.Deployment className="size-3.5 text-muted-foreground" />
-          <span className="font-medium">{'deploymentName' in preview ? preview.deploymentName : ''}</span>
-          <span className="text-muted-foreground">on</span>
-          <span className="truncate text-muted-foreground">{preview.platformName}</span>
-        </div>
-
-        {includedVolumes.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {includedVolumes.map((volume) => (
-              <div
-                key={`${volume.dockerNodeId ?? ''}:${volume.name}`}
-                className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm border bg-background px-2 py-1 text-xs">
-                {volume.kind === 'BindMount' ? (
-                  <FolderOpen className="size-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <CitadelIcons.Volume className="size-3 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate" title={volume.name}>
-                  {volume.name}
-                </span>
-                {volume.nodeHostname && (
-                  <span className="truncate text-muted-foreground" title={volume.nodeHostname}>
-                    {volume.nodeHostname}
-                  </span>
-                )}
-                <Badge variant="secondary" className="h-5 rounded-sm px-1.5 text-3xs">
-                  {volumeKindLabel(volume.kind)}
-                </Badge>
-                {volume.hasBackupCoverage && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
-                    {volume.kind === 'BindMount' ? 'Host-path policy configured' : 'Volume policy configured'}
-                  </Badge>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="text-xs text-muted-foreground">
-            No supported volumes or bind mounts were resolved for this deployment.
-          </div>
-        )}
-
-        <p className="text-xs text-muted-foreground">
-          Includes named volumes declared in the saved deployment configuration and supported bind mounts discovered
-          from its synchronized container on standalone Docker. Tmpfs mounts and the container writable layer are
-          excluded.
-        </p>
-        {excludedCount > 0 && (
-          <p className="text-xs text-status-warning-foreground">
-            {excludedCount} {excludedCount === 1 ? 'Docker volume is' : 'Docker volumes are'} not included in this
-            deployment backup. Configure a separate Docker volume policy to back them up.
-          </p>
-        )}
-
-        {preview.warnings.length > 0 && (
-          <div className="flex flex-col gap-1.5 border-t border-dashed pt-3">
-            {preview.warnings.map((warning) => (
-              <div key={warning} className="flex items-start gap-2 text-xs text-status-warning-foreground">
-                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                <span>{warning}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function SwarmServiceSourcePreview({
-  preview,
-  isLoading,
-  hasSelection,
-}: {
-  preview?: BackupSourcePreview;
-  isLoading: boolean;
-  hasSelection: boolean;
-}) {
-  if (!hasSelection) {
-    return <div className="text-xs text-muted-foreground">Select a Swarm Service to preview its task storage.</div>;
-  }
-
-  if (isLoading) {
-    return (
-      <div className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <LoaderCircle className="size-3.5 animate-spin" />
-        Loading Swarm Service storage...
-      </div>
-    );
-  }
-
-  if (!preview) return null;
-  const includedVolumes = preview.volumes.filter((volume) => isWorkloadBackupVolume('SwarmService', volume));
-
-  return (
-    <div className="rounded-sm border border-border/70 bg-muted/20 p-3">
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          <CitadelIcons.SwarmService className="size-3.5 text-muted-foreground" />
-          <span className="font-medium">{'swarmServiceName' in preview ? preview.swarmServiceName : ''}</span>
-          <span className="text-muted-foreground">on</span>
-          <span className="truncate text-muted-foreground">{preview.platformName}</span>
-        </div>
-
-        {includedVolumes.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {includedVolumes.map((volume) => (
-              <div
-                key={`${volume.dockerNodeId ?? ''}:${volume.name}`}
-                className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm border bg-background px-2 py-1 text-xs">
-                {volume.kind === 'BindMount' ? (
-                  <FolderOpen className="size-3 shrink-0 text-muted-foreground" />
-                ) : (
-                  <CitadelIcons.Volume className="size-3 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate" title={volume.name}>
-                  {volume.name}
-                </span>
-                <span
-                  className="truncate text-muted-foreground"
-                  title={volume.nodeHostname ?? volume.dockerNodeId ?? ''}>
-                  {volume.nodeHostname ?? volume.dockerNodeId}
-                </span>
-                {volume.isShared && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
-                    Shared
-                  </Badge>
-                )}
-                {volume.hasBackupCoverage && (
-                  <Badge variant="outline" className="h-5 rounded-sm px-1.5 text-3xs">
-                    {volume.kind === 'BindMount' ? 'Host-path policy configured' : 'Volume policy configured'}
-                  </Badge>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="text-xs text-muted-foreground">No supported local named Volumes were resolved.</div>
-        )}
-
-        {preview.warnings.length > 0 && (
-          <div className="flex flex-col gap-1.5 border-t border-dashed pt-3">
-            {preview.warnings.map((warning) => (
-              <div key={warning} className="flex items-start gap-2 text-xs text-status-warning-foreground">
-                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                <span>{warning}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function volumeKindLabel(kind: string) {
+function createSource(kind: BackupSourceSpec['$type']): BackupSourceSpec {
   switch (kind) {
-    case 'DockerVolume':
-      return 'Volume';
+    case 'CitadelSystem':
+      return { $type: kind };
     case 'BindMount':
-      return 'Bind mount';
-    case 'DeclaredNamed':
-      return 'Declared';
-    case 'ExternalNamed':
-      return 'External';
-    case 'AnonymousNamed':
-      return 'Runtime';
+      return { $type: kind, platformId: '', hostPath: '', dockerNodeId: null };
+    case 'DockerVolume':
+      return { $type: kind, platformId: '', volumeName: '', consistency: VolumeBackupConsistency.Live };
     default:
-      return kind;
+      return workloadSources[kind].create();
   }
-}
-
-function createCitadelSystemSource(): Extract<BackupSourceSpec, { $type: 'CitadelSystem' }> {
-  return {
-    $type: 'CitadelSystem',
-  };
-}
-
-function createDockerVolumeSource(): Extract<BackupSourceSpec, { $type: 'DockerVolume' }> {
-  return {
-    $type: 'DockerVolume',
-    platformId: '',
-    volumeName: '',
-    consistency: VolumeBackupConsistency.Live,
-  };
-}
-
-function createStackSource(): Extract<BackupSourceSpec, { $type: 'Stack' }> {
-  return {
-    $type: 'Stack',
-    stackId: '',
-  };
-}
-
-function createDeploymentSource(): Extract<BackupSourceSpec, { $type: 'Deployment' }> {
-  return {
-    $type: 'Deployment',
-    deploymentId: '',
-  };
-}
-
-function createSwarmServiceSource(): Extract<BackupSourceSpec, { $type: 'SwarmService' }> {
-  return {
-    $type: 'SwarmService',
-    swarmServiceId: '',
-  };
 }
 
 function isSourceLocked(resource?: BackupPolicyView) {
@@ -1441,7 +832,7 @@ function toCreateInput(payload: BackupPolicyFormValue): BackupPolicyInput {
     enabled: payload.enabled ?? true,
     cron: payload.scheduleEnabled ? payload.cron || null : null,
     timeZone: payload.scheduleEnabled ? payload.timeZone || 'UTC' : null,
-    webhook: normalizeWebhook(payload.webhook),
+    webhook: normalizeRunWebhook(payload.webhook),
     keepLastSuccessful: payload.keepLastSuccessful ?? 14,
     timeoutSeconds: payload.timeoutSeconds ?? 1800,
     alertOnFailure: payload.alertOnFailure ?? true,
@@ -1464,7 +855,7 @@ function toUpdateInput(
   if ('timeoutSeconds' in update) next.timeoutSeconds = payload.timeoutSeconds ?? 1800;
   if ('alertOnFailure' in update) next.alertOnFailure = payload.alertOnFailure ?? true;
   if ('runAsActorId' in update) next.runAsActorId = payload.runAsActorId || null;
-  if ('webhook' in update) next.webhook = normalizeWebhook(payload.webhook);
+  if ('webhook' in update) next.webhook = normalizeRunWebhook(payload.webhook);
 
   if ('scheduleEnabled' in update || 'cron' in update || 'timeZone' in update) {
     next.cron = payload.scheduleEnabled ? payload.cron || null : null;
@@ -1472,16 +863,6 @@ function toUpdateInput(
   }
 
   return next;
-}
-
-function normalizeWebhook(webhook: WebhookConfig | null | undefined): WebhookConfig | null {
-  if (!webhook) return null;
-
-  return {
-    ...webhook,
-    ...(webhook.secret === undefined ? {} : { secret: webhook.secret?.trim() || null }),
-    branchFilter: webhook.branchFilter?.trim() || null,
-  };
 }
 
 function normalizeSource(source: BackupSourceSpec): BackupSourceSpec {
@@ -1493,39 +874,17 @@ function normalizeSource(source: BackupSourceSpec): BackupSourceSpec {
       dockerNodeId: source.dockerNodeId ?? null,
     };
   if (source.$type === 'DockerVolume') {
-    const dockerSource = source as Extract<BackupSourceSpec, { $type: 'DockerVolume' }>;
     return {
       $type: 'DockerVolume',
-      platformId: dockerSource.platformId,
-      volumeName: dockerSource.volumeName,
-      consistency: dockerSource.consistency ?? VolumeBackupConsistency.Live,
-      dockerNodeId: dockerSource.dockerNodeId ?? null,
+      platformId: source.platformId,
+      volumeName: source.volumeName,
+      consistency: source.consistency ?? VolumeBackupConsistency.Live,
+      dockerNodeId: source.dockerNodeId ?? null,
     };
   }
 
-  if (source.$type === 'Stack') {
-    const stackSource = source as Extract<BackupSourceSpec, { $type: 'Stack' }>;
-    return {
-      $type: 'Stack',
-      stackId: stackSource.stackId,
-    };
-  }
-
-  if (source.$type === 'Deployment') {
-    const deploymentSource = source as Extract<BackupSourceSpec, { $type: 'Deployment' }>;
-    return {
-      $type: 'Deployment',
-      deploymentId: deploymentSource.deploymentId,
-    };
-  }
-
-  if (source.$type === 'SwarmService') {
-    const serviceSource = source as Extract<BackupSourceSpec, { $type: 'SwarmService' }>;
-    return {
-      $type: 'SwarmService',
-      swarmServiceId: serviceSource.swarmServiceId,
-    };
-  }
-
-  return createCitadelSystemSource();
+  if (source.$type === 'Stack') return workloadSources.Stack.create(source.stackId);
+  if (source.$type === 'Deployment') return workloadSources.Deployment.create(source.deploymentId);
+  if (source.$type === 'SwarmService') return workloadSources.SwarmService.create(source.swarmServiceId);
+  return createSource('CitadelSystem');
 }

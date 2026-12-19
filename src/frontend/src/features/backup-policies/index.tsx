@@ -1,8 +1,9 @@
+import { filterByText } from '@/lib/resource-search';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { DatabaseBackup } from 'lucide-react';
 import { ResourceMultiFilter } from '@/components/custom/resource-filter';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { Separator } from '@/components/ui/separator';
 import { CitadelIcons } from '@/lib/icons';
 import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
@@ -23,12 +24,9 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyListItem> = 
     </div>
   ),
   header: {
-    joined: true,
     title: 'Backups',
     itemLabel: 'Backup Policies',
     subtitle: 'Manage backup policies and encrypted repositories.',
-    showSearch: true,
-    showAdd: true,
     showTagFilter: true,
     Filters: RepositoryFilter,
     Extra: BackupPolicyColumnsButton,
@@ -36,9 +34,7 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyListItem> = 
     addButtonTitle: 'Add Backup Policy',
   },
   DropdownActions: BackupPolicyDropdownActions,
-  GroupActions: ({ items }) => (
-    <ActionBar type="BackupPolicy" items={items} actions={Object.values(BackupPolicyGroupActions)} />
-  ),
+  GroupActions: resourceGroupActions('BackupPolicy', BackupPolicyGroupActions),
   useData(): ResourceDataHookResult<BackupPolicyListItem> {
     const { policies, isLoading, capabilities, error, refetch, isFetching } = useBackupPoliciesGroup();
     const { byId, isLoading: loadingRepositories } = usePolicyRepositories();
@@ -53,22 +49,15 @@ export const BackupPolicyComponents: RequiredComponents<BackupPolicyListItem> = 
     }, [policies, byId, loadingRepositories, selected]);
     return { error, refetch, isFetching, items, total: policies.length, isLoading, capabilities };
   },
-  filterItems: filterBackupPolicies,
+  filterItems: (items, search) =>
+    filterByText(items, search, (item) => [
+      item.name,
+      item.repositoryName,
+      item.description,
+      item.cron,
+      sourceText(item),
+    ]),
 };
-
-function filterBackupPolicies(items: BackupPolicyListItem[], search: string) {
-  if (!search.trim()) return items;
-
-  const value = search.toLowerCase();
-  return items.filter(
-    (policy) =>
-      policy.name.toLowerCase().includes(value) ||
-      policy.repositoryName?.toLowerCase().includes(value) ||
-      (policy.description ?? '').toLowerCase().includes(value) ||
-      (policy.cron ?? '').toLowerCase().includes(value) ||
-      sourceText(policy).toLowerCase().includes(value),
-  );
-}
 
 function sourceText(policy: BackupPolicyListItem) {
   if (policy.source.$type === 'DockerVolume') return policy.source.volumeName;

@@ -35,6 +35,9 @@ describe('Service Account actions', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
+      'Archiving is irreversible. Every unrevoked credential will be permanently revoked.',
+    );
     await user.type(screen.getByRole('textbox', { name: `Enter ${account.name} to confirm` }), account.name);
     await user.click(screen.getByRole('button', { name: 'Archive' }));
 

@@ -9,7 +9,7 @@ import { ResourceView } from '@/pages/resource-view';
 import { instanceSections } from './fields';
 import { instanceSettings as initial } from '@/test/factories/instance';
 import { Routes, Route } from 'react-router';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { RealtimeContext } from '@/lib/context/realtime-context';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
@@ -52,15 +52,10 @@ it('shows settings notices and the tab-bar restart action only on Config', async
     ),
   );
   const { user } = renderCitadel(
-    <AppContext.Provider
+    <PlatformContext.Provider
       value={{
         isLoading: false,
         currentPlatform: undefined,
-        platforms: [],
-        applicationInfo: undefined,
-        unresolvedAlertCount: 0,
-        liveAlertEvents: {},
-        receivedAlertEventIds: [],
       }}>
       <RealtimeContext.Provider value={{ liveConnectionState: 'disconnected', retryConnection: async () => {} }}>
         <Routes>
@@ -70,7 +65,7 @@ it('shows settings notices and the tab-bar restart action only on Config', async
           />
         </Routes>
       </RealtimeContext.Provider>
-    </AppContext.Provider>,
+    </PlatformContext.Provider>,
     { route: '/instance/config' },
   );
   const notice = 'MFA changes apply on save. Restart Core to apply other saved settings.';

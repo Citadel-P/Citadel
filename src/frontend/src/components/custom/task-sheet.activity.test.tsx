@@ -318,6 +318,8 @@ describe('TaskSheet activity details', () => {
   });
 
   it.each([
+    ['Deployment', 'Deployment renamed from old-name to new-name.'],
+    ['Stack', 'Stack renamed from old-name to new-name.'],
     ['User', 'User renamed from old-name to new-name.'],
     ['Team', 'Team renamed from old-name to new-name.'],
     ['Role', 'Role renamed from old-name to new-name.'],

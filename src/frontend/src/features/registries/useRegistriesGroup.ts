@@ -1,14 +1,12 @@
-import { useMemo } from 'react';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
-import { collectionGroup } from '@/lib/collection-scope';
+import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { useRegistryList } from './queries';
 
 export function useRegistriesGroup(tags: string[], enabled: boolean) {
-  const args = useMemo(() => ({ query: { includeDisabled: true, ...(tags.length ? { tags } : {}) } }), [tags]);
-  const query = useRegistryList(args, enabled);
-  const scope = collectionGroup('registries', tags, undefined, true);
+  const { groupName, readArgs } = useCollectionScope('registries', tags, { includeDisabled: true });
+  const query = useRegistryList(readArgs ?? {}, enabled);
   const registries = useCollectionSubscription({
-    groupName: scope,
+    groupName,
     eventName: 'RegistryInfoUpdated',
     enabled,
     field: 'registries',

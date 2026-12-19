@@ -12,7 +12,6 @@ import { CapabilityKey, hasCapabilities } from '@/lib/resource-capabilities';
 import type { DropdownActionComponent, ButtonGroupComponent, ButtonActionComponent } from '@/pages/types';
 import type { KnownResourceName, ResourceType, UseMutateVariables } from '@/api/types';
 
-export type ActionKind = 'command' | 'toggle';
 export type BaseResource = { name: string };
 
 export interface CommandAction<R, K extends KnownResourceName> {
@@ -57,29 +56,12 @@ export interface ToggleAction<R, K extends KnownResourceName> {
   secondary: ToggleConfig<R, K>;
 }
 
-type ToggleConfig<R, K extends KnownResourceName> = {
+type ToggleConfig<R, K extends KnownResourceName> = Omit<
+  CommandAction<R, K>,
+  'key' | 'type' | 'separatorBefore' | 'isVisible' | 'useSuccessHandler' | 'onClick'
+> & {
   title: string;
-  icon: LucideIcon;
-  mutateKey?: K;
-  confirm?: boolean;
-  variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
-  canExecute?: (r: R | R[]) => boolean;
-  disabledReason?: (r: R | R[]) => string;
-  useVariables?: (resources: R | R[]) => UseMutateVariables<K>;
-  useHandler?: (ctx: { resources: R | R[]; title: string }) => {
-    run: () => void | Promise<void>;
-    canExecute?: boolean;
-    isPending?: boolean;
-    disabledReason?: string;
-  };
-  onSuccess?: (ctx: { resources: R | R[] }) => (() => void) | void;
-  invalidate?: KnownResourceName;
-  destructive?: boolean;
-  emphasized?: CommandAction<R, K>['emphasized'];
-  pendingHint?: CommandAction<R, K>['pendingHint'];
-  updateHint?: CommandAction<R, K>['updateHint'];
-  resourceType?: ResourceType;
-  requiredCapabilities?: CapabilityKey[];
+  onSuccess?: CommandAction<R, K>['useSuccessHandler'];
 };
 
 export type ActionConfig<R, K extends KnownResourceName> = CommandAction<R, K> | ToggleAction<R, K>;
@@ -132,111 +114,63 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
   const title = act.title ?? capitalize(act.key);
   const useExecutor = createExecutor(act, title, showToast);
 
+  const confirm = act.confirm || act.destructive;
+  const icon = <act.icon className="h-4 w-4" />;
+  const variant = act.variant ?? (act.destructive ? 'destructive' : 'outline');
+
+  function useCommand(resources: R | R[]) {
+    const { run, isPending, canExecute, disabledReason } = useExecutor(resources);
+    const button = {
+      title,
+      icon,
+      variant,
+      iconPosition: 'left' as const,
+      disabled: !canExecute || isPending,
+      disabledReason,
+      loading: isPending,
+    };
+    return {
+      button,
+      canExecute,
+      dialog: { ...button, onClick: run, description: act.confirmationDescription },
+      execute: () => {
+        void run().catch(notifyRequestError);
+      },
+    };
+  }
+
   const Dropdown: DropdownActionComponent<R> = ({ resource, onAction }) => {
-    const { run, isPending, canExecute } = useExecutor(resource);
-    const variant = act.variant || (act.destructive ? 'destructive' : 'outline');
+    const { button, dialog, execute } = useCommand(resource);
     return (
       <DropdownActionButton
-        title={title}
-        icon={<act.icon className="h-4 w-4" />}
+        {...button}
         separatorBefore={act.separatorBefore}
-        variant={variant}
-        disabled={!canExecute || isPending}
-        loading={isPending}
-        onClick={
-          act.confirm || act.destructive
-            ? () =>
-                onAction?.('confirm', {
-                  name: resource.name,
-                  title,
-                  icon: <act.icon className="h-4 w-4" />,
-                  onClick: run,
-                  disabled: !canExecute,
-                  variant: variant,
-                  description: act.confirmationDescription,
-                })
-            : () => {
-                void run().catch(notifyRequestError);
-              }
-        }
+        onClick={confirm ? () => onAction?.('confirm', { ...dialog, name: resource.name }) : execute}
       />
     );
   };
 
   const Group: ButtonGroupComponent<R> = ({ resources }) => {
-    const { run, isPending, canExecute, disabledReason } = useExecutor(resources);
-    const variant = act.variant || (act.destructive ? 'destructive' : 'outline');
-    if (act.confirm || act.destructive) {
-      return (
-        <GroupActionWithDialog
-          type={act.resourceType ?? 'Container'}
-          name={title}
-          title={title}
-          iconPosition="left"
-          variant={variant}
-          icon={<act.icon className="h-4 w-4" />}
-          onClick={run}
-          description={act.confirmationDescription}
-          disabled={!canExecute || isPending}
-          disabledReason={!canExecute ? disabledReason : undefined}
-        />
-      );
-    }
-
-    return (
-      <ActionButton
-        title={title}
-        iconPosition="left"
-        variant={variant}
-        icon={<act.icon className="h-4 w-4" />}
-        onClick={() => {
-          void run().catch(notifyRequestError);
-        }}
-        disabled={!canExecute || isPending}
-        disabledReason={!canExecute ? disabledReason : undefined}
-        loading={isPending}
-      />
+    const { button, dialog, execute } = useCommand(resources);
+    return confirm ? (
+      <GroupActionWithDialog {...dialog} type={act.resourceType ?? 'Container'} name={title} />
+    ) : (
+      <ActionButton {...button} onClick={execute} />
     );
   };
 
   const Info: ButtonActionComponent<R> = ({ resource }) => {
-    const { run, isPending, canExecute, disabledReason } = useExecutor(resource);
+    const { button, dialog, execute, canExecute } = useCommand(resource);
     const savedHint = act.pendingHint?.(resource);
-    useSaveNotice(title, act.confirm && canExecute && !isPending ? act.pendingHint : undefined, !!savedHint);
+    useSaveNotice(title, act.confirm && !button.disabled ? act.pendingHint : undefined, !!savedHint);
     const pendingHint = savedHint ?? act.updateHint?.(resource);
     const emphasized =
       !!pendingHint || (typeof act.emphasized === 'function' ? act.emphasized(resource) : act.emphasized);
-    const variant = act.variant || (act.destructive ? 'destructive' : emphasized && canExecute ? 'default' : 'outline');
-    if (act.confirm || act.destructive) {
-      return (
-        <ActionWithDialog
-          name={resource.name}
-          pendingHint={pendingHint}
-          loading={isPending}
-          title={title}
-          iconPosition="left"
-          icon={<act.icon className="h-4 w-4" />}
-          onClick={run}
-          disabled={!canExecute || isPending}
-          disabledReason={!canExecute ? disabledReason : undefined}
-          variant={variant}
-        />
-      );
-    }
-
-    return (
-      <ActionButton
-        title={title}
-        iconPosition="left"
-        variant={variant}
-        icon={<act.icon className="h-4 w-4" />}
-        onClick={() => {
-          void run().catch(notifyRequestError);
-        }}
-        disabled={!canExecute || isPending}
-        disabledReason={!canExecute ? disabledReason : undefined}
-        loading={isPending}
-      />
+    const infoVariant = !act.variant && !act.destructive && emphasized && canExecute ? 'default' : variant;
+    return confirm ? (
+      <ActionWithDialog {...dialog} variant={infoVariant} name={resource.name} pendingHint={pendingHint} />
+    ) : (
+      <ActionButton {...button} variant={infoVariant} onClick={execute} />
     );
   };
 

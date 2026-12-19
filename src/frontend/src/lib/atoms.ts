@@ -1,5 +1,5 @@
 import { ResourceType } from '@/api/types';
-import { atom, PrimitiveAtom, useAtom } from 'jotai';
+import { atom, PrimitiveAtom, useAtom, useSetAtom } from 'jotai';
 import { atomFamily } from 'jotai-family';
 import { TaskSpec, TaskSheetState } from '@/components/custom/task-sheet';
 import { useCallback, useEffect } from 'react';
@@ -11,8 +11,6 @@ const taskSheetAtom = atomFamily((_: ResourceType) => atom<TaskSheetState>({ ope
 const selectedResourcesAtoms = atomFamily((_: string) => atom<any[]>([]));
 const resourceFilterAtom = atomFamily((_: ResourceType) => atom<{ item: any } | null>(null));
 const inlineSubHeaderAtom = atomFamily((_: ResourceType) => atom<boolean>(false));
-
-export type PagingKey = ResourceType | string;
 
 export type UserQueryState = { userName: string | undefined } & { page: number; pageSize: number };
 export type TeamQueryState = { teamName: string | undefined } & { page: number; pageSize: number };
@@ -39,7 +37,7 @@ const alertEventQueryAtom = atom<AlertEventQueryState>({
 });
 
 export function useActivityQuery() {
-  const [state, setState] = useAtomUrlSync<ActivityQueryState>({
+  return useAtomUrlSync<ActivityQueryState>({
     atom: activityQueryAtom,
     params: ['resourceType', 'eventType', 'resourceId', 'page', 'pageSize'],
     defaults: { resourceType: 'All', eventType: 'All', resourceId: undefined, page: 1, pageSize: 50 },
@@ -51,8 +49,7 @@ export function useActivityQuery() {
     },
     deserialize: (raw, key) => {
       if (key === 'page' || key === 'pageSize') {
-        const n = Number(raw);
-        return Number.isFinite(n) && n > 0 ? n : key === 'page' ? 1 : 50;
+        return readPagingParam(raw, key);
       }
       if (key === 'resourceId') {
         return raw ?? undefined;
@@ -60,85 +57,39 @@ export function useActivityQuery() {
       return (raw ?? 'All') as any;
     },
   });
-
-  const setQuery = useCallback(
-    (patch: Partial<ActivityQueryState>) => {
-      setState((prev) => ({ ...prev, ...patch }));
-    },
-    [setState],
-  );
-
-  return [state, setQuery] as const;
 }
 
+function readPagingParam(raw: string | null, key: keyof PagingState) {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : key === 'page' ? 1 : 50;
+}
+
+const accessFilters = {
+  serialize: (value: string | number | undefined) => (value ? String(value) : null),
+  deserialize: (raw: string | null, key: string) =>
+    key === 'page' || key === 'pageSize' ? readPagingParam(raw, key) : (raw ?? undefined),
+};
+
 export function useUserQuery() {
-  const [state, setState] = useAtomUrlSync<UserQueryState>({
+  return useAtomUrlSync<UserQueryState>({
     atom: userQueryAtom,
     params: ['userName', 'page', 'pageSize'],
     defaults: { userName: undefined, page: 1, pageSize: 50 },
-    serialize: (v, key) => {
-      if (key === 'userName') {
-        return v ? String(v) : null;
-      }
-      return null;
-    },
-    deserialize: (raw, key) => {
-      if (key === 'page' || key === 'pageSize') {
-        const n = Number(raw);
-        return Number.isFinite(n) && n > 0 ? n : key === 'page' ? 1 : 50;
-      }
-      if (key === 'userName') {
-        return raw ?? undefined;
-      }
-      return (raw ?? 'All') as any;
-    },
+    ...accessFilters,
   });
-
-  const setQuery = useCallback(
-    (patch: Partial<UserQueryState>) => {
-      setState((prev) => ({ ...prev, ...patch }));
-    },
-    [setState],
-  );
-
-  return [state, setQuery] as const;
 }
 
 export function useTeamQuery() {
-  const [state, setState] = useAtomUrlSync<TeamQueryState>({
+  return useAtomUrlSync<TeamQueryState>({
     atom: teamQueryAtom,
     params: ['teamName', 'page', 'pageSize'],
     defaults: { teamName: undefined, page: 1, pageSize: 50 },
-    serialize: (v, key) => {
-      if (key === 'teamName') {
-        return v ? String(v) : null;
-      }
-      return null;
-    },
-    deserialize: (raw, key) => {
-      if (key === 'page' || key === 'pageSize') {
-        const n = Number(raw);
-        return Number.isFinite(n) && n > 0 ? n : key === 'page' ? 1 : 50;
-      }
-      if (key === 'teamName') {
-        return raw ?? undefined;
-      }
-      return (raw ?? 'All') as any;
-    },
+    ...accessFilters,
   });
-
-  const setQuery = useCallback(
-    (patch: Partial<TeamQueryState>) => {
-      setState((prev) => ({ ...prev, ...patch }));
-    },
-    [setState],
-  );
-
-  return [state, setQuery] as const;
 }
 
 export function useAlertEventQuery() {
-  const [state, setState] = useAtomUrlSync<AlertEventQueryState>({
+  return useAtomUrlSync<AlertEventQueryState>({
     atom: alertEventQueryAtom,
     params: ['resourceType', 'alertType', 'resourceId', 'unresolvedOnly', 'page', 'pageSize'],
     defaults: {
@@ -160,8 +111,7 @@ export function useAlertEventQuery() {
     },
     deserialize: (raw, key) => {
       if (key === 'page' || key === 'pageSize') {
-        const n = Number(raw);
-        return Number.isFinite(n) && n > 0 ? n : key === 'page' ? 1 : 50;
+        return readPagingParam(raw, key);
       }
       if (key === 'unresolvedOnly') {
         return raw === 'true';
@@ -172,15 +122,6 @@ export function useAlertEventQuery() {
       return (raw ?? 'All') as any;
     },
   });
-
-  const setQuery = useCallback(
-    (patch: Partial<AlertEventQueryState>) => {
-      setState((prev) => ({ ...prev, ...patch }));
-    },
-    [setState],
-  );
-
-  return [state, setQuery] as const;
 }
 
 export type PagingState = {
@@ -204,6 +145,10 @@ export type AlertEventFiltersState = {
 export function useSegmentTitle() {
   const [segmentTitle, setSegmentTitle] = useAtom(segmentTitleAtom);
   return [segmentTitle, setSegmentTitle] as const;
+}
+
+export function useSetSelectedResources<T>(key: ResourceType) {
+  return useSetAtom(selectedResourcesAtoms(key)) as (items: T[] | ((current: T[]) => T[])) => void;
 }
 
 export function useSelectedResources<T>(key: ResourceType) {
@@ -265,12 +210,11 @@ function useAtomUrlSync<T extends Record<string, any>>(config: UrlSyncConfig<T>)
   }, [searchParams, setState, params, deserialize]);
 
   const setSyncedState = useCallback(
-    (nextValOrUpdater: T | ((prev: T) => T)) => {
+    (patch: Partial<T>) => {
       setState((prev) => {
-        const next =
-          typeof nextValOrUpdater === 'function' ? (nextValOrUpdater as any)(prev) : { ...prev, ...nextValOrUpdater };
+        const next = { ...prev, ...patch };
 
-        const nextParams = new URLSearchParams(window.location.search);
+        const nextParams = new URLSearchParams(searchParams);
         params.forEach((key) => {
           const serialized = serialize(next[key], key);
           if (serialized === null || next[key] === defaults[key]) {
@@ -280,14 +224,14 @@ function useAtomUrlSync<T extends Record<string, any>>(config: UrlSyncConfig<T>)
           }
         });
 
-        if (nextParams.toString() !== new URLSearchParams(window.location.search).toString()) {
+        if (nextParams.toString() !== searchParams.toString()) {
           setSearchParams(nextParams, { replace: true });
         }
 
         return next;
       });
     },
-    [setSearchParams, setState, params, serialize, defaults],
+    [searchParams, setSearchParams, setState, params, serialize, defaults],
   );
 
   return [state, setSyncedState] as const;

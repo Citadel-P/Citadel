@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { BackupSourcePreview, PlatformStatus } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
-import { DeploymentSourcePreview } from './form';
+import { WorkloadSourcePreview } from './workload-source-preview';
 
 const preview = {
   deploymentId: 'deployment',
@@ -24,7 +24,7 @@ const preview = {
 } satisfies BackupSourcePreview;
 
 it('previews only volumes the deployment policy includes and distinguishes policy existence from protection', () => {
-  renderCitadel(<DeploymentSourcePreview preview={preview} isLoading={false} hasSelection />);
+  renderCitadel(<WorkloadSourcePreview kind="Deployment" preview={preview} isLoading={false} hasSelection />);
   expect(screen.getByText('app-data')).toBeVisible();
   expect(screen.getByText('/srv/app')).toBeVisible();
   expect(screen.getByText('Bind mount')).toBeVisible();
@@ -36,8 +36,51 @@ it('previews only volumes the deployment policy includes and distinguishes polic
 
 it('explains when runtime volumes leave a deployment policy with no eligible data', () => {
   renderCitadel(
-    <DeploymentSourcePreview preview={{ ...preview, volumes: [preview.volumes[1]] }} isLoading={false} hasSelection />,
+    <WorkloadSourcePreview
+      kind="Deployment"
+      preview={{ ...preview, volumes: [preview.volumes[1]] }}
+      isLoading={false}
+      hasSelection
+    />,
   );
   expect(screen.getByText('No supported volumes or bind mounts were resolved for this deployment.')).toBeVisible();
   expect(screen.getByText(/Configure a separate Docker volume policy/)).toBeVisible();
+});
+
+it('shows shared stack volumes and warnings including runtime mounts', () => {
+  const stack = {
+    platformName: preview.platformName,
+    platformId: preview.platformId,
+    platformStatus: preview.platformStatus,
+    stackName: 'Blog',
+    stackId: 'stack',
+    volumes: [{ ...preview.volumes[1], isShared: true }],
+    warnings: ['Shared storage'],
+  };
+  renderCitadel(<WorkloadSourcePreview kind="Stack" preview={stack} isLoading={false} hasSelection />);
+  expect(screen.getByText('Blog')).toBeVisible();
+  expect(screen.getByText('Runtime')).toBeVisible();
+  expect(screen.getByText('Shared')).toBeVisible();
+  expect(screen.getByText('Shared storage')).toBeVisible();
+  expect(screen.queryByText(/deployment backup/)).not.toBeInTheDocument();
+});
+
+it('distinguishes Swarm task storage by hostname or node ID', () => {
+  const swarm = {
+    platformId: preview.platformId,
+    platformName: preview.platformName,
+    platformStatus: preview.platformStatus,
+    swarmServiceName: 'App',
+    swarmServiceId: 'swarm',
+    warnings: [],
+    volumes: [
+      { ...preview.volumes[0], dockerNodeId: 'node-1' },
+      { ...preview.volumes[0], dockerNodeId: 'node-2', nodeHostname: 'worker' },
+    ],
+  };
+  renderCitadel(<WorkloadSourcePreview kind="SwarmService" preview={swarm} isLoading={false} hasSelection />);
+  expect(screen.getByText('node-1')).toBeVisible();
+  expect(screen.getByText('worker')).toBeVisible();
+  expect(screen.queryByText('node-2')).not.toBeInTheDocument();
+  expect(screen.getAllByText('app-data')).toHaveLength(2);
 });

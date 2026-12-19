@@ -61,6 +61,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release-inputs"
           python3 src/tools/build/version.py resolve --event "$EVENT" --ref "$REF" --sha "$SHA" \
             --output "$RUNNER_TEMP/release-inputs/version.json" --github-output "$GITHUB_OUTPUT"
+      - name: Verify the Linux installer Compose checksum
+        run: python3 src/tools/dev/installer_checksum.py --check
       - name: Authenticate Docker Hub preflight pulls
         if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

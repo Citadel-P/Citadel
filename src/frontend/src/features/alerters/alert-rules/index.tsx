@@ -1,3 +1,4 @@
+import { filterByNameAndId } from '@/lib/resource-search';
 import { SectionHeader } from '@/components/custom/page-header';
 import { Plus, Rss, LoaderCircle, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -25,7 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { Separator } from '@radix-ui/react-dropdown-menu';
 import { AlertRuleDropdownActions, AlertRuleGroupActions } from './actions';
-import { ActionBar } from '@/components/custom/action-bar';
+import { resourceGroupActions } from '@/components/custom/action-bar';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { FieldInput, FieldSwitch, ItemSelector } from '@/components/custom/form-builder';
@@ -399,14 +400,10 @@ export const AlertRuleComponents: RequiredComponents = {
     </div>
   ),
   DropdownActions: AlertRuleDropdownActions,
-  GroupActions: ({ items }) => (
-    <ActionBar type="AlertRule" items={items} actions={Object.values(AlertRuleGroupActions)} />
-  ),
+  GroupActions: resourceGroupActions('AlertRule', AlertRuleGroupActions),
   header: {
-    joined: true,
     title: 'Alert Rules',
     subtitle: 'Manage conditions and thresholds.',
-    showSearch: true,
     showAdd: false,
     activeFilterParams: ['channel', 'severity'],
     Filters: AlertRuleToolbar,
@@ -418,14 +415,5 @@ export const AlertRuleComponents: RequiredComponents = {
     const items = data?.data.alertRules ?? EMPTY_ALERT_RULES;
     return { error, refetch, isFetching, items, isLoading, capabilities };
   },
-  filterItems: (items, search) => {
-    if (!search.trim()) return items;
-    const s = search.toLowerCase();
-    return items.filter(
-      (v) =>
-        v.name?.toLowerCase().includes(s) ||
-        v.id?.toLowerCase().includes(s) ||
-        v.id?.substring(0, 12).toLowerCase().includes(s),
-    );
-  },
+  filterItems: filterByNameAndId,
 };

@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import { ISubMenuItem, MenuItems } from './menu-items';
 import { Link, useLocation } from 'react-router';
-import { useAppContext } from '@/lib/context/app-context';
+import { useAlertFeed } from '@/lib/context/app-context';
 import { statusIndicatorClass } from '@/components/custom/status-tone';
 import { ActiveIndicator } from '@/components/ui/active-indicator';
 import { cn } from '@/lib/utils';
@@ -19,7 +19,7 @@ import { isSidebarRouteActive } from './sidebar-routes';
 
 export const SidebarMenu = () => {
   const { pathname } = useLocation();
-  const { unresolvedAlertCount } = useAppContext();
+  const { unresolvedAlertCount } = useAlertFeed();
   const { state, isMobile } = useSidebar();
   const sidebarMinimized = state === 'collapsed' && !isMobile;
   return (

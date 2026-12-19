@@ -4,7 +4,7 @@ import { DashboardFleetMeasure } from '@/api/generated/api.types';
 import { monitoringLink } from '@/lib/monitoring-link';
 import { Link } from 'react-router';
 import { lazy, Suspense, useContext, useMemo, type ReactNode } from 'react';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformInventory } from '@/lib/context/app-context';
 import type { DashboardMetricSource, DashboardSourceView, PlatformView } from '@/api/generated/api.types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -166,7 +166,7 @@ function MetricSources({
 export function SupplementalTiles({ plan, ...options }: Options & { plan: DashboardRequirements }) {
   const editing = useContext(TileSlots)?.editing;
   const { metrics, notes, maintenance, fleet, watches, batches } = plan;
-  const { platforms, isLoading: platformsLoading } = useAppContext();
+  const { platforms, isLoading: platformsLoading } = usePlatformInventory();
   const hasSources = batches.length > 0;
   const platformsById = useMemo(() => {
     const index = new Map<string, PlatformView>();

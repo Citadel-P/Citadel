@@ -6,7 +6,7 @@ import { PlatformStatus, type DeploymentView } from '@/api/generated/api.types';
 import { DeploymentFormComponents } from '@/features/deployments/form';
 import { SwarmServiceFormComponents } from '@/features/swarm-services/form';
 import { StackFormComponents } from '@/features/stacks/form';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformContext } from '@/lib/context/app-context';
 import { useMutate } from '@/lib/hooks';
 import { createStack } from '@/test/factories/resources';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
@@ -95,15 +95,10 @@ it.each([
       return <button onClick={() => remove.mutate({ data: ['r1'] })}>{remove.status}</button>;
     }
     const { user, queryClient } = renderCitadel(
-      <AppContext.Provider
+      <PlatformContext.Provider
         value={{
           isLoading: false,
           currentPlatform: undefined,
-          platforms: undefined,
-          applicationInfo: undefined,
-          unresolvedAlertCount: 0,
-          liveAlertEvents: {},
-          receivedAlertEventIds: [],
         }}>
         <Routes>
           <Route
@@ -124,7 +119,7 @@ it.each([
             }
           />
         </Routes>
-      </AppContext.Provider>,
+      </PlatformContext.Provider>,
       {
         route: '/r1',
         groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: () => fake.start() },

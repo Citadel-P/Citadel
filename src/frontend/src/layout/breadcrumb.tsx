@@ -9,7 +9,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useDocumentTitle } from '@/lib/hooks';
 import { useSegmentTitle } from '@/lib/atoms';
 import { capitalize, cn, humanizeResourceLabel } from '@/lib/utils';
@@ -37,7 +37,7 @@ const singularizeSegment = (segment: string) => {
 export function useBreadcrumbItems() {
   const { pathname } = useLocation();
   const params = useParams();
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
   const [segmentTitle, setSegmentTitle] = useSegmentTitle();
 
   const segments = useMemo(() => {

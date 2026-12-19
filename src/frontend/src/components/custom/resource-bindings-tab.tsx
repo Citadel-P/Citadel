@@ -1,8 +1,18 @@
+import {
+  EXTERNAL_SECRET_INPUT,
+  normalizeExternalSecretInput,
+  toExternalSecretInput,
+  toExternalSecretTestInput,
+  newVariableInput,
+  newSecretInput,
+  normalizeEntryInput,
+  toUpdateInput,
+  hasDuplicateEntryName,
+} from '@/lib/resource-binding-input';
 import { TableSelectionScope } from '@/components/ui/table-selection';
 import type { ResourceResponse } from '@/api/types';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
-import { EmptyValue } from '@/features/tags/components';
-import { useRemoveResourceAction } from '@/components/custom/useSettledResourceAction';
+import { editInPlaceAction, removeEachAction } from './resource-actions';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
   NewResourceBinding,
@@ -13,11 +23,9 @@ import {
   ExternalSecretInput,
   InternalSecretInput,
   SecretProviderType,
-  TestExternalSecretInput,
   SecretDefinitionView,
   SecretProviderView,
   ExternalSecretPatch,
-  ResourceBindingInput,
 } from '@/api/generated/api.types';
 import { ActionBar } from '@/components/custom/action-bar';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
@@ -41,74 +49,21 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DescribedSelect } from './described-select';
-import { useSelectedResources } from '@/lib/atoms';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMutate, useRead } from '@/lib/hooks';
-import { ChevronDown, KeyRound, LoaderCircle, MoveUpRight, Pencil, Plus, Trash2, Variable } from 'lucide-react';
+import { ChevronDown, KeyRound, LoaderCircle, MoveUpRight, Plus, Variable } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-export const ENV_DELIVERY_MODE = SecretDeliveryMode.EnvironmentVariable;
-export const MOUNTED_FILE_DELIVERY_MODE = SecretDeliveryMode.MountedFile;
+const ENV_DELIVERY_MODE = SecretDeliveryMode.EnvironmentVariable;
+const MOUNTED_FILE_DELIVERY_MODE = SecretDeliveryMode.MountedFile;
 const INTERNAL_SECRET_INPUT: InternalSecretInput = { name: '', value: '' };
-const EXTERNAL_SECRET_INPUT: ExternalSecretInput = {
-  name: '',
-  providerId: '',
-  externalPath: '',
-  externalKey: '',
-  externalVersion: null,
-};
 type SecretSource = 'internal' | 'vault';
 
 const EMPTY_RESOURCE_BINDINGS: ResourceBindingView[] = [];
 const EMPTY_SECRET_DEFINITIONS: SecretDefinitionView[] = [];
-
-export const ResourceBindingSummary = ({
-  scope,
-  resourceId,
-  title = 'Bindings',
-  description = 'Resource-specific values are managed in the Bindings tab. Global bindings are resolved during deploy.',
-}: {
-  scope: ResourceBindingScope.Stack | ResourceBindingScope.Deployment | ResourceBindingScope.SwarmService;
-  resourceId: string;
-  title?: string;
-  description?: string;
-}) => {
-  const args = useMemo(() => ({ scope, resourceId }), [resourceId, scope]);
-  const { data, isLoading } = useRead('getResourceBindings', args);
-  const effectiveEntries = data?.data.effectiveEntries ?? [];
-  const variableCount = effectiveEntries.filter((entry) => entry.kind === ResourceBindingKind.Variable).length;
-  const secretCount = effectiveEntries.filter((entry) => entry.kind === ResourceBindingKind.Secret).length;
-
-  const openEnvironmentTab = () => {
-    window.location.hash = 'bindings';
-  };
-
-  return (
-    <div className="rounded-sm border border-dashed bg-muted/20 px-4 py-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-1">
-          <div className="text-sm font-medium">{title}</div>
-          <div className="text-xs text-muted-foreground">{description}</div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded-sm border px-2 py-1 text-xs text-muted-foreground">
-            <Variable className="size-3" />
-            {isLoading ? <EmptyValue /> : variableCount} effective variables
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-sm border border-dashed px-2 py-1 text-xs text-muted-foreground">
-            <KeyRound className="size-3" />
-            {isLoading ? <EmptyValue /> : secretCount} effective secrets
-          </span>
-          <Button type="button" variant="outline" size="sm" onClick={openEnvironmentTab}>
-            Open Bindings
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-};
 
 export const ResourceBindingsTab = ({
   scope,
@@ -127,7 +82,7 @@ export const ResourceBindingsTab = ({
   const secrets = useMemo(() => secretsData?.data.secrets ?? EMPTY_SECRET_DEFINITIONS, [secretsData?.data.secrets]);
   const canCreateSecret = !disabled;
   const canManageGlobalSecrets = Boolean(secretsData?.data.capabilities.canWrite);
-  const originalInputs = useMemo(() => serverEntries.map(toInputFromView), [serverEntries]);
+  const originalInputs = useMemo(() => serverEntries.map(normalizeEntryInput), [serverEntries]);
 
   return (
     <ResourceBindingsTabEditor
@@ -205,8 +160,7 @@ const ResourceBindingsTabEditor = ({
   const create = useMutate('createResourceBinding', { onSuccess: onBindingSaved });
   const update = useMutate('updateResourceBinding', { onSuccess: onBindingSaved });
   const updateExternalSecret = useMutate('updateExternalSecret');
-  const testExternalSecret = useMutate('testExternalSecret');
-  const [, setSelectedResources] = useSelectedResources<ResourceBindingView>('Binding');
+  const setSelectedResources = useSetSelectedResources<ResourceBindingView>('Binding');
   const [dialog, setDialog] = useState<{ entry: ResourceBindingView | null } | null>(null);
   const editingEntry = dialog?.entry;
   const conflict = editingEntry ? bindingEditConflict(editingEntry, serverEntries) : null;
@@ -252,7 +206,7 @@ const ResourceBindingsTabEditor = ({
   };
 
   const openEdit = useCallback((entry: ResourceBindingView) => {
-    setEntryInput(toInput(entry));
+    setEntryInput(normalizeEntryInput(entry));
     setDialog({ entry });
   }, []);
 
@@ -325,22 +279,6 @@ const ResourceBindingsTabEditor = ({
       }
     } catch {
       toast.error(updateExternalSecret.validationErrors ?? 'Failed to update stored secret');
-    }
-  };
-
-  const testStoredSecret = async () => {
-    try {
-      const result = await testExternalSecret.mutateAsync({
-        data: toExternalSecretTestInput(storedSecretInput),
-      } as any);
-
-      if (result.data.success) {
-        toast.success(result.data.message);
-      } else {
-        toast.error(result.data.message);
-      }
-    } catch {
-      toast.error(testExternalSecret.validationErrors ?? 'Failed to test external secret');
     }
   };
 
@@ -423,11 +361,9 @@ const ResourceBindingsTabEditor = ({
         input={storedSecretInput}
         providers={providers}
         isPending={updateExternalSecret.isPending}
-        isTesting={testExternalSecret.isPending}
         onOpenChange={(open) => !open && setEditingStoredSecret(null)}
         onInputChange={setStoredSecretInput}
         onSave={saveStoredSecret}
-        onTest={testStoredSecret}
       />
       <CreateSecretDialog {...secretCreation.dialogProps} />
     </div>
@@ -451,51 +387,26 @@ const createResourceBindingActions = ({
   onEdit: (entry: ResourceBindingView) => void;
 }) =>
   createActionsBuilder<ResourceBindingView>()
-    .addAction({
-      key: 'edit',
-      type: 'command',
-      icon: Pencil,
-      requiredCapabilities: ['canWrite'],
-      useHandler: ({ resources }) => {
-        const selected = Array.isArray(resources) ? resources[0] : resources;
-        const multiSelect = Array.isArray(resources) && resources.length > 1;
-
-        return {
-          canExecute: !disabled && !!selected && !multiSelect,
-          run: () => {
-            if (disabled || !selected || multiSelect) return;
-            onEdit(selected);
-          },
-        };
-      },
-    })
-    .addAction({
-      key: 'delete',
-      type: 'command',
-      icon: Trash2,
-      confirm: true,
-      destructive: true,
-      resourceType: 'Binding',
-      requiredCapabilities: ['canWrite'],
-      useHandler: ({ resources, title }) => {
-        const selected = Array.isArray(resources) ? resources : [resources];
-        const queryClient = useQueryClient();
-        const reconcile = useWorkloadReconciliation(scope, resourceId);
-        return useRemoveResourceAction(disabled ? [] : selected, {
-          type: 'Binding',
-          title,
-          mutateKey: 'deleteResourceBinding',
-          variables: (entry) => ({ scope, resourceId, id: entry.id }),
-          onRemoved: async () => {
+    .addAction(editInPlaceAction(onEdit, disabled))
+    .addAction(
+      removeEachAction({
+        type: 'Binding',
+        disabled,
+        mutateKey: 'deleteResourceBinding',
+        variables: (entry) => ({ scope, resourceId, id: entry.id }),
+        useOnRemoved: () => {
+          const queryClient = useQueryClient();
+          const reconcile = useWorkloadReconciliation(scope, resourceId);
+          return async () => {
             reconcile();
             await queryClient.invalidateQueries({ queryKey: ['getResourceBindings', queryArgs] });
             await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
-          },
-          message: (count) => `${count} ${count === 1 ? 'binding' : 'bindings'} deleted`,
-          rejectOnFailure: true,
-        });
-      },
-    })
+          };
+        },
+        message: (count) => `${count} ${count === 1 ? 'binding' : 'bindings'} deleted`,
+        rejectOnFailure: true,
+      }),
+    )
     .build();
 
 const GlobalBindingsLink = () => (
@@ -507,6 +418,63 @@ const GlobalBindingsLink = () => (
     </Link>
   </div>
 );
+
+export function BindingSecretSelector({
+  secrets,
+  secretId,
+  onSelect,
+  onEditStoredSecret,
+}: {
+  secrets: SecretDefinitionView[];
+  secretId?: string | null;
+  onSelect: (id: string) => void;
+  onEditStoredSecret?: (secret: SecretDefinitionView) => void;
+}) {
+  const selectedSecret = secrets.find((secret) => secret.id === secretId);
+  return (
+    <>
+      <Label>Secret</Label>
+      <div className="flex gap-2">
+        <ResourceSelectorField
+          aria-label="Secret"
+          items={secrets}
+          selected={selectedSecret ?? (secretId ? { id: secretId, name: secretId } : undefined)}
+          allowClear={false}
+          disabled={secrets.length === 0}
+          className="flex-1"
+          placeholder={secrets.length ? 'Select secret' : 'No secrets'}
+          searchPlaceholder="Search secrets..."
+          onSelect={(secret) => secret && onSelect(secret.id)}
+        />
+        {selectedSecret?.providerType === SecretProviderType.VaultCompatibleKvV2 && onEditStoredSecret && (
+          <Button type="button" variant="outline" onClick={() => onEditStoredSecret(selectedSecret)}>
+            Edit Stored Secret
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function useExternalSecretTest(input: ExternalSecretInput) {
+  const testExternalSecret = useMutate('testExternalSecret');
+  const onTest = async () => {
+    try {
+      const result = await testExternalSecret.mutateAsync({
+        data: toExternalSecretTestInput(input),
+      });
+
+      if (result.data.success) {
+        toast.success(result.data.message);
+      } else {
+        toast.error(result.data.message);
+      }
+    } catch {
+      toast.error(testExternalSecret.validationErrors ?? 'Failed to test external secret');
+    }
+  };
+  return { onTest, isTesting: testExternalSecret.isPending };
+}
 
 const ResourceBindingDialog = ({
   open,
@@ -535,7 +503,6 @@ const ResourceBindingDialog = ({
 }) => {
   const isSecret = input.kind === ResourceBindingKind.Secret;
   const isMountedFile = input.secretDeliveryMode === MOUNTED_FILE_DELIVERY_MODE;
-  const selectedSecret = isSecret ? secrets.find((secret) => secret.id === input.secretId) : undefined;
   const mountedFileTargetPathError = isMountedFile ? getMountedFileTargetPathError(input.targetPath) : null;
   const canSave =
     !conflict &&
@@ -565,27 +532,12 @@ const ResourceBindingDialog = ({
           {isSecret ? (
             <>
               <div>
-                <Label>Secret</Label>
-                <div className="flex gap-2">
-                  <ResourceSelectorField
-                    aria-label="Secret"
-                    items={secrets}
-                    selected={
-                      selectedSecret ?? (input.secretId ? { id: input.secretId, name: input.secretId } : undefined)
-                    }
-                    allowClear={false}
-                    disabled={secrets.length === 0}
-                    className="flex-1"
-                    placeholder={secrets.length ? 'Select secret' : 'No secrets'}
-                    searchPlaceholder="Search secrets..."
-                    onSelect={(secret) => secret && onInputChange((prev) => ({ ...prev, secretId: secret.id }))}
-                  />
-                  {selectedSecret?.providerType === SecretProviderType.VaultCompatibleKvV2 && onEditStoredSecret && (
-                    <Button type="button" variant="outline" onClick={() => onEditStoredSecret(selectedSecret)}>
-                      Edit Stored Secret
-                    </Button>
-                  )}
-                </div>
+                <BindingSecretSelector
+                  secrets={secrets}
+                  secretId={input.secretId}
+                  onSelect={(secretId) => onInputChange((prev) => ({ ...prev, secretId }))}
+                  onEditStoredSecret={onEditStoredSecret}
+                />
               </div>
               {allowMountedFile && (
                 <div>
@@ -672,22 +624,19 @@ export const EditExternalSecretDialog = ({
   input,
   providers,
   isPending,
-  isTesting,
   onOpenChange,
   onInputChange,
   onSave,
-  onTest,
 }: {
   open: boolean;
   input: ExternalSecretInput;
   providers: SecretProviderView[];
   isPending: boolean;
-  isTesting: boolean;
   onOpenChange: (open: boolean) => void;
   onInputChange: (input: ExternalSecretInput | ((prev: ExternalSecretInput) => ExternalSecretInput)) => void;
   onSave: () => void;
-  onTest: () => void;
 }) => {
+  const { isTesting, onTest } = useExternalSecretTest(input);
   const canSave = Boolean(
     input.name.trim() && input.providerId && input.externalPath.trim() && input.externalKey.trim(),
   );
@@ -882,7 +831,6 @@ export const useSecretCreation = (
   const queryClient = useQueryClient();
   const createInternalSecret = useMutate('createInternalSecret');
   const createExternalSecret = useMutate('createExternalSecret');
-  const testExternalSecret = useMutate('testExternalSecret');
   const [open, setOpen] = useState(false);
   const [selectedSource, setSource] = useState<SecretSource>('internal');
   const [internalInput, setInternalInput] = useState<InternalSecretInput>(INTERNAL_SECRET_INPUT);
@@ -937,22 +885,6 @@ export const useSecretCreation = (
     }
   };
 
-  const testSecret = async () => {
-    try {
-      const result = await testExternalSecret.mutateAsync({
-        data: toExternalSecretTestInput(externalInput),
-      } as any);
-
-      if (result.data.success) {
-        toast.success(result.data.message);
-      } else {
-        toast.error(result.data.message);
-      }
-    } catch {
-      toast.error(testExternalSecret.validationErrors ?? 'Failed to test external secret');
-    }
-  };
-
   return {
     setOpen,
     dialogProps: {
@@ -963,38 +895,12 @@ export const useSecretCreation = (
       internalInput,
       externalInput,
       isPending: createInternalSecret.isPending || createExternalSecret.isPending,
-      isTesting: testExternalSecret.isPending,
       onOpenChange: setOpen,
       onSourceChange: setSource,
       onInternalInputChange: setInternalInput,
       onExternalInputChange: setExternalInput,
       onCreate: createSecret,
-      onTest: testSecret,
     },
-  };
-};
-
-export const normalizeExternalSecretInput = (input: ExternalSecretInput): ExternalSecretInput => ({
-  ...input,
-  externalPath: input.externalPath.trim().replace(/^\/+|\/+$/g, ''),
-  externalVersion: input.externalVersion ?? null,
-});
-
-export const toExternalSecretInput = (secret: SecretDefinitionView): ExternalSecretInput => ({
-  name: secret.name,
-  providerId: secret.providerId ?? '',
-  externalPath: secret.externalPath ?? '',
-  externalKey: secret.externalKey ?? '',
-  externalVersion: secret.externalVersion ?? null,
-});
-
-export const toExternalSecretTestInput = (input: ExternalSecretInput): TestExternalSecretInput => {
-  const normalized = normalizeExternalSecretInput(input);
-  return {
-    providerId: normalized.providerId,
-    externalPath: normalized.externalPath,
-    externalKey: normalized.externalKey,
-    externalVersion: normalized.externalVersion,
   };
 };
 
@@ -1006,13 +912,11 @@ export const CreateSecretDialog = ({
   internalInput,
   externalInput,
   isPending,
-  isTesting,
   onOpenChange,
   onSourceChange,
   onInternalInputChange,
   onExternalInputChange,
   onCreate,
-  onTest,
 }: {
   open: boolean;
   source: SecretSource;
@@ -1021,14 +925,13 @@ export const CreateSecretDialog = ({
   internalInput: InternalSecretInput;
   externalInput: ExternalSecretInput;
   isPending: boolean;
-  isTesting: boolean;
   onOpenChange: (open: boolean) => void;
   onSourceChange: (source: SecretSource) => void;
   onInternalInputChange: (input: InternalSecretInput | ((prev: InternalSecretInput) => InternalSecretInput)) => void;
   onExternalInputChange: (input: ExternalSecretInput | ((prev: ExternalSecretInput) => ExternalSecretInput)) => void;
   onCreate: () => void;
-  onTest: () => void;
 }) => {
+  const { isTesting, onTest } = useExternalSecretTest(externalInput);
   const canCreate =
     source === 'internal'
       ? Boolean(internalInput.name.trim())
@@ -1161,67 +1064,3 @@ export const CreateSecretDialog = ({
     </Dialog>
   );
 };
-
-export const toInput = (entry: ResourceBindingView): NewResourceBinding => ({
-  name: entry.name,
-  kind: entry.kind,
-  value: entry.kind === ResourceBindingKind.Variable ? (entry.value ?? '') : null,
-  secretId: entry.kind === ResourceBindingKind.Secret ? entry.secretId : null,
-  secretDeliveryMode:
-    entry.kind === ResourceBindingKind.Secret ? (entry.secretDeliveryMode ?? ENV_DELIVERY_MODE) : null,
-  targetPath: entry.kind === ResourceBindingKind.Secret ? (entry.targetPath ?? null) : null,
-});
-
-const newVariableInput = (): NewResourceBinding => ({
-  name: '',
-  kind: ResourceBindingKind.Variable,
-  value: '',
-  secretId: null,
-  secretDeliveryMode: null,
-  targetPath: null,
-});
-
-const newSecretInput = (secret?: SecretDefinitionView): NewResourceBinding => ({
-  name: secret?.name ?? '',
-  kind: ResourceBindingKind.Secret,
-  value: null,
-  secretId: secret?.id ?? null,
-  secretDeliveryMode: ENV_DELIVERY_MODE,
-  targetPath: null,
-});
-
-const normalizeEntryInput = (entry: NewResourceBinding): NewResourceBinding => ({
-  name: entry.name,
-  kind: entry.kind,
-  value: entry.kind === ResourceBindingKind.Variable ? (entry.value ?? '') : null,
-  secretId: entry.kind === ResourceBindingKind.Secret ? entry.secretId : null,
-  secretDeliveryMode:
-    entry.kind === ResourceBindingKind.Secret ? (entry.secretDeliveryMode ?? ENV_DELIVERY_MODE) : null,
-  targetPath: entry.kind === ResourceBindingKind.Secret ? (entry.targetPath ?? null) : null,
-});
-
-const toUpdateInput = (id: string, entry: NewResourceBinding): ResourceBindingInput => ({
-  id,
-  ...normalizeEntryInput(entry),
-});
-
-const hasDuplicateEntryName = (entries: NewResourceBinding[]): boolean => {
-  const names = new Set<string>();
-  for (const entry of entries) {
-    const name = entry.name.trim().toLowerCase();
-    if (names.has(name)) return true;
-    names.add(name);
-  }
-
-  return false;
-};
-
-export const toInputFromView = (entry: ResourceBindingView): NewResourceBinding => ({
-  name: entry.name,
-  kind: entry.kind,
-  value: entry.kind === ResourceBindingKind.Variable ? (entry.value ?? '') : null,
-  secretId: entry.kind === ResourceBindingKind.Secret ? entry.secretId : null,
-  secretDeliveryMode:
-    entry.kind === ResourceBindingKind.Secret ? (entry.secretDeliveryMode ?? ENV_DELIVERY_MODE) : null,
-  targetPath: entry.kind === ResourceBindingKind.Secret ? (entry.targetPath ?? null) : null,
-});

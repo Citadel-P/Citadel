@@ -4,6 +4,7 @@ type Row = { id: string };
 const markerLimit = 256;
 type Collection<T> = {
   rows?: T[];
+  pending?: { read: Promise<unknown>; ids: ReadonlySet<string> };
   deleted: ReadonlySet<string>;
   liveSnapshot?: boolean;
   generation?: number;
@@ -24,6 +25,37 @@ export function collectionSnapshot<T extends Row>(previous: Collection<T>, snaps
   return { ...previous, rows };
 }
 
+function reconcileRead<T extends Row>(
+  current: Collection<T>,
+  snapshot: T[],
+  mergeSnapshot?: (incoming: T, previous: T) => T,
+) {
+  if (!current.rows?.length || (!current.pending && !mergeSnapshot)) return snapshot;
+  const rows = new Map(snapshot.map((row) => [row.id, row]));
+  for (const previous of current.rows) {
+    const incoming = rows.get(previous.id);
+    if (current.pending?.ids.has(previous.id)) {
+      rows.set(previous.id, incoming && mergeSnapshot ? mergeSnapshot(previous, incoming) : previous);
+    } else if (incoming && mergeSnapshot) {
+      rows.set(previous.id, mergeSnapshot(incoming, previous));
+    }
+  }
+  return [...rows.values()];
+}
+
+function collectionDelete<T extends Row>(previous: Collection<T>, id: string): Collection<T> {
+  const rows = previous.rows?.filter((item) => item.id !== id);
+  if (previous.liveSnapshot) return { ...previous, rows };
+  const { deleted } = previous;
+  const saturated = previous.saturated || deleted.size >= markerLimit;
+  return {
+    ...previous,
+    rows,
+    saturated,
+    deleted: saturated || deleted.has(id) ? deleted : new Set([...deleted, id]),
+  };
+}
+
 export function collectionEvent<T extends Row>(
   previous: Collection<T>,
   row: T,
@@ -31,25 +63,16 @@ export function collectionEvent<T extends Row>(
   matches: (row: T) => boolean,
   merge?: (incoming: T, existing: T) => T,
 ): Collection<T> {
+  if (action === 'delete') return collectionDelete(previous, row.id);
   let deleted = previous.deleted;
-  if (action === 'delete') {
-    if (previous.liveSnapshot) return { ...previous, rows: previous.rows?.filter((item) => item.id !== row.id) };
-    const saturated = previous.saturated || deleted.size >= markerLimit;
-    return {
-      ...previous,
-      rows: previous.rows?.filter((item) => item.id !== row.id),
-      saturated,
-      deleted: saturated || deleted.has(row.id) ? deleted : new Set([...deleted, row.id]),
-    };
-  }
   if (deleted.has(row.id)) {
     if (action !== 'create') return previous;
     const remaining = new Set(deleted);
     remaining.delete(row.id);
     deleted = remaining;
   }
-  const rows = previous.rows;
-  if (!rows) return { ...previous, deleted };
+  if (!previous.rows && action !== 'create') return previous;
+  const rows = previous.rows ?? [];
   const index = rows.findIndex((item) => item.id === row.id);
   if (previous.saturated && index < 0 && action !== 'create') return previous;
   if (!matches(row))
@@ -67,7 +90,17 @@ export function useCollectionRows<T extends Row>(
   scope: string,
   reload: () => Promise<T[] | undefined>,
   successfulRead?: number,
-  merge?: (incoming: T, existing: T) => T,
+  {
+    merge,
+    mergeSnapshot,
+    currentRead,
+    keepInitialRowsOnError = false,
+  }: {
+    merge?: (incoming: T, existing: T) => T;
+    mergeSnapshot?: (incoming: T, previous: T) => T;
+    currentRead?: () => Promise<unknown> | undefined;
+    keepInitialRowsOnError?: boolean;
+  } = {},
 ) {
   const [state, setState] = useState<Collection<T>>({ rows: snapshot, deleted: new Set() });
   const [baseline, setBaseline] = useState({ scope, snapshot, successfulRead });
@@ -85,23 +118,44 @@ export function useCollectionRows<T extends Row>(
         successfulRead !== undefined &&
         successfulRead !== baseline.successfulRead
       ) {
-        return collectionSnapshot({ ...current, recovering: false }, snapshot);
+        return collectionSnapshot(
+          { ...current, recovering: false, pending: undefined },
+          snapshot && reconcileRead(current, snapshot, mergeSnapshot),
+        );
       }
-      return baseline.snapshot !== snapshot ? collectionSnapshot(current, snapshot) : current;
+      if (baseline.snapshot === snapshot && (!currentRead || successfulRead === undefined)) return current;
+      if (!snapshot || current.liveSnapshot || current.recovering) return collectionSnapshot(current, snapshot);
+      const rows = reconcileRead(current, snapshot, mergeSnapshot);
+      return collectionSnapshot({ ...current, pending: undefined }, rows);
     });
   }
+
+  const pendingRead = state.pending?.read;
+  const provisional = !snapshot && !state.recovering && !keepInitialRowsOnError;
+  useEffect(() => {
+    if (!pendingRead) return;
+    // A canceled or failed read must not carry its updates into a later response.
+    void pendingRead.catch(() => {
+      setState((current) => {
+        if (current.pending?.read !== pendingRead) return current;
+        return { ...current, pending: undefined, rows: provisional ? undefined : current.rows };
+      });
+    });
+  }, [pendingRead, provisional]);
 
   // A scoped HTTP read started after these deletes can retire the markers. If a
   // delete overlaps that read, keep the fence and use the next fresh baseline.
   const onJoinedGroup = useCallback(() => {
-    // The realtime provider already reconciles active lists on reconnect.
+    // Before the first baseline, refetch would reuse the same in-flight read and clear newer deletions.
+    if (!snapshot) return;
     setState((current) =>
       current.deleted.size ? { ...current, refreshAttempt: (current.refreshAttempt ?? 0) + 1 } : current,
     );
-  }, []);
+  }, [snapshot]);
   const deletes = useRef(0);
   const refresh =
-    !!state.refreshAttempt || (!state.recovering && (!!state.saturated || state.deleted.size >= markerLimit));
+    !!state.refreshAttempt ||
+    (!!snapshot && !state.recovering && (!!state.saturated || state.deleted.size >= markerLimit));
   const missingHttpBaseline = useEffectEvent(() => snapshot === undefined);
   useEffect(() => {
     if (!refresh) return;
@@ -126,7 +180,15 @@ export function useCollectionRows<T extends Row>(
         current.liveSnapshot || current.generation !== state.generation
           ? current
           : fence === deletes.current
-            ? { ...current, rows, deleted: new Set(), recovering: false, saturated: false, refreshAttempt: undefined }
+            ? {
+                ...current,
+                rows: reconcileRead(current, rows, mergeSnapshot),
+                pending: undefined,
+                deleted: new Set(),
+                recovering: false,
+                saturated: false,
+                refreshAttempt: undefined,
+              }
             : { ...current, refreshAttempt: (current.refreshAttempt ?? 0) + 1 },
       );
     };
@@ -134,14 +196,24 @@ export function useCollectionRows<T extends Row>(
     return () => {
       active = false;
     };
-  }, [refresh, reload, scope, state.refreshAttempt, state.recovering, state.generation]);
+  }, [refresh, reload, scope, mergeSnapshot, state.refreshAttempt, state.recovering, state.generation]);
 
+  const onDelete = useCallback((id: string) => {
+    deletes.current++;
+    setState((current) => collectionDelete(current, id));
+  }, []);
   const onEvent = useCallback(
     (row: T, action: string) => {
-      if (action === 'delete') deletes.current++;
-      setState((current) => collectionEvent(current, row, action, acceptsScopedRow, merge));
+      if (action === 'delete') return onDelete(row.id);
+      const read = currentRead?.();
+      setState((current) => {
+        const next = collectionEvent(current, row, action, acceptsScopedRow, merge);
+        if (!read || next === current || current.liveSnapshot) return next;
+        const ids = current.pending?.read === read ? current.pending.ids : [];
+        return { ...next, pending: { read, ids: new Set([...ids, row.id]) } };
+      });
     },
-    [merge],
+    [merge, onDelete, currentRead],
   );
   const onCollectionSnapshot = useCallback((active: boolean) => {
     setState((current) =>
@@ -158,5 +230,5 @@ export function useCollectionRows<T extends Row>(
       return rows === current.rows ? current : { ...current, rows };
     });
   }, []);
-  return { rows: state.rows, onEvent, onJoinedGroup, onCollectionSnapshot, transformRows };
+  return { rows: state.rows, onEvent, onDelete, onJoinedGroup, onCollectionSnapshot, transformRows };
 }

@@ -24,7 +24,7 @@ vi.mock('./hooks/useContainersGroup', () => ({
 }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => ({ isConnected: false, isLoading: false }) }));
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({ currentPlatform: { id: 'platform', type: PlatformType.Docker } }),
+  usePlatformContext: () => ({ currentPlatform: { id: 'platform', type: PlatformType.Docker } }),
 }));
 
 const container = (
@@ -126,9 +126,12 @@ it('remembers expanded stacks when returning to Containers', async () => {
   await first.user.click(screen.getByRole('button', { name: 'Expand stack' }));
   expect(screen.getByRole('link', { name: 'wordpress-web' })).toBeVisible();
   first.unmount();
-  renderCitadel(<View />, { route: '/containers' });
+  const second = renderCitadel(<View />, { route: '/containers' });
   expect(screen.getByRole('link', { name: 'wordpress-web' })).toBeVisible();
   expect(localStorage.getItem('containers-expanded:platform')).toContain('stack:stack-wordpress');
+  await second.user.click(screen.getByRole('button', { name: 'Collapse stack' }));
+  expect(screen.queryByRole('link', { name: 'wordpress-web' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Expand stack' })).toBeVisible();
 });
 
 it('keeps separate filters and columns without overview counters', async () => {

@@ -1,3 +1,4 @@
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { TableSelectionScope } from '@/components/ui/table-selection';
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { House } from 'lucide-react';
@@ -7,9 +8,8 @@ import type { DashboardSummaryView } from '@/api/generated/api.types';
 import { ActionBar } from '@/components/custom/action-bar';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateBadge } from '@/components/custom/state-badge';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { useSelectedResources } from '@/lib/atoms';
+import { DataTable } from '@/components/ui/data-table';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useRead } from '@/lib/hooks';
 import { DashboardRowActions, dashboardGroupActions } from './actions';
 import { audiences } from './visibility';
@@ -24,26 +24,7 @@ function HomeCell({ id }: { id: string }) {
 }
 
 const columns: ColumnDef<StockFeatures, DashboardSummaryView>[] = [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        aria-label="Select all dashboards on this page"
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(v) => table.toggleAllPageRowsSelected(!!v)}
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        aria-label={`Select ${row.original.name}`}
-        checked={row.getIsSelected()}
-        onCheckedChange={(v) => row.toggleSelected(!!v)}
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<DashboardSummaryView>((item) => `Select ${item.name}`, 'Select all dashboards on this page'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -69,7 +50,7 @@ const columns: ColumnDef<StockFeatures, DashboardSummaryView>[] = [
 ];
 
 export function DashboardsTable({ items, isLoading }: { items: DashboardSummaryView[]; isLoading: boolean }) {
-  const [, setSelected] = useSelectedResources<DashboardSummaryView>('Dashboard');
+  const setSelected = useSetSelectedResources<DashboardSummaryView>('Dashboard');
   const home = useRead('getDashboardDefault', undefined, { enabled: items.length > 0, staleTime: 0 });
   const homeId = home.isError ? undefined : home.data?.data.dashboardId;
   return (

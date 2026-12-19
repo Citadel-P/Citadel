@@ -1,5 +1,5 @@
 import { PlatformStatus, PlatformType, PlatformView } from '@/api/generated/api.types';
-import { AppContext } from '@/lib/context/app-context';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { screen } from '@testing-library/react';
 import { SwarmLogs } from './shared';
@@ -22,9 +22,9 @@ vi.mock('@/components/custom/log-viewer', () => ({
 
 const platformId = '019f0000-0000-7000-8000-000000000010';
 
-const appContext = (status: PlatformStatus) => ({
+const inventory = (status: PlatformStatus) => ({
   isLoading: false,
-  currentPlatform: undefined,
+  platformsLive: false,
   platforms: [
     {
       id: platformId,
@@ -32,10 +32,6 @@ const appContext = (status: PlatformStatus) => ({
       status,
     } as PlatformView,
   ],
-  applicationInfo: undefined,
-  unresolvedAlertCount: 0,
-  liveAlertEvents: {},
-  receivedAlertEventIds: [],
 });
 
 describe('SwarmLogs', () => {
@@ -43,7 +39,7 @@ describe('SwarmLogs', () => {
 
   it('loads logs for an online Platform from a global resource route', () => {
     renderCitadel(
-      <AppContext.Provider value={appContext(PlatformStatus.Online)}>
+      <PlatformInventoryContext.Provider value={inventory(PlatformStatus.Online)}>
         <SwarmLogs
           platformId={platformId}
           resourceId="service-1"
@@ -59,7 +55,7 @@ describe('SwarmLogs', () => {
             canManageNodeAgents: false,
           }}
         />
-      </AppContext.Provider>,
+      </PlatformInventoryContext.Provider>,
     );
 
     expect(screen.getByText('service log')).toBeVisible();
@@ -72,7 +68,7 @@ describe('SwarmLogs', () => {
 
   it('does not request logs when the matching Platform is offline', () => {
     renderCitadel(
-      <AppContext.Provider value={appContext(PlatformStatus.Offline)}>
+      <PlatformInventoryContext.Provider value={inventory(PlatformStatus.Offline)}>
         <SwarmLogs
           platformId={platformId}
           resourceId="service-1"
@@ -88,7 +84,7 @@ describe('SwarmLogs', () => {
             canManageNodeAgents: false,
           }}
         />
-      </AppContext.Provider>,
+      </PlatformInventoryContext.Provider>,
     );
 
     expect(screen.queryByText('service log')).not.toBeInTheDocument();
@@ -118,7 +114,7 @@ describe('SwarmLogs', () => {
   ] as const)('keeps Docker identifiers out of %s log lines', (resource, expected) => {
     useReadMock.mockReturnValue({ data: { data: { lines: [line], truncated: false } }, error: undefined });
     renderCitadel(
-      <AppContext.Provider value={appContext(PlatformStatus.Online)}>
+      <PlatformInventoryContext.Provider value={inventory(PlatformStatus.Online)}>
         <SwarmLogs
           platformId={platformId}
           resourceId="resource-1"
@@ -126,7 +122,7 @@ describe('SwarmLogs', () => {
           tasks={[{ id: 't1', name: 'gateway.1' }]}
           capabilities={capabilities}
         />
-      </AppContext.Provider>,
+      </PlatformInventoryContext.Provider>,
     );
 
     expect(screen.getByText(expected, { exact: true })).toBeVisible();
@@ -136,9 +132,9 @@ describe('SwarmLogs', () => {
   it.each(['service', 'task'] as const)('leaves a bracketed prefix written by the app in %s logs', (resource) => {
     useReadMock.mockReturnValue({ data: { data: { lines: ['[INFO] started'], truncated: false } }, error: undefined });
     renderCitadel(
-      <AppContext.Provider value={appContext(PlatformStatus.Online)}>
+      <PlatformInventoryContext.Provider value={inventory(PlatformStatus.Online)}>
         <SwarmLogs platformId={platformId} resourceId="r" resource={resource} capabilities={capabilities} />
-      </AppContext.Provider>,
+      </PlatformInventoryContext.Provider>,
     );
     expect(screen.getByText('[INFO] started')).toBeVisible();
   });

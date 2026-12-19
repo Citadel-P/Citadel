@@ -6,7 +6,7 @@ import { NetworkView, PlatformType, NetworkRelationship, NetworkWorkloadKind } f
 import { NetworksTable } from './table';
 import { NetworkColumnsButton, networkColumnsAtom } from './table-columns';
 import { canDeleteNetwork, filterNetworks, networkUsageLabel, networkMapParams } from './network-presentation';
-import { ResourceHeader } from '@/pages/resource-header';
+import { ResourceHeader, resourceAddAction } from '@/pages/resource-header';
 import { NetworkComponents } from '.';
 
 const { selected, platform, inspection } = vi.hoisted(() => ({
@@ -21,8 +21,8 @@ const { selected, platform, inspection } = vi.hoisted(() => ({
 }));
 vi.mock('./map/canvas', () => ({ default: () => <div data-testid="canvas">Connections diagram</div> }));
 vi.mock('./hooks/useNetworkInspection', () => ({ useNetworkInspection: () => inspection }));
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: platform }) }));
-vi.mock('@/lib/atoms', () => ({ useSelectedResources: () => [[], selected] }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: platform }) }));
+vi.mock('@/lib/atoms', () => ({ useSetSelectedResources: () => selected }));
 vi.mock('@/components/custom/dropdown-with-dialog', () => ({ RowActionMenu: () => null }));
 vi.mock('@/lib/use-profile-date-time', () => ({ useProfileDateTimeFormatter: () => String }));
 
@@ -104,7 +104,12 @@ describe('network list', () => {
     render(
       <Provider>
         <MemoryRouter>
-          <ResourceHeader {...NetworkComponents.header} type="Network" onAdd={vi.fn()} onSearch={vi.fn()} />
+          <ResourceHeader
+            {...NetworkComponents.header}
+            type="Network"
+            add={resourceAddAction('Network', NetworkComponents.header!, false, vi.fn())}
+            onSearch={vi.fn()}
+          />
         </MemoryRouter>
       </Provider>,
     );

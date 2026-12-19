@@ -10,7 +10,7 @@ import {
   PlatformStatus,
   type ProblemDetails,
 } from '@/api/generated/api.types';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { useRead } from '@/lib/hooks';
 
 export type ContainerDetailsView = ContainerRuntimeView & {
@@ -82,7 +82,7 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
     refetch,
     isFetching,
   } = useRead('getContainer', { id: containerReference });
-  const { currentPlatform } = useAppContext();
+  const { currentPlatform } = usePlatformContext();
 
   const containerData = useMemo(() => (data?.data ? toContainerDetailsView(data.data) : undefined), [data]);
   const dockerContainerId = normalizeDockerId(containerData?.id);

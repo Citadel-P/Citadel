@@ -7,8 +7,8 @@ export PATH
 dir=/opt/citadel
 source_url=https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/docker-compose.yml
 operations_url=https://github.com/Citadel-P/Citadel/blob/main/docs/content/docs/operations
-# Update alongside deploy/install/docker-compose.yml. Never run an unverified download.
-compose_sha256=12c79ebad80983727cafe8e9708d83d215da93fecf8b161241e8d442bd0c41c7
+# Regenerate after editing docker-compose.yml with python3 src/tools/dev/installer_checksum.py
+compose_sha256=7299e0d542fb148bb688e6644009e302a452d7ac03b19598fe7159c027341c7c
 
 fail() {
     printf 'Citadel: %s\n' "$1" >&2

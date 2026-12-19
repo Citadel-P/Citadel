@@ -24,7 +24,7 @@ import { SelectField } from '@/components/custom/common';
 import { SearchField } from '@/components/custom/search-field';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useRead } from '@/lib/hooks';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformInventory } from '@/lib/context/app-context';
 import { CitadelIcons } from '@/lib/icons';
 import { Link } from 'react-router';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
@@ -294,7 +294,7 @@ export const ResourceOverridesField = ({
   onChange: (next: ResourceAccessEntry[]) => void;
   serviceAccount?: boolean;
 }) => {
-  const { platforms } = useAppContext();
+  const { platforms } = usePlatformInventory();
   const { hasCapability } = useLicenseEntitlements();
   const canExpandAccess = hasCapability(LicenseCapability.CustomAccessControl);
   const [dialogOpen, setDialogOpen] = useState(false);

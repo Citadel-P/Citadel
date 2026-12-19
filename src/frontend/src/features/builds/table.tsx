@@ -1,27 +1,22 @@
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { BuildProjectBuilderKind, AuthorizedProject, BuildRunStatus, BuildRunView } from '@/api/generated/api.types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { LastRunCell } from '@/components/custom/last-run-cell';
 import { Timestamp } from '@/components/custom/timestamp';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { Checkbox } from '@/components/ui/checkbox';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
-import { TagChips } from '@/features/tags/components';
-import { useSelectedResources } from '@/lib/atoms';
-import { AppContext } from '@/lib/context/app-context';
+import { DataTable } from '@/components/ui/data-table';
+import { useSetSelectedResources } from '@/lib/atoms';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { ActionData } from '@/pages/types';
+import { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { GitBranch, Server } from 'lucide-react';
 import { useContext, useMemo } from 'react';
 import { Link } from 'react-router';
 import { isActiveBuildRun, isBuildProjectActive } from './build-run-state';
 
-type ActionMap = Record<
-  string,
-  React.FC<{ resource: AuthorizedProject; onAction?: (actionKey: string, actionData?: ActionData) => void }>
->;
+type ActionMap = Record<string, DropdownActionComponent<AuthorizedProject>>;
 
 export function BuildsTable({
   items,
@@ -32,7 +27,7 @@ export function BuildsTable({
   isLoading: boolean;
   actions: ActionMap;
 }) {
-  const [, setSelectedResources] = useSelectedResources<AuthorizedProject>('Build');
+  const setSelectedResources = useSetSelectedResources<AuthorizedProject>('Build');
   const formatDateTime = useProfileDateTimeFormatter();
   const latestRuns = useMemo(() => indexLatestRuns(items), [items]);
   const cols = useMemo(() => columns(actions ?? {}, latestRuns, formatDateTime), [actions, latestRuns, formatDateTime]);
@@ -41,7 +36,7 @@ export function BuildsTable({
 }
 
 function RunnerName({ platformId, snapshot }: { platformId?: string | null; snapshot?: string | null }) {
-  const platforms = useContext(AppContext)?.platforms;
+  const platforms = useContext(PlatformInventoryContext)?.platforms;
   const name = platforms?.find((platform) => platform.id === platformId)?.name ?? snapshot ?? platformId ?? '-';
   return (
     <span className="truncate" title={name}>
@@ -55,26 +50,7 @@ const columns = (
   latestRuns: Map<string, BuildRunView>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, AuthorizedProject>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select build"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<AuthorizedProject>('Select build'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -156,19 +132,8 @@ const columns = (
         String(latestRuns.get(rowB.original.id)?.queuedAt ?? ''),
       ),
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-  },
+  tagsColumn<AuthorizedProject>(),
+  actionsColumn(actions),
 ];
 
 const BuildNameRow = ({ project, run }: { project: AuthorizedProject; run?: BuildRunView }) => (

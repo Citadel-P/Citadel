@@ -1,12 +1,12 @@
+import { selectionColumn } from '@/components/custom/resource-columns';
 import { ByteSize } from '@/features/tags/components';
 import { ImageReferenceDialog, type ImageReferenceAction } from './reference-actions';
 import { ImageUpdateStatus } from './update-status';
 import { ImageUsedBy } from './used-by';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { ImageView, PlatformType, ResourceControlState } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef, type CellContext } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
 import { truncate } from '@/lib/truncate';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -14,13 +14,13 @@ import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { formatId } from '@/lib/utils';
 import { RegistryDisplay } from '@/components/custom/registry-display';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
+import { useSetSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
 import { useAtomValue } from 'jotai';
 import { imageShowRegistryAtom, imageShowCreatedAtom, imageShowIdAtom } from './table-columns';
@@ -35,13 +35,10 @@ export const ImagesTable = ({
 }: {
   items: ImageView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: ImageView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<ImageView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<ImageView>('Image');
-  const { currentPlatform } = useAppContext();
+  const setSelectedResources = useSetSelectedResources<ImageView>('Image');
+  const { currentPlatform } = usePlatformContext();
   const formatDateTime = useProfileDateTimeFormatter();
   const [referenceAction, setReferenceAction] = useState<{ image: ImageView; kind: ImageReferenceAction } | null>(null);
   const showRegistry = useAtomValue(imageShowRegistryAtom);
@@ -66,7 +63,13 @@ export const ImagesTable = ({
 
   return (
     <>
-      <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />
+      <DataTable
+        memoizeRows
+        columns={cols}
+        data={items}
+        isLoading={isLoading}
+        onSelectionChange={setSelectedResources}
+      />
       {referenceAction && (
         <ImageReferenceDialog
           image={referenceAction.image}
@@ -83,34 +86,12 @@ const ImageUpdateStatusCell = ({ row }: CellContext<StockFeatures, ImageView, un
 );
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: ImageView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<ImageView>>,
   formatDateTime: DateTimeFormatter,
   showNode: boolean,
   onReference: (image: ImageView, kind: ImageReferenceAction) => void,
 ): ColumnDef<StockFeatures, ImageView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => (
-      <Checkbox
-        checked={row.getIsSelected()}
-        onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select image"
-      />
-    ),
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<ImageView>('Select image'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,

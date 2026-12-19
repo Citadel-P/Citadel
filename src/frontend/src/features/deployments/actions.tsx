@@ -1,7 +1,7 @@
+import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { DuplicateWorkloadAction } from '@/components/custom/resource-copies/duplicate-actions';
 import { ResourceCopyKind } from '@/api/generated/api.types';
 import { Eye, Trash } from 'lucide-react';
-import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { DeploymentStatus, DeploymentView, ResourceControlState } from '@/api/generated/api.types';
 import { Ban, Pause, Play, Rocket, StepForward } from 'lucide-react';
@@ -28,8 +28,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
     requiredCapabilities: ['canRead', 'canApply'],
     useHandler: ({ resources }) => {
       const { open: openSheet } = useTaskSheet('Deployment');
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
+      const { selected, multiSelect } = singleSelection(resources);
 
       return {
         canExecute:
@@ -46,8 +45,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
     requiredCapabilities: ['canRead', 'canApply'],
     useHandler: ({ resources }) => {
       const { open: openSheet } = useTaskSheet('Deployment');
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
+      const { selected, multiSelect } = singleSelection(resources);
 
       return {
         isPending: selected?.status === DeploymentStatus.Applying,
@@ -114,27 +112,7 @@ const { dropdown, group } = createActionsBuilder<DeploymentView>()
   .addAction(startAction)
   .addAction(stopAction)
   .addAction(pauseAction)
-  .addAction({
-    key: 'details',
-    type: 'command',
-    separatorBefore: true,
-    icon: Eye,
-    useHandler: ({ resources }) => {
-      const navigate = useNavigate();
-      const selected = Array.isArray(resources) ? resources[0] : resources;
-      const multiSelect = Array.isArray(resources) && resources.length > 1;
-      const canExecute = !!selected && !multiSelect;
-
-      return {
-        canExecute,
-        isPending: false,
-        run: () => {
-          if (!canExecute || !selected) return;
-          navigate(`/deployments/edit/${selected.id}/`);
-        },
-      };
-    },
-  })
+  .addAction({ ...editAction((id) => `/deployments/edit/${id}/`), key: 'details', separatorBefore: true, icon: Eye })
   .addAction({
     key: 'delete',
     type: 'command',

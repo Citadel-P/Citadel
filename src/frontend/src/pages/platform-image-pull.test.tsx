@@ -17,7 +17,8 @@ const platform = {
 };
 
 vi.mock('@/lib/context/app-context', () => ({
-  useAppContext: () => ({ currentPlatform: platform, isLoading: false }),
+  usePlatformContext: () => ({ currentPlatform: platform, isLoading: false }),
+  usePlatformInventory: () => ({ platforms: [platform] }),
 }));
 vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => {} }));
 vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null, MonacoEditor: () => null }));

@@ -11,7 +11,7 @@ import {
   type AlertEventView,
 } from '@/api/generated/api.types';
 import { AlertTaskSheet } from '@/features/alerters/alert-events/alert-task-sheet';
-import { AppContext } from '@/lib/context/app-context';
+import { AlertFeedContext } from '@/lib/context/app-context';
 import { LayoutContext } from '@/lib/context/layout-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
@@ -125,12 +125,8 @@ describe('Header', () => {
 
       renderCitadel(
         <Provider>
-          <AppContext.Provider
+          <AlertFeedContext.Provider
             value={{
-              isLoading: false,
-              currentPlatform: undefined,
-              platforms: undefined,
-              applicationInfo: undefined,
               unresolvedAlertCount: 0,
               liveAlertEvents: {},
               receivedAlertEventIds: [],
@@ -147,7 +143,7 @@ describe('Header', () => {
                 <Header />
               </AppearanceProvider>
             </LayoutContext.Provider>
-          </AppContext.Provider>
+          </AlertFeedContext.Provider>
         </Provider>,
       );
 
@@ -167,12 +163,8 @@ describe('Header', () => {
 function AlertTestRoot({ showBell = false }: { showBell?: boolean }) {
   return (
     <Provider>
-      <AppContext.Provider
+      <AlertFeedContext.Provider
         value={{
-          isLoading: false,
-          currentPlatform: undefined,
-          platforms: undefined,
-          applicationInfo: undefined,
           unresolvedAlertCount: 1,
           liveAlertEvents: { [alertEvent.id]: alertEvent },
           receivedAlertEventIds: [],
@@ -180,7 +172,7 @@ function AlertTestRoot({ showBell = false }: { showBell?: boolean }) {
         {showBell && <AlertBell />}
         <AlertTaskSheet />
         <LocationProbe />
-      </AppContext.Provider>
+      </AlertFeedContext.Provider>
     </Provider>
   );
 }

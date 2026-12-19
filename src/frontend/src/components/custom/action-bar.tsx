@@ -4,7 +4,7 @@ import { useSelectedResources } from '@/lib/atoms';
 import { cn, formatActivityEvent, pluralize } from '@/lib/utils';
 import { ButtonActionComponent, ButtonGroupComponent } from '@/pages/types';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { CheckCheck, Ellipsis, LucideIcon, X } from 'lucide-react';
+import { CheckCheck, Ellipsis, X } from 'lucide-react';
 import { CompactHeader } from '@/lib/context/compact-header';
 import { useContext, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -25,15 +25,11 @@ const RESPONSIVE_BUTTON_GROUP_CLASS = [
   'sm:[&>*:not(:first-child)>button]:rounded-l-none! sm:[&>*:not(:first-child)>button]:border-l-0! sm:[&>*:not(:last-child)>button]:rounded-r-none!',
 ].join(' ');
 
-export interface ActionButtonConfig {
-  id: string;
-  icon: LucideIcon;
-  label: string;
-  onClick: () => void;
-  disabled: boolean;
-  ariaLabel: string;
-  variant?: 'default' | 'danger';
-  className?: string;
+export function resourceGroupActions<T>(type: ResourceType, actions: Record<string, ButtonGroupComponent<T>>) {
+  const buttons = Object.values(actions);
+  return function GroupActions({ items }: { items: T[] }) {
+    return <ActionBar type={type} items={items} actions={buttons} />;
+  };
 }
 
 const selectionLabel = (label: string, total?: number) => (total === 1 ? label : pluralize(label));
@@ -281,68 +277,6 @@ export const GenericActionBarButtons = <T,>({
   );
 };
 
-export const ActionButtons = ({ buttons }: ActionButtonsProps) => {
-  return (
-    <div className="mt-1">
-      {buttons.map((button, index) => {
-        const isFirst = index === 0;
-        const isLast = index === buttons.length - 1;
-        const isOnly = buttons.length === 1;
-
-        let roundedClass = '';
-        if (isOnly) {
-          roundedClass = 'rounded-lg';
-        } else if (isFirst) {
-          roundedClass = 'rounded-l-lg';
-        } else if (isLast) {
-          roundedClass = 'rounded-r-lg';
-        }
-
-        const baseClasses =
-          'inline-flex items-center border border-border px-2 py-2 font-medium text-xs disabled:cursor-not-allowed disabled:opacity-60';
-
-        const variantClasses =
-          button.variant === 'danger'
-            ? 'text-background bg-destructive enabled:hover:bg-destructive/85 enabled:hover:text-background'
-            : 'text-foreground bg-background enabled:hover:bg-accent enabled:hover:text-accent-foreground';
-
-        return (
-          <ActionBarButton
-            key={button.id}
-            onClick={button.onClick}
-            disabled={button.disabled}
-            icon={button.icon}
-            label={button.label}
-            className={`${baseClasses} ${variantClasses} ${roundedClass} ${button.className || ''}`}
-            ariaLabel={button.ariaLabel}
-          />
-        );
-      })}
-    </div>
-  );
-};
-
-const ActionBarButton = ({
-  onClick,
-  disabled,
-  icon: Icon,
-  label,
-  className = '',
-  ariaLabel,
-}: ActionBarButtonProps): React.ReactNode => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    aria-label={ariaLabel}
-    className={cn(
-      'inline-flex items-center border border-border px-2 py-2 text-xs font-medium enabled:hover:bg-foreground/5 enabled:hover:text-primary disabled:cursor-not-allowed disabled:opacity-60',
-      className,
-    )}>
-    <Icon className="mr-1 h-3 w-3" />
-    {label}
-  </button>
-);
 interface ActionBarProps<T> {
   resource: ResourceType;
   allItems: T[] | undefined;
@@ -352,17 +286,4 @@ interface ActionBarProps<T> {
   selectedCount?: number;
   getSelectedCount?: (selectedItems: T[]) => number;
   resourceLabel?: string;
-}
-
-interface ActionButtonsProps {
-  buttons: ActionButtonConfig[];
-}
-
-interface ActionBarButtonProps {
-  onClick: () => void;
-  disabled: boolean;
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  className?: string;
-  ariaLabel?: string;
 }

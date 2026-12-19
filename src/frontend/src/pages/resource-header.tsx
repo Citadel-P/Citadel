@@ -2,44 +2,39 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { PageHeader } from '@/components/custom/page-header';
 import { PluralResourceMap, ResourceType } from '@/api/types';
 import { SearchField } from '@/components/custom/search-field';
-import { inSentence } from './resource-empty-state';
+import type { HeaderOptions } from './types';
+import { type AddAction, inSentence, ResourceAddButton } from './resource-empty-state';
 import { Button } from '@/components/ui/button';
 import { ResourceTagFilter } from '@/features/tags/components';
 import { ResourcePlatformFilter } from '@/features/platforms/platform-filter';
 import { cn, humanizeResourceLabel } from '@/lib/utils';
-import { ListFilter, Plus } from 'lucide-react';
+import { ListFilter } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 
 const singular = (label: string) => label.replace(/ies$/, 'y').replace(/s$/, '');
 
-type ResourceHeaderProps = {
+export function resourceAddAction(
+  type: string,
+  header: HeaderOptions,
+  disabled: boolean,
+  onAdd: () => void,
+): AddAction | undefined {
+  if (header.showAdd === false) return undefined;
+  return { title: header.addButtonTitle ?? `Add ${humanizeResourceLabel(type)}`, disabled, onAdd };
+}
+
+type ResourceHeaderProps = HeaderOptions & {
   type: string;
-  variant?: 'plain' | 'card';
-  joined?: boolean;
   Panel?: React.FC;
   /** When embedded, the collection selector replaces the page heading. */
   toolbarControl?: ReactNode;
   count?: number;
   total?: number;
-  Details?: React.FC;
   icon?: React.ComponentType<{ className?: string }>;
-  title?: string;
-  subtitle?: string;
-  itemLabel?: string;
-  showSearch?: boolean;
-  showAdd?: boolean;
-  showTagFilter?: boolean;
-  showPlatformFilter?: boolean;
-  addDisabled?: boolean;
-  addButtonTitle?: string;
-  Filters?: React.FC;
+  add?: AddAction;
   activeFilterCount?: number;
-  Extra?: React.FC;
-  Actions?: React.FC;
   onSearch: (query: string) => void;
-  /** Changing this resets the search field, e.g. after clearing filters. */
   searchKey?: number;
-  onAdd: () => void;
 };
 
 export const ResourceHeader = ({
@@ -55,19 +50,16 @@ export const ResourceHeader = ({
   title,
   subtitle,
   itemLabel,
-  showSearch,
-  showAdd,
+  showSearch = true,
   showTagFilter,
   showPlatformFilter,
-  addDisabled,
-  addButtonTitle,
+  add,
   Filters,
   activeFilterCount = 0,
   Extra,
   Actions,
   onSearch,
   searchKey,
-  onAdd,
 }: ResourceHeaderProps) => {
   const mobile = useIsMobile();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -78,13 +70,9 @@ export const ResourceHeader = ({
   const compactCount = mobile && !!Filters && !!Extra;
   const countNoun = inSentence((total ?? count) === 1 ? singular(countLabel) : countLabel);
   const searchLabel = inSentence(countLabel);
-  const headerActions = (showAdd || Actions) && (
+  const headerActions = (add || Actions) && (
     <>
-      {showAdd && (
-        <Button type="button" onClick={onAdd} disabled={addDisabled}>
-          <Plus className="h-3 w-3" /> {addButtonTitle ?? `Add ${humanizeResourceLabel(type)}`}
-        </Button>
-      )}
+      {add && <ResourceAddButton action={add} />}
       {Actions && <Actions />}
     </>
   );

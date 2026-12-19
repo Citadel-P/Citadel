@@ -1,14 +1,12 @@
-import { canSelectPageRows, DataTable, pageSelectionState } from '@/components/ui/data-table';
+import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
+import { DataTable } from '@/components/ui/data-table';
 import { AuthorizedCredentialView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Link } from 'react-router';
-import { ActionData } from '@/pages/types';
-import { useSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
+import { useSetSelectedResources } from '@/lib/atoms';
 import { useMemo } from 'react';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
-import { TagChips } from '@/features/tags/components';
 import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -16,35 +14,10 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { methodLabels, usageLabel, usageOptions } from './methods';
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: AuthorizedCredentialView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<AuthorizedCredentialView>>,
   formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, AuthorizedCredentialView>[] => [
-  {
-    id: 'select',
-    header: ({ table }) => (
-      <Checkbox
-        checked={pageSelectionState(table)}
-        disabled={!canSelectPageRows(table)}
-        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
-      />
-    ),
-    cell: ({ row }) => {
-      return (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={`Select ${row.original.name}`}
-        />
-      );
-    },
-
-    enableSorting: false,
-    enableHiding: false,
-  },
+  selectionColumn<AuthorizedCredentialView>((item) => `Select ${item.name}`),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -91,21 +64,8 @@ const columns = (
     header: ({ column }) => <SortableCell cellName="Updated" column={column} />,
     cell: ({ row }) => <Timestamp value={row.original.updatedAt} formatDateTime={formatDateTime} />,
   },
-  {
-    accessorKey: 'tags',
-    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
-    cell: ({ row }) => <TagChips tags={row.original.tags} />,
-    sortFn: (rowA, rowB) =>
-      (rowA.original.tags?.map((tag) => tag.name).join(',') ?? '').localeCompare(
-        rowB.original.tags?.map((tag) => tag.name).join(',') ?? '',
-      ),
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => {
-      return <RowActionMenu resource={row.original} actions={actions} />;
-    },
-  },
+  tagsColumn<AuthorizedCredentialView>(),
+  actionsColumn(actions),
 ];
 
 export const CredentialsTable = ({
@@ -115,12 +75,9 @@ export const CredentialsTable = ({
 }: {
   items: AuthorizedCredentialView[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: AuthorizedCredentialView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<AuthorizedCredentialView>>;
 }) => {
-  const [_, setSelectedResources] = useSelectedResources<AuthorizedCredentialView>('Credential');
+  const setSelectedResources = useSetSelectedResources<AuthorizedCredentialView>('Credential');
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
   return (

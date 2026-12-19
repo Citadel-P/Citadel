@@ -1,3 +1,4 @@
+import { actionsColumn, selectionColumn } from '@/components/custom/resource-columns';
 import { EmptyValue } from '@/features/tags/components';
 import { memoryBreakdown } from '@/lib/memory-stats';
 import { healthOrder } from '@/components/custom/health-status';
@@ -6,14 +7,12 @@ import { ContainerGroupHealthCell } from './group-health-cell';
 import { currentHealth } from './health';
 import { ContainerTableHealth } from './container-info/container-health-card';
 import { backupColumn, ResourceBackupCell } from '@/features/backup-policies/table-coverage';
-import { DataTable, canSelectPageRows, pageSelectionState } from '@/components/ui/data-table';
+import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, ColumnDef, Row, flexRender } from '@tanstack/react-table';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   ContainerView,
   ContainerStateStatus,
   ContainerStatView,
-  PlatformView,
   PlatformType,
   ResourceControlState,
   StackReleaseStatus,
@@ -29,9 +28,8 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { useCallback, useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { containerColumnsAtom } from './table-columns';
-import { useSelectedResources } from '@/lib/atoms';
-import { ActionData } from '@/pages/types';
-import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
+import { useSetSelectedResources } from '@/lib/atoms';
+import { DropdownActionComponent } from '@/pages/types';
 import { CPUCell, MemoryUsageCell, UnmanagedResourceIcon } from '@/components/custom/common';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
@@ -40,7 +38,7 @@ import {
   isContainerAdoptionAvailable,
   isContainerStackGroup,
 } from './actions';
-import { useAppContext } from '@/lib/context/app-context';
+import { usePlatformContext } from '@/lib/context/app-context';
 import { SystemContainerBadge } from './system-container-badge';
 import { isVisibleContainer, normalizeContainerSelection } from './selection';
 import { StackBackupCell } from '@/features/stacks/backup-cell';
@@ -64,16 +62,14 @@ export const ContainersTable = ({
 }: {
   items: ContainerHealthItem[];
   isLoading: boolean;
-  actions: Record<
-    string,
-    React.FC<{ resource: ContainerActionResource; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >;
+  actions: Record<string, DropdownActionComponent<ContainerActionResource>>;
 }) => {
-  const { currentPlatform } = useAppContext();
-  const [_, setSelectedResources] = useSelectedResources<ContainerActionResource>('Container');
+  const { currentPlatform } = usePlatformContext();
+  const setSelectedResources = useSetSelectedResources<ContainerActionResource>('Container');
   const lastSelectionKeyRef = useRef('');
-  const platformLimits = useMemo(() => getPlatformResourceLimits(currentPlatform), [currentPlatform]);
-  const rows = useMemo(() => buildContainerRows(items, platformLimits), [items, platformLimits]);
+  const memoryTotal = toNumber(currentPlatform?.memTotal);
+  const cpuCount = toNumber(currentPlatform?.cpuCount);
+  const rows = useMemo(() => buildContainerRows(items, { memoryTotal, cpuCount }), [items, memoryTotal, cpuCount]);
   const visibleColumns = useAtomValue(containerColumnsAtom);
   const cols = useMemo(
     () =>
@@ -108,6 +104,7 @@ export const ContainersTable = ({
 
   return (
     <DataTable
+      memoizeRows
       columnClassNames={NUMERIC_COLUMNS}
       expansionStorageKey={currentPlatform?.id ? `containers-expanded:${currentPlatform.id}` : undefined}
       columns={cols}
@@ -158,10 +155,7 @@ const getSelectionSignature = (resource: ContainerActionResource): string => {
 };
 
 const columns = (
-  actions: Record<
-    string,
-    React.FC<{ resource: ContainerActionResource; onAction?: (actionKey: string, actionData?: ActionData) => void }>
-  >,
+  actions: Record<string, DropdownActionComponent<ContainerActionResource>>,
   platformType?: PlatformType,
   hostMemory?: number,
 ): ColumnDef<StockFeatures, ContainerTableRow>[] => {
@@ -175,26 +169,7 @@ const columns = (
         },
   );
   const result: ColumnDef<StockFeatures, ContainerTableRow>[] = [
-    {
-      id: 'select',
-      header: ({ table }) => (
-        <Checkbox
-          checked={pageSelectionState(table)}
-          disabled={!canSelectPageRows(table)}
-          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-          aria-label="Select all"
-        />
-      ),
-      cell: ({ row }) => (
-        <Checkbox
-          checked={row.getIsSelected()}
-          onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label="Select row"
-        />
-      ),
-      enableSorting: false,
-      enableHiding: false,
-    },
+    selectionColumn<ContainerTableRow>('Select row'),
     {
       accessorKey: 'name',
       header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -326,10 +301,7 @@ const columns = (
         );
       },
     },
-    {
-      id: 'actions',
-      cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
-    },
+    actionsColumn(actions),
   ];
 
   return result;
@@ -584,13 +556,6 @@ const getAggregateMemoryLimit = (containers: ContainerView[], platformMemoryTota
   const firstLimit = limits[0];
   const allLimitsMatch = limits.every((limit) => limit === firstLimit);
   return allLimitsMatch ? firstLimit : limits.reduce((sum, limit) => sum + limit, 0);
-};
-
-const getPlatformResourceLimits = (currentPlatform: PlatformView | undefined): PlatformResourceLimits => {
-  return {
-    memoryTotal: toNumber(currentPlatform?.memTotal),
-    cpuCount: toNumber(currentPlatform?.cpuCount),
-  };
 };
 
 const clampToLimit = (value: number, limit: number) => (limit > 0 ? Math.min(value, limit) : value);

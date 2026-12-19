@@ -6,7 +6,7 @@ import { ImageUsage } from './image-usage';
 import type { DockerDaemonListeners } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { ContainerStateStatus } from '@/api/generated/api.types';
 const realtime = vi.hoisted(() => ({ listeners: {} as DockerDaemonListeners }));
-vi.mock('@/lib/context/app-context', () => ({ useAppContext: () => ({ currentPlatform: { id: 'platform-1' } }) }));
+vi.mock('@/lib/context/app-context', () => ({ usePlatformContext: () => ({ currentPlatform: { id: 'platform-1' } }) }));
 vi.mock('@/features/platforms/hooks/useDockerDaemonGroup', () => ({
   useDockerDaemonGroup: (_platform: string, listeners: DockerDaemonListeners) => {
     realtime.listeners = listeners;
