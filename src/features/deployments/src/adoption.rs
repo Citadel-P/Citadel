@@ -17,6 +17,7 @@ pub struct AdoptContainer {
     pub preview_fingerprint: String,
     pub tag_ids: Vec<Uuid>,
     pub import_sensitive_environment_as_secrets: bool,
+    pub inherited_revisions: BTreeMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -43,6 +44,7 @@ pub struct ContainerAdoptionDraft {
     pub issues: Vec<AdoptionIssue>,
     pub preview_fingerprint: String,
     pub can_import_sensitive_environment_values: bool,
+    pub inherited_revisions: BTreeMap<String, String>,
 }
 
 pub struct AdoptionDeploymentDraft {
@@ -642,6 +644,7 @@ pub fn map_draft(
         issues,
         preview_fingerprint: fingerprint,
         can_import_sensitive_environment_values: can_import,
+        inherited_revisions: BTreeMap::new(),
     })
 }
 

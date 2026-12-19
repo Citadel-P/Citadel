@@ -128,6 +128,14 @@ impl PostgresBackupPersistence {
                     } else { storage(error) }
                 })?;
             let repository = map_repository(row)?;
+            crate::persistence::postgres::bindings::lifecycle::retain_consumers(
+                &mut tx,
+                "BackupRepository",
+                id,
+                &repository.spec.secret_ids(repository.password_secret_id),
+            )
+            .await
+            .map_err(storage)?;
             coverage::changes::publish(&mut tx, None, Some(id)).await?;
             tx.commit().await.map_err(storage)?;
             Ok(repository)
@@ -340,6 +348,14 @@ impl PostgresBackupPersistence {
             let row = sqlx::query("UPDATE backuprepositories SET spec=$2,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1 RETURNING *")
                 .bind(id).bind(sqlx::types::Json(&current.spec)).fetch_one(&mut *tx).await.map_err(storage)?;
             let repository = map_repository(row)?;
+            crate::persistence::postgres::bindings::lifecycle::retain_consumers(
+                &mut tx,
+                "BackupRepository",
+                id,
+                &repository.spec.secret_ids(repository.password_secret_id),
+            )
+            .await
+            .map_err(storage)?;
             coverage::changes::publish(&mut tx, None, Some(id)).await?;
             tx.commit().await.map_err(storage)?;
             Ok(repository)

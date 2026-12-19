@@ -1,6 +1,5 @@
 use crate::*;
 use std::sync::Arc;
-use uuid::Uuid;
 
 pub struct SecretService {
     pub(crate) store: Arc<dyn BindingRepository>,
@@ -27,7 +26,6 @@ impl SecretService {
         &self,
         input: TestSecretProviderInput,
     ) -> Result<SecretTestResult, BindingError> {
-        input.validate()?;
         self.provider_tester
             .as_ref()
             .ok_or_else(|| {
@@ -39,9 +37,8 @@ impl SecretService {
 
     pub async fn test_external_secret(
         &self,
-        input: TestExternalSecretInput,
+        input: VaultReference,
     ) -> Result<SecretTestResult, BindingError> {
-        input.validate()?;
         self.provider_tester
             .as_ref()
             .ok_or_else(|| {
@@ -56,6 +53,16 @@ impl SecretService {
         &self.store
     }
 
+    pub fn encrypted_source(&self, value: &str) -> Result<BindingSource, BindingError> {
+        if value.is_empty() || value.len() > 256 * 1024 {
+            return Err(BindingError::Validation(
+                "Enter a secret between 1 and 262144 bytes.".into(),
+            ));
+        }
+        self.protector
+            .protect(value.as_bytes())
+            .map(BindingSource::Encrypted)
+    }
     pub async fn create_internal_secret(
         &self,
         name: &str,
@@ -72,60 +79,5 @@ impl SecretService {
         self.store
             .create_internal_secret(name.trim(), &protected, scope)
             .await
-    }
-
-    pub async fn create_secret_provider(
-        &self,
-        input: SecretProviderInput,
-    ) -> Result<SecretProvider, BindingError> {
-        validate_provider(&input.name, &input.address, &input.mount_path)?;
-        if input.token.is_empty() {
-            return Err(BindingError::Validation(
-                "Secret provider token is required.".to_owned(),
-            ));
-        }
-        let stored = StoredSecretProviderInput {
-            name: input.name.trim().to_owned(),
-            address: input.address.trim_end_matches('/').to_owned(),
-            mount_path: input.mount_path.trim_matches('/').to_owned(),
-            protected_token: self.protector.protect(input.token.as_bytes())?,
-        };
-        self.store.create_secret_provider(&stored).await
-    }
-
-    pub async fn update_secret_provider(
-        &self,
-        id: Uuid,
-        input: SecretProviderPatch,
-    ) -> Result<SecretProvider, BindingError> {
-        let current = self.store.get_secret_provider(id).await?;
-        validate_provider(
-            input.name.as_deref().unwrap_or(&current.name),
-            input.address.as_deref().unwrap_or(&current.address),
-            input.mount_path.as_deref().unwrap_or(&current.mount_path),
-        )?;
-        validate_provider_token_reuse(
-            &current.address,
-            input.address.as_deref().unwrap_or(&current.address),
-            input
-                .token
-                .as_ref()
-                .is_some_and(|token| !token.trim().is_empty()),
-        )?;
-        let stored = StoredSecretProviderPatch {
-            name: input.name.map(|value| value.trim().to_owned()),
-            address: input
-                .address
-                .map(|value| value.trim().trim_end_matches('/').to_owned()),
-            mount_path: input
-                .mount_path
-                .map(|value| value.trim_matches('/').to_owned()),
-            protected_token: input
-                .token
-                .filter(|value| !value.trim().is_empty())
-                .map(|value| self.protector.protect(value.as_bytes()))
-                .transpose()?,
-        };
-        self.store.update_secret_provider(id, &stored).await
     }
 }

@@ -175,13 +175,71 @@ impl CredentialService {
             .await?;
         self.get(actor, admin, id).await
     }
+    pub async fn configure_vault(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        id: Uuid,
+        row_version: i64,
+        mut scope: Scope,
+        material: Option<Material>,
+        confirmed: bool,
+    ) -> Result<Credential> {
+        let current = self.get(actor, admin, id).await?;
+        if current.row_version != row_version {
+            return Err(CredentialError::Conflict(
+                "Credential changed. Reload and retry.".into(),
+            ));
+        }
+        if current.scope.method != Method::VaultKvV2 || scope.method != Method::VaultKvV2 {
+            return Err(CredentialError::Validation(
+                "Expected a KV v2 credential.".into(),
+            ));
+        }
+        scope.normalize()?;
+        if current.scope != scope && !confirmed {
+            return Err(CredentialError::Conflict(
+                "Confirm the change to referenced secrets.".into(),
+            ));
+        }
+        let revision = current.material_revision + i64::from(material.is_some());
+        let material = match material {
+            Some(m) => m,
+            None if current.scope.destination == scope.destination => self
+                .store
+                .material(id)
+                .await?
+                .open(id, self.protector.as_ref())?,
+            None => {
+                return Err(CredentialError::Validation(
+                    "Supply a new token when changing the endpoint.".into(),
+                ));
+            }
+        };
+        let sealed =
+            SealedCredential::seal(id, scope, revision, material, self.protector.as_ref())?;
+        self.store
+            .update(
+                actor,
+                id,
+                UpdateCredential {
+                    row_version,
+                    name: None,
+                    description: PatchField::Missing,
+                    tag_ids: None,
+                },
+                Some(sealed),
+            )
+            .await?;
+        self.get(actor, admin, id).await
+    }
     pub async fn begin_test(
         &self,
         actor: ActorId,
         credential: &Credential,
         target_id: Uuid,
     ) -> Result<CredentialTest> {
-        if credential.scope.method == Method::Custom {
+        if matches!(credential.scope.method, Method::Custom | Method::VaultKvV2) {
             return Err(CredentialError::Validation(
                 "No supported read check for this target.".into(),
             ));

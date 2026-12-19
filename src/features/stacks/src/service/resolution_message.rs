@@ -131,7 +131,10 @@ mod tests {
             .collect::<Vec<_>>();
         compose_resolution_message(
             &model,
-            &ResolvedStackBindings { entries: bindings },
+            &ResolvedStackBindings {
+                evidence: Default::default(),
+                entries: bindings,
+            },
             env_files,
             &redactions,
         )

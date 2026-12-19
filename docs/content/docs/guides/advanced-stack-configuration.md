@@ -115,11 +115,7 @@ In **Bindings**, choose **Add Binding → Add variable** twice.
 For the password, use a throwaway value. Nginx doesn't need a database.
 This entry lets you verify secret delivery without displaying its value.
 
-1. Choose **Add Binding → Create stored secret**. Name it `stack-files-password` and supply a dummy value.
-2. Choose **Add Binding → Add secret key**. Enter `DEMO_PASSWORD`, select `stack-files-password`, and choose **Environment variable** delivery.
-
-![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](../../../public/screenshots/stack-tutorial-bindings.png)
-![Two Stack variables and the masked DEMO_PASSWORD secret key pointing to stack-files-password](../../../public/screenshots/stack-tutorial-bindings-dark.png)
+Choose **Add Binding → Secret**. Enter `DEMO_PASSWORD`, choose **Citadel encrypted secret**, supply a dummy value and save.
 
 ## 5. Link the placeholders
 

@@ -35,6 +35,27 @@ impl PostgresBuildSecretResolver {
 }
 
 impl BuildSecretResolver for PostgresBuildSecretResolver {
+    fn resolve_many<'a>(
+        &'a self,
+        ids: &'a [Uuid],
+        target: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<zeroize::Zeroizing<String>>, BuildError>> {
+        Box::pin(async move {
+            let values = self
+                .resolver
+                .resolve_many(ids, "Build", target)
+                .await
+                .map_err(|e| BuildError::Validation(e.to_string()))?;
+            ids.iter()
+                .map(|id| {
+                    values
+                        .get(id)
+                        .cloned()
+                        .ok_or_else(|| BuildError::Validation("Secret unavailable.".into()))
+                })
+                .collect()
+        })
+    }
     fn resolve(
         &self,
         secret_id: Uuid,

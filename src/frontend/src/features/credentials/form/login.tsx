@@ -24,6 +24,7 @@ const materialFields: Record<
   Method,
   { label: string; hint?: ReactNode; usernameHint?: string; usernamePlaceholder?: string }
 > = {
+  VaultKvV2: { label: 'Vault token', hint: 'Use a token with read access to the required KV v2 paths.' },
   Token: { label: 'Access token' },
   Basic: { label: 'Password' },
   SshKey: { label: 'SSH private key', hint: 'Use an unencrypted private key.', usernamePlaceholder: 'git' },
@@ -59,14 +60,26 @@ const materialFields: Record<
   Custom: { label: 'Password or access token' },
 };
 
-function LoginFieldLabel({ id, label, hint }: { id: string; label: string; hint?: ReactNode }) {
+function LoginFieldLabel({
+  id,
+  label,
+  hint,
+  optional,
+}: {
+  optional?: boolean;
+  id: string;
+  label: string;
+  hint?: ReactNode;
+}) {
   return (
     <>
       <div className="flex items-center gap-1">
         <Label htmlFor={id}>{label}</Label>
-        <span aria-hidden className="text-sm text-destructive">
-          *
-        </span>
+        {!optional && (
+          <span aria-hidden className="text-sm text-destructive">
+            *
+          </span>
+        )}
       </div>
       {hint && (
         <p id={`${id}-hint`} className="text-sm leading-relaxed text-muted-foreground">
@@ -94,10 +107,12 @@ export function LoginFields({
   usernameRef,
   secretRef,
   onReady,
+  optional = false,
 }: {
   method: Method;
   usernameRef: React.RefObject<HTMLInputElement | null>;
   secretRef: React.RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  optional?: boolean;
   onReady: (ready: boolean) => void;
 }) {
   const { label, hint, usernameHint, usernamePlaceholder } = materialFields[method];
@@ -107,7 +122,7 @@ export function LoginFields({
     id: materialId,
     name: 'material',
     'aria-describedby': hint ? `${materialId}-hint` : undefined,
-    required: true,
+    required: !optional,
     ref: (node: HTMLInputElement | HTMLTextAreaElement | null) => {
       secretRef.current = node;
     },
@@ -117,10 +132,13 @@ export function LoginFields({
       className="grid min-w-0 gap-4"
       onChange={() =>
         onReady(
-          Boolean(secretRef.current?.value.trim() && (method === Method.Token || usernameRef.current?.value.trim())),
+          Boolean(
+            secretRef.current?.value.trim() &&
+            (method === Method.VaultKvV2 || method === Method.Token || usernameRef.current?.value.trim()),
+          ),
         )
       }>
-      {method !== Method.Token && (
+      {method !== Method.VaultKvV2 && method !== Method.Token && (
         <div className="grid gap-2">
           <LoginFieldLabel id={usernameId} label="Login username" hint={usernameHint} />
           <Input
@@ -136,7 +154,12 @@ export function LoginFields({
         </div>
       )}
       <div className="grid gap-2">
-        <LoginFieldLabel id={materialId} label={label} hint={hint} />
+        <LoginFieldLabel
+          optional={optional}
+          id={materialId}
+          label={optional ? 'Vault token (leave blank to keep)' : label}
+          hint={hint}
+        />
         {method === Method.SshKey ? (
           <Textarea
             {...material}

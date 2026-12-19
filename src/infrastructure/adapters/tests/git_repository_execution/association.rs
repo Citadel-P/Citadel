@@ -75,6 +75,7 @@ async fn replacing_a_source_invalidates_branch_checks_and_build_only_requests() 
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        mount_path: None,
                         method: Method::Token,
                         destination: "https://git.example.test".into(),
                     },

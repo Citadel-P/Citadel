@@ -30,6 +30,7 @@ const adoptionDraft = {
   issues: [],
   previewFingerprint: 'preview-fingerprint',
   canImportSensitiveEnvironmentValues: false,
+  inheritedRevisions: {} as Record<string, string>,
 };
 
 vi.mock('@/lib/hooks', async (importOriginal) => {
@@ -105,5 +106,24 @@ describe('Deployment container adoption confirmation', () => {
     expect(confirmButton).toBeEnabled();
     await user.click(confirmButton);
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Confirm Adopt' })).not.toBeInTheDocument());
+  });
+
+  it('requires explicit acknowledgement when imported secrets override global bindings', async () => {
+    adoptionDraft.canImportSensitiveEnvironmentValues = true;
+    adoptionDraft.inheritedRevisions = { API_KEY: 'confirmed-revision' };
+    try {
+      const { user } = renderCitadel(<DeploymentForm mode="add" />, {
+        route: '/deployments/add?adoptFrom=019f0000-0000-7000-8000-000000000001',
+      });
+      await user.click(screen.getByRole('button', { name: 'Submit adoption' }));
+      await user.type(await screen.findByRole('textbox', { name: 'Enter nginx to confirm' }), 'nginx');
+      const confirmButton = screen.getByRole('button', { name: 'Adopt' });
+      expect(confirmButton).toBeDisabled();
+      await user.click(screen.getByRole('checkbox', { name: /Override the inherited bindings for API_KEY/ }));
+      expect(confirmButton).toBeEnabled();
+    } finally {
+      adoptionDraft.canImportSensitiveEnvironmentValues = false;
+      adoptionDraft.inheritedRevisions = {};
+    }
   });
 });

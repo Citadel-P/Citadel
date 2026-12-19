@@ -39,9 +39,7 @@ and [S3 application key permissions](https://www.backblaze.com/docs/cloud-storag
 
 ## 2. Store three secrets in Citadel
 
-Open **Configuration → Bindings** and select **Add Binding → Create stored secret**.
-Choose **Internal encrypted** if the source selector is available. Enter a name
-and value, then select **Create**. Repeat for each row in the table.
+Open **Configuration → Bindings** and select **Add Binding → Secret**. Choose **Citadel encrypted secret**. Enter a name and value and save each row. These global secrets can be reused by other authorized workloads.
 
 | Secret name | Value to store | Repository field |
 | --- | --- | --- |
@@ -54,16 +52,7 @@ and value, then select **Create**. Repeat for each row in the table.
 > [repository password](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html),
 > working B2 credentials alone cannot decrypt your snapshots.
 
-![Create Stored Secret with the name b2-application-key and a masked example value](../../../public/screenshots/backblaze-secret.png)
-![Create Stored Secret with the name b2-application-key and a masked example value](../../../public/screenshots/backblaze-secret-dark.png)
-
-Check the **Bindings** table for all three names. Each row should show **Secret**
-with a masked value. Creating a stored secret here also adds a global key with
-the same name, so you can skip **Add secret key**. In the next step, select
-the stored secrets by name.
-
-![Bindings showing b2-key-id, b2-application-key and restic-password as three masked secrets](../../../public/screenshots/backblaze-bindings.png)
-![Bindings showing b2-key-id, b2-application-key and restic-password as three masked secrets](../../../public/screenshots/backblaze-bindings-dark.png)
+Check that each value is masked. In the next step, select the saved secrets by name.
 
 ## 3. Connect the bucket
 

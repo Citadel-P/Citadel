@@ -22,7 +22,7 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     // Exercise each credential store with the real schema and native SQL rows.
     let credential = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,'UPDATE_SECRET','Internal')",
+        "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,'UPDATE_SECRET','InternalEncrypted')",
     )
     .bind(credential)
     .execute(pool)
@@ -34,8 +34,6 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO secretproviders(id,name,providertype,configuration) VALUES($1,'update-provider','Vault',$2)")
-        .bind(credential).bind(serde_json::json!({"ProtectedToken":envelope}).to_string()).execute(pool).await.unwrap();
     use citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository;
     use citadel_credentials::{CreateCredential, CredentialService, Material, Method, Scope};
     use ed25519_dalek::{SigningKey, pkcs8::EncodePrivateKey};
@@ -54,6 +52,7 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     let mut credentials = Vec::new();
     for index in 0..20 {
         let (method, destination) = match index {
+            5 => (Method::VaultKvV2, "https://vault.example.test"),
             0 => (Method::DockerHub, "docker.io"),
             1 => (Method::GitHub, "ghcr.io"),
             2 => (Method::Custom, "registry.example.test:5000"),
@@ -70,11 +69,13 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        mount_path: (method == Method::VaultKvV2).then(|| "secret".into()),
                         method,
                         destination: destination.into(),
                     },
                     material: Material {
-                        username: (method != Method::Token).then(|| "fixture".into()),
+                        username: (!matches!(method, Method::Token | Method::VaultKvV2))
+                            .then(|| "fixture".into()),
                         secret: if method == Method::SshKey {
                             SigningKey::from_bytes(&[29; 32])
                                 .to_pkcs8_pem(Default::default())
@@ -197,8 +198,8 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     check_target_update_database(pool, journal, None, &key)
         .await
         .unwrap();
-    sqlx::query("UPDATE secretproviders SET configuration='{}' WHERE id=$1")
-        .bind(credential)
+    sqlx::query("UPDATE credentials SET mountpath='other' WHERE id=$1")
+        .bind(credentials[5])
         .execute(pool)
         .await
         .unwrap();
@@ -211,7 +212,6 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     for query in [
         "DELETE FROM internalsecretvalues WHERE secretid=$1",
         "DELETE FROM secretdefinitions WHERE id=$1",
-        "DELETE FROM secretproviders WHERE id=$1",
         "DELETE FROM oidcproviders WHERE id=$1",
     ] {
         sqlx::query(query)

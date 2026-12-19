@@ -17,8 +17,6 @@ pub enum ResourceBindingScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SecretDeliveryMode {
     EnvironmentVariable,
-    MountedFile,
-    NativePlatformSecret,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +38,12 @@ pub struct ResourceBinding {
     pub secret_delivery_mode: Option<SecretDeliveryMode>,
     pub target_path: Option<String>,
     pub is_inherited: bool,
+    pub revision: String,
+    pub secret_revision: Option<String>,
+    pub inherited_secret_revision: Option<String>,
+    pub inherited_secret_id: Option<Uuid>,
+    pub inherited_kind: Option<ResourceBindingKind>,
+    pub inherited_revision: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,22 +71,15 @@ pub struct SecretDefinition {
     pub id: Uuid,
     pub name: String,
     pub provider_type: SecretProviderType,
-    pub provider_id: Option<Uuid>,
+    pub credential_id: Option<Uuid>,
     pub external_path: Option<String>,
     pub external_key: Option<String>,
     pub external_version: Option<i32>,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretProvider {
-    pub id: Uuid,
-    pub name: String,
-    pub provider_type: SecretProviderType,
-    pub address: String,
-    pub mount_path: String,
-    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub revision: String,
+    pub credential_name: Option<String>,
+    pub global: bool,
 }
 
 /// Scope authorized by Core before a Secret is created; never supplied as a raw client grant.

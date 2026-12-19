@@ -510,6 +510,11 @@ impl ApplicationGroupReader {
             Topic::ManagedSwarmServices | Topic::SwarmService(..) | Topic::SwarmServices(..) => {
                 SwarmService
             }
+            Topic::Bindings => {
+                self.permission_with_lease(p, Binding, None, None, lease)
+                    .await?;
+                return event("GlobalBindingsChanged", ());
+            }
             Topic::Credentials => {
                 let resources = self.credentials.list(actor, admin).await.map_err(failure)?;
                 let views = crate::api::resources::credentials::views::authorized_credentials(

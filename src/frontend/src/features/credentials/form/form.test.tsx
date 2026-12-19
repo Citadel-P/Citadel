@@ -618,3 +618,53 @@ it('keeps inline SSH creation scoped to the Git host and exposes optional metada
   await user.click(screen.getByText('Description and tags'));
   expect(screen.getByLabelText('Description')).toBeVisible();
 });
+
+it('offers one fixed Vault method and probes a candidate without caching its token', async () => {
+  const probe = vi.fn();
+  server.use(
+    http.post('*/api/v1/credentials/vault-kv2/test', async ({ request }) => {
+      probe(await request.json());
+      return HttpResponse.json({ success: true, message: 'Token verified.' });
+    }),
+  );
+  const { user, queryClient } = renderCitadel(<CredentialForm mode="add" />);
+  await user.click(screen.getByRole('combobox', { name: 'Resource type' }));
+  await user.click(screen.getByRole('option', { name: /Secret Provider/ }));
+  expect(screen.queryByRole('combobox', { name: 'Method' })).toBeNull();
+  expect(screen.getByText('Vault / OpenBao · KV v2')).toBeVisible();
+  expect(screen.getByLabelText('Mount path')).toHaveValue('secret');
+  await user.type(screen.getByPlaceholderText('https://vault.example.com'), 'https://vault.test');
+  await user.type(screen.getByLabelText('Vault token'), 'private-sentinel');
+  await user.click(screen.getByRole('button', { name: 'Test connection' }));
+  await waitFor(() =>
+    expect(probe).toHaveBeenCalledWith({
+      address: 'https://vault.test',
+      mountPath: 'secret',
+      token: 'private-sentinel',
+    }),
+  );
+  expect(
+    JSON.stringify(
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state.variables),
+    ),
+  ).not.toContain('private-sentinel');
+});
+
+it('requires acknowledgement before replacing a token on the same HTTP Vault endpoint', async () => {
+  const vault: AuthorizedCredentialView = {
+    ...resource,
+    usage: 'SecretProvider',
+    method: CredentialMethod.VaultKvV2,
+    destination: 'http://vault.test',
+    mountPath: 'secret',
+  };
+  const { user } = renderCitadel(<CredentialForm mode="replace" resource={vault} onClose={vi.fn()} />);
+  await user.type(screen.getByLabelText('Vault token'), 'replacement');
+  const save = screen.getByRole('button', { name: 'Replace credential material' });
+  expect(save).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: /HTTP sends credentials/ }));
+  expect(save).toBeEnabled();
+});

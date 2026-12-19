@@ -117,6 +117,14 @@ impl PostgresStackRepository {
                     ActivityStatus::Success,
                 )
                 .await?;
+                crate::persistence::postgres::bindings::lifecycle::remove_workload(
+                    &mut tx,
+                    actor,
+                    citadel_bindings::ResourceBindingScope::Stack,
+                    claim.stack_id,
+                )
+                .await
+                .map_err(storage)?;
                 sqlx::query("DELETE FROM stacks WHERE id=$1 AND controlstate='Processing'")
                     .bind(claim.stack_id)
                     .execute(&mut *tx)

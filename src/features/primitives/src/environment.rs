@@ -9,7 +9,7 @@ pub struct EnvironmentImport {
     pub value: String,
     pub secret: bool,
     #[serde(default)]
-    pub override_inherited: bool,
+    pub inherited_revision: Option<String>,
 }
 
 impl std::fmt::Debug for EnvironmentImport {
@@ -51,7 +51,7 @@ pub fn validate_import(
     Ok(())
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
@@ -191,7 +191,7 @@ mod tests {
             name: "TOKEN".into(),
             value: "sentinel".into(),
             secret: true,
-            override_inherited: false,
+            inherited_revision: None,
         };
         assert!(!format!("{item:?}").contains("sentinel"));
         let items = std::slice::from_ref(&item);
@@ -200,4 +200,11 @@ mod tests {
         assert!(validate_import(items, &["TOKEN=${OTHER}".into()]).is_err());
         assert!(validate_import(&[item.clone(), item], &["TOKEN".into()]).is_err());
     }
+}
+
+/// Operation-local evidence, separate from the durable redeployment baseline.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BindingEvidence {
+    pub keys: Vec<String>,
+    pub revisions: Vec<String>,
 }

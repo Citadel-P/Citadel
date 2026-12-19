@@ -98,6 +98,7 @@ impl From<AdoptContainerInput> for citadel_deployments::adoption::AdoptContainer
             preview_fingerprint: value.preview_fingerprint,
             tag_ids: value.tag_ids,
             import_sensitive_environment_as_secrets: value.import_sensitive_environment_as_secrets,
+            inherited_revisions: value.inherited_revisions,
         }
     }
 }
@@ -165,4 +166,6 @@ pub struct AdoptContainerInput {
     pub tag_ids: Vec<Uuid>,
     #[serde(default)]
     pub import_sensitive_environment_as_secrets: bool,
+    #[serde(default)]
+    pub inherited_revisions: std::collections::BTreeMap<String, String>,
 }

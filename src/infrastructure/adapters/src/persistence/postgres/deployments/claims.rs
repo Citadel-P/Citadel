@@ -120,6 +120,14 @@ impl PostgresDeploymentRepository {
                         "A Deployment changed while deletion was in progress.".to_owned(),
                     ));
                 }
+                crate::persistence::postgres::bindings::lifecycle::remove_workload(
+                    &mut tx,
+                    actor_id,
+                    citadel_bindings::ResourceBindingScope::Deployment,
+                    claim.id,
+                )
+                .await
+                .map_err(storage)?;
                 let stored_spec = claim.spec.to_storage_value()?;
                 insert_deployment_activity(
                     &mut tx,
@@ -139,8 +147,6 @@ impl PostgresDeploymentRepository {
                 .await?;
             }
             sqlx::query("DELETE FROM resourcetags WHERE resourcetype='Deployment' AND resourceid=ANY($1::uuid[])")
-                .bind(&ids).execute(&mut *tx).await.map_err(storage)?;
-            sqlx::query("DELETE FROM resourcebindings WHERE scope='Deployment' AND resourceid=ANY($1::uuid[])")
                 .bind(&ids).execute(&mut *tx).await.map_err(storage)?;
             sqlx::query(
                 "DELETE FROM resourceaccesses WHERE resourcetype=1 AND resourceid=ANY($1::uuid[])",

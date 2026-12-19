@@ -55,8 +55,15 @@ pub(crate) async fn winning_rows<'e>(
 ) -> Result<Vec<PgRow>, sqlx::Error> {
     sqlx::query(
         r#"SELECT id,name,kind,scope,CASE WHEN $4 THEN value END AS value,
-                  secretid,secretdeliverymode,targetpath,allowed,revision
-           FROM workload_binding_sources($1,$2,$3)"#,
+                  secretid,secretdeliverymode,targetpath,allowed,revision,
+                  encode(sha256(convert_to(concat_ws('/',revision,allowed,
+                    (SELECT concat_ws('/',d.xmin,c.materialrevision,i.xmin)
+                     FROM secretdefinitions d LEFT JOIN credentials c ON c.id=d.credentialid
+                     LEFT JOIN internalsecretvalues i ON i.secretid=d.id WHERE d.id=w.secretid),
+                    (SELECT string_agg(g.xmin::text,',' ORDER BY g.scope) FROM secretusegrants g WHERE g.secretid=w.secretid
+                     AND ((g.scope='Global' AND g.resourceid='00000000-0000-0000-0000-000000000000') OR (g.scope=$1 AND g.resourceid=$2)))
+                  ),'UTF8')),'hex') AS execution_revision
+           FROM workload_binding_sources($1,$2,$3) w ORDER BY lower(name)"#,
     )
     .bind(scope)
     .bind(id)
@@ -181,4 +188,39 @@ pub(crate) async fn validate(
         .map_err(|_| "Could not check file bindings.")?
         .ok_or(REVIEW)?;
     Ok(())
+}
+
+pub(crate) fn evidence(
+    names: &[String],
+    links: &[FileBinding],
+    rows: &[PgRow],
+) -> citadel_primitives::environment::BindingEvidence {
+    citadel_primitives::environment::BindingEvidence {
+        keys: names
+            .iter()
+            .chain(links.iter().map(|l| &l.name))
+            .map(|key| key.to_ascii_lowercase())
+            .collect(),
+        revisions: rows
+            .iter()
+            .map(|row| row.get("execution_revision"))
+            .collect(),
+    }
+}
+
+pub(crate) async fn still_current(
+    pool: &sqlx::PgPool,
+    scope: &str,
+    target: Uuid,
+    expected: &citadel_primitives::environment::BindingEvidence,
+) -> Result<bool, sqlx::Error> {
+    if expected.keys.is_empty() {
+        return Ok(expected.revisions.is_empty());
+    }
+    let current = winning_rows(pool, scope, Some(target), Some(&expected.keys), false).await?;
+    Ok(current.iter().all(|row| row.get::<bool, _>("allowed"))
+        && current
+            .iter()
+            .map(|row| row.get::<&str, _>("execution_revision"))
+            .eq(expected.revisions.iter().map(String::as_str)))
 }

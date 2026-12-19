@@ -36,7 +36,7 @@ pub(crate) async fn authorize_attachment(
     .await
 }
 
-async fn check_grant(
+pub(crate) async fn check_grant(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
     resource: ResourceType,
@@ -60,8 +60,8 @@ pub(crate) async fn scope(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<(Scope, i64), Error> {
-    let (method, destination, revision): (String, String, i64) = sqlx::query_as(
-        "SELECT method,destination,materialrevision FROM credentials WHERE id=$1 FOR SHARE",
+    let (method, destination, mount_path, revision): (String, String, Option<String>, i64) = sqlx::query_as(
+        "SELECT method,destination,mountpath,materialrevision FROM credentials WHERE id=$1 FOR SHARE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -70,6 +70,7 @@ pub(crate) async fn scope(
     .ok_or(Error::NotFound)?;
     Ok((
         Scope {
+            mount_path,
             method: serde_json::from_value(method.into()).map_err(|_| Error::Storage)?,
             destination,
         },

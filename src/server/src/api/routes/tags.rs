@@ -347,16 +347,18 @@ macro_rules! resource_tag_handlers {
         async fn $get(
             State(state): State<TagsHttpState>,
             principal: Option<Extension<ActorPrincipal>>,
+            script: Option<Extension<crate::token_safety::ScriptRun>>,
             path: Result<Path<Uuid>, PathRejection>,
             headers: HeaderMap,
         ) -> HttpResult {
-            resource_tags(state, principal, path, headers, $tag_type).await
+            resource_tags(state, principal, path, headers, $tag_type,script.is_some()).await
         }
 
         $(#[$replace_attr])*
         async fn $replace(
             State(state): State<TagsHttpState>,
             principal: Option<Extension<ActorPrincipal>>,
+            script: Option<Extension<crate::token_safety::ScriptRun>>,
             path: Result<Path<Uuid>, PathRejection>,
             headers: HeaderMap,
             input: Result<Json<ReplaceResourceTagsInput>, JsonRejection>,
@@ -369,6 +371,7 @@ macro_rules! resource_tag_handlers {
                 headers,
                 input,
                 $tag_type,
+                script.is_some(),
             )
             .await
         }
@@ -760,12 +763,36 @@ resource_tag_handlers!(
     TaggableResourceType::SwarmService
 );
 
+async fn check_script_target(
+    state: &TagsHttpState,
+    kind: TaggableResourceType,
+    id: Uuid,
+    script: bool,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    if script
+        && kind == TaggableResourceType::Credential
+        && api_result(
+            state
+                .tags
+                .is_secret_provider(id)
+                .await
+                .map_err(metadata_error),
+            headers,
+        )?
+    {
+        return api_result(Err(ApiError::NotFound), headers);
+    }
+    Ok(())
+}
+
 async fn resource_tags(
     state: TagsHttpState,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
     tag_type: TaggableResourceType,
+    script: bool,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Path(id) = api_result(
@@ -782,6 +809,7 @@ async fn resource_tags(
         &headers,
     )
     .await?;
+    check_script_target(&state, tag_type, id, script, &headers).await?;
     let tags = api_result(
         state
             .tags
@@ -805,6 +833,7 @@ async fn replace_resource_tags(
     headers: HeaderMap,
     input: ReplaceResourceTagsInput,
     tag_type: TaggableResourceType,
+    script: bool,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Path(id) = api_result(
@@ -821,6 +850,7 @@ async fn replace_resource_tags(
         &headers,
     )
     .await?;
+    check_script_target(&state, tag_type, id, script, &headers).await?;
     let tags = api_result(
         state
             .tags

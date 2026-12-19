@@ -12,4 +12,5 @@ pub mod routing;
 
 pub mod swarm;
 
-pub(crate) mod vault;
+mod vault;
+pub use vault::reader as secret_reader;

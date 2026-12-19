@@ -305,13 +305,35 @@ changes and session revocation in the services, not just the UI. Shared public
 accounts remain non-administrator/read-only; existing administrator recovery and
 MFA requirements still apply.
 
-Credentials own Git and registry login material. Repositories and Registries
+Credentials own Git, registry and Vault-compatible KV v2 login material. Repositories and Registries
 store references. List and discovery queries read authorized metadata only.
 Attachment requires Credential Use and target Write. Configured operations
 use the target's permission policy. Resolve material at execution against the
 saved method and destination. Metadata edits increment the row version, rotation
 also increments the material revision, and target changes increment the resource
 association version. These counters serve different concurrency checks.
+
+Bindings own target grants and references to secret definitions. External definitions
+reference credentials directly. The KV v2 method owns its endpoint and mount.
+The reference selects a relative record, field and optional version. PostgreSQL
+filters authorized definitions and loads revisions. The connector handles HTTP
+through the KV v2 port. Workloads resolve fields of one record together and
+recheck the sources after I/O. A batch has a 90-second deadline, shorter than
+Swarm's prepared-operation expiry. File rendering stays separate from scalar lookup.
+A temporary Creator grant is consumed atomically with the first Build or Backup
+Repository attachment. The target grant survives independently.
+The global Bindings group sends an invalidation on join and after committed global
+changes. Authorized HTTP reads provide the data. Restore compares opaque source
+revisions across binding and definition reads before offering confirmation.
+
+To add a scalar source, define its credential settings in `features/credentials`
+and its typed reference and read capability in `features/bindings`. Extend the
+schema constraints, source fingerprint and PostgreSQL mapping together. Implement
+the reader in `adapters/src/connectors` and wire it in Server composition. Keep
+batching rules with the reference. Reuse the target grant and freshness checks
+for workloads, builds and backups. Update the shared binding editor and source
+labels, regenerate the API and test the reader against a disposable fixture.
+File decryption belongs in file configuration, outside this lookup path.
 
 Secret resolution honors effective scope precedence before fetching values;
 invalid winning bindings fail rather than falling back. Reuse HTTP transports,

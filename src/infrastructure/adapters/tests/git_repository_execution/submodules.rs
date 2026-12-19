@@ -168,6 +168,7 @@ async fn private_submodules_use_the_repository_account_without_leaking_to_other_
             CreateCredential {
                 name: format!("submodules-{}", id.simple()),
                 scope: Scope {
+                    mount_path: None,
                     method: Method::Token,
                     destination: origin.clone(),
                 },

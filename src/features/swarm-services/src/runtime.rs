@@ -43,10 +43,26 @@ pub struct ResolvedSwarmServiceBinding {
 
 #[derive(Debug, Default)]
 pub struct ResolvedSwarmServiceBindings {
+    pub evidence: citadel_primitives::environment::BindingEvidence,
     pub entries: Vec<ResolvedSwarmServiceBinding>,
 }
 
 pub trait SwarmServiceBindingResolverPort: Send + Sync {
+    fn verify<'a>(
+        &'a self,
+        _target: Uuid,
+        evidence: &'a citadel_primitives::environment::BindingEvidence,
+    ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
+        Box::pin(async move {
+            if evidence.keys.is_empty() {
+                Ok(())
+            } else {
+                Err(SwarmServiceError::Validation(
+                    "Cannot verify binding sources.".into(),
+                ))
+            }
+        })
+    }
     fn resolve<'a>(
         &'a self,
         service_id: Uuid,

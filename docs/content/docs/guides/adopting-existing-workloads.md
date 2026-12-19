@@ -113,7 +113,10 @@ draft.
 
 For standalone containers, **Import detected values as Citadel secrets** starts
 on when Citadel can import every sensitive value. Review the count before
-confirming adoption.
+confirming adoption. If a name matches an inherited binding, review the listed
+names and confirm the override. If a source changes, reload the draft and
+review the bindings again. API clients pass the draft’s `inheritedRevisions`
+when confirming those overrides.
 
 ![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](../../../public/screenshots/container-adoption.png)
 ![Adopt container with one sensitive value detected and Import detected values as Citadel secrets enabled](../../../public/screenshots/container-adoption-dark.png)

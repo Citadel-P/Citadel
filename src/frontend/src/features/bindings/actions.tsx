@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 export type BindingPageAction =
   | { type: 'add-variable' }
   | { type: 'add-secret-key' }
-  | { type: 'create-secret' }
+  | { type: 'manage' }
   | { type: 'edit-entry'; entry: ResourceBindingView };
 
 const bindingActions = new EventTarget();
@@ -21,10 +21,13 @@ export const subscribeBindingPageActions = (listener: (action: BindingPageAction
   return () => bindingActions.removeEventListener('bindings-action', wrapped);
 };
 
-export const invalidateBindingQueries = async (queryClient: ReturnType<typeof useQueryClient>) => {
+export const invalidateBindingQueries = async (queryClient: ReturnType<typeof useQueryClient>, secretChange = true) => {
   await queryClient.invalidateQueries({ queryKey: ['getGlobalResourceBindings'] });
   await queryClient.invalidateQueries({ queryKey: ['getResourceBindings'] });
   await queryClient.invalidateQueries({ queryKey: ['listSecretDefinitions'] });
+  if (!secretChange) return;
+  await queryClient.invalidateQueries({ queryKey: ['listCredentials'] });
+  await queryClient.invalidateQueries({ queryKey: ['getCredentialUsage'] });
 };
 
 const { dropdown, group } = createActionsBuilder<ResourceBindingView>()
@@ -35,7 +38,7 @@ const { dropdown, group } = createActionsBuilder<ResourceBindingView>()
     removeEachAction({
       type: 'Binding',
       mutateKey: 'deleteGlobalResourceBinding',
-      variables: (item) => ({ id: item.id }),
+      variables: (item: ResourceBindingView) => ({ id: item.id, data: { expected: item.revision } }),
       useOnRemoved: () => {
         const queryClient = useQueryClient();
         return () => invalidateBindingQueries(queryClient);

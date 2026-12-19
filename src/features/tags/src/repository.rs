@@ -35,6 +35,8 @@ pub trait TagRepository: Send + Sync {
         id: Uuid,
     ) -> BoxFuture<'a, Result<Vec<TaggableResourceType>, TagError>>;
 
+    fn is_secret_provider(&self, credential: Uuid) -> BoxFuture<'_, Result<bool, TagError>>;
+
     fn get_resource_tags<'a>(
         &'a self,
         resource_type: TaggableResourceType,

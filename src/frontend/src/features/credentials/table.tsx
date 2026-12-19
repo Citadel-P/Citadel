@@ -56,7 +56,12 @@ const columns = (
   {
     accessorKey: 'destination',
     header: ({ column }) => <SortableCell cellName="Destination" column={column} />,
-    cell: ({ row }) => <span className="font-mono text-xs">{row.original.destination}</span>,
+    cell: ({ row }) => (
+      <span className="font-mono text-xs">
+        {row.original.destination}
+        {row.original.mountPath && ' · ' + row.original.mountPath}
+      </span>
+    ),
   },
   { accessorKey: 'visibleUses', header: ({ column }) => <SortableCell cellName="Visible uses" column={column} /> },
   {

@@ -185,7 +185,7 @@ schema_model! {
         pub value: String,
         pub secret: bool,
         #[schema(required=false)]
-        pub override_inherited: bool,
+        pub inherited_revision: Option<String>,
     }
 }
 

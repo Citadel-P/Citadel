@@ -62,19 +62,19 @@ fn binding_snapshot_uses_native_enums_and_preserves_secret_metadata() {
         scope: "Stack".into(),
         value: "[redacted]".into(),
         secret_id: Some(secret),
-        secret_delivery_mode: Some("MountedFile".into()),
-        target_path: Some("/run/secrets/token".into()),
+        secret_delivery_mode: Some("EnvironmentVariable".into()),
+        target_path: None,
     })
     .unwrap();
     assert_eq!(view.kind, ResourceBindingKind::Secret);
     assert_eq!(view.scope, ResourceBindingScope::Stack);
     assert_eq!(
         view.secret_delivery_mode,
-        Some(SecretDeliveryMode::MountedFile)
+        Some(SecretDeliveryMode::EnvironmentVariable)
     );
     let wire = serde_json::to_value(view).unwrap();
     assert_eq!(wire["secretId"], secret.to_string());
-    assert_eq!(wire["targetPath"], "/run/secrets/token");
+    assert!(wire["targetPath"].is_null());
     assert!(
         ResourceBindingSnapshot::try_from(citadel_stacks::ResourceBindingSnapshot {
             name: "bad".into(),

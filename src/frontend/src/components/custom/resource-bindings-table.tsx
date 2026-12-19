@@ -1,5 +1,14 @@
-import { EmptyValue } from '@/features/tags/components';
-import { ResourceBindingKind, ResourceBindingView, SecretDefinitionView } from '@/api/generated/api.types';
+import { bindingSource } from '@/lib/resource-binding-input';
+import { Link } from 'react-router';
+import { useMutate } from '@/lib/hooks';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import {
+  ResourceBindingKind,
+  type ResourceBindingScope,
+  ResourceBindingView,
+  SecretDefinitionView,
+} from '@/api/generated/api.types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import SortableCell from '@/components/custom/sortable-cell';
 import { BindingKindBadge } from './binding-kind-badge';
@@ -12,16 +21,25 @@ import { KeyRound, Variable } from 'lucide-react';
 import { useMemo } from 'react';
 
 const EMPTY_ENTRIES: ResourceBindingView[] = [];
-const ENV_DELIVERY_MODE = 'EnvironmentVariable';
-const MOUNTED_FILE_DELIVERY_MODE = 'MountedFile';
-
 export const ResourceBindingsDataTable = ({
   items,
+  workload = false,
+  onOverride,
+  onRestore,
+  target,
+  canViewGlobal,
+  canTest,
   secrets,
   isLoading,
   actions,
 }: {
+  target?: Target;
+  canViewGlobal?: boolean;
+  canTest?: boolean;
   items: ResourceBindingView[];
+  workload?: boolean;
+  onOverride?: (entry: ResourceBindingView) => void;
+  onRestore?: (entry: ResourceBindingView) => void;
   secrets: SecretDefinitionView[];
   isLoading: boolean;
   actions: Record<
@@ -30,24 +48,41 @@ export const ResourceBindingsDataTable = ({
   >;
 }) => {
   const setSelectedResources = useSetSelectedResources<ResourceBindingView>('Binding');
-  const secretNames = useMemo(() => new Map(secrets.map((secret) => [secret.id, secret.name])), [secrets]);
-  const cols = useMemo(() => columns({ secretNames, actions }), [actions, secretNames]);
+  const definitions = useMemo(() => new Map(secrets.map((secret) => [secret.id, secret])), [secrets]);
+  const cols = useMemo(
+    () =>
+      columns({ definitions, actions, onOverride, onRestore, target, canViewGlobal, canTest }).filter(
+        (c) => workload || c.id !== 'scope',
+      ),
+    [workload, actions, definitions, onOverride, onRestore, target, canViewGlobal, canTest],
+  );
 
   return (
     <DataTable
       columns={cols}
       data={items ?? EMPTY_ENTRIES}
       isLoading={isLoading}
+      enableRowSelection={(entry) => !entry.isInherited && !entry.inheritedRevision}
       onSelectionChange={setSelectedResources}
     />
   );
 };
 
 const columns = ({
-  secretNames,
+  definitions,
+  onOverride,
+  onRestore,
+  target,
+  canViewGlobal,
+  canTest,
   actions,
 }: {
-  secretNames: Map<string, string>;
+  target?: Target;
+  canViewGlobal?: boolean;
+  canTest?: boolean;
+  onOverride?: (entry: ResourceBindingView) => void;
+  onRestore?: (entry: ResourceBindingView) => void;
+  definitions: Map<string, SecretDefinitionView>;
   actions: Record<
     string,
     React.FC<{ resource: ResourceBindingView; onAction?: (actionKey: string, actionData?: ActionData) => void }>
@@ -65,6 +100,7 @@ const columns = ({
     ),
     cell: ({ row }) => (
       <Checkbox
+        disabled={!row.getCanSelect()}
         checked={row.getIsSelected()}
         onCheckedChange={(value) => row.toggleSelected(!!value)}
         aria-label="Select binding"
@@ -86,18 +122,56 @@ const columns = ({
     sortFn: (rowA: any, rowB: any): number => rowA.original.kind.localeCompare(rowB.original.kind),
   },
   {
-    accessorKey: 'value',
-    header: ({ column }) => <SortableCell cellName="Value" column={column} />,
-    cell: ({ row }) => <ValueCell entry={row.original} secretNames={secretNames} />,
+    id: 'source',
+    header: 'Source',
+    cell: ({ row }) => {
+      const s = definitions.get(row.original.secretId ?? '');
+      return row.original.secretId ? bindingSource(s) : 'Citadel';
+    },
   },
   {
-    accessorKey: 'secretDeliveryMode',
-    header: ({ column }) => <SortableCell cellName="Delivery" column={column} />,
-    cell: ({ row }) => <DeliveryCell entry={row.original} />,
+    accessorKey: 'value',
+    header: 'Value / Reference',
+    enableSorting: false,
+    cell: ({ row }) => <ValueCell entry={row.original} definitions={definitions} />,
+  },
+  {
+    id: 'scope',
+    header: 'Scope',
+    cell: ({ row }) => (row.original.isInherited ? 'Inherited' : row.original.inheritedRevision ? 'Override' : 'Local'),
   },
   {
     id: 'actions',
-    cell: ({ row }) => <RowActionMenu resource={row.original} actions={actions} />,
+    cell: ({ row }) => {
+      const entry = row.original;
+      const definition = definitions.get(entry.secretId ?? '');
+      return (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {canViewGlobal && (entry.isInherited || entry.inheritedRevision) && (
+            <Button asChild size="sm" variant="link">
+              <Link to="/bindings">View global binding</Link>
+            </Button>
+          )}
+          {canTest && definition?.credentialId && <TestSavedSecret id={definition.id} target={target} />}
+          {entry.isInherited ? (
+            onOverride && (
+              <Button type="button" size="sm" variant="outline" onClick={() => onOverride(entry)}>
+                Override
+              </Button>
+            )
+          ) : (
+            <>
+              {entry.inheritedRevision && onRestore && (
+                <Button type="button" variant="outline" size="sm" onClick={() => onRestore(entry)}>
+                  Restore inherited value
+                </Button>
+              )}
+              <RowActionMenu resource={entry} actions={actions} />
+            </>
+          )}
+        </div>
+      );
+    },
   },
 ];
 
@@ -112,12 +186,19 @@ const NameCell = ({ entry }: { entry: ResourceBindingView }) => (
   </div>
 );
 
-const ValueCell = ({ entry, secretNames }: { entry: ResourceBindingView; secretNames: Map<string, string> }) => {
+const ValueCell = ({
+  entry,
+  definitions,
+}: {
+  entry: ResourceBindingView;
+  definitions: Map<string, SecretDefinitionView>;
+}) => {
   if (entry.kind === ResourceBindingKind.Secret) {
-    const secretName = entry.secretId ? secretNames.get(entry.secretId) : undefined;
+    const definition = entry.secretId ? definitions.get(entry.secretId) : undefined;
+    const secretName = definition?.providerType === 'InternalEncrypted' ? definition.name : definition?.credentialName;
     return (
       <div className="flex flex-col gap-0.5 py-2">
-        <span className="font-mono text-xs">{secretName ?? 'Unbound secret'}</span>
+        <span className="font-mono text-xs">{secretName ?? 'Restricted secret'}</span>
         <span className="font-mono text-xs text-muted-foreground">********</span>
       </div>
     );
@@ -126,19 +207,25 @@ const ValueCell = ({ entry, secretNames }: { entry: ResourceBindingView; secretN
   return <span className="font-mono text-xs">{entry.value}</span>;
 };
 
-const DeliveryCell = ({ entry }: { entry: ResourceBindingView }) => {
-  if (entry.kind !== ResourceBindingKind.Secret) {
-    return <EmptyValue className="text-xs" />;
-  }
-
-  if (entry.secretDeliveryMode === MOUNTED_FILE_DELIVERY_MODE) {
-    return (
-      <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-        <span>Mounted file</span>
-        {entry.targetPath && <span className="font-mono">{entry.targetPath}</span>}
-      </div>
-    );
-  }
-
-  return <span className="text-xs text-muted-foreground">{entry.secretDeliveryMode ?? ENV_DELIVERY_MODE}</span>;
-};
+type Target = { scope: ResourceBindingScope; resourceId: string };
+function TestSavedSecret({ id, target }: { id: string; target?: Target }) {
+  const test = useMutate('testExternalSecret');
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={test.isPending}
+      onClick={async () => {
+        try {
+          const { data } = await test.mutateAsync({ data: { secretId: id }, query: target });
+          if (data.success) toast.success(data.message);
+          else toast.error(data.message);
+        } catch {
+          toast.error('Could not verify access. Review the current secret and permissions.');
+        }
+      }}>
+      Test access
+    </Button>
+  );
+}

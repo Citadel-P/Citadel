@@ -388,7 +388,9 @@ new runs before starting the script.
 
 Citadel does not store a User access/refresh token or a persistent Service
 Account token inside the Script. It creates a restricted, short-lived token for
-each run.
+each run. Script tokens can manage Git and registry credentials within the caller’s permissions.
+They cannot manage Vault or OpenBao credentials, call saved secret endpoints, or
+create inline secrets through the Bindings API. Configure those sources before starting a Script.
 
 Use a least-privileged Service Account for schedules and webhooks so unattended
 execution does not depend on a human account. See

@@ -4,22 +4,47 @@ pub(super) async fn load_bindings(
     scope: ResourceBindingScope,
     resource_id: Option<Uuid>,
 ) -> Result<ResourceBindings, BindingError> {
-    let entries=sqlx::query("SELECT * FROM resourcebindings WHERE scope=$1 AND resourceid IS NOT DISTINCT FROM $2 ORDER BY name,id")
-        .bind(scope.as_database_str()).bind(resource_id).fetch_all(pool).await.map_err(storage)?.into_iter().map(|r|map_binding(r,false)).collect::<Result<Vec<_>,_>>()?;
-    let mut effective = if scope == ResourceBindingScope::Global {
-        Vec::new()
-    } else {
-        sqlx::query("SELECT * FROM resourcebindings WHERE scope='Global' AND resourceid IS NULL ORDER BY name,id")
-        .fetch_all(pool).await.map_err(storage)?.into_iter().map(|r|map_binding(r,true)).collect::<Result<Vec<_>,_>>()?
-    };
-    for entry in &entries {
-        effective.retain(|global| global.name != entry.name);
+    let mut conn = pool.acquire().await.map_err(storage)?;
+    snapshot(&mut conn, scope, resource_id).await
+}
+
+pub(super) async fn snapshot(
+    conn: &mut sqlx::PgConnection,
+    scope: ResourceBindingScope,
+    resource_id: Option<Uuid>,
+) -> Result<ResourceBindings, BindingError> {
+    let rows=sqlx::query("SELECT b.*, concat_ws('/',d.id,d.xmin,c.xmin) AS source_version, lower(b.name) AS normalized, b.scope<>$1 AS inherited,
+        encode(sha256(convert_to(concat_ws('/',b.id,b.xmin,d.id,d.xmin,c.id,c.xmin,i.xmin,g.xmin), 'UTF8')),'hex') AS evidence
+        FROM resourcebindings b LEFT JOIN secretdefinitions d ON d.id=b.secretid LEFT JOIN credentials c ON c.id=d.credentialid
+        LEFT JOIN internalsecretvalues i ON i.secretid=d.id
+        LEFT JOIN secretusegrants g ON g.secretid=d.id AND g.scope=b.scope
+            AND g.resourceid=coalesce(b.resourceid,'00000000-0000-0000-0000-000000000000')
+        WHERE (b.scope=$1 AND b.resourceid IS NOT DISTINCT FROM $2) OR b.scope='Global'
+        ORDER BY lower(b.name),b.scope='Global' DESC")
+        .bind(scope.as_database_str()).bind(resource_id).fetch_all(conn).await.map_err(storage)?;
+    let mut entries = Vec::new();
+    let mut winners = std::collections::BTreeMap::new();
+    for row in rows {
+        let inherited = row.get("inherited");
+        let key: String = row.get("normalized");
+        let mut entry = map_binding(row, inherited)?;
+        if !inherited {
+            entry.inherited_secret_id = winners
+                .get(&key)
+                .and_then(|g: &ResourceBinding| g.secret_id);
+            entry.inherited_secret_revision =
+                winners.get(&key).and_then(|g| g.secret_revision.clone());
+            entry.inherited_kind = winners.get(&key).map(|g: &ResourceBinding| g.kind);
+            entry.inherited_revision = winners
+                .get(&key)
+                .map(|g: &ResourceBinding| g.revision.clone());
+            entries.push(entry.clone());
+        }
+        winners.insert(key, entry);
     }
-    effective.extend(entries.iter().cloned());
-    effective.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     Ok(ResourceBindings {
         entries,
-        effective_entries: effective,
+        effective_entries: winners.into_values().collect(),
     })
 }
 
@@ -57,7 +82,7 @@ pub(super) async fn ensure_binding_scope_exists_tx(
         ResourceBindingScope::Deployment => "deployments",
         ResourceBindingScope::SwarmService => "swarmservices",
     };
-    let query = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=$1)");
+    let query = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=$1 FOR SHARE)");
     let exists = sqlx::query_scalar::<_, bool>(AssertSqlSafe(query.as_str()))
         .bind(resource_id)
         .fetch_one(&mut **transaction)
@@ -74,67 +99,13 @@ pub(super) async fn get_secret_definition(
     pool: &PgPool,
     id: Uuid,
 ) -> Result<SecretDefinition, BindingError> {
-    sqlx::query("SELECT * FROM secretdefinitions WHERE id=$1")
+    sqlx::query("SELECT d.*,concat_ws('/',d.id,d.xmin,c.xmin) AS source_version,c.name AS credentialname, EXISTS(SELECT FROM secretusegrants g WHERE g.secretid=d.id AND g.scope='Global') AS isglobal FROM secretdefinitions d LEFT JOIN credentials c ON d.credentialid=c.id WHERE d.id=$1")
         .bind(id)
         .fetch_optional(pool)
         .await
         .map_err(storage)?
         .ok_or(BindingError::NotFound)
         .and_then(map_secret_definition)
-}
-
-pub(super) async fn get_secret_provider(
-    pool: &PgPool,
-    id: Uuid,
-) -> Result<SecretProvider, BindingError> {
-    sqlx::query("SELECT * FROM secretproviders WHERE id=$1")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(storage)?
-        .ok_or(BindingError::NotFound)
-        .and_then(map_secret_provider)
-}
-
-pub(super) async fn get_secret_provider_row_tx(
-    transaction: &mut Transaction<'_, Postgres>,
-    id: Uuid,
-) -> Result<(String, Value), BindingError> {
-    let row = sqlx::query("SELECT name,configuration FROM secretproviders WHERE id=$1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(storage)?
-        .ok_or(BindingError::NotFound)?;
-    let name = row.try_get("name").map_err(storage)?;
-    let config = serde_json::from_str(&row.try_get::<String, _>("configuration").map_err(storage)?)
-        .map_err(storage)?;
-    Ok((name, config))
-}
-
-pub(super) async fn validate_binding_references(
-    tx: &mut Transaction<'_, Postgres>,
-    kind: ResourceBindingKind,
-    secret: Option<Uuid>,
-    scope: ResourceBindingScope,
-    resource_id: Option<Uuid>,
-) -> Result<(), BindingError> {
-    if kind == ResourceBindingKind::Secret {
-        let Some(id) = secret else {
-            return Err(BindingError::Validation(
-                "Secret binding requires a Secret.".into(),
-            ));
-        };
-        super::access::authorize_and_grant(
-            tx,
-            id,
-            scope.as_database_str(),
-            resource_id.unwrap_or_default(),
-            None,
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 pub(crate) fn exactly_one(value: u64) -> Result<(), BindingError> {

@@ -374,7 +374,7 @@ pub(super) async fn copy_bindings(
     source_id: Uuid,
     destination_id: Uuid,
 ) -> Result<(), DeploymentError> {
-    crate::persistence::postgres::bindings::access::copy_grants(
+    crate::persistence::postgres::bindings::access::copy_bindings(
         tx,
         "Deployment",
         source_id,
@@ -382,18 +382,6 @@ pub(super) async fn copy_bindings(
     )
     .await
     .map_err(|error| DeploymentError::Validation(error.to_string()))?;
-    sqlx::query(
-        r#"INSERT INTO resourcebindings(
-               id,createdat,kind,name,resourceid,scope,secretdeliverymode,secretid,targetpath,updatedat,value)
-           SELECT gen_random_uuid(),CURRENT_TIMESTAMP,kind,name,$2,'Deployment',secretdeliverymode,
-                  secretid,targetpath,CURRENT_TIMESTAMP,value
-           FROM resourcebindings WHERE scope='Deployment' AND resourceid=$1"#,
-    )
-    .bind(source_id)
-    .bind(destination_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(database_error)?;
     Ok(())
 }
 

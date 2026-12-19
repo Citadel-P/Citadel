@@ -1,7 +1,8 @@
+#[path = "secret_value_resolution/fixture.rs"]
+mod fixture;
 use citadel_adapters::persistence::postgres::bindings::PostgresBindingRepository;
 use citadel_bindings::{
-    BindingError, BindingRepository, SecretProviderTester, StoredSecretProviderPatch,
-    TestSecretProviderInput,
+    BindingError, BindingRepository, SecretProviderTester, TestSecretProviderInput,
 };
 use std::sync::{
     Arc,
@@ -47,7 +48,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
                                 headers.get("x-vault-token").unwrap(),
                                 "explicit-test-token"
                             );
-                            StatusCode::OK
+                            Json(json!({"data":{"id":"fixture"}}))
                         }
                     }),
                 )
@@ -77,14 +78,21 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
     let protector = Arc::new(AesGcmSecretProtector::new(&[97_u8; 32]).unwrap());
     let internal_id = Uuid::now_v7();
     let external_id = Uuid::now_v7();
-    let provider_id = Uuid::now_v7();
+    let (actor, service, provider_id) = fixture::vault(
+        &pool,
+        protector.clone(),
+        format!("http://{address}"),
+        "kv",
+        "vault-token",
+    )
+    .await;
     let internal_envelope = protector.protect(b"internal-value").unwrap();
-    let token_envelope = protector.protect(b"vault-token").unwrap();
-    sqlx::query("INSERT INTO secretproviders(id,name,providertype,configuration) VALUES($1,$2,'VaultCompatibleKvV2',$3)")
-        .bind(provider_id)
-        .bind(format!("vault-{}", provider_id.simple()))
-        .bind(json!({"Address":format!("http://{address}"),"MountPath":"kv","ProtectedToken":token_envelope}))
-        .execute(&pool).await.unwrap();
+    let token_envelope: String =
+        sqlx::query_scalar("SELECT protectedconfiguration FROM credentials WHERE id=$1")
+            .bind(provider_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     sqlx::query(
         "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
     )
@@ -99,7 +107,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,providerid,externalpath,externalkey,externalversion) VALUES($1,$2,'VaultCompatibleKvV2',$3,'apps/citadel','TOKEN',1)")
+    sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,credentialid,externalpath,externalkey,externalversion) VALUES($1,$2,'VaultCompatibleKvV2',$3,'apps/citadel','TOKEN',1)")
         .bind(external_id).bind(format!("EXTERNAL_{}", external_id.simple())).bind(provider_id).execute(&pool).await.unwrap();
 
     for id in [internal_id, external_id] {
@@ -129,19 +137,9 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
             .as_str(),
         "external-value"
     );
-    let stored: serde_json::Value = serde_json::from_str(
-        &sqlx::query_scalar::<_, String>("SELECT configuration FROM secretproviders WHERE id=$1")
-            .bind(provider_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-    )
-    .unwrap();
-    assert_ne!(stored["ProtectedToken"], "vault-token");
-
+    assert!(!token_envelope.contains("vault-token"));
     let mut test = TestSecretProviderInput {
-        provider_id: Some(provider_id),
-        name: None,
+        credential_id: Some(provider_id),
         address: format!("http://{address}/trap"),
         mount_path: "kv".into(),
         token: None,
@@ -151,9 +149,32 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         Err(BindingError::Validation(_))
     ));
     assert_eq!(trap_requests.load(Ordering::SeqCst), 0);
+    test.mount_path = "m".repeat(129);
+    test.token = Some("invalid token".into());
+    assert!(matches!(
+        resolver.test_connection(&test).await,
+        Err(BindingError::Validation(_))
+    ));
     test.token = Some("explicit-test-token".into());
     assert!(resolver.test_connection(&test).await.unwrap().success);
     assert_eq!(trap_requests.load(Ordering::SeqCst), 1);
+    test.mount_path = "m".repeat(513);
+    assert!(matches!(
+        resolver.test_connection(&test).await,
+        Err(BindingError::Validation(_))
+    ));
+    assert!(
+        resolver
+            .test_external(&citadel_bindings::VaultReference {
+                credential_id: provider_id,
+                external_path: " /apps/citadel/ ".into(),
+                external_key: " TOKEN ".into(),
+                external_version: Some(1),
+            })
+            .await
+            .unwrap()
+            .success
+    );
 
     let repository = PostgresBindingRepository::new(pool.clone());
     let stack_id = Uuid::now_v7();
@@ -201,23 +222,32 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
     assert_eq!(status().await, None);
     repository
         .update_external_secret(
+            actor,
             external_id,
             &citadel_bindings::ExternalSecretPatch {
+                expected: Some(
+                    sqlx::query_scalar("SELECT updatedat FROM secretdefinitions WHERE id=$1")
+                        .bind(external_id)
+                        .fetch_one(&pool)
+                        .await
+                        .unwrap(),
+                ),
+                confirm_impact: true,
+                external_key: Some(" TOKEN ".into()),
+                external_path: Some(" /apps/citadel/ ".into()),
                 name: Some(format!("RENAMED_{}", external_id.simple())),
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-    repository
-        .update_secret_provider(
+    service
+        .replace(
+            actor,
+            true,
             provider_id,
-            &StoredSecretProviderPatch {
-                name: Some(format!("renamed-{provider_id}")),
-                address: Some(format!("http://{address}/")),
-                mount_path: Some("/kv/".into()),
-                protected_token: Some(protector.protect(b"vault-token").unwrap()),
-            },
+            1,
+            fixture::material("vault-token"),
         )
         .await
         .unwrap();
@@ -226,46 +256,52 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         ("kv2", Some("Changed"), "second-value"),
         ("kv", None, "external-value"),
     ] {
-        repository
-            .update_secret_provider(
+        let current = service.get(actor, true, provider_id).await.unwrap();
+        service
+            .configure_vault(
+                actor,
+                true,
                 provider_id,
-                &StoredSecretProviderPatch {
-                    address: Some(format!("http://{address}")),
-                    mount_path: Some(mount.into()),
-                    ..Default::default()
-                },
+                current.row_version,
+                fixture::scope(format!("http://{address}"), mount),
+                None,
+                true,
             )
             .await
             .unwrap();
         assert_eq!(resolve().await, value);
         assert_eq!(status().await.as_deref(), expected);
     }
-    // The transaction boundary enforces token replacement on address changes.
-    let patch = StoredSecretProviderPatch {
-        name: None,
-        address: Some(format!("http://{address}/trap")),
-        mount_path: None,
-        protected_token: None,
-    };
+    let current = service.get(actor, true, provider_id).await.unwrap();
+    let changed = fixture::scope(format!("http://{address}/trap"), "kv");
     assert!(matches!(
-        repository.update_secret_provider(provider_id, &patch).await,
-        Err(BindingError::Validation(_))
+        service
+            .configure_vault(
+                actor,
+                true,
+                provider_id,
+                current.row_version,
+                changed.clone(),
+                None,
+                true
+            )
+            .await,
+        Err(citadel_credentials::CredentialError::Validation(_))
     ));
     assert_eq!(
-        repository
-            .get_secret_provider(provider_id)
-            .await
-            .unwrap()
-            .address,
-        format!("http://{address}")
+        service.get(actor, true, provider_id).await.unwrap().scope,
+        current.scope
     );
-
-    let patch = StoredSecretProviderPatch {
-        protected_token: Some(protector.protect(b"explicit-test-token").unwrap()),
-        ..patch
-    };
-    repository
-        .update_secret_provider(provider_id, &patch)
+    service
+        .configure_vault(
+            actor,
+            true,
+            provider_id,
+            current.row_version,
+            changed,
+            Some(fixture::material("explicit-test-token")),
+            true,
+        )
         .await
         .unwrap();
     assert_eq!(status().await.as_deref(), Some("Changed"));
@@ -274,6 +310,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         .execute(&pool)
         .await
         .unwrap();
+    test.mount_path = "kv".into();
     test.token = None;
     assert!(resolver.test_connection(&test).await.unwrap().success);
     assert_eq!(trap_requests.load(Ordering::SeqCst), 2);
@@ -283,7 +320,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM secretproviders WHERE id=$1")
+    sqlx::query("DELETE FROM credentials WHERE id=$1")
         .bind(provider_id)
         .execute(&pool)
         .await

@@ -268,6 +268,20 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
     let binding = Uuid::now_v7();
     sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,value) VALUES($1,'Variable','FILE_HOST','Global','example')")
         .bind(binding).execute(&pool).await.unwrap();
+    let inherited_revision = {
+        use citadel_bindings::{BindingRepository, ResourceBindingScope};
+        citadel_adapters::persistence::postgres::bindings::PostgresBindingRepository::new(
+            pool.clone(),
+        )
+        .get_bindings(ResourceBindingScope::Global, None)
+        .await
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|r| r.name == "FILE_HOST")
+        .unwrap()
+        .revision
+    };
     let mut shadow = desired.clone();
     let file = &mut shadow.config_files.as_mut().unwrap()[0];
     file.content = Some("host=${FILE_HOST}".into());
@@ -284,7 +298,7 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
         name: "FILE_HOST".into(),
         value: "override".into(),
         secret: false,
-        override_inherited: true,
+        inherited_revision: Some(inherited_revision),
     }];
     let create = CreateSwarmService {
         name: format!("shadow-{suffix}"),

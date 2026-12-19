@@ -38,7 +38,7 @@ impl PostgresBuildRepository {
                     let referenced: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM buildprojects, jsonb_array_elements(buildsecrets) item WHERE id=$1 AND (item->>'secretId')::uuid=$2)")
                         .bind(source).bind(secret.secret_id).fetch_one(&mut *transaction).await.map_err(storage)?;
                     if referenced {
-                        crate::persistence::postgres::bindings::access::authorize_and_grant(
+                        crate::persistence::postgres::bindings::access::authorize_use(
                             &mut transaction,
                             secret.secret_id,
                             "Build",
@@ -47,13 +47,11 @@ impl PostgresBuildRepository {
                         )
                         .await
                         .map_err(|error| BuildError::Validation(error.to_string()))?;
-                        crate::persistence::postgres::bindings::access::grant(
+                        crate::persistence::postgres::bindings::access::grant_consumer(
                             &mut transaction,
                             secret.secret_id,
-                            citadel_bindings::SecretUseScope::Resource {
-                                resource_type: ResourceType::Build,
-                                resource_id: id,
-                            },
+                            "Build",
+                            id,
                         )
                         .await
                         .map_err(|error| BuildError::Validation(error.to_string()))?;
@@ -217,6 +215,17 @@ impl PostgresBuildRepository {
                 .bind(input.webhook.as_ref().map(sqlx::types::Json)).bind(input.timeout_seconds).bind(input.retention_run_count).bind(input.push_to_registry)
                 .fetch_optional(&mut *tx).await.map_err(database)?.ok_or_else(|| BuildError::Conflict("Build was changed, archived or is processing. Reload before saving.".into()))?;
             let project = map_project(row)?;
+            let retained = input
+                .build_secrets
+                .iter()
+                .flatten()
+                .map(|s| s.secret_id)
+                .collect::<Vec<_>>();
+            crate::persistence::postgres::bindings::lifecycle::retain_consumers(
+                &mut tx, "Build", current.id, &retained,
+            )
+            .await
+            .map_err(storage)?;
             if !metadata_only {
                 let info = if current.name != project.name {
                     citadel_activities::ActivityEventInfo::BuildRenamed {

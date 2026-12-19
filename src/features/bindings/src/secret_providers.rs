@@ -3,54 +3,50 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::BindingError;
-use crate::validate_provider;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestSecretProviderInput {
-    pub provider_id: Option<Uuid>,
-    pub name: Option<String>,
+    pub credential_id: Option<Uuid>,
     pub address: String,
     pub mount_path: String,
     pub token: Option<String>,
 }
 
-impl TestSecretProviderInput {
-    pub fn validate(&self) -> Result<(), BindingError> {
-        if self.address.len() > 512 || self.mount_path.len() > 128 {
-            return Err(BindingError::Validation(
-                "Provider address or mount path is too long.".into(),
-            ));
-        }
-        validate_provider(
-            self.name
-                .as_deref()
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or("Vault provider"),
-            &self.address,
-            &self.mount_path,
-        )
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TestExternalSecretInput {
-    pub provider_id: Uuid,
+#[derive(PartialEq)]
+pub struct VaultReference {
+    pub credential_id: Uuid,
     pub external_path: String,
     pub external_key: String,
     pub external_version: Option<i32>,
 }
 
-impl TestExternalSecretInput {
-    pub fn validate(&self) -> Result<(), BindingError> {
-        crate::validate_external_secret(
-            "EXTERNAL_SECRET_TEST",
-            self.provider_id,
-            &self.external_path,
-            &self.external_key,
-            self.external_version,
-        )
+impl VaultReference {
+    pub fn normalized(&self) -> Result<Self, BindingError> {
+        let path = self
+            .external_path
+            .trim_matches(|c: char| c == '/' || c.is_whitespace());
+        let key = self.external_key.trim();
+        if self.credential_id.is_nil()
+            || path.len() > 512
+            || path.chars().any(char::is_control)
+            || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+            || key.is_empty()
+            || key.len() > 256
+            || key.chars().any(char::is_control)
+            || self.external_version.is_some_and(|version| version <= 0)
+        {
+            return Err(BindingError::Validation(
+                "Enter a credential, a valid path and key, and a positive version if specified."
+                    .into(),
+            ));
+        }
+        Ok(Self {
+            credential_id: self.credential_id,
+            external_path: path.into(),
+            external_key: key.into(),
+            external_version: self.external_version,
+        })
     }
 }
 
@@ -77,8 +73,47 @@ pub trait SecretProviderTester: Send + Sync {
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>>;
     fn test_external<'a>(
         &'a self,
-        input: &'a TestExternalSecretInput,
+        input: &'a VaultReference,
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>>;
+}
+
+#[derive(Hash, PartialEq, Eq)]
+pub struct VaultRecord<'a> {
+    pub credential_id: Uuid,
+    pub path: &'a str,
+    pub version: Option<i32>,
+}
+
+impl VaultReference {
+    pub fn record(&self) -> VaultRecord<'_> {
+        VaultRecord {
+            credential_id: self.credential_id,
+            path: &self.external_path,
+            version: self.external_version,
+        }
+    }
+}
+
+pub struct VaultRead<'a> {
+    pub address: &'a str,
+    pub mount: &'a str,
+    pub path: &'a str,
+    pub version: Option<i32>,
+    pub token: &'a str,
+    pub fields: &'a [String],
+}
+pub type Values = Vec<zeroize::Zeroizing<String>>;
+pub trait VaultKvV2: Send + Sync {
+    fn probe<'a>(
+        &'a self,
+        address: &'a str,
+        token: &'a str,
+        supplied: bool,
+    ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>>;
+    fn read<'a>(
+        &'a self,
+        request: VaultRead<'a>,
+    ) -> BoxFuture<'a, Result<Values, crate::SecretValueError>>;
 }
 
 #[cfg(test)]
@@ -94,36 +129,39 @@ mod tests {
             (Uuid::now_v7(), "app", "key", Some(0)),
         ] {
             assert!(
-                TestExternalSecretInput {
-                    provider_id: id,
+                VaultReference {
+                    credential_id: id,
                     external_path: path.into(),
                     external_key: key.into(),
                     external_version: version
                 }
-                .validate()
+                .normalized()
                 .is_err()
             );
         }
         assert!(
-            TestExternalSecretInput {
-                provider_id: Uuid::now_v7(),
+            VaultReference {
+                credential_id: Uuid::now_v7(),
                 external_path: "app".into(),
                 external_key: "key".into(),
                 external_version: Some(1)
             }
-            .validate()
+            .normalized()
             .is_ok()
         );
     }
 
     #[test]
-    fn connection_test_does_not_require_a_new_token_but_bounds_configuration() {
-        let mut input: TestSecretProviderInput = serde_json::from_str(
-            r#"{"address":"https://vault.example.test","mountPath":"secret"}"#,
-        )
+    fn normalized_reference_uses_the_same_record_and_field_for_all_reads() {
+        let reference = VaultReference {
+            credential_id: Uuid::now_v7(),
+            external_path: " / apps/web / ".into(),
+            external_key: " password ".into(),
+            external_version: None,
+        }
+        .normalized()
         .unwrap();
-        assert!(input.validate().is_ok());
-        input.mount_path = "x".repeat(129);
-        assert!(input.validate().is_err());
+        assert_eq!(reference.record().path, "apps/web");
+        assert_eq!(reference.external_key, "password");
     }
 }

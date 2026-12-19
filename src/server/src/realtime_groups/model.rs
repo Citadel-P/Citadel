@@ -104,11 +104,14 @@ impl Group {
         if event.resource_type == "Binding" {
             return matches!(
                 event.event_kind,
-                "resourceBindingChanged" | "secretDefinitionChanged" | "secretProviderChanged"
-            ) && matches!(
-                self.topic(),
-                Topic::Deployment(_) | Topic::Stack(_) | Topic::SwarmService(_)
-            ) && event.affects_resource(self.id());
+                "resourceBindingChanged" | "secretDefinitionChanged"
+            ) && match self.topic() {
+                Topic::Bindings => event.resource_id.is_nil(),
+                Topic::Deployment(_) | Topic::Stack(_) | Topic::SwarmService(_) => {
+                    event.affects_resource(self.id())
+                }
+                _ => false,
+            };
         }
         if event.resource_type == "Tag" {
             let kind = match self.topic() {
@@ -400,6 +403,7 @@ impl Group {
             }
             // Association mutations publish a Credential event after commit.
             // Routine Git syncs must not reload every open credential picker.
+            Topic::Bindings => false,
             Topic::Credentials => event.resource_type == "Credential",
             Topic::Registries => event.resource_type == "Registry",
             Topic::GitRepo(..) | Topic::GitRepositories => event.resource_type == "GitRepository",
@@ -951,11 +955,7 @@ mod tests {
         };
         for kind in ["deployment", "stack", "swarm-service"] {
             let group = Group::parse(&format!("{kind}:{id}")).unwrap();
-            for change in [
-                "resourceBindingChanged",
-                "secretDefinitionChanged",
-                "secretProviderChanged",
-            ] {
+            for change in ["resourceBindingChanged", "secretDefinitionChanged"] {
                 event.event_kind = change;
                 event.resource_id = id;
                 assert!(group.affected_by(&event));
@@ -1014,6 +1014,26 @@ mod tests {
             event.platform_id = None;
             assert!(group.affected_by(&event));
         }
+    }
+
+    #[test]
+    fn global_bindings_ignore_private_workload_changes() {
+        let group = Group::parse("bindings").unwrap();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: None,
+            resource_type: "Binding",
+            resource_id: Uuid::nil(),
+            event_kind: "resourceBindingChanged",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        assert!(group.affected_by(&event));
+        event.event_kind = "secretDefinitionChanged";
+        assert!(group.affected_by(&event));
+        event.resource_id = Uuid::now_v7();
+        assert!(!group.affected_by(&event));
     }
 
     #[test]

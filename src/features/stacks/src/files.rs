@@ -887,6 +887,7 @@ mod tests {
                 &claim,
                 &used,
                 &crate::ResolvedStackBindings {
+                    evidence: Default::default(),
                     entries: vec![entry],
                 },
             )

@@ -207,6 +207,7 @@ pub struct StackBinding {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedStackBindings {
+    pub evidence: citadel_primitives::environment::BindingEvidence,
     pub entries: Vec<StackBinding>,
 }
 

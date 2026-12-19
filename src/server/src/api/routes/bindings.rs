@@ -1,21 +1,17 @@
 use crate::{
     api::{
         error::{ApiError, HttpResult, api_result, no_store},
-        request_validation::invalid_json,
         resource_access::{
             authorize_global, authorize_resource, capabilities, publish_resource_change,
             require_actor,
         },
         resources::bindings::{
             requests::{
-                ExternalSecretInput, ExternalSecretPatch, InternalSecretInput, NewResourceBinding,
-                ResourceBindingInput, SecretProviderInput, SecretProviderPatch, SecretScopeQuery,
+                AccessTest, BindingInput, BindingSourceInput, DeleteBinding, ExternalSecretInput,
+                ExternalSecretPatch, InternalSecretInput, SecretScopeQuery,
             },
             spec::ResourceBindingScope,
-            views::{
-                GlobalBindingsResponse, ResourceBindingsView, SecretDefinitionsResponse,
-                SecretProvidersResponse,
-            },
+            views::{GlobalBindingsResponse, ResourceBindingsView, SecretDefinitionsResponse},
         },
     },
     openapi::router::OpenApiRouterExt,
@@ -32,7 +28,7 @@ use axum::{
     response::IntoResponse,
 };
 
-use citadel_bindings::{BindingValidation, validate_binding};
+use citadel_bindings::{BindingChange, BindingEntry, BindingSource};
 
 use citadel_identity::{ActorPrincipal, IdentityService};
 
@@ -47,6 +43,12 @@ pub struct BindingsHttpState {
     pub identity: Arc<IdentityService>,
     pub secrets: Arc<citadel_bindings::SecretService>,
     pub realtime: Option<RealtimeHub>,
+}
+
+fn invalid_json(_: JsonRejection) -> ApiError {
+    ApiError::Validation(
+        "Invalid binding or secret input. Check the source and required fields.".into(),
+    )
 }
 
 pub(crate) fn metadata_error(error: citadel_bindings::BindingError) -> ApiError {
@@ -80,17 +82,13 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Bindings
         .normalized_routes(utoipa_axum::routes!(create_external_secret))
         .normalized_routes(utoipa_axum::routes!(update_external_secret))
         .normalized_routes(utoipa_axum::routes!(delete_secret))
-        .normalized_routes(utoipa_axum::routes!(list_secret_providers))
-        .normalized_routes(utoipa_axum::routes!(create_secret_provider))
-        .normalized_routes(utoipa_axum::routes!(update_secret_provider))
-        .normalized_routes(utoipa_axum::routes!(delete_secret_provider))
         .normalized_routes(utoipa_axum::routes!(test_secret_provider))
         .normalized_routes(utoipa_axum::routes!(test_external_secret))
 }
 
 #[utoipa::path(
     post,
-    path = "/api/v1/resourceBindings/secret-providers/vault-kv2/test",
+    path = "/api/v1/credentials/vault-kv2/test",
     operation_id = "testVaultKvV2SecretProviderConnection",
     tag = "ResourceBindings",
     summary = "Test a Vault-compatible KV v2 Secret provider connection",
@@ -111,8 +109,47 @@ async fn test_secret_provider(
         JsonRejection,
     >,
 ) -> HttpResult {
-    global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let id = input.credential_id;
+    let supplied = input.token.as_deref().is_some_and(|s| !s.is_empty());
+    let authorize = || async {
+        if let Some(id) = id {
+            let (level, specific) = if supplied {
+                (
+                    PermissionLevel::Write,
+                    SpecificPermission::ManageCredentials,
+                )
+            } else {
+                (PermissionLevel::Read, SpecificPermission::Use)
+            };
+            authorize_resource(
+                &state.identity,
+                &principal,
+                ResourceType::Credential,
+                id,
+                level,
+                Some(specific),
+                &headers,
+            )
+            .await
+        } else {
+            api_result(
+                state
+                    .identity
+                    .authorize(
+                        &principal,
+                        ResourceType::Credential,
+                        PermissionLevel::Write,
+                        Some(SpecificPermission::ManageCredentials),
+                    )
+                    .await,
+                &headers,
+            )
+            .map(|_| ())
+        }
+    };
+    authorize().await?;
     let result = api_result(
         state
             .secrets
@@ -121,6 +158,7 @@ async fn test_secret_provider(
             .map_err(metadata_error),
         &headers,
     )?;
+    authorize().await?;
     Ok(no_store(Json(result).into_response()))
 }
 
@@ -130,7 +168,8 @@ async fn test_secret_provider(
     operation_id = "testExternalSecret",
     tag = "ResourceBindings",
     summary = "Test an external Secret reference",
-    request_body = crate::api::resources::bindings::requests::TestExternalSecretInput,
+    request_body = crate::api::resources::bindings::requests::AccessTest,
+    params(("scope" = Option<crate::api::resources::bindings::spec::ResourceBindingScope>, Query), ("resourceId" = Option<uuid::Uuid>, Query)),
     responses(
         (status = 200, description = "Success", body = crate::api::resources::schema_models::bindings::SecretTestResultSchema, content_type = "application/json"),
         crate::openapi::errors::ResourceErrors
@@ -139,24 +178,82 @@ async fn test_secret_provider(
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]
 async fn test_external_secret(
+    Query(query): Query<SecretScopeQuery>,
     State(state): State<BindingsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
     headers: HeaderMap,
-    input: Result<
-        Json<crate::api::resources::bindings::requests::TestExternalSecretInput>,
-        JsonRejection,
-    >,
+    input: Result<Json<AccessTest>, JsonRejection>,
 ) -> HttpResult {
-    global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if query.target_resource_type.is_some() || query.target_resource_id.is_some() {
+        return api_result(
+            Err(ApiError::Validation("Choose a binding scope.".into())),
+            &headers,
+        );
+    }
+    let authorize = || {
+        secret_scope_authorization(
+            &state,
+            Some(Extension(principal.clone())),
+            &query,
+            PermissionLevel::Write,
+            &headers,
+        )
+    };
+    authorize().await?;
+    let saved = async |id: Uuid| -> HttpResult<citadel_bindings::SecretDefinition> {
+        let items = state
+            .secrets
+            .store()
+            .list_secret_definitions(secret_creation_scope(&query, principal.actor_id))
+            .await;
+        api_result(
+            items
+                .and_then(|rows| {
+                    rows.into_iter()
+                        .find(|r| r.id == id && r.credential_id.is_some())
+                        .ok_or(citadel_bindings::BindingError::NotFound)
+                })
+                .map_err(metadata_error),
+            &headers,
+        )
+    };
+    let (reference, evidence) = match input {
+        AccessTest::Candidate(input) => (input.into(), None),
+        AccessTest::Saved(input) => {
+            let item = saved(input.secret_id).await?;
+            (
+                citadel_bindings::VaultReference {
+                    credential_id: item.credential_id.unwrap_or_default(),
+                    external_path: item.external_path.unwrap_or_default(),
+                    external_key: item.external_key.unwrap_or_default(),
+                    external_version: item.external_version,
+                },
+                Some((item.id, item.updated_at)),
+            )
+        }
+    };
+    let id = reference.credential_id;
+    use_source(&state, &principal, id, &headers).await?;
     let result = api_result(
         state
             .secrets
-            .test_external_secret(input.into())
+            .test_external_secret(reference)
             .await
             .map_err(metadata_error),
         &headers,
     )?;
+    authorize().await?;
+    use_source(&state, &principal, id, &headers).await?;
+    if let Some((id, revision)) = evidence
+        && saved(id).await?.updated_at != revision
+    {
+        return api_result(
+            Err(ApiError::Conflict("Secret reference changed.".into())),
+            &headers,
+        );
+    }
     Ok(no_store(Json(result).into_response()))
 }
 
@@ -204,7 +301,7 @@ async fn get_global_bindings(
     operation_id = "createGlobalResourceBinding",
     tag = "ResourceBindings",
     summary = "Create a global resource binding",
-    request_body = NewResourceBinding,
+    request_body = BindingInput,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::bindings::views::ResourceBindingsView, content_type = "application/json"),
         crate::openapi::errors::CreateErrors
@@ -215,29 +312,24 @@ async fn get_global_bindings(
 async fn create_global_binding(
     State(state): State<BindingsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     headers: HeaderMap,
-    input: Result<Json<NewResourceBinding>, JsonRejection>,
+    input: Result<Json<BindingInput>, JsonRejection>,
 ) -> HttpResult {
-    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let mut input: citadel_bindings::NewResourceBinding = input.into();
-    global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
-    input.scope = Some(citadel_bindings::ResourceBindingScope::Global);
-    input.resource_id = None;
-    validate_new_binding(&input, ResourceBindingScope::Global, None, &headers)?;
-    let bindings = api_result(
-        state
-            .secrets
-            .store()
-            .create_binding(&input)
-            .await
-            .map_err(metadata_error),
+    let input = binding_input(input, script, &headers)?;
+    let principal =
+        global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    let change = prepare(
+        &state,
+        &principal,
+        citadel_bindings::ResourceBindingScope::Global,
+        None,
+        input,
+        false,
         &headers,
-    )?;
-    publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
-            .into_response(),
-    ))
+    )
+    .await?;
+    commit_binding(&state, change, &headers).await
 }
 
 #[utoipa::path(
@@ -246,7 +338,7 @@ async fn create_global_binding(
     operation_id = "updateGlobalResourceBinding",
     tag = "ResourceBindings",
     summary = "Update a global resource binding",
-    request_body = ResourceBindingInput,
+    request_body = BindingInput,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::bindings::views::ResourceBindingsView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
@@ -257,27 +349,24 @@ async fn create_global_binding(
 async fn update_global_binding(
     State(state): State<BindingsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     headers: HeaderMap,
-    input: Result<Json<ResourceBindingInput>, JsonRejection>,
+    input: Result<Json<BindingInput>, JsonRejection>,
 ) -> HttpResult {
-    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let input: citadel_bindings::ResourceBindingInput = input.into();
-    global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
-    validate_update_binding(&input, ResourceBindingScope::Global, None, &headers)?;
-    let bindings = api_result(
-        state
-            .secrets
-            .store()
-            .update_binding(&input, citadel_bindings::ResourceBindingScope::Global, None)
-            .await
-            .map_err(metadata_error),
+    let input = binding_input(input, script, &headers)?;
+    let principal =
+        global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    let change = prepare(
+        &state,
+        &principal,
+        citadel_bindings::ResourceBindingScope::Global,
+        None,
+        input,
+        true,
         &headers,
-    )?;
-    publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
-            .into_response(),
-    ))
+    )
+    .await?;
+    commit_binding(&state, change, &headers).await
 }
 
 #[utoipa::path(
@@ -286,6 +375,7 @@ async fn update_global_binding(
     operation_id = "deleteGlobalResourceBinding",
     tag = "ResourceBindings",
     summary = "Delete a global resource binding",
+    request_body = DeleteBinding,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::bindings::views::ResourceBindingsView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
@@ -299,23 +389,23 @@ async fn delete_global_binding(
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
+    input: Result<Json<DeleteBinding>, JsonRejection>,
 ) -> HttpResult {
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     let Path(id) = path_value(path, &headers)?;
-    binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers).await?;
-    let bindings = api_result(
-        state
-            .secrets
-            .store()
-            .delete_binding(id, citadel_bindings::ResourceBindingScope::Global, None)
-            .await
-            .map_err(metadata_error),
-        &headers,
-    )?;
-    publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
-            .into_response(),
-    ))
+    let principal =
+        global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    let change = BindingChange {
+        actor: principal.actor_id,
+        scope: citadel_bindings::ResourceBindingScope::Global,
+        resource_id: None,
+        id: Some(id),
+        entry: None,
+        expected: Some(input.expected),
+        inherited: input.inherited,
+        incoming: None,
+    };
+    commit_binding(&state, change, &headers).await
 }
 
 #[utoipa::path(
@@ -351,7 +441,7 @@ async fn get_resource_bindings(
     operation_id = "createResourceBinding",
     tag = "ResourceBindings",
     summary = "Create a resource binding",
-    request_body = NewResourceBinding,
+    request_body = BindingInput,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::bindings::views::ResourceBindingsView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
@@ -363,33 +453,25 @@ async fn get_resource_bindings(
 async fn create_resource_binding(
     State(state): State<BindingsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<(ResourceBindingScope, Uuid)>, PathRejection>,
     headers: HeaderMap,
-    input: Result<Json<NewResourceBinding>, JsonRejection>,
+    input: Result<Json<BindingInput>, JsonRejection>,
 ) -> HttpResult {
-    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let mut input: citadel_bindings::NewResourceBinding = input.into();
-    let (_, scope, id) =
+    let input = binding_input(input, script, &headers)?;
+    let (principal, scope, id) =
         scoped_authorization(&state, principal, path, PermissionLevel::Write, &headers).await?;
-    input.scope = Some(scope.into());
-    input.resource_id = Some(id);
-    validate_new_binding(&input, scope, Some(id), &headers)?;
-    let bindings = api_result(
-        state
-            .secrets
-            .store()
-            .create_binding(&input)
-            .await
-            .map_err(metadata_error),
+    let change = prepare(
+        &state,
+        &principal,
+        scope.into(),
+        Some(id),
+        input,
+        false,
         &headers,
-    )?;
-    if let Some(hub) = &state.realtime {
-        hub.publish_resource_change("Binding", id, "resourceBindingChanged");
-    }
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
-            .into_response(),
-    ))
+    )
+    .await?;
+    commit_binding(&state, change, &headers).await
 }
 
 #[utoipa::path(
@@ -398,7 +480,7 @@ async fn create_resource_binding(
     operation_id = "updateResourceBinding",
     tag = "ResourceBindings",
     summary = "Update a resource binding",
-    request_body = ResourceBindingInput,
+    request_body = BindingInput,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::bindings::views::ResourceBindingsView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
@@ -410,31 +492,25 @@ async fn create_resource_binding(
 async fn update_resource_binding(
     State(state): State<BindingsHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     path: Result<Path<(ResourceBindingScope, Uuid)>, PathRejection>,
     headers: HeaderMap,
-    input: Result<Json<ResourceBindingInput>, JsonRejection>,
+    input: Result<Json<BindingInput>, JsonRejection>,
 ) -> HttpResult {
-    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let input: citadel_bindings::ResourceBindingInput = input.into();
-    let (_, scope, id) =
+    let input = binding_input(input, script, &headers)?;
+    let (principal, scope, id) =
         scoped_authorization(&state, principal, path, PermissionLevel::Write, &headers).await?;
-    validate_update_binding(&input, scope, Some(id), &headers)?;
-    let bindings = api_result(
-        state
-            .secrets
-            .store()
-            .update_binding(&input, scope.into(), Some(id))
-            .await
-            .map_err(metadata_error),
+    let change = prepare(
+        &state,
+        &principal,
+        scope.into(),
+        Some(id),
+        input,
+        true,
         &headers,
-    )?;
-    if let Some(hub) = &state.realtime {
-        hub.publish_resource_change("Binding", id, "resourceBindingChanged");
-    }
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
-            .into_response(),
-    ))
+    )
+    .await?;
+    commit_binding(&state, change, &headers).await
 }
 
 #[utoipa::path(
@@ -443,6 +519,7 @@ async fn update_resource_binding(
     operation_id = "deleteResourceBinding",
     tag = "ResourceBindings",
     summary = "Delete a resource binding",
+    request_body = DeleteBinding,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::bindings::views::ResourceBindingsView, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
@@ -456,7 +533,9 @@ async fn delete_resource_binding(
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<(ResourceBindingScope, Uuid, Uuid)>, PathRejection>,
     headers: HeaderMap,
+    input: Result<Json<DeleteBinding>, JsonRejection>,
 ) -> HttpResult {
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     let Path((scope, resource_id, id)) = api_result(
         path.map_err(|error| crate::api::error::ApiError::Validation(error.to_string())),
         &headers,
@@ -471,22 +550,17 @@ async fn delete_resource_binding(
         &headers,
     )
     .await?;
-    let bindings = api_result(
-        state
-            .secrets
-            .store()
-            .delete_binding(id, scope.into(), Some(resource_id))
-            .await
-            .map_err(metadata_error),
-        &headers,
-    )?;
-    if let Some(hub) = &state.realtime {
-        hub.publish_resource_change("Binding", resource_id, "resourceBindingChanged");
-    }
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::ResourceBindingsView::from(bindings))
-            .into_response(),
-    ))
+    let change = BindingChange {
+        actor: principal.actor_id,
+        scope: scope.into(),
+        resource_id: Some(resource_id),
+        id: Some(id),
+        entry: None,
+        expected: Some(input.expected),
+        inherited: input.inherited,
+        incoming: None,
+    };
+    commit_binding(&state, change, &headers).await
 }
 
 #[utoipa::path(
@@ -499,7 +573,7 @@ async fn delete_resource_binding(
         (status = 200, description = "Success", body = SecretDefinitionsResponse, content_type = "application/json"),
         crate::openapi::errors::ResourceErrors
     ),
-    params(("scope" = Option<crate::api::resources::bindings::spec::ResourceBindingScope>, Query), ("resourceId" = Option<uuid::Uuid>, Query), ("targetResourceType" = Option<crate::api::resources::vocabulary::ResourceTypeSchema>, Query), ("targetResourceId" = Option<uuid::Uuid>, Query)),
+    params(("includeUnassigned" = Option<bool>, Query), ("scope" = Option<crate::api::resources::bindings::spec::ResourceBindingScope>, Query), ("resourceId" = Option<uuid::Uuid>, Query), ("targetResourceType" = Option<crate::api::resources::vocabulary::ResourceTypeSchema>, Query), ("targetResourceId" = Option<uuid::Uuid>, Query)),
     security(("Bearer" = [])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]
@@ -513,7 +587,7 @@ async fn list_secrets(
     let principal =
         secret_scope_authorization(&state, principal, &query, PermissionLevel::Read, &headers)
             .await?;
-    let secrets = api_result(
+    let mut secrets = api_result(
         state
             .secrets
             .store()
@@ -522,6 +596,23 @@ async fn list_secrets(
             .map_err(metadata_error),
         &headers,
     )?;
+    if query.include_unassigned
+        && principal.is_administrator()
+        && matches!(
+            secret_creation_scope(&query, principal.actor_id),
+            citadel_bindings::SecretUseScope::Global
+        )
+    {
+        secrets.extend(api_result(
+            state
+                .secrets
+                .store()
+                .unassigned_secrets(principal.actor_id)
+                .await
+                .map_err(metadata_error),
+            &headers,
+        )?);
+    }
     let caps = capabilities(
         &state.identity,
         &principal,
@@ -530,6 +621,32 @@ async fn list_secrets(
         &headers,
     )
     .await?;
+    let ids = secrets
+        .iter()
+        .filter_map(|s| s.credential_id)
+        .collect::<Vec<_>>();
+    let grants = api_result(
+        state
+            .identity
+            .permissions_for_resources(&principal, ResourceType::Credential, &ids)
+            .await,
+        &headers,
+    )?;
+    for item in &mut secrets {
+        if let Some(id) = item.credential_id
+            && !principal.is_administrator()
+            && !(caps.can_write
+                && grants.get(&id).copied().flatten().is_some_and(|g| {
+                    g.level.grants(PermissionLevel::Read) && g.has_specific(SpecificPermission::Use)
+                }))
+        {
+            item.credential_name = None;
+            item.credential_id = None;
+            item.external_path = None;
+            item.external_key = None;
+            item.external_version = None;
+        }
+    }
     Ok(no_store(
         Json(SecretDefinitionsResponse {
             secrets: secrets.into_iter().map(Into::into).collect(),
@@ -578,7 +695,15 @@ async fn create_internal_secret(
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(&state.realtime, "Binding", "secretDefinitionChanged");
+    match secret_creation_scope(&query, principal.actor_id) {
+        citadel_bindings::SecretUseScope::Global => publish_secret_change(&state, false),
+        citadel_bindings::SecretUseScope::Resource { resource_id, .. } => {
+            if let Some(hub) = &state.realtime {
+                hub.publish_resource_change("Binding", resource_id, "secretDefinitionChanged");
+            }
+        }
+        citadel_bindings::SecretUseScope::Creator(_) => {}
+    }
     Ok(no_store(
         Json(crate::api::resources::bindings::views::SecretDefinitionView::from(secret))
             .into_response(),
@@ -607,18 +732,19 @@ async fn create_external_secret(
 ) -> HttpResult {
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     let input: citadel_bindings::ExternalSecretInput = input.into();
-    global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
-    api_result(input.validate().map_err(metadata_error), &headers)?;
+    let principal =
+        global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    use_source(&state, &principal, input.credential_id, &headers).await?;
     let secret = api_result(
         state
             .secrets
             .store()
-            .create_external_secret(&input)
+            .create_external_secret(principal.actor_id, &input)
             .await
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(&state.realtime, "Binding", "secretDefinitionChanged");
+    publish_secret_change(&state, true);
     Ok(no_store(
         Json(crate::api::resources::bindings::views::SecretDefinitionView::from(secret))
             .into_response(),
@@ -653,19 +779,24 @@ async fn update_external_secret(
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     let input: citadel_bindings::ExternalSecretPatch = input.into();
     let Path(id) = path_value(path, &headers)?;
-    binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers).await?;
+    let principal =
+        binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers)
+            .await?;
+    if let Some(credential) = input.credential_id {
+        use_source(&state, &principal, credential, &headers).await?;
+    }
     let secret = api_result(
         state
             .secrets
             .store()
-            .update_external_secret(id, &input)
+            .update_external_secret(principal.actor_id, id, &input)
             .await
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(&state.realtime, "Binding", "secretDefinitionChanged");
+    publish_secret_change(&state, secret.credential_usage_changed);
     Ok(no_store(
-        Json(crate::api::resources::bindings::views::SecretDefinitionView::from(secret))
+        Json(crate::api::resources::bindings::views::SecretDefinitionView::from(secret.value))
             .into_response(),
     ))
 }
@@ -691,171 +822,26 @@ async fn delete_secret(
     headers: HeaderMap,
 ) -> HttpResult {
     let Path(id) = path_value(path, &headers)?;
-    binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers).await?;
-    api_result(
+    let principal =
+        global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
+    let result = api_result(
         state
             .secrets
             .store()
-            .delete_secret_definition(id)
+            .delete_secret_definition(principal.actor_id, id)
             .await
             .map_err(metadata_error),
         &headers,
     )?;
+    publish_secret_change(&state, result.credential_usage_changed);
+    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+}
+
+fn publish_secret_change(state: &BindingsHttpState, credential_usage_changed: bool) {
+    if credential_usage_changed {
+        publish_resource_change(&state.realtime, "Credential", "credentialUsageChanged");
+    }
     publish_resource_change(&state.realtime, "Binding", "secretDefinitionChanged");
-    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/resourceBindings/secret-providers",
-    operation_id = "listSecretProviders",
-    tag = "ResourceBindings",
-    summary = "List Secret providers",
-    responses(
-        (status = 200, description = "Success", body = SecretProvidersResponse, content_type = "application/json"),
-        crate::openapi::errors::AccessErrors
-    ),
-    security(("Bearer" = [])),
-    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
-)]
-async fn list_secret_providers(
-    State(state): State<BindingsHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
-    headers: HeaderMap,
-) -> HttpResult {
-    global_authorization(&state, principal, PermissionLevel::Read, &headers).await?;
-    let providers = api_result(
-        state
-            .secrets
-            .store()
-            .list_secret_providers()
-            .await
-            .map_err(metadata_error),
-        &headers,
-    )?;
-    Ok(no_store(
-        Json(SecretProvidersResponse {
-            providers: providers.into_iter().map(Into::into).collect(),
-        })
-        .into_response(),
-    ))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/resourceBindings/secret-providers/vault-kv2",
-    operation_id = "createVaultKvV2SecretProvider",
-    tag = "ResourceBindings",
-    summary = "Create a Vault-compatible KV v2 Secret provider",
-    request_body = SecretProviderInput,
-    responses(
-        (status = 200, description = "Success", body = crate::api::resources::bindings::views::SecretProviderView, content_type = "application/json"),
-        crate::openapi::errors::CreateErrors
-    ),
-    security(("Bearer" = [])),
-    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
-)]
-async fn create_secret_provider(
-    State(state): State<BindingsHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
-    headers: HeaderMap,
-    input: Result<Json<SecretProviderInput>, JsonRejection>,
-) -> HttpResult {
-    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let input: citadel_bindings::SecretProviderInput = input.into();
-    global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
-    let provider = api_result(
-        state
-            .secrets
-            .create_secret_provider(input)
-            .await
-            .map_err(metadata_error),
-        &headers,
-    )?;
-    publish_resource_change(&state.realtime, "Binding", "secretProviderChanged");
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::SecretProviderView::from(provider))
-            .into_response(),
-    ))
-}
-
-#[utoipa::path(
-    patch,
-    path = "/api/v1/resourceBindings/secret-providers/vault-kv2/{id}",
-    operation_id = "updateVaultKvV2SecretProvider",
-    tag = "ResourceBindings",
-    summary = "Update a Vault-compatible KV v2 Secret provider",
-    request_body(content(
-        (SecretProviderPatch = "application/merge-patch+json"),
-        (SecretProviderPatch = "application/json")
-    )),
-    responses(
-        (status = 200, description = "Success", body = crate::api::resources::bindings::views::SecretProviderView, content_type = "application/json"),
-        crate::openapi::errors::ResourceMutationErrors
-    ),
-    params(("id" = uuid::Uuid, Path)),
-    security(("Bearer" = [])),
-    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
-)]
-async fn update_secret_provider(
-    State(state): State<BindingsHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
-    path: Result<Path<Uuid>, PathRejection>,
-    headers: HeaderMap,
-    input: Result<Json<SecretProviderPatch>, JsonRejection>,
-) -> HttpResult {
-    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let input: citadel_bindings::SecretProviderPatch = input.into();
-    let Path(id) = path_value(path, &headers)?;
-    binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers).await?;
-    let provider = api_result(
-        state
-            .secrets
-            .update_secret_provider(id, input)
-            .await
-            .map_err(metadata_error),
-        &headers,
-    )?;
-    publish_resource_change(&state.realtime, "Binding", "secretProviderChanged");
-    Ok(no_store(
-        Json(crate::api::resources::bindings::views::SecretProviderView::from(provider))
-            .into_response(),
-    ))
-}
-
-#[utoipa::path(
-    delete,
-    path = "/api/v1/resourceBindings/secret-providers/{id}",
-    operation_id = "deleteSecretProvider",
-    tag = "ResourceBindings",
-    summary = "Delete a Secret provider",
-    responses(
-        (status = 204, description = "Success"),
-        crate::openapi::errors::ResourceMutationErrors
-    ),
-    params(("id" = uuid::Uuid, Path)),
-    security(("Bearer" = [])),
-    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
-)]
-async fn delete_secret_provider(
-    State(state): State<BindingsHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
-    path: Result<Path<Uuid>, PathRejection>,
-    headers: HeaderMap,
-) -> HttpResult {
-    let Path(id) = path_value(path, &headers)?;
-    binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers).await?;
-    api_result(
-        state
-            .secrets
-            .store()
-            .delete_secret_provider(id)
-            .await
-            .map_err(metadata_error),
-        &headers,
-    )?;
-    publish_resource_change(&state.realtime, "Binding", "secretProviderChanged");
-    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }
 
 async fn global_authorization(
@@ -1031,48 +1017,133 @@ async fn authorize_scope(
     .await
 }
 
-fn validate_new_binding(
-    input: &citadel_bindings::NewResourceBinding,
-    scope: ResourceBindingScope,
-    resource_id: Option<Uuid>,
+async fn use_source(
+    state: &BindingsHttpState,
+    principal: &ActorPrincipal,
+    id: Uuid,
     headers: &HeaderMap,
 ) -> HttpResult<()> {
-    api_result(
-        validate_binding(BindingValidation {
-            name: &input.name,
-            kind: input.kind,
-            scope: scope.into(),
-            resource_id,
-            value: input.value.as_deref(),
-            secret_id: input.secret_id,
-            delivery: input.secret_delivery_mode,
-            target_path: input.target_path.as_deref(),
-        })
-        .map_err(metadata_error),
+    authorize_global(
+        &state.identity,
+        principal,
+        ResourceType::Binding,
+        PermissionLevel::Write,
         headers,
     )
+    .await?;
+    authorize_resource(
+        &state.identity,
+        principal,
+        ResourceType::Credential,
+        id,
+        PermissionLevel::Read,
+        Some(SpecificPermission::Use),
+        headers,
+    )
+    .await
 }
 
-fn validate_update_binding(
-    input: &citadel_bindings::ResourceBindingInput,
-    scope: ResourceBindingScope,
-    resource_id: Option<Uuid>,
+fn binding_input(
+    input: Result<Json<BindingInput>, JsonRejection>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     headers: &HeaderMap,
-) -> HttpResult<()> {
-    api_result(
-        validate_binding(BindingValidation {
-            name: &input.name,
-            kind: input.kind,
-            scope: scope.into(),
-            resource_id,
-            value: input.value.as_deref(),
-            secret_id: input.secret_id,
-            delivery: input.secret_delivery_mode,
-            target_path: input.target_path.as_deref(),
-        })
-        .map_err(metadata_error),
+) -> HttpResult<BindingInput> {
+    let Json(input) = api_result(input.map_err(invalid_json), headers)?;
+    if script.is_some()
+        && matches!(
+            input.source,
+            BindingSourceInput::Encrypted { .. } | BindingSourceInput::VaultKvV2 { .. }
+        )
+    {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    Ok(input)
+}
+
+async fn prepare(
+    state: &BindingsHttpState,
+    principal: &ActorPrincipal,
+    scope: citadel_bindings::ResourceBindingScope,
+    resource_id: Option<Uuid>,
+    input: BindingInput,
+    edit: bool,
+    headers: &HeaderMap,
+) -> HttpResult<BindingChange> {
+    if input.id.is_some() != edit || input.expected.is_some() != edit {
+        return api_result(
+            Err(ApiError::Validation(
+                "Editing requires a binding ID and current revision.".into(),
+            )),
+            headers,
+        );
+    }
+    let name = input.name.trim().to_owned();
+    let source = match input.source {
+        BindingSourceInput::Variable { value } => BindingSource::Variable(value),
+        BindingSourceInput::Existing { secret_id } => BindingSource::Existing(secret_id),
+        BindingSourceInput::Encrypted { value } => api_result(
+            state
+                .secrets
+                .encrypted_source(&value)
+                .map_err(metadata_error),
+            headers,
+        )?,
+        BindingSourceInput::VaultKvV2 {
+            credential_id,
+            external_path,
+            external_key,
+            external_version,
+        } => {
+            use_source(state, principal, credential_id, headers).await?;
+            BindingSource::VaultKvV2(citadel_bindings::ExternalSecretInput {
+                name: name.clone(),
+                credential_id,
+                external_path,
+                external_key,
+                external_version,
+            })
+        }
+    };
+    Ok(BindingChange {
+        actor: principal.actor_id,
+        scope,
+        resource_id,
+        id: input.id,
+        expected: input.expected,
+        inherited: input.inherited,
+        incoming: input.incoming,
+        entry: Some(BindingEntry { name, source }),
+    })
+}
+
+async fn commit_binding(
+    state: &BindingsHttpState,
+    change: BindingChange,
+    headers: &HeaderMap,
+) -> HttpResult {
+    let target = change.resource_id;
+    let result = api_result(
+        state
+            .secrets
+            .store()
+            .change_binding(change)
+            .await
+            .map_err(metadata_error),
         headers,
-    )
+    )?;
+    if result.credential_usage_changed {
+        publish_resource_change(&state.realtime, "Credential", "credentialUsageChanged");
+    }
+    if let Some(id) = target {
+        if let Some(hub) = &state.realtime {
+            hub.publish_resource_change("Binding", id, "resourceBindingChanged");
+        }
+    } else {
+        publish_resource_change(&state.realtime, "Binding", "resourceBindingChanged");
+    }
+    Ok(no_store(
+        Json(ResourceBindingsView::from(result.value)).into_response(),
+    ))
 }
 
 async fn load_bindings(

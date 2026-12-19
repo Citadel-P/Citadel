@@ -56,16 +56,12 @@ impl From<citadel_bindings::ResourceBindingScope> for ResourceBindingScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub enum SecretDeliveryMode {
     EnvironmentVariable,
-    MountedFile,
-    NativePlatformSecret,
 }
 
 impl From<SecretDeliveryMode> for citadel_bindings::SecretDeliveryMode {
     fn from(value: SecretDeliveryMode) -> Self {
         match value {
             SecretDeliveryMode::EnvironmentVariable => Self::EnvironmentVariable,
-            SecretDeliveryMode::MountedFile => Self::MountedFile,
-            SecretDeliveryMode::NativePlatformSecret => Self::NativePlatformSecret,
         }
     }
 }
@@ -74,10 +70,6 @@ impl From<citadel_bindings::SecretDeliveryMode> for SecretDeliveryMode {
     fn from(value: citadel_bindings::SecretDeliveryMode) -> Self {
         match value {
             citadel_bindings::SecretDeliveryMode::EnvironmentVariable => Self::EnvironmentVariable,
-            citadel_bindings::SecretDeliveryMode::MountedFile => Self::MountedFile,
-            citadel_bindings::SecretDeliveryMode::NativePlatformSecret => {
-                Self::NativePlatformSecret
-            }
         }
     }
 }

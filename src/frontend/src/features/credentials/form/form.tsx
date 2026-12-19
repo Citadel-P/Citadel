@@ -58,6 +58,8 @@ type Fields = {
   method: Method;
   destination: string;
   confirmed: boolean;
+  mountPath: string;
+  redirect: boolean;
   loginReady: boolean;
 };
 
@@ -101,7 +103,7 @@ export function CredentialForm(props: Props) {
     mode === 'replace',
   );
   const original = useMemo<Fields>(() => {
-    const usage = props.usage ?? (base.resource?.usage === 'Registry' ? 'Registry' : 'Git');
+    const usage = props.usage ?? usageOptions.find((o) => o.value === base.resource?.usage)?.value ?? 'Git';
     const method = base.resource?.method ?? props.method ?? methods[usage][0];
     return {
       usage,
@@ -110,23 +112,31 @@ export function CredentialForm(props: Props) {
       description: base.resource?.description ?? '',
       destination: base.resource?.destination ?? fixedHost(method) ?? props.destination ?? '',
       tagIds: [],
+      mountPath: base.resource?.mountPath ?? 'secret',
+      redirect: false,
       confirmed: false,
       loginReady: false,
     };
   }, [base.resource, props.usage, props.method, props.destination]);
   const current = { ...original, ...update };
   const { usage, method, destination } = current;
+  const vault = method === Method.VaultKvV2;
+  const redirect =
+    vault && mode === 'replace' && (destination !== resource.destination || current.mountPath !== resource.mountPath);
+  const optional = redirect && destination === resource?.destination;
   const http = destination.trim().startsWith('http:');
   const choices = methods[usage].filter((item) => !props.destination?.startsWith('http') || item !== Method.SshKey);
   const usernameRef = useRef<HTMLInputElement>(null);
   const secretRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [pending, setPending] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const probe = useMutate('testVaultKvV2SecretProviderConnection');
   const { savePrivate: create } = useMutate('createCredential');
   const { savePrivate: replace } = useMutate('replaceCredentialMaterial');
   const client = useQueryClient();
   const navigate = useNavigate();
 
-  async function save({ name, description, tagIds, method, destination }: Fields) {
+  async function save({ name, description, tagIds, method, destination, mountPath }: Fields) {
     const field = secretRef.current;
     const login = usernameRef.current;
     setPending(true);
@@ -134,8 +144,25 @@ export function CredentialForm(props: Props) {
       const material = { username: login?.value, secret: field?.value ?? '' };
       const result =
         mode === 'replace'
-          ? await replace({ id: resource.id, data: { rowVersion: resource.rowVersion, material } })
-          : await create({ data: { name, description, method, destination, tagIds, material } });
+          ? await replace({
+              id: resource.id,
+              data: {
+                rowVersion: resource.rowVersion,
+                material: optional && !material.secret ? undefined : material,
+                ...(vault ? { destination, mountPath, confirmRedirect: redirect && current.redirect } : {}),
+              },
+            })
+          : await create({
+              data: {
+                name,
+                description,
+                method,
+                destination,
+                mountPath: vault ? mountPath : undefined,
+                tagIds,
+                material,
+              },
+            });
       if (field) field.value = '';
       if (login) login.value = '';
       await invalidateCredentials(client, [result.data.id]);
@@ -149,7 +176,24 @@ export function CredentialForm(props: Props) {
     }
   }
 
-  const blocked = disabled || pending || stale;
+  const blocked = disabled || pending || stale || testing;
+  async function testConnection(stored = false) {
+    const button = secretRef.current;
+    const token = stored ? undefined : button?.value || undefined;
+    setTesting(true);
+    try {
+      const response = await probe.savePrivate({
+        data: { credentialId: resource?.id, address: destination, mountPath: current.mountPath, token },
+      });
+      if (button && !button.isConnected) return;
+      if (response.data.success) toast.success(response.data.message);
+      else toast.info(response.data.message);
+    } catch {
+      toast.error('Connection test failed.');
+    } finally {
+      setTesting(false);
+    }
+  }
   const methodSelect = (set: (patch: Partial<Fields>) => void) => (
     <DescribedSelect<Method>
       aria-label="Method"
@@ -176,33 +220,73 @@ export function CredentialForm(props: Props) {
         id={props.inline ? 'inline-credential-destination' : undefined}
         value={destination}
         readOnly={!!fixedHost(method)}
-        onChange={(v) => set({ destination: v, confirmed: false })}
+        onChange={(v) => set({ destination: v, confirmed: false, redirect: false })}
         placeholder={
-          method === Method.SshKey
-            ? 'ssh://git.example.com:2222'
-            : usage === 'Git'
-              ? 'https://git.example.com'
-              : 'registry.example.com:5000'
+          vault
+            ? 'https://vault.example.com'
+            : method === Method.SshKey
+              ? 'ssh://git.example.com:2222'
+              : usage === 'Git'
+                ? 'https://git.example.com'
+                : 'registry.example.com:5000'
         }
       />
+      {vault && (
+        <div className="grid gap-2">
+          <Label htmlFor="vault-mount">Mount path</Label>
+          <FieldInput
+            id="vault-mount"
+            value={current.mountPath}
+            placeholder="secret"
+            onChange={(mountPath) => set({ mountPath, redirect: false })}
+          />
+          <p className="text-xs text-muted-foreground">KV v2 mount only. Leave out /v1 and /data.</p>
+        </div>
+      )}
       {http && <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />}
     </div>
   );
   const loginFields = (set: (patch: Partial<Fields>) => void) => (
-    <LoginFields
-      key={method}
-      method={method}
-      usernameRef={usernameRef}
-      secretRef={secretRef}
-      onReady={(loginReady) => {
-        if (loginReady !== current.loginReady) set({ loginReady });
-      }}
-    />
+    <>
+      {' '}
+      <LoginFields
+        optional={optional}
+        key={method}
+        method={method}
+        usernameRef={usernameRef}
+        secretRef={secretRef}
+        onReady={(loginReady) => {
+          if (loginReady !== current.loginReady) set({ loginReady });
+        }}
+      />
+      {vault && (
+        <Button
+          className="mt-2"
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={
+            blocked ||
+            !destination.trim() ||
+            !current.mountPath.trim() ||
+            (!current.loginReady && (!resource?.canUse || redirect)) ||
+            (http && !current.confirmed)
+          }
+          onClick={() => void testConnection()}>
+          Test connection
+        </Button>
+      )}
+    </>
   );
-  const canSubmit = mode === 'edit' || (current.loginReady && (mode === 'replace' || !http || current.confirmed));
+  const canSubmit =
+    mode === 'edit' ||
+    ((!vault || !!current.mountPath.trim()) &&
+      (!redirect || current.redirect) &&
+      (current.loginReady || optional) &&
+      (!http || current.confirmed));
 
   if (mode === 'replace' || props.inline) {
-    const Icon = usage === 'Git' ? CitadelIcons.GitRepository : CitadelIcons.Registry;
+    const Icon = methodIcons[method];
     const set = (patch: Partial<Fields>) => setUpdate((prev) => ({ ...prev, ...patch }));
     return (
       <form
@@ -250,7 +334,7 @@ export function CredentialForm(props: Props) {
                     className="max-w-full"
                     value={current.name}
                     onChange={(name) => set({ name })}
-                    placeholder={usage === 'Git' ? 'git-reader' : 'image-pull'}
+                    placeholder={vault ? 'production-vault' : usage === 'Git' ? 'git-reader' : 'image-pull'}
                   />
                   <p className="text-xs text-muted-foreground">{nameHint}</p>
                 </div>
@@ -269,6 +353,25 @@ export function CredentialForm(props: Props) {
                   http && <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />
                 )}
               </>
+            )}
+            {mode === 'replace' && vault && (
+              <>
+                <Label>Base URL</Label>
+                {destinationInput(set)}
+                {redirect && (
+                  <Label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={current.redirect}
+                      onChange={(e) => set({ redirect: e.target.checked })}
+                    />
+                    Redirect {resource.visibleUses} visible secret definitions. Other consumers may be affected.
+                  </Label>
+                )}
+              </>
+            )}
+            {mode === 'replace' && !vault && http && (
+              <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />
             )}
             {!disabled && loginFields(set)}
             {props.inline && (
@@ -393,7 +496,15 @@ export function CredentialForm(props: Props) {
                 key: 'method',
                 label: 'Method',
                 required: true,
-                render: (_, set) => methodSelect(set),
+                render: (_, set) =>
+                  vault ? (
+                    <span className="flex h-9 items-center gap-2">
+                      <CitadelIcons.Credential className="size-4" />
+                      {methodLabels[method]}
+                    </span>
+                  ) : (
+                    methodSelect(set)
+                  ),
               }),
             ],
           }),
@@ -401,11 +512,13 @@ export function CredentialForm(props: Props) {
             key: 'destination',
             label: 'Destination',
             required: true,
-            description: fixedHost(method)
-              ? 'This registry has a fixed host.'
-              : usage === 'Registry'
-                ? 'Enter the registry host and optional port. Set the image namespace on the registry.'
-                : 'Include the scheme, host and optional port. Leave out the repository path.',
+            description: vault
+              ? 'Enter the base URL, including any reverse proxy prefix.'
+              : fixedHost(method)
+                ? 'This registry has a fixed host.'
+                : usage === 'Registry'
+                  ? 'Enter the registry host and optional port. Set the image namespace on the registry.'
+                  : 'Include the scheme, host and optional port. Leave out the repository path.',
             validate: (value) => (value.trim() ? null : 'Enter a destination.'),
             render: (_, set) => destinationInput(set),
           }),
@@ -437,7 +550,21 @@ export function CredentialForm(props: Props) {
         render: () => (
           <Authentication
             resource={resource}
-            actions={resource.canReplace && !disabled && <ReplaceCredential resource={resource} />}
+            actions={
+              <div className="flex flex-wrap gap-2">
+                {vault && resource.canUse && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={testing || stale}
+                    onClick={() => void testConnection(true)}>
+                    Test connection
+                  </Button>
+                )}
+                {resource.canReplace && !disabled && <ReplaceCredential resource={resource} />}
+              </div>
+            }
           />
         ),
       }),
@@ -447,7 +574,16 @@ export function CredentialForm(props: Props) {
         label: 'Linked resources',
         labelSuffix: <Badge variant="secondary">{resource.visibleUses} visible</Badge>,
         ignoreFormDisabled: true,
-        render: () => <LinkedResources resource={resource} />,
+        render: () => (
+          <>
+            {vault && (
+              <p className="text-sm text-muted-foreground">
+                Each visible secret definition counts once, even when several workloads use it.
+              </p>
+            )}
+            <LinkedResources resource={resource} />
+          </>
+        ),
       }),
     );
   }

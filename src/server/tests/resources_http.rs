@@ -195,7 +195,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         alerts: None,
     }))
     .merge(script_http::router(ScriptHttpState {
-        identity,
+        identity:identity.clone(),
         scripts,
     }));
     assert_eq!(
@@ -944,12 +944,13 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         "GitRepoCreated"
     );
 
+    Box::pin(async {
     let binding_response = request(
         &app,
         Method::POST,
         "/api/v1/resourceBindings/global",
         Some(administrator.clone()),
-        Some(json!({"name":format!("REGION_{suffix}").to_uppercase(),"kind":"Variable","value":"eu-west"})),
+        Some(json!({"name":format!("REGION_{suffix}").to_uppercase(),"source":{"kind":"Variable","value":"eu-west"}})),
     )
     .await;
     assert_eq!(binding_response.status(), StatusCode::OK);
@@ -980,23 +981,22 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     let provider_response = request(
         &app,
         Method::POST,
-        "/api/v1/resourceBindings/secret-providers/vault-kv2",
+        "/api/v1/credentials",
         Some(administrator.clone()),
         Some(json!({
             "name":format!("provider-{suffix}"),
-            "address":"https://vault.example.test/",
+            "method":"VaultKvV2","destination":"https://vault.example.test/",
             "mountPath":"/secret/",
-            "token":"provider-token"
+            "material":{"secret":"provider-token"}
         })),
     )
     .await;
     assert_eq!(provider_response.status(), StatusCode::OK);
     let provider = response_json(provider_response).await;
     let provider_id = provider["id"].as_str().unwrap();
-    // Vault connection/reference commands require Binding.Write even though
-    // they do not persist anything. Authorization must precede provider access.
+    Box::pin(check_script_credentials(&app,&pool,identity.clone(),administrator.actor_id,credential_id,provider_id)).await;
     for uri in [
-        "/api/v1/resourceBindings/secret-providers/vault-kv2/test",
+        "/api/v1/credentials/vault-kv2/test",
         "/api/v1/resourceBindings/secrets/external/test",
     ] {
         assert_eq!(
@@ -1011,7 +1011,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
                 Method::POST,
                 uri,
                 Some(resource_actor.clone()),
-                Some(json!({}))
+                Some(if uri.contains("/credentials/"){json!({"credentialId":provider_id,"address":"https://vault.example.test","mountPath":"secret"})}else{json!({"credentialId":provider_id,"externalPath":"a","externalKey":"b"})})
             )
             .await
             .status(),
@@ -1033,31 +1033,32 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     let no_token = request(
         &app,
         Method::POST,
-        "/api/v1/resourceBindings/secret-providers/vault-kv2/test",
+        "/api/v1/credentials/vault-kv2/test",
         Some(administrator.clone()),
         Some(json!({"address":"https://vault.example.test","mountPath":"secret"})),
     )
     .await;
-    assert_eq!(no_token.status(), StatusCode::OK);
-    assert_eq!(response_json(no_token).await["success"], false);
+    assert_eq!(no_token.status(), StatusCode::BAD_REQUEST);
     let missing_provider = request(
         &app,
         Method::POST,
         "/api/v1/resourceBindings/secrets/external/test",
         Some(administrator.clone()),
-        Some(json!({"providerId":Uuid::now_v7(),"externalPath":"apps/test","externalKey":"token"})),
+        Some(
+            json!({"credentialId":Uuid::now_v7(),"externalPath":"apps/test","externalKey":"token"}),
+        ),
     )
     .await;
     assert_eq!(missing_provider.status(), StatusCode::NOT_FOUND);
-    assert_eq!(provider["address"], "https://vault.example.test");
+    assert_eq!(provider["destination"], "https://vault.example.test");
     assert!(provider.get("token").is_none());
 
     let provider_patch = request(
         &app,
         Method::PATCH,
-        &format!("/api/v1/resourceBindings/secret-providers/vault-kv2/{provider_id}"),
+        &format!("/api/v1/credentials/{provider_id}"),
         Some(administrator.clone()),
-        Some(json!({"name":format!("provider-updated-{suffix}"),"token":""})),
+        Some(json!({"name":format!("provider-updated-{suffix}"),"rowVersion":1})),
     )
     .await;
     assert_eq!(provider_patch.status(), StatusCode::OK);
@@ -1071,7 +1072,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         Some(administrator.clone()),
         Some(json!({
             "name":format!("EXTERNAL_{suffix}").to_uppercase(),
-            "providerId":provider_id,
+            "credentialId":provider_id,
             "externalPath":"services/citadel",
             "externalKey":"token",
             "externalVersion":3
@@ -1081,12 +1082,25 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     assert_eq!(external_secret_response.status(), StatusCode::OK);
     let external_secret = response_json(external_secret_response).await;
     let external_secret_id = external_secret["id"].as_str().unwrap();
+    for source in [
+        json!({"kind":"Existing","secretId":external_secret_id,"externalPath":"different"}),
+        json!({"kind":"Encrypted","value":"sentinel","credentialId":provider_id}),
+        json!({"kind":"Unknown","value":"sentinel"}),
+    ]{
+        let bad=request(&app,Method::POST,"/api/v1/resourceBindings/global",Some(administrator.clone()),Some(json!({"name":"INVALID_SOURCE","source":source}))).await;
+        assert_eq!(bad.status(),StatusCode::BAD_REQUEST);
+        assert!(!response_json(bad).await.to_string().contains("sentinel"));
+    }
+    let substituted=request(&app,Method::POST,"/api/v1/resourceBindings/secrets/external/test",Some(administrator.clone()),Some(json!({"secretId":external_secret_id,"externalPath":"changed"}))).await;
+    assert_eq!(substituted.status(),StatusCode::BAD_REQUEST);
+    let unconfirmed=request(&app,Method::PATCH,&format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),Some(administrator.clone()),Some(json!({"externalKey":"different"}))).await;
+    assert_eq!(unconfirmed.status(),StatusCode::CONFLICT);
     let external_secret_patch = request(
         &app,
         Method::PATCH,
         &format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),
         Some(administrator.clone()),
-        Some(json!({"externalKey":"rotated-token"})),
+        Some(json!({"externalKey":"rotated-token","confirmImpact":true,"expected":external_secret["updatedAt"]})),
     )
     .await;
     assert_eq!(external_secret_patch.status(), StatusCode::OK);
@@ -1101,9 +1115,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         Some(administrator.clone()),
         Some(json!({
             "name":"EXTERNAL_TOKEN",
-            "kind":"Secret",
-            "secretId":external_secret_id,
-            "secretDeliveryMode":"EnvironmentVariable"
+            "source":{"kind":"Existing","secretId":external_secret_id}
         })),
     )
     .await;
@@ -1143,7 +1155,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
             Method::DELETE,
             &format!("/api/v1/resourceBindings/global/{secret_binding_id}"),
             Some(administrator.clone()),
-            None,
+            Some(json!({"expected":secret_bindings["entries"].as_array().unwrap().iter().find(|e|e["id"]==secret_binding_id).unwrap()["revision"]})),
         )
         .await
         .status(),
@@ -1160,8 +1172,8 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         )
         .await
         .status(),
-        StatusCode::NOT_FOUND,
-        "deleting the last binding must delete its orphaned Secret definition"
+        StatusCode::NO_CONTENT,
+        "a standalone secret remains available after unbinding"
     );
     assert_eq!(
         request(
@@ -1191,15 +1203,16 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         request(
             &app,
             Method::DELETE,
-            &format!("/api/v1/resourceBindings/secret-providers/{provider_id}"),
+            "/api/v1/credentials",
             Some(administrator.clone()),
-            None,
+            Some(json!({"ids":[provider_id]})),
         )
         .await
         .status(),
         StatusCode::NO_CONTENT
     );
 
+    }).await;
     assert_eq!(
         request(
             &app,
@@ -1332,4 +1345,84 @@ async fn request_with_header(
 
 async fn response_json(response: axum::response::Response) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+}
+
+async fn check_script_credentials(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    identity: Arc<IdentityService>,
+    actor: ActorId,
+    git: &str,
+    provider: &str,
+) {
+    let script = Uuid::now_v7();
+    let run = Uuid::now_v7();
+    let attempt = Uuid::now_v7();
+    sqlx::query("INSERT INTO scripts(id,name,code,createdbyactorid,runasactorid,alertonfailure,enabled,scheduleenabled,scheduletimezone,timeoutseconds) VALUES($1,$1::text,'fixture',$2,$2,false,true,false,'UTC',30)")
+        .bind(script).bind(actor.value()).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO scriptruns(id,scriptid,scriptname,argsjson,codehash,codesnapshot,queuedat,runasactorid,status,timeoutseconds,trigger,attemptid) VALUES($1,$2,'fixture','{}','hash','fixture',now(),$3,'Running',30,'Manual',$4)")
+        .bind(run).bind(script).bind(actor.value()).bind(attempt).execute(pool).await.unwrap();
+    let token = identity
+        .issue_script_access_token(actor, run, attempt, Duration::minutes(1))
+        .await
+        .unwrap();
+    let app = app.clone().layer(axum::middleware::from_fn_with_state(
+        identity,
+        citadel_server::api::routes::authentication::authentication_middleware,
+    ));
+    let call = async |method: Method, path: &str, data: Value| {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(data.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    let base = "/api/v1/credentials";
+    for (id, expected) in [(git, StatusCode::OK), (provider, StatusCode::NOT_FOUND)] {
+        assert_eq!(
+            call(Method::GET, &format!("{base}/{id}/tags"), Value::Null)
+                .await
+                .status(),
+            expected
+        );
+    }
+    let listed = response_json(call(Method::GET, base, Value::Null).await).await;
+    assert!(listed.to_string().contains(git));
+    assert!(!listed.to_string().contains(provider));
+    assert_eq!(
+        call(Method::GET, &format!("{base}/{provider}"), Value::Null)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(Method::DELETE, base, json!({"ids":[git,provider]}))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(Method::GET, &format!("{base}/{git}"), Value::Null)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(call(Method::POST,base,json!({"name":"blocked","method":"VaultKvV2","destination":"https://vault.example.test","mountPath":"kv","material":{"secret":"fixture"}})).await.status(),StatusCode::FORBIDDEN);
+    assert_eq!(
+        call(
+            Method::POST,
+            "/api/v1/resourceBindings/global",
+            json!({"name":"BLOCKED","source":{"kind":"Encrypted","value":"fixture"}})
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
 }

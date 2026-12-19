@@ -213,6 +213,35 @@ impl ActivityEvent {
         )
     }
 
+    pub fn new_binding_event(
+        id: Uuid,
+        name: String,
+        resource: ActivityResourceType,
+        actor: ActorId,
+        action: String,
+    ) -> Result<Self, ActivityInvariantError> {
+        let info = match resource {
+            ActivityResourceType::Binding => ActivityEventInfo::BindingChanged { action },
+            ActivityResourceType::Stack => ActivityEventInfo::StackBindingChanged { action },
+            ActivityResourceType::Deployment => {
+                ActivityEventInfo::DeploymentBindingChanged { action }
+            }
+            ActivityResourceType::SwarmService => {
+                ActivityEventInfo::SwarmServiceBindingChanged { action }
+            }
+            _ => return Err(ActivityInvariantError::MismatchedResourceType),
+        };
+        Self::new_resource_event(
+            id,
+            name,
+            resource,
+            actor,
+            info,
+            ActivityStatus::Success,
+            Utc::now(),
+        )
+    }
+
     pub fn new_credential_event(
         resource_id: Uuid,
         resource_name: String,
