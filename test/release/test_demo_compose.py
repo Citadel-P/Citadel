@@ -217,10 +217,16 @@ class CanonicalConfigurationComposeTests(unittest.TestCase):
                 "CITADEL_DEV_UID=1000\nCITADEL_DEV_GID=1000\nCITADEL_DEV_DOCKER_GID=999\n"
                 "CITADEL_DEV_DOCKER_SOCKET=/tmp/custom host/docker.sock\n"
                 "CITADEL_DOCKER_SOCKET=/tmp/native.sock\nCITADEL_DATA_ROOT=/tmp/citadel-data\n"
-                "CITADEL_DEV_BINARY=/tmp/citadel-data/core\n")
+                "CITADEL_VERSION=fixture\nCITADEL_INFORMATIONAL_VERSION=fixture+sha\n")
             (root / "fixture.env").write_text(env)
             (root / "deploy/.env.development").write_text(env)
             server = self.render(root, [".devcontainer/compose.yaml", ".devcontainer/compose.wsl.yaml", "deploy/compose.development.yml"])["services"]["core"]
+            self.assertEqual(server["build"]["target"], "runtime-base")
+            self.assertEqual(server["build"]["args"]["CITADEL_CACHE_PREFIX"], "citadel-dev")
+            self.assertEqual(server["build"]["args"]["VERSION"], "fixture")
+            self.assertEqual(server["build"]["args"]["INFORMATIONAL_VERSION"], "fixture+sha")
+            self.assertEqual(server["build"]["args"]["CITADEL_COMPOSE_PROFILE"], "release")
+            self.assertFalse(any(v["target"] == "/app/citadel-server" for v in server["volumes"]))
             self.assertEqual(server["environment"]["CITADEL_DOCKER_SOCKET"], "/var/run/docker.sock")
             self.assertEqual(server["environment"]["DOCKER_HOST"], "unix:///var/run/docker.sock")
             socket = next(v for v in server["volumes"] if v["target"] == "/var/run/docker.sock")

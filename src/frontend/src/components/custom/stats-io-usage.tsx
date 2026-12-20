@@ -1,10 +1,15 @@
 import { EmptyValue } from '@/features/tags/components';
-import { useId, useMemo, type ReactNode } from 'react';
+import { useId, useMemo } from 'react';
 import dayjs from 'dayjs';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import type { ContainerStatView } from '@/api/generated/api.types';
-import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
-import { NETWORK_CHART_COLORS } from '@/components/custom/chart-series-colors';
+import {
+  compactStatsCard,
+  compactStatsContent,
+  StatsChartHeader,
+  statsChartHeight,
+  type StatsPanelOptions,
+} from '@/components/custom/stats-panel';
 import { useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Card, CardContent } from '@/components/ui/card';
@@ -12,8 +17,6 @@ import {
   CHART_ACTIVE_DOT,
   CHART_HOVER_CURSOR,
   ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
@@ -22,7 +25,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { byteTransform } from '@/lib/bytes.helper';
 import { useLocalStorage } from '@/lib/hooks';
 import { mergeStatsByCreated } from '@/lib/live-stats';
-import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
+import { statsChartData, statsValueAxis, statsTickFormat } from '@/lib/stats-chart';
 import { filterStatsRange, statsAxis } from '@/lib/stats-range';
 
 const series = {
@@ -32,14 +35,14 @@ const series = {
       delta: 'rxBytesDelta',
       rate: 'rxBytesPerSecond',
       label: 'Received',
-      theme: NETWORK_CHART_COLORS.rxBytes,
+      color: 'var(--color-teal-500)',
     },
     {
       counter: 'txBytes',
       delta: 'txBytesDelta',
       rate: 'txBytesPerSecond',
       label: 'Sent',
-      theme: NETWORK_CHART_COLORS.txBytes,
+      color: 'var(--color-orange-500)',
     },
   ],
   disk: [
@@ -48,19 +51,20 @@ const series = {
       delta: 'blockReadBytesDelta',
       rate: 'blockReadBytesPerSecond',
       label: 'Read',
-      theme: NETWORK_CHART_COLORS.rxBytes,
+      color: 'var(--color-sky-500)',
     },
     {
       counter: 'blockWriteBytes',
       delta: 'blockWriteBytesDelta',
       rate: 'blockWriteBytesPerSecond',
       label: 'Written',
-      theme: NETWORK_CHART_COLORS.txBytes,
+      color: 'var(--chart-5)',
     },
   ],
 } as const;
 
-export type IoUsageProps = {
+type IoUsageProps = {
+  kind: keyof typeof series;
   stats: Pick<
     ContainerStatView,
     | 'created'
@@ -76,13 +80,13 @@ export type IoUsageProps = {
     | 'blockWriteBytesPerSecond'
   >[];
   isLoading: boolean;
-  controls?: ReactNode;
+  panel: StatsPanelOptions;
 };
 
-export function IoUsage({ stats, isLoading, controls, kind }: IoUsageProps & { kind: keyof typeof series }) {
+export function IoUsage({ stats, isLoading, kind, panel }: IoUsageProps) {
   const bounds = useStatsChartBounds();
   const id = useId().replaceAll(':', '');
-  const [storedMode, setMode] = useLocalStorage<'accumulated' | 'throughput'>(`stats-${kind}-view`, 'accumulated');
+  const [storedMode, setMode] = useLocalStorage<'accumulated' | 'throughput'>(`stats-${kind}-view`, 'throughput');
   const mode = storedMode === 'throughput' ? 'throughput' : 'accumulated';
   const rate = mode === 'throughput';
   const fields = series[kind];
@@ -107,55 +111,69 @@ export function IoUsage({ stats, isLoading, controls, kind }: IoUsageProps & { k
   }, [stats, bounds, fields, rate]);
   const config = useMemo(
     () =>
-      Object.fromEntries(
-        fields.map((field) => [field.counter, { label: field.label, theme: field.theme }]),
-      ) satisfies ChartConfig,
+      Object.fromEntries(fields.map(({ counter, label, color }) => [counter, { label, color }])) satisfies ChartConfig,
     [fields],
   );
   const unavailable = !usage.data.some((point) => fields.some((field) => point[field.counter] != null));
   const title = kind === 'network' ? 'Network Usage' : 'Disk I/O';
 
   return isLoading ? (
-    <Skeleton className="h-56.25 w-full rounded-xl" />
+    <Skeleton className="h-80 w-full rounded-lg" />
   ) : (
-    <Card className={statsPanelClassName}>
-      <StatsPanelHeader
+    <Card className={compactStatsCard}>
+      <StatsChartHeader
+        panel={panel}
         title={title}
         description={
           rate ? 'Transfer rate · totals cover the selected period' : 'Traffic recorded over the selected period'
         }
         controls={
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl
-              aria-label={`${title} view`}
-              value={mode}
-              onValueChange={(value) => setMode(value as typeof mode)}
-              options={[
-                { value: 'accumulated', label: 'Accumulated' },
-                { value: 'throughput', label: 'Throughput' },
-              ]}
-            />
-            {controls}
-          </div>
-        }>
-        {fields.map((field, index) => (
-          <StatsSummaryItem
-            key={field.counter}
-            label={field.label}
-            value={usage.totals[index] == null ? <EmptyValue /> : byteTransform(usage.totals[index], 2)}
+          <SegmentedControl
+            aria-label={`${title} view`}
+            value={mode}
+            onValueChange={(value) => setMode(value as typeof mode)}
+            options={[
+              { value: 'accumulated', label: 'Accumulated' },
+              { value: 'throughput', label: 'Throughput' },
+            ]}
           />
-        ))}
-      </StatsPanelHeader>
-      <CardContent className="px-2 sm:px-6">
+        }
+        metrics={fields.map((field, index) => {
+          const total = usage.totals[index];
+          const speed = usage.data.at(-1)?.[field.counter];
+          return {
+            label: field.label,
+            color: field.color,
+            value: rate ? (
+              <>
+                {speed == null ? <EmptyValue /> : `${byteTransform(speed, 2)}/s`}{' '}
+                <span className="text-xs font-normal text-muted-foreground @max-[26rem]/header:block @min-[26rem]/header:ml-2">
+                  {total == null ? '—' : byteTransform(total, 2)} total
+                </span>
+              </>
+            ) : total == null ? (
+              <EmptyValue />
+            ) : (
+              byteTransform(total, 2)
+            ),
+          };
+        })}
+      />
+      <CardContent className={compactStatsContent}>
         {unavailable ? (
-          <div className="flex h-62.5 items-center justify-center text-center text-sm text-muted-foreground">
+          <div
+            className={`flex ${statsChartHeight(panel)} items-center justify-center px-4 text-center text-sm text-muted-foreground`}>
             {kind === 'disk' && !stats.some((stat) => stat.blockReadBytes != null || stat.blockWriteBytes != null)
               ? 'Disk I/O is not reported in the selected period.'
               : 'Not enough measurements in this period. At least two observations are needed.'}
           </div>
         ) : (
-          <ChartContainer config={config} className="aspect-auto h-62.5 w-full">
-            <AreaChart data={statsChartData(usage.data, bounds)} accessibilityLayer>
+          <ChartContainer config={config} className={`aspect-auto w-full ${statsChartHeight(panel)}`}>
+            <AreaChart
+              syncMethod="value"
+              syncId={panel.syncId}
+              data={statsChartData(usage.data, bounds)}
+              accessibilityLayer>
               <defs>
                 {fields.map((field) => (
                   <linearGradient key={field.counter} id={`${id}-${field.counter}`} x1="0" y1="0" x2="0" y2="1">
@@ -167,22 +185,20 @@ export function IoUsage({ stats, isLoading, controls, kind }: IoUsageProps & { k
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
               <YAxis {...statsValueAxis(rate ? 'bytesPerSecond' : 'bytes')} />
               <XAxis
-                {...statsAxis(bounds)}
+                {...statsAxis(panel.domain)}
                 dataKey="created"
                 tickLine={false}
                 axisLine={false}
                 tickMargin={8}
                 minTickGap={32}
-                tickFormatter={(timestamp) =>
-                  dayjs(timestamp * 1000).format(bounds && bounds.to - bounds.from > 86400 ? 'MMM D HH:mm' : 'HH:mm')
-                }
+                tickFormatter={(timestamp) => dayjs(timestamp * 1000).format(statsTickFormat(panel.domain))}
               />
               <ChartTooltip
                 cursor={CHART_HOVER_CURSOR}
                 content={
                   <ChartTooltipContent
                     labelFormatter={(_, points) =>
-                      dayjs(Number(points.at(0)?.payload.created) * 1000).format('MMM D, h:mm:ss A')
+                      dayjs(Number(points.at(0)?.payload.created) * 1000).format('MMM D, HH:mm:ss')
                     }
                     valueFormatter={(value) => `${byteTransform(Number(value), 2)}${rate ? '/s' : ''}`}
                   />
@@ -197,10 +213,10 @@ export function IoUsage({ stats, isLoading, controls, kind }: IoUsageProps & { k
                   connectNulls={false}
                   activeDot={CHART_ACTIVE_DOT}
                   fill={`url(#${id}-${field.counter})`}
+                  strokeWidth={1.6}
                   stroke={`var(--color-${field.counter})`}
                 />
               ))}
-              <ChartLegend content={<ChartLegendContent />} />
             </AreaChart>
           </ChartContainer>
         )}

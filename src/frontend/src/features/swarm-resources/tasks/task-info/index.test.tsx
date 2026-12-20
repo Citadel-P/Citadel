@@ -13,24 +13,6 @@ vi.mock('@/lib/monaco', () => ({
   MonacoEditor: ({ value }: { value: string }) => <pre>{value}</pre>,
 }));
 
-vi.mock('@/features/docker-resources/containers/container-info/container-stats', () => ({
-  ContainerStatsCharts: ({
-    resource,
-    liveStats,
-  }: {
-    resource?: { containerStat?: { cpuUsage?: number } };
-    liveStats: unknown[];
-  }) => (
-    <div>
-      <span>Memory Usage</span>
-      <span>CPU Usage</span>
-      <span>Network Usage</span>
-      <span>{resource?.containerStat?.cpuUsage?.toFixed(2)}%</span>
-      <span data-testid="task-live-stat-count">{liveStats.length}</span>
-    </div>
-  ),
-}));
-
 vi.mock('@/features/docker-resources/containers/container-info/container-exec', () => ({
   SwarmTaskExec: ({ containerId }: { containerId: string }) => <div>Terminal connected to {containerId}</div>,
 }));
@@ -75,7 +57,7 @@ describe('TaskInfoComponents', () => {
               cpuUsage: 12.5,
               rxBytes: 2048,
               txBytes: 1024,
-              created: 1,
+              created: Math.floor(Date.now() / 1000) - 60,
             },
           ],
         });
@@ -109,7 +91,9 @@ describe('TaskInfoComponents', () => {
     expect(screen.getByRole('tab', { name: 'Terminal' })).toBeDisabled();
     expect(screen.getByRole('tab', { name: 'Stats' })).toBeEnabled();
     expect(await screen.findByText('Memory Usage')).toBeVisible();
-    expect(await screen.findByText('12.50%')).toBeVisible();
+    expect(screen.getByText('No live data')).toBeVisible();
+    expect(screen.getByText('Latest').nextElementSibling).toHaveTextContent('12.50%');
+    expect(screen.getByRole('button', { name: 'Expand Disk I/O' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'web' })).toHaveAttribute(
       'href',
       `/platforms/${platformId}/services/service-1`,
@@ -129,14 +113,15 @@ describe('TaskInfoComponents', () => {
           memoryCache: 64,
           memoryLimit: 2048,
           cpuUsage: 18.75,
+          created: Math.floor(Date.now() / 1000) - 5,
           rxBytes: 4096,
           txBytes: 2048,
         },
       ]);
     });
 
-    expect(await screen.findByText('18.75%')).toBeVisible();
-    expect(screen.getByTestId('task-live-stat-count')).toHaveTextContent('1');
+    await waitFor(() => expect(screen.getByText('Current').nextElementSibling).toHaveTextContent('18.75%'));
+    expect(screen.getAllByText('Average')[0].nextElementSibling).toHaveTextContent('15.63%');
     expect(statsRequests).toBe(1);
   });
 

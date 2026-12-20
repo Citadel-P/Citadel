@@ -51,8 +51,12 @@ and [troubleshooting](/operations/troubleshooting).
 The **Stats** tab shows container CPU and memory usage, Docker storage filesystem
 capacity, **Network Usage**, and **Disk I/O**. Network and disk I/O offer
 **Accumulated** bytes and **Throughput** in bytes per second. Their summary totals
-cover the selected period in either view. Both default to **Accumulated** and
+cover the selected period in either view. Both default to **Throughput** and
 remember your selection in this browser, shared with container statistics.
+
+Use the [Stats toolbar](/operations/platform-monitoring#choose-a-time-range)
+to change the time range or pause all charts. Expand **Disk Usage** to inspect
+how the percentage of used space changed over the selected period.
 
 Traffic is calculated from changes in each container's counters before adding
 containers together. Restarting, replacing, or removing a container does not

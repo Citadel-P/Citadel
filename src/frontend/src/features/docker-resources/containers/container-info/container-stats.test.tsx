@@ -11,7 +11,6 @@ vi.mock('./stats/memory-usage', () => ({
   default: ({ stats }: { stats: ContainerStatView[] }) => <div data-testid="samples">{JSON.stringify(stats)}</div>,
 }));
 vi.mock('./stats/cpu-usage', () => ({ default: () => null }));
-vi.mock('./stats/network-usage', () => ({ default: () => null }));
 
 const stat = (created: number, cpuUsage: number) => ({ created, cpuUsage }) as ContainerStatView;
 const container = (id: string, sample: ContainerStatView) =>

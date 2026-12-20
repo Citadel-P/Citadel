@@ -17,10 +17,7 @@ RUN npm run build:image
 FROM rust@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8 AS rust-source
 
 WORKDIR /source
-ARG VERSION
-ARG INFORMATIONAL_VERSION
-ENV CITADEL_VERSION=${VERSION} \
-    CITADEL_INFORMATIONAL_VERSION=${INFORMATIONAL_VERSION}
+ARG CITADEL_CACHE_PREFIX=citadel
 COPY version.json ./version.json
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo/ ./.cargo/
@@ -31,23 +28,33 @@ COPY src/features/ ./src/features/
 COPY src/infrastructure/ ./src/infrastructure/
 COPY src/tools/build/ ./src/tools/build/
 COPY src/tools/xtask/ ./src/tools/xtask/
-WORKDIR /source
 ENV SQLX_OFFLINE=true
 
 FROM rust-source AS volume-helper-build
 # Cargo's package-cache lock lives outside these shared registry/git directories.
 RUN --mount=type=cache,id=citadel-rust-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=citadel-rust-git,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=citadel-volume-helper-target,target=/source/target,sharing=locked \
-    cargo build --locked --release -p citadel-volume-helper \
+    --mount=type=cache,id=${CITADEL_CACHE_PREFIX}-volume-helper-target,target=/source/target,sharing=locked \
+    cargo clean --locked --release -p citadel-volume-helper \
+    && cargo build --locked --release -p citadel-volume-helper \
     && cp target/release/citadel-volume-helper /tmp/citadel-volume-helper
 
 FROM rust-source AS build
+ARG VERSION
+ARG INFORMATIONAL_VERSION
+ENV CITADEL_VERSION=${VERSION} \
+    CITADEL_INFORMATIONAL_VERSION=${INFORMATIONAL_VERSION}
+ARG CITADEL_COMPOSE_PROFILE=release
+ARG CARGO_BUILD_JOBS
+# Restored sources can predate cached objects. Keep third-party builds only.
 RUN --mount=type=cache,id=citadel-rust-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=citadel-rust-git,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=citadel-rust-target,target=/source/target,sharing=locked \
-    cargo build --locked --release -p citadel-server --bin citadel-server \
-    && cp target/release/citadel-server /tmp/citadel-server
+    --mount=type=cache,id=${CITADEL_CACHE_PREFIX}-rust-target,target=/source/target,sharing=locked \
+    case "$CITADEL_COMPOSE_PROFILE" in dev) output=debug ;; release) output=release ;; *) exit 2 ;; esac \
+    && cargo clean --locked --workspace --profile "$CITADEL_COMPOSE_PROFILE" \
+    && CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false \
+    cargo build --locked --profile "$CITADEL_COMPOSE_PROFILE" -p citadel-server --bin citadel-server \
+    && cp "target/$output/citadel-server" /tmp/citadel-server
 
 # Docker 29.9.2, Buildx 0.38.1 and Compose 5.6.1 (patched Go runtime).
 FROM docker.io/library/docker@sha256:5e6baf67325a79f64ed3bed6863954d5e05d0f3d4e57cbdb14809346814bbfdb AS docker-cli
@@ -59,7 +66,6 @@ RUN apk add --no-cache binutils \
 FROM postgres@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f AS pg-client
 
 # Deno 2.9.8 on Alpine 3.24 includes isolated glibc libraries for Deno and Core.
-# Keep the GNU Rust build compatible with locally built development binaries.
 FROM docker.io/denoland/deno@sha256:75749604f68aea01d39bead15fd1c86343639e44eb8c58ab051da8a924799d01 AS runtime-base
 
 WORKDIR /app
@@ -71,18 +77,6 @@ ENV MALLOC_MMAP_THRESHOLD_=131072 \
     HOME=/app \
     DENO_DIR=/app/.cache/deno
 ARG TARGETARCH
-ARG VERSION
-ARG INFORMATIONAL_VERSION
-ARG SOURCE_REVISION
-ARG PRODUCT_VERSION
-LABEL org.opencontainers.image.source="https://github.com/Citadel-P/Citadel" \
-      org.opencontainers.image.version="${PRODUCT_VERSION}" \
-      org.opencontainers.image.revision="${SOURCE_REVISION}" \
-      org.opencontainers.image.licenses="Elastic-2.0" \
-      com.citadel.informational-version="${INFORMATIONAL_VERSION}"
-LABEL com.citadel.system="true" \
-      com.citadel.system-role="core"
-
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 COPY --from=pg-client /usr/local/bin/pg_dump /usr/local/bin/pg_restore /usr/local/bin/psql /usr/local/bin/createdb /usr/local/bin/
@@ -105,9 +99,20 @@ HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=3s \
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/citadel-entrypoint"]
 CMD ["serve"]
 
-# Development stages the locally built binary and mounts it into runtime-base.
-# The default production image still contains the release binary and built UI.
-FROM runtime-base AS final
 COPY --from=build --chown=65532:0 /tmp/citadel-server /app/citadel-server
+RUN /app/citadel-server --help >/dev/null
+
+ARG INFORMATIONAL_VERSION
+ARG SOURCE_REVISION
+ARG PRODUCT_VERSION
+LABEL org.opencontainers.image.source="https://github.com/Citadel-P/Citadel" \
+      org.opencontainers.image.version="${PRODUCT_VERSION}" \
+      org.opencontainers.image.revision="${SOURCE_REVISION}" \
+      org.opencontainers.image.licenses="Elastic-2.0" \
+      com.citadel.informational-version="${INFORMATIONAL_VERSION}"
+LABEL com.citadel.system="true" \
+      com.citadel.system-role="core"
+
+FROM runtime-base AS final
 COPY --from=frontend-build /source/src/frontend/dist /app/wwwroot
 ENV CITADEL_STATIC_ROOT=/app/wwwroot

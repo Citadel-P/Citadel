@@ -176,6 +176,46 @@ export function prepareDashboard({ routes, fixture, id, platform, capturedAt }) 
   return name;
 }
 
+// One hour of Storefront requests with a few busier intervals and a background export.
+function statsHistory(fixture, capturedAt, containerId) {
+  const counters = {};
+  return Array.from({ length: 361 }, (_, i) => {
+    const pulse = (center, width) => Math.exp(-(((i - center) / width) ** 2));
+    const traffic = 0.6 + 0.22 * Math.sin(i / 12) + 0.13 * Math.cos(i / 4) +
+      pulse(52, 12) + 1.8 * pulse(138, 22) + 0.7 * pulse(211, 7) + 1.3 * pulse(286, 28);
+    const load = traffic * (1 + 0.19 * Math.sin(i * 2.3) + 0.12 * Math.cos(i * 0.7));
+    const batch = pulse(87, 6) + 1.6 * pulse(235, 13) + 0.8 * pulse(326, 7);
+    const io = {};
+    for (const [field, rate] of Object.entries({
+      rxBytes: 59000 * load + 18000 * batch,
+      txBytes: 121000 * traffic + 21000 * (1 + Math.cos(i * 1.4)),
+      blockReadBytes: 31000 * load + 210000 * batch,
+      blockWriteBytes: 63000 * load + 93000 * (i % 40 < 5 ? 1 : 0) + 119000 * batch,
+    })) {
+      const speed = Math.round(rate * (containerId ? 1 : 3.5));
+      io[field + "PerSecond"] = speed;
+      io[field + "Delta"] = speed * 10;
+      io[field] = counters[field] = (counters[field] ?? 0) + speed * 10;
+    }
+    const created = capturedAt / 1000 - (360 - i) * 10;
+    const memory = 284 + i * 0.22 + 16 * traffic + 28 * batch - (i > 173 ? 42 : 0);
+    if (containerId) return fixture("ContainerStatView", {
+      created, containerId, ...io,
+      cpuUsage: 6 + 19 * load + 17 * batch,
+      memoryActive: Math.round(memory * 1024 ** 2),
+      memoryLimit: 1024 ** 3,
+    });
+    const diskTotalBytes = 512 * 1024 ** 3;
+    const diskUsedBytes = Math.round((160 + i / 360) * 1024 ** 3);
+    return fixture("PlatformStatView", {
+      created, ...io,
+      cpuUsage: 5 + 9 * load + 7 * batch,
+      memoryUsage: 15 + memory / 48,
+      diskTotalBytes, diskUsedBytes, diskUsage: 100 * diskUsedBytes / diskTotalBytes,
+    });
+  });
+}
+
 export function prepareReadme({ routes, lookups, fixture, id, caps, version, capturedAt }) {
   routes["/application/info"].version = version;
   routes["/application/info"].realtimeTransport = "WebSocketV1";
@@ -248,18 +288,7 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
   routes["/platforms"] = { platforms, capabilities: caps };
   for (const p of platforms) {
     routes[`/platforms/${p.id}`] = p;
-    const stats = Array.from({ length: 361 }, (_, step) =>
-      fixture("PlatformStatView", {
-        created: capturedAt / 1000 - (360 - step) * 10,
-        cpuUsage: 12 + 4 * Math.sin(step / 30) + 2 * Math.cos(step / 18),
-        memoryUsage: 23 + step / 300 + Math.sin(step / 54),
-        diskUsage: 31.4,
-        diskTotalBytes: 512 * 1024 ** 3,
-        diskUsedBytes: 161 * 1024 ** 3,
-        rxBytes: 250_000 + 80_000 * Math.sin(step / 24),
-        txBytes: 130_000 + 40_000 * Math.cos(step / 36),
-      }),
-    );
+    const stats = statsHistory(fixture, capturedAt);
     routes[`/platforms/${p.id}/stats`] = { stats };
   }
   lookups.Platform = platforms;
@@ -330,6 +359,19 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
     }),
   );
   routes[`/platforms/${id(1)}/containers`] = { containers, capabilities: caps };
+  const api = containers.find((container) => container.name === "storefront-api");
+  const history = statsHistory(fixture, capturedAt, api.id);
+  routes[`/containers/${api.id}`] = {
+    ...api, lastStats: history.at(-1),
+    capabilities: { ...caps, canViewStats: true, canViewLogs: true, canOpenTerminal: true, canInspect: true },
+  };
+  routes[`/containers/${api.containerId}/info`] = fixture("ContainerSummaryView", {
+    ...api,
+    platformName: platforms[0].name,
+    networks: { storefront_application: "172.21.0.3", storefront_backend: "172.22.0.2" },
+  });
+  routes[`/containers/${api.containerId}/stats`] = { stats: history };
+  const statsPath = `/platforms/${api.platformId}/containers/${api.id}#stats`;
   routes["/registries"] = {
     registries: [
       fixture("RegistryView", {
@@ -524,7 +566,7 @@ export function prepareReadme({ routes, lookups, fixture, id, caps, version, cap
       content: ":80 {\n  reverse_proxy web:3000\n}",
     },
   ]);
-  return { platforms, services, stack, preferences, dashboard, storefront };
+  return { platforms, services, stack, preferences, dashboard, storefront, statsPath };
 }
 
 export async function mockScreenshotRealtime(context, snapshots = {}) {
@@ -615,12 +657,25 @@ export async function clearSidebarHover(page, expect) {
   await expect(page.locator('[data-slot="sidebar-header"] button')).toHaveCSS("opacity", "0");
 }
 
+export async function showStats(page, expect, platform = false) {
+  const panels = page.locator('[data-slot="stats-panels"]');
+  await expect(panels.locator(".recharts-area-curve")).toHaveCount(platform ? 7 : 6);
+  await expect(panels.locator("dd").filter({ hasText: /B\/s/ })).toHaveCount(4);
+  if (!platform) {
+    const overview = page.getByRole("button", { name: /Container overview/ });
+    if (await overview.getAttribute("aria-expanded") === "true") await overview.click();
+  }
+  await showPlatformTabs(page);
+  await expect(panels.locator(".recharts-surface").last()).toBeInViewport({ ratio: 1 });
+}
+
 export async function captureReadme({
   page,
   origin,
   root,
   expect,
   data,
+  statsOnly = false,
 }) {
   for (const [name, path, ready] of [
     ["dashboard", "/", data.dashboard],
@@ -644,12 +699,19 @@ export async function captureReadme({
     ["stack-files-dark", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
     ["platform-security", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
     ["platform-security-dark", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
+    ["container-stats", data.statsPath, "CPU Usage"],
+    ["container-stats-dark", data.statsPath, "CPU Usage"],
     ["platform-stats", `/platforms/edit/${data.platforms[0].id}#stats`, "Production Docker"],
     ["platform-stats-dark", `/platforms/edit/${data.platforms[0].id}#stats`, "Production Docker"],
   ]) {
+    const stats = name.includes("-stats");
+    if (statsOnly && !stats) continue;
     const dashboard = name.startsWith("dashboard");
     const containers = name.startsWith("platform-containers");
-    await page.setViewportSize({ width: MIN_SCREENSHOT_WIDTH, height: dashboard ? 860 : containers ? 800 : 1000 });
+    const height = stats
+      ? (name.startsWith("platform-stats") ? 1360 : 900)
+      : dashboard ? 860 : containers ? 800 : 1000;
+    await page.setViewportSize({ width: MIN_SCREENSHOT_WIDTH, height });
     data.preferences.theme = name.endsWith("-dark") ? "Dark" : "Light";
     // Changing only the fragment keeps the previous theme and editor state.
     if (new URL(page.url()).pathname === new URL(path, origin).pathname)
@@ -669,10 +731,7 @@ export async function captureReadme({
     }
     if (name.startsWith("stack-files")) await showStackFiles(page, expect);
     if (name.startsWith("platform-security")) await showSecurity(page, expect);
-    if (name.startsWith("platform-stats")) {
-      await expect(page.locator(".recharts-area-curve").first()).toBeVisible();
-      await showPlatformTabs(page);
-    }
+    if (stats) await showStats(page, expect, name.startsWith("platform-stats"));
     if (containers) {
       await expect(page.getByLabel("Host details")).toContainText("Up to date");
       await expect(page.getByText("storefront-postgres", { exact: true })).toBeInViewport({ ratio: 1 });

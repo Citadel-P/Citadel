@@ -81,9 +81,17 @@ Switching targets or leaving the Terminal view disconnects the session.
 
 ## Statistics
 
-Open **Services** and choose **Stats**. Each chart can show the whole Stack
-or a single service. **Disk I/O** shows accumulated reads and writes over
-the selected period, with a **Throughput** view for transfer rates.
+Open **Services** and choose **Stats** to see CPU, memory, network and disk I/O.
+Each chart has its own service filter. For example, you can compare one
+service's CPU usage with memory usage across the whole Stack. The time range
+and pause controls apply to all four charts.
+
+With **All services** selected, memory usage is the total across services.
+**Largest service limit** shows the highest individual service limit, including
+its replicas. Select a service to see its own usage and limit.
+
+**Network Usage** and **Disk I/O** default to **Throughput**. The totals cover
+the selected period. Choose **Accumulated** to plot those totals over time.
 
 ## Interrupted commands
 

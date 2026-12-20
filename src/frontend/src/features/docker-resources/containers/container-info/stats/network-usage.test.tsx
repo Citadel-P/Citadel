@@ -1,8 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { useStatsChartBounds } from '@/components/custom/stats-chart-range';
-import NetworkUsage from './network-usage';
-import DiskUsage from './disk-usage';
+import { IoUsage } from '@/components/custom/stats-io-usage';
 
 vi.mock('@/components/custom/stats-chart-range', () => ({ useStatsChartBounds: vi.fn() }));
 vi.mock('recharts', async (importOriginal) => ({
@@ -10,6 +9,9 @@ vi.mock('recharts', async (importOriginal) => ({
   ResponsiveContainer: ({ children }: { children: ReactNode }) => children,
   AreaChart: ({ data }: { data: unknown[] }) => <output data-testid="network-series">{JSON.stringify(data)}</output>,
 }));
+
+const panel = { syncId: 'io', expanded: false, onToggle: vi.fn(), historical: false, domain: { from: 0, to: 21600 } };
+beforeEach(() => localStorage.clear());
 
 const kib = 1024;
 const sample = (created: number, received?: number, sent?: number) => ({
@@ -33,9 +35,10 @@ const chart = () =>
 it('sums server traffic buckets for the selected 15-minute, 1-hour and 6-hour window', () => {
   const now = 21600;
   const stats = [sample(0), sample(18000, 30, 60), sample(20700, 20, 40), sample(now, 9, 4)];
-  const renderChart = () => <NetworkUsage stats={stats} isLoading={false} />;
+  const renderChart = () => <IoUsage kind="network" panel={panel} stats={stats} isLoading={false} />;
   vi.mocked(useStatsChartBounds).mockReturnValue({ from: now - 900, to: now });
   const { rerender } = render(renderChart());
+  fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
   expect(screen.getByText('29 kB')).toBeVisible();
   expect(screen.getByText('44 kB')).toBeVisible();
   expect(chart().at(-1)).toEqual({ created: now, rxBytes: 29 * kib, txBytes: 44 * kib });
@@ -54,7 +57,9 @@ it('sums server traffic buckets for the selected 15-minute, 1-hour and 6-hour wi
 it('uses chronological, deduplicated buckets and excludes observations outside a historical range', () => {
   vi.mocked(useStatsChartBounds).mockReturnValue({ from: 20, to: 40 });
   render(
-    <NetworkUsage
+    <IoUsage
+      kind="network"
+      panel={panel}
       stats={[
         sample(50, 500, 900),
         sample(40, 5, 3),
@@ -66,6 +71,7 @@ it('uses chronological, deduplicated buckets and excludes observations outside a
       isLoading={false}
     />,
   );
+  fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
   expect(screen.getByText('15 kB')).toBeVisible();
   expect(screen.getByText('25 kB')).toBeVisible();
   expect(chart().map((point) => point.created)).toEqual([20, 30, 40]);
@@ -73,19 +79,22 @@ it('uses chronological, deduplicated buckets and excludes observations outside a
 
 it('distinguishes unavailable deltas from a measured zero without falling back to lifetime counters', () => {
   vi.mocked(useStatsChartBounds).mockReturnValue(undefined);
-  const { rerender } = render(<NetworkUsage stats={[]} isLoading={false} />);
+  const { rerender } = render(<IoUsage kind="network" panel={panel} stats={[]} isLoading={false} />);
   expect(screen.getAllByText('-')).toHaveLength(2);
-  rerender(<NetworkUsage stats={[sample(10)]} isLoading={false} />);
+  fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
+  rerender(<IoUsage kind="network" panel={panel} stats={[sample(10)]} isLoading={false} />);
   expect(screen.getAllByText('-')).toHaveLength(2);
   // One bucket can contain multiple raw samples: zero is a valid measurement.
-  rerender(<NetworkUsage stats={[sample(10, 0, 0)]} isLoading={false} />);
+  rerender(<IoUsage kind="network" panel={panel} stats={[sample(10, 0, 0)]} isLoading={false} />);
   expect(screen.getAllByText('0 B')).toHaveLength(2);
 });
 
 it('persists the network view across remounts while preserving period totals', () => {
   vi.mocked(useStatsChartBounds).mockReturnValue({ from: 10, to: 30 });
   const renderChart = () => (
-    <NetworkUsage
+    <IoUsage
+      kind="network"
+      panel={panel}
       stats={[
         { ...sample(10), rxBytesPerSecond: null, txBytesPerSecond: null },
         { ...sample(20, 20, 10), rxBytesPerSecond: 2 * kib, txBytesPerSecond: kib },
@@ -95,15 +104,18 @@ it('persists the network view across remounts while preserving period totals', (
     />
   );
   const { unmount } = render(renderChart());
+  expect(screen.getByRole('radio', { name: 'Throughput' })).toBeChecked();
+  fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
   expect(chart().at(-1)).toMatchObject({ rxBytes: 60 * kib, txBytes: 30 * kib });
   fireEvent.click(screen.getByRole('radio', { name: 'Throughput' }));
   expect(screen.getByRole('radio', { name: 'Throughput' })).toBeChecked();
   expect(chart().at(-1)).toMatchObject({ rxBytes: 4 * kib, txBytes: 2 * kib });
-  expect(screen.getByText('60 kB')).toBeVisible();
-  expect(screen.getByText('30 kB')).toBeVisible();
+  expect(screen.getByText('60 kB total')).toBeVisible();
+  expect(screen.getByText('30 kB total')).toBeVisible();
   unmount();
-  const disk = render(<DiskUsage stats={[]} isLoading={false} />);
-  expect(screen.getByRole('radio', { name: 'Accumulated' })).toBeChecked();
+  const disk = render(<IoUsage kind="disk" panel={panel} stats={[]} isLoading={false} />);
+  expect(screen.getByRole('radio', { name: 'Throughput' })).toBeChecked();
+  fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
   disk.unmount();
   render(renderChart());
   expect(screen.getByRole('radio', { name: 'Throughput' })).toBeChecked();
@@ -125,8 +137,10 @@ it('shows disk read/write rates and period totals, with unavailable measurements
       blockWriteBytesPerSecond: 5 * kib,
     },
   ];
-  const { unmount } = render(<DiskUsage stats={stats} isLoading={false} />);
+  const { unmount } = render(<IoUsage kind="disk" panel={panel} stats={stats} isLoading={false} />);
   expect(screen.getByText('Disk I/O')).toBeVisible();
+  expect(screen.getByRole('radio', { name: 'Throughput' })).toBeChecked();
+  fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
   expect(screen.getByText('100 kB')).toBeVisible();
   expect(screen.getByText('50 kB')).toBeVisible();
   expect(screen.getByRole('radio', { name: 'Accumulated' })).toBeChecked();
@@ -134,11 +148,11 @@ it('shows disk read/write rates and period totals, with unavailable measurements
   fireEvent.click(screen.getByRole('radio', { name: 'Throughput' }));
   expect(chart().at(-1)).toMatchObject({ blockReadBytes: 10 * kib, blockWriteBytes: 5 * kib });
   unmount();
-  const { rerender } = render(<DiskUsage stats={stats} isLoading={false} />);
+  const { rerender } = render(<IoUsage kind="disk" panel={panel} stats={stats} isLoading={false} />);
   expect(screen.getByRole('radio', { name: 'Throughput' })).toBeChecked();
   fireEvent.click(screen.getByRole('radio', { name: 'Accumulated' }));
   expect(chart().at(-1)).toMatchObject({ blockReadBytes: 100 * kib, blockWriteBytes: 50 * kib });
-  rerender(<DiskUsage stats={[sample(10)]} isLoading={false} />);
+  rerender(<IoUsage kind="disk" panel={panel} stats={[sample(10)]} isLoading={false} />);
   expect(screen.getByText(/Disk I\/O is not reported/)).toBeVisible();
   expect(screen.getAllByText('-')).toHaveLength(2);
 });

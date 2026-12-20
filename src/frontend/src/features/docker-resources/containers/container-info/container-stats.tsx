@@ -1,15 +1,11 @@
 import { ContainerStateStatus, ContainerStatView, ContainerRuntimeView } from '@/api/generated/api.types';
-import { StatsChartRange } from '@/components/custom/stats-chart-range';
+import { WorkloadStatsCharts } from './stats/workload-stats';
 import { useStatsRange, type StatsRangeState } from '@/hooks/useStatsRange';
 import { filterStatsRange, statsBucketSeconds } from '@/lib/stats-range';
 import { useRead } from '@/lib/hooks';
 import { STREAMED_STATS_QUERY_OPTIONS } from '@/lib/live-stats';
-import { appendLiveStatBucket, mergeStatsBuckets } from '@/lib/stats-buckets';
+import { appendLiveStatBucket, latestLiveStat, mergeStatsBuckets } from '@/lib/stats-buckets';
 import { useState, useMemo, useEffect, useRef } from 'react';
-import MemoryUsage from './stats/memory-usage';
-import CpuUsage from './stats/cpu-usage';
-import NetworkUsage from './stats/network-usage';
-import DiskUsage from './stats/disk-usage';
 import type { ContainerStatsResource } from './stats/types';
 
 type StatsPanelProps = {
@@ -32,24 +28,17 @@ export const ContainerStatsCharts = ({ resource, query, liveStats }: StatsPanelP
     statsBucketSeconds(query.range.bounds),
   );
   const stats = filterStatsRange(combined, query.range.bounds);
-  const chartResource = query.range.live ? resource : { ...resource, state: 'Running', containerStat: stats.at(-1) };
+  const online = resource?.state === ContainerStateStatus.Running;
   return (
-    <div data-slot="stats-panels" className="flex flex-col gap-4">
-      <StatsChartRange range={query.range} error={query.error}>
-        {!query.isLoading && stats.length === 0 ? (
-          <div className="rounded-md border border-dashed px-6 py-12 text-center text-sm text-muted-foreground">
-            No metrics recorded in this range. Try another time range.
-          </div>
-        ) : (
-          <>
-            <MemoryUsage container={chartResource} stats={stats} isLoading={query.isLoading} />
-            <CpuUsage container={chartResource} stats={stats} isLoading={query.isLoading} />
-            <NetworkUsage stats={stats} isLoading={query.isLoading} />
-            <DiskUsage stats={stats} isLoading={query.isLoading} />
-          </>
-        )}
-      </StatsChartRange>
-    </div>
+    <WorkloadStatsCharts
+      stats={stats}
+      current={online ? (resource?.containerStat ?? undefined) : undefined}
+      range={query.range}
+      isLoading={query.isLoading}
+      error={query.error}
+      online={online}
+      latest={Math.max(Number(resource?.containerStat?.created ?? 0), Number(latestLiveStat(liveStats)?.created ?? 0))}
+    />
   );
 };
 
@@ -139,7 +128,7 @@ export const ContainerStats = ({ resource }: { resource: ContainerRuntimeView | 
   const query = useContainerStatsWindow(resource?.id);
   const liveStats = useLiveStats(resource, query.range);
 
-  return <ContainerStatsCharts resource={resource} query={query} liveStats={liveStats} />;
+  return <ContainerStatsCharts key={resource?.id} resource={resource} query={query} liveStats={liveStats} />;
 };
 
 export const DeploymentStats = ({
@@ -152,5 +141,5 @@ export const DeploymentStats = ({
   const query = useDeploymentStatsWindow(deploymentId, resource?.id);
   const liveStats = useLiveStats(resource, query.range, deploymentId);
 
-  return <ContainerStatsCharts resource={resource} query={query} liveStats={liveStats} />;
+  return <ContainerStatsCharts key={deploymentId} resource={resource} query={query} liveStats={liveStats} />;
 };

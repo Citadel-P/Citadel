@@ -1,5 +1,4 @@
 # Overlay on .devcontainer/compose.yaml and compose.wsl.yaml; use dev.sh compose-up.
-# Core mounts a staged executable outside Cargo's disposable target directory.
 # Keep the existing citadel-wsl PostgreSQL service and volume.
 services:
   core:
@@ -7,6 +6,12 @@ services:
       context: ..
       dockerfile: Dockerfile
       target: runtime-base
+      args:
+        CITADEL_CACHE_PREFIX: citadel-dev
+        VERSION: "${CITADEL_VERSION:-}"
+        INFORMATIONAL_VERSION: "${CITADEL_INFORMATIONAL_VERSION:-}"
+        CITADEL_COMPOSE_PROFILE: "${CITADEL_COMPOSE_PROFILE:-release}"
+        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-2}
     restart: unless-stopped
     user: "${CITADEL_DEV_UID:?}:${CITADEL_DEV_GID:?}"
     group_add:
@@ -26,12 +31,6 @@ services:
       - "127.0.0.1:${CITADEL_HTTP_PORT:-8000}:${CITADEL_HTTP_LISTEN_PORT:-8000}"
       - "${CITADEL_DEV_EDGE_BIND_ADDRESS:-127.0.0.1}:${CITADEL_EDGE_PORT:-8001}:${CITADEL_EDGE_GRPC_LISTEN_PORT:-8001}"
     volumes:
-      - type: bind
-        source: "${CITADEL_DEV_BINARY:?}"
-        target: /app/citadel-server
-        read_only: true
-        bind:
-          create_host_path: false
       # Preserve signing keys and runtime paths used by Docker bind mounts.
       - type: bind
         source: "${CITADEL_DATA_ROOT:?}"

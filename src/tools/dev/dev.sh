@@ -110,33 +110,19 @@ configure_compose() {
   export CITADEL_DEV_UID="$(id -u)" CITADEL_DEV_GID="$(id -g)"
   export CITADEL_DEV_DOCKER_SOCKET="$CITADEL_DOCKER_SOCKET"
   export CITADEL_DEV_DOCKER_GID="$(stat -c %g "$CITADEL_DOCKER_SOCKET")"
-  local target_dir
-  target_dir="$(cd "$repo_root" && cargo metadata --locked --offline --no-deps --format-version 1 | \
-    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).target_directory))')"
   case "${CITADEL_COMPOSE_PROFILE:-release}" in
-    release) CITADEL_DEV_BUILD_BINARY="$target_dir/release/citadel-server" ;;
-    dev) CITADEL_DEV_BUILD_BINARY="$target_dir/debug/citadel-server" ;;
+    release|dev) ;;
     *) echo 'CITADEL_COMPOSE_PROFILE must be release or dev.' >&2; exit 2 ;;
   esac
-  # Docker may restart Core after `cargo clean`. Keep its executable outside the
-  # disposable target directory so a missing bind source cannot become a directory.
-  export CITADEL_DEV_BINARY="$CITADEL_DATA_ROOT/dev-bin/citadel-server"
 }
 
 compose_up() {
   configure_compose
   prepare
-  # Reuse the WSL Cargo cache instead of compiling a second tree in Docker.
-  local build_args=()
-  if [[ "${CITADEL_COMPOSE_PROFILE:-release}" == release ]]; then build_args+=(--release); fi
-  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false bash "$repo_root/src/tools/build/build.sh" "${build_args[@]}"
-  mkdir -p -m 700 -- "$(dirname -- "$CITADEL_DEV_BINARY")"
-  install -m 755 -- "$CITADEL_DEV_BUILD_BINARY" "$CITADEL_DEV_BINARY.new"
-  mv -f -- "$CITADEL_DEV_BINARY.new" "$CITADEL_DEV_BINARY"
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false bash "$repo_root/src/tools/build/generate-api.sh"
   development_compose build core
   development_compose up -d --wait --wait-timeout 90 postgres
-  # Recreate Core to remount the newly installed executable,
-  # without restarting PostgreSQL or discarding either service's data.
+  # Replace only Core after the image build succeeds.
   if ! development_compose up -d --no-deps --force-recreate --wait --wait-timeout 90 core; then
     echo 'Core failed to start. Recent Core logs:' >&2
     development_compose logs --no-color --tail 60 core >&2 || true
@@ -149,7 +135,12 @@ compose_up() {
 case "${1:-}" in
   configure) configure ;;
   prepare) prepare ;;
-  compose-up) compose_up ;;
+  compose-up)
+    if [[ -z "${CITADEL_VERSION:-}" && -z "${CITADEL_INFORMATIONAL_VERSION:-}" ]]; then
+      exec bash "$repo_root/src/tools/build/with-version.sh" bash "$repo_root/src/tools/dev/dev.sh" compose-up
+    fi
+    compose_up
+    ;;
   compose-stop) configure_compose; development_compose stop core postgres ;;
   exec)
     shift

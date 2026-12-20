@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { openNetworkMap } from "./feature-screenshots.mjs";
-import { clearSidebarHover, expectDashboardCapture, showSecurity, showStackFiles } from "./readme-screenshots.mjs";
+import { clearSidebarHover, expectDashboardCapture, showSecurity, showStackFiles, showStats } from "./readme-screenshots.mjs";
 import { saveScreenshot } from "./screenshot-output.mjs";
 
 export async function capturePortal({ page, origin, expect, data }) {
@@ -14,6 +14,7 @@ export async function capturePortal({ page, origin, expect, data }) {
   for (const theme of ["light", "dark"]) {
     data.preferences.theme = theme === "dark" ? "Dark" : "Light";
     for (const [view, route, ready] of [
+      ["monitoring", data.statsPath, "CPU Usage"],
       ["files", `/stacks/edit/${data.stack.id}#config`, "Storefront"],
       ["networks", `/stacks/edit/${data.stack.id}/`, "Storefront"],
       ["security", `/platforms/edit/${data.platforms[1].id}#security`, "Production Swarm"],
@@ -21,6 +22,7 @@ export async function capturePortal({ page, origin, expect, data }) {
     ]) {
       await page.goto(origin + route, { waitUntil: "networkidle" });
       await expect(page.getByText(ready, { exact: true }).first()).toBeVisible();
+      if (view === "monitoring") await showStats(page, expect);
       if (view === "dashboard") await expectDashboardCapture(page, expect);
       if (view === "files") await showStackFiles(page, expect);
       if (view === "security") await showSecurity(page, expect);

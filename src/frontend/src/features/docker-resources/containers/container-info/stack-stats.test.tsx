@@ -28,6 +28,8 @@ const sample = (created: number, cpuUsage: number): ContainerStatView => ({
 });
 const container = (id: string) => ({ id, name: id, state: ContainerStateStatus.Running }) as ContainerRuntimeView;
 
+beforeEach(() => localStorage.clear());
+
 it('keeps service history after containers disappear and sums live replicas once', () => {
   const history = [{ serviceName: 'web', containerIds: ['new', 'replica'], stats: [sample(101, 5), sample(111, 30)] }];
   const series = buildServiceSeries(
@@ -62,7 +64,11 @@ it('shows retained services with no current containers and refreshes membership 
     data: {
       data: {
         services: [
-          { serviceName: 'web', containerIds: [], stats: [sample(now - 60, 10)] },
+          {
+            serviceName: 'web',
+            containerIds: [],
+            stats: [{ ...sample(now - 60, 10), rxBytesPerSecond: 128, rxBytesDelta: 1280 }],
+          },
           { serviceName: 'db', containerIds: [], stats: [sample(now - 60, 20)] },
         ],
       },
@@ -75,7 +81,7 @@ it('shows retained services with no current containers and refreshes membership 
   expect(screen.getAllByTestId('chart')).toHaveLength(3);
   expect(refetch).not.toHaveBeenCalled();
   const user = userEvent.setup();
-  await user.click(screen.getAllByRole('combobox')[1]);
+  await user.click(screen.getByRole('combobox', { name: 'Memory Usage service filter' }));
   expect(screen.getByRole('option', { name: 'web' })).toBeVisible();
   expect(screen.getByRole('option', { name: 'db' })).toBeVisible();
   await user.keyboard('{Escape}');
@@ -123,9 +129,12 @@ it('shows disk traffic and throughput for the whole stack or a selected service'
 
   const disk = within(screen.getByText('Disk I/O').closest<HTMLElement>('[data-slot="card"]')!);
   const data = () => JSON.parse(disk.getByTestId('chart').getAttribute('data-samples')!).at(-1);
-  expect(data()).toMatchObject({ blockReadBytes: 50 * kib, blockWriteBytes: 10 * kib });
-
+  expect(disk.getByRole('radio', { name: 'Throughput' })).toBeChecked();
+  expect(data()).toMatchObject({ blockReadBytes: 5 * kib, blockWriteBytes: kib });
+  expect(disk.getByText('50 kB total')).toBeVisible();
   const user = userEvent.setup();
+  await user.click(disk.getByRole('radio', { name: 'Accumulated' }));
+  expect(data()).toMatchObject({ blockReadBytes: 50 * kib, blockWriteBytes: 10 * kib });
   const filter = disk.getByRole('combobox', { name: 'Disk I/O service filter' });
   await user.click(filter);
   await user.click(screen.getByRole('option', { name: 'db' }));
@@ -180,7 +189,9 @@ it('can select a service named all without selecting every service', async () =>
   await user.click(filter);
   await user.click(screen.getByRole('option', { name: 'all' }));
   expect(filter).toHaveTextContent('all');
-  const cpu = JSON.parse(screen.getAllByTestId('chart')[1].getAttribute('data-samples')!);
+  const cpu = JSON.parse(
+    within(filter.closest<HTMLElement>('[data-slot="card"]')!).getByTestId('chart').getAttribute('data-samples')!,
+  );
   expect(cpu.at(-1).cpuUsage).toBe(10);
 });
 
@@ -206,7 +217,28 @@ it('keeps current stack usage separate from the chart averages', () => {
     refetch: vi.fn(),
   } as unknown as ReturnType<typeof useRead>);
   render(<StackStats stackId="stack" containers={[{ ...container('a'), containerStat: sample(now, 42) }]} />);
-  expect(screen.getByText('42.00%')).toBeVisible();
+  expect(screen.getByText('Current').nextElementSibling).toHaveTextContent('42.00%');
+  expect(screen.getAllByText('Average')[0].nextElementSibling).toHaveTextContent('21.50%');
+});
+
+it('sums replica limits within a service and displays the largest service limit for the stack', async () => {
+  const now = Math.floor(Date.now() / 1000) - 5;
+  const services = [
+    { serviceName: 'web', containerIds: ['a', 'b'], stats: [] },
+    { serviceName: 'db', containerIds: ['c'], stats: [] },
+  ];
+  vi.mocked(useRead).mockReturnValue({
+    data: { data: { services } },
+    isLoading: false,
+    refetch: vi.fn(),
+  } as unknown as ReturnType<typeof useRead>);
+  const containers = ['a', 'b', 'c'].map((id) => ({ ...container(id), containerStat: sample(now, 1) }));
+  render(<StackStats stackId="stack" containers={containers} />);
+  expect(screen.getByText('Largest service limit').nextElementSibling).toHaveTextContent('400 B');
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('combobox', { name: 'Memory Usage service filter' }));
+  await user.click(screen.getByRole('option', { name: 'db' }));
+  expect(screen.getByText('Limit').nextElementSibling).toHaveTextContent('200 B');
 });
 
 it('preserves unknown active cache when combining live replicas', () => {
@@ -216,4 +248,43 @@ it('preserves unknown active cache when combining live replicas', () => {
   const combined = buildServiceSeries(history, [container('a'), container('b')], { a: [known], b: [unknown] }, 60);
   expect(combined[0].stats[0].memoryActiveCache).toBeNull();
   expect(combined[0].stats[0].memoryActive).toBe(200);
+});
+
+it('keeps per-chart service selection and period totals through pause, zoom and expansion', async () => {
+  const now = Math.floor(Date.now() / 1000) - 5;
+  const service = (name: string, rate: number) => ({
+    serviceName: name,
+    containerIds: [name],
+    stats: [now - 60, now - 30].map((time) => ({
+      ...sample(time, 5),
+      rxBytes: 10000000,
+      rxBytesDelta: rate * 10,
+      rxBytesPerSecond: rate,
+    })),
+  });
+  const result = (rate: number) =>
+    ({
+      data: { data: { services: [service('db', 1024), service('web', rate)] } },
+      isLoading: false,
+      refetch: vi.fn(),
+    }) as unknown as ReturnType<typeof useRead>;
+  vi.mocked(useRead).mockReturnValue(result(2048));
+  const { rerender } = render(<StackStats stackId="stack" containers={[]} />);
+  const user = userEvent.setup();
+  expect(screen.getByText('60 kB total')).toBeVisible();
+  await user.click(screen.getByRole('combobox', { name: 'Network Usage service filter' }));
+  await user.click(screen.getByRole('option', { name: 'web' }));
+  expect(screen.getByText('40 kB total')).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'CPU Usage service filter' })).toHaveTextContent('All services');
+  await user.click(screen.getByRole('button', { name: 'Pause charts' }));
+  await user.click(screen.getByRole('button', { name: 'Zoom to data' }));
+  await user.click(screen.getByRole('button', { name: 'Expand Network Usage' }));
+  vi.mocked(useRead).mockReturnValue(result(3072));
+  rerender(<StackStats stackId="stack" containers={[]} />);
+  expect(screen.queryByText('CPU Usage')).not.toBeInTheDocument();
+  expect(screen.getByText('40 kB total')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Resume charts' }));
+  expect(screen.getByText('60 kB total')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Collapse Network Usage' }));
+  expect(screen.getByRole('combobox', { name: 'Network Usage service filter' })).toHaveTextContent('web');
 });

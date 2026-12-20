@@ -104,7 +104,7 @@ For example, if the selected `.env` sets `TAG=canary` and a Stack binding sets `
 | **Missing** | Add a binding or supply the name in an environment file with **Compose interpolation** on. |
 | **Using Compose default** or **Optional** | The expression can work without a value. For example, `${TAG:-latest}` falls back to `latest`. |
 
-Default and alternative expressions don't receive inline highlights. Use `$$` to escape a dollar sign in Compose.
+When the editor finds a source for `TAG`, it highlights just the name in `${TAG:-latest}` and `${TAG-latest}`. The fallback stays plain. If Compose uses the default because no source was found, the expression stays plain too. Alternative expressions such as `${TAG:+suffix}` remain unhighlighted. Use `$$` to escape a dollar sign in Compose.
 
 ### Environment and configuration files
 

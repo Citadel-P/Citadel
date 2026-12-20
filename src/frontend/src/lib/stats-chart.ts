@@ -25,7 +25,7 @@ export const statsValueAxis = (unit: 'percent' | 'bytes' | 'bytesPerSecond') => 
   domain: [0, 'auto'] as [number, string],
   width: 68,
   tickCount: 5,
-  tick: { fontSize: 10 },
+  tick: { fontSize: 11, fill: 'var(--muted-foreground)' },
   tickLine: false,
   axisLine: false,
   tickMargin: 8,
@@ -34,3 +34,9 @@ export const statsValueAxis = (unit: 'percent' | 'bytes' | 'bytesPerSecond') => 
       ? `${Number(value.toFixed(2))}%`
       : `${byteTransform(value, 1)}${unit === 'bytesPerSecond' ? '/s' : ''}`,
 });
+
+export function statsTickFormat(bounds?: StatsBounds) {
+  if (!bounds) return 'HH:mm';
+  const span = bounds.to - bounds.from;
+  return span > 86400 ? 'MMM D HH:mm' : span < 300 ? 'HH:mm:ss' : 'HH:mm';
+}

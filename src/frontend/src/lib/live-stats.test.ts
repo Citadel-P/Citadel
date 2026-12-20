@@ -1,5 +1,11 @@
 import { statsChartData } from './stats-chart';
-import { resolveStatsRange, statsRangeQuery, filterStatsRange, statsBucketSeconds } from './stats-range';
+import {
+  resolveStatsRange,
+  statsRangeQuery,
+  statsRangeIsLive,
+  filterStatsRange,
+  statsBucketSeconds,
+} from './stats-range';
 import { mergeStatsByCreated } from './live-stats';
 
 describe('live statistics retention', () => {
@@ -9,19 +15,26 @@ describe('live statistics retention', () => {
     expect(relative).toEqual({ from: now - 900, to: now });
     expect(statsBucketSeconds(relative, now)).toBe(10);
     expect(statsBucketSeconds({ from: now - 7 * 86400, to: now }, now)).toBe(900);
-    const custom = { from: now - 7200, to: now - 3600 };
-    expect(
-      filterStatsRange(
-        [{ created: custom.from - 1 }, { created: custom.from }, { created: custom.to }, { created: now }],
-        custom,
-      ),
-    ).toEqual([{ created: custom.from }, { created: custom.to }]);
     const today = resolveStatsRange({ kind: 'today' }, now);
     expect(new Date(today.from * 1000).getHours()).toBe(0);
     expect(statsRangeQuery({ kind: 'today' }, today)).toEqual({ from: today.from });
-    const yesterday = resolveStatsRange({ kind: 'yesterday' }, now);
+    const selection = { kind: 'yesterday' } as const;
+    const yesterday = resolveStatsRange(selection, now);
     expect(yesterday.to).toBe(today.from - 1);
     expect(new Date(yesterday.from * 1000).getDate()).toBe(10);
+    expect(statsRangeQuery(selection, yesterday)).toEqual(yesterday);
+    expect(statsRangeIsLive(selection)).toBe(false);
+    expect(
+      filterStatsRange(
+        [
+          { created: yesterday.from - 1 },
+          { created: yesterday.from },
+          { created: yesterday.to },
+          { created: today.from },
+        ],
+        yesterday,
+      ),
+    ).toEqual([{ created: yesterday.from }, { created: yesterday.to }]);
 
     const history = [
       { created: 1, source: 'history' },

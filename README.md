@@ -71,6 +71,13 @@ Compare container health and resource usage, then [follow logs or open a termina
   <a href="docs/public/screenshots/platform-containers-dark.png"><img src="docs/public/screenshots/platform-containers-dark.png" alt="Production Docker host with CPU, memory and disk meters above five Storefront containers, their health and backup coverage in dark mode" width="400"></a>
 </p>
 
+[Monitor a container](https://docs.citadelplane.com/operations/platform-monitoring/) in real time or review up to seven days of history. Line up CPU spikes with changes in memory, network traffic, and disk I/O.
+
+<p align="center">
+  <a href="docs/public/screenshots/container-stats.png"><img src="docs/public/screenshots/container-stats.png" alt="One hour of CPU, memory, network traffic and disk I/O for the Storefront API container in light mode" width="400"></a>
+  <a href="docs/public/screenshots/container-stats-dark.png"><img src="docs/public/screenshots/container-stats-dark.png" alt="One hour of CPU, memory, network traffic and disk I/O for the Storefront API container in dark mode" width="400"></a>
+</p>
+
 [Open the network map](https://docs.citadelplane.com/resources/docker/networks/#explore-connections) to see which containers share your database network.
 
 <p align="center">

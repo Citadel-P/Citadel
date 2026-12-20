@@ -144,7 +144,11 @@ export function mergeStatsBuckets<T extends Stat>(history: readonly T[], live: r
 }
 
 /** Match SQL: aggregate each physical Container in time before summing replicas. */
-export function sumStatBuckets<T extends Stat>(series: readonly (readonly T[])[], seconds: number): T[] {
+export function sumStatBuckets<T extends Stat>(
+  series: readonly (readonly T[])[],
+  seconds: number,
+  memoryLimit: 'sum' | 'max' = 'sum',
+): T[] {
   const byBucket = new Map<number, T[]>();
   for (const container of series) {
     for (const stat of averageStatBuckets(container, seconds)) {
@@ -160,7 +164,8 @@ export function sumStatBuckets<T extends Stat>(series: readonly (readonly T[])[]
       let total: number | null = null;
       for (const sample of samples) {
         const value = (sample as Record<string, unknown>)[metric];
-        if (typeof value === 'number' && Number.isFinite(value)) total = (total ?? 0) + value;
+        if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+        total = metric === 'memoryLimit' && memoryLimit === 'max' ? Math.max(total ?? 0, value) : (total ?? 0) + value;
       }
       (result as Record<string, unknown>)[metric] =
         metric === 'memoryActiveCache' && samples.some((sample) => (sample as Record<string, unknown>)[metric] == null)
