@@ -1125,7 +1125,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     .await;
     assert_eq!(secret_binding_response.status(), StatusCode::OK);
     let secret_bindings = response_json(secret_binding_response).await;
-    Box::pin(check_global_binding_roles(&app, &pool, provider_id, external_secret_id)).await;
+    Box::pin(check_global_binding_roles(&app, &pool, &resource_actor, provider_id, external_secret_id)).await;
     let secret_binding_id = secret_bindings["entries"]
         .as_array()
         .unwrap()
@@ -1590,11 +1590,16 @@ async fn check_binding_usage(app: &Router, pool: &sqlx::PgPool, binding: &str, s
 async fn check_global_binding_roles(
     app: &Router,
     pool: &sqlx::PgPool,
+    resource_actor: &ActorPrincipal,
     provider_id: &str,
     secret_id: &str,
 ) {
     let global = "/api/v1/resourceBindings/global";
     let secrets = "/api/v1/resourceBindings/secrets";
+    for uri in [global, secrets] {
+        let response = request(app, Method::GET, uri, Some(resource_actor.clone()), None).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
     for role in ["Operator", "Viewer"] {
         let id = Uuid::now_v7();
         sqlx::query(
@@ -1626,18 +1631,23 @@ async fn check_global_binding_roles(
         assert_eq!(replace.status(), StatusCode::FORBIDDEN);
         for uri in [global, secrets] {
             let response = request(app, Method::GET, uri, Some(actor.clone()), None).await;
-            if role == "Viewer" {
-                assert_eq!(response.status(), StatusCode::FORBIDDEN);
-                continue;
-            }
             assert_eq!(response.status(), StatusCode::OK);
             let body = response_json(response).await;
             assert_eq!(body["capabilities"]["canRead"], true);
             assert_eq!(body["capabilities"]["canWrite"], false);
             assert_eq!(body["capabilities"]["canExecute"], false);
             assert!(!body.to_string().contains("protected-value"));
+            assert!(!body.to_string().contains("new-private-value"));
             assert!(!body.to_string().contains("provider-token"));
-            if uri == secrets {
+            if uri == global {
+                let entries = body["entries"].as_array().unwrap();
+                assert!(entries.iter().any(|entry| entry["value"] == "eu-west"));
+                assert!(
+                    entries.iter().any(|entry| {
+                        entry["secretId"] == secret_id && entry["value"].is_null()
+                    })
+                );
+            } else {
                 let secret = body["secrets"]
                     .as_array()
                     .unwrap()

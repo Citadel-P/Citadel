@@ -67,9 +67,10 @@ repository and source, is also required.
 
 ### Global Bindings
 
-Operators can open **Configuration → Bindings** to see global variable values
-and secret metadata. Secret values stay hidden. Among the built-in Roles, only
-Admin can change global bindings. Viewer has no global Bindings access.
+Viewer and Operator can open **Configuration → Bindings** to read global
+variable values and secret metadata. Secret values, Vault paths and keys stay
+hidden from these read-only roles. Among the built-in Roles, only Admin can
+change global bindings.
 
 The **Resource Bindings** capability on a Deployment, Stack or Swarm Service
 controls access to that workload's Bindings tab separately. Selecting a new

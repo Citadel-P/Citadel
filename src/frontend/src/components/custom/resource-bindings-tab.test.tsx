@@ -752,11 +752,26 @@ it('shows shared secret usage once per visible resource, without an extra saved 
     })),
   );
   const { user } = renderBindingsPage();
-  await user.click(await screen.findByRole('button', { name: 'View usage for DB_TOKEN' }));
-  expect(screen.getAllByText('frontend')).toHaveLength(1);
+  const usage = await screen.findByRole('button', { name: 'View usage for DB_TOKEN' });
+  expect(usage).toHaveTextContent('1 resource');
+  await user.click(usage);
+  const dialog = within(screen.getByRole('dialog', { name: 'Usage for DB_TOKEN' }));
+  expect(dialog.getByRole('link', { name: 'frontend (Stack)' })).toHaveAttribute('href', '/stacks/edit/s1');
   expect(screen.getByText('Shared by DB_TOKEN, BACKUP_TOKEN')).toBeVisible();
   expect(screen.getAllByRole('row')).toHaveLength(3);
   expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull();
+  await user.keyboard('{Escape}');
+  expect(usage).toHaveFocus();
+});
+
+it('explains when no binding usage is visible to the user', async () => {
+  const { user } = renderGlobalBindings(false, [{ id: 'key', name: 'REGION', kind: 'Variable' }]);
+  const usage = await screen.findByRole('button', { name: 'View usage for REGION' });
+  expect(usage).toHaveTextContent('None visible');
+  await user.click(usage);
+  const dialog = within(screen.getByRole('dialog', { name: 'Usage for REGION' }));
+  expect(dialog.getByText('No linked resources are visible to you.')).toBeVisible();
+  expect(dialog.queryByRole('link')).toBeNull();
 });
 
 it('replaces an encrypted source for all aliases without caching the new value', async () => {
