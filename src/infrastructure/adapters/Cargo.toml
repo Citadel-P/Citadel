@@ -73,6 +73,7 @@ zeroize.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+citadel-database = { path = "../database", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 axum.workspace = true
 tonic = { workspace = true, features = ["router"] }

@@ -119,6 +119,32 @@ required by their safety guards. Checkpoint creation uses
 `CITADEL_CHECKPOINT_DATABASE_URL`. Set `CITADEL_PG_DUMP` and `CITADEL_PG_RESTORE`
 to compatible PostgreSQL executables for real checkpoint tests.
 
+For the opt-in PostgreSQL TLS test, use a fresh PostgreSQL 19 database named
+`citadel_tls_test_*` on loopback. Use a private CA to issue a server certificate
+for DNS `localhost` only (no IP SAN). Require a client certificate for TCP connections
+and reject plaintext. Keep the test CA outside the system trust store. Use a
+clean client environment without other PostgreSQL credentials or certificates.
+Set `CITADEL_POSTGRES_TLS_DATABASE_URL` with host `localhost`, `sslmode=verify-full`
+and absolute `sslrootcert`, `sslcert` and `sslkey` paths. Set `CITADEL_PG_DUMP` and
+`CITADEL_PG_RESTORE` to PG19 executables. The test applies migrations, checks
+the pool and listener, then exercises the tools with a disposable archive.
+It checks the same trusted certificate against an IP address absent from its
+SANs. Only `verify-ca` should accept that mismatch. The TLS fixtures run with
+`PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` cleared.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib postgres_tls_verifies -- --ignored --test-threads=1
+```
+
+For the compatibility check, use a second disposable fixture with the same
+TLS requirements and an additional password-authenticated `hostnossl` rule.
+The test clears the URL query to exercise Core's previous plaintext default,
+then verifies that an explicit `sslmode=require` fails without the client certificate.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib postgres_tls_keeps_unconfigured -- --ignored --test-threads=1
+```
+
 Example after provisioning the appropriate fresh fixture and exporting its URL:
 
 ```bash

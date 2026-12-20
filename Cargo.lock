@@ -737,6 +737,7 @@ name = "citadel-database"
 version = "0.0.0"
 dependencies = [
  "citadel-primitives",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -3741,6 +3742,8 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2 0.10.9",

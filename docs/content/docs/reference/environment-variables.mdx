@@ -108,6 +108,47 @@ Preserve original keys and verify the database target before
 [control-plane recovery](/operations/control-plane-recovery). A new Compose
 project does not isolate an external database configured by an override.
 
+### Verify an external PostgreSQL server
+
+Set `CITADEL_DATABASE_URL` in Core's environment with `sslmode=verify-full`.
+Use the DNS name on the server certificate. This example uses a private
+certificate authority (CA) and a placeholder password.
+
+```dotenv
+CITADEL_DATABASE_URL=postgresql://citadel:REPLACE_ME@db.example.org:5432/citadel?sslmode=verify-full&sslrootcert=/run/postgres/ca.pem
+```
+
+- Mount the CA bundle read-only at the absolute path visible to Core. For a
+  certificate trusted by the system, omit `sslrootcert`. Core adds a supplied
+  CA to its native roots. The PostgreSQL 19 tools use the supplied bundle
+  or the system store when `verify-full` has no explicit CA.
+- If PostgreSQL requires a client certificate, append
+  `&sslcert=/run/postgres/client.pem&sslkey=/run/postgres/client.key`.
+  Supply both files in PEM format. Keep the unencrypted private key readable
+  only by the Core user (mode `0600`). Percent-encode special characters in
+  the URI. Keep the complete URL private.
+- Use the same settings for migrations, backups and recovery. Mount the
+  files separately on a clean recovery host. Test a backup and restore into
+  an empty database before relying on the configuration.
+
+Set each TLS option once. A CA file requires `verify-full` or `verify-ca`.
+For `verify-ca`, supply `sslrootcert` so the PostgreSQL tools can locate the CA
+even on a clean recovery host. This mode skips the server name check.
+Core rejects `require` with a CA file because SQLx and the PostgreSQL tools
+would apply different certificate checks. A client certificate and key must
+be supplied together with `require`, `verify-ca` or `verify-full`. Use absolute
+paths. Core rejects duplicate or unknown SSL options.
+
+URL options take precedence over `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`
+and `PGSSLKEY` individually. With no TLS settings, Core keeps its existing
+plaintext connection and the backup tools keep their own negotiation defaults.
+For `require`, `verify-ca` and `verify-full`, backup and restore tools use TLS
+even when GSSAPI encryption is available.
+The packaged database needs no change. Only `verify-full` checks both the
+certificate chain and the server name. Core's browser HTTPS settings are
+independent of PostgreSQL.
+See [PostgreSQL certificate verification](https://www.postgresql.org/docs/19/libpq-ssl.html).
+
 ## Jobs and diagnostics
 
 | Setting | Default | Purpose |

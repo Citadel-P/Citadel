@@ -196,7 +196,9 @@ those settings, configure separate recovery storage before continuing.
 Check for a `CITADEL_DATABASE_URL` override in the copied environment: it takes precedence over `PG_HOST` and the other `PG_*`
 settings. Remove it to use the example's new `pg_db`, or point it explicitly
 at an empty recovery database. Likewise, the commands below assume the default
-data path `/app/data`; adapt them if you use `CITADEL_DATA_ROOT`.
+data path `/app/data`; adapt them if you use `CITADEL_DATA_ROOT`. For an external
+database, [verify the recovery server's certificate](/reference/environment-variables#verify-an-external-postgresql-server)
+and mount the required CA and client files in the recovery container before import.
 
 Include the appropriate proxy, TLS, and Edge overlays in every Compose command
 below, for both the original and recovery installations.

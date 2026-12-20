@@ -1,13 +1,13 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use citadel_adapters::external::backups::system_recovery::CitadelSystemRestoreOptions;
 use citadel_adapters::external::backups::system_recovery::PgDumpSystemBackupBuilder;
 use citadel_adapters::external::backups::system_recovery::restore_citadel_system;
+use citadel_adapters::persistence::postgres::connection::connect_pool;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_backups::CitadelSystemBackupBuilder;
 use citadel_database::MigrationRunner;
 use citadel_identity::SYSTEM_ACTOR_ID;
-use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -26,9 +26,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     );
     MigrationRunner::migrate(&source_url).await.unwrap();
 
-    let source = PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&source_url)
+    let source = connect_pool(&source_url, 2, Duration::from_secs(30))
         .await
         .unwrap();
     let marker_id = Uuid::now_v7();
@@ -114,9 +112,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     // ControlPlaneRecoveryTests.Restore_ShouldRejectDatabaseArchiveWithoutSecretEncryptionKey:
     // This fixture supplies key material through external configuration.
     // Reject before pg_restore can alter the target, even with a valid bundle.
-    let sentinel = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&target_url)
+    let sentinel = connect_pool(&target_url, 1, Duration::from_secs(30))
         .await
         .unwrap();
     // These objects belong to this disposable test. The real recovery destination
@@ -249,9 +245,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         .await
         .unwrap();
     sentinel.close().await;
-    let restored = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&target_url)
+    let restored = connect_pool(&target_url, 1, Duration::from_secs(30))
         .await
         .unwrap();
     let restored_name: String = sqlx::query_scalar("SELECT name FROM tags WHERE id=$1")
@@ -294,11 +288,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     cleanup_marker(&source_url, marker_id).await;
     cleanup_marker(&target_url, marker_id).await;
     for url in [&source_url, &target_url] {
-        let pool = PgPoolOptions::new()
-            .max_connections(1)
-            .connect(url)
-            .await
-            .unwrap();
+        let pool = connect_pool(url, 1, Duration::from_secs(30)).await.unwrap();
         sqlx::query("DELETE FROM secretdefinitions WHERE id=$1")
             .bind(secret_id)
             .execute(&pool)
@@ -320,9 +310,7 @@ fn database_identity(database_url: &str) -> (String, u16, String) {
 }
 
 async fn cleanup_marker(database_url: &str, marker_id: Uuid) {
-    let pool = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(database_url)
+    let pool = connect_pool(database_url, 1, Duration::from_secs(30))
         .await
         .unwrap();
     sqlx::query("DELETE FROM tags WHERE id=$1")

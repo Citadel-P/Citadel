@@ -8,7 +8,9 @@ impl CoreJobLease {
     /// classify live executions as abandoned during its startup.
     pub async fn acquire(database_url: &str) -> Result<Self, sqlx::Error> {
         use sqlx::Connection;
-        let mut connection = sqlx::PgConnection::connect(database_url).await?;
+        let mut connection =
+            sqlx::PgConnection::connect_with(&citadel_database::connection_options(database_url)?)
+                .await?;
         let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
             .bind(JOB_LEASE_KEY)
             .fetch_one(&mut connection)

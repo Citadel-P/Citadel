@@ -1139,6 +1139,10 @@ fn validate_database_url(value: &str) -> Result<(), ConfigError> {
             message: "scheme must be postgres or postgresql".to_owned(),
         });
     }
+    citadel_database::PostgresTls::from_url(&url).map_err(|message| ConfigError::Invalid {
+        name: "CITADEL_DATABASE_URL",
+        message: message.to_owned(),
+    })?;
     Ok(())
 }
 
@@ -1258,6 +1262,36 @@ pub fn log_color_from_env() -> Result<bool, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_tls_options_are_explicit_and_errors_are_redacted() {
+        if citadel_database::test_support::rerun_without_pg_tls() {
+            return;
+        }
+        for url in [
+            "postgres://user:pass@db/data",
+            "postgres://user:pass@db/data?sslmode=verify-full&sslrootcert=/tls/root.pem",
+            "postgres://user:pass@db/data?sslmode=disable",
+        ] {
+            validate_database_url(url).unwrap();
+        }
+        for url in [
+            "postgres://user:fixture@db/data?sslmode=verify-full&sslmode=disable",
+            "postgres://user:fixture@db/data?sslmode=verify-full&host=/tmp",
+            "postgres://user:fixture@%2Ftmp/data?sslmode=verify-full",
+            "postgres://user:fixture@db/data?sslmode=fixture",
+            "postgres://user:fixture@db/data?sslmode=require&sslrootcert=/fixture.crt",
+            "postgres://user:fixture@db/data?sslrootcert=/fixture.crt",
+            "postgres://user:fixture@db/data?sslkey=/fixture",
+        ] {
+            assert!(
+                !validate_database_url(url)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("fixture")
+            );
+        }
+    }
 
     #[test]
     fn component_database_credentials_are_escaped() {

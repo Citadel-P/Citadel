@@ -114,6 +114,9 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
 
 #[test]
 fn postgres_credentials_are_passed_in_environment_not_arguments() {
+    if citadel_database::test_support::rerun_without_pg_tls() {
+        return;
+    }
     let (arguments, environment) = pg_dump_request(
         "postgres://citadel:secret@database:5432/citadel?sslmode=require",
         Path::new("dump"),
@@ -138,6 +141,9 @@ fn postgres_credentials_are_passed_in_environment_not_arguments() {
 
 #[test]
 fn restore_is_transactional_and_credentials_are_not_arguments() {
+    if citadel_database::test_support::rerun_without_pg_tls() {
+        return;
+    }
     let (arguments, environment) = pg_restore_request(
         "postgres://citadel:secret@database:5432/citadel",
         Path::new("citadel.dump"),
