@@ -221,7 +221,7 @@ mod tests {
                 .filter(|op| op["operationId"].is_string())
                 .count()
         };
-        assert_eq!(operations(&full), 469);
+        assert_eq!(operations(&full), 470);
         assert!(
             public["paths"]
                 .get("/api/v1/installation/settings")
@@ -284,7 +284,7 @@ mod tests {
             assert_eq!(operation["security"], json!([{"Bearer": []}]));
             assert_eq!(operation["x-citadel-principal"], principal);
         }
-        assert_eq!(operations(&public), 335);
+        assert_eq!(operations(&public), 336);
         for doc in [&full, &public] {
             assert!(
                 doc["paths"]
@@ -297,6 +297,10 @@ mod tests {
                 doc["paths"]["/api/v1/credentials/vault-kv2/test"]["post"]["operationId"],
                 "testVaultKvV2SecretProviderConnection"
             );
+            let replace = &doc["paths"]["/api/v1/resourceBindings/secrets/internal/{id}"]["patch"];
+            assert_eq!(replace["operationId"], "replaceInternalSecret");
+            assert_eq!(replace["security"], json!([{"Bearer": []}]));
+            assert_eq!(replace["x-citadel-principal"], "actor");
             let credential_operations = doc["paths"]
                 .as_object()
                 .unwrap()
