@@ -1,4 +1,7 @@
 //! Opt-in handshake and command interoperability with Core's real intake and an isolated test database.
+#[path = "support/tls.rs"]
+mod tls;
+
 use axum::response::IntoResponse;
 use citadel_adapters::{
     connectors::edge::{EdgeIntake, EdgeRegistry, EdgeSession, EdgeTarget},
@@ -72,6 +75,7 @@ async fn session(
 #[tokio::test]
 #[ignore = "requires an isolated CITADEL_AGENT_TEST_DATABASE_URL; creates Platform and Build Pool fixtures"]
 async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
+    let certificates = tls::install_hybrid_if_requested().then(tls::Certificates::new);
     let url = std::env::var("CITADEL_AGENT_TEST_DATABASE_URL").unwrap();
     citadel_database::MigrationRunner::migrate(&url)
         .await
@@ -89,11 +93,24 @@ async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
     };
     std::fs::create_dir(&fixture.directory).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let core_url = format!("http://{}", listener.local_addr().unwrap());
+    let mut server = tonic::transport::Server::builder();
+    let address = listener.local_addr().unwrap();
+    let core_url = if let Some(certificates) = &certificates {
+        let identity = tonic::transport::Identity::from_pem(
+            std::fs::read(certificates.0.join("cert.pem")).unwrap(),
+            std::fs::read(certificates.0.join("key.pem")).unwrap(),
+        );
+        server = server
+            .tls_config(tonic::transport::ServerTlsConfig::new().identity(identity))
+            .unwrap();
+        format!("https://localhost:{}", address.port())
+    } else {
+        format!("http://{address}")
+    };
     let stop = fixture.stop.clone();
     let intake = EdgeIntake::new(store.clone(), registry.clone());
     let core = tokio::spawn(async move {
-        tonic::transport::Server::builder()
+        server
             .add_service(EdgeAgentServiceServer::new(intake))
             .serve_with_incoming_shutdown(
                 futures_util::stream::unfold(listener, |listener| async {
@@ -163,6 +180,9 @@ async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
             let mut config = AgentConfig::from_lookup(|name| match name {
                 "CITADEL_AGENT_MODE" => Some("edge".into()),
                 "CITADEL_CORE_URL" => Some(core_url.clone()),
+                "CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH" => certificates
+                    .as_ref()
+                    .map(|cert| cert.0.join("cert.pem").display().to_string()),
                 "CITADEL_EDGE_AGENT_PROFILE" => Some(
                     if build {
                         "edge-build-agent"

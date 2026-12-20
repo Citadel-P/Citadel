@@ -48,6 +48,7 @@ zeroize.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 citadel-adapters = { path = "../infrastructure/adapters" }
 tokio = { workspace = true, features = ["test-util"] }
 tonic-prost.workspace = true

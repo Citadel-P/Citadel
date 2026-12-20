@@ -1,3 +1,6 @@
+#[path = "support/tls.rs"]
+mod tls;
+
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -6,7 +9,9 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
 use citadel_agent::{app::Agent, config::AgentConfig};
+use citadel_platforms::ContainerInventoryPort;
 use ed25519_dalek::SigningKey;
+use tls::Certificates;
 use tokio_util::sync::CancellationToken;
 
 fn settings(edge: bool) -> BTreeMap<String, String> {
@@ -157,40 +162,7 @@ async fn health_is_unsigned_and_shutdown_releases_the_listener_in_both_modes() {
     }
 }
 
-struct Certificates(PathBuf);
 impl Certificates {
-    fn new() -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("citadel-agent-tls-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir(&directory).unwrap();
-        let fixture = Self(directory);
-        let result = std::process::Command::new("openssl")
-            .args([
-                "req",
-                "-x509",
-                "-newkey",
-                "rsa:2048",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=localhost",
-                "-addext",
-                "subjectAltName=DNS:localhost",
-                "-addext",
-                "basicConstraints=critical,CA:FALSE",
-                "-keyout",
-                "key.pem",
-                "-out",
-                "cert.pem",
-            ])
-            .current_dir(&fixture.0)
-            .output()
-            .expect("openssl is required for TLS tests");
-        assert!(result.status.success(), "certificate generation failed");
-        fixture
-    }
-
     fn tls_settings(&self) -> BTreeMap<String, String> {
         let mut values = settings(false);
         values.insert("CITADEL_AGENT_TLS_MODE".into(), "Direct".into());
@@ -205,18 +177,38 @@ impl Certificates {
         values
     }
 }
-impl Drop for Certificates {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[tokio::test]
 async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
+    tls::install_hybrid_if_requested();
     let fixture = Certificates::new();
-    let agent = Agent::bind(config(&fixture.tls_settings())).await.unwrap();
+    let mut values = fixture.tls_settings();
+    let id = values["CITADEL_AGENT_ID"].parse().unwrap();
+    let daemon = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    values.insert(
+        "DOCKER_HOST".into(),
+        format!("tcp://{}", daemon.local_addr().unwrap()),
+    );
+    let agent = Agent::bind(config(&values)).await.unwrap();
     let port = agent.local_addr().unwrap().port();
     let stop = CancellationToken::new();
+    let _guard = stop.clone().drop_guard();
+    let daemon_stop = stop.clone();
+    let docker = tokio::spawn(async move {
+        use axum::{Json, Router, routing::get};
+        let version = Json(serde_json::json!({
+            "ApiVersion": "1.49", "MinAPIVersion": "1.41", "Version": "29"
+        }));
+        let containers = Json(serde_json::json!([
+            {"Id": "tls-fixture", "Names": ["/web"], "Image": "test"}
+        ]));
+        let mock = Router::new()
+            .route("/version", get(version))
+            .route("/{version}/containers/json", get(containers));
+        axum::serve(daemon, mock)
+            .with_graceful_shutdown(daemon_stop.cancelled_owned())
+            .await
+    });
     let server = tokio::spawn(agent.serve(stop.clone()));
     let url = format!("https://localhost:{port}/health");
     let certificate =
@@ -229,7 +221,7 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
         .build()
         .unwrap();
     assert_eq!(trusted.get(&url).send().await.unwrap().status(), 200);
-    assert!(probe(&fixture.tls_settings(), port).await);
+    assert!(probe(&values, port).await);
     let untrusted = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(3))
@@ -245,7 +237,6 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
         "hostname verification remains enabled"
     );
     // Exercise Core's actual platform and build-pool channel selection.
-    let id = uuid::Uuid::now_v7();
     let core = AgentClient::lazy(
         "https://localhost",
         AgentRequestSigner::from_bytes(&[7; 32]),
@@ -267,7 +258,10 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
             .await
             .is_err()
     );
-    core.for_address(&address, id, &stop).await.unwrap();
+    let client = core.for_address(&address, id, &stop).await.unwrap();
+    let containers = client.list_containers(&stop).await.unwrap();
+    assert_eq!(containers.len(), 1);
+    assert_eq!(containers[0].id, "tls-fixture");
 
     let channel = tonic::transport::Channel::from_shared(format!("https://localhost:{port}"))
         .unwrap()
@@ -292,6 +286,11 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
         tonic::Code::Unauthenticated
     );
     stop.cancel();
+    tokio::time::timeout(Duration::from_secs(3), docker)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(3), server)
         .await
         .unwrap()

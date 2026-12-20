@@ -221,6 +221,31 @@ with a private CA. Check a signed Direct request, enroll Edge through HTTPS,
 then restart Edge with its identity volume and no token. Check that the private
 Edge listener rejects requests without trusted HTTPS forwarding before enrollment.
 
+#### Hybrid TLS evaluation
+
+Run each command in its own process. `CITADEL_TEST_HYBRID_TLS=1` installs
+AWS-LC with only `X25519MLKEM768` in these two test executables. Rustls can
+install its default provider only once, so keep the exact test filters.
+The Direct test uses a mock Docker endpoint. The Edge test needs a fresh,
+disposable PostgreSQL database in `CITADEL_AGENT_TEST_DATABASE_URL` and
+exercises both a Platform and a Build Pool. Use an isolated loopback database
+so the test provider does not change a separate database TLS handshake.
+
+```bash
+SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 cargo test --locked -p citadel-agent --test lifecycle -- --show-output --exact direct_tls_serves_health_and_rejects_untrusted_clients
+SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 cargo test --locked -p citadel-agent --test edge_intake -- --ignored --show-output --exact rust_agent_enrolls_reconnects_and_restarts_against_core_intake
+```
+
+Check that each command ran one test and reported only X25519MLKEM768.
+Repeat without the variable for the normal Direct TLS and cleartext Edge
+fixtures. The fallback and proxy comparisons in the [evaluation results](../docs/security/cryptographic-inventory/migration.md#r-08)
+used a separate disposable harness. To repeat them, install AWS-LC before
+composition on one or both peers, put X25519MLKEM768 first and retain the
+other default groups. Record the selected group on each successful TLS hop.
+Use separate daemon identities for concurrent Edge enrollments.
+
+#### Agent image tests
+
 The image tests require Bash, Docker, OpenSSL and the pinned Rust toolchain. Build the current
 Core/Agent pair, then increase scope as needed:
 
