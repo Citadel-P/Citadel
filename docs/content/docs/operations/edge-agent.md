@@ -296,6 +296,7 @@ cause:
 
 | Response from the Edge route | What to check |
 | --- | --- |
+| HTTP `400` in `ReverseProxy` mode | Check the allowed host, the immediate proxy address and [forwarded headers](/operations/tls-and-secure-agent-transport#recommended-reverse-proxy). Core requires one `X-Forwarded-For` chain and one `X-Forwarded-Proto: https` header. |
 | HTTP `401` or `403`, a login redirect, or a challenge page | Gateway access policy, gRPC enablement and request-blocking rules; distinguish these from Core's gRPC authentication response below |
 | `404`, `405`, or an HTML page | Missing gRPC location or traffic reaching the browser/API listener |
 | TLS or HTTP/2 negotiation failure | Certificate trust, hostname, ALPN and protocol support at the failing hop |

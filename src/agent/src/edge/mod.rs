@@ -8,6 +8,7 @@ mod swarm_guard;
 mod swarm_policy;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 use crate::config::{EdgeConfig, EdgeProfile};
 use citadel_contracts::citadel::edge::v1::{
@@ -23,7 +24,7 @@ use outgoing::Outgoing;
 use std::{error::Error as _, io, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
+use tonic::transport::Endpoint;
 use uuid::Uuid;
 
 const MAX_ENVELOPE: usize = 16 * 1024 * 1024;
@@ -41,37 +42,7 @@ pub(crate) struct EdgeAgent {
 }
 impl EdgeAgent {
     pub async fn new(config: EdgeConfig, docker: DockerClient) -> io::Result<Self> {
-        let mut endpoint = Endpoint::from_shared(config.core_url.to_string())
-            .map_err(|_| invalid("Invalid Core endpoint"))?
-            .connect_timeout(Duration::from_secs(10))
-            .http2_keep_alive_interval(Duration::from_secs(30))
-            .keep_alive_timeout(Duration::from_secs(10))
-            .keep_alive_while_idle(true);
-        if config.core_url.scheme() == "https" {
-            let mut tls = ClientTlsConfig::new().with_native_roots();
-            if let Some(path) = &config.core_ca_path {
-                let pem = tokio::fs::read(path)
-                    .await
-                    .map_err(|_| invalid("Could not read CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH"))?;
-                use rustls::pki_types::{CertificateDer, pem::PemObject};
-                let certificates = CertificateDer::pem_slice_iter(&pem)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| invalid("Invalid Core CA certificate PEM"))?;
-                if certificates.is_empty() {
-                    return Err(invalid("Core CA file contains no certificates"));
-                }
-                let mut roots = rustls::RootCertStore::empty();
-                for cert in certificates {
-                    roots
-                        .add(cert)
-                        .map_err(|_| invalid("Invalid Core CA certificate"))?;
-                }
-                tls = tls.ca_certificate(Certificate::from_pem(pem));
-            }
-            endpoint = endpoint
-                .tls_config(tls)
-                .map_err(|_| invalid("Could not configure Core TLS"))?;
-        }
+        let endpoint = transport::endpoint(&config).await?;
         let state = State::load(&config)?;
         let shutdown = CancellationToken::new();
         let runtime = crate::direct::Runtime::new(docker.clone(), shutdown.clone(), None)

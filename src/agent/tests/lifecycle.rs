@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
 use citadel_agent::{app::Agent, config::AgentConfig};
 use ed25519_dalek::SigningKey;
 use tokio_util::sync::CancellationToken;
@@ -243,6 +244,31 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
             .is_err(),
         "hostname verification remains enabled"
     );
+    // Exercise Core's actual platform and build-pool channel selection.
+    let id = uuid::Uuid::now_v7();
+    let core = AgentClient::lazy(
+        "https://localhost",
+        AgentRequestSigner::from_bytes(&[7; 32]),
+        Duration::from_secs(3),
+        false,
+    )
+    .unwrap();
+    let address = format!("https://localhost:{port}");
+    assert!(core.for_address(&address, id, &stop).await.is_err());
+    let ca = std::fs::read(fixture.0.join("cert.pem")).unwrap();
+    let core = core.with_ca_certificate(Some(ca.into())).unwrap();
+    assert!(
+        core.at_address(&format!("http://localhost:{port}"), id)
+            .is_err()
+    );
+    assert!(core.at_address("https://[::1]:9000", id).is_ok());
+    assert!(
+        core.for_address(&format!("https://127.0.0.1:{port}"), id, &stop)
+            .await
+            .is_err()
+    );
+    core.for_address(&address, id, &stop).await.unwrap();
+
     let channel = tonic::transport::Channel::from_shared(format!("https://localhost:{port}"))
         .unwrap()
         .tls_config(tonic::transport::ClientTlsConfig::new().ca_certificate(
@@ -298,6 +324,14 @@ async fn invalid_tls_material_fails_before_binding_and_ca_requires_real_certific
         fixture.0.join("cert.pem").to_str().unwrap().into(),
     );
     assert!(Agent::bind(config(&values)).await.is_ok());
+    let mut mixed = std::fs::read(fixture.0.join("cert.pem")).unwrap();
+    mixed.extend(std::fs::read(other.0.join("key.pem")).unwrap());
+    std::fs::write(fixture.0.join("cert.pem"), &mixed).unwrap();
+    assert!(Agent::bind(config(&values)).await.is_err());
+    let mut oversized = std::fs::read(other.0.join("cert.pem")).unwrap();
+    oversized.resize(1024 * 1024 + 1, b' ');
+    std::fs::write(fixture.0.join("cert.pem"), oversized).unwrap();
+    assert!(Agent::bind(config(&values)).await.is_err());
     for pem in [
         "",
         "not a certificate",

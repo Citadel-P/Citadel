@@ -44,6 +44,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 #[derive(Clone)]
 struct SecurityState {
+    require_edge_proxy: bool,
     transport: Arc<TransportConfig>,
     readiness: Arc<Readiness>,
     rate_limit: Arc<FixedWindowRateLimit>,
@@ -140,6 +141,7 @@ pub fn secure_router_with_grpc(
             ])
     };
     let security = SecurityState {
+        require_edge_proxy: grpc.is_some() && transport.mode == TransportMode::ReverseProxy,
         transport: Arc::new(transport.clone()),
         readiness,
         rate_limit: Arc::new(FixedWindowRateLimit::new(
@@ -309,6 +311,20 @@ async fn security_middleware(
             StatusCode::BAD_REQUEST,
             "Invalid host",
             "The request host is not allowed.",
+            request_id,
+        );
+    }
+    // The Edge listener in ReverseProxy mode is a private h2c upstream.
+    // Headerless local probes on the separate HTTP listener remain valid.
+    if state.require_edge_proxy
+        && ["x-forwarded-for", "x-forwarded-proto"]
+            .iter()
+            .any(|name| request.headers().get_all(*name).iter().count() != 1)
+    {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "Invalid Edge proxy headers",
+            "The Edge proxy must supply one X-Forwarded-For and one X-Forwarded-Proto header.",
             request_id,
         );
     }
@@ -967,6 +983,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn edge_reverse_proxy_requires_a_trusted_https_hop_before_dispatch() {
+        let mut transport = fixture_transport();
+        transport.mode = TransportMode::ReverseProxy;
+        transport.allowed_hosts = vec!["edge.example.test".into()];
+        transport.known_proxies = vec!["10.0.0.2".parse().unwrap()];
+        let path = "/citadel.edge.v1.EdgeAgentService/Connect";
+        let routes = Router::new().route(path, axum::routing::post(|| async { StatusCode::OK }));
+        let app = secure_router_with_grpc(
+            Router::new(),
+            &transport,
+            Arc::new(Readiness::default()),
+            Some(routes),
+        )
+        .unwrap();
+        for (peer, protocols, expected) in [
+            (2, &[][..], StatusCode::BAD_REQUEST),
+            (3, &["https"], StatusCode::BAD_REQUEST),
+            (2, &["http"], StatusCode::BAD_REQUEST),
+            (2, &["https", "http"], StatusCode::BAD_REQUEST),
+            (2, &["https"], StatusCode::OK),
+        ] {
+            let mut request = Request::post(path)
+                .header(HOST, "edge.example.test")
+                .version(axum::http::Version::HTTP_2)
+                .extension(ConnectInfo(SocketAddr::from(([10, 0, 0, peer], 1234))));
+            if !protocols.is_empty() {
+                request = request.header("x-forwarded-for", "192.0.2.2");
+            }
+            for protocol in protocols {
+                request = request.header("x-forwarded-proto", *protocol);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn browser_headers_are_scoped_to_http_while_hsts_is_shared() {
         for mode in [
             TransportMode::Disabled,
@@ -978,20 +1035,22 @@ mod tests {
             readiness.set_setup(true);
             let mut transport = fixture_transport();
             transport.mode = mode;
+            transport.known_proxies = vec!["10.0.0.2".parse().unwrap()];
             transport.allowed_hosts = vec!["localhost".to_owned()];
             let routes = Router::new().route("/test", get(|| async { "ok" }));
             let http = secure_router(routes.clone(), &transport, Arc::clone(&readiness)).unwrap();
             let edge = secure_router_with_grpc(Router::new(), &transport, readiness, Some(routes))
                 .unwrap();
             for (app, browser) in [(http, true), (edge, false)] {
+                let mut request = Request::get("/test").header(HOST, "localhost");
+                if !browser && mode == TransportMode::ReverseProxy {
+                    request = request
+                        .extension(ConnectInfo(SocketAddr::from(([10, 0, 0, 2], 1234))))
+                        .header("x-forwarded-for", "192.0.2.2")
+                        .header("x-forwarded-proto", "https");
+                }
                 let response = app
-                    .oneshot(
-                        Request::builder()
-                            .uri("/test")
-                            .header(HOST, "localhost")
-                            .body(Body::empty())
-                            .unwrap(),
-                    )
+                    .oneshot(request.body(Body::empty()).unwrap())
                     .await
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::OK);

@@ -7,6 +7,7 @@
 | Classification | Evidence and consequence |
 |---|---|
 | Recovery coverage | The original assessment found two missing Stack fields. [#223](https://github.com/Citadel-P/Citadel/issues/223) extends update acceptance and checkpoint recovery to both. See [K-03](keys-and-recovery.md#k-03) and [R-02](migration.md#r-02). Standalone `restore-system` still requires functional checks after import. |
+| Agent transport | [#225](https://github.com/Citadel-P/Citadel/issues/225) validates private CA bundles and requires trusted HTTPS forwarding on the reverse-proxied Edge listener. Protect the [upstream hop](trust-boundaries.md#agent-transport-paths) separately. |
 | Operator prerequisite | Default loopback HTTP, private proxy upstreams, Docker access and optional Agent TLS require a deliberately bounded network. Signed Direct openings and Edge challenges cannot keep subsequent traffic confidential. See [F-01](trust-boundaries.md#f-01) to [F-04](trust-boundaries.md#f-04). |
 | Database transport | [#224](https://github.com/Citadel-P/Citadel/issues/224) enables `sslmode=verify-full` for [Core](inventory.md#c-15) and the [PG19 tools](trust-boundaries.md#database-connections). Verification is opt-in. Test trust and client identity in both environments before moving a database outside an isolated trust boundary. |
 | Documentation gap | The recovery procedure lists the standard signer location. Clarify the difference between [backup collection and managed update eligibility](keys-and-recovery.md#managed-update-eligibility) for [K-04](keys-and-recovery.md#k-04), and the same-target revocation restriction in [K-08](keys-and-recovery.md#k-08). The alert guide links to older Shoutrrr 0.19.0 references while the image installer selects 0.22.1. Confirm actual channel options before promising SMTP defaults. [resources/alert-rules.md:168](../../../docs/content/docs/resources/alert-rules.md#L168) [container/install-server-deps.sh](../../../src/tools/container/install-server-deps.sh) |
@@ -41,7 +42,7 @@ Use one evidence label per claim. These describe runtime evidence, separate from
 | Label | Meaning | Example |
 |---|---|---|
 | **Observed** | A local process measured the property for a specific connection or operation. | Core completed a certificate check for the Direct endpoint. This requires evidence from that connection. |
-| **Configured** | The effective setting or build determines a policy or capability. | The active Direct Agent policy requires HTTPS in this example. Show pending changes separately until restart. [operations/tls-and-secure-agent-transport.md:297](../../../docs/content/docs/operations/tls-and-secure-agent-transport.md#L297) |
+| **Configured** | The effective setting or build determines a policy or capability. | The active Direct Agent policy requires HTTPS in this example. Show pending changes separately until restart. [operations/tls-and-secure-agent-transport.md:306](../../../docs/content/docs/operations/tls-and-secure-agent-transport.md#L306) |
 | **Reported** | An identified peer supplied the observation. Attribute it to that peer and session. | An Edge Agent could report the TLS version it negotiated with its public endpoint. |
 | **Unknown** | The evidence is missing, stale or outside Citadel’s view. | Core cannot observe how a proxy validates the Direct Agent certificate. |
 

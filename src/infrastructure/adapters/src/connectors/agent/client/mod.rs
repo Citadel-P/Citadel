@@ -2717,6 +2717,10 @@ fn agent_endpoint(
         // Keep the same provider as Core's TLS listener when dependencies enable both.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut tls = ClientTlsConfig::new().with_native_roots();
+        // The URI includes brackets for IPv6. Rustls verifies the bare IP.
+        if let Some(host) = endpoint.uri().host().filter(|h| h.starts_with('[')) {
+            tls = tls.domain_name(host.trim_matches(['[', ']']));
+        }
         if let Some(ca) = ca {
             tls = tls.ca_certificate(Certificate::from_pem(ca));
         }

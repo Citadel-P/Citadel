@@ -207,7 +207,21 @@ Swarm manager. The zero-replica cases inspect manager state without starting tas
 
 ### Agent tests
 
-Requires Bash, Docker, OpenSSL and the pinned Rust toolchain. Build the current
+For transport changes, start with the local TLS, proxy and setup tests. These
+use OpenSSL and disposable fixtures and need no running Docker daemon.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-agent --lib --test configuration --test lifecycle --test direct
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --lib -- config::execution::tests:: transport::tests::
+SQLX_OFFLINE=true cargo test --locked -p citadel-platforms --lib node_agents::setup
+```
+
+For a proxy check, use a disposable [Nginx deployment](../docs/content/docs/operations/reverse-proxy-nginx.md)
+with a private CA. Check a signed Direct request, enroll Edge through HTTPS,
+then restart Edge with its identity volume and no token. Check that the private
+Edge listener rejects requests without trusted HTTPS forwarding before enrollment.
+
+The image tests require Bash, Docker, OpenSSL and the pinned Rust toolchain. Build the current
 Core/Agent pair, then increase scope as needed:
 
 ```bash

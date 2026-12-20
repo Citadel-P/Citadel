@@ -567,6 +567,9 @@ async fn custom_ca_allows_core_tls_without_disabling_hostname_or_default_trust()
     );
     assert_eq!(h.core.connections.load(Ordering::SeqCst), 0);
     config.core_ca_path = Some(files.0.join("cert.pem"));
+    let mut ipv6 = config.clone();
+    ipv6.core_url = "https://[::1]:8001".parse().unwrap();
+    transport::endpoint(&ipv6).await.unwrap();
     let mut wrong = config.clone();
     wrong.core_url.set_host(Some("127.0.0.1")).unwrap();
     let mut wrong = EdgeAgent::new(wrong, h.docker.clone()).await.unwrap();
@@ -587,6 +590,26 @@ async fn custom_ca_allows_core_tls_without_disabling_hostname_or_default_trust()
         h.next().await.body,
         Some(AgentBody::EnrollmentRequest(_))
     ));
+    // Reconnect over the same verified endpoint using the persisted identity.
+    let stop = CancellationToken::new();
+    let task = tokio::spawn(trusted.run(stop.clone()));
+    assert!(matches!(h.next().await.body, Some(AgentBody::Heartbeat(_))));
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::CommandFailed(_))
+    ));
+    assert!(matches!(h.next().await.body, Some(AgentBody::Hello(_))));
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::AuthChallengeResponse(_))
+    ));
+    assert!(matches!(h.next().await.body, Some(AgentBody::Heartbeat(_))));
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]

@@ -246,7 +246,7 @@ Read configuration once at startup. Docker can load the templates with
 | CITADEL_CORE_URL | required absolute HTTP(S) origin; no credentials, nonroot path, query or fragment | Edge |
 | CITADEL_EDGE_ENROLLMENT_TOKEN | required to enroll; persisted identity permits reconnection | ordinary Edge / Edge Build Pool |
 | CITADEL_EDGE_AGENT_PROFILE | edge-agent; accepts edge-agent, edge-build-agent, swarm-node after trimming, case-insensitive | Edge |
-| CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH | optional PEM CA; HTTPS only; additive trust with hostname verification | Edge |
+| CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH | optional public PEM CA bundle up to 1 MiB, HTTPS only, additive trust with hostname verification | Edge |
 | CITADEL_EDGE_AGENT_KEY_PATH | /app/data/edge-agent.key when unset | Edge |
 | CITADEL_EDGE_IDENTITY_PATH | /app/data/edge-agent.identity.json when unset | Edge |
 | CITADEL_EDGE_BOOTSTRAP_FILE | required bootstrap file | Swarm-node |
@@ -766,3 +766,18 @@ and confirms cleanup only after the owned process has exited. An Agent restart
 changes authority, so retained work needs explicit administrator recovery after
 checking the original host. A progress viewer disconnect does not cancel the Core
 run; loss of the Core-to-Agent execution stream cancels the owned Agent process.
+
+## Agent TLS and proxy boundaries
+
+Core verifies the HTTPS origin of each Direct Agent or Build Pool. Edge verifies
+the configured Core HTTPS origin on enrollment and reconnect. A TLS-terminating
+proxy presents its own certificate and controls protection of the second hop.
+Both clients check the configured DNS name or IP and retain native trust when
+a private CA bundle is supplied. HTTP remains available on isolated networks
+when the selected transport policy permits it.
+
+In `ReverseProxy` mode the Edge gRPC listener requires a trusted socket peer,
+one valid `X-Forwarded-For` chain and one `X-Forwarded-Proto: https` header.
+These checks run before Edge authentication. They do not authenticate an Agent
+or encrypt the private upstream. See the [transport guide](content/docs/operations/tls-and-secure-agent-transport.md)
+for deployment details.
