@@ -75,7 +75,7 @@ async fn session(
 #[tokio::test]
 #[ignore = "requires an isolated CITADEL_AGENT_TEST_DATABASE_URL; creates Platform and Build Pool fixtures"]
 async fn rust_agent_enrolls_reconnects_and_restarts_against_core_intake() {
-    let certificates = tls::install_hybrid_if_requested().then(tls::Certificates::new);
+    let certificates = tls::install_provider().then(tls::Certificates::new);
     let url = std::env::var("CITADEL_AGENT_TEST_DATABASE_URL").unwrap();
     citadel_database::MigrationRunner::migrate(&url)
         .await

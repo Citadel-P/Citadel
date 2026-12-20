@@ -12,6 +12,7 @@ citadel-scripts = { path = "../features/scripts" }
 citadel-processes = { path = "../infrastructure/processes" }
 citadel-docker = { path = "../infrastructure/docker" }
 citadel-runtime = { path = "../infrastructure/runtime" }
+citadel-tls = { path = "../infrastructure/tls" }
 async-stream.workspace = true
 http-body = "=1.1.0"
 http-body-util = "=0.1.5"
@@ -48,7 +49,6 @@ zeroize.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-rustls = { workspace = true, features = ["aws_lc_rs"] }
 citadel-adapters = { path = "../infrastructure/adapters" }
 tokio = { workspace = true, features = ["test-util"] }
 tonic-prost.workspace = true

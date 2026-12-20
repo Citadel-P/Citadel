@@ -29,7 +29,7 @@ With TLS passthrough, Core observes the handshake with the Agent. If a proxy
 terminates TLS and opens a second TLS connection, Core sees only that second
 handshake. In **ReverseProxy** mode the upstream to Core is cleartext HTTP/2.
 Trusted HTTPS forwarding cannot reveal the client’s negotiated key exchange.
-See [Agent transport](../../operations/tls-and-secure-agent-transport.md) for deployment options.
+See [Hybrid TLS key exchange](../../operations/tls-and-secure-agent-transport.md#hybrid-tls-key-exchange) for negotiation and fallback.
 
 ## Choose a policy mode
 

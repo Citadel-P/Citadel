@@ -1,12 +1,18 @@
 use std::path::PathBuf;
 
-/// Run one TLS fixture per process. With only this group available a successful
-/// handshake cannot silently fall back to classical key exchange.
-pub fn install_hybrid_if_requested() -> bool {
-    let Some(mode) = std::env::var_os("CITADEL_TEST_HYBRID_TLS") else {
-        return false;
-    };
-    assert_eq!(mode, "1", "set CITADEL_TEST_HYBRID_TLS=1 or leave it unset");
+/// Edge runs over HTTP in the packaged compatibility suite, which has no
+/// OpenSSL CLI. Explicit TLS runs use the product provider or forbid fallback.
+pub fn install_provider() -> bool {
+    let mode = std::env::var_os("CITADEL_TEST_HYBRID_TLS");
+    if mode.as_deref().is_none_or(|value| value == "auto") {
+        citadel_tls::ensure_provider().unwrap();
+        return mode.is_some();
+    }
+    assert_eq!(
+        mode.unwrap(),
+        "1",
+        "set CITADEL_TEST_HYBRID_TLS=auto or 1, or leave it unset"
+    );
     let mut provider = rustls::crypto::aws_lc_rs::default_provider();
     provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768];
     let group = provider.kx_groups[0].name();

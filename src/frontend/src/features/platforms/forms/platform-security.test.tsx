@@ -1098,12 +1098,13 @@ it('drops Edge session evidence offline and refetches the replacement session', 
   }
   const path = 'http://localhost/api/v1/platforms/edge-test/security';
   const connectedAt = '2026-12-20T12:00:00Z';
+  let keyExchange = 'X25519';
   server.use(
     http.get('http://localhost/api/v1/platforms/edge-test', () => HttpResponse.json(platform)),
     http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get(path, () =>
       HttpResponse.json({
-        edgeConnection: { connectedAt, transport: { kind: 'Tls', version: 'TLS 1.3', keyExchange: 'X25519' } },
+        edgeConnection: { connectedAt, transport: { kind: 'Tls', version: 'TLS 1.3', keyExchange } },
       }),
     ),
   );
@@ -1114,15 +1115,24 @@ it('drops Edge session evidence offline and refetches the replacement session', 
   expect(screen.queryByRole('button', { name: 'Refresh Edge connection' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Snapshot from/)).not.toBeInTheDocument();
   expect(screen.getByText('Authenticated since')).toBeVisible();
+  expect(screen.getByText('Classical key exchange')).toBeVisible();
+  keyExchange = 'X25519MLKEM768';
+  act(() => {
+    fake.reconnecting();
+    fake.reconnected();
+  });
+  expect(await screen.findByText('X25519MLKEM768')).toBeVisible();
+  expect(screen.getByText('Hybrid key exchange')).toBeVisible();
+  expect(screen.queryByText('Classical key exchange')).not.toBeInTheDocument();
   act(() => fake.emit('PlatformUpdated', { ...platform, status: PlatformStatus.Offline }));
-  expect(screen.queryByText('X25519')).not.toBeInTheDocument();
+  expect(screen.queryByText('X25519MLKEM768')).not.toBeInTheDocument();
   server.use(
     http.get(path, () => HttpResponse.json({ edgeConnection: { connectedAt, transport: { kind: 'ReverseProxy' } } })),
   );
   act(() => fake.emit('PlatformUpdated', platform));
   expect(await screen.findByText('Core listener')).toBeVisible();
   expect(screen.getByText('Cleartext')).toBeVisible();
-  expect(screen.queryByText('X25519')).not.toBeInTheDocument();
+  expect(screen.queryByText('X25519MLKEM768')).not.toBeInTheDocument();
 
   server.use(http.get(path, () => HttpResponse.json({ edgeConnection: null })));
   act(() => {

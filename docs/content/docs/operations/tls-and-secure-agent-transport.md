@@ -466,6 +466,24 @@ OIDC providers must register Citadel's HTTPS callback:
 https://citadel.example.com/api/v1/authentication/oidc/<provider-id>/callback
 ```
 
+## Hybrid TLS key exchange
+
+Core and Agents automatically prefer `X25519MLKEM768` on TLS 1.3 connections.
+This combines classical and post-quantum key exchange. A peer can still
+negotiate a classical group such as `X25519`. No additional setting,
+certificate change or Agent re-enrollment is needed.
+
+This preference also applies to outbound HTTPS clients that use the process
+default. It leaves HTTP connections, PostgreSQL transport, certificate
+verification and Agent signatures unchanged.
+
+Check **Instance → Config → Control plane security → Technical details** for
+the current API connection and **Platform → Security** for an authenticated
+Edge session. A hybrid label describes only the handshake Core observed.
+A terminating proxy negotiates each hop independently. Check the proxy for
+the public connection and verify Direct Agent handshakes separately, since
+Core cannot report their negotiated group.
+
 ## Certificate renewal
 
 Citadel does not issue or renew certificates.

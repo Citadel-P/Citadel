@@ -50,11 +50,11 @@ Each linked record includes implementation evidence. The dispositions describe t
 
 ## Workspace reconciliation
 
-All 35 members of [Cargo.toml:3](../../../Cargo.toml#L3) are grouped by their role. Package names below omit the `citadel-` prefix except for `xtask`, which uses its literal name.
+All 36 members of [Cargo.toml:3](../../../Cargo.toml#L3) are grouped by their role. Package names below omit the `citadel-` prefix except for `xtask`, which uses its literal name.
 
 | Members | Implementation or inherited controls |
 |---|---|
-| `server`, `agent` | Composition, listeners, authentication, process and worker boundaries in [F-01](trust-boundaries.md#f-01) to [F-03](trust-boundaries.md#f-03) and [F-08](trust-boundaries.md#f-08) to [F-11](trust-boundaries.md#f-11). |
+| `server`, `agent`, `tls` | Composition, TLS provider selection, listeners, authentication, process and worker boundaries in [F-01](trust-boundaries.md#f-01) to [F-03](trust-boundaries.md#f-03) and [F-08](trust-boundaries.md#f-08) to [F-11](trust-boundaries.md#f-11). |
 | `identity`, `instance`, `licensing` | [C-05](inventory.md#c-05) to [C-09](inventory.md#c-09) and [C-27](inventory.md#c-27). Policy, sessions, deployment defaults and offline entitlements. |
 | `primitives`, `execution`, `activities` | [C-03](inventory.md#c-03), [C-20](inventory.md#c-20), [C-28](inventory.md#c-28), [F-09](trust-boundaries.md#f-09). Shared helpers, redaction, claims and event retention. |
 | `credentials`, `bindings` | [C-14](inventory.md#c-14), [C-16](inventory.md#c-16), [C-17](inventory.md#c-17) and [K-10](keys-and-recovery.md#k-10). Scope, grants and provider interfaces. |
@@ -85,7 +85,7 @@ The evidence hierarchy follows [AGENTS.md](../../../AGENTS.md), [docs/ARCHITECTU
 - **Operator-dependent** covers actual settings, host and network isolation, private mounts, peers, trust stores and artifact custody.
 - **Unknown** marks missing evidence. The questions below describe how to resolve it.
 
-Inspect normal dependency features separately for each root on Linux with the pinned Rust 1.99.1 toolchain. Compare [Cargo.lock](../../../Cargo.lock) and manifest features with actual client construction. The dev, test and optimized release profiles are defined in [Cargo.toml:105](../../../Cargo.toml#L105). Packaging targets linux/amd64 and linux/arm64. This review used the local Linux test profile and inspected packaging without rebuilding the release images.
+Inspect normal dependency features separately for each root on Linux with the pinned Rust 1.99.1 toolchain. Compare [Cargo.lock](../../../Cargo.lock) and manifest features with actual client construction. The dev, test and optimized release profiles are defined in [Cargo.toml:106](../../../Cargo.toml#L106). Packaging targets linux/amd64 and linux/arm64. This review used the local Linux test profile and inspected packaging without rebuilding the release images.
 
 ```sh
 for package in citadel-server citadel-agent citadel-adapters

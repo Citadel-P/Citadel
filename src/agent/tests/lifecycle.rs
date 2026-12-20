@@ -180,7 +180,7 @@ impl Certificates {
 
 #[tokio::test]
 async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
-    tls::install_hybrid_if_requested();
+    tls::install_provider();
     let fixture = Certificates::new();
     let mut values = fixture.tls_settings();
     let id = values["CITADEL_AGENT_ID"].parse().unwrap();

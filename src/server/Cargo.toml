@@ -13,6 +13,7 @@ citadel-docker = { path = "../infrastructure/docker" }
 citadel-resource-copies = { path = "../features/resource-copies" }
 getrandom.workspace = true
 citadel-runtime = { path = "../infrastructure/runtime" }
+citadel-tls = { path = "../infrastructure/tls" }
 citadel-processes = { path = "../infrastructure/processes" }
 citadel-discovery = { path = "../features/discovery" }
 citadel-bindings = { path = "../features/bindings" }

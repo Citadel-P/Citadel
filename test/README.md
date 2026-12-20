@@ -223,26 +223,33 @@ Edge listener rejects requests without trusted HTTPS forwarding before enrollmen
 
 #### Hybrid TLS evaluation
 
-Run each command in its own process. `CITADEL_TEST_HYBRID_TLS=1` installs
-AWS-LC with only `X25519MLKEM768` in these two test executables. Rustls can
-install its default provider only once, so keep the exact test filters.
-The Direct test uses a mock Docker endpoint. The Edge test needs a fresh,
-disposable PostgreSQL database in `CITADEL_AGENT_TEST_DATABASE_URL` and
-exercises both a Platform and a Build Pool. Use an isolated loopback database
-so the test provider does not change a separate database TLS handshake.
+The Core handshake test checks the security view for both the automatic
+hybrid preference and a classical-only client. Direct uses a mock Docker
+endpoint. Edge exercises a Platform and a Build Pool. Supply a fresh,
+disposable PostgreSQL database for each Edge run in
+`CITADEL_AGENT_TEST_DATABASE_URL`. Use `sslmode=verify-full` with a trusted
+fixture CA to include SQLx verification.
 
 ```bash
-SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 cargo test --locked -p citadel-agent --test lifecycle -- --show-output --exact direct_tls_serves_health_and_rejects_untrusted_clients
-SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 cargo test --locked -p citadel-agent --test edge_intake -- --ignored --show-output --exact rust_agent_enrolls_reconnects_and_restarts_against_core_intake
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --lib -- --exact transport::tests::tls_evidence_is_from_the_handshake_and_preserves_peer_info
+SQLX_OFFLINE=true cargo test --locked -p citadel-agent --test lifecycle -- --exact direct_tls_serves_health_and_rejects_untrusted_clients
+SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=auto cargo test --locked -p citadel-agent --test edge_intake -- --ignored --exact rust_agent_enrolls_reconnects_and_restarts_against_core_intake
 ```
 
-Check that each command ran one test and reported only X25519MLKEM768.
-Repeat without the variable for the normal Direct TLS and cleartext Edge
-fixtures. The fallback and proxy comparisons in the [evaluation results](../docs/security/cryptographic-inventory/migration.md#r-08)
-used a separate disposable harness. To repeat them, install AWS-LC before
-composition on one or both peers, put X25519MLKEM768 first and retain the
-other default groups. Record the selected group on each successful TLS hop.
-Use separate daemon identities for concurrent Edge enrollments.
+The Edge fixture uses `auto` to exercise the production TLS defaults and needs
+the OpenSSL CLI to generate certificates. Leave the test variable unset for
+the packaged cleartext Edge case. For a hybrid-only check, run both Agent
+commands with `CITADEL_TEST_HYBRID_TLS=1`. This test-only provider allows just
+`X25519MLKEM768` so a successful handshake proves that neither peer needed
+fallback. Keep the exact filters and run each in its own process.
+
+The [proxy comparisons](../docs/security/cryptographic-inventory/migration.md#r-08)
+used a separate disposable harness. Record the negotiated group on each TLS
+hop and use distinct daemon identities for concurrent Edge enrollments.
+For `citadel-server agent-smoke`, use the same disposable Docker daemon on
+both sides. Check the proxy’s negotiated group for the signed reads and stats
+stream. Expect `X25519MLKEM768` when the proxy prefers it and `X25519` when
+the proxy allows only that group.
 
 #### Agent image tests
 

@@ -16,7 +16,7 @@ pub struct Components {
 }
 
 pub async fn build(config: &AgentConfig) -> Result<Components, super::app::AgentError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    citadel_tls::ensure_provider()?;
     let tls = match &config.mode {
         AgentMode::Direct(direct) => match &direct.tls {
             Some(tls) => Some(

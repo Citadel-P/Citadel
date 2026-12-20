@@ -34,6 +34,7 @@ members = [
     "src/infrastructure/docker",
     "src/infrastructure/processes",
     "src/infrastructure/runtime",
+    "src/infrastructure/tls",
     "src/infrastructure/volume-helper",
     "src/tools/xtask",
 ]

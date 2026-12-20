@@ -538,7 +538,6 @@ dependencies = [
  "prost-types",
  "reqwest",
  "rustix",
- "rustls",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -582,6 +581,7 @@ dependencies = [
  "citadel-scripts",
  "citadel-scripts-runtime",
  "citadel-stacks",
+ "citadel-tls",
  "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.3",
@@ -1094,6 +1094,7 @@ dependencies = [
  "citadel-stacks",
  "citadel-swarm-services",
  "citadel-tags",
+ "citadel-tls",
  "citadel-updates",
  "clap",
  "futures-util",
@@ -1183,6 +1184,13 @@ dependencies = [
  "serde",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "citadel-tls"
+version = "0.0.0"
+dependencies = [
+ "rustls",
 ]
 
 [[package]]

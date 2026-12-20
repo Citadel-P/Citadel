@@ -519,7 +519,7 @@ async fn rejected_hello_reenrolls_with_a_new_key_but_transport_disconnect_does_n
 
 #[tokio::test]
 async fn custom_ca_allows_core_tls_without_disabling_hostname_or_default_trust() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    citadel_tls::ensure_provider().unwrap();
     let files = Files::new();
     let generated = std::process::Command::new("openssl")
         .args([

@@ -769,6 +769,10 @@ run; loss of the Core-to-Agent execution stream cancels the owned Agent process.
 
 ## Agent TLS and proxy boundaries
 
+Core and Agent automatically prefer X25519MLKEM768 for TLS 1.3 and retain
+classical fallback. This does not enable TLS on HTTP endpoints or change
+Direct request signatures or Edge identity proofs.
+
 Core verifies the HTTPS origin of each Direct Agent or Build Pool. Edge verifies
 the configured Core HTTPS origin on enrollment and reconnect. A TLS-terminating
 proxy presents its own certificate and controls protection of the second hop.

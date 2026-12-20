@@ -50,7 +50,6 @@ jsonwebtoken.workspace = true
 prost.workspace = true
 prost-types.workspace = true
 reqwest.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true

@@ -170,6 +170,7 @@ enum Command {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = Cli::parse().command.unwrap_or(Command::Serve);
+    citadel_tls::install_provider()?;
     runtime(&command)?.block_on(dispatch(command))
 }
 

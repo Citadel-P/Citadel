@@ -280,10 +280,9 @@ pub async fn serve_with_handle(
     shutdown_timeout: Duration,
     handle: Handle<SocketAddr>,
 ) -> std::io::Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
     match transport.mode {
         TransportMode::Direct => {
+            citadel_tls::ensure_provider()?;
             let tls = RustlsConfig::from_pem_file(
                 transport
                     .certificate_path
@@ -1302,6 +1301,8 @@ mod tests {
 
     #[tokio::test]
     async fn tls_evidence_is_from_the_handshake_and_preserves_peer_info() {
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
+
         let directory =
             std::env::temp_dir().join(format!("citadel-ingress-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir(&directory).unwrap();
@@ -1331,7 +1332,8 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success());
-        let root = reqwest::Certificate::from_pem(&std::fs::read(&certificate).unwrap()).unwrap();
+        let pem = std::fs::read(&certificate).unwrap();
+        let root = reqwest::Certificate::from_pem(&pem).unwrap();
         let mut config = fixture_transport();
         config.mode = TransportMode::Direct;
         config.certificate_path = Some(certificate);
@@ -1368,32 +1370,53 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let result = reqwest::Client::builder()
-            .no_proxy()
-            .add_root_certificate(root)
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap()
-            .get(format!("https://localhost:{}/", address.port()))
-            .header("x-forwarded-proto", "http")
-            .send()
-            .await;
+        // The listener has loaded its key. Clean up before the handshake assertions.
+        std::fs::remove_dir_all(directory).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(&pem).unwrap())
+            .unwrap();
+        let classical = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        for (client, expected) in [
+            (
+                reqwest::Client::builder().add_root_certificate(root),
+                "X25519MLKEM768",
+            ),
+            (
+                reqwest::Client::builder().tls_backend_preconfigured(classical),
+                "X25519",
+            ),
+        ] {
+            let response: serde_json::Value = client
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .get(format!("https://localhost:{}/", address.port()))
+                .header("x-forwarded-proto", "http")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert_eq!(response["kind"], "Tls");
+            assert_eq!(response["version"], "TLS 1.3");
+            assert!(
+                response["cipher"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("TLS"))
+            );
+            assert_eq!(response["keyExchange"], expected);
+        }
         stop.cancel();
         server.await.unwrap().unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
-        let response: serde_json::Value = result.unwrap().json().await.unwrap();
-        assert_eq!(response["kind"], "Tls");
-        assert_eq!(response["version"], "TLS 1.3");
-        assert!(
-            response["cipher"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("TLS"))
-        );
-        assert!(
-            response["keyExchange"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty())
-        );
     }
 
     fn fixture_transport() -> TransportConfig {
