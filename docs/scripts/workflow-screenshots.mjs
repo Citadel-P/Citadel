@@ -367,3 +367,78 @@ export async function backblaze({ page, routes, lookups, platform, id, fixture, 
   });
   await page.setViewportSize(size);
 }
+
+export async function upgrade({ page, routes, id, capturedAt, expect, captureThemes }) {
+  const installedVersion = "0.1.9";
+  const targetVersion = "0.1.10";
+  const checkedAt = new Date(capturedAt - 300000).toISOString();
+  const status = {
+    instanceId: id(180), installedVersion, channel: "stable", checksAllowed: true, checksEnabled: true,
+    lastAttempt: checkedAt, lastSuccess: checkedAt,
+    databaseVersion: "19.1", databaseInstallation: "Bundled", databaseManaged: true,
+    available: { version: targetVersion, releaseUrl: `https://github.com/Citadel-P/Citadel/releases/tag/v${targetVersion}` },
+  };
+  const targets = ["Production", "Staging"].map((name, i) => ({
+    id: id(181 + i), name, kind: "Platform", nodes: 1, supported: true,
+    installedVersion: "0.1.8", availableVersion: installedVersion, status: "Available",
+  }));
+  routes["/installation/settings"] = { updateChecksEnabled: true, updateChecksAllowed: true, updateCheckIntervalHours: 6 };
+  routes["/updates"] = status;
+  routes["/updates/agents"] = {
+    targets, nextRun: new Date(capturedAt + 15 * 3600000).toISOString(),
+    schedule: { enabled: true, includeCore: true, targets: [targets[0].id], cron: "0 3 * * *", timeZone: "UTC" },
+  };
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1160, height: size.height });
+  const review = page.getByRole("button", { name: "Review and update" });
+  const dialog = page.getByRole("dialog");
+  const coreReview = "**/api/v1/updates/review";
+  await page.route(coreReview, route => route.fulfill({
+    json: { id: id(183), component: "Core", installedVersion, targetVersion },
+  }));
+  await captureThemes("updates", async (capture) => {
+    await expect(review).toBeEnabled();
+    await capture("upgrade-available", page.locator("#available-updates"));
+    await capture("upgrade-schedule", page.locator("#scheduled-updates"));
+    await review.click();
+    await dialog.getByRole("button", { name: "Citadel Core" }).click();
+    await expect(dialog.getByRole("button", { name: "Update and restart" })).toBeEnabled();
+    await capture("upgrade-core", dialog);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  });
+  await page.unroute(coreReview);
+
+  routes["/updates"] = { ...status, installedVersion: targetVersion, available: null };
+  const pending = targets.map(target => ({ ...target, availableVersion: targetVersion }));
+  routes["/updates/agents"].targets = pending;
+  const agentReview = "**/api/v1/updates/agents/review";
+  await page.route(agentReview, route => route.fulfill({ json: { id: id(184), targets: pending } }));
+  await captureThemes("updates", async (capture) => {
+    await review.click();
+    await expect(dialog.getByRole("button", { name: "Update now" })).toBeEnabled();
+    await capture("upgrade-agents", dialog);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  });
+  await page.unroute(agentReview);
+
+  routes["/updates/agents"].targets = targets;
+  await page.setViewportSize({ width: 940, height: size.height });
+  for (const [phase, title, name] of [
+    ["BackingUp", "Creating recovery checkpoint", "upgrade-progress"],
+    ["RecoveryRequired", "Operator recovery required", "upgrade-recovery"],
+  ]) {
+    routes["/updates"] = {
+      ...status, operation: { id: id(185), component: "Core", phase, version: targetVersion, updatedAt: checkedAt },
+    };
+    await captureThemes("updates", async (capture) => {
+      const banner = page.getByText(title, { exact: true }).locator("../../..");
+      await banner.getByTitle("Click to expand").click();
+      await capture(name, banner);
+    });
+  }
+  await page.evaluate(() => sessionStorage.removeItem("citadel-instance-update"));
+  delete routes["/updates"];
+  delete routes["/updates/agents"];
+  delete routes["/installation/settings"];
+  await page.setViewportSize(size);
+}
