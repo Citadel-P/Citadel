@@ -1,5 +1,5 @@
--- Every AES-GCM envelope currently written by Core. Missing/malformed required
--- envelopes must reach the validator; never filter them out as if absent.
+-- Single-ID envelopes. Stack revisions are paged separately by (stackid, id).
+-- Required envelopes must reach the validator even when malformed.
 WITH envelopes AS (
     SELECT 1 AS kind, secretid AS id, encryptedvalue AS envelope FROM public.internalsecretvalues
     UNION ALL

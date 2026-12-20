@@ -70,7 +70,7 @@ pub(crate) async fn finish_checkpoint_restore(
             "Restore requires the exact source migration catalog.".into(),
         ));
     }
-    verify_credentials(&mut tx, encryption_key).await?;
+    verify_credentials(&mut tx, encryption_key, cancellation).await?;
     restored.advance(restored.revision, UpdatePhase::Failed, Utc::now())?;
     restored.message = Some("Source checkpoint restored into a new database by an operator. The update was not installed.".into());
     operation_activity(&mut tx, &restored).await?;

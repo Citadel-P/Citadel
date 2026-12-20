@@ -262,8 +262,11 @@ docker compose -p "$recovery_project" run --rm --no-deps \
 
 The command reads the original file-backed encryption key from `/app/data`,
 or the original `CITADEL_SECRETS_ENCRYPTION_KEY` from the container environment.
-It never generates a replacement key. A new key cannot decrypt the restored
-secrets. Wait for `Citadel system recovery bundle restored successfully.`
+It checks the key's encoding and length before import and never generates a
+replacement. Unlike [update checkpoint recovery](/operations/upgrade-and-rollback#recover-an-in-app-update-checkpoint),
+`restore-system` does not test the key against the restored records. A different
+key of the correct length can pass this check and leave encrypted data unreadable.
+Wait for `Citadel system recovery bundle restored successfully.`
 before continuing.
 
 ### Start the recovered installation
@@ -298,6 +301,8 @@ Confirm that:
 - the instance and license state are unchanged;
 - users, teams, roles, and resource access remain correct;
 - a saved credential can be decrypted and used against a safe test destination;
+- an authorized operator can open a file from the current Stack release and
+  inspect any saved binding references without deploying the Stack;
 - platforms, stacks, releases, Git repositories, backup history, activity, and
   schedules are present;
 - Agents reconnect without re-enrollment;
