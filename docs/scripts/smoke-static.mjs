@@ -78,13 +78,19 @@ for (const route of canonicalRoutes) {
     assert(images.some((src) => src.includes('/stack-tutorial-stage.')), 'Missing light Stack screenshot.');
     assert(images.some((src) => src.includes('/stack-tutorial-stage-dark.')), 'Missing dark Stack screenshot.');
   }
-  if (route === '/guides/backblaze-b2') {
-    for (const step of ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']) {
+  function checkScreenshots(prefix, steps) {
+    for (const step of steps) {
       for (const suffix of ['', '-dark']) {
-        const name = `backblaze-${step}${suffix}`;
+        const name = `${prefix}-${step}${suffix}`;
         assert(images.some((src) => src.includes(`/${name}.`)), `Missing ${name} screenshot.`);
       }
     }
+  }
+  if (route === '/guides/backblaze-b2') {
+    checkScreenshots('backblaze', ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']);
+  }
+  if (route === '/operations/upgrade-and-rollback') {
+    checkScreenshots('upgrade', ['available', 'core', 'progress', 'recovery', 'agents', 'schedule']);
   }
 }
 const redirects = legacyDocRedirects(canonicalRoutes, JSON.parse(await readFile('redirects.json', 'utf8')));

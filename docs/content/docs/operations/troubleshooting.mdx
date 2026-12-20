@@ -64,7 +64,7 @@ succeeds. Check the reason in the server log.
 
 - If Docker inspection fails, check that Docker is running and that Core can access the correct socket at `/var/run/docker.sock`. A failed Docker readiness check still returns HTTP 503.
 - If the log mentions the hostname or Compose labels, use the supplied `server` service without a custom `hostname`. Start it from the original Compose directory with the same project and files.
-- Keep `.citadel-updates` beside the Compose file and mounted read-only at `/var/lib/citadel-updates`. On Docker Desktop, use [manual updates](/operations/upgrade-and-rollback#before-an-upgrade).
+- Keep `.citadel-updates` beside the Compose file and mounted read-only at `/var/lib/citadel-updates`. On Docker Desktop, use [manual updates](/operations/upgrade-and-rollback#manual-updates).
 
 After correcting the configuration, [apply the change](/getting-started/configuration#apply-a-setting-change).
 Core retries registration on startup. If registration was interrupted, keep

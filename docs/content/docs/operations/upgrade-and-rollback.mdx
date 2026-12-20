@@ -3,25 +3,248 @@ title: "Upgrade and rollback"
 description: "Update Citadel while keeping a way to recover your accounts and settings."
 ---
 
-These steps update Core in an existing installation using a selected Citadel
-image. Plan for a brief interruption to the UI, API, live updates, and Core
-jobs while the container is replaced. Running Docker workloads normally continue.
+Open **Administration → Updates → Config** to check for releases. On supported
+Linux installations, you can update Core and Agents from the portal. For Docker
+Desktop, external databases or unsupported Compose layouts, follow
+[Manual updates](#manual-updates) for Core.
 
-Follow the target release notes for database compatibility and any required
-migration steps before replacing images. Development builds can change the
-database baseline and may require a clean installation with a separately
-verified data import. Preserve the original database and recovery keys until
-recovery is verified.
+Plan for a brief interruption to the UI, API, live updates and Core jobs while
+Citadel replaces Core. Running Docker workloads normally continue. If an update
+has already failed, [check its status](#if-an-update-fails) before retrying.
 
-Use the matching current Core, Agent, and frontend build. See
-[development database changes](/reference/releases#development-database-changes)
-for baseline and recovery considerations.
+## Before an upgrade
+
+1. Read the target [release notes](https://github.com/Citadel-P/Citadel/releases)
+   for database compatibility, migration steps and the order for updating Core and Agents.
+2. Confirm that sign-in, PostgreSQL, Platform connections, and important
+   applications are healthy. Wait for active deployments, builds, backups, and
+   restores to finish; arrange a maintenance window for scheduled operations.
+3. Run a **Citadel system** policy and wait for success. Record its snapshot ID
+   and verify that you can export it using credentials stored outside Citadel.
+   Follow [control-plane recovery](/operations/control-plane-recovery#create-a-backup).
+4. Keep the current Compose files, overlays, private `.env`, external recovery
+   keys, and exact Core and Agent image references with the recovery record.
+   Rehearse recovery before relying on this as your rollback plan.
+
+The control-plane bundle includes the PostgreSQL dump, Citadel configuration and
+required recovery keys. Keep an exported copy and its recovery credentials outside
+the installation being upgraded. GitHub release attachments describe the published
+images. They do not contain a backup of your installation. Application data
+needs its own [workload backups](/resources/backups). Recovering Core does not
+revert application databases or volume contents.
+
+Keep Core, Agent and the frontend on the matching build. Development builds
+can change the database baseline and may require a clean installation with a
+separately verified data import. See [development database changes](/reference/releases#development-database-changes).
+Preserve the original database and recovery keys until recovery is verified.
 Never rewrite applied migration history or checksums to force an upgrade.
 
-Administrators see an amber dot beside **Administration → Updates** when
-a check finds an update for Core, a managed PostgreSQL database, or an Agent.
-Hover over **Administration** to see which components have updates. Open
-**Updates** to review current availability before installing.
+## Check for updates
+
+An amber dot beside **Administration → Updates** means an update is available.
+Hover over **Administration** to see which components have updates. In **Config**,
+select **Check now** to refresh **Available updates** without installing anything.
+
+![Available updates showing a Core release, an up-to-date database and two available Agent updates](../../../public/screenshots/upgrade-available.png)
+![Available updates showing a Core release, an up-to-date database and two available Agent updates](../../../public/screenshots/upgrade-available-dark.png)
+
+- **Citadel Core** shows the installed version and links to the new release notes.
+  If installation is unavailable, check [in-app registration](#enable-in-app-updates).
+- **Database** lists the connected PostgreSQL version. [Database updates](#postgresql-engine-maintenance)
+  require separate approval.
+- **Agents** lists updates that match the running Core version. Check again after
+  updating Core to find the matching Agent release.
+
+## Install an update
+
+1. Complete the [pre-upgrade checks](#before-an-upgrade).
+2. Select **Review and update**. If Citadel offers several components, choose
+   **Citadel Core**. Opening the review does not install the update.
+3. Check **Installed** and **New version** against the release you intend to run.
+   Review the checkpoint and restart information before approving.
+
+![Update Citadel dialog showing the installed and target versions, recovery checkpoint and portal restart](../../../public/screenshots/upgrade-core.png)
+![Update Citadel dialog showing the installed and target versions, recovery checkpoint and portal restart](../../../public/screenshots/upgrade-core-dark.png)
+
+Select **Update and restart** to approve the reviewed version. Citadel waits for
+active work, creates a recovery checkpoint and replaces Core. Running managed
+workloads normally continue. Select the progress message to expand it.
+
+![Creating recovery checkpoint banner explaining that closing the browser will not cancel the update](../../../public/screenshots/upgrade-progress.png)
+![Creating recovery checkpoint banner explaining that closing the browser will not cancel the update](../../../public/screenshots/upgrade-progress-dark.png)
+
+During the restart, the portal displays its last known
+phase and waits to reconnect. It cannot stream progress while Core is offline.
+After reconnection it reads the recorded outcome. While cleanup still holds
+maintenance, the status shows **Finishing update**. Once maintenance is released
+and the running version matches the completed update, the Updates page reloads
+once to load the new frontend, keeping the current URL. The completed banner clears
+after reload. A notification confirms success and **Activities** retains the result.
+**Reload portal** is available if automatic reload cannot complete. Closing the
+browser does not cancel an approved update.
+
+After Core restarts, [update eligible Agents](#update-agents) and
+[verify the upgrade](#verify-the-upgrade).
+
+### If an update fails
+
+**Update failed — maintenance released** means that attempt no longer blocks
+the installation. Check **Activities** for its outcome.
+
+**Operator recovery required** means the installation still needs recovery.
+Keep the checkpoint and logs. If Core committed the target but could not finish
+cleanup, keep both Core images and the exited updater helper.
+
+![Operator recovery required warning identifying the target Citadel version](../../../public/screenshots/upgrade-recovery.png)
+![Operator recovery required warning identifying the target Citadel version](../../../public/screenshots/upgrade-recovery-dark.png)
+
+If the update stopped before shutdown, follow [Recover an interrupted preparation](#recover-an-interrupted-preparation).
+Citadel does not automatically roll back a migrated database. Review the
+[rollback options](#rollback) before changing images or restoring data.
+
+## Update Agents
+
+An administrator can update Agents manually in Community and Team, even when
+Core is already current. Local Platforms do not need Agents. If **Available updates**
+shows **No Agents registered**, Citadel skips the Agent release check.
+
+1. In **Administration → Updates → Config**, select **Check now** to verify the
+   official Agent image for the running Core version.
+2. Choose **Agents to update now** or leave the selection empty to review all
+   available Agents. This selection only applies to this update.
+3. Select **Review and update** and choose the Agent updates if prompted.
+   Check the names and versions, then select **Update now**.
+
+![Update Agents review showing version changes for Production and Staging before approval](../../../public/screenshots/upgrade-agents.png)
+![Update Agents review showing version changes for Production and Staging before approval](../../../public/screenshots/upgrade-agents-dark.png)
+
+Citadel updates the selected installations one at a time while Core keeps running.
+Citadel groups Platform and Build Pool references to the same installation.
+A managed Swarm node-agent service is one target. The review shows how many
+nodes it covers. Its **Repair** action on the Platform
+page preserves the previously approved image.
+
+The update dialog shows a spinner while Agents are updating, and **Activities** records each outcome.
+While the Updates configuration page is open, completion shows a success or error notification even if the dialog is closed. Closing the browser
+does not cancel an accepted operation. Citadel waits for the affected Agent's
+active work, replaces it, and verifies its authenticated connection, image and
+version before reporting success. A target that becomes unavailable is skipped;
+an installation failure stops the remaining targets.
+If Core restarts during replacement, it checks the existing attempt after startup
+instead of starting another. Swarm updates remain in progress while a disconnected
+node is waiting to resume work; cleanup retries after the node reconnects.
+Standalone updates also wait for the owned helper to finish successfully. An
+uncertain helper outcome remains recovery-required and blocks another Core or
+Agent update; a timeout does not release that ownership.
+After a verified successful standalone update, Citadel automatically removes the
+stopped previous Agent and updater helper. Identity and data volumes are preserved.
+If cleanup is interrupted, the operation stays open and retries automatically after
+reconnect or a Core restart. Failed updates keep their containers for inspection.
+
+Central replacement supports recognized standalone Docker Agents using a writable
+local Docker socket at `/var/run/docker.sock` or `/run/user/<uid>/docker.sock` on
+the Docker host, mounted at `/var/run/docker.sock` inside the Agent. The helper
+uses that same socket, including on rootless Docker. Standard bridge or host
+networking and user-defined networks with dynamic addresses are supported.
+Custom network attachments retain their network IDs, aliases and gateway priorities;
+Docker assigns fresh endpoint addresses. Edge mode requires persistent identity
+storage. Edge key and identity files must be inside the persistent `/app/data`
+directory, including the generated Build Pool paths. Custom hostnames, shared
+container networking, fixed network addresses, legacy
+network links, remote Docker sockets and unsupported storage profiles require a
+manual update. Additional custom attachments on a default bridge/host profile
+also require a manual update. An Agent that
+does not implement the update protocol also requires a manual update first.
+These targets remain visible with an explanation. Use the generated installation
+command or your existing deployment manifest, preserving credentials and storage.
+For Compose-managed Agents, an in-app update replaces the running container; it
+does not edit the Compose files. Keep their image reference aligned with the
+installed release before the next Compose deployment.
+
+### If an Agent replacement fails
+
+Keep the updater helper, previous container and persistent data for inspection.
+The update dialog identifies the affected Agent. Inspect containers labelled
+`com.citadel.agent-update` with that operation ID and their logs before retrying.
+Citadel does not blindly repeat a replacement after a lost response. It retains
+the previous container with automatic restart disabled and does not automatically
+roll back. Before manually recreating an Agent, establish that its helper can no
+longer change the installation. Preserve the identity volume and configuration,
+and verify the connection before removing retained containers. Recreating an Agent
+alone does not clear an unresolved update's ownership; keep its evidence for
+operator recovery.
+
+## Scheduled updates — Team
+
+Use **Scheduled updates** to enable one schedule for **Update Citadel Core**,
+**Scheduled Agents**, or both, then set **Cron** and **Time Zone** and select **Save**.
+Core is excluded by default. You can select supported Agents even if they are
+up to date. Add newly registered Agents to the schedule explicitly.
+The example below schedules updates for Core and the Production Agent daily at 03:00 UTC.
+
+![Scheduled updates enabled for Core and the Production Agent at 03:00 UTC every day](../../../public/screenshots/upgrade-schedule.png)
+![Scheduled updates enabled for Core and the Production Agent at 03:00 UTC every day](../../../public/screenshots/upgrade-schedule-dark.png)
+
+**Next run** reflects the last saved cron and time zone. Enable a disabled
+schedule to edit its settings. Community users can update manually.
+After Team expiry an administrator can still disable an existing schedule.
+
+When due, Citadel claims the saved scope and verifies the release independently of
+periodic discovery. If Core has an update, its normal compatibility checks, recovery
+checkpoint and installation run first. Core temporarily disconnects the interface.
+The saved occurrence resumes only after Core is verified and maintenance cleanup
+finishes. Selected Agents then update sequentially to that pinned Core release.
+If Core is already current, selected outdated Agents can update directly.
+
+Schedule edits affect future unclaimed occurrences. Busy or missed occurrences
+are skipped without catch-up. A Core failure or uncertain replacement prevents the
+Agent phase. An Agent failure stops the remaining Agents without rolling Core back.
+Team expiry or server policy prevents new component starts while existing
+replacements settle safely. Activities record the component outcomes and schedule
+completion or blocking reason.
+
+## Verify the upgrade
+
+Check `/ready` before signing in. For an intentional manual Core-only upgrade on
+a healthy registered installation, [refresh registration](#refresh-an-existing-registration)
+once the new Core is ready. Confirm **Administration → Updates → Config → Check now**
+succeeds before scheduling another in-app update. If PostgreSQL was replaced,
+complete step 4 of [database replacement](#replace-the-database-container).
+
+1. Confirm the intended Citadel version is running and an administrator can sign in.
+2. Check expected Platform and Agent connections, then open fresh container
+   logs or statistics to verify live updates.
+3. Confirm that stored credentials still work, for example by syncing a known
+   Git repository when its automatic deployment side effects are appropriate.
+4. Check important application endpoints and inspect recent **Activities** and
+   **Alerts** for new failures. Review scheduled jobs as they resume.
+
+Update Agents to the matching current build from **Administration → Updates** when
+eligible, or [replace Agents manually](/operations/agent) using their original runtime
+settings. Check each connection after replacement. Keep Agent image references
+with the corresponding Core version. Retain the pre-upgrade backup until the
+installation and its normal operations have been verified.
+
+## Release notifications
+
+[Update checks](/getting-started/configuration#allow-update-checks) are enabled
+by default, every six hours. In **Administration → Updates → Config**, administrators
+can choose **Every 6 hours**, **Every 12 hours**, or **Daily**, then select **Save**.
+The saved frequency applies without restarting Core. The next check is based on
+the last completed attempt, including manual checks and failed release requests;
+restarting Core preserves that schedule. Disabling automatic checks preserves the
+frequency and disables its selector. `CITADEL_UPDATE_CHECKS_ENABLED=false` prohibits
+both automatic and manual checks.
+Administrators see newer releases in their installed channel on the
+Dashboard and beside the sidebar version. Checks use completed public GitHub releases,
+which Citadel publishes after verifying its Core and Agent images; pushing an
+image tag alone does not trigger a notification. Stable installations track stable
+releases, while development installations (`-dev.N`) track development releases.
+A stable publication does not produce an update notice for the development channel.
+
+**Check now** remains available when automatic checks are off, unless server configuration
+prohibits release checks. The **Activities** tab records discovered releases and
+update-check setting changes.
 
 ## Enable in-app updates
 
@@ -53,6 +276,8 @@ as root and keep the installation files in a root-owned location such as
 For rootless Docker, run as the daemon's host user without `sudo`; the installation
 files must belong to that user, and Core must already have the supported rootless
 [socket and daemon-data mounts](/getting-started/install#rootless-docker).
+The host utility runs registration as `0:0` inside a container on that
+daemon, which maps to the unprivileged host user.
 
 For a supported custom installation without automatic setup, use the matching
 host utility after Core and PostgreSQL are healthy. The example uses a rootful
@@ -88,33 +313,11 @@ updates can now be reviewed in the portal. PostgreSQL updates always require
 explicit approval; automatic Core/Agent schedules do not include the database.
 Repeating a successfully completed setup verifies it without restarting Core.
 
-### Manual updates
-
-You can check for releases without enabling in-app installation. Plan to
-[upgrade Core manually](#before-an-upgrade) if you use Docker Desktop, an external
-database, a custom Core image outside the official repositories, a proxy service
-in the Citadel Compose project, or the direct TLS certificate mount. A proxy
-outside the project can keep the supported Core and PostgreSQL layout.
-
-For a **new installation that requires manual updates** or a **separate clean
-recovery project**, edit `docker-compose.yml` before starting Core. Installing
-the standard layout by hand on native Linux still supports automatic registration.
-For manual updates, remove these two entries from
-`services.server` and leave the other settings and mounts intact.
-
-| Section | Entry to omit |
-| --- | --- |
-| `environment` | `CITADEL_UPDATE_STATE_DIRECTORY: /var/lib/citadel-updates` |
-| `volumes` | `- ./.citadel-updates:/var/lib/citadel-updates:ro` |
-
-Also omit `CITADEL_UPDATE_STATE_DIRECTORY` from the new project's `.env` and
-overlays. Run `docker compose config --quiet` with the selected project and files.
-Keep these choices when updating the Compose file later.
-
-**Existing installations** must preserve registration and recovery evidence.
-Never remove settings to bypass maintenance, a failed registration or an
-unfinished update. For a planned database replacement, follow the
-[separate procedure](#replace-the-database-container).
+Citadel checks the release signature, architecture,
+migration history and protocol compatibility automatically. Review also checks that
+changing `CITADEL_IMAGE` in the installer `.env` selects the target image. If this
+check fails, inspect `services.server.image` in the registered Compose files,
+including overrides.
 
 ### Refresh an existing registration
 
@@ -190,9 +393,96 @@ original project and volumes. CI-managed installations also need their deploymen
 procedure to perform the existing explicit registration refresh after intentional
 Core/configuration changes; do not run two replacement mechanisms concurrently.
 
+## Manual updates
+
+You can check for releases without enabling in-app installation. Plan to
+[upgrade Core manually](#upgrade) if you use Docker Desktop, an external
+database, a custom Core image outside the official repositories, a proxy service
+in the Citadel Compose project, or the direct TLS certificate mount. A proxy
+outside the project can keep the supported Core and PostgreSQL layout.
+
+For a **new installation that requires manual updates** or a **separate clean
+recovery project**, edit `docker-compose.yml` before starting Core. Installing
+the standard layout by hand on native Linux still supports automatic registration.
+For manual updates, remove these two entries from
+`services.server` and leave the other settings and mounts intact.
+
+| Section | Entry to omit |
+| --- | --- |
+| `environment` | `CITADEL_UPDATE_STATE_DIRECTORY: /var/lib/citadel-updates` |
+| `volumes` | `- ./.citadel-updates:/var/lib/citadel-updates:ro` |
+
+Also omit `CITADEL_UPDATE_STATE_DIRECTORY` from the new project's `.env` and
+overlays. Run `docker compose config --quiet` with the selected project and files.
+Keep these choices when updating the Compose file later.
+
+**Existing installations** must preserve registration and recovery evidence.
+Never remove settings to bypass maintenance, a failed registration or an
+unfinished update. For a planned database replacement, follow the
+[separate procedure](#replace-the-database-container).
+
+### Upgrade
+
+Complete the [pre-upgrade checks](#before-an-upgrade) before changing the Core image.
+
+If **`CITADEL_IMAGE`** is unset or blank, pulling selects the currently published `latest`
+image tag. Confirm that this is the version you intend to install.
+If you pinned a version, change it to the complete image address for your chosen
+release, for example `ghcr.io/citadel-p/citadel:VERSION` with `VERSION` replaced.
+
+Keep your existing Compose project name and volumes. Downloading a fresh `.env`
+or changing `COMPOSE_PROJECT_NAME` can start a separate installation instead of
+upgrading the existing one. Apply any Compose changes required by the release
+notes to your existing files.
+
+If you replace the base installer Compose file and need host access to the Edge
+listener, include [the Edge overlay](/getting-started/configuration#edge-agent-access).
+The base installer publishes only the browser/API port. Containerized proxies
+using `server:8001` do not need host publication.
+
+From your installation directory, check the configuration and pull Core before
+replacing the running container:
+
+```bash
+docker compose config --quiet
+docker compose pull server
+docker compose up -d --no-deps --wait server
+docker compose ps
+docker compose logs --tail=100 server
+```
+
+Use the same `-p` project option and `-f` overlay options as your installation
+in every command. This sequence requires the existing PostgreSQL service to be
+healthy and updates only Core. If the release requires a PostgreSQL or Compose
+change, follow that release's migration instructions as well.
+
+Citadel applies database migrations during startup. If startup fails, read the
+logs before trying another image. A healthy container confirms that Core
+responds; [verify the upgrade](#verify-the-upgrade) before ending maintenance.
+
+If Core logs that it is in **update maintenance**, `/health` can respond while
+`/ready` returns 503 and the application remains unavailable. Core has detected
+unresolved update ownership or cannot verify a configured update-state directory.
+Preserve the database and update-state files while investigating; deleting a
+journal or changing its completion flags is not a recovery procedure. This
+startup safeguard does not replay an interrupted container replacement. A target
+with a committed successful update can finish verified cleanup after a restart.
+
 ## PostgreSQL engine maintenance
 
 Core updates apply Citadel's SQL migrations but keep PostgreSQL running unchanged.
+
+**In-app updates unavailable** means PostgreSQL is managed outside Citadel's Compose
+installation. A bundled database shows **In-app updates not configured** until the
+[one-time update setup](#enable-in-app-updates) has completed. **Update blocked** reports
+an eligibility or database-read problem; **Status unavailable** means Citadel could
+not verify the deployment. Rootless Docker is supported for bundled PostgreSQL and
+Core updates, with the same registration, review, checkpoint and recovery checks.
+External databases use their own deployment procedure or provider.
+Custom Compose service names do not make a bundled database external; registration
+still requires the supported installation layout. Unsupported PostgreSQL versions
+report an eligibility reason rather than a connection failure.
+
 The Updates page and info card show the connected PostgreSQL server version.
 A version alone does not establish update availability; failed version reads show
 **Version unavailable**. Registered bundled databases offer the PostgreSQL version
@@ -284,171 +574,25 @@ Complete step 4 of [database replacement](#replace-the-database-container). Keep
 previous image digest and backup until validation finishes. Do not use a major-version
 image with the existing data directory.
 
-## Release notifications
+## Rollback
 
-[Update checks](/getting-started/configuration#allow-update-checks) are enabled
-by default, every six hours. In **Administration → Updates → Config**, administrators
-can choose **Every 6 hours**, **Every 12 hours**, or **Daily**, then select **Save**.
-The saved frequency applies without restarting Core. The next check is based on
-the last completed attempt, including manual checks and failed release requests;
-restarting Core preserves that schedule. Disabling automatic checks preserves the
-frequency and disables its selector. `CITADEL_UPDATE_CHECKS_ENABLED=false` prohibits
-both automatic and manual checks.
-Administrators see newer releases in their installed channel on the
-Dashboard and beside the sidebar version. Checks use completed public GitHub releases,
-which Citadel publishes after verifying its Core and Agent images; pushing an
-image tag alone does not trigger a notification. Stable installations track stable
-releases, while development installations (`-dev.N`) track development releases.
-A stable publication does not produce an update notice for the development channel.
+Changing the image back does **not** undo database changes.
 
-**Check now** checks once without installing;
-it remains available when automatic checks are off, unless server configuration
-prohibits release checks. The **Activities** tab records discovered releases and
-update-check setting changes.
+| Situation | Recovery path |
+| --- | --- |
+| Image pull failed before the running container was replaced | Correct the image address or registry access; the running installation has not been upgraded. |
+| The earlier image is explicitly compatible with the current database | Pin the earlier image and repeat the [manual upgrade commands](#upgrade), then verify it. |
+| Database compatibility is unknown or a migration prevents downgrade | Stop Core and restore the pre-upgrade control-plane bundle into a clean environment using its recorded image. |
 
-## Update Agents
+For data recovery, follow the complete
+[control-plane recovery procedure](/operations/control-plane-recovery#restore-into-a-clean-environment).
+Keep the failed installation's volumes intact until recovery is verified.
+Restoring an earlier snapshot loses Citadel configuration and history recorded
+after that snapshot. Workloads may have changed independently, so compare their
+actual state with the recovered configuration before deploying again.
 
-Available updates lists **Citadel Core**, **Database**, then **Agents**. Database offers an update when the registered installation is eligible for a newer qualified minor.
-**In-app updates unavailable** means PostgreSQL is managed outside Citadel's Compose
-installation. A bundled database shows **In-app updates not configured** until the
-[one-time update setup](#enable-in-app-updates) has completed. **Update blocked** reports
-an eligibility or database-read problem; **Status unavailable** means Citadel could
-not verify the deployment. Rootless Docker is supported for bundled PostgreSQL and
-Core updates, with the same registration, review, checkpoint and recovery checks.
-External databases use their own deployment procedure or provider.
-Custom Compose service names do not make a bundled database external; registration
-still requires the supported installation layout. Unsupported PostgreSQL versions
-report an eligibility reason rather than a connection failure.
-
-Use **Administration → Updates → Config → Available updates**. Agent availability is
-independent of Core: a current Core can still have Agents that need updating.
-**Check now** also verifies the official Agent image matching the running Core
-version. It does not install anything.
-When no Agents are registered, the page and info card show **No Agents registered**
-and skip the Agent release check. A local Platform does not require an Agent.
-
-Choose **Review and update** in Available updates, then confirm the displayed
-Agent version transitions. You can narrow the selection with **Agents to update now**;
-leaving it empty reviews all available Agents. When Core also has an eligible update,
-the dialog lets you choose Core or Agents. Core and Agent operations run separately;
-updating Core first makes its matching Agent release available. Manual updates are available to
-administrators in Community and Team. Citadel updates the selected installations
-one at a time while Core keeps running. Platform and Build Pool references to the
-same installation are combined. A managed Swarm node-agent service is one target;
-the review shows how many nodes it covers. Its **Repair** action on the Platform
-page preserves the previously approved image.
-
-The update dialog shows a spinner while Agents are updating, and **Activities** records each outcome.
-While the Updates configuration page is open, completion shows a success or error notification even if the dialog is closed. Closing the browser
-does not cancel an accepted operation. Citadel waits for the affected Agent's
-active work, replaces it, and verifies its authenticated connection, image and
-version before reporting success. A target that becomes unavailable is skipped;
-an installation failure stops the remaining targets.
-If Core restarts during replacement, it checks the existing attempt after startup
-instead of starting another. Swarm updates remain in progress while a disconnected
-node is waiting to resume work; cleanup retries after the node reconnects.
-Standalone updates also wait for the owned helper to finish successfully. An
-uncertain helper outcome remains recovery-required and blocks another Core or
-Agent update; a timeout does not release that ownership.
-After a verified successful standalone update, Citadel automatically removes the
-stopped previous Agent and updater helper. Identity and data volumes are preserved.
-If cleanup is interrupted, the operation stays open and retries automatically after
-reconnect or a Core restart. Failed updates keep their containers for inspection.
-
-Central replacement supports recognized standalone Docker Agents using a writable
-local Docker socket at `/var/run/docker.sock` or `/run/user/<uid>/docker.sock` on
-the Docker host, mounted at `/var/run/docker.sock` inside the Agent. The helper
-uses that same socket, including on rootless Docker. Standard bridge or host
-networking and user-defined networks with dynamic addresses are supported.
-Custom network attachments retain their network IDs, aliases and gateway priorities;
-Docker assigns fresh endpoint addresses. Edge mode requires persistent identity
-storage. Edge key and identity files must be inside the persistent `/app/data`
-directory, including the generated Build Pool paths. Custom hostnames, shared
-container networking, fixed network addresses, legacy
-network links, remote Docker sockets and unsupported storage profiles require a
-manual update. Additional custom attachments on a default bridge/host profile
-also require a manual update. An Agent that
-does not implement the update protocol also requires a manual update first.
-These targets remain visible with an explanation. Use the generated installation
-command or your existing deployment manifest, preserving credentials and storage.
-For Compose-managed Agents, an in-app update replaces the running container; it
-does not edit the Compose files. Keep their image reference aligned with the
-installed release before the next Compose deployment.
-
-### Scheduled updates — Team
-
-Use **Scheduled updates** to enable one schedule for **Update Citadel Core**,
-**Scheduled Agents**, or both, then set **Cron** and **Time Zone** and select **Save**.
-Core is excluded by default, including from existing Agent schedules. Supported
-current Agents may be enrolled for future updates; new registrations are never
-automatically selected. Manual selection remains separate.
-
-**Next run** uses the saved cron and time zone, not unsaved edits. A disabled
-schedule keeps its settings visible with disabled controls. Enable it to edit them. Community users can update
-manually; after Team expiry an administrator can still disable an existing schedule.
-
-When due, Citadel claims the saved scope and verifies the release independently of
-periodic discovery. If Core has an update, its normal compatibility checks, recovery
-checkpoint and installation run first. Core temporarily disconnects the interface.
-The saved occurrence resumes only after Core is verified and maintenance cleanup
-finishes. Selected Agents then update sequentially to that pinned Core release.
-If Core is already current, selected outdated Agents can update directly.
-
-Schedule edits affect future unclaimed occurrences. Busy or missed occurrences
-are skipped without catch-up. A Core failure or uncertain replacement prevents the
-Agent phase. An Agent failure stops the remaining Agents without rolling Core back.
-Team expiry or server policy prevents new component starts while existing
-replacements settle safely. Activities record the component outcomes and schedule
-completion or blocking reason.
-
-### If an Agent replacement fails
-
-Keep the updater helper, previous container and persistent data for inspection.
-The update dialog identifies the affected Agent. Inspect containers labelled
-`com.citadel.agent-update` with that operation ID and their logs before retrying.
-Citadel does not blindly repeat a replacement after a lost response. It retains
-the previous container with automatic restart disabled and does not automatically
-roll back. Before manually recreating an Agent, establish that its helper can no
-longer change the installation. Preserve the identity volume and configuration,
-and verify the connection before removing retained containers. Recreating an Agent
-alone does not clear an unresolved update's ownership; keep its evidence for
-operator recovery.
-
-## Install an update
-
-A registered, supported Docker Compose installation can offer **Review and update**
-for an available release. This opens a review that verifies the installation and release before
-anything is approved. Follow [Enable in-app updates](#enable-in-app-updates)
-with the existing Compose project and ordered files. On [rootless Docker](/getting-started/install#rootless-docker),
-use the daemon owner's account. The host utility runs registration as `0:0`
-inside a container on that daemon, which maps to the unprivileged host user.
-Enabling the setting alone does not create a registration.
-
-Citadel checks the release signature, architecture,
-migration history and protocol compatibility automatically. Review also checks that
-changing `CITADEL_IMAGE` in the installer `.env` selects the target image. If this
-check fails, inspect `services.server.image` in the registered Compose files,
-including overrides.
-
-Select **Update and restart** to approve the reviewed version. Citadel waits for
-active work, creates a recovery checkpoint and replaces Core. Running managed
-workloads normally continue. During the restart, the portal displays its last known
-phase and waits to reconnect; it cannot stream progress while Core is offline.
-After reconnection it reads the recorded outcome. While cleanup still holds
-maintenance, the status shows **Finishing update**. Once maintenance is released
-and the running version matches the completed update, the Updates page reloads
-once to load the new frontend, keeping the current URL. The completed banner clears
-after reload and a toast confirms the successful update; the update remains in **Activities**.
-**Reload portal** is available if automatic reload cannot complete. Closing the
-browser does not cancel an approved update.
-
-**Update failed — maintenance released** means that attempt no longer blocks the
-installation. Check **Activities** for its outcome. **Operator recovery required**
-means the installation still needs recovery. If Core committed the target but
-could not finish cleanup, keep both Core images and the exited updater helper.
-Preserve the checkpoint and logs for operator recovery. It does not automatically
-roll back a migrated database. Use the manual procedure below for unsupported
-installations.
+Use exact patch versions or digests when you need a repeatable installation.
+Core releases publish `latest` alongside patch, minor, and major aliases.
 
 ### Recover an interrupted preparation
 
@@ -479,112 +623,6 @@ cleanup when it restarts, even if helper acknowledgement was interrupted. The
 original helper failure remains archived; replacement and migrations are not
 replayed. Admission stays closed until target identity, storage, database, keys and
 cleanup are verified.
-
-## Before an upgrade
-
-1. Read the target [release notes](https://github.com/Citadel-P/Citadel/releases).
-2. Confirm that sign-in, PostgreSQL, Platform connections, and important
-   applications are healthy. Wait for active deployments, builds, backups, and
-   restores to finish; arrange a maintenance window for scheduled operations.
-3. Run a **Citadel system** policy and wait for success. Record its snapshot ID
-   and verify that you can export it using credentials stored outside Citadel.
-   Follow [control-plane recovery](/operations/control-plane-recovery#create-a-backup).
-4. Keep the current Compose files, overlays, private `.env`, external recovery
-   keys, and exact Core and Agent image references with the recovery record.
-   Rehearse recovery before relying on this as your rollback plan.
-
-The control-plane bundle includes the PostgreSQL dump, Citadel configuration and
-required recovery keys. Keep an exported copy and its recovery credentials outside
-the installation being upgraded. GitHub release attachments describe the published
-images; they do not contain a backup of your installation. Application data needs its own [workload backups](/resources/backups); recovering Core
-does not revert application databases or volume contents.
-
-## Upgrade
-
-If **`CITADEL_IMAGE`** is unset or blank, pulling selects the currently published `latest`
-image tag. Confirm that this is the version you intend to install.
-If you pinned a version, change it to the complete image address for your chosen
-release, for example `ghcr.io/citadel-p/citadel:VERSION` with `VERSION` replaced.
-
-Keep your existing Compose project name and volumes. Downloading a fresh `.env`
-or changing `COMPOSE_PROJECT_NAME` can start a separate installation instead of
-upgrading the existing one. Apply any Compose changes required by the release
-notes to your existing files.
-
-If you replace the base installer Compose file and need host access to the Edge
-listener, include [the Edge overlay](/getting-started/configuration#edge-agent-access).
-The base installer publishes only the browser/API port. Containerized proxies
-using `server:8001` do not need host publication.
-
-From your installation directory, check the configuration and pull Core before
-replacing the running container:
-
-```bash
-docker compose config --quiet
-docker compose pull server
-docker compose up -d --no-deps --wait server
-docker compose ps
-docker compose logs --tail=100 server
-```
-
-Use the same `-p` project option and `-f` overlay options as your installation
-in every command. This sequence requires the existing PostgreSQL service to be
-healthy and updates only Core. If the release requires a PostgreSQL or Compose
-change, follow that release's migration instructions as well.
-
-Citadel applies database migrations during startup. If startup fails, read the
-logs before trying another image. A healthy container confirms that Core
-responds; complete the checks below before ending maintenance.
-
-If Core logs that it is in **update maintenance**, `/health` can respond while
-`/ready` returns 503 and the application remains unavailable. Core has detected
-unresolved update ownership or cannot verify a configured update-state directory.
-Preserve the database and update-state files while investigating; deleting a
-journal or changing its completion flags is not a recovery procedure. This
-startup safeguard does not replay an interrupted container replacement. A target
-with a committed successful update can finish verified cleanup after a restart.
-
-## Verify the upgrade
-
-Check `/ready` before signing in. For an intentional manual Core-only upgrade on
-a healthy registered installation, [refresh registration](#refresh-an-existing-registration)
-once the new Core is ready. Confirm **Administration → Updates → Config → Check now**
-succeeds before scheduling another in-app update. If PostgreSQL was replaced,
-complete step 4 of [database replacement](#replace-the-database-container).
-
-1. Confirm the intended Citadel version is running and an administrator can sign in.
-2. Check expected Platform and Agent connections, then open fresh container
-   logs or statistics to verify live updates.
-3. Confirm that stored credentials still work, for example by syncing a known
-   Git repository when its automatic deployment side effects are appropriate.
-4. Check important application endpoints and inspect recent **Activities** and
-   **Alerts** for new failures. Review scheduled jobs as they resume.
-
-Update Agents to the matching current build from **Administration → Updates** when
-eligible, or [replace Agents manually](/operations/agent) using their original runtime
-settings. Check each connection after replacement. Keep Agent image references
-with the corresponding Core version. Retain the pre-upgrade backup until the
-installation and its normal operations have been verified.
-
-## Rollback
-
-Changing the image back does **not** undo database changes.
-
-| Situation | Recovery path |
-| --- | --- |
-| Image pull failed before the running container was replaced | Correct the image address or registry access; the running installation has not been upgraded. |
-| The earlier image is explicitly compatible with the current database | Pin the earlier image and repeat the Core update commands above, then verify it. |
-| Database compatibility is unknown or a migration prevents downgrade | Stop Core and restore the pre-upgrade control-plane bundle into a clean environment using its recorded image. |
-
-For data recovery, follow the complete
-[control-plane recovery procedure](/operations/control-plane-recovery#restore-into-a-clean-environment).
-Keep the failed installation's volumes intact until recovery is verified.
-Restoring an earlier snapshot loses Citadel configuration and history recorded
-after that snapshot. Workloads may have changed independently, so compare their
-actual state with the recovered configuration before deploying again.
-
-Use exact patch versions or digests when you need a repeatable installation.
-Core releases publish `latest` alongside patch, minor, and major aliases.
 
 ### Recover an in-app update checkpoint
 

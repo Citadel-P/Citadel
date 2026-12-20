@@ -117,7 +117,7 @@ def generate(root, metadata, directory, binary, docs_url):
     docs = docs_url.rstrip("/")
     body = body or "No user-facing changes in this release."
     text = f"{body}\n\n[Full changelog]({compare})\n\n## Install & upgrade\n\n"
-    text += f"[Installation]({docs}/docs/getting-started/install) · [Upgrade and rollback]({docs}/docs/operations/upgrade-and-rollback)\n\n"
+    text += f"[Installation]({docs}/getting-started/quick-start/) · [Upgrade and rollback]({docs}/operations/upgrade-and-rollback)\n\n"
     text += "Update Agents before Core. Images support Linux amd64 and arm64. Immutable digests and signature verification details are in `release-manifest.json`.\n\n"
     text += "| Image | GHCR" + (" | Docker Hub" if metadata["releaseEligible"] else "") + " |\n"
     text += "| --- | ---" + (" | ---" if metadata["releaseEligible"] else "") + " |\n"

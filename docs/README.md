@@ -151,6 +151,7 @@ node docs/scripts/capture-guide-screenshots.mjs files stack-tutorial security de
 node docs/scripts/capture-guide-screenshots.mjs git backup restore
 node docs/scripts/capture-guide-screenshots.mjs backblaze
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
+node docs/scripts/capture-guide-screenshots.mjs upgrade
 ```
 
 Set `CITADEL_SCREENSHOT_BASE_URL` for a different frontend address. The runner uses
@@ -158,10 +159,11 @@ a fresh browser context, fixed clock, Blue accent and intercepted API/realtime
 fixtures; no backend or login is needed. Writes and unknown API requests are
 blocked. Refresh the public capability fixture when permissions change.
 
-The last four commands capture both themes. The `stack-tutorial` group reads
+The last five commands capture both themes. The `stack-tutorial` group reads
 the four file examples from the advanced Stack guide and renders the sample
 HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
+The `upgrade` group uses local Core and Agent reviews and cancels both dialogs.
 The `dashboard` group captures the editor. Run `readme` for the main dashboard,
 Stack files, network map, platform stats, security and containers. The gallery also uses the
 `rollback` and `backup` guide images. Capture those separately at guide density.
