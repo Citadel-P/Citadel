@@ -95,11 +95,31 @@ it('counts all Compose references, retaining the most actionable source and ever
   expect(sources).toMatchObject([{ key: 'TAG', status: 'missing', lines: [1, 2, 2, 2, 4] }]);
 });
 
-it('highlights only resolved references and keeps defaults, escapes and unknown sources quiet', () => {
+it('highlights resolved names inside defaults without coloring the fallback or an adjacent reference', () => {
+  const port = { name: 'COUNTER_PORT', bindingId: 'v', scope: 'Stack', kind: 'Variable' };
+  const secret = { name: 'connection_string', bindingId: 's', scope: 'Stack', kind: 'Secret' };
+  const text = '127.0.0.1:${COUNTER_PORT:-18405}${connection_string}:8000 ${HOST-localhost} ${OTHER:-x}';
+  const { highlights, diagnostics } = composeVariables(
+    text,
+    [{ path: '.env', project: true, content: 'HOST=example' }],
+    [],
+    [port, secret].map((binding) => ({ id: binding.bindingId, name: binding.name, binding })),
+  );
+  expect(
+    highlights.map(({ startColumn, endColumn, binding }) => [text.slice(startColumn - 1, endColumn - 1), binding]),
+  ).toEqual([
+    ['COUNTER_PORT', port],
+    ['${connection_string}', secret],
+    ['HOST', undefined],
+  ]);
+  expect(diagnostics).toEqual([]);
+});
+
+it('highlights only resolved references and skips alternatives, escapes and unknown sources', () => {
   const variable = { name: 'TAG', bindingId: 'v', scope: 'Stack', kind: 'Variable' };
   const secret = { name: 'KEY', bindingId: 's', scope: 'Global', kind: 'Secret' };
   const text = [
-    'image: app:${TAG:-latest}-$TAG-${TAG}',
+    'image: app:${TAG:-latest}-$TAG-${TAG}${TAG:+suffix}',
     'command: echo ${KEY} ${KEY:?required} $PORT $$KEY $${TAG} $UNKNOWN',
     '# comment: ${KEY}',
   ];
@@ -115,6 +135,7 @@ it('highlights only resolved references and keeps defaults, escapes and unknown 
       binding?.kind,
     ]),
   ).toEqual([
+    ['TAG', 'Variable'],
     ['$TAG', 'Variable'],
     ['${TAG}', 'Variable'],
     ['${KEY}', 'Secret'],

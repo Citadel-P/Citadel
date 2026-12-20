@@ -32,10 +32,22 @@ Open the container's detail page and choose the information you need:
 | **Logs** | Read application output and follow new messages |
 | **Inspect** | Examine Docker's container configuration |
 | **Terminal** | Run commands inside a running container |
-| **Stats** | Check CPU, memory, and network usage |
+| **Stats** | Check CPU, memory, network traffic, and disk I/O |
 
-In **Network Usage**, Received and Sent show traffic recorded between samples in
-the selected time range, rather than the container's lifetime counters. Citadel
+Hover over a chart to compare all four measurements at the same time. Expand
+a chart for a closer look. **Average** and **Peak** summarize the plotted CPU
+and working set samples. Missing readings leave gaps.
+
+Use **Time range** to select a period from **15 minutes** to **7 days**,
+or choose **Today** or **Yesterday** in your local time zone.
+When samples start well into the selected range, use the
+**Zoom to data** icon in the toolbar to adjust the time axis and preserve totals.
+**Pause charts** freezes the display while collection continues. Resume to see
+the latest measurements.
+
+**Network Usage** and **Disk I/O** offer **Throughput** in bytes per second
+and **Accumulated** totals. Citadel remembers each selection. Network totals
+cover traffic recorded between samples in the selected time range. Citadel
 calculates counter increases before grouping samples for the chart, including
 observed counter resets. Totals need at least two recorded samples and remain
 available for stopped containers with recorded history. The first sample in the

@@ -45,7 +45,7 @@
     },
     {
       "label": "Citadel: Run Core + PostgreSQL (Compose)",
-      "detail": "Builds Core using the local Cargo cache and starts the citadel-wsl Compose project.",
+      "detail": "Builds Core in Docker with BuildKit caching and starts the citadel-wsl Compose project.",
       "type": "process",
       "command": "bash",
       "args": ["${workspaceFolder}/src/tools/dev/dev.sh", "compose-up"],

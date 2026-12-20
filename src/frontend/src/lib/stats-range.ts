@@ -1,10 +1,10 @@
 export const STATS_PRESETS = [
-  { minutes: 15, label: '15 minutes' },
-  { minutes: 60, label: '1 hour' },
-  { minutes: 360, label: '6 hours' },
-  { minutes: 1440, label: '24 hours' },
-  { minutes: 2880, label: '48 hours' },
-  { minutes: 10080, label: '7 days' },
+  { minutes: 15, label: '15 minutes', shortLabel: '15m' },
+  { minutes: 60, label: '1 hour', shortLabel: '1h' },
+  { minutes: 360, label: '6 hours', shortLabel: '6h' },
+  { minutes: 1440, label: '24 hours', shortLabel: '24h' },
+  { minutes: 2880, label: '48 hours', shortLabel: '48h' },
+  { minutes: 10080, label: '7 days', shortLabel: '7d' },
 ] as const;
 export type StatsRange = { kind: 'relative'; minutes: number } | { kind: 'today' | 'yesterday' };
 export type StatsBounds = { from: number; to: number };
@@ -41,7 +41,7 @@ export function filterStatsRange<T extends { created?: string | number | null }>
   return stats.filter((stat) => Number(stat.created) >= bounds.from && Number(stat.created) <= bounds.to);
 }
 export const statsAxis = (bounds: StatsBounds | undefined) => ({
-  tick: { fontSize: 10 },
+  tick: { fontSize: 11, fill: 'var(--muted-foreground)' },
   ...(bounds
     ? {
         type: 'number' as const,

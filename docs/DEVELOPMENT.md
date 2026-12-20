@@ -26,8 +26,8 @@ and CodeLLDB; open the checkout with `code .` from WSL.
 ## Run Citadel
 
 Press **Ctrl+Shift+B** for **Citadel: Run application (API + UI)**. It creates
-`deploy/.env.development` when absent, builds Core, regenerates API/client/SDK
-contracts, starts Compose project `citadel-wsl`, then starts Vite after health.
+`deploy/.env.development` when absent, regenerates API/client/SDK contracts,
+builds Core in Docker, starts Compose project `citadel-wsl`, then starts Vite after health.
 
 | Service | Local address |
 | --- | --- |
@@ -36,9 +36,17 @@ contracts, starts Compose project `citadel-wsl`, then starts Vite after health.
 | Edge gRPC | `localhost:8001` |
 | PostgreSQL | `localhost:15432` |
 
-Compose stages a local release binary; set `CITADEL_COMPOSE_PROFILE=dev` for faster,
-unoptimized builds. The runtime image supplies Docker CLI, Compose, Deno and
-backup tools. View logs with `docker logs -f citadel-wsl-core-1`.
+Development and production use the same pinned Rust builder so Core runs with
+the container's glibc on Linux and WSL. They share Cargo downloads and keep
+separate build directories. When Docker reruns the build, Cargo rebuilds the
+workspace crates and reuses compiled third-party dependencies.
+
+Development uses `runtime-base` with Vite serving the UI. The production
+`final` stage adds the bundled UI.
+
+Core defaults to the release profile. Set `CITADEL_COMPOSE_PROFILE=dev` for
+faster, unoptimized development builds. The runtime image supplies Docker CLI,
+Compose, Deno and backup tools. View logs with `docker logs -f citadel-wsl-core-1`.
 
 ```bash
 bash src/tools/dev/dev.sh compose-stop
@@ -69,8 +77,7 @@ bash ../tools/dev/dev.sh exec npm run dev -- --host 0.0.0.0 --port 5173 --strict
 ```
 
 For Compose Core alone, run `bash src/tools/dev/dev.sh compose-up`. Plain Cargo or
-Vite commands do not regenerate contracts automatically. Development Compose uses
-a mounted executable and is not an in-app updater installation; use the
+Vite commands do not regenerate contracts automatically. For in-app update testing, use the
 [isolated updater fixture](../test/README.md#browser-and-full-lifecycle-postgresql-upgrades).
 
 ## Configuration and persistent data
@@ -79,7 +86,7 @@ a mounted executable and is not an in-app updater installation; use the
 | --- | --- |
 | `deploy/.env.development` | Ignored development configuration, created once from the example |
 | `deploy/.env` | Separate release-style Compose configuration |
-| `~/.local/share/citadel-wsl/` | Default development runtime state, keys and staged executable |
+| `~/.local/share/citadel-wsl/` | Default development runtime state and keys |
 | `citadel-wsl_postgres-data` | Development PostgreSQL 19 volume |
 | `target/` | Disposable Cargo output, not application state |
 

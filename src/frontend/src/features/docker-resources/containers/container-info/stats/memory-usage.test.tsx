@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { cloneElement, type ReactElement } from 'react';
+import userEvent from '@testing-library/user-event';
 import { ContainerStateStatus } from '@/api/generated/api.types';
 import { MemoryUsageCell } from '@/components/custom/common';
 import MemoryUsage from './memory-usage';
@@ -24,30 +25,35 @@ const sample = {
   txBytes: 0,
 };
 
+const panel = {
+  syncId: 'memory',
+  expanded: false,
+  onToggle: vi.fn(),
+  historical: false,
+  domain: { from: sample.created - 60, to: sample.created },
+};
+
 beforeEach(() => localStorage.clear());
 
-it('shows the same working-set usage in the stats tab and Memory column without subtracting cache again', () => {
+it('shows the same working-set usage in the stats tab and Memory column without subtracting cache again', async () => {
   render(
     <>
       <MemoryUsageCell state={ContainerStateStatus.Running} stats={sample} />
-      <MemoryUsage
-        stats={[sample]}
-        container={{ state: ContainerStateStatus.Running, containerStat: sample }}
-        isLoading={false}
-      />
+      <MemoryUsage panel={panel} stats={[sample]} current={sample} isLoading={false} />
     </>,
   );
 
   expect(screen.getByRole('button', { name: 'Memory breakdown: 94 MB / 1 GB' })).toBeVisible();
   expect(screen.getByRole('radio', { name: 'Working set' })).toBeChecked();
-  expect(screen.getByText('94 MB')).toBeVisible();
+  expect(screen.getByText('Working set', { selector: 'dt' }).nextElementSibling).toHaveTextContent('94 MB');
   fireEvent.click(screen.getByRole('radio', { name: 'Breakdown' }));
   expect(screen.getByText('64 MB')).toBeVisible();
   expect(screen.getByText('30 MB')).toBeVisible();
   fireEvent.click(screen.getByRole('radio', { name: 'Working set' }));
-  expect(screen.getByText('94 MB')).toBeVisible();
+  expect(screen.getByText('Working set', { selector: 'dt' }).nextElementSibling).toHaveTextContent('94 MB');
   expect(screen.getByRole('button', { name: 'Memory breakdown: 94 MB / 1 GB' })).toBeVisible();
-  expect(screen.getByText(/Docker working set: includes active file cache/)).toBeVisible();
+  await userEvent.hover(screen.getByRole('button', { name: 'About Memory Usage' }));
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(/Docker working set: includes active file cache/);
 });
 
 it('does not show a stopped container’s last usage as current memory', () => {
@@ -57,21 +63,21 @@ it('does not show a stopped container’s last usage as current memory', () => {
 });
 
 it('preserves a saved breakdown preference and falls back to working set for an invalid preference', () => {
-  const first = render(<MemoryUsage stats={[sample]} isLoading={false} />);
+  const first = render(<MemoryUsage panel={panel} stats={[sample]} isLoading={false} />);
   fireEvent.click(screen.getByRole('radio', { name: 'Breakdown' }));
   first.unmount();
-  const second = render(<MemoryUsage stats={[sample]} isLoading={false} />);
+  const second = render(<MemoryUsage panel={panel} stats={[sample]} isLoading={false} />);
   expect(screen.getByRole('radio', { name: 'Breakdown' })).toBeChecked();
   second.unmount();
   localStorage.setItem('stats-memory-view', '"invalid"');
-  render(<MemoryUsage stats={[sample]} isLoading={false} />);
+  render(<MemoryUsage panel={panel} stats={[sample]} isLoading={false} />);
   expect(screen.getByRole('radio', { name: 'Working set' })).toBeChecked();
 });
 it('does not invent a breakdown for old or inconsistent measurements', () => {
   expect(memoryBreakdown(sample).nonCache).toBe(64 * mib);
   expect(memoryBreakdown({ ...sample, memoryActiveCache: null }).nonCache).toBeNull();
   expect(memoryBreakdown({ ...sample, memoryActiveCache: 100 * mib }).nonCache).toBeNull();
-  render(<MemoryUsage stats={[{ ...sample, memoryActiveCache: null }]} isLoading={false} />);
+  render(<MemoryUsage panel={panel} stats={[{ ...sample, memoryActiveCache: null }]} isLoading={false} />);
   fireEvent.click(screen.getByRole('radio', { name: 'Breakdown' }));
   expect(screen.getByRole('status')).toHaveTextContent('Memory breakdown is unavailable');
   fireEvent.click(screen.getByRole('radio', { name: 'Working set' }));

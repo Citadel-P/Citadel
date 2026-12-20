@@ -412,7 +412,8 @@ routes["/activities"] = {
   },
 };
 routes[`/activities/${failedActivity.id}`] = failedActivity;
-const readmeMode = process.argv.includes("readme");
+const statsOnly = process.argv.includes("stats");
+const readmeMode = process.argv.includes("readme") || statsOnly;
 const mobileMode = process.argv.includes("mobile");
 const portalMode = process.argv.includes("portal");
 const { prepareReadme, captureReadme, mockScreenshotRealtime } = await import("./readme-screenshots.mjs");
@@ -424,7 +425,7 @@ const readmeData = readmeMode || portalMode || mobileMode
   : undefined;
 const snapshots = {};
 const featureModes = ["network", "health", "volume"].filter(name =>
-  process.argv.length === 2 || process.argv.includes(name) || (readmeMode && name === "network"));
+  process.argv.length === 2 || process.argv.includes(name) || (readmeMode && !statsOnly && name === "network"));
 const browser = await chromium.launch();
 const context = await browser.newContext({
   viewport: { width: MIN_SCREENSHOT_WIDTH, height: 2000 },
@@ -541,7 +542,7 @@ try {
     await capturePortal({ page, origin, expect, data: readmeData });
   }
   if (readmeMode)
-    await captureReadme({ page, context, origin, root, expect, data: readmeData });
+    await captureReadme({ page, context, origin, root, expect, data: readmeData, statsOnly });
   for (const [name, path] of [
     ["git", `stacks/edit/${id(2)}#config`],
     ["swarm", `platforms/edit/${id(1)}#config`],

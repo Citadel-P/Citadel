@@ -12,19 +12,32 @@ for an individual workload. If the header reports interrupted live updates,
 displayed information may be outdated; follow
 [connection troubleshooting](/operations/troubleshooting#live-updates-stop).
 
+![Production Docker platform showing one hour of CPU, memory, network traffic, disk I/O and filesystem usage](../../../public/screenshots/platform-stats.png)
+![Production Docker platform showing one hour of CPU, memory, network traffic, disk I/O and filesystem usage](../../../public/screenshots/platform-stats-dark.png)
+
+In this example, disk reads spike around 11:40 while filesystem usage stays
+nearly flat. **Disk I/O** measures activity and **Disk Usage** shows how much
+space the Docker filesystem uses.
+
 Container CPU shows average usage between successive monitoring readings. A short
 burst can appear lower when averaged over the interval. The first reading after
 discovery or a restart uses Docker’s shorter sampling window.
 
 ## Choose a time range
 
-The shared History dropdown keeps all charts on the same timeline. **1 hour** is
-selected initially. Quick ranges include **15 minutes**, **6 hours**,
-**24 hours**, **48 hours**, **7 days**, **Today**, and **Yesterday**.
+The **Stats** toolbar sets the same time range for all charts. The default is
+**1 hour**. Use **Time range** for presets from **15 minutes** to **7 days**,
+or choose **Today** or **Yesterday**.
+
+Hover over a chart to compare readings at the same time, or expand it for a
+closer look. When readings start late in the selected range, **Zoom to data**
+fits the time axis to the samples and preserves the period totals.
+**Pause charts** freezes the display while collection continues.
 
 Chart times use your browser's timezone. Relative ranges and Today follow
-incoming live samples; Yesterday stays fixed. Historical summaries use the last
-sample in the selected range.
+incoming live samples. **Yesterday** stays fixed and **Latest** shows the
+last reading from that day. CPU **Average** and **Peak** summarize
+the plotted samples.
 Charts use straight segments and leave gaps where readings are missing. The Y
 axis shows percentages or byte units. Metrics are retained for seven days; a new
 or disconnected resource may have less history.
@@ -38,18 +51,20 @@ Current usage values are instantaneous; history charts show averages.
 If Docker misses a container reading, Platform CPU and memory totals can read low.
 The Agent continues reporting available disk usage and resource counts independently.
 
-## Container network and disk I/O
+## Network and disk I/O
 
-The container **Network Usage** chart has two views: **Accumulated** shows received
-and sent bytes recorded during the selected period; **Throughput** shows receive
-and send rates in bytes per second. The two header totals always cover the
-selected period, including when viewing throughput.
+The **Network Usage** chart shows receive and send rates in bytes per second
+in **Throughput** view. Switch to **Accumulated** to plot bytes received and
+sent since the start of the selected period. The two header totals cover the
+selected period in both views.
 
 **Disk I/O** offers the same views for block-device reads and writes. Both charts
-default to **Accumulated**. Each chart's view selection is saved separately in
-your browser and shared across container and Platform statistics.
-This measures device I/O reported by Docker, rather
-than disk space used. Cached file reads may not generate device reads, and network
+default to **Throughput**. Each chart's view selection is saved separately in
+your browser and shared across Platforms, containers, Deployments, Stacks,
+Swarm services and tasks.
+
+Disk I/O measures device reads and writes reported by Docker. Cached file
+reads may not generate device reads, and network
 filesystems may not appear in these counters.
 
 Rates divide recorded bytes by measured elapsed time in each chart bucket, so

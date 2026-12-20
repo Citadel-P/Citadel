@@ -31,15 +31,6 @@ vi.mock('@/features/swarm-resources/tasks/task-info/terminal', () => ({
   ),
 }));
 
-vi.mock('@/features/docker-resources/containers/container-info/container-stats', () => ({
-  ContainerStatsCharts: ({ resource }: { resource?: { containerStat?: { cpuUsage?: number } } }) => (
-    <div>
-      <span>CPU Usage</span>
-      <span>{resource?.containerStat?.cpuUsage?.toFixed(2)}%</span>
-    </div>
-  ),
-}));
-
 describe('SwarmServiceFormComponents', () => {
   beforeEach(() => {
     server.use(
@@ -516,6 +507,7 @@ describe('SwarmServiceFormComponents', () => {
   it('streams node-agent statistics into the Task table and Service charts', async () => {
     const Runtime = SwarmServiceFormComponents.EditForm!.Tabs.find((tab) => tab.label === 'Runtime')!.Content;
     const resource = managedService();
+    const now = Math.floor(Date.now() / 1000) - 5;
     const projectionId = '019f0000-0000-7000-8000-000000000301';
     server.use(
       http.get(`http://localhost/api/v1/platforms/${resource.platformId}/swarm/tasks`, () =>
@@ -530,7 +522,7 @@ describe('SwarmServiceFormComponents', () => {
               containerId: 'abcdef012345',
               name: '/managed-web.1.task-1',
               dockerImageId: 'sha256:redis',
-              created: 1,
+              created: now - 60,
               state: 'Running',
               controlState: 'Idle',
               updated: 1,
@@ -549,7 +541,7 @@ describe('SwarmServiceFormComponents', () => {
                 cpuUsage: 10,
                 memoryActive: 128,
                 memoryLimit: 512,
-                created: 1,
+                created: now - 60,
               },
               ports: {},
               deploymentId: null,
@@ -577,7 +569,7 @@ describe('SwarmServiceFormComponents', () => {
                 cpuUsage: 10,
                 memoryActive: 128,
                 memoryLimit: 512,
-                created: 1,
+                created: now - 60,
               },
             ],
           }),
@@ -597,6 +589,10 @@ describe('SwarmServiceFormComponents', () => {
     await user.click(screen.getByRole('option', { name: 'Stats' }));
     expect(await screen.findByText('CPU Usage')).toBeVisible();
     expect(await screen.findByText('Partial Service statistics')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Pause charts' })).toBeVisible();
+    for (const name of ['CPU Usage', 'Memory Usage', 'Network Usage', 'Disk I/O']) {
+      expect(screen.getByRole('button', { name: 'Expand ' + name })).toBeVisible();
+    }
     await waitFor(() => expect(fake.listenerCount('ContainersStatsUpdated')).toBe(2));
 
     act(() => {
@@ -606,7 +602,7 @@ describe('SwarmServiceFormComponents', () => {
           cpuUsage: 25,
           memoryActive: 256,
           memoryLimit: 512,
-          created: 2,
+          created: now,
         },
       ]);
     });
@@ -614,6 +610,10 @@ describe('SwarmServiceFormComponents', () => {
     await waitFor(() => expect(within(taskRow!).getByText(/^25(?:[.,])00\s*%$/)).toBeVisible());
     expect(screen.getAllByText(/^25(?:[.,])00\s*%$/).length).toBeGreaterThanOrEqual(2);
     await waitFor(() => expect(screen.queryByText('Partial Service statistics')).not.toBeInTheDocument());
+    expect(screen.getAllByText('Current')[0].nextElementSibling).toHaveTextContent('25.00%');
+    await user.click(screen.getByRole('button', { name: 'Expand CPU Usage' }));
+    expect(screen.queryByText('Network Usage')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse CPU Usage' })).toBeVisible();
   });
 });
 

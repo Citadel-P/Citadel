@@ -44,6 +44,7 @@ describe('platform current statistics', () => {
 
   afterEach(() => vi.restoreAllMocks());
   beforeEach(() => {
+    localStorage.clear();
     vi.spyOn(Date, 'now').mockReturnValue(120_000);
     vi.mocked(useRead).mockReturnValue({
       data: { data: { stats: [historical] } },
@@ -89,7 +90,10 @@ describe('platform current statistics', () => {
   it('shows the latest CPU and memory on opening the tab, before any realtime update', () => {
     render(<PlatformStatsTab platform={platform} />);
 
-    expect(screen.getByText('1.19%')).toBeVisible();
+    expect(screen.queryByText('Live')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Current')[0].nextElementSibling).toHaveTextContent('1.19%');
+    expect(screen.getByText('Average').nextElementSibling).toHaveTextContent('0.85%');
+    expect(screen.getByText('Peak').nextElementSibling).toHaveTextContent('1.19%');
     expect(screen.getByText('5.00%')).toBeVisible();
     expect(screen.getByText('819.2 MB')).toBeVisible();
     expect(screen.queryByText('0.51%')).not.toBeInTheDocument();
@@ -101,17 +105,38 @@ describe('platform current statistics', () => {
   it('updates live readings and discards the previous platform samples when switching platforms', () => {
     const { rerender } = render(<PlatformStatsTab platform={platform} />);
     rerender(<PlatformStatsTab platform={{ ...platform, stats: [{ ...current, created: 110, cpuUsage: 2 }] }} />);
-    expect(screen.getByText('2.00%')).toBeVisible();
+    expect(screen.getAllByText('Current')[0].nextElementSibling).toHaveTextContent('2.00%');
 
     rerender(
       <PlatformStatsTab
         platform={{ ...platform, id: 'platform-2', stats: [{ ...current, created: 120, cpuUsage: 3 }] }}
       />,
     );
-    expect(screen.getByText('3.00%')).toBeVisible();
+    expect(screen.getAllByText('Current')[0].nextElementSibling).toHaveTextContent('3.00%');
     const samples = JSON.parse(screen.getAllByTestId('chart')[0].getAttribute('data-samples')!);
     expect(samples.map((sample: { created: number }) => sample.created)).toEqual([60, 90, 120]);
     expect(samples[1]).toEqual({ created: 90 });
+  });
+
+  it('freezes disk capacity with the other charts and resumes with the latest host reading', () => {
+    const disk = { ...current, diskUsedBytes: 75, diskTotalBytes: 100, diskUsage: 75 };
+    const { rerender } = render(<PlatformStatsTab platform={{ ...platform, stats: [disk] }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause charts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Disk Usage' }));
+    rerender(
+      <PlatformStatsTab
+        platform={{ ...platform, stats: [{ ...disk, created: 110, diskUsedBytes: 80, diskUsage: 80 }] }}
+      />,
+    );
+    expect(screen.queryByText('CPU Usage')).not.toBeInTheDocument();
+    expect(screen.getByText('Latest').nextElementSibling).toHaveTextContent('75.00%');
+    expect(screen.getByText('Available').nextElementSibling).toHaveTextContent('25 B');
+    fireEvent.click(screen.getByRole('button', { name: 'Resume charts' }));
+    expect(screen.getByText('Current').nextElementSibling).toHaveTextContent('80.00%');
+    expect(screen.getByText('Available').nextElementSibling).toHaveTextContent('20 B');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Disk Usage' }));
+    expect(screen.getByText('CPU Usage')).toBeVisible();
+    expect(screen.queryByText(/First sample/)).not.toBeInTheDocument();
   });
 
   it('averages live chart observations while keeping the current usage instantaneous', () => {
@@ -119,7 +144,7 @@ describe('platform current statistics', () => {
       <PlatformStatsTab platform={{ ...platform, stats: [{ ...current, created: 110, cpuUsage: 28 }] }} />,
     );
     rerender(<PlatformStatsTab platform={{ ...platform, stats: [{ ...current, created: 115, cpuUsage: 2 }] }} />);
-    expect(screen.getByText('2.00%')).toBeVisible();
+    expect(screen.getAllByText('Current')[0].nextElementSibling).toHaveTextContent('2.00%');
     const samples = JSON.parse(screen.getAllByTestId('chart')[0].getAttribute('data-samples')!);
     expect(samples.at(-1).cpuUsage).toBe(15);
   });
@@ -151,7 +176,8 @@ describe('platform current statistics', () => {
     expect(screen.getByText(/Swarm nodes reporting through node Agents/)).toBeVisible();
     const samples = JSON.parse(screen.getAllByTestId('chart')[0].getAttribute('data-samples')!);
     expect(samples.at(-1)).toMatchObject({ created: 110, cpuUsage: null, memoryUsage: null });
-    expect(screen.getByText('80 B')).toBeVisible();
+    expect(screen.getByText('80 B total')).toBeVisible();
+    expect(screen.getByText('8 B/s')).toBeVisible();
   });
 
   it('uses period totals and throughput for network and disk I/O instead of lifetime counters', () => {
@@ -183,6 +209,12 @@ describe('platform current statistics', () => {
     render(<PlatformStatsTab platform={{ ...platform, stats: [] }} />);
     const network = screen.getByText('Network Usage').closest('[data-slot="card"]')! as HTMLElement;
     const disk = screen.getByText('Disk I/O').closest('[data-slot="card"]')! as HTMLElement;
+    expect(within(network).getByRole('radio', { name: 'Throughput' })).toBeChecked();
+    expect(within(disk).getByRole('radio', { name: 'Throughput' })).toBeChecked();
+    expect(within(network).getByText('40 B total')).toBeVisible();
+    expect(within(disk).getByText('60 B total')).toBeVisible();
+    fireEvent.click(within(network).getByRole('radio', { name: 'Accumulated' }));
+    fireEvent.click(within(disk).getByRole('radio', { name: 'Accumulated' }));
     expect(within(network).getByText('40 B')).toBeVisible();
     expect(within(disk).getByText('60 B')).toBeVisible();
     expect(within(network).getByRole('radio', { name: 'Accumulated' })).toBeChecked();
@@ -195,7 +227,7 @@ describe('platform current statistics', () => {
     expect(within(disk).getByRole('radio', { name: 'Throughput' })).toBeChecked();
     const diskData = JSON.parse(within(disk).getByTestId('chart').getAttribute('data-samples')!);
     expect(diskData.find((point: { created: number }) => point.created === 70).blockReadBytes).toBe(6);
-    expect(within(network).getByText('40 B')).toBeVisible();
+    expect(within(network).getByText('40 B total')).toBeVisible();
   });
 
   it('ignores current chart samples without a valid timestamp', () => {
@@ -206,11 +238,15 @@ describe('platform current statistics', () => {
 
   it('does not present history as a current reading when the current sample is unavailable or offline', () => {
     const { rerender } = render(<PlatformStatsTab platform={{ ...platform, stats: [] }} />);
-    expect(screen.queryByText('0.51%')).not.toBeInTheDocument();
+    expect(screen.getByText('No live data')).toBeVisible();
+    expect(screen.queryByText('Current')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Latest')[0].nextElementSibling).toHaveTextContent('-');
+    expect(screen.getByText('Average').nextElementSibling).toHaveTextContent('0.51%');
     expect(screen.queryByText('4.50%')).not.toBeInTheDocument();
 
     rerender(<PlatformStatsTab platform={{ ...platform, status: PlatformStatus.Offline }} />);
-    expect(screen.queryByText('1.19%')).not.toBeInTheDocument();
+    expect(screen.queryByText('Current')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Latest')[0].nextElementSibling).toHaveTextContent('-');
     expect(screen.queryByText('819.2 MB')).not.toBeInTheDocument();
   });
 });
@@ -475,7 +511,14 @@ describe('platform disk statistics', () => {
       ],
     } as PlatformView;
 
-    render(<DiskUsageChart platform={platform} stats={[]} isLoading={false} />);
+    render(
+      <DiskUsageChart
+        platform={platform}
+        stats={[]}
+        isLoading={false}
+        panel={{ syncId: 'test', expanded: false, onToggle: vi.fn(), historical: false, domain: { from: 1, to: 2 } }}
+      />,
+    );
 
     expect(screen.getByText('No historical disk readings yet.')).toBeVisible();
     expect(screen.queryByText('Disk metrics unavailable')).not.toBeInTheDocument();

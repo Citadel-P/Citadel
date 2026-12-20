@@ -4,7 +4,14 @@ import { useId, useMemo, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import type { ContainerStatView } from '@/api/generated/api.types';
-import { statsPanelClassName, StatsPanelHeader, StatsSummaryItem } from '@/components/custom/common';
+import {
+  compactStatsCard,
+  compactStatsContent,
+  StatsChartHeader,
+  statsChartHeight,
+  type StatsPanelOptions,
+  statsSummary,
+} from '@/components/custom/stats-panel';
 import { useStatsChartBounds } from '@/components/custom/stats-chart-range';
 import { Card, CardContent } from '@/components/ui/card';
 import { SegmentedControl } from '@/components/ui/segmented-control';
@@ -21,9 +28,8 @@ import {
 } from '@/components/ui/chart';
 import { byteTransform } from '@/lib/bytes.helper';
 import { useLocalStorage } from '@/lib/hooks';
-import { statsChartData, statsValueAxis } from '@/lib/stats-chart';
+import { statsChartData, statsValueAxis, statsTickFormat } from '@/lib/stats-chart';
 import { statsAxis, type StatsBounds } from '@/lib/stats-range';
-import type { ContainerStatsResource } from './types';
 
 type MemoryStat = Pick<ContainerStatView, 'created'> &
   Partial<Record<'memoryActive' | 'memoryActiveCache' | 'memoryCache' | 'memoryLimit', number | null>>;
@@ -37,19 +43,25 @@ const workingSetConfig = { memoryActive: { label: 'Working set', color: 'var(--c
 
 const MemoryUsage = ({
   stats,
-  container,
-  current,
+  current: latest,
+  limitLabel = 'Limit',
   isLoading,
   controls,
+  panel,
   embedded,
 }: {
   stats: MemoryStat[];
-  container?: ContainerStatsResource;
   current?: MemoryStat;
+  limitLabel?: string;
   isLoading: boolean;
-  controls?: ReactNode;
-  embedded?: { bounds: StatsBounds; presentation: 'Line' | 'Area' | 'Gradient'; color: string; legend: boolean };
-}) => {
+} & (
+  | { panel: StatsPanelOptions; controls?: never; embedded?: never }
+  | {
+      panel?: never;
+      controls?: ReactNode;
+      embedded: { bounds: StatsBounds; presentation: 'Line' | 'Area' | 'Gradient'; color: string; legend: boolean };
+    }
+)) => {
   const range = useStatsChartBounds();
   const bounds = embedded?.bounds ?? range;
   const id = useId().replaceAll(':', '');
@@ -57,27 +69,24 @@ const MemoryUsage = ({
   const breakdown = storedMode === 'breakdown';
   const mode = breakdown ? 'breakdown' : 'working-set';
   const config: ChartConfig = breakdown ? breakdownConfig : workingSetConfig;
-  const palette = embedded
-    ? {
-        ...config,
-        [breakdown ? 'nonCache' : 'memoryActive']: {
-          label: config[breakdown ? 'nonCache' : 'memoryActive'].label,
-          color: embedded.color,
-        },
-      }
-    : config;
+  const palette = {
+    ...config,
+    [breakdown ? 'nonCache' : 'memoryActive']: {
+      label: config[breakdown ? 'nonCache' : 'memoryActive'].label,
+      color: embedded?.color ?? 'var(--chart-4)',
+    },
+  };
   const data = useMemo(() => stats.map(memoryBreakdown), [stats]);
   const unavailable =
     breakdown && data.some((point) => (!embedded || 'memoryActive' in point) && point.nonCache == null);
-  const latest = container ? (container.state === 'Running' ? container.containerStat : undefined) : current;
   const latestBreakdown = latest ? memoryBreakdown(latest) : undefined;
   const summary = breakdown
     ? ([
-        ['Non-cache memory', latestBreakdown?.nonCache],
-        ['Active file cache', latestBreakdown?.activeCache],
-        ['Inactive file cache', latestBreakdown?.inactiveCache],
+        ['Non-cache memory', latestBreakdown?.nonCache, 'nonCache'],
+        ['Active file cache', latestBreakdown?.activeCache, 'activeCache'],
+        ['Inactive file cache', latestBreakdown?.inactiveCache, 'inactiveCache'],
       ] as const)
-    : ([['Working set', latest?.memoryActive]] as const);
+    : ([['Working set', latest?.memoryActive, 'memoryActive']] as const);
 
   const modeControl = (
     <SegmentedControl
@@ -91,9 +100,9 @@ const MemoryUsage = ({
     />
   );
   return isLoading ? (
-    <Skeleton className="h-56.25 w-full rounded-xl" />
+    <Skeleton className={panel ? 'h-80 w-full rounded-lg' : 'h-56.25 w-full rounded-xl'} />
   ) : (
-    <Card className={embedded ? 'min-h-32 flex-1 gap-1 border-0 bg-transparent p-0 shadow-none' : statsPanelClassName}>
+    <Card className={embedded ? 'min-h-32 flex-1 gap-1 border-0 bg-transparent p-0 shadow-none' : compactStatsCard}>
       {embedded ? (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
           <dl className="flex flex-wrap gap-x-4 gap-y-1">
@@ -112,62 +121,67 @@ const MemoryUsage = ({
           </div>
         </div>
       ) : (
-        <StatsPanelHeader
+        <StatsChartHeader
+          panel={panel}
           title="Memory Usage"
           description={
             breakdown
               ? 'Non-cache memory and active/inactive filesystem cache. Shared memory stays in non-cache memory.'
-              : 'Docker working set: includes active file cache and excludes inactive file cache.'
+              : 'Docker working set: includes active file cache and excludes inactive file cache. Average and peak use the displayed samples.'
           }
-          controls={
-            <div className="flex flex-wrap items-center gap-2">
-              {modeControl}
-              {controls}
-            </div>
-          }>
-          {summary.map(([label, value]) => (
-            <StatsSummaryItem
-              key={label}
-              label={label}
-              value={value == null ? <EmptyValue /> : byteTransform(value, 2)}
-            />
-          ))}
-          <StatsSummaryItem
-            label="Limit"
-            value={latest?.memoryLimit == null ? <EmptyValue /> : byteTransform(latest.memoryLimit, 2)}
-          />
-        </StatsPanelHeader>
+          controls={modeControl}
+          metrics={[
+            ...summary.map(([label, value, key]) => ({
+              label,
+              value: value == null ? <EmptyValue /> : byteTransform(value, 2),
+              color: breakdown ? palette[key].color : undefined,
+            })),
+            ...(!breakdown
+              ? statsSummary(
+                  stats.map((s) => s.memoryActive),
+                  (v) => byteTransform(v, 2),
+                )
+              : []),
+            {
+              label: limitLabel,
+              value: latest?.memoryLimit == null ? <EmptyValue /> : byteTransform(latest.memoryLimit, 2),
+              secondary: true,
+            },
+          ]}
+        />
       )}
-      <CardContent className={embedded ? 'flex min-h-0 flex-1 flex-col p-0' : 'px-2 sm:px-6'}>
+      <CardContent className={embedded ? 'flex min-h-0 flex-1 flex-col p-0' : compactStatsContent}>
         {unavailable && (
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="pl-4 text-xs text-muted-foreground" role="status">
             Memory breakdown is unavailable for some samples. Select Working set to view those measurements.
           </p>
         )}
         <ChartContainer
           config={palette}
-          className={embedded ? 'min-h-20 w-full flex-1 aspect-auto' : 'aspect-auto h-62.5 w-full'}>
-          <AreaChart data={embedded ? data : statsChartData(data, bounds)} accessibilityLayer>
+          className={embedded ? 'min-h-20 w-full flex-1 aspect-auto' : `aspect-auto w-full ${statsChartHeight(panel)}`}>
+          <AreaChart
+            syncMethod="value"
+            syncId={panel?.syncId}
+            data={embedded ? data : statsChartData(data, bounds)}
+            accessibilityLayer>
             <defs>
               {Object.keys(config).map((key) => (
                 <linearGradient key={key} id={`${id}-${key}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={`var(--color-${key})`} stopOpacity={0.25} />
-                  <stop offset="95%" stopColor={`var(--color-${key})`} stopOpacity={0.08} />
+                  <stop offset="5%" stopColor={`var(--color-${key})`} stopOpacity={panel ? 0.18 : 0.25} />
+                  <stop offset="95%" stopColor={`var(--color-${key})`} stopOpacity={panel ? 0.02 : 0.08} />
                 </linearGradient>
               ))}
             </defs>
             <CartesianGrid vertical={false} strokeDasharray="3 3" />
             <YAxis {...statsValueAxis('bytes')} />
             <XAxis
-              {...statsAxis(bounds)}
+              {...statsAxis(panel?.domain ?? bounds)}
               dataKey="created"
               tickLine={false}
               axisLine={false}
               tickMargin={8}
               minTickGap={32}
-              tickFormatter={(timestamp) =>
-                dayjs(timestamp * 1000).format(bounds && bounds.to - bounds.from > 86400 ? 'MMM D HH:mm' : 'HH:mm')
-              }
+              tickFormatter={(timestamp) => dayjs(timestamp * 1000).format(statsTickFormat(panel?.domain ?? bounds))}
             />
             <ChartTooltip
               cursor={CHART_HOVER_CURSOR}
@@ -178,7 +192,7 @@ const MemoryUsage = ({
                     const point = points.at(0)?.payload as MemoryStat | undefined;
                     return (
                       <div className="space-y-1">
-                        <div>{dayjs(Number(point?.created) * 1000).format('MMM D, h:mm:ss A')}</div>
+                        <div>{dayjs(Number(point?.created) * 1000).format('MMM D, HH:mm:ss')}</div>
                         {breakdown && point?.memoryActive != null && point.memoryCache != null && (
                           <>
                             <div>Working set: {byteTransform(point.memoryActive, 2)}</div>
@@ -208,11 +222,12 @@ const MemoryUsage = ({
                       : `url(#${id}-${key})`
                 }
                 fillOpacity={embedded?.presentation === 'Area' ? 0.18 : 1}
+                strokeWidth={panel ? 1.6 : 1}
                 stroke={`var(--color-${key})`}
                 stackId={breakdown ? 'memory' : undefined}
               />
             ))}
-            {(!embedded || embedded.legend) && <ChartLegend content={<ChartLegendContent />} />}
+            {embedded?.legend && <ChartLegend content={<ChartLegendContent />} />}
           </AreaChart>
         </ChartContainer>
       </CardContent>

@@ -114,9 +114,9 @@ export function composeVariables(
       const file = bound ? undefined : selected.find((f) => !f.names || f.names.has(key));
       const expression = '${' + key + '}';
       const hint = !bound && known.has(name) ? `Use ${expression} for the Citadel binding.` : undefined;
-      // Highlight each occurrence independently. A default and a direct reference
-      // to the same name can appear on the same line.
-      if ((binding || file?.names) && (!operator || operator.endsWith('?'))) {
+      // Defaults and required expressions can use the source value. Alternatives
+      // (${NAME:+text} and ${NAME+text}) only test the name and substitute text.
+      if ((binding || file?.names) && !operator?.endsWith('+')) {
         const startColumn = match.index + 1 + (operator ? match[0].indexOf(key) : 0);
         highlights.push({
           lineNumber: index + 1,

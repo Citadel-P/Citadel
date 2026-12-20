@@ -67,7 +67,6 @@ import {
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Badge } from '../ui/badge';
-import { CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { MultiSelect, MultiSelectOption } from '../ui/multi-select';
 import { useFormFieldAccessibility } from './form-field-accessibility';
 import { StateIndicator } from './state-indicator';
@@ -91,38 +90,6 @@ export const OverflowCountBadge = ({
     </span>
   );
 };
-
-export const statsPanelClassName = 'rounded-lg bg-sidebar py-0 shadow-none';
-
-export const StatsPanelHeader = ({
-  title,
-  description,
-  controls,
-  children,
-}: {
-  title: ReactNode;
-  description: ReactNode;
-  controls?: ReactNode;
-  children?: ReactNode;
-}) => (
-  <CardHeader className="flex flex-col items-stretch border-b p-0! xl:flex-row">
-    <div className="flex min-w-0 flex-1 flex-col justify-center gap-3 px-6 py-4 lg:flex-row lg:items-center lg:justify-between lg:gap-4 xl:py-0">
-      <div className="min-w-0 space-y-1">
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </div>
-      {controls && <div className="shrink-0">{controls}</div>}
-    </div>
-    {children && <div className="flex flex-wrap xl:shrink-0">{children}</div>}
-  </CardHeader>
-);
-
-export const StatsSummaryItem = ({ label, value }: { label: ReactNode; value: ReactNode }) => (
-  <div className="flex flex-1 flex-col justify-center gap-1 border-t px-6 py-4 text-left even:border-l xl:border-t-0 xl:border-l xl:px-8 xl:py-6">
-    <span className="text-xs text-muted-foreground">{label}</span>
-    <span className="text-sm text-foreground font-medium leading-none">{value}</span>
-  </div>
-);
 
 export const IntegrationCard = ({
   title,

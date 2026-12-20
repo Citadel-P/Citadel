@@ -145,6 +145,7 @@ npm exec --prefix test/e2e -- playwright install --with-deps chromium
 node docs/scripts/capture-guide-screenshots.mjs
 # README captures or selected guide groups:
 node docs/scripts/capture-guide-screenshots.mjs readme
+node docs/scripts/capture-guide-screenshots.mjs stats
 node docs/scripts/capture-guide-screenshots.mjs restore access failure
 node docs/scripts/capture-guide-screenshots.mjs network health volume
 node docs/scripts/capture-guide-screenshots.mjs files stack-tutorial security deployment
@@ -165,7 +166,8 @@ HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
 The `upgrade` group uses local Core and Agent reviews and cancels both dialogs.
 The `dashboard` group captures the editor. Run `readme` for the main dashboard,
-Stack files, network map, platform stats, security and containers. The gallery also uses the
+Stack files, network map, security, containers and statistics. Use `stats` to
+refresh just the container and platform charts in both themes. The gallery also uses the
 `rollback` and `backup` guide images. Capture those separately at guide density.
 
 Link screenshots relative to the Markdown file. GitHub and Fumadocs both resolve
