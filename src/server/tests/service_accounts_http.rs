@@ -61,12 +61,14 @@ async fn usages_resolve_the_account_actor_and_include_inactive_execution_depende
     let secret = Uuid::now_v7();
     let repository = Uuid::now_v7();
     let policy = Uuid::now_v7();
-    sqlx::query("INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'Internal')")
-        .bind(secret)
-        .bind(secret.to_string())
-        .execute(&f.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
+    )
+    .bind(secret)
+    .bind(secret.to_string())
+    .execute(&f.pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO backuprepositories(id,name,normalizedname,passwordsecretid,spec,status,type,createdbyactorid) VALUES($1,$2,$2,$3,'{}','Unknown','FileSystem',$4)")
         .bind(repository).bind(repository.to_string()).bind(secret).bind(f.administrator.actor_id.value()).execute(&f.pool).await.unwrap();
     sqlx::query("INSERT INTO backuppolicies(id,name,normalizedname,backuprepositoryid,createdbyactorid,runasactorid,source,enabled,archivedat) VALUES($1,'Policy',$2,$3,$4,$5,'{}',true,CURRENT_TIMESTAMP)")

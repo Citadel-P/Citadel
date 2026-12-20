@@ -46,7 +46,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     let secret_id = Uuid::now_v7();
     let protector = AesGcmSecretProtector::new(&[7; 32]).unwrap();
     let protected = protector.protect(b"recovery-secret-value").unwrap();
-    sqlx::query("INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,'RECOVERY_SECRET','Internal')")
+    sqlx::query("INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,'RECOVERY_SECRET','InternalEncrypted')")
         .bind(secret_id).execute(&source).await.unwrap();
     sqlx::query("INSERT INTO internalsecretvalues(secretid,encryptedvalue) VALUES($1,$2)")
         .bind(secret_id)

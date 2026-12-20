@@ -25,7 +25,7 @@ BEGIN
     INSERT INTO stackreleases(id,stackid,platformid,createdbyactorid,spec,status,version)
     VALUES(release_id,stack_id,host_id,actor_id,'{}','Healthy','1');
     UPDATE stacks SET currentstackreleaseid=release_id WHERE id=stack_id;
-    INSERT INTO secretdefinitions(id,name,providertype) VALUES(secret_id,'Fixture repository password','Internal');
+    INSERT INTO secretdefinitions(id,name,providertype) VALUES(secret_id,'Fixture repository password','InternalEncrypted');
     INSERT INTO backuprepositories(id,name,normalizedname,passwordsecretid,spec,status,type,createdbyactorid)
     VALUES(repo_id,'R4 fixture','r4-fixture',secret_id,'{}','Initialized','Local',actor_id);
     INSERT INTO backuppolicies(id,backuprepositoryid,createdbyactorid,name,normalizedname,runasactorid,source)

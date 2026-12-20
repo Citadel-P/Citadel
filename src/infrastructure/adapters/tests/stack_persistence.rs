@@ -3671,29 +3671,40 @@ async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
         target: LookupResourceType::ResourceBinding,
         platform_id: None,
     };
-    // Same-scope case variants are legal. The editor must choose the same
-    // source as Apply, including when a newer row shadows an older spelling.
-    let older = Uuid::now_v7();
-    let newer = Uuid::now_v7();
+    let host_name = format!("DB_HOST_{}", stack.simple());
+    let local = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO resourcebindings(id,kind,name,resourceid,scope,value,createdat) VALUES
-         ($1,'Variable','DB_HOST',$3,'Stack','old',now() - interval '1 day'),
-         ($2,'Variable','db_host',$3,'Stack','current',now())",
+         ($1,'Variable',$4,$3,'Stack','local',now() - interval '1 day'),
+         ($2,'Variable',lower($4),NULL,'Global','global',now())",
     )
-    .bind(older)
-    .bind(newer)
+    .bind(local)
+    .bind(Uuid::now_v7())
     .bind(stack)
+    .bind(&host_name)
     .execute(pool)
     .await
     .unwrap();
+    let duplicate = sqlx::query(
+        "INSERT INTO resourcebindings(id,kind,name,resourceid,scope,value)
+         VALUES($1,'Variable',$2,$3,'Stack','duplicate')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(host_name.to_ascii_lowercase())
+    .bind(stack)
+    .execute(pool)
+    .await
+    .unwrap_err();
+    assert!(duplicate.as_database_error().unwrap().is_unique_violation());
     let LookupResult::Rows(rows) = store.lookup(&caller, &req).await.unwrap() else {
         panic!()
     };
-    let host = rows
+    let mut hosts = rows
         .iter()
-        .find(|r| r.name.eq_ignore_ascii_case("db_host"))
-        .unwrap();
-    assert_eq!(host.id, newer);
+        .filter(|r| r.name.eq_ignore_ascii_case(&host_name));
+    let host = hosts.next().unwrap();
+    assert!(hosts.next().is_none());
+    assert_eq!(host.id, local);
     let result = resolver
         .resolve(
             stack,
@@ -3703,7 +3714,7 @@ async fn check_private_file_rotation(pool: &sqlx::PgPool, stack: Uuid) {
         )
         .await
         .unwrap();
-    assert_eq!(result.entries[0].value.as_str(), "current");
+    assert_eq!(result.entries[0].value.as_str(), "local");
     let link = rows
         .into_iter()
         .find(|r| r.name == password)
