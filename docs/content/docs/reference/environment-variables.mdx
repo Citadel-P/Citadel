@@ -87,6 +87,9 @@ for details and how to turn checks on or off.
 
 ## Database and persistent paths
 
+For an external database, [verify the PostgreSQL server](#verify-an-external-postgresql-server)
+using a trusted certificate and a matching hostname.
+
 Core chooses its database connection in this order:
 
 1. `CITADEL_DATABASE_URL`, if set: a PostgreSQL URI (`postgres://` or `postgresql://`). A blank or malformed selected URI fails startup.

@@ -221,7 +221,7 @@ mod tests {
                 .filter(|op| op["operationId"].is_string())
                 .count()
         };
-        assert_eq!(operations(&full), 470);
+        assert_eq!(operations(&full), 471);
         assert!(
             public["paths"]
                 .get("/api/v1/installation/settings")
@@ -239,12 +239,19 @@ mod tests {
             assert_eq!(operation["security"], json!([{"Bearer": []}]));
             assert_eq!(operation["x-citadel-principal"], "human");
         }
-        let database_path = "/api/v1/instance/database-connections";
-        assert!(public["paths"].get(database_path).is_none());
-        let operation = &full["paths"][database_path]["get"];
-        assert_eq!(operation["operationId"], "getDatabaseConnections");
-        assert_eq!(operation["security"], json!([{"Bearer": []}]));
-        assert_eq!(operation["x-citadel-principal"], "human");
+        for (path, operation_id) in [
+            (
+                "/api/v1/instance/database-connections",
+                "getDatabaseConnections",
+            ),
+            ("/api/v1/instance/security", "getInstanceSecurity"),
+        ] {
+            assert!(public["paths"].get(path).is_none());
+            let operation = &full["paths"][path]["get"];
+            assert_eq!(operation["operationId"], operation_id);
+            assert_eq!(operation["security"], json!([{"Bearer": []}]));
+            assert_eq!(operation["x-citadel-principal"], "human");
+        }
         let schedules_path = "/api/v1/instance/schedules";
         assert!(public["paths"].get(schedules_path).is_none());
         let schedules = &full["paths"][schedules_path]["get"];

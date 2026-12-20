@@ -678,6 +678,7 @@ describe('RealtimeProvider', () => {
     ['getInstanceUpdates', 'ApplicationInfoChanged'],
     ['getInstanceUpdates', 'InstallationSettingsChanged'],
     ['getInstallationSettings', 'InstallationSettingsChanged'],
+    ['getInstanceSecurity', 'InstallationSettingsChanged'],
     ['getInstanceRestart', 'InstallationSettingsChanged'],
     ['listActivities', 'InstallationSettingsChanged'],
     ['getApplicationInfo', 'InstallationSettingsChanged'],
@@ -707,7 +708,7 @@ describe('RealtimeProvider', () => {
     expect(queryFn).toHaveBeenCalledTimes(3);
   });
 
-  it.each(['listStacks', 'getActivity', 'getServiceAccountLimits'])(
+  it.each(['listStacks', 'getActivity', 'getServiceAccountLimits', 'getInstanceSecurity'])(
     'does not refetch inactive %s after reconnecting',
     async (resource) => {
       const fake = new FakeRealtimeConnection();

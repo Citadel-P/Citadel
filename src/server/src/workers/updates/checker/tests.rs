@@ -386,6 +386,9 @@ struct InstanceSettingsStore {
 }
 
 impl citadel_instance::InstanceRepository for InstanceSettingsStore {
+    fn database_security(&self) -> BoxFuture<'_, citadel_instance::DatabaseSecurity> {
+        unreachable!("this operation does not read database security")
+    }
     fn database_connections(
         &self,
     ) -> BoxFuture<'_, Result<citadel_instance::DatabaseConnections, citadel_instance::InstanceError>>

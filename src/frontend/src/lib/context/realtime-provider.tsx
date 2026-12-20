@@ -45,6 +45,7 @@ const liveBackedQueryKeys = new Set([
   'getInstallationSettings',
   'getInstanceRestart',
   'getDatabaseConnections',
+  'getInstanceSecurity',
   'getActivity',
   'getAlertEvent',
   'getProfileMfaStatus',
@@ -243,6 +244,7 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
         void queryClient.invalidateQueries({ queryKey: ['listActivities'] });
         void queryClient.invalidateQueries({ queryKey: ['getInstallationSettings'] });
         void queryClient.invalidateQueries({ queryKey: ['getInstanceRestart'] });
+        void queryClient.invalidateQueries({ queryKey: ['getInstanceSecurity'] });
         void queryClient.invalidateQueries({ queryKey: ['getInstanceUpdates'] });
         void queryClient.invalidateQueries({ queryKey: ['getAgentUpdates'] });
         void queryClient.invalidateQueries({ queryKey: ['getAgentUpdateOperation'] });
@@ -412,6 +414,7 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
                 'getInstallationSettings',
                 'getInstanceRestart',
                 'getDatabaseConnections',
+                'getInstanceSecurity',
                 'listActivities',
                 'getProfileMfaStatus',
               ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),

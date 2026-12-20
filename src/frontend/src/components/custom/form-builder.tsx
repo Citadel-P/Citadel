@@ -1518,6 +1518,7 @@ export function FormShell<T>({
                                 '-mx-(--surface-padding) -mt-(--surface-padding) rounded-t-lg border-b bg-muted/15 px-(--surface-padding) py-3',
                               groupedSections &&
                                 groupHeaderDivider &&
+                                group.items.length > 0 &&
                                 '-mx-(--surface-padding) -mb-2 border-b px-(--surface-padding) pb-3 sm:-mx-6 sm:px-6',
                             )}>
                             <div className="flex min-w-0 flex-1 flex-col gap-1.5">

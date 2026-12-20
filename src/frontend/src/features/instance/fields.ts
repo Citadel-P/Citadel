@@ -11,7 +11,7 @@ export type InstanceField = {
 };
 export const instanceSections: { label: string; description: string; fields: InstanceField[] }[] = [
   {
-    label: 'Security',
+    label: 'Access policies',
     description: 'Sign-in policies, session duration and service-account access.',
     fields: [
       {

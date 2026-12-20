@@ -3631,6 +3631,13 @@ export interface DatabaseConnectionsView {
   sharedBuffersBytes?: number | null;
 }
 
+export interface DatabaseTransportView {
+  cipher?: string | null;
+  clientCertificate: boolean;
+  encrypted: boolean;
+  version?: string | null;
+}
+
 export interface DeleteBinding {
   expected: string;
   inherited?: string | null;
@@ -3971,6 +3978,13 @@ export interface DuplicateWarning {
   code: string;
   fieldPath?: string | null;
   message: string;
+}
+
+export interface EdgeConnectionView {
+  /** @format date-time */
+  connectedAt: string;
+  /** Core's end of one connection. No claim about TLS beyond a proxy. */
+  transport: IngressTransportView;
 }
 
 export interface EdgeEnrollmentView {
@@ -4724,6 +4738,21 @@ export interface ImportRequest {
   tagIds?: string[];
 }
 
+/** Core's end of one connection. No claim about TLS beyond a proxy. */
+export type IngressTransportView =
+  | {
+      cipher?: string | null;
+      keyExchange?: string | null;
+      kind: "Tls";
+      version: string;
+    }
+  | {
+      kind: "ReverseProxy";
+    }
+  | {
+      kind: "Cleartext";
+    };
+
 export interface InheritedProtections {
   overrides: WorkloadOverrides;
   platform: PlatformWorkloadPolicy;
@@ -4911,6 +4940,23 @@ export interface InstanceRestartView {
   /** @format uuid */
   bootId?: string | null;
   pending: boolean;
+}
+
+export interface InstanceSecurityConfig {
+  apiHttps: boolean;
+  edgeHttps: boolean;
+  externalEncryptionKey: boolean;
+  externalSigningKey: boolean;
+}
+
+export interface InstanceSecurityView {
+  configuration: InstanceSecurityConfig;
+  databaseBackend?: DatabaseTransportView | null;
+  databaseSslMode: string;
+  ingress?: IngressTransportView | null;
+  /** @format date-time */
+  observedAt: string;
+  requireDirectAgentHttps: boolean;
 }
 
 export interface InternalSecretInput {
@@ -6179,6 +6225,7 @@ export interface PlatformSecurityView {
   changedAt?: string | null;
   /** @format uuid */
   changedBy?: string | null;
+  edgeConnection?: EdgeConnectionView | null;
   policy: PlatformWorkloadPolicy;
   /** @format int64 */
   revision: number;
@@ -16355,6 +16402,31 @@ export class Api<
         path: `/api/v1/instance/schedules/upcoming`,
         method: "GET",
         query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Instance
+     * @name GetInstanceSecurity
+     * @summary Get this Core's runtime security snapshot (administrator)
+     * @request GET:/api/v1/instance/security
+     * @secure
+     * @response `200` `InstanceSecurityView` Listener, running policy and sampled PostgreSQL transport
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getInstanceSecurity: (params: RequestParams = {}) =>
+      this.request<InstanceSecurityView, ProblemDetails>({
+        path: `/api/v1/instance/security`,
+        method: "GET",
         secure: true,
         format: "json",
         ...params,

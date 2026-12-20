@@ -19,7 +19,12 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
-use axum_server::{Handle, tls_rustls::RustlsConfig};
+use axum_server::{
+    Handle,
+    accept::Accept,
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
+};
+use citadel_platforms::edge_management::IngressTransport;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -31,7 +36,9 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
+use tower::Layer;
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     limit::RequestBodyLimitLayer,
@@ -213,6 +220,40 @@ pub fn panic_response(_error: Box<dyn std::any::Any + Send + 'static>) -> Respon
     )
 }
 
+/// Capture the completed handshake once per socket, before HTTP/2 multiplexing.
+/// Forwarded headers cannot supply or override this evidence.
+#[derive(Clone)]
+struct ObservedTls(RustlsAcceptor);
+
+impl<S: Send + 'static> Accept<TcpStream, S> for ObservedTls {
+    type Stream = <RustlsAcceptor as Accept<TcpStream, S>>::Stream;
+    type Service = <axum::Extension<IngressTransport> as Layer<S>>::Service;
+    type Future =
+        futures_util::future::BoxFuture<'static, std::io::Result<(Self::Stream, Self::Service)>>;
+
+    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
+        let handshake = self.0.accept(stream, service);
+        Box::pin(async move {
+            let (stream, service) = handshake.await?;
+            let (_, connection) = stream.get_ref();
+            let evidence = IngressTransport::Tls {
+                version: match connection.protocol_version() {
+                    Some(rustls::ProtocolVersion::TLSv1_3) => "TLS 1.3",
+                    Some(rustls::ProtocolVersion::TLSv1_2) => "TLS 1.2",
+                    _ => "TLS",
+                },
+                cipher: connection
+                    .negotiated_cipher_suite()
+                    .and_then(|suite| suite.suite().as_str()),
+                key_exchange: connection
+                    .negotiated_key_exchange_group()
+                    .and_then(|group| group.name().as_str()),
+            };
+            Ok((stream, axum::Extension(evidence).layer(service)))
+        })
+    }
+}
+
 pub async fn serve(
     address: SocketAddr,
     transport: &TransportConfig,
@@ -240,7 +281,7 @@ pub async fn serve_with_handle(
     handle: Handle<SocketAddr>,
 ) -> std::io::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let service = app.into_make_service_with_connect_info::<SocketAddr>();
+
     match transport.mode {
         TransportMode::Direct => {
             let tls = RustlsConfig::from_pem_file(
@@ -254,7 +295,9 @@ pub async fn serve_with_handle(
                     .expect("Direct mode was validated with a private key"),
             )
             .await?;
-            let server = axum_server::bind_rustls(address, tls)
+            let service = app.into_make_service_with_connect_info::<SocketAddr>();
+            let server = axum_server::bind(address)
+                .acceptor(ObservedTls(RustlsAcceptor::new(tls)))
                 .handle(handle.clone())
                 .serve(service);
             tokio::pin!(server);
@@ -268,6 +311,14 @@ pub async fn serve_with_handle(
             }
         }
         TransportMode::ReverseProxy | TransportMode::Disabled => {
+            let evidence = if transport.mode == TransportMode::ReverseProxy {
+                IngressTransport::ReverseProxy
+            } else {
+                IngressTransport::Cleartext
+            };
+            let service = app
+                .layer(axum::Extension(evidence))
+                .into_make_service_with_connect_info::<SocketAddr>();
             let server = axum_server::bind(address)
                 .handle(handle.clone())
                 .serve(service);
@@ -1247,6 +1298,102 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         assert!(!trusted_forwarding(&transport, &request));
+    }
+
+    #[tokio::test]
+    async fn tls_evidence_is_from_the_handshake_and_preserves_peer_info() {
+        let directory =
+            std::env::temp_dir().join(format!("citadel-ingress-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir(&directory).unwrap();
+        let certificate = directory.join("cert.pem");
+        let key = directory.join("key.pem");
+        let output = std::process::Command::new("openssl")
+            .current_dir(&directory)
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=DNS:localhost",
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
+                "-keyout",
+                "key.pem",
+                "-out",
+                "cert.pem",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let root = reqwest::Certificate::from_pem(&std::fs::read(&certificate).unwrap()).unwrap();
+        let mut config = fixture_transport();
+        config.mode = TransportMode::Direct;
+        config.certificate_path = Some(certificate);
+        config.certificate_private_key_path = Some(key);
+        let app = Router::new().route(
+            "/",
+            get(
+                |axum::Extension(transport): axum::Extension<IngressTransport>,
+                 ConnectInfo(peer): ConnectInfo<SocketAddr>| async move {
+                    assert!(peer.ip().is_loopback());
+                    axum::Json(crate::api::resources::common::IngressTransportView::from(
+                        transport,
+                    ))
+                },
+            ),
+        );
+        let handle = Handle::new();
+        let listener = handle.clone();
+        let stop = CancellationToken::new();
+        let _guard = stop.clone().drop_guard();
+        let cancel = stop.clone();
+        let server = tokio::spawn(async move {
+            serve_with_handle(
+                "127.0.0.1:0".parse().unwrap(),
+                &config,
+                app,
+                cancel,
+                Duration::from_secs(2),
+                listener,
+            )
+            .await
+        });
+        let address = tokio::time::timeout(Duration::from_secs(5), handle.listening())
+            .await
+            .unwrap()
+            .unwrap();
+        let result = reqwest::Client::builder()
+            .no_proxy()
+            .add_root_certificate(root)
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+            .get(format!("https://localhost:{}/", address.port()))
+            .header("x-forwarded-proto", "http")
+            .send()
+            .await;
+        stop.cancel();
+        server.await.unwrap().unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+        let response: serde_json::Value = result.unwrap().json().await.unwrap();
+        assert_eq!(response["kind"], "Tls");
+        assert_eq!(response["version"], "TLS 1.3");
+        assert!(
+            response["cipher"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("TLS"))
+        );
+        assert!(
+            response["keyExchange"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
     }
 
     fn fixture_transport() -> TransportConfig {

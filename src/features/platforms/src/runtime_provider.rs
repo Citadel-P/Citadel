@@ -57,6 +57,11 @@ impl<T: logs::ContainerLogPort + terminal::ContainerTerminalPort + ?Sized> Conta
 {
 }
 pub trait PlatformRuntimeProvider: swarm_mutations::SwarmSnapshotPort + Send + Sync {
+    /// Read the authenticated Platform session without connecting or probing.
+    fn edge_connection(&self, _platform: Uuid) -> Option<edge_management::EdgeConnection> {
+        None
+    }
+
     fn request_host_update_check<'a>(
         &'a self,
         platform: Uuid,

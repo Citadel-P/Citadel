@@ -550,7 +550,15 @@ fn router_with_instance(
         citadel_server::api::routes::profile::ProfileHttpState { profiles },
     ))
     .merge(citadel_server::api::routes::instance::router(
-        citadel_server::api::routes::instance::InstanceHttpState { instance },
+        citadel_server::api::routes::instance::InstanceHttpState {
+            instance,
+            security: citadel_server::api::resources::instance::views::InstanceSecurityConfig {
+                api_https: true,
+                edge_https: true,
+                external_encryption_key: false,
+                external_signing_key: true,
+            },
+        },
     ))
 }
 

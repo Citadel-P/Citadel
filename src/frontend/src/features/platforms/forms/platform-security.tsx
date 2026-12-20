@@ -1,3 +1,4 @@
+import { PlatformTransport } from './platform-transport';
 import { FindingList } from '@/components/custom/finding-list';
 import { OpenWorkload, RuntimeFindings } from './runtime-findings';
 import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
@@ -29,6 +30,7 @@ import { DetailSection } from '@/components/custom/resource-detail';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ActivityResourceType,
+  PlatformConnectorType,
   PlatformPolicyMode,
   PlatformProtection,
   type InheritedProtections,
@@ -814,6 +816,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
           )}
         </div>
         <div className="min-w-0 space-y-4">
+          <PlatformTransport platform={platform} />
           <HostUpdatesSection platform={platform} canCheck={canCheck} updates={hostUpdates} />
           <DetailSection
             title="Host & daemon"
@@ -829,7 +832,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
             }>
             <dl className="divide-y text-sm">
               {Object.entries({
-                Connector: platform.connectorType,
+                ...(platform.connectorType === PlatformConnectorType.Local && { Connection: 'Unix socket' }),
                 'Rootless daemon': reportedOption('rootless'),
                 'User namespaces': reportedOption('userns'),
                 'Engine version': platform.serverVersion,

@@ -4,6 +4,7 @@ use citadel_identity::ActorPrincipal;
 use futures_util::future::BoxFuture;
 
 pub trait InstanceRepository: Send + Sync {
+    fn database_security(&self) -> BoxFuture<'_, crate::DatabaseSecurity>;
     fn database_connections(
         &self,
     ) -> BoxFuture<'_, Result<crate::DatabaseConnections, InstanceError>>;

@@ -34,6 +34,7 @@ pub(super) async fn get_policy(
                 .can_manage_platform_security(&actor, id)
                 .await
                 .map_err(|e| crate::api::error::HttpError::from_parts(e, &headers))?,
+            state.runtime.edge_connection(id),
         ))
         .into_response(),
     ))
@@ -67,7 +68,9 @@ pub(super) async fn set_policy(
         &headers,
     )?;
     publish_runtime_change(&state, id, "platform", "update", &id.to_string());
-    Ok(no_store(Json(policy_view(policy, true)).into_response()))
+    Ok(no_store(
+        Json(policy_view(policy, true, state.runtime.edge_connection(id))).into_response(),
+    ))
 }
 
 #[utoipa::path(get,path="/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}",operation_id="getWorkloadProtections",summary="Get workload protections",tag="Platforms",

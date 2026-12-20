@@ -19,6 +19,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct InstanceHttpState {
     pub instance: Arc<InstanceService>,
+    pub security: crate::api::resources::instance::views::InstanceSecurityConfig,
 }
 
 pub fn router(state: InstanceHttpState) -> Router {
@@ -42,6 +43,7 @@ fn settings_routes() -> utoipa_axum::router::OpenApiRouter<InstanceHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(get_installation_settings))
         .normalized_routes(utoipa_axum::routes!(get_database_connections))
+        .normalized_routes(utoipa_axum::routes!(get_instance_security))
         .normalized_routes(utoipa_axum::routes!(get_schedules))
         .normalized_routes(utoipa_axum::routes!(get_upcoming_schedules))
         .normalized_routes(utoipa_axum::routes!(get_schedule_groups))
@@ -64,6 +66,41 @@ impl From<InstanceError> for ApiError {
             InstanceError::Conflict(message) => ApiError::Conflict(message),
             source @ InstanceError::Storage(_) => ApiError::internal(source),
         }
+    }
+}
+
+#[utoipa::path(get, path = "/api/v1/instance/security", operation_id = "getInstanceSecurity", tag = "Instance",
+    summary = "Get this Core's runtime security snapshot (administrator)",
+    responses((status = 200, description = "Listener, running policy and sampled PostgreSQL transport", body = crate::api::resources::instance::views::InstanceSecurityView), crate::openapi::errors::AccessErrors),
+    security(("Bearer" = [])), extensions(("x-citadel-principal" = json!("human")), ("x-citadel-public" = json!(false))))]
+async fn get_instance_security(
+    State(state): State<InstanceHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    ingress: Option<Extension<citadel_platforms::edge_management::IngressTransport>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(Extension(principal)) = principal else {
+        return error_response(IdentityError::Unauthenticated, &headers);
+    };
+    match state.instance.database_security(&principal).await {
+        Ok(snapshot) => no_store(
+            Json(
+                crate::api::resources::instance::views::InstanceSecurityView {
+                    observed_at: chrono::Utc::now(),
+                    configuration: state.security,
+                    ingress: ingress.map(|Extension(value)| value.into()),
+                    require_direct_agent_https: state
+                        .instance
+                        .installation_policy()
+                        .running
+                        .require_direct_agent_https,
+                    database_ssl_mode: snapshot.ssl_mode,
+                    database_backend: snapshot.backend.map(Into::into),
+                },
+            )
+            .into_response(),
+        ),
+        Err(error) => error_response(error, &headers),
     }
 }
 

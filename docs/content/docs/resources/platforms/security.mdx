@@ -9,6 +9,28 @@ The shield lists active rules by group and shows CPU and memory limits per conta
 
 Platform readers can view the Security tab. Administrators can change the Platform policy. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
 
+## Connection security
+
+Connection details are available even when workload protections are disabled.
+
+- **Local** shows **Connection → Unix socket** under **Host & daemon**.
+  Host permissions control access to the Docker socket.
+- **Direct Agent** shows the configured endpoint scheme and request signing.
+  Signed requests over HTTP still travel in cleartext. The client does not
+  expose the negotiated key exchange. Verify proxy upstreams separately.
+- **Edge Agent** shows the authenticated Platform session on the responding
+  Core. Citadel checks the session when you open Security, when the Platform
+  comes back online and when the browser reconnects. **Authenticated since**
+  shows when the session began. If the Platform is offline or this Core has
+  no session evidence, the connection is **Unknown**. Node Agents and Build
+  Pools have independent sessions.
+
+With TLS passthrough, Core observes the handshake with the Agent. If a proxy
+terminates TLS and opens a second TLS connection, Core sees only that second
+handshake. In **ReverseProxy** mode the upstream to Core is cleartext HTTP/2.
+Trusted HTTPS forwarding cannot reveal the client’s negotiated key exchange.
+See [Agent transport](../../operations/tls-and-secure-agent-transport.md) for deployment options.
+
 ## Choose a policy mode
 
 New Platforms start with **Disabled**. Existing Platforms keep their saved mode. To enable configurable checks, select **Evaluate** or **Enforced** and choose **Save protections**.

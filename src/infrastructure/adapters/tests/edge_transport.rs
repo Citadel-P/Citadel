@@ -1114,8 +1114,20 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
 #[tokio::test]
 #[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
 async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
+    use citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter;
+    use citadel_docker::client::DockerClient;
+    use citadel_platforms::{
+        edge_management::IngressTransport, runtime_provider::PlatformRuntimeProvider,
+    };
+
     let (pool, store, target) = setup().await;
     let registry = EdgeRegistry::default();
+    let runtime = PlatformRuntimeRouter::new(
+        pool.clone(),
+        DockerClient::new("/nonexistent/socket", Duration::from_secs(1)).unwrap(),
+        None,
+        registry.clone(),
+    );
     let service = EdgeAgentServiceServer::new(EdgeIntake::new(store.clone(), registry.clone()))
         .max_decoding_message_size(16 * 1024 * 1024 + 4096)
         .max_encoding_message_size(16 * 1024 * 1024 + 4096);
@@ -1126,6 +1138,7 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
     let task = tokio::spawn(async move {
         let incoming = async_stream::stream! { loop { yield listener.accept().await.map(|(socket,_)| socket); } };
         tonic::transport::Server::builder()
+            .layer(axum::Extension(IngressTransport::Cleartext))
             .add_service(service)
             .serve_with_incoming_shutdown(incoming, stop.cancelled())
             .await
@@ -1164,6 +1177,9 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
     };
     assert_eq!(accepted.platform_id, target.platform_id.to_string());
     let previous = registry.get(&target).unwrap();
+    let observed = runtime.edge_connection(target.platform_id).unwrap();
+    assert_eq!(observed.transport, IngressTransport::Cleartext);
+    assert_eq!(observed.connected_at, previous.connected_at);
     let mut old_events = previous
         .command(
             EdgeCommandKind::PlatformDaemonEventsStream,
@@ -1363,6 +1379,13 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         .unwrap(),
         "0.1.2"
     );
+    assert_eq!(
+        runtime
+            .edge_connection(target.platform_id)
+            .unwrap()
+            .connected_at,
+        current.connected_at
+    );
     // An old stream's late heartbeat/disconnect must not touch its replacement.
     store
         .disconnected(previous.agent_id, previous.connected_at)
@@ -1419,6 +1442,7 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
     store.revoke(&target).await.unwrap();
     registry.disconnect(&target);
     assert!(registry.get(&target).is_err());
+    assert!(runtime.edge_connection(target.platform_id).is_none());
     assert!(
         tokio::time::timeout(Duration::from_secs(3), response2.message())
             .await

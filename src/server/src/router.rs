@@ -140,7 +140,15 @@ pub fn router(
         },
     ))
     .merge(citadel_server::api::routes::instance::router(
-        citadel_server::api::routes::instance::InstanceHttpState { instance },
+        citadel_server::api::routes::instance::InstanceHttpState {
+            instance,
+            security: citadel_server::api::resources::instance::views::InstanceSecurityConfig {
+                api_https: config.transport.public_url.scheme() == "https",
+                edge_https: config.transport.edge_agent_public_url.scheme() == "https",
+                external_encryption_key: config.identity.encryption_key_is_external,
+                external_signing_key: config.identity.jwt_key_is_external,
+            },
+        },
     ))
     .merge(application_info_http::router(
         updates,

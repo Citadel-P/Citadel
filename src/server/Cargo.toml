@@ -61,6 +61,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tonic = { workspace = true, features = ["router"] }
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -76,7 +77,6 @@ syn = { version = "3.0.9", features = ["full", "visit"] }
 prost.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
-tower.workspace = true
 
 [build-dependencies]
 serde_json.workspace = true

@@ -35,26 +35,15 @@ Prioritize exposure duration and replacement lead time. A short-lived request ca
 
 ## Runtime security visibility
 
-Proposed reporting for [R-12](migration.md#r-12). The current Instance page is administrator-only. Platform readers can view Platform Security, including existing host and daemon observations. Keep Core-wide database and credential details within Instance. Restrict Platform reporting to the selected target. [instance/index.tsx:10](../../../src/frontend/src/features/instance/index.tsx#L10) [forms/platform-security.tsx:818](../../../src/frontend/src/features/platforms/forms/platform-security.tsx#L818) [platforms/security.mdx:10](../../../docs/content/docs/resources/platforms/security.mdx#L10) [platforms/security.mdx:81](../../../docs/content/docs/resources/platforms/security.mdx#L81)
+[#228](https://github.com/Citadel-P/Citadel/issues/228) separates administrator-only [Instance → Config → Control plane security](../../content/docs/operations/instance-settings.mdx#control-plane-security) from [Platform security](../../content/docs/resources/platforms/security.mdx#connection-security) for readers of the selected Platform. The common labels are **Configured** for running policy, **Observed** for local connection evidence, **Reported** for a peer's account and **Unknown** when evidence is unavailable.
 
-Use one evidence label per claim. These describe runtime evidence, separate from the [assessment method](README.md#method).
-
-| Label | Meaning | Example |
+| Location | Runtime evidence | Limits |
 |---|---|---|
-| **Observed** | A local process measured the property for a specific connection or operation. | Core completed a certificate check for the Direct endpoint. This requires evidence from that connection. |
-| **Configured** | The effective setting or build determines a policy or capability. | The active Direct Agent policy requires HTTPS in this example. Show pending changes separately until restart. [operations/tls-and-secure-agent-transport.md:306](../../../docs/content/docs/operations/tls-and-secure-agent-transport.md#L306) |
-| **Reported** | An identified peer supplied the observation. Attribute it to that peer and session. | An Edge Agent could report the TLS version it negotiated with its public endpoint. |
-| **Unknown** | The evidence is missing, stale or outside Citadel’s view. | Core cannot observe how a proxy validates the Direct Agent certificate. |
-
-Evidence and outcome answer different questions. An observed cleartext connection should read **Cleartext · Observed**. Show when and where the check ran. On disconnect or replacement, label historical data with its time and leave the current connection unknown until fresh evidence arrives.
-
-| Proposed location | Evidence available today | What needs separate evidence |
-|---|---|---|
-| Instance · API and Edge ingress | [C-04](inventory.md#c-04) and [F-03](trust-boundaries.md#f-03) identify the effective listener mode and public URLs. | TLS negotiated by a public proxy and protection of each upstream. |
-| Instance · PostgreSQL | [C-15](inventory.md#c-15) establishes the SQLx build capability. [F-08](trust-boundaries.md#f-08) identifies the tool settings. | Current connection, external tunnel, name verification and separate dump and restore outcomes. |
-| Instance · storage and recovery | [C-14](inventory.md#c-14) identifies the field format. [C-25](inventory.md#c-25) describes snapshot and checkpoint checks. | Key rotation history, successful decryption of all retained families and an actual recovery exercise. |
-| Platform · Direct Agent | [F-02](trust-boundaries.md#f-02) identifies endpoint policy and signed request authentication. | Certificate check for that endpoint, Agent listener mode and any proxy hop. |
-| Platform · Edge Agent | [F-03](trust-boundaries.md#f-03) identifies the configured public URL and authenticated session. | Agent-side TLS evidence, actual termination point and proxy upstream policy. A signed reconnect does not measure transport. |
+| Instance · API | Core's listener captures version, cipher and negotiated group once per TLS socket. The snapshot describes its own request. | Forwarded headers cannot establish a public TLS handshake. |
+| Instance · PostgreSQL | Pool TLS mode and a bounded read of the current backend's `pg_stat_ssl` row, including whether a client certificate was presented. | A database proxy may use a different upstream. No claim about dump or restore tools. |
+| Instance · Key sources | Source of the active field encryption and JWT keys. | No key contents, paths, rotation history or backup verification. |
+| Platform · Direct Agent | Configured scheme and request signing. | Tonic does not expose the negotiated group through this client. No extra probe. |
+| Platform · Edge Agent | The current authenticated session carries the listener's transport evidence and connection time. Closed or replaced sessions cannot supply a new snapshot. | No public proxy, node or Build Pool inference. The UI reads the session on mount, return to online and WebSocket reconnect. A replacement without a status transition may remain unseen until the next read. |
 
 ## Recommended order
 
@@ -101,11 +90,11 @@ Nginx 1.31.11 used OpenSSL 3.5.10. Eight Edge Agents with distinct daemon identi
 
 The initial ClientHello and ServerHello TLS records together grew from 372 to 2,690 bytes with hybrid negotiation. The higher Edge restart cost also occurred when an AWS-LC client negotiated X25519. The comparison cannot attribute that cost to ML-KEM alone.
 
-**Before rollout.** Profile client initialization and in-process reconnects on native hardware, including ARM64. Verify provider selection during full Core startup, including early database and HTTP clients. Evaluate SQLx and the PostgreSQL tools independently against [#224](https://github.com/Citadel-P/Citadel/issues/224). Decide where classical fallback is acceptable. Report each observable hop separately through [R-12](#r-12) and leave unseen hops unknown.
+**Before rollout.** Profile client initialization and in-process reconnects on native hardware, including ARM64. Verify provider selection during full Core startup, including early database and HTTP clients. Evaluate SQLx and the PostgreSQL tools independently against [#224](https://github.com/Citadel-P/Citadel/issues/224). Decide where classical fallback is acceptable. Use [runtime security visibility](#runtime-security-visibility) to verify each observable hop separately.
 
 ### Independent hardening under #210
 
-Credential handling ([#226](https://github.com/Citadel-P/Citadel/issues/226)) and stored key rotation ([#227](https://github.com/Citadel-P/Citadel/issues/227)) can proceed independently of TLS evaluation. Use the handshake evidence from #229 for the transport section of [#228](https://github.com/Citadel-P/Citadel/issues/228).
+Credential handling ([#226](https://github.com/Citadel-P/Citadel/issues/226)) and stored key rotation ([#227](https://github.com/Citadel-P/Citadel/issues/227)) can proceed independently of TLS evaluation.
 
 | Action and affected profile | Owner, constraints and completion check |
 |---|---|
@@ -113,7 +102,7 @@ Credential handling ([#226](https://github.com/Citadel-P/Citadel/issues/226)) an
 | <a id="r-05"></a>**R-05** Reconcile Edge replacement instructions with ordinary revoked-target issuance. [K-08](keys-and-recovery.md#k-08) and [F-03](trust-boundaries.md#f-03). | Platform and Agent owners. Keep revocation, stale-session fencing and node allowlists intact. Confirm supported replacement path in isolated Platform and Build Pool tests, including disconnect and retained volume. Check time offline and document the expected operator sequence. |
 | <a id="r-06"></a>**R-06** Define transport guarantees per hop, starting with remote databases and remote executors. [C-04](inventory.md#c-04), [C-12](inventory.md#c-12), [C-13](inventory.md#c-13), [C-15](inventory.md#c-15). | Core, DBA and operators. Review [SQLx 0.9.0 TLS features](https://docs.rs/sqlx/0.9.0/sqlx/) and libpq independently. Preserve deliberate local profiles. Repeat the [PostgreSQL TLS test](../../../test/README.md#test-fixture-settings) for changes to SQLx, PG tools or certificate handling. Exercise both Agent directions across [each proxy path](trust-boundaries.md#agent-transport-paths), including script callbacks. Measure cold start, pool reconnect and stream overhead. |
 | <a id="r-07"></a>**R-07** Review secret-bearing hooks, channel read responses, process arguments and exports in [C-20](inventory.md#c-20), [C-23](inventory.md#c-23) and [F-09](trust-boundaries.md#f-09). | Alerts, automation and UI owners. Establish who needs raw values and how to replace them. Account for existing saved URLs, API clients and retry throughput. Use sentinel fixtures to check list, read, edit, delivery, diagnostics and archive visibility by role. |
-| <a id="r-12"></a>**R-12** Add [runtime security visibility](#runtime-security-visibility) for Instance administrators and authorized Platform readers. [C-04](inventory.md#c-04), [C-12](inventory.md#c-12) to [C-15](inventory.md#c-15), [C-25](inventory.md#c-25). | Core, Agent and frontend owners. Reuse existing observations first. Add peer reporting only where needed, tied to the current session. Avoid per-render probes. Test direct TLS, passthrough, termination, re-encryption and stale sessions using fixtures. Verify roles, secret redaction, bounded refresh cost and unknown status for unseen hops. |
+| <a id="r-12"></a>**R-12** Maintain [runtime security visibility](#runtime-security-visibility) for Instance administrators and authorized Platform readers. [C-04](inventory.md#c-04), [C-12](inventory.md#c-12) to [C-15](inventory.md#c-15), [C-25](inventory.md#c-25). | Core, Agent and frontend owners. Reuse existing observations first. Add peer reporting only where needed, tied to the current session. Avoid per-render probes. Test direct TLS, passthrough, termination, re-encryption and stale sessions using fixtures. Verify roles, secret redaction, bounded refresh cost and unknown status for unseen hops. |
 
 ### Stored keys and signatures
 

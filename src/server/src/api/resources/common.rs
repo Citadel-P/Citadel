@@ -62,3 +62,36 @@ pub struct DuplicateSourceInput {
     pub resource_id: Uuid,
     pub resource_name: String,
 }
+
+/// Core's end of one connection. No claim about TLS beyond a proxy.
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind")]
+pub enum IngressTransportView {
+    Tls {
+        version: &'static str,
+        cipher: Option<&'static str>,
+        #[serde(rename = "keyExchange")]
+        key_exchange: Option<&'static str>,
+    },
+    ReverseProxy,
+    Cleartext,
+}
+
+impl From<citadel_platforms::edge_management::IngressTransport> for IngressTransportView {
+    fn from(value: citadel_platforms::edge_management::IngressTransport) -> Self {
+        use citadel_platforms::edge_management::IngressTransport;
+        match value {
+            IngressTransport::Tls {
+                version,
+                cipher,
+                key_exchange,
+            } => Self::Tls {
+                version,
+                cipher,
+                key_exchange,
+            },
+            IngressTransport::ReverseProxy => Self::ReverseProxy,
+            IngressTransport::Cleartext => Self::Cleartext,
+        }
+    }
+}

@@ -26,7 +26,7 @@ pub use error::InstanceError;
 pub use model::{
     InstallationPolicy, InstallationSettings, InstanceConfiguration, InstanceOverrides, LogFormat,
 };
-pub use read_models::DatabaseConnections;
+pub use read_models::{DatabaseConnections, DatabaseSecurity, DatabaseTransport};
 pub use repository::{InstanceRepository, InstanceRestartRepository};
 pub use restart::{InstanceRestartService, RestartStatus};
 pub use service::InstanceService;

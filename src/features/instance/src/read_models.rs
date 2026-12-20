@@ -9,3 +9,16 @@ pub struct DatabaseConnections {
     /// Unavailable when the server setting cannot be read within the request budget.
     pub shared_buffers_bytes: Option<u64>,
 }
+
+/// Core's pool policy and one backend's own view of the sampled connection.
+pub struct DatabaseSecurity {
+    pub ssl_mode: &'static str,
+    pub backend: Option<DatabaseTransport>,
+}
+
+pub struct DatabaseTransport {
+    pub encrypted: bool,
+    pub version: Option<String>,
+    pub cipher: Option<String>,
+    pub client_certificate: bool,
+}

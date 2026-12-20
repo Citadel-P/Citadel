@@ -206,6 +206,7 @@ impl EdgeRegistry {
         );
         let session = Arc::new(EdgeSession {
             target: target.clone(),
+            transport: Default::default(),
             agent_id,
             id: Uuid::now_v7(),
             connected_at: chrono::DateTime::from_timestamp_micros(connected_micros)
@@ -328,6 +329,7 @@ struct Pending {
 }
 
 pub struct EdgeSession {
+    pub(crate) transport: std::sync::OnceLock<citadel_platforms::edge_management::IngressTransport>,
     pub target: EdgeTarget,
     pub agent_id: Uuid,
     pub id: Uuid,
@@ -720,6 +722,37 @@ impl citadel_platforms::edge_management::EdgeSessionControl for EdgeRegistry {
     }
     fn disconnect_platform(&self, id: Uuid) {
         self.disconnect_platform(id);
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use citadel_platforms::edge_management::IngressTransport;
+
+    #[test]
+    fn only_the_current_authenticated_target_supplies_transport_evidence() {
+        let registry = EdgeRegistry::default();
+        let target = EdgeTarget::platform(Uuid::now_v7());
+        let agent = Uuid::now_v7();
+        let (first, _outbound) = registry.register(target.clone(), agent).unwrap();
+        assert!(registry.get(&target).unwrap().transport.get().is_none());
+        first.transport.set(IngressTransport::ReverseProxy).unwrap();
+        assert_eq!(
+            registry.get(&target).unwrap().transport.get(),
+            Some(&IngressTransport::ReverseProxy)
+        );
+        assert!(
+            registry
+                .get(&EdgeTarget::node(target.platform_id, "worker".into()))
+                .is_err()
+        );
+        let (second, _outbound) = registry.register(target.clone(), agent).unwrap();
+        assert!(first.is_closed());
+        assert!(!registry.remove(&first));
+        assert!(registry.get(&target).unwrap().transport.get().is_none());
+        second.close();
+        assert!(registry.get(&target).is_err());
     }
 }
 

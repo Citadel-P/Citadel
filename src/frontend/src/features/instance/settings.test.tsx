@@ -1,15 +1,16 @@
 import { screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { LogFormatView, MfaPolicy, type InstanceConfigurationView } from '@/api/generated/api.types';
+import { LogFormatView, MfaPolicy, type InstanceConfigurationView, type PlatformView } from '@/api/generated/api.types';
 import { server } from '@/test/server';
+import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { InstanceSettingsForm } from './settings';
 import { InstanceComponents } from './index';
 import { ResourceView } from '@/pages/resource-view';
 import { instanceSections } from './fields';
-import { instanceSettings as initial } from '@/test/factories/instance';
+import { instanceSecurity, instanceSettings as initial } from '@/test/factories/instance';
 import { Routes, Route } from 'react-router';
-import { PlatformContext } from '@/lib/context/app-context';
+import { PlatformContext, PlatformInventoryContext } from '@/lib/context/app-context';
 import { RealtimeContext } from '@/lib/context/realtime-context';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
@@ -30,6 +31,8 @@ function InstanceSettingsWithStatus() {
 beforeEach(() => {
   localStorage.clear();
   server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('http://localhost/api/v1/instance/security', () => HttpResponse.json(instanceSecurity)),
     http.get('http://localhost/api/v1/instance/database-connections', () =>
       HttpResponse.json({ maximum: 5, open: 2, idle: 1, borrowed: 1, sharedBuffersBytes: 134217728 }),
     ),
@@ -40,7 +43,6 @@ it('shows settings notices and the tab-bar restart action only on Config', async
   server.use(
     http.get(url, () => HttpResponse.json(initial())),
     http.get('http://localhost/api/v1/profile', () => HttpResponse.json({ authorization: { isAdministrator: true } })),
-    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('http://localhost/api/v1/instance/restart', () =>
       HttpResponse.json({ available: true, pending: false, bootId: 'boot' }),
     ),
@@ -80,6 +82,46 @@ it('shows settings notices and the tab-bar restart action only on Config', async
   await user.click(screen.getByRole('tab', { name: 'Config' }));
   expect(await screen.findByText(notice)).toBeVisible();
   expect(tabBar).toContainElement(screen.getByRole('button', { name: 'Restart Core' }));
+});
+
+it('reconciles security on InstallationSettingsChanged without overwriting the Config draft or pending settings', async () => {
+  const fake = new FakeRealtimeConnection();
+  const settings = initial();
+  settings.configuration.requireDirectAgentHttps = true;
+  settings.effectiveConfiguration.requireDirectAgentHttps = true;
+  settings.restartRequired = true;
+  server.use(http.get(url, () => HttpResponse.json(settings)));
+  const platforms = [{ id: 'direct', connectorType: 'Agent', status: 'Online' } as PlatformView];
+  const { user } = renderCitadel(
+    <PlatformInventoryContext.Provider value={{ platforms, platformsLive: true, isLoading: false }}>
+      <InstanceSettingsForm />
+    </PlatformInventoryContext.Provider>,
+    { ...draftAuth, groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() } },
+  );
+  const details = await screen.findByRole('button', { name: 'Technical details' });
+  const sections = [...document.querySelectorAll('main section[id]')].map((section) => section.id);
+  expect(sections.slice(-2)).toEqual(['database-connections', 'control-plane-security']);
+  await user.click(details);
+  expect(screen.getByText('HTTP permitted')).toBeVisible();
+  expect(screen.getByText('TLSv1.3')).toBeVisible();
+  expect(screen.getByText(/How Citadel protects its API/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Control plane security' })).toHaveAttribute(
+    'href',
+    '#control-plane-security',
+  );
+  expect(screen.getByRole('switch', { name: 'Require HTTPS for Direct Agents' })).toBeChecked();
+  const minimum = screen.getByRole('spinbutton', { name: 'Minimum password length (characters)' });
+  fireEvent.change(minimum, { target: { value: '20' } });
+  server.use(
+    http.get('http://localhost/api/v1/instance/security', () =>
+      HttpResponse.json({ ...instanceSecurity, databaseBackend: null }),
+    ),
+  );
+  act(() => fake.emit('InstallationSettingsChanged'));
+  await waitFor(() => expect(screen.queryByText('TLSv1.3')).not.toBeInTheDocument());
+  expect(screen.getByText('HTTP permitted')).toBeVisible();
+  expect(minimum).toHaveValue(20);
+  expect(localStorage.getItem(draftKey)).not.toBeNull();
 });
 
 it('keeps MFA as a draft, resets it, and saves it with other changed fields in one request', async () => {
@@ -212,7 +254,7 @@ it('registers an administrator page and exposes all 27 controls with server defa
   renderCitadel(<InstanceSettingsWithStatus />);
   expect(InstanceComponents.access).toBe('administrator');
   expect(instanceSections.map((s) => s.label)).toEqual([
-    'Security',
+    'Access policies',
     'Monitoring',
     'Scripts',
     'Builds',

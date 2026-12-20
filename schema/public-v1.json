@@ -8505,6 +8505,22 @@
         ],
         "type": "object"
       },
+      "EdgeConnectionView": {
+        "properties": {
+          "connectedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/IngressTransportView"
+          }
+        },
+        "required": [
+          "connectedAt",
+          "transport"
+        ],
+        "type": "object"
+      },
       "EdgeEnrollmentView": {
         "properties": {
           "enrollmentId": {
@@ -11256,6 +11272,69 @@
         ],
         "type": "object"
       },
+      "IngressTransportView": {
+        "description": "Core's end of one connection. No claim about TLS beyond a proxy.",
+        "oneOf": [
+          {
+            "properties": {
+              "cipher": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "keyExchange": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "Tls"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "ReverseProxy"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Cleartext"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "InheritedProtections": {
         "properties": {
           "overrides": {
@@ -13574,6 +13653,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "edgeConnection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EdgeConnectionView"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "policy": {

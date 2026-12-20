@@ -22,6 +22,10 @@ impl PostgresInstanceRepository {
     }
 }
 impl InstanceRepository for PostgresInstanceRepository {
+    fn database_security(&self) -> BoxFuture<'_, citadel_instance::DatabaseSecurity> {
+        Box::pin(super::database::security(&self.pool))
+    }
+
     fn database_connections(
         &self,
     ) -> BoxFuture<'_, Result<citadel_instance::DatabaseConnections, InstanceError>> {

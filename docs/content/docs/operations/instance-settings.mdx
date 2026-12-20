@@ -11,6 +11,58 @@ including who made them and the previous and new values. Unsaved edits and saves
 without changes are not logged. Update checks and schedules are managed in
 **Administration → Updates**; personal account settings remain in **Profile**.
 
+## Control plane security
+
+In **Config**, select **Control plane security** below **Database connections**.
+This section covers how Core protects its API, database connections, credentials
+and Agent communications. For an individual connection, Docker host or workload
+protection, open [Platform → Security](../resources/platforms/security.mdx).
+
+The checks show what is running on the responding Core. Citadel reads them
+when you open Config, when the live connection starts or reconnects, and when
+Core announces a settings change. Unsaved edits stay intact. Changes awaiting
+a restart do not affect the results. The API handshake and database session
+describe the last read.
+
+Expand a row for guidance or select its guide link to open the relevant steps
+in a new tab. **Review** flags a setting to check in your deployment.
+**Unknown** means Core lacks evidence for that connection.
+
+Direct and Edge checks appear independently when the live Platform inventory
+shows an online Platform using that connector. Expand a check and select a
+Platform name to open its Security tab in a new browser tab. Local and offline
+Platforms do not count. While inventory updates are disconnected, the page hides
+Agent checks and their technical details. These checks cover Platform Agents.
+Build Pool and individual Swarm node sessions are tracked separately.
+
+- **PostgreSQL** compares Core's TLS policy with one backend session.
+  [Verify an external PostgreSQL server](../reference/environment-variables.mdx#verify-an-external-postgresql-server)
+  when Core connects across a network. The bundled database can stay on its
+  private network. A pooler can use different TLS settings on either side.
+- **API connection** shows the handshake for the request to Core.
+  [Plan an HTTPS change](tls-and-secure-agent-transport.md#plan-an-https-change)
+  for HTTP access. With a [reverse proxy](tls-and-secure-agent-transport.md#recommended-reverse-proxy),
+  inspect public TLS at the proxy. With [Direct Core TLS](tls-and-secure-agent-transport.md#direct-core-tls),
+  the handshake describes the connection that reaches Core.
+- **Direct Agents** shows the running policy. [Secure each regular Agent](tls-and-secure-agent-transport.md#secure-a-regular-agent)
+  before requiring HTTPS in **Runtime**. The policy alone cannot confirm
+  which connections use HTTP.
+- **Edge Agent endpoint** shows the advertised URL scheme.
+  [Configure Edge HTTPS](tls-and-secure-agent-transport.md#secure-an-edge-agent)
+  and review [Platform security](../resources/platforms/security.mdx#connection-security)
+  for session details.
+- **Encryption and signing keys** identifies the sources of Core's encryption
+  and JWT signing keys. Preserve the [required recovery inputs](control-plane-recovery.md#required-inputs)
+  separately. The snapshot does not test your backup.
+
+Open **Technical details** to inspect the evidence. **Configured** describes
+running settings, **Observed** comes from Core's socket and **Reported** comes
+from PostgreSQL. A client certificate alone cannot establish how the database
+authenticated Core. This check does not cover backup and restore tools.
+
+The hybrid label applies to the observed key exchange on that connection.
+A TLS version alone cannot establish post-quantum protection.
+
 ## Restart Core
 
 Use **Restart Core** at the right of the tab bar while **Config** is open to apply saved settings. Confirm the
@@ -67,7 +119,7 @@ Database connection details, ports, public URLs, keys, bootstrap credentials,
 mounts, Agent host capacities, certificate/known-host paths and terminal log color
 remain deployment configuration.
 
-## Security
+## Access policies
 
 - **Minimum password length:** 15 characters by default; accepts 8–128. Applies to
   setup and new/changed passwords, including administrator and self-service
