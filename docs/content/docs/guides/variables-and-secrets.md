@@ -189,7 +189,11 @@ Opening Bindings does not contact the provider. Citadel resolves the value durin
 
 ## Review bindings and saved secrets
 
-Open **Configuration → Bindings**. Use **Status** to find the rows you need.
+Open **Configuration → Bindings**. Viewer and Operator can read global variable
+values and secret metadata. Store sensitive values as secrets. See
+[Global Bindings permissions](/guides/access-control#global-bindings).
+
+Use **Status** to find the rows you need.
 
 - **Bound** shows variables and secrets with a global binding. Workloads inherit the binding unless they override it.
 - **Saved** shows reusable secrets without a global binding. They may still have direct consumers. Select **Use in binding** to create a global binding for one.
@@ -197,7 +201,12 @@ Open **Configuration → Bindings**. Use **Status** to find the rows you need.
 
 Renaming a binding keeps its saved secret’s original name. When selecting a secret in Bindings, a Build Project or a Backup Repository, check the source and scope. If two labels match, Citadel adds part of the secret ID to distinguish them.
 
-Select the count under **Usage** to see the global bindings workloads last applied and the resources that reference a secret directly. A shared secret's count covers all its global bindings and counts each resource once. The list excludes archived builds, archived backup repositories and resources you cannot inspect. A count of zero does not guarantee that a secret is unused.
+Select the button under **Usage** to see which workloads last applied a global
+binding and which resources reference a secret directly. Select a resource to
+open it. For shared secrets, each resource counts once across all bindings.
+
+The list excludes archived builds, archived backup repositories and resources
+you cannot inspect. **None visible** can still mean another resource uses the secret.
 
 Citadel removes an inline secret after its last binding and consumer grant are gone. If another workload explicitly selected that secret, it keeps access until it removes its last reference. Deleting a workload also removes its grants. Independently saved secrets remain available within their granted scopes. Citadel checks for remaining references before deleting a saved secret.
 
