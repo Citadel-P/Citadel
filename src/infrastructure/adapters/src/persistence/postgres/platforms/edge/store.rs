@@ -184,21 +184,22 @@ impl PostgresEdgeStore {
     }
 
     pub async fn enroll(&self, request: &EnrollmentRequest) -> Result<EdgeBinding, EdgeStoreError> {
-        self.enroll_inner(request, false).await
+        self.enroll_inner(request, None).await
     }
 
     /// The intake has verified a fresh challenge over this exact opening.
     pub(crate) async fn enroll_proven(
         &self,
         request: &EnrollmentRequest,
+        proven: VerifyingKey,
     ) -> Result<EdgeBinding, EdgeStoreError> {
-        self.enroll_inner(request, true).await
+        self.enroll_inner(request, Some(proven)).await
     }
 
     async fn enroll_inner(
         &self,
         request: &EnrollmentRequest,
-        resume: bool,
+        proven: Option<VerifyingKey>,
     ) -> Result<EdgeBinding, EdgeStoreError> {
         validate_capabilities(
             request.protocol_version,
@@ -207,7 +208,12 @@ impl PostgresEdgeStore {
             false,
         )?;
         let key = request.public_key.as_slice();
-        let public_key = VerifyingKey::from_bytes(key).map_err(|_| EdgeStoreError::Unauthorized)?;
+        let resume = proven.is_some();
+        let public_key = match proven {
+            Some(public) if public.as_bytes() == key => public,
+            Some(_) => return Err(EdgeStoreError::Unauthorized),
+            None => VerifyingKey::from_bytes(key).map_err(|_| EdgeStoreError::Unauthorized)?,
+        };
         if request.enrollment_token.len() > 512 || request.daemon_id.trim().is_empty() {
             return Err(EdgeStoreError::Unauthorized);
         }

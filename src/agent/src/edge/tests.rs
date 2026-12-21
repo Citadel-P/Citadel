@@ -86,6 +86,31 @@ fn accepted(build: bool) -> SessionAccepted {
         node_id: String::new(),
     }
 }
+#[cfg(unix)]
+#[test]
+fn reconnect_reuses_the_identity_file_and_restores_missing_or_public_state() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    for profile in [EdgeProfile::Ordinary, EdgeProfile::BuildPool] {
+        let files = Files::new();
+        let config = files.config(profile);
+        let mut state = State::load(&config).unwrap();
+        let mut target = accepted(matches!(config.profile, EdgeProfile::BuildPool));
+        state.accept(&config, &target).unwrap();
+        let path = &config.identity_path;
+        let original = std::fs::read(path).unwrap();
+        let inode = std::fs::metadata(path).unwrap().ino();
+        target.session_id = Uuid::now_v7().to_string();
+        state.accept(&config, &target).unwrap();
+        assert_eq!(std::fs::metadata(path).unwrap().ino(), inode);
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        state.accept(&config, &target).unwrap();
+        assert_eq!(std::fs::metadata(path).unwrap().mode() & 0o777, 0o600);
+        std::fs::remove_file(path).unwrap();
+        state.accept(&config, &target).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+}
+
 #[test]
 fn state_survives_restart_is_private_and_preserves_existing_file_format() {
     for profile in [EdgeProfile::Ordinary, EdgeProfile::BuildPool] {

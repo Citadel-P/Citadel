@@ -6,7 +6,11 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use axum::{Json, Router, routing::get};
-use axum_server::Handle;
+use axum_server::{
+    Handle,
+    accept::NoDelayAcceptor,
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
+};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
@@ -15,6 +19,12 @@ use crate::config::{AgentConfig, AgentMode, EdgeProfile};
 
 pub type AgentError = Box<dyn std::error::Error + Send + Sync>;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+// Small gRPC responses and their trailing status can land in separate TLS
+// records. Send both immediately, even when the first is still unacknowledged.
+pub(crate) fn tls_acceptor(config: RustlsConfig) -> RustlsAcceptor<NoDelayAcceptor> {
+    RustlsAcceptor::new(config).acceptor(NoDelayAcceptor)
+}
 
 pub struct Agent {
     config: AgentConfig,
@@ -96,7 +106,8 @@ impl Agent {
         let server: Pin<Box<dyn Future<Output = io::Result<()>> + Send>> = match self.components.tls
         {
             Some(tls) => Box::pin(
-                axum_server::from_tcp_rustls(self.listener, tls)?
+                axum_server::from_tcp(self.listener)?
+                    .acceptor(tls_acceptor(tls))
                     .handle(handle.clone())
                     .serve(service),
             ),

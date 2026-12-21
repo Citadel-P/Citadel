@@ -358,7 +358,8 @@ or IP covered by the certificate:
 https://docker-host.internal.example:9000
 ```
 
-Core still signs every Agent request. TLS does not replace `CITADEL_CORE_PUBLIC_KEY`.
+Core signs the opening of each Direct RPC. Several health probes can share
+one signed stream. Keep `CITADEL_CORE_PUBLIC_KEY` configured when using TLS.
 
 ### Regular Agent behind a proxy
 
@@ -478,6 +479,11 @@ the contents of requests, replies and streams.
   `CITADEL_CORE_PUBLIC_KEY` from Core setup. When replacing an Ed25519-only
   deployment, copy the new value and keep the existing `CITADEL_AGENT_ID`.
   The same backed-up 32-byte signing root produces the same pair of keys.
+  After rotating Core’s signing key, replace the public key in each Direct
+  Agent’s environment and recreate the Agent with the same ID and storage.
+  Verify that health checks recover. Rotation on Core cannot remove the
+  previous key from an offline Agent. If the previous key was compromised,
+  isolate the affected listeners until their pinned keys have been replaced.
   A gRPC proxy must pass the full `x-signature-bin` value (3,312 Base64
   characters) along with the other request headers.
 - **Edge Agents and Edge Build Pools** register their public key at enrollment.

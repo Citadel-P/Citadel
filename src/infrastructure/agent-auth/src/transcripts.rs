@@ -25,3 +25,27 @@ pub fn edge_challenge(timestamp: i64, nonce: &[u8; 32], opening_hash: &[u8; 32])
     ]
     .concat()
 }
+
+/// Fixed-width fields, in order. Never transmit the channel binding.
+pub fn direct_session(audience: &[u8; 32], challenge: &[u8; 32], binding: &[u8; 32]) -> Vec<u8> {
+    [
+        b"citadel-direct-session-v1\0core\0agent\0tls13-h2-X25519MLKEM768\0".as_slice(),
+        audience,
+        challenge,
+        binding,
+    ]
+    .concat()
+}
+
+#[test]
+fn session_encoding() {
+    let message = direct_session(&[1; 32], &[2; 32], &[3; 32]);
+    assert_eq!(
+        &message[..message.len() - 96],
+        b"citadel-direct-session-v1\0core\0agent\0tls13-h2-X25519MLKEM768\0"
+    );
+    assert_eq!(
+        &message[message.len() - 96..],
+        [[1; 32], [2; 32], [3; 32]].concat()
+    );
+}

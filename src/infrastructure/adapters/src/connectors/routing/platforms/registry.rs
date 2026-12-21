@@ -79,24 +79,25 @@ impl PlatformRuntimeRegistry {
             crate::persistence::postgres::platforms::connection::registered_targets(&self.pool)
                 .await?;
         let previous = self.snapshot().await;
+        let by_id: std::collections::HashMap<_, _> =
+            previous.iter().map(|target| (target.id, target)).collect();
+        let select = self.base.as_ref().map(AgentClient::address_batch);
         let mut next = Vec::with_capacity(rows.len());
         for row in rows {
             let id = row.id;
             let address = row.address;
             let connector_type = row.connector;
             let agent = if connector_type == citadel_platforms::ConnectorKind::Agent {
-                previous
-                    .iter()
-                    .find(|target| {
-                        target.id == id
-                            && target.address == address
-                            && target.connector_type == connector_type
+                by_id
+                    .get(&id)
+                    .filter(|target| {
+                        target.address == address && target.connector_type == connector_type
                     })
                     .and_then(|target| target.agent.clone())
                     .or_else(|| {
-                        self.base
+                        select
                             .as_ref()
-                            .and_then(|base| match base.at_address(&address, id) {
+                            .and_then(|resolve| match resolve(&address, id) {
                                 Ok(client) => Some(Arc::new(client)),
                                 Err(error) => {
                                     tracing::warn!(%error, %id, "Platform Agent address rejected");

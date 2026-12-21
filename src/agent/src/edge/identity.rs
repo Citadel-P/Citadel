@@ -12,7 +12,7 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub(super) struct Identity {
     pub platform_id: Uuid,
@@ -167,7 +167,13 @@ impl State {
         }
         let bytes =
             serde_json::to_vec(&value).map_err(|_| invalid("Could not encode Edge identity"))?;
-        atomic_write(&config.identity_path, &bytes, false)?;
+        // Reconnecting with the same durable identity needs no file or directory
+        // sync. Restore missing state and repair permissions via atomic replacement.
+        if self.identity.as_ref() != Some(&value)
+            || !identity_matches(&config.identity_path, &bytes)?
+        {
+            atomic_write(&config.identity_path, &bytes, false)?;
+        }
         self.identity = Some(value);
         Ok(())
     }
@@ -237,6 +243,20 @@ fn clear(config: &EdgeConfig) -> io::Result<()> {
     }
     Ok(())
 }
+fn identity_matches(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    let Some(current) = read(path, 16 * 1024)? else {
+        return Ok(false);
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::symlink_metadata(path)?.permissions().mode() & 0o777 != 0o600 {
+            return Ok(false);
+        }
+    }
+    Ok(current.as_slice() == expected)
+}
+
 fn read(path: &Path, limit: u64) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(v) => v,

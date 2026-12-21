@@ -160,6 +160,73 @@ Recovery preserves the signing root. [Provisioning](../../content/docs/operation
 changes for both paths. Enrollment requires a bearer or node bootstrap in addition to the signed challenge.
 TLS certificates, license signatures and release signatures have separate owners.
 
+#### Direct inventory connection experiment
+
+The [release fixture](../../../test/README.md#hybrid-tls-evaluation) ran on Linux
+x86-64 on an Intel Core i7-9750H with AWS-LC restricted to X25519MLKEM768.
+Each sample issued 1,024 two-byte volume-name requests in batches of 16
+against a loopback mock returning an empty list. Values are medians across
+five runs after warmup. Build order alternated. All measured calls succeeded.
+
+| Path | Calls/s | p50 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Signed at `e6ec2309` | 330 | 45.76 | 50.39 | 84.15 |
+| Signed with indexed expiry, opening buffer reuse and TCP_NODELAY | 339 | 45.19 | 50.40 | 54.85 |
+| Dedicated sender and one proof, test only | 8,547 | 1.64 | 2.96 | 6.40 |
+
+These results predate the separate Agent acceptance signature and the
+per-refresh TLS trust optimization. Signed p95 was essentially unchanged.
+The experimental case included a
+fresh connection and one proof. Its gate rejected signature metadata on
+inventory calls. It used the real volume handler and a different transport
+and admission path, so the difference cannot be attributed solely to
+signature cost. The signed case reused a warm channel. Both peers ran in
+one process. Separate CPU, wire bytes, idle memory, mixed workloads and
+production revocation were outside this measurement.
+
+A follow-up with [independent Agent acceptance](trust-boundaries.md#f-02)
+used the same fixture size, group and concurrency. The experimental sender
+required one dual signature in each direction per connection. Across five
+release runs after warmup, signed requests reached 347 calls/s with a
+48.68 ms p95. The test-only mutual handshake reached 7,865 calls/s with a
+2.67 ms p95. Both paths completed all calls. These figures compare the
+complete fixture paths, including different HTTP/2 clients. They cannot
+predict gains for production workloads.
+
+#### Signed Direct fleet setup
+
+The [fleet fixture](../../../test/README.md#direct-fleet-health) compared
+loading native TLS roots per target with loading them once per registration
+batch. Five alternating release runs followed a warmup on each build.
+Each process used X25519MLKEM768, four concurrent probes and 121 accelerated
+rounds. Setup includes the loopback listeners and Docker clients. It excludes
+the first network probe. Times below are medians in milliseconds.
+
+| Targets | Setup per-target roots | Setup batched roots | Warm round per-target roots | Warm round batched roots |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.13 | 10.58 | 0.20 | 0.24 |
+| 10 | 87.73 | 48.43 | 1.63 | 1.39 |
+| 100 | 807.19 | 459.77 | 14.64 | 14.87 |
+
+The 100-target setup improved by 43%. The median first probe round at that
+size took 649 ms on both builds. Median sampled peak RSS for the combined
+process increased from 51,204 to 51,876 KiB. These runs measure setup and
+stream reuse with a mock daemon. They do not measure PostgreSQL refresh time
+or the cost of running separate Agent processes.
+
+A separate ten-minute run used the five-second health cadence before
+batching trust roots. One process per size ran concurrently. Each completed
+121 probes per target over three signed streams per target, with no failed
+probes. Linux process samples every ten seconds from seconds 30 through
+590 included clients, listeners and the mock Docker server. Open descriptor
+counts stayed constant at those sample points.
+
+| Targets | Median RSS, KiB | CPU seconds per minute | Open descriptors |
+| ---: | ---: | ---: | ---: |
+| 1 | 14,756 | 0.008 | 15 |
+| 10 | 18,228 | 0.030 | 60 |
+| 100 | 51,504 | 0.266 | 510 |
+
 ### Independent hardening under #210
 
 [#227](https://github.com/Citadel-P/Citadel/issues/227) adds [offline field-key rotation](../../content/docs/operations/control-plane-recovery.md#rotate-the-field-encryption-key). Core uses one active key and authenticates its identifier in each envelope. Rotation holds the Core lease and validates the rewritten database before commit. Earlier exports and checkpoints still require their matching keys. The command accepts current-format records only.

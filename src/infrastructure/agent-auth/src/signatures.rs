@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use aws_lc_rs::{
     error::Unspecified,
@@ -14,6 +14,7 @@ pub const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH + 2420;
 pub struct SigningKey {
     ed: ed25519_dalek::SigningKey,
     ml: PqdsaKeyPair,
+    public: OnceLock<VerifyingKey>,
 }
 
 impl SigningKey {
@@ -27,16 +28,24 @@ impl SigningKey {
         prk.expand(&[b"ML-DSA-44"], HKDF_SHA256)?
             .fill(seed.as_mut())?;
         let ml = PqdsaKeyPair::from_seed(&ML_DSA_44_SIGNING, seed.as_ref())?;
-        Ok(Self { ed, ml })
+        Ok(Self {
+            ed,
+            ml,
+            public: OnceLock::new(),
+        })
     }
 
     pub fn verifying_key(&self) -> VerifyingKey {
-        let ed = self.ed.verifying_key();
-        let bytes = [ed.as_bytes().as_slice(), self.ml.public_key().as_ref()].concat();
-        VerifyingKey {
-            ed,
-            bytes: bytes.into(),
-        }
+        self.public
+            .get_or_init(|| {
+                let ed = self.ed.verifying_key();
+                let bytes = [ed.as_bytes().as_slice(), self.ml.public_key().as_ref()].concat();
+                VerifyingKey {
+                    ed,
+                    bytes: bytes.into(),
+                }
+            })
+            .clone()
     }
 
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Unspecified> {
@@ -95,6 +104,15 @@ impl VerifyingKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_encoding_is_shared_only_within_one_signing_identity() {
+        let key = SigningKey::from_bytes(&[7; 32]).unwrap();
+        let other = SigningKey::from_bytes(&[8; 32]).unwrap();
+        let first = key.verifying_key();
+        assert!(Arc::ptr_eq(&first.bytes, &key.verifying_key().bytes));
+        assert_ne!(first.as_bytes(), other.verifying_key().as_bytes());
+    }
 
     #[test]
     fn both_signatures_must_match_the_same_message_and_identity() {

@@ -76,6 +76,7 @@ impl PasswordHasher for Argon2PasswordHasher {
 pub struct JwtSessionTokenCodec {
     encoding: EncodingKey,
     decoding: DecodingKey,
+    validation: Validation,
     issuer: String,
     audience: String,
 }
@@ -107,7 +108,14 @@ impl JwtSessionTokenCodec {
         if key.len() < 32 || issuer.trim().is_empty() || audience.trim().is_empty() {
             return Err(IdentityError::Credential);
         }
+        // Reuse only the policy. Signature, time and claims are checked on every decode.
+        let mut validation = Validation::new(JwtAlgorithm::HS256);
+        validation.set_issuer(&[&issuer]);
+        validation.set_audience(&[&audience]);
+        validation.validate_nbf = true;
+        validation.leeway = 0;
         Ok(Self {
+            validation,
             encoding: EncodingKey::from_secret(key),
             decoding: DecodingKey::from_secret(key),
             issuer,
@@ -121,12 +129,7 @@ impl JwtSessionTokenCodec {
     }
 
     fn decode(&self, token: &str, expected_type: &str) -> Result<JwtClaims, IdentityError> {
-        let mut validation = Validation::new(JwtAlgorithm::HS256);
-        validation.set_issuer(&[&self.issuer]);
-        validation.set_audience(&[&self.audience]);
-        validation.validate_nbf = true;
-        validation.leeway = 0;
-        let claims = jsonwebtoken::decode::<JwtClaims>(token, &self.decoding, &validation)
+        let claims = jsonwebtoken::decode::<JwtClaims>(token, &self.decoding, &self.validation)
             .map_err(|_| IdentityError::Credential)?
             .claims;
         if claims.ver != SESSION_VERSION || claims.token_type != expected_type {
@@ -542,6 +545,12 @@ mod tests {
             .unwrap();
         assert!(codec.decode_access(&access).is_ok());
         assert!(codec.decode_refresh(&access).is_err());
+        for (issuer, audience) in [("other", "audience"), ("issuer", "other")] {
+            let other =
+                JwtSessionTokenCodec::new(&[7; 32], issuer.into(), audience.into()).unwrap();
+            assert!(other.decode_access(&access).is_err());
+        }
+        assert!(codec.decode_access(&access).is_ok());
 
         let run_id = Uuid::now_v7();
         let scripts = codec

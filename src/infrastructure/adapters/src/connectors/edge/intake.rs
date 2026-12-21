@@ -221,7 +221,7 @@ async fn authenticate(
             // Prove possession before consuming the token or changing a node binding.
             verify(&key)?;
             store
-                .enroll_proven(request)
+                .enroll_proven(request, key)
                 .await
                 .map(Box::new)
                 .map(Authentication::Session)

@@ -1,6 +1,6 @@
 //! Authenticate the first protobuf frame before decoding can reorder map entries.
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashSet},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -11,7 +11,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use bytes::BytesMut;
+use bytes::{Bytes, BytesMut};
 use citadel_agent_auth::{SIGNATURE_LEN, VerifyingKey};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
@@ -29,13 +29,44 @@ struct VerifiedOpening {
     hash: [u8; 32],
 }
 
+#[derive(Default)]
+struct ReplayCache {
+    live: HashSet<[u8; 16]>,
+    by_expiry: BTreeMap<i64, Vec<[u8; 16]>>,
+}
+
+impl ReplayCache {
+    fn record(&mut self, nonce: [u8; 16], expires: i64, now: i64) -> Result<(), Status> {
+        // Signed timestamps may arrive out of order. The last second is inclusive.
+        while let Some(entry) = self.by_expiry.first_entry() {
+            if *entry.key() >= now {
+                break;
+            }
+            for expired in entry.remove() {
+                self.live.remove(&expired);
+            }
+        }
+        if self.live.contains(&nonce) {
+            return Err(Status::unauthenticated("Replay attack detected"));
+        }
+        if self.live.len() >= NONCE_CAPACITY {
+            return Err(Status::resource_exhausted(
+                "Replay protection capacity reached",
+            ));
+        }
+        self.live.insert(nonce);
+        self.by_expiry.entry(expires).or_default().push(nonce);
+        Ok(())
+    }
+}
+
 pub struct Verifier {
     key: VerifyingKey,
     audience: [u8; 32],
     openings: std::sync::Arc<tokio::sync::Semaphore>,
     waiting: tokio::sync::Semaphore,
     shutdown: tokio_util::sync::CancellationToken,
-    nonces: Mutex<HashMap<[u8; 16], i64>>,
+    nonces: Mutex<ReplayCache>,
 }
 
 impl Verifier {
@@ -46,7 +77,7 @@ impl Verifier {
             openings: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
             waiting: tokio::sync::Semaphore::new(16),
             shutdown: tokio_util::sync::CancellationToken::new(),
-            nonces: Mutex::new(HashMap::new()),
+            nonces: Mutex::default(),
         }
     }
 
@@ -113,18 +144,7 @@ impl Verifier {
             .nonces
             .lock()
             .map_err(|_| Status::internal("Replay protection unavailable"))?;
-        nonces.retain(|_, expires| *expires >= now);
-        if nonces.contains_key(&nonce) {
-            return Err(Status::unauthenticated("Replay attack detected"));
-        }
-        // Fail closed instead of evicting a nonce whose signature remains valid.
-        if nonces.len() >= NONCE_CAPACITY {
-            return Err(Status::resource_exhausted(
-                "Replay protection capacity reached",
-            ));
-        }
-        nonces.insert(nonce, time.saturating_add(CLOCK_SKEW));
-        Ok(())
+        nonces.record(nonce, time.saturating_add(CLOCK_SKEW), now)
     }
 }
 
@@ -217,8 +237,8 @@ async fn authenticated(
     verifier: std::sync::Arc<Verifier>,
     request: Request,
 ) -> Result<Request, Status> {
-    let (parts, body) = request.into_parts();
-    let metadata = MetadataMap::from_headers(parts.headers.clone());
+    let (mut parts, body) = request.into_parts();
+    let metadata = MetadataMap::from_headers(std::mem::take(&mut parts.headers));
     // Reject unauthenticated callers without polling their body. The permit also
     // bounds signature verification work and aggregate opening-frame memory.
     // One bounded queue per Agent across all connections. Do not read bodies
@@ -237,8 +257,10 @@ async fn authenticated(
     .map_err(|_| Status::unavailable("Agent shutting down"))?;
     drop(waiting);
     let verified = verifier.verify_header(&metadata, parts.uri.path(), unix_time()?)?;
-    let mut stream = body.into_data_stream();
-    let mut opening = BytesMut::new();
+    parts.headers = metadata.into_headers();
+    let mut stream = http_body_util::BodyStream::new(body);
+    let mut remainder = None;
+    let mut opening = Bytes::new();
     let size = tokio::time::timeout_at(deadline, async {
         loop {
             if opening.len() >= 5 {
@@ -256,25 +278,47 @@ async fn authenticated(
                     return Ok(size);
                 }
             }
-            let chunk = stream
+            let mut chunk = stream
                 .next()
                 .await
                 .ok_or_else(|| Status::unauthenticated("Missing signed opening message"))?
-                .map_err(|_| Status::cancelled("Request body disconnected"))?;
-            if opening.len().saturating_add(chunk.len()) > super::MAX_MESSAGE_BYTES + 5 {
+                .map_err(|_| Status::cancelled("Request body disconnected"))?
+                .into_data()
+                .map_err(|_| Status::unauthenticated("Incomplete signed opening message"))?;
+            let limit = super::MAX_MESSAGE_BYTES + 5;
+            if chunk.len() > limit {
                 return Err(Status::resource_exhausted("Opening request exceeds 16 MiB"));
             }
-            opening.extend_from_slice(&chunk);
+            // The last transport chunk can also contain subsequent messages.
+            // Keep the aggregate opening buffer bounded without dropping them.
+            if chunk.len() > limit - opening.len() {
+                remainder = Some(chunk.split_off(limit - opening.len()));
+            }
+            // The common single-chunk opening can be verified and replayed
+            // to Tonic directly. Only fragmented messages need assembly.
+            if opening.is_empty() {
+                opening = chunk;
+            } else {
+                let mut joined = std::mem::take(&mut opening)
+                    .try_into_mut()
+                    .unwrap_or_else(|bytes| BytesMut::from(bytes.as_ref()));
+                joined.extend_from_slice(&chunk);
+                opening = joined.freeze();
+            }
         }
     })
     .await
     .map_err(|_| Status::deadline_exceeded("Opening message timed out"))??;
     let now = unix_time()?;
     verifier.verify_body(verified, &opening[5..5 + size], now)?;
-    let restored =
-        futures_util::stream::once(async move { Ok::<_, axum::Error>(opening.freeze()) })
-            .chain(stream);
-    Ok(Request::from_parts(parts, Body::from_stream(restored)))
+    let prefix = std::iter::once(opening)
+        .chain(remainder)
+        .map(|data| Ok::<_, axum::Error>(http_body::Frame::data(data)));
+    let restored = futures_util::stream::iter(prefix).chain(stream);
+    Ok(Request::from_parts(
+        parts,
+        Body::new(http_body_util::StreamBody::new(restored)),
+    ))
 }
 
 fn unix_time() -> Result<i64, Status> {
@@ -364,7 +408,18 @@ mod tests {
                 .code(),
             tonic::Code::Unauthenticated
         );
-        assert!(verifier.nonces.lock().unwrap().is_empty());
+        assert!(verifier.nonces.lock().unwrap().live.is_empty());
+    }
+
+    #[test]
+    fn replay_expiry_is_independent_of_arrival_order() {
+        let mut cache = ReplayCache::default();
+        cache.record([1; 16], 1100, 1000).unwrap();
+        cache.record([2; 16], 1010, 1000).unwrap();
+        assert!(cache.record([2; 16], 1050, 1010).is_err());
+        cache.record([2; 16], 1050, 1011).unwrap();
+        assert!(cache.record([1; 16], 1100, 1051).is_err());
+        assert_eq!(cache.live.len(), 1);
     }
 
     #[test]
@@ -427,17 +482,19 @@ mod tests {
                 .sum::<usize>()
         });
         assert_eq!(winners, 1);
-        v.nonces.lock().unwrap().clear();
-        v.nonces
-            .lock()
-            .unwrap()
-            .extend((0..NONCE_CAPACITY).map(|i| ((i as u128).to_le_bytes(), 1060)));
+        {
+            let mut cache = v.nonces.lock().unwrap();
+            *cache = ReplayCache::default();
+            for i in 0..NONCE_CAPACITY {
+                cache.record((i as u128).to_le_bytes(), 1060, 1000).unwrap();
+            }
+        }
         let metadata = signed(b"", "/call", 1000, [255; 16]);
         assert_eq!(
             v.verify(&metadata, "/call", b"", 1000).unwrap_err().code(),
             tonic::Code::ResourceExhausted
         );
-        assert_eq!(v.nonces.lock().unwrap().len(), NONCE_CAPACITY);
+        assert_eq!(v.nonces.lock().unwrap().live.len(), NONCE_CAPACITY);
     }
 
     #[test]
@@ -511,6 +568,62 @@ mod tests {
         assert!(authenticated(v.clone(), request).await.is_err());
         assert_eq!(v.openings.available_permits(), 8);
     }
+    #[tokio::test]
+    async fn fragmented_openings_preserve_following_frames_and_metadata() {
+        let wire = Bytes::from_static(b"\0\0\0\0\x02{}\0\0\0\0\x01x");
+        for width in 1..=wire.len() {
+            let chunks = wire
+                .chunks(width)
+                .map(|part| Ok::<_, std::io::Error>(Bytes::copy_from_slice(part)))
+                .collect::<Vec<_>>();
+            let mut trailers = axum::http::HeaderMap::new();
+            trailers.insert("x-test", "complete".parse().unwrap());
+            let body = Body::new(
+                Body::from_stream(futures_util::stream::iter(chunks))
+                    .with_trailers(async move { Some(Ok(trailers)) }),
+            );
+            let mut request = Request::builder().uri("/call").body(body).unwrap();
+            *request.headers_mut() =
+                signed(b"{}", "/call", unix_time().unwrap(), [8; 16]).into_headers();
+            request
+                .headers_mut()
+                .insert("grpc-timeout", "3S".parse().unwrap());
+            let request = authenticated(std::sync::Arc::new(verifier()), request)
+                .await
+                .unwrap();
+            assert_eq!(request.headers()["grpc-timeout"], "3S");
+            let restored = request.into_body().collect().await.unwrap();
+            assert_eq!(restored.trailers().unwrap()["x-test"], "complete");
+            assert_eq!(restored.to_bytes(), wire);
+        }
+    }
+
+    #[tokio::test]
+    async fn next_message_may_share_the_last_opening_chunk() {
+        let size = super::super::MAX_MESSAGE_BYTES;
+        let payload = vec![42; size];
+        let mut prefix = vec![0];
+        prefix.extend_from_slice(&(size as u32).to_be_bytes());
+        let next = b"\0\0\0\0\x01x";
+        let chunks = [
+            Bytes::from(prefix),
+            Bytes::copy_from_slice(&payload[..size - 1]),
+            Bytes::from([&[42][..], next].concat()),
+        ];
+        let body = Body::from_stream(futures_util::stream::iter(
+            chunks.map(Ok::<_, std::io::Error>),
+        ));
+        let mut request = Request::builder().uri("/call").body(body).unwrap();
+        *request.headers_mut() =
+            signed(&payload, "/call", unix_time().unwrap(), [8; 16]).into_headers();
+        let request = authenticated(std::sync::Arc::new(verifier()), request)
+            .await
+            .unwrap();
+        let restored = request.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&restored[5..5 + size], payload);
+        assert_eq!(&restored[5 + size..], next);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn busy_openings_queue_briefly_and_release_waiters_on_cancellation() {
         let v = std::sync::Arc::new(verifier());
