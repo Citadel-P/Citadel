@@ -27,11 +27,7 @@ pub fn build_state(
     LicenseState {
         status: verification.status,
         effective_edition: if effective {
-            if license.payload.schema == LEGACY_LICENSE_SCHEMA {
-                TEAM_EDITION.to_owned()
-            } else {
-                license.payload.edition.clone()
-            }
+            license.payload.edition.clone()
         } else {
             COMMUNITY_EDITION.to_owned()
         },
@@ -122,12 +118,6 @@ mod tests {
         assert_eq!(state.licensed_edition.as_deref(), Some(TEAM_EDITION));
         assert_eq!(state.effective_edition, COMMUNITY_EDITION);
         assert!(state.effective_capabilities.is_empty());
-    }
-
-    #[test]
-    fn legacy_business_maps_to_team_and_every_shipped_capability() {
-        assert_eq!(crate::LEGACY_BUSINESS_EDITION, "Business");
-        assert_eq!(LicenseCapability::ALL.len(), 5);
     }
 
     #[test]

@@ -16,7 +16,7 @@
 
 ## Post-quantum readiness by purpose
 
-Prioritize exposure duration and replacement lead time. A short-lived request can carry long-lived source code, a repository password or a private configuration. A license or release signature can need verification after a signer has changed. Follow the [NIST NCCoE migration guidance](https://pages.nist.gov/nccoe-migration-post-quantum-cryptography/FAQ/) for discovery and interoperability and [NIST CSWP 39 Update 1](https://csrc.nist.gov/pubs/cswp/39/upd1/considerations-for-achieving-crypto-agility/final) for maintaining operations through a change. External references in this document were consulted 2026-12-20. They describe design considerations. [C-01](inventory.md#c-01) and [C-02](inventory.md#c-02) describe the actual build.
+Prioritize exposure duration and replacement lead time. A short-lived request can carry long-lived source code, a repository password or a private configuration. A license or release signature can need verification after a signer has changed. Follow the [NIST NCCoE migration guidance](https://pages.nist.gov/nccoe-migration-post-quantum-cryptography/FAQ/) for discovery and interoperability and [NIST CSWP 39 Update 1](https://csrc.nist.gov/pubs/cswp/39/upd1/considerations-for-achieving-crypto-agility/final) for maintaining operations through a change. External references in this document were consulted 2026-12-20 and 2026-12-21. They describe design considerations. [C-01](inventory.md#c-01) and [C-02](inventory.md#c-02) describe the actual build.
 
 **Provider evidence.** In the locked `rustls-0.23.46/src/crypto/` sources, `ring/mod.rs:177` lists conventional groups. The AWS-LC default list in `aws_lc_rs/mod.rs:254` includes a hybrid group (X25519MLKEM768). The [shared TLS crate](../../../src/infrastructure/tls/Cargo.toml) enables Rustls’s `prefer-post-quantum` feature, putting this group first in the AWS-LC defaults for Core and Agent builds. Provider availability, provider selection, a peer offer and a completed handshake are four separate facts. The [Reqwest 0.13.5 builder](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html) describes selectable TLS configuration. The inventory did not measure deployed connections. Key establishment says nothing about the certificate or application signature used on the same connection.
 
@@ -28,7 +28,7 @@ Prioritize exposure duration and replacement lead time. A short-lived request ca
 | Docker and Swarm transport, certificates and native secret distribution, [C-18](inventory.md#c-18) | **external dependency** | Daemon and cluster own node trust transitions. A local socket has no negotiated key exchange. Host access remains the decisive control. |
 | Direct and Edge application authentication, [C-12](inventory.md#c-12), [C-13](inventory.md#c-13) | **implemented** | [Protocol 3](../../agent-protocol.md#agent-signatures) requires both signatures. Replace Direct pins and enroll new Edge identities when moving from single-key deployments. |
 | OIDC tokens, TLS certificates and SSH signatures, [C-01](inventory.md#c-01), [C-09](inventory.md#c-09), [C-19](inventory.md#c-19) | **external dependency** | Coordinate supported formats, issuer metadata, certificate paths, JWK caches and trust overlap. Core's fixed ID-token accept list may also require changes. |
-| Release and offline document signatures, [C-26](inventory.md#c-26), [C-27](inventory.md#c-27) | **external dependency** for publication, **requires Citadel changes** for the embedded license verifier | Signer/service and verifier must agree before new output. Preserve trusted verification of retained images and still-valid documents. Offline instances cannot rely on prompt trust refresh. |
+| Release and offline document signatures, [C-26](inventory.md#c-26), [C-27](inventory.md#c-27) | **external dependency** for publication, **implemented** for hybrid offline licenses | Preserve verification of retained images. Offline instances need trusted license keys for their full validity and grace periods. See [R-10](#r-10). |
 | Stored application secrets, [C-06](inventory.md#c-06), [C-14](inventory.md#c-14), [C-17](inventory.md#c-17), [C-25](inventory.md#c-25), [C-32](inventory.md#c-32) | **requires Citadel changes** for key lifecycle | Versioned symmetric envelope is distinct from channel key establishment. Retained releases, MFA recovery verification and archives outlive deployments. Account for re-protection, rollback and old readers before key retirement. |
 | Restic repository protection, [C-24](inventory.md#c-24) | **external dependency** | Match binary, repository version and access procedure. Archive decryption and S3 TLS have separate transition schedules. |
 | Random generation, local passwords, OTP, HMAC, opaque tokens, browser drafts, hook proofs and comparison hashes, [C-03](inventory.md#c-03), [C-05](inventory.md#c-05) to [C-08](inventory.md#c-08), [C-11](inventory.md#c-11), [C-20](inventory.md#c-20), [C-28](inventory.md#c-28) | **not applicable** to public-key replacement | Maintain independent lifetime, secrecy, verification, format and revocation tests. A bearer, plain URL, checksum or local file does not acquire authenticated transport through a signature migration. |
@@ -133,7 +133,48 @@ Credential handling ([#226](https://github.com/Citadel-P/Citadel/issues/226)) an
 | Action and affected profile | Owner, constraints and completion check |
 |---|---|
 | <a id="r-09"></a>**R-09** Plan durable key identification, replacement and retirement around [K-03](keys-and-recovery.md#k-03) and [K-13](keys-and-recovery.md#k-13). | Identity, storage and backup owners. Inventory all readers first. Budget temporary space and bounded background work. Demonstrate interruptible conversion, old archive restore and MFA recovery continuity before retiring any key. Keep repository migration with its owner. |
-| <a id="r-10"></a>**R-10** Coordinate signer and verifier transitions for [K-14](keys-and-recovery.md#k-14) and [K-15](keys-and-recovery.md#k-15) independently. | Release and licensing maintainers with respective issuers. Define trust distribution and sunset dates based on retained artifacts and validity. Test historical and new fixtures, unknown identities and offline behavior. Check document size limits, verification time and external tool availability. Preserve existing entitlement rules. |
+| <a id="r-10"></a>**R-10** Prepare [release and license signing](#release-and-license-signing) independently under [#231](https://github.com/Citadel-P/Citadel/issues/231). | Release maintainers verify retained and new images against [K-14](keys-and-recovery.md#k-14). Licensing maintainers coordinate the issuer, portal and Core under [K-15](keys-and-recovery.md#k-15). |
+
+### Release and license signing
+
+**Offline licenses.** Core accepts only schema 2 with explicit capabilities.
+The private issuer and Core use the Citadel-specific protected algorithm
+`Citadel-Ed25519-ML-DSA-44-v1` with `typ=citadel-license+jws`. No installed
+licenses required conversion. There is no single-signature fallback.
+
+- The protected `kid` selects a pinned public pair. The portal and Core pin
+  the same development and production pairs. Fixture keys are excluded from
+  Core's default trust. The public file is unpadded Base64url over the
+  32-byte Ed25519 key followed by the 1,312-byte ML-DSA-44 key.
+- Both keys sign the exact ASCII `encodedHeader.encodedPayload`. The third
+  Base64url segment contains the 64-byte Ed25519 signature followed by the
+  2,420-byte ML-DSA-44 signature. Core requires [both signatures](https://csrc.nist.gov/projects/post-quantum-cryptography/faqs)
+  before processing claims. Tests cover missing and mixed signatures, modified
+  content, unsupported algorithms, unknown IDs and incorrect lengths.
+- The verifier shares the fixed signature encoding with [Agent authentication](../../../src/infrastructure/agent-auth/src/signatures.rs).
+  License issuance uses separate roots and derivation labels. A change to either
+  format must keep the other protocol's fixtures passing.
+- For rotation, distribute each new public pair to Core and the portal before
+  issuance. Retain the prior pair through its last valid grace period. Back up
+  the encrypted issuer root separately from its password, archive and registry.
+
+An isolated Rust fixture with disposable keys produced a 3,904-byte Team
+document including a 3,312-character signature segment. Core limits documents
+to 65,536 bytes. The fixture rejected each signature alone, mutations to either
+signature and a changed message. Median verification took about 2.2 ms across
+1,000 optimized runs after 100 warmups on an Intel i7-9750H with loaded keys.
+This measurement excludes parsing, issuer execution and storage.
+
+**Release images.** Keep the existing keyless [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/)
+for retained and new releases. [CI](../../../.github/workflows/ci.yml) installs
+Cosign through an action and [Core](../../../src/tools/container/install-server-deps.sh)
+uses the distribution package. Record both tool versions before changing the
+signature policy. Require the [publisher](../../../src/tools/release/release.py)
+and [updater](../../../src/infrastructure/adapters/src/external/updates/artifacts/verification.rs)
+to verify the same digest, exact tagged workflow identity and GitHub OIDC issuer.
+Test retained images and candidate images with both tools, including rejection
+of incorrect digests and identities. Post-quantum signing across this keyless
+path remains unverified.
 
 ### Monitor or clarify
 
