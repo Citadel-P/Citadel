@@ -28,16 +28,18 @@ impl ProcessRunner for Runner {
                 }
             }
             let image = request.arguments.last().unwrap().to_str().unwrap();
-            let digest = image.split_once('@').unwrap().1;
+            let (repository, digest) = image.split_once('@').unwrap();
             Ok(ProcessOutput {
                 exit_code: Some(if self.fail.load(Ordering::SeqCst) {
                     1
                 } else {
                     0
                 }),
-                stdout: serde_json::to_vec(
-                    &serde_json::json!([{"critical":{"image":{"docker-manifest-digest":digest}}}]),
-                )
+                stdout: serde_json::to_vec(&serde_json::json!([{"critical": {
+                    "type": "cosign container image signature",
+                    "identity": {"docker-reference": repository},
+                    "image": {"docker-manifest-digest": digest}
+                }}]))
                 .unwrap(),
                 stderr: vec![],
                 stdout_truncated: false,

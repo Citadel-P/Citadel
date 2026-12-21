@@ -93,6 +93,17 @@ class RecoveryStorageTests(unittest.TestCase):
         self.value.update(schemaVersion=2, recoveryTag=self.storage, sequence=0)
         self.backend.save(self.value)
 
+    def test_recovery_accepts_canonical_identity_with_lowercase_repository_argument(self):
+        self.journal()
+        self.backend.repository = 'citadel-p/citadel'
+        self.assertEqual(self.backend.load(self.value['tag']), self.value)
+
+    def test_recovery_rejects_another_tag_signing_identity(self):
+        self.value['signingIdentity'] = release.signing_identity(self.backend.repository, 'v9.9.9')
+        self.journal()
+        with self.assertRaisesRegex(ValueError, 'signing identity'):
+            self.backend.load(self.value['tag'])
+
     def test_reservation_is_draft_without_creating_git_tag_and_binds_original_run(self):
         self.assertTrue(self.backend.items[self.storage]['draft'])
         self.assertEqual(self.backend.reservation(self.data)['sourceRunId'], '42')

@@ -78,11 +78,25 @@ impl ProcessRunner for Runner {
     }
 }
 
+fn claim(repository: &str, digit: &str) -> Value {
+    json!({"critical": {
+        "type": "cosign container image signature",
+        "identity": {"docker-reference": repository},
+        "image": {"docker-manifest-digest": format!("sha256:{}", digit.repeat(64))}
+    }})
+}
+
 fn valid_signature() -> ProcessOutput {
+    signature(&[claim("ghcr.io/citadel-p/citadel", "b")])
+}
+
+fn signature(claims: &[Value]) -> ProcessOutput {
     ProcessOutput {
         exit_code: Some(0),
-        stdout: serde_json::to_vec(&json!([{"critical":{"image":{"docker-manifest-digest":format!("sha256:{}", "b".repeat(64))}}}])).unwrap(),
-        stderr: vec![], stdout_truncated: false, stderr_truncated: false,
+        stdout: serde_json::to_vec(claims).unwrap(),
+        stderr: vec![],
+        stdout_truncated: false,
+        stderr_truncated: false,
     }
 }
 
@@ -277,13 +291,14 @@ async fn failed_empty_wrong_or_truncated_signature_results_never_become_verified
     failed.exit_code = Some(1);
     failed.stderr = b"fixture private output".to_vec();
     cases.push(Ok(failed));
-    let mut empty = valid_signature();
-    empty.stdout = b"[]".to_vec();
-    cases.push(Ok(empty));
-    let mut wrong = valid_signature();
-    wrong.stdout =
-        br#"[{"critical":{"image":{"docker-manifest-digest":"sha256:wrong"}}}]"#.to_vec();
-    cases.push(Ok(wrong));
+    cases.push(Ok(signature(&[])));
+    let mut wrong_type = claim("ghcr.io/citadel-p/citadel", "b");
+    wrong_type["critical"]["type"] = json!("other");
+    cases.push(Ok(signature(&[wrong_type])));
+    cases.push(Ok(signature(&[
+        claim("ghcr.io/citadel-p/citadel", "a"),
+        claim("ghcr.io/citadel-p/citadel.agent", "b"),
+    ])));
     let mut truncated = valid_signature();
     truncated.stdout_truncated = true;
     cases.push(Ok(truncated));
@@ -410,11 +425,7 @@ async fn cancellation_waits_for_verifier_cleanup_before_removing_its_private_hom
 #[tokio::test]
 async fn agent_checks_revalidate_publication_even_when_the_signature_is_cached() {
     let fixture = Fixture::normal().await;
-    let mut signature = valid_signature();
-    signature.stdout = String::from_utf8(signature.stdout)
-        .unwrap()
-        .replace(&"b".repeat(64), &"a".repeat(64))
-        .into_bytes();
+    let signature = signature(&[claim("ghcr.io/citadel-p/citadel.agent", "a")]);
     *fixture.runner.response.lock().unwrap() = Some(Ok(signature));
     let cancel = CancellationToken::new();
     fixture.source.agent("1.2.3", &cancel).await.unwrap();

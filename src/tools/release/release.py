@@ -27,6 +27,41 @@ version = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(version)
 POLICY = json.loads(Path(__file__).with_name("policy.json").read_text())
 RECOVERY_PREFIX = POLICY["recovery"]["tagPrefix"]
+IMAGE_ARCHIVES = {"agent.oci.tar": "agent", "core.oci.tar": "core"}
+OFFICIAL_REPOSITORY = "Citadel-P/Citadel"
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+
+
+def check_repository(repository):
+    if repository.lower() != OFFICIAL_REPOSITORY.lower():
+        raise ValueError(f"Publication destinations require the {OFFICIAL_REPOSITORY} repository")
+
+
+def signing_identity(repository, tag):
+    # GitHub accepts mixed casing, but the certificate identity is case-sensitive.
+    check_repository(repository)
+    return f"https://github.com/{OFFICIAL_REPOSITORY}/.github/workflows/ci.yml@refs/tags/{tag}"
+
+
+def check_image_claims(reference, output):
+    repository, expected = reference.split("@")
+    # Cosign expands Docker Hub's registry name in the signed payload.
+    repositories = {repository}
+    if repository.startswith("docker.io/"):
+        repositories.add("index." + repository)
+
+    def matches(claim):
+        try:
+            critical = claim["critical"]
+            return (critical["type"] == "cosign container image signature"
+                    and critical["identity"]["docker-reference"] in repositories
+                    and critical["image"]["docker-manifest-digest"] == expected)
+        except (KeyError, TypeError):
+            return False
+
+    claims = json.loads(output)
+    if not isinstance(claims, list) or not any(map(matches, claims)):
+        raise ValueError(f"No verified image signature for {reference}")
 
 
 def canonical(data):
@@ -206,6 +241,8 @@ class Backend:
             record = json.loads(path.read_text())
             if record["tag"] != tag or (internal and record.get("recoveryTag") != internal["tag_name"]):
                 raise ValueError("Recovery journal location or tag differs")
+            if record.get("signingIdentity") != signing_identity(self.repository, tag):
+                raise ValueError("Recovery journal signing identity differs")
             return record
 
     def cleanup(self, metadata):
@@ -419,8 +456,10 @@ class Backend:
 
     def sign(self, reference, identity):
         self.command("cosign", "sign", "--yes", reference, write=True)
-        self.command("cosign", "verify", "--certificate-identity", identity,
-                     "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", reference)
+        output = self.command("cosign", "verify", "--certificate-identity", identity,
+                              "--certificate-oidc-issuer", OIDC_ISSUER,
+                              "--check-claims=true", "--output=json", reference)
+        check_image_claims(reference, output)
 
 
 def check_metadata(metadata):
@@ -451,8 +490,7 @@ def preflight(metadata, backend, environ):
     check_metadata(metadata)
     if environ.get("CITADEL_RUST_AGENT_RELEASE_ENABLED") != "true":
         raise ValueError("Coordinated release blocked: CITADEL_RUST_AGENT_RELEASE_ENABLED must be true")
-    if backend.repository.lower() != "citadel-p/citadel":
-        raise ValueError("Publication destinations require the Citadel-P/Citadel repository")
+    check_repository(backend.repository)
     if not environ.get("DOCS_SITE_URL"):
         raise ValueError("Release blocked: DOCS_SITE_URL is not configured")
     for key in ["DOCS_SITE_URL", "API_DOCS_URL"]:
@@ -652,20 +690,26 @@ def recover(backend, tag, directory, durable_only=False):
         if Path(name).name != name:
             raise ValueError("Invalid journal artifact name")
         path = directory / name
+        component = IMAGE_ARCHIVES.get(name)
         if name in available:
             backend.asset(release, name, path)
         elif durable_only or record["steps"].get("artifacts-retained"):
             raise ValueError(f"Durable artifact missing: {name}; do not rebuild this release")
-        elif name in ["agent.oci.tar", "core.oci.tar"]:
-            deferred.append(name)
+        elif component:
+            deferred.append((name, component))
             continue
         else:
             backend.action_artifact(record, name, path)
         if version.sha256(path) != expected:
             raise ValueError(f"Durable artifact identity lost: {name}; do not rebuild this release")
+        if component:
+            # The archive checksum covers the tar file. Cosign signs the OCI index it names.
+            with tarfile.open(path) as archive:
+                entries = json.load(archive.extractfile("index.json"))["manifests"]
+            if len(entries) != 1 or entries[0]["digest"] != record["indexes"][component]:
+                raise ValueError("Recovered index identity mismatch")
     # Reconstruct only deterministic index packaging, never image binaries.
-    for name in deferred:
-        component = name.split(".")[0]
+    for name, component in deferred:
         if assemble(component, directory) != record["indexes"][component]:
             raise ValueError("Recovered index identity mismatch")
         if version.sha256(directory / name) != record["artifacts"][name]:
@@ -722,11 +766,11 @@ def published_record(backend, published, metadata=None):
             or published.get("prerelease") is not development(metadata)
             or (expected is not None and metadata != expected)):
         raise ValueError("Published manifest identity differs")
-    identity = f"https://github.com/{backend.repository}/.github/workflows/ci.yml@refs/tags/{tag}"
+    identity = signing_identity(backend.repository, tag)
     if (manifest.get("schemaVersion") != 1 or manifest.get("tag") != tag or manifest.get("metadata") != metadata
             or manifest.get("architectures") != POLICY["architectures"]
             or manifest.get("signatures") != dict(tool="cosign", certificateIdentity=identity,
-                certificateOidcIssuer="https://token.actions.githubusercontent.com")):
+                certificateOidcIssuer=OIDC_ISSUER)):
         raise ValueError("Published manifest identity differs")
     indexes, steps = {}, {}
     for component, destinations in repositories(metadata).items():
@@ -788,7 +832,7 @@ def public_files(record, directory):
                                         for repo in repos]
                             for component, repos in repositories(record["metadata"]).items()},
                     signatures=dict(tool="cosign", certificateIdentity=record["signingIdentity"],
-                                    certificateOidcIssuer="https://token.actions.githubusercontent.com"),
+                                    certificateOidcIssuer=OIDC_ISSUER),
                     releaseNotesSha256=record["artifacts"]["release-notes.md"])
     descriptor = accepted_upgrade_descriptor(record)
     if descriptor is not None:
@@ -927,7 +971,10 @@ def main():
     if record:
         if record["metadata"] != metadata:
             raise ValueError("Release inputs differ from durable record")
-        recover(backend, tag, args.directory)
+        if not IMAGE_ARCHIVES.keys() <= record["artifacts"].keys():
+            raise ValueError("Missing release image archives in recovery journal")
+        if recover(backend, tag, args.directory) != record:
+            raise ValueError("Recovery journal changed during promotion")
     else:
         if args.apply:
             for artifact in ["candidates-amd64", "candidates-arm64", "release-documentation"]:
@@ -938,7 +985,7 @@ def main():
             raise ValueError("Release notes metadata differs from tagged release")
         indexes = {component: assemble(component, args.directory) for component in ["agent", "core"]}
         required = [f"{c}-{a}.oci.tar" for c in ["agent", "core"] for a in POLICY["architectures"]]
-        required += ["agent.oci.tar", "core.oci.tar", "docs.tar", "api-docs.tar",
+        required += [*IMAGE_ARCHIVES, "docs.tar", "api-docs.tar",
                      "documentation-inputs.json", "release-notes.md", "release-review.json"]
         required += [f"evidence-{a}.json" for a in POLICY["architectures"]]
         validate_evidence(args.directory, metadata)
@@ -950,7 +997,7 @@ def main():
                       sourceRunId=reservation["sourceRunId"] if reservation else os.environ.get("GITHUB_RUN_ID"),
                       evidence={a: json.loads((args.directory / f"evidence-{a}.json").read_text()) for a in POLICY["architectures"]},
                       artifacts={name: version.sha256(args.directory / name) for name in required},
-                      signingIdentity=f"https://github.com/{args.repository}/.github/workflows/ci.yml@refs/tags/{tag}")
+                      signingIdentity=signing_identity(args.repository, tag))
         if args.apply:
             backend.save(record)  # durable journal BEFORE the first public registry mutation
     if args.apply and not record["steps"].get("artifacts-retained"):
@@ -961,6 +1008,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, KeyError) as error:
+    except (RuntimeError, ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError, KeyError) as error:
         print(f"Release blocked: {error}", file=sys.stderr)
         sys.exit(1)

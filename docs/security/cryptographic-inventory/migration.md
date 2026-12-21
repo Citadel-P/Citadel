@@ -171,16 +171,21 @@ signature and a changed message. Median verification took about 2.2 ms across
 1,000 optimized runs after 100 warmups on an Intel i7-9750H with loaded keys.
 This measurement excludes parsing, issuer execution and storage.
 
-**Release images.** Keep the existing keyless [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/)
-for retained and new releases. [CI](../../../.github/workflows/ci.yml) installs
-Cosign through an action and [Core](../../../src/tools/container/install-server-deps.sh)
-uses the distribution package. Record both tool versions before changing the
-signature policy. Require the [publisher](../../../src/tools/release/release.py)
-and [updater](../../../src/infrastructure/adapters/src/external/updates/artifacts/verification.rs)
-to verify the same digest, exact tagged workflow identity and GitHub OIDC issuer.
-Test retained images and candidate images with both tools, including rejection
-of incorrect digests and identities. Post-quantum signing across this keyless
-path remains unverified.
+**Release images.** Keep keyless [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/)
+with the current public Sigstore service. Release signing remains classical.
+[Sigstore’s roadmap](https://blog.sigstore.dev/pqc-sigstore/) targets a separate
+production PQC service and trust root for mid-2027. Revisit this decision when
+both clients support that service. Follow the [release checks](../../release-publication.md#image-signature-checks)
+before changing signing policy.
+
+On 2026-12-21, the [CI installer](../../../.github/workflows/ci.yml) default
+(Cosign 2.5.2) and the [distribution package](../../../src/tools/container/install-server-deps.sh)
+in a local Core build (3.0.6) verified the Core and Agent digests on GHCR and
+Docker Hub for [v0.2.0](https://github.com/Citadel-P/Citadel/releases/tag/v0.2.0)
+and [v0.1.11](https://github.com/Citadel-P/Citadel/releases/tag/v0.1.11).
+All 16 checks passed. Both clients rejected the wrong workflow tag, wrong
+issuer and an unsigned digest for v0.2.0 Core on GHCR. Candidate tests used
+fixtures. A newly signed candidate still needs verification in the release workflow.
 
 ### Monitor or clarify
 

@@ -38,6 +38,18 @@ aliases, documentation and public attachment checks succeed. Registry copies can
 be transactional across providers; the existing journal resumes partial publication.
 The GitHub release page is the final user-facing completion signal.
 
+## Image signature checks
+
+Before moving aliases, the publisher verifies each signed digest with Cosign.
+The certificate identity always uses the exact spelling `Citadel-P/Citadel`.
+Recovery checks the saved workflow identity against the repository and tag.
+Before retrying promotion, it also compares each journaled signing digest with
+the image index in the corresponding checksum-verified OCI archive.
+Both the publisher and Core require one verified `cosign container image signature`
+claim containing the expected repository and manifest digest together.
+For Docker Hub only, the publisher accepts `index.docker.io` as the registry
+spelling of `docker.io`. Core verifies GHCR images.
+
 The Core `verify-update-release` diagnostic independently checks the published
 manifest and runs Cosign against the exact Core digest with the expected
 `Citadel-P/Citadel/.github/workflows/ci.yml@refs/tags/vVERSION` certificate identity
@@ -48,6 +60,12 @@ for this verification. The shared stable/development fixtures under
 `test/release/fixtures/` are checked against the publisher's actual output and
 consumed by Rust tests. No source-to-target upgrade eligibility is implied by
 a valid image signature.
+
+Before changing Cosign versions, trust roots or signing policy, record
+`cosign version` in the CI environment and the built Core image. Verify retained
+releases and a signed candidate with both tools using the exact workflow identity,
+issuer and digest. Confirm that a different workflow tag, issuer or unsigned
+digest fails. See the [last interoperability check](security/cryptographic-inventory/migration.md#release-and-license-signing).
 
 ## Candidate checks and timing
 
