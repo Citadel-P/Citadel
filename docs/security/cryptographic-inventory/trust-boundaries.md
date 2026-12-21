@@ -16,7 +16,7 @@ flowchart LR
   Core -->|"SQLx / database login"| PG[("PostgreSQL / selected sealed fields")]
   Core -->|"local files"| Keys[("Core data volume")]
   Core -.->|"credential and field request"| KV["Vault or OpenBao"]
-  Core -->|"signed gRPC opening, HTTP or TLS"| Direct["Direct Agent / checks Core signature and audience"]
+  Core -->|"signed opening or mutually authenticated TLS session"| Direct["Direct Agent / checks Core signature and audience"]
   Core -.->|"HTTPS to Agent endpoint"| AgentProxy["Operator proxy / TLS termination"]
   AgentProxy -.->|"separate gRPC hop"| Direct
   Edge["Edge Agent / private key"] -->|"HTTP or TLS to Core"| Listener["Core Edge listener / enrollment or proof"]
@@ -74,20 +74,16 @@ Rows follow data across distinct owners. A link to a control includes its keys, 
 |---|---|
 | Setup | Platform or dedicated pool identity and [K-04](keys-and-recovery.md#k-04) public key are provisioned to the Agent. `CITADEL_AGENT_ID` selects audience. `CITADEL_CORE_PUBLIC_KEY` pins caller. Dedicated pool is a distinct recipient. Health is unsigned liveness. [src/agent\_setup.rs](../../../src/features/platforms/src/agent_setup.rs) [src/pool\_connections.rs](../../../src/features/builds/src/pool_connections.rs) [docs/agent-protocol.md:211](../../../docs/agent-protocol.md#L211) |
 | Channel | Core checks address policy. `CITADEL_CORE_AGENT_ALLOW_INSECURE` maps inversely to requiring HTTPS. `CITADEL_AGENT_TLS_MODE` defaults Disabled. For HTTPS, Core verifies the configured endpoint using native roots and optional `CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH`. The [TLS endpoint](#agent-transport-paths) may be a proxy. The HTTPS requirement applies to Core’s connection. [K-01](keys-and-recovery.md#k-01) and [C-12](inventory.md#c-12) are independent. [config/instance.rs:89](../../../src/server/src/config/instance.rs#L89) [config/execution.rs:157](../../../src/server/src/config/execution.rs#L157) [src/config.rs:179](../../../src/agent/src/config.rs#L179) [client/mod.rs:2719](../../../src/infrastructure/adapters/src/connectors/agent/client/mod.rs#L2719) |
-| Request and execution | Opening bytes bind method and audience. Agent checks header before body, bounded opening and nonce before dispatch. Replay state is process local. No independent confidentiality for config, source, stream traffic or return path on HTTP. Docker and child processes see necessary inputs. Stream guards, deadlines and cleanup do not imply durable work was undone. [direct/auth.rs:56](../../../src/agent/src/direct/auth.rs#L56) [client/workloads.rs](../../../src/infrastructure/adapters/src/connectors/agent/client/workloads.rs) [docs/agent-protocol.md:710](../../../docs/agent-protocol.md#L710) |
+| Signed request and execution | Opening bytes bind method and audience. Agent checks header before body, bounded opening and nonce before dispatch. Replay state is process local. No independent confidentiality for config, source, stream traffic or return path on HTTP. Docker and child processes see necessary inputs. Stream guards, deadlines and cleanup do not imply durable work was undone. [direct/auth.rs:56](../../../src/agent/src/direct/auth.rs#L56) [client/workloads.rs](../../../src/infrastructure/adapters/src/connectors/agent/client/workloads.rs) [docs/agent-protocol.md:710](../../../docs/agent-protocol.md#L710) |
 
-The [connection binding experiment](../../../src/agent/src/direct/binding_test.rs)
-uses a dedicated HTTP/2 sender and a disposable listener. Its proof binds the
-Core signature to the TLS exporter, audience and one-use challenge. A relay
-that terminates TLS and forwards this proof creates a different exporter on
-its upstream connection. This check depends on Core trusting the intended
-Agent endpoint. A TLS terminator trusted under the same name can impersonate
-the server and return its own responses. The fixture therefore provisions
-an independent Agent public key and requires a dual-signed acceptance bound
-to the opening and exact Core proof. A successful HTTP response alone cannot
-publish a sender. The fixture supplies both identities out of band. Production
-has no Direct Agent signing-key enrollment or revocation mechanism and
-continues to require a signed opening for every RPC.
+[Connection-bound Direct sessions](../../../src/agent/src/direct/session.rs)
+require a locally derived TLS exporter and a fresh challenge. A terminating
+proxy cannot forward the proof across a different TLS connection. Core also
+checks an independent Agent acceptance signature over the exact proof and
+transcript before allowing RPCs. Protect database policy writes and any
+operator enrollment file as trust roots. Verify public keys out of band. [Core](../../../src/infrastructure/adapters/src/connectors/agent/client/session.rs)
+owns the physical sender and discards it on rotation or revocation.
+[Setup and recovery](../../content/docs/operations/tls-and-secure-agent-transport.md#connection-bound-direct-sessions).
 
 ### <a id="f-03"></a>**F-03** Agent → Edge listener → session
 

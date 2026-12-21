@@ -11,16 +11,16 @@ import re
 import statistics
 import subprocess
 
-TEST = "direct::binding_test::physical_connection_binding"
+TEST = "direct::session::binding_test::physical_connection_binding"
 SAMPLE = re.compile(
     r"1024 inventory calls, concurrency 16, (signed|mutual), "
     r"([0-9.]+)(ms|s), p50/p95/p99 (\d+)/(\d+)/(\d+) us"
 )
 
 
-def run(binary):
+def run(binary, test):
     result = subprocess.run(
-        [str(binary), "--exact", TEST, "--nocapture"],
+        [str(binary), "--exact", test, "--nocapture"],
         env={**os.environ, "CITADEL_TEST_HYBRID_TLS": "1", "CITADEL_COMPARE_SIGNED": "1"},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -52,12 +52,21 @@ def main():
     fingerprints = [hashlib.sha256(path.read_bytes()).hexdigest() for path in binaries]
     if fingerprints[0] == fingerprints[1]:
         parser.error("baseline and candidate must be distinct builds")
-    for binary in binaries:
-        run(binary)
+    tests = []
+    for index, binary in enumerate(binaries):
+        names = subprocess.check_output([str(binary), "--list"], text=True, timeout=10)
+        test = TEST
+        if index == 0 and TEST not in names:
+            test = TEST.replace("::session::", "::")
+        if f"{test}: test" not in names.splitlines():
+            parser.error(f"{binary} does not contain the required fixture {test}")
+        tests.append(test)
+    for binary, test in zip(binaries, tests):
+        run(binary, test)
     series = {"baseline_signed": [], "candidate_signed": [], "experimental_bound": []}
     for iteration in range(5):
         for index in ([0, 1] if iteration % 2 == 0 else [1, 0]):
-            rows = run(binaries[index])
+            rows = run(binaries[index], tests[index])
             if index == 0:
                 series["baseline_signed"].append(rows["signed"])
             else:

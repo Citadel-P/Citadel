@@ -4,5 +4,5 @@
 mod signatures;
 mod transcripts;
 
-pub use signatures::{SIGNATURE_LEN, SigningKey, VerifyingKey};
-pub use transcripts::{direct_request, direct_session, edge_challenge};
+pub use signatures::{PUBLIC_KEY_LEN, SIGNATURE_LEN, SigningKey, VerifyingKey};
+pub use transcripts::{acceptance, direct_request, direct_session, edge_challenge};

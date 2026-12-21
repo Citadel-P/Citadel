@@ -576,3 +576,119 @@ async fn private_ca_is_required_preserved_on_retarget_and_checks_the_hostname() 
 
 #[path = "agent_transport/registered.rs"]
 mod registered;
+
+#[tokio::test]
+async fn bound_waiters_share_a_dial_and_reserve_health_capacity() {
+    citadel_tls::ensure_provider().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let id = uuid::Uuid::now_v7();
+    let pin = AgentRequestSigner::from_bytes(&[18; 32])
+        .unwrap()
+        .public_key_base64();
+    let signer = AgentRequestSigner::from_bytes(&[19; 32])
+        .unwrap()
+        .with_enrollments(&format!("{id}={pin}"))
+        .unwrap()
+        .for_agent(id);
+    let agent = AgentClient::lazy(
+        &format!(
+            "https://localhost:{}",
+            listener.local_addr().unwrap().port()
+        ),
+        signer,
+        Duration::from_secs(5),
+        false,
+    )
+    .unwrap();
+    let first = CancellationToken::new();
+    let rest = CancellationToken::new();
+    let mut leader = Box::pin(agent.get_info(&first));
+    // Hold TLS open. Poll in a known order without timing the scheduler.
+    let (mut socket, _) = tokio::select! {
+        result = &mut leader => panic!("unexpected early result {result:?}"),
+        accepted = listener.accept() => accepted.unwrap(),
+    };
+    let mut pending: Vec<_> = (0..59).map(|_| Box::pin(agent.get_info(&rest))).collect();
+    for call in &mut pending {
+        assert!(futures_util::poll!(call).is_pending());
+    }
+    let busy = agent.get_info(&rest).await.unwrap_err();
+    assert_eq!(busy.kind, RuntimeErrorKind::ResourceExhausted);
+    let mut health = Box::pin(agent.probe(&rest));
+    assert!(futures_util::poll!(&mut health).is_pending());
+    first.cancel();
+    assert_eq!(leader.await.unwrap_err().kind, RuntimeErrorKind::Cancelled);
+    drop(pending);
+    assert!(futures_util::poll!(&mut health).is_pending());
+    // The health waiter owns the existing socket until it also cancels.
+    use tokio::io::AsyncReadExt;
+    let mut bytes = [0; 4096];
+    tokio::select! {
+        _ = listener.accept() => panic!("a second connection was started"),
+        result = &mut health => panic!("health request was lost {result:?}"),
+        n = socket.read(&mut bytes) => assert!(n.unwrap()>0),
+    }
+    rest.cancel();
+    assert_eq!(health.await.unwrap_err().kind, RuntimeErrorKind::Cancelled);
+    tokio::time::timeout(Duration::from_secs(1), socket.read_to_end(&mut Vec::new()))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_EXECUTION_DATABASE_URL"]
+async fn file_enrollment_survives_restart_and_removal_stays_revoked() {
+    use citadel_adapters::persistence::postgres::platforms::direct::PostgresDirectPolicies;
+    use citadel_platforms::management::{AgentSigningPort, DirectPolicy, DirectTarget};
+    let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
+    citadel_database::MigrationRunner::migrate(&url)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let target = DirectTarget {
+        id: uuid::Uuid::now_v7(),
+        pool: true,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("enrollments");
+    let public = AgentRequestSigner::from_bytes(&[10; 32])
+        .unwrap()
+        .public_key_base64();
+    std::fs::write(&path, format!("{}={public}", target.audience())).unwrap();
+    let signer = AgentRequestSigner::from_bytes(&[11; 32]).unwrap();
+    let store = Arc::new(PostgresDirectPolicies(pool.clone()));
+    for _ in 0..2 {
+        let core = signer
+            .clone()
+            .with_policy_store(store.clone(), Some(&path))
+            .await
+            .unwrap();
+        let policy = core.direct_status(target).policy;
+        assert_eq!(policy.mode(), "Bound");
+        assert_eq!(policy.revision, 1);
+        assert!(
+            core.set_direct_policy(
+                target,
+                DirectPolicy {
+                    revision: 1,
+                    ..Default::default()
+                }
+            )
+            .await
+            .is_err()
+        );
+    }
+    for _ in 0..2 {
+        let core = signer
+            .clone()
+            .with_policy_store(store.clone(), None)
+            .await
+            .unwrap();
+        let policy = core.direct_status(target).policy;
+        assert_eq!(policy.mode(), "Revoked");
+        assert_eq!(policy.revision, 2);
+        assert!(policy.file);
+    }
+    pool.close().await;
+}

@@ -102,7 +102,8 @@ pub(super) fn build(
                 citadel_adapters::connectors::agent::build_cleanup::AgentBuildCleanupChecker {
                     local: Some((runtime.docker.clone(), runtime.local_execution_authority)),
                     pool: pool.clone(),
-                    agent: agent.clone(),
+                    platforms: runtime.platform_targets.clone(),
+                    pools: runtime.build_pool_targets.clone(),
                     edge: edge_registry.clone(),
                 },
             ),

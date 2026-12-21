@@ -24,21 +24,39 @@ fn runtime(command: &Command<'_>) -> std::io::Result<tokio::runtime::Runtime> {
 
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let command = match args.as_slice() {
-        [command, source, source_image, image, operation] if command == "replace-agent" => {
-            Command::Replace {
-                source: source.to_str().ok_or("Invalid source")?,
-                source_image: source_image.to_str().ok_or("Invalid image")?,
-                image: image.to_str().ok_or("Invalid image")?,
-                operation: operation.to_str().ok_or("Invalid operation")?,
-            }
+    if let [command, path] = args.as_slice()
+        && (command == "direct-public-key" || command == "direct-init-key")
+    {
+        use base64::Engine;
+        if command == "direct-init-key" {
+            citadel_agent::cli::init_direct_key(std::path::Path::new(path))?;
         }
-        [] => Command::Serve,
-        [command] if command == "--version" => Command::Version,
-        [command] if command == "version-json" => Command::VersionJson,
-        [command] if command == "healthcheck" => Command::Healthcheck,
-        _ => return Err("Usage: citadel-agent [--version|version-json|healthcheck]".into()),
-    };
+        let key = citadel_agent::cli::direct_key(std::path::Path::new(path))?;
+        println!(
+            "{}",
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        );
+        return Ok(());
+    }
+    let command =
+        match args.as_slice() {
+            [command, source, source_image, image, operation] if command == "replace-agent" => {
+                Command::Replace {
+                    source: source.to_str().ok_or("Invalid source")?,
+                    source_image: source_image.to_str().ok_or("Invalid image")?,
+                    image: image.to_str().ok_or("Invalid image")?,
+                    operation: operation.to_str().ok_or("Invalid operation")?,
+                }
+            }
+            [] => Command::Serve,
+            [command] if command == "--version" => Command::Version,
+            [command] if command == "version-json" => Command::VersionJson,
+            [command] if command == "healthcheck" => Command::Healthcheck,
+            _ => return Err(
+                "Usage: citadel-agent [--version|version-json|healthcheck|direct-init-key PATH|direct-public-key PATH]"
+                    .into(),
+            ),
+        };
     citadel_tls::install_provider()?;
     runtime(&command)?.block_on(dispatch(command))
 }

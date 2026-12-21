@@ -535,6 +535,9 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jsonwebtoken",
  "prost",
  "prost-types",
@@ -552,8 +555,10 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tonic",
+ "tower",
  "tracing",
  "url",
  "urlencoding",
@@ -622,6 +627,7 @@ version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
  "ed25519-dalek",
+ "sha2 0.11.1",
  "zeroize",
 ]
 

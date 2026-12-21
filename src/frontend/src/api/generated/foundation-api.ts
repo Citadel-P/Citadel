@@ -412,6 +412,7 @@ export const foundationOperations = {
   searchTeams: { method: 'GET', path: '/api/v1/teams/search' },
   searchUsers: { method: 'GET', path: '/api/v1/users/search' },
   setDashboardVisibility: { method: 'PUT', path: '/api/v1/dashboards/{id}/visibility' },
+  setDirectAgentPolicy: { method: 'POST', path: '/api/v1/platforms/agent/setup/policy' },
   setInstanceDashboardDefault: { method: 'PUT', path: '/api/v1/instance/dashboard-default' },
   setPersonalDashboardDefault: { method: 'PUT', path: '/api/v1/profile/dashboard-default' },
   startContainers: { method: 'PATCH', path: '/api/v1/containers/start' },

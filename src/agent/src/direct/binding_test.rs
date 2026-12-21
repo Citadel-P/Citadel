@@ -1,14 +1,9 @@
-//! Isolated physical-connection experiment. No production authentication bypass.
-use super::test_tls as tls;
+//! Exercise the production Direct gate with raw peers and the Core client.
+use super::*;
+use crate::direct::{Runtime, test_tls as tls};
 
-use super::{Runtime, VolumeServiceServer};
-use axum::{
-    Extension, Router, body::Bytes, extract::Request, middleware::Next, response::Response,
-};
-use axum_server::{
-    accept::{Accept, NoDelayAcceptor},
-    tls_rustls::{RustlsAcceptor, RustlsConfig},
-};
+use axum::{Extension, Router, body::Bytes, extract::Request};
+use axum_server::tls_rustls::RustlsConfig;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_agent_auth::{SigningKey, VerifyingKey, direct_session};
 use citadel_contracts::citadel::volumes::v1::{
@@ -21,135 +16,33 @@ use sha2::{Digest, Sha256};
 use std::{
     net::SocketAddr,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
-use tower::Layer;
 
-const LABEL: &[u8] = b"EXPORTER-Channel-Binding";
+#[tokio::test(start_paused = true)]
+async fn abandoned_handshakes_close_the_socket() {
+    use tokio::io::AsyncReadExt;
+    let (a, _b) = tokio::io::duplex(16);
+    let socket = Arc::new(Socket {
+        binding: [0; 32],
+        state: Mutex::new(State::Fresh),
+    });
+    let mut stream = HandshakeIo::new(a, Some(socket.clone()));
+    let start = tokio::time::Instant::now();
+    assert_eq!(
+        stream.read_u8().await.unwrap_err().kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert_eq!(start.elapsed(), Duration::from_secs(10));
+    assert!(matches!(*socket.state.lock().unwrap(), State::Failed));
+}
+
 const ID: &str = "7fb4c244-485a-4b80-9611-b29e456adf65";
-enum State {
-    Fresh,
-    Pending([u8; 32], tokio::time::Instant),
-    Verifying,
-    Active,
-    Failed,
-}
-struct Socket {
-    binding: [u8; 32],
-    state: Mutex<State>,
-}
-#[derive(Clone)]
-struct Listener(RustlsAcceptor<NoDelayAcceptor>);
-
-impl<S: Send + 'static> Accept<TcpStream, S> for Listener {
-    type Stream = <RustlsAcceptor<NoDelayAcceptor> as Accept<TcpStream, S>>::Stream;
-    type Service = <Extension<Arc<Socket>> as Layer<S>>::Service;
-    type Future =
-        futures_util::future::BoxFuture<'static, std::io::Result<(Self::Stream, Self::Service)>>;
-    fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
-        let handshake = self.0.accept(stream, service);
-        Box::pin(async move {
-            let (stream, service) = handshake.await?;
-            let (_, tls) = stream.get_ref();
-            if tls.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_3)
-                || tls.alpn_protocol() != Some(b"h2")
-                || tls.negotiated_key_exchange_group().map(|g| g.name())
-                    != Some(rustls::NamedGroup::X25519MLKEM768)
-                || tls.handshake_kind() == Some(rustls::HandshakeKind::Resumed)
-            {
-                return Err(std::io::Error::other("ineligible transport"));
-            }
-            let binding = tls
-                .export_keying_material([0; 32], LABEL, Some(&[]))
-                .map_err(std::io::Error::other)?;
-            let socket = Arc::new(Socket {
-                binding,
-                state: Mutex::new(State::Fresh),
-            });
-            Ok((stream, Extension(socket).layer(service)))
-        })
-    }
-}
-
-async fn gate(Extension(socket): Extension<Arc<Socket>>, req: Request, next: Next) -> Response {
-    if !matches!(*socket.state.lock().unwrap(), State::Active)
-        || req.headers().contains_key("x-signature-bin")
-    {
-        return tonic::Status::unauthenticated("inactive").into_http();
-    }
-    next.run(req).await
-}
-
-async fn challenge(Extension(socket): Extension<Arc<Socket>>) -> Result<Bytes, hyper::StatusCode> {
-    let mut state = socket.state.lock().unwrap();
-    if !matches!(*state, State::Fresh) {
-        return Err(hyper::StatusCode::FORBIDDEN);
-    }
-    let mut nonce = [0; 32];
-    getrandom::fill(&mut nonce).unwrap();
-    *state = State::Pending(nonce, tokio::time::Instant::now() + Duration::from_secs(5));
-    Ok(nonce.to_vec().into())
-}
-
-// Agent acceptance is independent of the endpoint certificate. Bind it to
-// this exact Core proof as well as the audience, challenge and TLS exporter.
-fn acceptance(opening: &[u8], signature: &[u8]) -> Vec<u8> {
-    [
-        b"citadel-direct-accept-v1\0agent\0core\0".as_slice(),
-        &Sha256::digest(opening),
-        &Sha256::digest(signature),
-    ]
-    .concat()
-}
-
-async fn proof(
-    Extension(socket): Extension<Arc<Socket>>,
-    Extension(key): Extension<VerifyingKey>,
-    Extension(count): Extension<Arc<AtomicUsize>>,
-    Extension(agent): Extension<Arc<SigningKey>>,
-    request: Request,
-) -> Result<Bytes, hyper::StatusCode> {
-    use hyper::StatusCode;
-    // Consume the attempt before waiting for bytes. A duplicate cannot race
-    // the first proof to activation or reset its deadline.
-    let (nonce, deadline) = {
-        let mut state = socket.state.lock().unwrap();
-        let State::Pending(nonce, deadline) = *state else {
-            *state = State::Failed;
-            return Err(StatusCode::FORBIDDEN);
-        };
-        *state = State::Verifying;
-        (nonce, deadline)
-    };
-    let read = axum::body::to_bytes(request.into_body(), citadel_agent_auth::SIGNATURE_LEN);
-    let message = direct_session(&Sha256::digest(ID).into(), &nonce, &socket.binding);
-    let response = match tokio::time::timeout_at(deadline, read).await {
-        Ok(Ok(body))
-            if deadline > tokio::time::Instant::now() && key.verify(&message, &body).is_ok() =>
-        {
-            agent.sign(&acceptance(&message, &body)).ok()
-        }
-        _ => None,
-    };
-    let mut state = socket.state.lock().unwrap();
-    if let Some(signature) = response
-        && matches!(*state, State::Verifying)
-        && deadline > tokio::time::Instant::now()
-    {
-        count.fetch_add(1, Ordering::Relaxed);
-        *state = State::Active;
-        Ok(Bytes::from(signature))
-    } else {
-        *state = State::Failed;
-        Err(StatusCode::FORBIDDEN)
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn stalled_proof_consumes_the_challenge_and_times_out() {
     let socket = Arc::new(Socket {
@@ -158,7 +51,7 @@ async fn stalled_proof_consumes_the_challenge_and_times_out() {
     });
     let count = Arc::new(AtomicUsize::new(0));
     let key = SigningKey::from_bytes(&[42; 32]).unwrap();
-    let nonce = challenge(Extension(socket.clone())).await.unwrap();
+    let nonce = challenge(Extension(Some(socket.clone()))).await.unwrap();
     let signature = key
         .sign(&direct_session(
             &Sha256::digest(ID).into(),
@@ -172,9 +65,12 @@ async fn stalled_proof_consumes_the_challenge_and_times_out() {
     let start = tokio::time::Instant::now();
     for body in [pending, axum::body::Body::from(signature)] {
         let status = proof(
-            Extension(socket.clone()),
+            Extension(Some(socket.clone())),
             Extension(key.verifying_key()),
-            Extension(count.clone()),
+            Extension(Policy {
+                count: count.clone(),
+                ..Policy::new(ID)
+            }),
             Extension(Arc::new(SigningKey::from_bytes(&[17; 32]).unwrap())),
             Request::new(body),
         )
@@ -273,9 +169,16 @@ impl Connection {
         let mut sender = self.sender.clone();
         let service = tower::service_fn(move |request| sender.send_request(request));
         VolumeServiceClient::with_origin(service, "https://localhost".parse().unwrap())
-            .list(ListVolumesRequest {
-                names_only: true,
-                ..Default::default()
+            .list({
+                let mut req = tonic::Request::new(ListVolumesRequest {
+                    names_only: true,
+                    ..Default::default()
+                });
+                req.metadata_mut().insert_bin(
+                    "x-audience-sha256-bin",
+                    tonic::metadata::MetadataValue::from_bytes(&Sha256::digest(ID)),
+                );
+                req
             })
             .await?;
         Ok(())
@@ -325,11 +228,17 @@ impl Target<'_> {
     }
 }
 
+const RENEWAL_ADVANCE: Duration = Duration::from_secs(571);
+
 #[tokio::test]
 async fn physical_connection_binding() {
-    tokio::time::timeout(Duration::from_secs(90), exercise())
+    // The renewal check advances Tokio's clock. Wall time excludes that jump.
+    let start = std::time::Instant::now();
+    let budget = Duration::from_secs(90);
+    tokio::time::timeout(budget + RENEWAL_ADVANCE, exercise())
         .await
         .unwrap();
+    assert!(start.elapsed() < budget);
 }
 
 async fn exercise() {
@@ -342,7 +251,7 @@ async fn exercise() {
     let mut roots = rustls::RootCertStore::empty();
     use rustls::pki_types::{CertificateDer, pem::PemObject};
     roots
-        .add(CertificateDer::from_pem_file(pem).unwrap())
+        .add(CertificateDer::from_pem_file(&pem).unwrap())
         .unwrap();
     let mut client = rustls::ClientConfig::builder()
         .with_root_certificates(roots)
@@ -401,19 +310,15 @@ async fn exercise() {
         .await;
         assert_eq!(docker_calls.swap(0, Ordering::Relaxed), 1025);
     }
-    let gate_state = runtime.update_gate.clone();
-    let router = tonic::service::Routes::new(VolumeServiceServer::new(runtime))
-        .into_axum_router()
-        .layer(axum::middleware::from_fn_with_state(
-            gate_state,
-            super::updates::admission,
-        ))
-        .layer(axum::middleware::from_fn(gate))
-        .route("/challenge", axum::routing::post(challenge))
-        .route("/proof", axum::routing::post(proof))
-        .layer(Extension(key.verifying_key()))
-        .layer(Extension(agent))
-        .layer(Extension(accepted.clone()));
+    let router = session_routes(
+        crate::direct::router(runtime, key.verifying_key(), ID),
+        Policy {
+            count: accepted.clone(),
+            ..Policy::new(ID)
+        },
+        key.verifying_key(),
+        agent,
+    );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -547,8 +452,8 @@ async fn exercise() {
     relay.abort();
     let _ = relay.await;
     assert_eq!(docker_calls.load(Ordering::Relaxed), 0);
-    sample("mutual", || a.inventory()).await;
-    assert_eq!(docker_calls.load(Ordering::Relaxed), 1024);
+    a.inventory().await.unwrap();
+    assert_eq!(docker_calls.load(Ordering::Relaxed), 1);
     assert_eq!(accepted.load(Ordering::Relaxed), 1);
     assert_eq!(a.proofs.load(Ordering::Relaxed), 1);
     assert_eq!(
@@ -564,7 +469,56 @@ async fn exercise() {
     a.inventory().await.unwrap();
     assert_eq!(a.proofs.load(Ordering::Relaxed), 2);
     assert_eq!(accepted.load(Ordering::Relaxed), 2);
-    assert_eq!(docker_calls.load(Ordering::Relaxed), 1025);
+    assert_eq!(docker_calls.load(Ordering::Relaxed), 2);
+    // Exercise the real transport, including cloned clients and signer rotation.
+    use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
+    use citadel_platforms::{VolumeInventoryPort, VolumeNameFilter};
+    let path = cert.0.join("core");
+    std::fs::write(&path, [42; 32]).unwrap();
+    let enrollment = format!("{ID}={}", STANDARD.encode(pin.as_bytes()));
+    let signer = AgentRequestSigner::from_file(&path)
+        .unwrap()
+        .with_enrollments(&enrollment)
+        .unwrap();
+    let base = AgentClient::lazy(
+        "https://localhost",
+        signer.clone(),
+        Duration::from_secs(5),
+        false,
+    )
+    .unwrap()
+    .with_ca_certificate(Some(std::fs::read(&pem).unwrap().into()))
+    .unwrap();
+    let id = ID.parse().unwrap();
+    assert!(base.at_address("http://localhost", id).is_err());
+    let core = base
+        .at_address(&format!("https://localhost:{}", addr.port()), id)
+        .unwrap();
+    let clone = core.clone();
+    let call = || clone.list_volume_names(VolumeNameFilter::All, &stop);
+    sample("mutual", call).await;
+    assert_eq!(accepted.load(Ordering::Relaxed), 3);
+    tokio::time::pause();
+    tokio::time::advance(RENEWAL_ADVANCE).await;
+    tokio::time::resume();
+    call().await.unwrap();
+    assert_eq!(accepted.load(Ordering::Relaxed), 4);
+    base.reload_direct_enrollments(&format!("{ID}=revoked"))
+        .unwrap();
+    assert!(call().await.is_err());
+    base.reload_direct_enrollments(&format!("{ID}={}", signer.public_key_base64()))
+        .unwrap();
+    assert!(call().await.is_err());
+    assert_eq!(docker_calls.load(Ordering::Relaxed), 1027);
+    base.reload_direct_enrollments(&enrollment).unwrap();
+    call().await.unwrap();
+    assert!(base.reload_direct_enrollments("invalid").is_err());
+    assert!(call().await.is_err());
+    base.reload_direct_enrollments(&enrollment).unwrap();
+    call().await.unwrap();
+    signer.rotate().unwrap();
+    assert!(call().await.is_err());
+    assert_eq!(docker_calls.load(Ordering::Relaxed), 1029);
     drop(a);
     drop(other);
     drop(b);
@@ -592,7 +546,7 @@ async fn signed_inventory(
             .unwrap()
             .acceptor(crate::app::tls_acceptor(tls))
             .handle(handle.clone())
-            .serve(super::router(runtime, key, ID).into_make_service()),
+            .serve(crate::direct::router(runtime, key, ID).into_make_service()),
     );
     let signer = AgentRequestSigner::from_bytes(&[42; 32])
         .unwrap()
@@ -641,4 +595,60 @@ where
         percentile(95),
         percentile(99)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_connection_cannot_start_work_or_reauthenticate() {
+    let socket = Arc::new(Socket {
+        binding: [1; 32],
+        state: Mutex::new(State::Active(
+            tokio::time::Instant::now() + Duration::from_secs(600),
+        )),
+    });
+    let mut ext = axum::http::Extensions::new();
+    ext.insert(Policy::new(ID));
+    assert!(bound(&ext).is_err());
+    ext.insert(Some(socket.clone()));
+    assert!(bound(&ext).unwrap());
+    tokio::time::advance(Duration::from_secs(600)).await;
+    assert!(bound(&ext).is_err());
+    assert!(challenge(Extension(Some(socket))).await.is_err());
+}
+
+#[test]
+fn private_identity_requires_tls_and_loads_only_an_owner_key() {
+    let tmp = std::env::temp_dir().join(format!("citadel-direct-{}", uuid::Uuid::now_v7()));
+    let key = SigningKey::from_bytes(&[7; 32]).unwrap();
+    let parse = |tls: bool| {
+        crate::config::AgentConfig::from_lookup(|name| match name {
+            "CITADEL_AGENT_ID" => Some(ID.to_owned()),
+            "CITADEL_CORE_PUBLIC_KEY" => Some(STANDARD.encode(key.verifying_key().as_bytes())),
+            "CITADEL_DIRECT_IDENTITY_FILE" => Some(tmp.display().to_string()),
+            "CITADEL_AGENT_TLS_MODE" if tls => Some("Direct".into()),
+            "CITADEL_AGENT_TLS_CERTIFICATE_PATH" if tls => Some("cert.pem".into()),
+            "CITADEL_AGENT_TLS_PRIVATE_KEY_PATH" if tls => Some("key.pem".into()),
+            _ => None,
+        })
+    };
+    assert!(parse(true).is_err());
+    std::fs::write(&tmp, [9; 32]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(parse(true).is_err());
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(parse(false).is_err());
+    let crate::config::AgentMode::Direct(direct) = parse(true).unwrap().mode else {
+        panic!()
+    };
+    assert_eq!(
+        direct.session_key.unwrap().verifying_key().as_bytes(),
+        SigningKey::from_bytes(&[9; 32])
+            .unwrap()
+            .verifying_key()
+            .as_bytes()
+    );
+    std::fs::remove_file(tmp).unwrap();
 }

@@ -100,10 +100,26 @@ impl AgentScriptExecutor {
             let Some(client) = &self.direct else {
                 return Ok(None);
             };
+            let pool = match target.kind {
+                ResourceType::Platform => false,
+                ResourceType::BuildAgentPool => true,
+                _ => {
+                    return Err(ScriptError::Validation(
+                        "Invalid Agent resource type.".into(),
+                    ));
+                }
+            };
             Ok(
                 match tokio::time::timeout(
                     Duration::from_secs(10),
-                    client.for_address(endpoint, target.id, cancel),
+                    client.for_target(
+                        endpoint,
+                        citadel_platforms::management::DirectTarget {
+                            id: target.id,
+                            pool,
+                        },
+                        cancel,
+                    ),
                 )
                 .await
                 {

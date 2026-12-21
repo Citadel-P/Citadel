@@ -1,6 +1,9 @@
 //! Resolve the run's original resource, never the project's newly selected builder.
-use super::{client::AgentClient, execution::AgentExecutionClient};
+use super::execution::AgentExecutionClient;
 use crate::connectors::edge::{EdgeRegistry, EdgeTarget};
+use crate::connectors::routing::{
+    build_pools::BuildPoolRuntimeRegistry, platforms::runtime::PlatformAgentResolver,
+};
 use citadel_builds::{
     BuildCleanupAttempt, BuildCleanupChecker, BuildError, BuildExecutorCapacity,
     BuildPlatformSnapshot, BuildPoolTarget,
@@ -14,7 +17,8 @@ use tokio_util::sync::CancellationToken;
 pub struct AgentBuildCleanupChecker {
     pub pool: PgPool,
     pub local: Option<(citadel_docker::client::DockerClient, uuid::Uuid)>,
-    pub agent: Option<AgentClient>,
+    pub platforms: Arc<dyn PlatformAgentResolver>,
+    pub pools: Arc<BuildPoolRuntimeRegistry>,
     pub edge: EdgeRegistry,
 }
 
@@ -24,17 +28,17 @@ impl AgentBuildCleanupChecker {
         target: &BuildPlatformSnapshot,
         cancellation: &CancellationToken,
     ) -> Result<AgentExecutionClient, BuildError> {
-        let (id, connection) = match target.builder_kind.as_deref() {
+        let (id, connection, archived) = match target.builder_kind.as_deref() {
             Some("BuildAgentPool") => {
                 let id = target.build_agent_pool_id.ok_or(BuildError::NotFound)?;
-                let spec =
+                let (spec, archived) =
                     crate::persistence::postgres::builds::execution_target::pool_cleanup_spec(
                         &self.pool, id,
                     )
                     .await
                     .map_err(|_| BuildError::Storage("Could not load cleanup target.".into()))?
                     .ok_or(BuildError::NotFound)?;
-                (id, citadel_builds::pool_target(&spec)?)
+                (id, citadel_builds::pool_target(&spec)?, archived)
             }
             Some("Platform") => {
                 let id = target.id.ok_or(BuildError::NotFound)?;
@@ -56,6 +60,7 @@ impl AgentBuildCleanupChecker {
                             ));
                         }
                     },
+                    false,
                 )
             }
             _ => {
@@ -66,14 +71,17 @@ impl AgentBuildCleanupChecker {
         };
         match connection {
             BuildPoolTarget::Inbound(address) => {
-                let agent = self.agent.as_ref().ok_or(BuildError::NotFound)?;
-                let client = agent
-                    .for_address(&address, id, cancellation)
-                    .await
-                    .map_err(|_| {
-                        BuildError::Validation("Build cleanup Agent is unavailable.".into())
-                    })?;
-                Ok(AgentExecutionClient::Direct(Arc::new(client)))
+                let client = if archived {
+                    self.pools.archived_cleanup_client(id,&address)
+                } else if target.builder_kind.as_deref() == Some("BuildAgentPool") {
+                    self.pools.resolve(id,&address,cancellation).await
+                } else {
+                    tokio::select! {
+                        () = cancellation.cancelled() => return Err(BuildError::Validation("Build cleanup cancelled.".into())),
+                        result = self.platforms.resolve_agent(id,&address) => result,
+                    }
+                }.map_err(|_| BuildError::Validation("Build cleanup Agent is unavailable.".into()))?;
+                Ok(AgentExecutionClient::Direct(client))
             }
             BuildPoolTarget::Edge => {
                 let target = if target.builder_kind.as_deref() == Some("BuildAgentPool") {

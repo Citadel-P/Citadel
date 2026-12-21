@@ -1556,6 +1556,7 @@ export interface AgentSetupView {
   /** @format uuid */
   agentId: string;
   agentImage: string;
+  direct?: DirectAgentStatusView | null;
   dockerRunCommand: string;
   environment: Record<string, string>;
   hubPublicKey: string;
@@ -3863,6 +3864,38 @@ export interface DeploymentView {
 export interface DeploymentsView {
   capabilities: ResourceCapabilitiesView;
   deployments: DeploymentView[];
+}
+
+export interface DirectAgentPolicyInput {
+  /** @format uuid */
+  agentId: string;
+  buildPool: boolean;
+  policy: string;
+  publicKey?: string | null;
+  /** @format int64 */
+  revision: number;
+}
+
+export interface DirectAgentStatusView {
+  active: boolean;
+  /** @format int64 */
+  authenticatedAt?: number | null;
+  /**
+   * @format int64
+   * @min 0
+   */
+  failures: number;
+  fingerprint?: string | null;
+  managedByFile: boolean;
+  negotiatedGroup?: string | null;
+  policy: string;
+  /**
+   * @format int64
+   * @min 0
+   */
+  proofs: number;
+  /** @format int64 */
+  revision: number;
 }
 
 export interface DisableProfileMfaInput {
@@ -17092,7 +17125,7 @@ export class Api<
     getAgentSetup: (
       query?: {
         /**
-         * Stable Platform or Build Pool ID; generated when omitted
+         * Stable Platform ID; generated when omitted
          * @format uuid
          */
         agentId?: string;
@@ -17104,6 +17137,38 @@ export class Api<
         method: "GET",
         query: query,
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name SetDirectAgentPolicy
+     * @summary Enroll, replace or revoke a Direct Agent identity
+     * @request POST:/api/v1/platforms/agent/setup/policy
+     * @secure
+     * @response `200` `AgentSetupView` Updated installation instructions
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    setDirectAgentPolicy: (
+      data: DirectAgentPolicyInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<AgentSetupView, ProblemDetails>({
+        path: `/api/v1/platforms/agent/setup/policy`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

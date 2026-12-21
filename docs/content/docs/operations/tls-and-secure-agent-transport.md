@@ -394,6 +394,63 @@ CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH=/etc/citadel/tls/agent-ca.pem
 The bundle may contain multiple CA certificates. Citadel still validates the
 Agent hostname, validity dates, chain, and server-authentication usage.
 
+### Connection-bound Direct sessions
+
+For a Direct Platform or inbound Build Pool with end-to-end TLS, you can
+authenticate once per connection. Keep the existing Agent ID, Core public
+key and HTTPS certificate setup. TCP passthrough works. TLS termination,
+including a proxy that re-encrypts traffic, requires the default signed
+request policy. Bound sessions require HTTP/2, TLS 1.3 and X25519MLKEM768.
+
+1. Create a private directory on the Agent host. In that directory, run
+   `citadel-agent direct-init-key direct.key` with the matching Agent binary.
+   It creates an owner-only 32-byte seed, refuses to replace an existing file
+   and prints the public key. To display the key again, use
+   `citadel-agent direct-public-key direct.key`.
+2. Transfer only the printed public key through a trusted channel. Open
+   **Agent Setup** on the Platform or saved inbound Build Pool. Under
+   **Manage Direct identity**, paste the key and select **Enroll identity**.
+   Changes take effect immediately, independently of other form edits.
+3. Copy the updated Docker command and replace the TLS and identity directory
+   paths. The command mounts the directory containing `direct.key` read-only
+   and sets `CITADEL_DIRECT_IDENTITY_FILE`. For a Build Pool it also sets
+   `CITADEL_DIRECT_TARGET_KIND=BuildAgentPool`. Keep these mounts when replacing
+   the container. Start the Agent and use its HTTPS address in Core.
+4. Reopen Agent Setup after Core connects. Check the SHA-256 fingerprint and
+   the active session’s key exchange. Handshake counts are local to the
+   running Core. Local liveness alone does not test authentication.
+
+**File management.** Operators can instead mount a protected directory
+read-only into Core and set `CITADEL_DIRECT_ENROLLMENTS_FILE` to a nonempty
+file inside it. Use one line per target, with the UUID from Agent Setup.
+
+```text
+<platform-id>=<agent-public-key>
+BuildAgentPool/<pool-id>=<agent-public-key>
+```
+
+Core checks for changes every second. Replace the file atomically. Use
+`revoked` in place of a key to disconnect that target. Removing an entry
+also persists a revocation. Removing the variable revokes file-managed
+targets on restart. A missing, empty or malformed configured file blocks
+startup and disconnects file-managed targets on reload. Manage each target
+through a single source. The UI cannot overwrite file-managed policies and
+the file cannot claim an existing UI policy.
+
+**Rotation and revocation.** Use **Replace identity** or update the file
+with a new public key for the same target. Use a fresh private directory
+and restart the Agent with the corresponding seed. **Revoke access**
+disconnects streams and blocks new calls. **Use signed requests** explicitly
+removes the pin and re-enables access under the default policy. Reconfigure
+the Agent to match. Never retry interrupted mutations without checking their
+status. Changing the TLS certificate alone does not require identity rotation.
+
+Core stores public keys, policy revisions and revocations in PostgreSQL.
+Before reconnecting a restored database, reconcile it with current revocations
+and the operator file. Keep Agent seeds separately. After rotating Core’s
+signing key, update the trusted public key on every Agent. Stop an Agent
+immediately if its trusted Core key is compromised.
+
 ## Secure an Edge Agent
 
 Edge Agents do not need server certificates because they open the connection

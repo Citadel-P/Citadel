@@ -251,35 +251,33 @@ commands with `CITADEL_TEST_HYBRID_TLS=1`. This test-only provider allows just
 `X25519MLKEM768` so a successful handshake proves that neither peer needed
 fallback. Keep the exact filters and run each in its own process.
 
+The Direct lifecycle fixture exercises signed and connection-bound targets.
+It holds a Docker event stream across renewal, revokes the enrollment and
+checks that the stream terminates at both ends. It then replaces the Agent
+identity on the same address and verifies that Core requires the new pin.
+
 The isolated Direct socket test uses the OpenSSL CLI, disposable loopback
 listeners and a simulated Docker daemon. It exercises a single inventory RPC
 with a dedicated HTTP/2 sender. It checks concurrent startup, cross-socket
 rejection, TLS termination and reconnect. Run the signed comparison with
 
 ```bash
-SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 CITADEL_COMPARE_SIGNED=1 cargo test --release --locked -p citadel-agent --lib direct::binding_test::physical_connection_binding -- --exact --nocapture
+SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 CITADEL_COMPARE_SIGNED=1 cargo test --release --locked -p citadel-agent --lib direct::session::binding_test::physical_connection_binding -- --exact --nocapture
 ```
 
 The signed sample uses the current Agent client after a warmup call.
-The experimental sample includes connection establishment, one Core
-proof and one independently signed Agent acceptance. The Agent identity
-is provisioned in the fixture. The test rejects a TLS endpoint that
-returns HTTP success and echoes Core’s signature.
-Both issue 1,024 volume-name requests in batches of 16. The experiment
-has a separate test listener and gate. Timings are diagnostic and cannot
-establish production latency, memory consumption or authorization coverage.
+The mutual sample uses the production Core client, Agent gate and a disposable
+listener. It includes connection establishment, one Core proof and one Agent
+acceptance. Each sample issues 1,024 volume-name requests in batches of 16.
+The fixture also exercises a fake TLS endpoint, cross-socket replay, reconnect,
+pin replacement, malformed enrollment data, revocation and Core key rotation.
+These timings cover a single loopback workload.
 
-For a baseline comparison, use a separate checkout of `e6ec2309` and build
-the same test there. Copy only the binding test module, its registration and
-the shared test TLS module declaration in
-`src/agent/src/direct/mod.rs`, the Agent dev dependencies and lockfile,
-and the new transcript function and export in `citadel-agent-auth`.
-Keep the baseline listener, verifier, health code and signing client unchanged.
-In the baseline fixture only, replace `crate::app::tls_acceptor` with
-`RustlsAcceptor::new`, use the default `RustlsAcceptor` type without the
-`NoDelayAcceptor` parameter and remove its unused import. This reproduces
-the baseline listener’s default TCP behavior.
-Use the separate executable paths printed by Cargo after `Running unittests`.
+For a baseline comparison use a pre-session binary containing the previous
+physical connection fixture and the current release test binary. The harness
+accepts the earlier module path only for the baseline. The candidate must
+contain the integrated session fixture. The old mutual series used a test-only sender
+and gate. Keep that distinction when interpreting timings.
 
 ```bash
 python3 test/performance/measure-direct-auth.py "$BASELINE_BINARY" "$CANDIDATE_BINARY"
@@ -294,8 +292,12 @@ the experimental series. A failed call fails the run.
 
 Run the following loop with the OpenSSL CLI available. Each process runs
 121 rounds with four concurrent probes, using a distinct loopback TLS
-listener, audience, signed client and Docker client per target. The test
-checks three signed openings per target and one Docker ping per probe.
+listener, audience, client and Docker client per target. The test
+checks three stream openings per target and one Docker ping per probe.
+Use `--bound` with the sampler below to require mutual authentication and
+check proof counts. For an accelerated Build Pool renewal check, also set
+`CITADEL_TEST_POOL_FLEET=1` and `CITADEL_TEST_RENEW_FLEET=1`. This advances
+Tokio time while the second health stream still has capacity.
 
 ```bash
 for size in 1 10 100; do
@@ -319,13 +321,18 @@ single size. The accelerated mode reports sampled peak RSS only.
 ```bash
 python3 test/performance/measure-direct-fleet.py "$CANDIDATE_BINARY"
 python3 test/performance/measure-direct-fleet.py "$CANDIDATE_BINARY" --accelerated
+python3 test/performance/measure-direct-fleet.py "$CANDIDATE_BINARY" --bound --accelerated
 ```
 
 The [proxy comparisons](../docs/security/cryptographic-inventory/migration.md#r-08)
 used a separate disposable harness. Record the negotiated group on each TLS
 hop and use distinct daemon identities for concurrent Edge enrollments.
 For `citadel-server agent-smoke`, use the same disposable Docker daemon on
-both sides. Check the proxy’s negotiated group for the signed reads and stats
+both sides. This standalone command reads the optional
+`CITADEL_DIRECT_ENROLLMENTS_FILE` at startup and has no database policy lookup.
+Use `--build-pool` to select a `BuildAgentPool/<uuid>` entry. Bound sessions
+require a direct TLS connection to the enrolled Agent. For signed requests,
+check the proxy’s negotiated group for the reads and stats
 stream. Expect `X25519MLKEM768` when the proxy prefers it and `X25519` when
 the proxy allows only that group.
 

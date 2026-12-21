@@ -161,11 +161,14 @@ enum Command {
         #[arg(long)]
         private_key_path: std::path::PathBuf,
     },
-    /// Verify signed Agent handshake, reads, streams, cancellation, and Local equivalence.
+    /// Verify Direct Agent handshake, reads, streams, cancellation, and Local equivalence.
     AgentSmoke {
         /// Platform or Build Pool UUID from the Agent setup command.
         #[arg(long)]
         agent_id: Uuid,
+        /// Select the Build Pool enrollment for this UUID.
+        #[arg(long)]
+        build_pool: bool,
     },
     /// Probe an already-running server without curl in the image.
     Healthcheck {
@@ -476,7 +479,10 @@ async fn dispatch(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             );
             Ok(())
         }
-        Command::AgentSmoke { agent_id } => agent_smoke(Config::from_env()?, agent_id).await,
+        Command::AgentSmoke {
+            agent_id,
+            build_pool,
+        } => agent_smoke(Config::from_env()?, agent_id, build_pool).await,
         Command::Healthcheck { url } => {
             let mut client = reqwest::Client::builder().timeout(Duration::from_secs(2));
             let automatic = url.is_none();
@@ -641,7 +647,11 @@ async fn docker_smoke(
     Ok(())
 }
 
-async fn agent_smoke(config: Config, agent_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
+async fn agent_smoke(
+    config: Config,
+    agent_id: Uuid,
+    build_pool: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     if agent_id.is_nil() {
         return Err("--agent-id must be the nonzero UUID from Agent setup".into());
     }
@@ -654,13 +664,24 @@ async fn agent_smoke(config: Config, agent_id: Uuid) -> Result<(), Box<dyn std::
         config.docker_request_timeout,
         &config.execution.paths.host_root,
     )?;
+    let mut signer = AgentRequestSigner::from_file(&agent_config.private_key_path)?;
+    if let Some(path) = &config.direct_enrollments_file {
+        signer = signer.with_enrollments(&tokio::fs::read_to_string(path).await?)?;
+    }
     let agent = AgentClient::lazy(
         &agent_config.address,
-        AgentRequestSigner::from_file(&agent_config.private_key_path)?.for_agent(agent_id),
+        signer,
         agent_config.operation_timeout,
         agent_config.allow_insecure,
     )?
     .with_ca_certificate(config.execution.edge_agent.ca_certificate.clone())?;
+    let agent = agent.at_target(
+        &agent_config.address,
+        citadel_platforms::management::DirectTarget {
+            id: agent_id,
+            pool: build_pool,
+        },
+    )?;
     let cancellation = CancellationToken::new();
     let local_info = local.get_info(&cancellation).await?;
     let agent_info = agent.get_info(&cancellation).await?;

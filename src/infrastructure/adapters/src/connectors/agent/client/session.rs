@@ -1,0 +1,580 @@
+//! A bound sender belongs to exactly one physical TLS connection. Hyper never
+//! reconnects it. Only a subsequent operation may establish a new generation.
+use super::{AgentRequestSigner, RuntimeCapabilityError, invalid_address};
+use citadel_agent_auth::{SIGNATURE_LEN, acceptance, direct_session};
+use futures_util::{
+    FutureExt,
+    future::{BoxFuture, WeakShared},
+};
+use http_body_util::BodyExt;
+use hyper::{Request, Response, Uri, client::conn::http2};
+use hyper_util::rt::TokioIo;
+use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
+use std::sync::atomic::Ordering;
+use std::{
+    sync::Arc,
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, Semaphore},
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
+use tonic::{body::Body, transport::Channel as Signed};
+use tower::Service;
+type Failure = Box<dyn std::error::Error + Send + Sync>;
+type Sender = http2::SendRequest<Body>;
+
+pub(super) fn connect_error(error: Failure) -> RuntimeCapabilityError {
+    if let Some(status) = error.downcast_ref::<tonic::Status>() {
+        return super::normalize_status(status.clone());
+    }
+    if let Some(cause) = error.downcast_ref::<RuntimeCapabilityError>() {
+        return RuntimeCapabilityError::new(cause.kind, cause.message.clone(), cause.retryable);
+    }
+    RuntimeCapabilityError::new(
+        citadel_platforms::RuntimeErrorKind::Unavailable,
+        format!("failed to connect to the Agent: {error}"),
+        true,
+    )
+}
+
+pub(super) fn jitter(base: Duration) -> Duration {
+    let mut random = [0; 1];
+    let _ = getrandom::fill(&mut random);
+    base + base * u32::from(random[0]) / 1024
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RequestSize(pub(super) usize);
+
+#[derive(Clone)]
+pub(super) struct Generation {
+    renew: Instant,
+    ended: CancellationToken,
+}
+impl Generation {
+    pub fn stale(&self) -> bool {
+        self.ended.is_cancelled() || self.renew <= Instant::now()
+    }
+}
+
+type Attempt = BoxFuture<'static, Result<Session, tonic::Status>>;
+
+#[derive(Default)]
+struct Dial {
+    pending: Option<WeakShared<Attempt>>,
+    session: Option<Session>,
+    failure: Option<(Instant, CancellationToken, CancellationToken, tonic::Status)>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Deadline(pub(super) Instant);
+
+#[derive(Clone)]
+pub(super) struct SignedLease {
+    // All endpoints for this target share the policy, but replacing one
+    // endpoint must not revoke the channel created for its successor.
+    _policy: Arc<CancellationToken>,
+    endpoint: CancellationToken,
+}
+impl SignedLease {
+    async fn cancelled(&self) {
+        self.endpoint.cancelled().await;
+    }
+    fn new(policy: Arc<CancellationToken>) -> Self {
+        Self {
+            endpoint: policy.child_token(),
+            _policy: policy,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) enum Channel {
+    Signed(Signed, SignedLease),
+    Bound(Arc<Target>),
+}
+pub(super) struct Target {
+    retired: CancellationToken,
+    origin: Uri,
+    tls: Arc<rustls::ClientConfig>,
+    pin: super::enrollment::Pin,
+    signer: AgentRequestSigner,
+    current: Mutex<Dial>,
+    bytes: Semaphore,
+    control: Semaphore,
+    pending: Semaphore,
+    timeout: Duration,
+}
+// Hyper drives HTTP/2 socket I/O and streaming request bodies on its executor.
+// Dropping the outer connection future alone leaves those tasks running.
+#[derive(Clone)]
+struct SessionExecutor {
+    retired: CancellationToken,
+    lifetime: CancellationToken,
+    enrollment: CancellationToken,
+    revoked: CancellationToken,
+}
+
+impl<F> hyper::rt::Executor<F> for SessionExecutor
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    fn execute(&self, task: F) {
+        let session = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                () = session.lifetime.cancelled() => {},
+                () = session.retired.cancelled() => {},
+                () = session.enrollment.cancelled() => {},
+                () = session.revoked.cancelled() => {},
+                () = task => {},
+            }
+        });
+    }
+}
+
+struct Connection {
+    _lifetime: tokio_util::sync::DropGuard,
+    _driver: tokio_util::task::AbortOnDropHandle<()>,
+}
+
+#[derive(Clone)]
+struct Session {
+    driver: Arc<Connection>,
+    enrollment: CancellationToken,
+    sender: Sender,
+    generation: Generation,
+    revoked: CancellationToken,
+}
+
+impl super::AgentClient {
+    // A signed build attempt retains its original executor for reconciliation.
+    // Replacing a registered address must never move that attempt to a new host.
+    pub(crate) fn release_pool_address(&self) {
+        if let Channel::Bound(target) = &self.channel {
+            target.retired.cancel();
+        }
+    }
+
+    // Configuration changes retire stale clones and their active streams.
+    pub(crate) fn retire_direct_session(&self) {
+        match &self.channel {
+            Channel::Bound(target) => target.retired.cancel(),
+            Channel::Signed(_, lease) => lease.endpoint.cancel(),
+        }
+    }
+}
+impl Channel {
+    pub(super) fn retired(&self) -> bool {
+        match self {
+            Self::Bound(t) => t.retired.is_cancelled() || t.pin.retired.is_cancelled(),
+            Self::Signed(_, lease) => lease.endpoint.is_cancelled(),
+        }
+    }
+
+    pub(super) fn lazy(
+        address: &str,
+        signer: &AgentRequestSigner,
+        ca: Option<&[u8]>,
+        timeout: Duration,
+        batch: Option<&std::sync::OnceLock<rustls::RootCertStore>>,
+    ) -> Result<Self, RuntimeCapabilityError> {
+        let pin = match signer.lease() {
+            Err(pin) => pin,
+            Ok(lease) => {
+                return Ok(Self::Signed(
+                    super::agent_endpoint_with_roots(address, timeout, ca, batch)?.connect_lazy(),
+                    SignedLease::new(lease),
+                ));
+            }
+        };
+        let origin = address
+            .parse::<Uri>()
+            .map_err(|_| invalid_address("Invalid Direct origin"))?;
+        if origin.scheme_str() != Some("https") {
+            return Err(invalid_address("Bound Direct sessions require HTTPS"));
+        }
+        let mut roots = batch
+            .map(|b| b.get_or_init(super::native_trust).clone())
+            .unwrap_or_else(super::native_trust);
+        if roots.is_empty() {
+            return Err(invalid_address("No native TLS trust roots"));
+        }
+        if let Some(ca) = ca {
+            let invalid = || invalid_address("Invalid Direct Agent CA");
+            let mut certs = CertificateDer::pem_slice_iter(ca).peekable();
+            if certs.peek().is_none() {
+                return Err(invalid());
+            }
+            for cert in certs {
+                roots
+                    .add(cert.map_err(|_| invalid())?)
+                    .map_err(|_| invalid())?;
+            }
+        }
+        let mut tls = rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        tls.alpn_protocols = vec![b"h2".to_vec()];
+        tls.resumption = rustls::client::Resumption::disabled();
+        Ok(Self::Bound(Arc::new(Target {
+            retired: CancellationToken::new(),
+            origin,
+            tls: Arc::new(tls),
+            pin,
+            signer: signer.clone(),
+            current: Mutex::default(),
+            bytes: Semaphore::new(2 * super::MAX_GRPC_MESSAGE_BYTES),
+            control: Semaphore::new(4),
+            pending: Semaphore::new(60),
+            timeout,
+        })))
+    }
+    pub(super) async fn connect(
+        address: &str,
+        signer: &AgentRequestSigner,
+        ca: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<Self, Failure> {
+        if let Ok(lease) = signer.lease() {
+            return Ok(Self::Signed(
+                super::agent_endpoint(address, timeout, ca)?
+                    .connect()
+                    .await?,
+                SignedLease::new(lease),
+            ));
+        }
+        let channel = Self::lazy(address, signer, ca, timeout, None)?;
+        if let Self::Bound(target) = &channel {
+            target.sender().await?;
+        }
+        Ok(channel)
+    }
+}
+impl Service<Request<Body>> for Channel {
+    type Response = Response<Body>;
+    type Error = Failure;
+    type Future = futures_util::future::BoxFuture<'static, Result<Self::Response, Failure>>;
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Failure>> {
+        match self {
+            Self::Signed(channel, _) => channel.poll_ready(cx).map_err(Into::into),
+            Self::Bound(_) => Poll::Ready(Ok(())),
+        }
+    }
+    fn call(&mut self, mut req: Request<Body>) -> Self::Future {
+        match self {
+            Self::Signed(channel, lease) => {
+                let lease = lease.clone();
+                if lease.endpoint.is_cancelled() || !req.headers().contains_key("x-signature-bin") {
+                    return Box::pin(async {
+                        Err(tonic::Status::unauthenticated("Direct policy changed").into())
+                    });
+                }
+                let response = channel.call(req);
+                Box::pin(async move {
+                    let response = tokio::select! {
+                        biased;
+                        () = lease.cancelled() => return Err(tonic::Status::unauthenticated("Direct policy changed").into()),
+                        result = response => result?,
+                    };
+                    Ok(response.map(move |mut body| {
+                        let frames = async_stream::stream! {
+                            loop {
+                                tokio::select! {
+                                    biased;
+                                    () = lease.cancelled() => {
+                                        yield Err(tonic::Status::unauthenticated("Direct policy changed"));
+                                        break;
+                                    },
+                                    frame = body.frame() => match frame {
+                                        Some(frame) => yield frame,
+                                        None => break,
+                                    }
+                                }
+                            }
+                        };
+                        Body::new(http_body_util::StreamBody::new(frames))
+                    }))
+                })
+            }
+            Self::Bound(target) => {
+                let target = target.clone();
+                let deadline = req.extensions().get::<Deadline>().copied();
+                Box::pin(async move {
+                    let send = async move {
+                        let control = matches!(
+                            req.uri().path().rsplit('/').next(),
+                            Some("StreamHealth" | "CheckHealth" | "ReconcileBuild")
+                        );
+                        let size = req.extensions().get::<RequestSize>().map_or(0, |s| s.0);
+                        let busy =
+                            |_| tonic::Status::resource_exhausted("Direct session queue full");
+                        let queue = if control {
+                            &target.control
+                        } else {
+                            &target.pending
+                        };
+                        let permit = queue.try_acquire().map_err(busy)?;
+                        let bytes = target
+                            .bytes
+                            .try_acquire_many(u32::try_from(size).unwrap_or(u32::MAX))
+                            .map_err(busy)?;
+                        let mut parts = req.uri().clone().into_parts();
+                        parts.scheme = target.origin.scheme().cloned();
+                        parts.authority = target.origin.authority().cloned();
+                        *req.uri_mut() = Uri::from_parts(parts)?;
+                        let mut session =
+                            tokio::time::timeout(target.timeout, target.sender()).await??;
+                        session.sender.ready().await?;
+                        drop(bytes);
+                        drop(permit);
+                        if target.retired.is_cancelled()
+                            || target.pin.retired.is_cancelled()
+                            || session.generation.stale()
+                            || session.revoked.is_cancelled()
+                            || session.enrollment.is_cancelled()
+                        {
+                            return Err(tonic::Status::unauthenticated(
+                                "Direct session expired or revoked",
+                            )
+                            .into());
+                        }
+                        let mut response = session.sender.send_request(req).await?;
+                        response.extensions_mut().insert(session.generation);
+                        // A retired connection lives only while an admitted stream owns it.
+                        let driver = session.driver;
+                        Ok::<_, Failure>(response.map(|body| {
+                            Body::new(body.map_frame(move |frame| {
+                                let _keep_alive = &driver;
+                                frame
+                            }))
+                        }))
+                    };
+                    match deadline {
+                        Some(Deadline(at)) => {
+                            tokio::time::timeout_at(at, send).await.map_err(|_| {
+                                tonic::Status::deadline_exceeded("Direct RPC deadline elapsed")
+                            })?
+                        }
+                        None => send.await,
+                    }
+                })
+            }
+        }
+    }
+}
+impl Target {
+    async fn sender(self: &Arc<Self>) -> Result<Session, tonic::Status> {
+        let mut current = self.current.lock().await;
+        if self.retired.is_cancelled() || self.pin.retired.is_cancelled() {
+            return Err(tonic::Status::unauthenticated("Direct target retired"));
+        }
+        if let Some(s) = current.session.as_ref()
+            && !s.generation.stale()
+            && !s.revoked.is_cancelled()
+            && !s.enrollment.is_cancelled()
+            && !s.sender.is_closed()
+        {
+            return Ok(s.clone());
+        }
+        if let Some(old) = current.session.take() {
+            old.generation.ended.cancel();
+        }
+        if let Some((until, pin, signer, status)) = &current.failure
+            && *until > Instant::now()
+            && !pin.is_cancelled()
+            && !signer.is_cancelled()
+        {
+            return Err(status.clone());
+        }
+        current.failure = None;
+        // Waiters drive one physical attempt. Cancelling one caller leaves
+        // the others connected. The last waiter drops the socket and timer.
+        let attempt = match current.pending.as_ref().and_then(WeakShared::upgrade) {
+            Some(attempt) => attempt,
+            None => {
+                let attempt = self.clone().dial().boxed().shared();
+                current.pending = attempt.downgrade();
+                attempt
+            }
+        };
+        drop(current);
+        attempt.await
+    }
+
+    async fn dial(self: Arc<Self>) -> Result<Session, tonic::Status> {
+        let enrollment = self.pin.key.borrow().1.clone();
+        let revoked = self.signer.revocation.borrow().clone();
+        let result = tokio::select! {
+            biased;
+            () = self.retired.cancelled() => Err(tonic::Status::unauthenticated("Direct target retired").into()),
+            () = enrollment.cancelled() => Err(tonic::Status::unauthenticated("Direct enrollment changed").into()),
+            () = revoked.cancelled() => Err(tonic::Status::unauthenticated("Direct signing key changed").into()),
+            result = tokio::time::timeout(Duration::from_secs(10), self.open()) => result.unwrap_or_else(|_| Err(tonic::Status::deadline_exceeded("Direct handshake timed out").into())),
+        };
+        let mut current = self.current.lock().await;
+        current.pending = None;
+        match result {
+            Ok(session) => {
+                current.session = Some(session.clone());
+                Ok(session)
+            }
+            Err(error) => {
+                self.pin.evidence.failures.fetch_add(1, Ordering::Relaxed);
+                let status = error
+                    .downcast_ref::<tonic::Status>()
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        tonic::Status::unavailable(format!("Direct handshake failed: {error}"))
+                    });
+                current.failure = Some((
+                    Instant::now() + jitter(Duration::from_millis(150)),
+                    enrollment,
+                    revoked,
+                    status.clone(),
+                ));
+                Err(status)
+            }
+        }
+    }
+    async fn open(&self) -> Result<Session, Failure> {
+        let (pin, enrollment) = self.pin.key.borrow().clone();
+        let pin =
+            pin.ok_or_else(|| tonic::Status::unauthenticated("Direct Agent enrollment revoked"))?;
+        let (key, revoked) = {
+            let key = self
+                .signer
+                .key
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (key.clone(), self.signer.revocation.borrow().clone())
+        };
+        let host = self
+            .origin
+            .host()
+            .ok_or("Missing Agent host")?
+            .trim_matches(['[', ']']);
+        let tcp =
+            tokio::net::TcpStream::connect((host, self.origin.port_u16().unwrap_or(443))).await?;
+        tcp.set_nodelay(true)?;
+        let stream = tokio_rustls::TlsConnector::from(self.tls.clone())
+            .connect(ServerName::try_from(host.to_owned())?, tcp)
+            .await?;
+        let (_, tls) = stream.get_ref();
+        if tls.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_3)
+            || tls.alpn_protocol() != Some(b"h2")
+            || tls.negotiated_key_exchange_group().map(|g| g.name())
+                != Some(rustls::NamedGroup::X25519MLKEM768)
+            || tls.handshake_kind() == Some(rustls::HandshakeKind::Resumed)
+        {
+            return Err(tonic::Status::unauthenticated("Ineligible Direct TLS transport").into());
+        }
+        let binding =
+            tls.export_keying_material([0; 32], b"EXPORTER-Channel-Binding", Some(&[]))?;
+        let executor = SessionExecutor {
+            retired: self.retired.clone(),
+            lifetime: CancellationToken::new(),
+            enrollment: enrollment.clone(),
+            revoked: revoked.clone(),
+        };
+        let lifetime = executor.lifetime.clone().drop_guard();
+        let (mut sender, driver) = http2::handshake(executor, TokioIo::new(stream)).await?;
+        let renew = Instant::now() + Duration::from_secs(570);
+        let mut driver = Box::pin(driver);
+        let origin = &self.origin;
+        {
+            let proof = async {
+                let nonce = post(&mut sender, origin, "challenge", vec![]).await?;
+                let opening = direct_session(
+                    &self.signer.session_audience,
+                    nonce.as_ref().try_into()?,
+                    &binding,
+                );
+                let signature = key.sign(&opening)?;
+                let expected = acceptance(&opening, &signature);
+                let reply = post(&mut sender, origin, "proof", signature).await?;
+                pin.verify(&expected, &reply)
+                    .map_err(|_| tonic::Status::unauthenticated("Invalid Direct Agent identity"))?;
+                Ok::<(), Failure>(())
+            };
+            tokio::pin!(proof);
+
+            tokio::select! {
+                () = enrollment.cancelled() => return Err("Direct Agent revoked".into()),
+                () = revoked.cancelled() => return Err("Direct key rotated".into()),
+                _ = &mut driver => return Err("Direct connection closed during authentication".into()),
+                result = &mut proof => result?,
+            }
+        }
+        let stop = revoked.clone();
+        let removed = enrollment.clone();
+        // Once the last sender is dropped Hyper drains outstanding streams. Key
+        // replacement interrupts even a retired connection still draining.
+        if self.retired.is_cancelled() || removed.is_cancelled() || stop.is_cancelled() {
+            return Err(tonic::Status::unauthenticated(
+                "Direct credentials changed during authentication",
+            )
+            .into());
+        }
+        let retired = self.retired.clone();
+        let generation = Generation {
+            renew,
+            ended: CancellationToken::new(),
+        };
+        let active = self.pin.evidence.connected(
+            generation.clone(),
+            [retired.clone(), removed.clone(), stop.clone()],
+        );
+        let ended = generation.ended.clone().drop_guard();
+        let driver = tokio::spawn(async move {
+            let _ended = ended;
+            let _active = active;
+            tokio::select! {
+                biased;
+                () = retired.cancelled() => {},
+                () = removed.cancelled() => {},
+                () = stop.cancelled() => {},
+                _ = driver => {},
+            }
+        });
+        Ok(Session {
+            driver: Arc::new(Connection {
+                _lifetime: lifetime,
+                _driver: tokio_util::task::AbortOnDropHandle::new(driver),
+            }),
+            sender,
+            enrollment,
+            generation,
+            revoked,
+        })
+    }
+}
+async fn post(
+    sender: &mut Sender,
+    origin: &Uri,
+    path: &str,
+    data: Vec<u8>,
+) -> Result<bytes::Bytes, Failure> {
+    let request = Request::post(format!(
+        "https://{}/{path}",
+        origin.authority().ok_or("Missing authority")?
+    ))
+    .body(Body::new(http_body_util::Full::new(bytes::Bytes::from(
+        data,
+    ))))?;
+    sender.ready().await?;
+    let reply = sender.send_request(request).await?;
+    if !reply.status().is_success() {
+        return Err(tonic::Status::unauthenticated("Direct authentication rejected").into());
+    }
+    Ok(
+        http_body_util::Limited::new(reply.into_body(), SIGNATURE_LEN)
+            .collect()
+            .await?
+            .to_bytes(),
+    )
+}

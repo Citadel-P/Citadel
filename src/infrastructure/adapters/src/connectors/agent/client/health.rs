@@ -7,15 +7,29 @@ pub(super) struct Session {
     requests: tokio::sync::mpsc::Sender<()>,
     replies: tonic::Streaming<CheckHealthResponse>,
     remaining: usize,
+    generation: Option<session::Generation>,
     signer: std::sync::Weak<SigningKey>,
+    enrollment: Option<CancellationToken>,
 }
 
 impl AgentClient {
     async fn health_probe(&self) -> Result<(), RuntimeCapabilityError> {
         let mut slot = self.health.lock().await;
+        if self.channel.retired() {
+            return Err(disconnected());
+        }
         let signer = self.signer.generation();
+        let enrollment = self.signer.pin().map(|p| p.key.borrow().1.clone());
         let mut session = if let Some(session) = slot.take()
             && session.signer.ptr_eq(&signer)
+            && !session
+                .enrollment
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            && !session
+                .generation
+                .as_ref()
+                .is_some_and(session::Generation::stale)
             && !session.requests.is_closed()
         {
             session
@@ -45,13 +59,14 @@ impl AgentClient {
                 .platform_client()
                 .stream_health(request)
                 .await
-                .map_err(normalize_status)?
-                .into_inner();
+                .map_err(normalize_status)?;
             Session {
                 requests,
-                replies,
+                generation: replies.extensions().get::<session::Generation>().cloned(),
+                replies: replies.into_inner(),
                 remaining: citadel_contracts::DIRECT_HEALTH_PROBES_PER_STREAM,
                 signer,
+                enrollment,
             }
         };
         let response = session
@@ -60,7 +75,17 @@ impl AgentClient {
             .await
             .map_err(normalize_status)?
             .ok_or_else(disconnected)?;
-        if !session.signer.ptr_eq(&self.signer.generation()) {
+        if self.channel.retired()
+            || session
+                .generation
+                .as_ref()
+                .is_some_and(session::Generation::stale)
+            || !session.signer.ptr_eq(&self.signer.generation())
+            || session
+                .enrollment
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+        {
             return Err(disconnected());
         }
         if !response.healthy {

@@ -23,7 +23,7 @@ pub(super) struct ConnectorComponents {
         citadel_adapters::connectors::routing::containers::ContainerRuntimeRouter,
 }
 
-pub(super) fn build(
+pub(super) async fn build(
     config: &Config,
     pool: &PgPool,
     docker: &DockerClient,
@@ -34,6 +34,16 @@ pub(super) fn build(
     } else {
         AgentRequestSigner::load_or_create(&data_root.join("agent/signing-key"))?
     };
+    let agent_signer = agent_signer
+        .with_policy_store(
+            Arc::new(
+                citadel_adapters::persistence::postgres::platforms::direct::PostgresDirectPolicies(
+                    pool.clone(),
+                ),
+            ),
+            config.direct_enrollments_file.as_deref(),
+        )
+        .await?;
     let agent_image = config.execution.edge_agent.image.clone();
     let agent_setup = Arc::new(
         citadel_server::api::resources::platforms::views::AgentSetupView::new(

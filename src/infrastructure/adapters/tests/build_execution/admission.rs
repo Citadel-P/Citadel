@@ -573,7 +573,15 @@ async fn verify_cleanup_routing(pool: &sqlx::PgPool, candidate: &BuildCleanupAtt
     let checker = AgentBuildCleanupChecker {
         local: None,
         pool: pool.clone(),
-        agent: None,
+        platforms:
+            citadel_adapters::connectors::routing::platforms::registry::PlatformRuntimeRegistry::new(
+                pool.clone(),
+                None,
+            ),
+        pools: citadel_adapters::connectors::routing::build_pools::BuildPoolRuntimeRegistry::new(
+            pool.clone(),
+            None,
+        ),
         edge: edge.clone(),
     };
     let cancel = CancellationToken::new();

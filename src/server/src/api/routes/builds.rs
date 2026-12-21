@@ -1606,14 +1606,8 @@ async fn pool_agent_setup(
         setup.ok_or_else(|| ApiError::Storage("Agent setup is not configured.".into())),
         &headers,
     )?;
-    let instructions = citadel_platforms::agent_setup::AgentSetupInstructions::for_agent(
-        setup.signer.public_key_base64(),
-        setup.image,
-        setup.requires_tls,
-        id,
-    );
     Ok(no_store(
-        Json(crate::api::resources::platforms::views::AgentSetupView::from(instructions))
+        Json(setup.direct_view(citadel_platforms::management::DirectTarget { id, pool: true }))
             .into_response(),
     ))
 }

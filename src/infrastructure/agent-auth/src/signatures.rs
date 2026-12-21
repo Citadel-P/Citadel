@@ -8,7 +8,7 @@ use aws_lc_rs::{
 use ed25519_dalek::{Signature, Signer};
 use zeroize::Zeroizing;
 
-const PUBLIC_KEY_LEN: usize = ed25519_dalek::PUBLIC_KEY_LENGTH + 1312;
+pub const PUBLIC_KEY_LEN: usize = ed25519_dalek::PUBLIC_KEY_LENGTH + 1312;
 pub const SIGNATURE_LEN: usize = ed25519_dalek::SIGNATURE_LENGTH + 2420;
 
 pub struct SigningKey {

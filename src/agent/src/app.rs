@@ -83,28 +83,47 @@ impl Agent {
             },
         };
         tracing::info!(address = %self.listener.local_addr()?, mode, tls = self.components.tls.is_some(), "Agent listener started");
+        let bound = matches!(&self.config.mode,AgentMode::Direct(d) if d.session_key.is_some());
         let router = match self.config.mode {
-            AgentMode::Direct(direct) => health_router().merge(crate::direct::router(
-                crate::direct::Runtime::new(
-                    self.components.docker,
-                    cancellation.clone(),
-                    self.config.runtime_container,
-                )
-                .with_execution_capacity(
-                    self.config.build_slots,
-                    self.config.data_slots,
-                    self.config.heavy_slots,
-                )
-                .with_scripts(self.config.script_slots, terminal_tasks.clone()),
-                direct.hub_public_key.clone(),
-                &direct.audience,
-            )),
+            AgentMode::Direct(direct) => {
+                let router = crate::direct::router(
+                    crate::direct::Runtime::new(
+                        self.components.docker,
+                        cancellation.clone(),
+                        self.config.runtime_container,
+                    )
+                    .with_execution_capacity(
+                        self.config.build_slots,
+                        self.config.data_slots,
+                        self.config.heavy_slots,
+                    )
+                    .with_scripts(self.config.script_slots, terminal_tasks.clone()),
+                    direct.hub_public_key.clone(),
+                    &direct.audience,
+                );
+                let router = match direct.session_key {
+                    Some(agent) => crate::direct::session::routes(
+                        router,
+                        &direct.audience,
+                        direct.hub_public_key,
+                        agent,
+                    ),
+                    None => router,
+                };
+                health_router().merge(router)
+            }
             AgentMode::Edge(_) => health_router(),
         };
         let handle = Handle::new();
         let service = router.into_make_service();
         let server: Pin<Box<dyn Future<Output = io::Result<()>> + Send>> = match self.components.tls
         {
+            Some(tls) if bound => Box::pin(
+                axum_server::from_tcp(self.listener)?
+                    .acceptor(crate::direct::session::Listener(tls_acceptor(tls)))
+                    .handle(handle.clone())
+                    .serve(service),
+            ),
             Some(tls) => Box::pin(
                 axum_server::from_tcp(self.listener)?
                     .acceptor(tls_acceptor(tls))

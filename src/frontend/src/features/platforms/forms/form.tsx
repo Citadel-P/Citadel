@@ -1,3 +1,5 @@
+import { ResourceReadError } from '@/components/custom/resource-read-error';
+import { DirectAgentPolicy } from '@/components/custom/direct-agent-policy';
 import {
   CheckCheck,
   Clipboard,
@@ -120,14 +122,22 @@ export const PlatformForm = ({
   const platformType = createdPlatform?.type ?? update.type ?? original.type ?? PlatformType.Docker;
   const isSwarm = platformType === PlatformType.DockerSwarm;
   const agentId = createdPlatform?.id ?? resource?.id ?? update.agentId ?? newAgentId;
-  const { data: agentSetupData, isLoading: isAgentSetupLoading } = useRead(
+  const {
+    data: agentSetupData,
+    isFetching: isAgentSetupLoading,
+    error: setupError,
+    refetch: retrySetup,
+    isFetchedAfterMount,
+  } = useRead(
     'getAgentSetup',
     { query: { agentId } },
     {
       enabled: isAgent,
+      refetchOnMount: 'always',
     },
   );
-  const agentSetup: AgentSetupView | undefined = agentSetupData?.data;
+  // A cached install command can refer to an identity that has since been revoked.
+  const agentSetup: AgentSetupView | undefined = isFetchedAfterMount && !setupError ? agentSetupData?.data : undefined;
   const isEdit = mode === 'edit';
   const formDisabled = disabled || Boolean(createdPlatform);
   const canGenerateEnrollment = Boolean(enrollmentPlatform?.id);
@@ -279,12 +289,12 @@ export const PlatformForm = ({
                   label: 'Agent Setup',
                   title: 'Agent Setup',
                   description:
-                    'Run this agent on the Docker host before saving the platform. Citadel Core keeps the private key and the agent receives only the public key.',
+                    'Install the Agent on the Docker host before saving. Direct identity changes take effect immediately.',
                   items: [
                     defineField<PlatformFormInput, 'agentHubPublicKey'>({
                       key: 'agentHubPublicKey',
                       label: 'Hub Public Key',
-                      description: 'Public key used by the Agent to verify requests signed by Citadel Core.',
+                      description: 'Public key used by the Agent to verify Citadel Core signatures.',
                       disabled: false,
                       ignoreFormDisabled: true,
                       hideValidationMessage: true,
@@ -300,19 +310,39 @@ export const PlatformForm = ({
                     defineField<PlatformFormInput, 'agentId'>({
                       key: 'agentId',
                       label: 'Docker Command',
-                      description: agentSetup?.requiresTls
-                        ? 'Replace the TLS host path, then run this command on the Docker host. The Agent ID is already configured.'
-                        : 'Run this command on the Docker host. Citadel has already configured its unique Agent ID.',
+                      description:
+                        agentSetup?.direct?.policy === 'Bound'
+                          ? 'Replace the TLS and identity directory paths before running this command on the Docker host.'
+                          : agentSetup?.requiresTls
+                            ? 'Replace the TLS directory path before running this command on the Docker host.'
+                            : undefined,
                       disabled: false,
                       ignoreFormDisabled: true,
                       hideValidationMessage: true,
-                      render: (_value, set) => (
-                        <SetupCommandEditor
-                          value={agentSetup?.dockerRunCommand ?? ''}
-                          filename="citadel-agent.sh"
-                          onCopy={() => set({ agentId })}
-                        />
-                      ),
+                      render: (_value, set) =>
+                        setupError ? (
+                          <ResourceReadError error={setupError} refetch={retrySetup} isFetching={isAgentSetupLoading} />
+                        ) : agentSetup ? (
+                          <>
+                            {agentSetup.direct && (
+                              <DirectAgentPolicy
+                                key={`${agentSetup.agentId}-${agentSetup.direct.revision}`}
+                                agentId={agentSetup.agentId}
+                                status={agentSetup.direct}
+                                disabled={disabled}
+                              />
+                            )}
+                            {agentSetup?.direct?.policy !== 'Revoked' && (
+                              <SetupCommandEditor
+                                value={agentSetup.dockerRunCommand}
+                                filename="citadel-agent.sh"
+                                onCopy={() => set({ agentId })}
+                              />
+                            )}
+                          </>
+                        ) : (
+                          <p role="status">Loading Agent setup…</p>
+                        ),
                     }),
                   ],
                 }),
@@ -373,9 +403,7 @@ export const PlatformForm = ({
     }),
     [
       agentId,
-      agentSetup?.dockerRunCommand,
-      agentSetup?.hubPublicKey,
-      agentSetup?.requiresTls,
+      agentSetup,
       canGenerateEnrollment,
       defaultConnectorType,
       disabled,
@@ -385,6 +413,8 @@ export const PlatformForm = ({
       formDisabled,
       isAgent,
       isAgentSetupLoading,
+      setupError,
+      retrySetup,
       isEdge,
       isEdgeStatusLoading,
       isEdit,

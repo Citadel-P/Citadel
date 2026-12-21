@@ -5,8 +5,11 @@ use std::fs;
 
 mod build_output;
 mod containers;
+mod enrollment;
 mod health;
+mod session;
 pub(crate) use containers::container_metadata_request;
+use session::Channel;
 mod scripts;
 pub(crate) use build_output::{BuildStreamSummary, consume_image_build_stream};
 #[cfg(test)]
@@ -70,6 +73,7 @@ use citadel_deployments::{
     ContainerRestartPolicy, RuntimeContainerState, RuntimeDeploymentCommand,
     RuntimeDeploymentResult, StopSignal,
 };
+use citadel_platforms::management::DirectTarget;
 use citadel_platforms::{
     CreateRuntimeNetwork, CreateRuntimeVolume, CreatedRuntimeNetwork, RuntimeCapabilityError,
     RuntimeContainerStat, RuntimeContainerStatsStream, RuntimeErrorKind, RuntimeImageSummary,
@@ -85,7 +89,7 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use tonic::metadata::MetadataValue;
-use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint};
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
 use tonic::{Code, Request, Status};
 use url::Url;
 use zeroize::Zeroizing;
@@ -230,14 +234,32 @@ pub struct AgentBinaryExecOutput {
 
 #[derive(Clone)]
 pub struct AgentRequestSigner {
+    pins: std::sync::Arc<enrollment::Registry>,
+    target: DirectTarget,
+    revocation: tokio::sync::watch::Sender<CancellationToken>,
     audience: [u8; 32],
+    session_audience: [u8; 32],
     key: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SigningKey>>>,
     path: Option<std::sync::Arc<std::path::PathBuf>>,
 }
 
 impl AgentRequestSigner {
-    pub fn for_agent(mut self, agent_id: uuid::Uuid) -> Self {
-        self.audience = Sha256::digest(agent_id.to_string().as_bytes()).into();
+    pub fn for_agent(self, agent_id: uuid::Uuid) -> Self {
+        self.for_target(DirectTarget {
+            id: agent_id,
+            pool: false,
+        })
+    }
+
+    fn for_target(mut self, target: DirectTarget) -> Self {
+        self.target = target;
+        // Signed requests retain the UUID audience. Bound sessions also scope it by kind.
+        self.audience = Sha256::digest(target.id.to_string()).into();
+        self.session_audience = if target.pool {
+            Sha256::digest(target.audience()).into()
+        } else {
+            self.audience
+        };
         self
     }
 
@@ -315,7 +337,14 @@ impl AgentRequestSigner {
             )
         })?;
         Ok(Self {
+            pins: Default::default(),
+            target: DirectTarget {
+                id: uuid::Uuid::nil(),
+                pool: false,
+            },
+            revocation: tokio::sync::watch::channel(CancellationToken::new()).0,
             audience: [0; 32],
+            session_audience: [0; 32],
             key: std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(key))),
             path: None,
         })
@@ -375,6 +404,9 @@ impl AgentRequestSigner {
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             fs::rename(&temporary, path.as_ref())?;
+            self.revocation
+                .send_replace(CancellationToken::new())
+                .cancel();
             *key = std::sync::Arc::new(next);
             Ok::<_, std::io::Error>(
                 base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
@@ -392,6 +424,23 @@ impl AgentRequestSigner {
         method: &'static str,
         timeout: Option<Duration>,
     ) -> Result<Request<T>, RuntimeCapabilityError> {
+        if self.is_bound() {
+            let size = message.encoded_len();
+            let mut request = Request::new(message);
+            request.extensions_mut().insert(session::RequestSize(size));
+            if let Some(timeout) = timeout {
+                request.set_timeout(timeout);
+                if let Some(deadline) = tokio::time::Instant::now().checked_add(timeout) {
+                    request.extensions_mut().insert(session::Deadline(deadline));
+                }
+            }
+            insert_binary(
+                &mut request,
+                "x-audience-sha256-bin",
+                &self.session_audience,
+            )?;
+            return Ok(request);
+        }
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|error| {
@@ -469,7 +518,7 @@ fn insert_binary<T>(
 pub struct AgentClient {
     health: std::sync::Arc<tokio::sync::Mutex<Option<health::Session>>>,
     channel: Channel,
-    signer: AgentRequestSigner,
+    signer: std::sync::Arc<AgentRequestSigner>,
     operation_timeout: Duration,
     address: String,
     allow_insecure: bool,
@@ -509,11 +558,10 @@ impl AgentClient {
             return Err(invalid_address("Agent timeout must be positive"));
         }
         let address = validate_address(address, allow_insecure)?;
-        let endpoint = agent_endpoint(&address, operation_timeout, None)?;
         citadel_runtime::runtime_metrics::RuntimeWork::AgentChannelCreated.units(1);
         Ok(Self {
-            channel: endpoint.connect_lazy(),
-            signer,
+            channel: Channel::lazy(&address, &signer, None, operation_timeout, None)?,
+            signer: std::sync::Arc::new(signer),
             operation_timeout,
             address,
             allow_insecure,
@@ -536,20 +584,16 @@ impl AgentClient {
             ));
         }
         let address = validate_address(address, allow_insecure)?;
-        let endpoint = agent_endpoint(&address, operation_timeout, None)?;
-        let channel = tokio::time::timeout(operation_timeout, endpoint.connect())
-            .await
-            .map_err(|_| timeout_error("connecting to the Agent"))?
-            .map_err(|error| {
-                RuntimeCapabilityError::new(
-                    RuntimeErrorKind::Unavailable,
-                    format!("failed to connect to the Agent: {error}"),
-                    true,
-                )
-            })?;
+        let channel = tokio::time::timeout(
+            operation_timeout,
+            Channel::connect(&address, &signer, None, operation_timeout),
+        )
+        .await
+        .map_err(|_| timeout_error("connecting to the Agent"))?
+        .map_err(session::connect_error)?;
         Ok(Self {
             channel,
-            signer,
+            signer: std::sync::Arc::new(signer),
             operation_timeout,
             address,
             allow_insecure,
@@ -558,39 +602,49 @@ impl AgentClient {
         })
     }
 
-    /// Reuse the configured signing identity and transport policy for an
-    /// explicitly selected pool. Do not cache an unbounded set of endpoints.
+    /// Select a Platform using the configured signing identity and transport policy.
     pub async fn for_address(
         &self,
         address: &str,
         agent_id: uuid::Uuid,
         cancellation: &CancellationToken,
     ) -> Result<Self, RuntimeCapabilityError> {
+        self.for_target(
+            address,
+            DirectTarget {
+                id: agent_id,
+                pool: false,
+            },
+            cancellation,
+        )
+        .await
+    }
+
+    pub(crate) async fn for_target(
+        &self,
+        address: &str,
+        target: DirectTarget,
+        cancellation: &CancellationToken,
+    ) -> Result<Self, RuntimeCapabilityError> {
         if cancellation.is_cancelled() {
             return Err(cancelled_error());
         }
         let address = validate_address(address, self.allow_insecure)?;
-        if self.address == address
-            && self.signer.audience == Sha256::digest(agent_id.to_string().as_bytes()).as_slice()
-        {
+        if self.address == address && !self.retired() && self.signer.target == target {
             return Ok(self.clone());
         }
-        let endpoint = agent_endpoint(
-            &address,
-            self.operation_timeout,
-            self.ca_certificate.as_deref(),
-        )?;
+        let selected = self.signer.as_ref().clone().for_target(target);
         let channel = tokio::select! {
             () = cancellation.cancelled() => return Err(cancelled_error()),
-            result = tokio::time::timeout(self.operation_timeout, endpoint.connect()) => {
+            result = tokio::time::timeout(self.operation_timeout, Channel::connect(&address,&selected,self.ca_certificate.as_deref(),self.operation_timeout)) => {
                 result.map_err(|_| timeout_error("connecting to the Agent"))?
-                    .map_err(|error| RuntimeCapabilityError::new(RuntimeErrorKind::Unavailable, format!("failed to connect to the Agent: {error}"), true))?
+                    .map_err(session::connect_error)?
             }
         };
         citadel_runtime::runtime_metrics::RuntimeWork::AgentChannelCreated.units(1);
         Ok(Self {
             channel,
-            signer: self.signer.clone().for_agent(agent_id),
+            signer: std::sync::Arc::new(selected),
             operation_timeout: self.operation_timeout,
             address,
             allow_insecure: self.allow_insecure,
@@ -614,8 +668,15 @@ impl AgentClient {
         if self.ca_certificate == ca {
             return Ok(self);
         }
-        self.channel =
-            agent_endpoint(&self.address, self.operation_timeout, ca.as_deref())?.connect_lazy();
+        let channel = Channel::lazy(
+            &self.address,
+            &self.signer,
+            ca.as_deref(),
+            self.operation_timeout,
+            None,
+        )?;
+        self.retire_direct_session();
+        self.channel = channel;
         self.health = Default::default();
         self.ca_certificate = ca;
         Ok(self)
@@ -628,7 +689,21 @@ impl AgentClient {
         address: &str,
         agent_id: uuid::Uuid,
     ) -> Result<Self, RuntimeCapabilityError> {
-        self.select_address(address, agent_id, None)
+        self.at_target(
+            address,
+            DirectTarget {
+                id: agent_id,
+                pool: false,
+            },
+        )
+    }
+
+    pub fn at_target(
+        &self,
+        address: &str,
+        target: DirectTarget,
+    ) -> Result<Self, RuntimeCapabilityError> {
+        self.select_address(address, target, None)
     }
 
     /// Construct clients for one registration snapshot. Lazily read native roots
@@ -636,33 +711,39 @@ impl AgentClient {
     pub fn address_batch(
         &self,
     ) -> impl Fn(&str, uuid::Uuid) -> Result<Self, RuntimeCapabilityError> + '_ {
+        let select = self.target_batch();
+        move |address, id| select(address, DirectTarget { id, pool: false })
+    }
+
+    pub fn target_batch(
+        &self,
+    ) -> impl Fn(&str, DirectTarget) -> Result<Self, RuntimeCapabilityError> + '_ {
         let roots = std::sync::OnceLock::new();
-        move |address, id| self.select_address(address, id, Some(&roots))
+        move |address, target| self.select_address(address, target, Some(&roots))
     }
 
     fn select_address(
         &self,
         address: &str,
-        agent_id: uuid::Uuid,
-        roots: Option<&std::sync::OnceLock<ClientTlsConfig>>,
+        target: DirectTarget,
+        roots: Option<&std::sync::OnceLock<rustls::RootCertStore>>,
     ) -> Result<Self, RuntimeCapabilityError> {
         let _iteration = citadel_runtime::runtime_metrics::RuntimeWork::AgentConnect.start();
         let address = validate_address(address, self.allow_insecure)?;
-        if self.address == address
-            && self.signer.audience == Sha256::digest(agent_id.to_string().as_bytes()).as_slice()
-        {
+        if self.address == address && !self.retired() && self.signer.target == target {
             return Ok(self.clone());
         }
-        let endpoint = agent_endpoint_with_roots(
-            &address,
-            self.operation_timeout,
-            self.ca_certificate.as_deref(),
-            roots,
-        )?;
+        let selected = self.signer.as_ref().clone().for_target(target);
         citadel_runtime::runtime_metrics::RuntimeWork::AgentChannelCreated.units(1);
         Ok(Self {
-            channel: endpoint.connect_lazy(),
-            signer: self.signer.clone().for_agent(agent_id),
+            channel: Channel::lazy(
+                &address,
+                &selected,
+                self.ca_certificate.as_deref(),
+                self.operation_timeout,
+                roots,
+            )?,
+            signer: std::sync::Arc::new(selected),
             operation_timeout: self.operation_timeout,
             address,
             allow_insecure: self.allow_insecure,
@@ -791,17 +872,21 @@ impl AgentClient {
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<T, RuntimeCapabilityError>>,
     {
+        let deadline = tokio::time::Instant::now() + self.operation_timeout;
         let mut delay = INITIAL_RETRY_DELAY;
         for attempt in 1..=MAX_UNARY_ATTEMPTS {
+            // Tonic starts its wire deadline after signing. The first signed
+            // attempt keeps the original watchdog allowance for local signing.
+            // Neither retries nor their backoff may reset the operation budget.
+            let watchdog = if attempt == 1 && matches!(self.channel, Channel::Signed(..)) {
+                deadline + Duration::from_secs(1)
+            } else {
+                deadline
+            };
             let result = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Err(cancelled_error()),
-                // The gRPC request carries the actual deadline. This slightly wider guard
-                // only prevents a broken transport from ignoring that deadline.
-                result = tokio::time::timeout(
-                    self.operation_timeout.saturating_add(Duration::from_secs(1)),
-                    operation(),
-                ) => {
+                result = tokio::time::timeout_at(watchdog, operation()) => {
                     result.map_err(|_| timeout_error("calling the Agent"))?
                 }
             };
@@ -811,7 +896,8 @@ impl AgentClient {
                     tokio::select! {
                         biased;
                         () = cancellation.cancelled() => return Err(cancelled_error()),
-                        () = tokio::time::sleep(delay) => {}
+                        () = tokio::time::sleep_until(deadline) => return Err(timeout_error("calling the Agent")),
+                        () = tokio::time::sleep(session::jitter(delay)) => {}
                     }
                     delay = delay.saturating_mul(2);
                 }
@@ -2727,7 +2813,7 @@ fn agent_endpoint(
     agent_endpoint_with_roots(address, timeout, ca, None)
 }
 
-fn native_trust() -> ClientTlsConfig {
+fn native_trust() -> rustls::RootCertStore {
     // Match Tonic's native-root path. Let Tonic handle an empty store
     // (including its fail-closed error), even when a private CA is present.
     let native = rustls_native_certs::load_native_certs();
@@ -2737,27 +2823,26 @@ fn native_trust() -> ClientTlsConfig {
             "Some native TLS certificates could not be read"
         );
     }
-    if native.certs.is_empty() {
-        return ClientTlsConfig::new().with_native_roots();
-    }
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(native.certs);
-    ClientTlsConfig::new().trust_anchors(roots.roots)
+    roots
 }
 
 fn agent_endpoint_with_roots(
     address: &str,
     timeout: Duration,
     ca: Option<&[u8]>,
-    roots: Option<&std::sync::OnceLock<ClientTlsConfig>>,
+    roots: Option<&std::sync::OnceLock<rustls::RootCertStore>>,
 ) -> Result<Endpoint, RuntimeCapabilityError> {
     let mut endpoint = Endpoint::from_shared(address.to_owned())
         .map_err(|error| invalid_address(error.to_string()))?
         .connect_timeout(timeout);
     if address.starts_with("https://") {
         let mut tls = match roots {
-            Some(batch) => batch.get_or_init(native_trust).clone(),
-            None => ClientTlsConfig::new().with_native_roots(),
+            Some(batch) if !batch.get_or_init(native_trust).is_empty() => {
+                ClientTlsConfig::new().trust_anchors(batch.get_or_init(native_trust).roots.clone())
+            }
+            _ => ClientTlsConfig::new().with_native_roots(),
         };
         // The URI includes brackets for IPv6. Rustls verifies the bare IP.
         if let Some(host) = endpoint.uri().host().filter(|h| h.starts_with('[')) {

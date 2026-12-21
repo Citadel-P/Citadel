@@ -1108,12 +1108,37 @@ pub(crate) struct StackHistory {
 #[derive(Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSetupView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct: Option<DirectAgentStatusView>,
     pub agent_id: Uuid,
     pub hub_public_key: String,
     pub environment: BTreeMap<String, String>,
     pub agent_image: String,
     pub docker_run_command: String,
     pub requires_tls: bool,
+}
+
+#[derive(Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectAgentStatusView {
+    pub policy: String,
+    pub revision: i64,
+    pub managed_by_file: bool,
+    pub fingerprint: Option<String>,
+    pub active: bool,
+    pub negotiated_group: Option<String>,
+    pub authenticated_at: Option<i64>,
+    pub proofs: u64,
+    pub failures: u64,
+}
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DirectAgentPolicyInput {
+    pub agent_id: Uuid,
+    pub build_pool: bool,
+    pub revision: i64,
+    pub policy: String,
+    pub public_key: Option<String>,
 }
 
 impl From<AgentSetupView> for citadel_platforms::agent_setup::AgentSetupInstructions {
@@ -1132,6 +1157,7 @@ impl From<AgentSetupView> for citadel_platforms::agent_setup::AgentSetupInstruct
 impl From<citadel_platforms::agent_setup::AgentSetupInstructions> for AgentSetupView {
     fn from(value: citadel_platforms::agent_setup::AgentSetupInstructions) -> Self {
         Self {
+            direct: None,
             agent_id: value.agent_id,
             hub_public_key: value.hub_public_key,
             environment: value.environment,

@@ -49,3 +49,15 @@ fn session_encoding() {
         [[1; 32], [2; 32], [3; 32]].concat()
     );
 }
+
+// Agent acceptance is independent of the endpoint certificate. Bind it to
+// this exact Core proof as well as the audience, challenge and TLS exporter.
+pub fn acceptance(opening: &[u8], signature: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    [
+        b"citadel-direct-accept-v1\0agent\0core\0".as_slice(),
+        &Sha256::digest(opening),
+        &Sha256::digest(signature),
+    ]
+    .concat()
+}

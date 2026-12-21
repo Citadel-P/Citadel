@@ -15,8 +15,8 @@ pub(crate) async fn pool_spec(pool: &PgPool, id: Uuid) -> Result<Option<Value>, 
 pub(crate) async fn pool_cleanup_spec(
     pool: &PgPool,
     id: Uuid,
-) -> Result<Option<Value>, sqlx::Error> {
-    sqlx::query_scalar("SELECT providerspec FROM buildagentpools WHERE id=$1")
+) -> Result<Option<(Value, bool)>, sqlx::Error> {
+    sqlx::query_as("SELECT providerspec, archivedat IS NOT NULL FROM buildagentpools WHERE id=$1")
         .bind(id)
         .fetch_optional(pool)
         .await

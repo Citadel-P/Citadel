@@ -162,7 +162,8 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
                 citadel_adapters::connectors::agent::build_cleanup::AgentBuildCleanupChecker {
                     local: None,
                     pool: pool.clone(),
-                    agent: None,
+                    platforms: citadel_adapters::connectors::routing::platforms::registry::PlatformRuntimeRegistry::new(pool.clone(),None),
+                    pools: citadel_adapters::connectors::routing::build_pools::BuildPoolRuntimeRegistry::new(pool.clone(),None),
                     edge: edge.clone(),
                 },
             ),

@@ -1,7 +1,8 @@
 use super::*;
 use sqlx::PgPool;
 
-const PRE_UPGRADE_MIGRATIONS: usize = 3;
+// The released catalog ends at 0002. The recovery key is part of 0003.
+const PRE_UPGRADE_MIGRATIONS: usize = 2;
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL cluster with CREATEDB and a Docker daemon"]

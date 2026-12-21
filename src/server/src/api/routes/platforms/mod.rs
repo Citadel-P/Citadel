@@ -159,6 +159,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Platform
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(delete_platforms)))
         .normalized_routes(utoipa_axum::routes!(get_agent_setup))
         .normalized_routes(utoipa_axum::routes!(rotate_key))
+        .normalized_routes(utoipa_axum::routes!(set_direct_agent_policy))
         .normalized_routes(utoipa_axum::routes!(patch))
         .normalized_routes(utoipa_axum::routes!(rename))
         .normalized_routes(utoipa_axum::routes!(prune))
