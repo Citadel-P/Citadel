@@ -34,6 +34,26 @@ function statusExplanation(update: ImageTagUpdate) {
       return update.reason ?? 'Check for updates to compare this image with the registry.';
   }
 }
+export function imageUpdateSummary(updates?: ImageTagUpdate[] | null) {
+  const states = new Set(updates?.map((update) => update.status));
+  const stale = updates?.some((update) => update.isStale);
+  const summary = !updates?.length
+    ? 'Not checked'
+    : states.size > 1
+      ? 'Mixed status'
+      : (labels[updates[0].status] ?? 'Cannot determine');
+  const label = stale ? `${summary} (stale)` : summary;
+  // A green summary requires every tag to have a fresh, successful comparison.
+  const icon = states.has(Status.CheckFailed)
+    ? AutoUpdateStatus.Failed
+    : states.has(Status.UpdateAvailable) && !stale
+      ? AutoUpdateStatus.UpdateAvailable
+      : states.size === 1 && states.has(Status.UpToDate) && !stale
+        ? AutoUpdateStatus.UpToDate
+        : AutoUpdateStatus.Unknown;
+  return { label, icon };
+}
+
 export function ImageUpdateStatus({
   updates,
   detail = false,
@@ -110,22 +130,7 @@ export function ImageUpdateStatus({
     </div>
   );
   if (detail) return entries;
-  const states = new Set(updates?.map((update) => update.status));
-  const stale = updates?.some((update) => update.isStale);
-  const summary = !updates?.length
-    ? 'Not checked'
-    : states.size > 1
-      ? 'Mixed status'
-      : (labels[updates[0].status] ?? 'Cannot determine');
-  const label = stale ? `${summary} (stale)` : summary;
-  // A green summary requires every tag to have a fresh, successful comparison.
-  const icon = states.has(Status.CheckFailed)
-    ? AutoUpdateStatus.Failed
-    : states.has(Status.UpdateAvailable) && !stale
-      ? AutoUpdateStatus.UpdateAvailable
-      : states.size === 1 && states.has(Status.UpToDate) && !stale
-        ? AutoUpdateStatus.UpToDate
-        : AutoUpdateStatus.Unknown;
+  const { label, icon } = imageUpdateSummary(updates);
   return (
     <HoverCard open={open} onOpenChange={setOpen} openDelay={150} closeDelay={150}>
       <HoverCardTrigger asChild>

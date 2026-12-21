@@ -3,6 +3,9 @@
 // Protocol version shared by Core and Agents.
 pub const EDGE_AGENT_PROTOCOL_VERSION: i32 = 3;
 
+/// Bound the lifetime of a single authenticated Direct health stream.
+pub const DIRECT_HEALTH_PROBES_PER_STREAM: usize = 60;
+
 /// Agent-authored retry classification on runtime gRPC failures.
 pub const RUNTIME_RETRYABLE: &str = "citadel-runtime-retryable";
 

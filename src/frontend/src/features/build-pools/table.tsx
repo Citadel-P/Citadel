@@ -50,7 +50,8 @@ const columns = (actions: ActionMap, formatDateTime: DateTimeFormatter): ColumnD
     sortFn: (rowA, rowB) => rowA.original.provider.localeCompare(rowB.original.provider),
   },
   {
-    accessorKey: 'capacity',
+    id: 'capacity',
+    accessorKey: 'maxActiveBuilders',
     header: ({ column }) => <SortableCell cellName="Capacity" column={column} />,
     cell: ({ row }) => (
       <span className="inline-flex items-center gap-2 text-sm">

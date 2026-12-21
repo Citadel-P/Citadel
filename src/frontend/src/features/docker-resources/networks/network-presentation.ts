@@ -63,30 +63,39 @@ function matchesComposeProjectOnly(network: NetworkView): boolean {
 
 // The list can report usage without returning every endpoint. An empty map
 // therefore cannot establish that a network is unused or safe to remove.
-export function networkUsageLabel(network: NetworkView): string {
-  if (network.isStale) return 'Unknown';
+export function networkUsage(network: NetworkView): { label: string; count?: number } {
+  if (network.isStale) return { label: 'Unknown' };
   const count = Object.keys(network.containers ?? {}).length;
-  if (count) return `${count} connected ${count === 1 ? 'container' : 'containers'}`;
+  if (count) return { label: `${count} connected ${count === 1 ? 'container' : 'containers'}`, count };
   const services = new Set(
     network.usage?.entries
       .filter((entry) => entry.relationship === 'ServiceNetwork')
       .map((entry) => entry.dockerServiceId),
   );
-  if (services.size) return `${services.size} observed ${services.size === 1 ? 'service' : 'services'}`;
-  if (network.inUse) return 'In use';
-  if (network.usage?.entries.some((entry) => isStackOwner(network, entry))) return 'Stack-owned network';
+  if (services.size)
+    return { label: `${services.size} observed ${services.size === 1 ? 'service' : 'services'}`, count: services.size };
+  if (network.inUse) return { label: 'In use' };
+  if (network.usage?.entries.some((entry) => isStackOwner(network, entry))) return { label: 'Stack-owned network' };
   const references = new Set(
     network.usage?.entries
       .filter((entry) => entry.relationship === 'SavedReference' && !isProjectMatch(network, entry))
       .map((entry) => `${entry.workloadKind}:${entry.workloadId}`),
   );
-  if (references.size) return `${references.size} saved ${references.size === 1 ? 'reference' : 'references'}`;
+  if (references.size)
+    return {
+      label: `${references.size} saved ${references.size === 1 ? 'reference' : 'references'}`,
+      count: references.size,
+    };
   if (network.labels?.['com.citadel.stack-id'] != null || network.labels?.['com.docker.stack.namespace'] != null) {
-    return canDeleteNetwork(network) ? 'Orphaned Compose network' : 'Protected stack network';
+    return { label: canDeleteNetwork(network) ? 'Orphaned Compose network' : 'Protected stack network' };
   }
-  if (requiresComposeCheck(network) && !canDeleteNetwork(network)) return 'Protected Compose network';
-  if (matchesComposeProjectOnly(network)) return 'Compose project only';
-  return 'No connected containers reported';
+  if (requiresComposeCheck(network) && !canDeleteNetwork(network)) return { label: 'Protected Compose network' };
+  if (matchesComposeProjectOnly(network)) return { label: 'Compose project only' };
+  return { label: 'No connected containers reported', count: 0 };
+}
+
+export function networkUsageLabel(network: NetworkView): string {
+  return networkUsage(network).label;
 }
 
 export function filterNetworks(networks: NetworkView[], search: string): NetworkView[] {

@@ -1,8 +1,8 @@
 import { EmptyValue } from '@/features/tags/components';
-import { imageReference } from '../shared';
-import { ContainerView, SwarmTaskView } from '@/api/generated/api.types';
+import { imageReference, taskMetricColumns, type TaskMetrics } from '../shared';
+import { ContainerStateStatus, ContainerView, SwarmTaskView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { CPUCell, MemoryUsageCell } from '@/components/custom/common';
+import { parseCitadelDate } from '@/lib/date-time';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Timestamp } from '@/components/custom/timestamp';
@@ -10,9 +10,11 @@ import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic, sortFn_alphanumeric } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router';
+
+type TaskRow = SwarmTaskView & TaskMetrics;
 
 export const TasksTable = ({
   items,
@@ -32,18 +34,26 @@ export const TasksTable = ({
   const { platformId: routePlatformId = '' } = useParams<{ platformId: string }>();
   const platformId = platformIdOverride ?? routePlatformId;
   const formatDateTime = useProfileDateTimeFormatter();
-  const taskContainersById = useMemo(() => {
+  const showMetrics = taskContainers !== undefined;
+  const rows = useMemo<TaskRow[]>(() => {
+    if (!taskContainers) return items;
     const result = new Map<string, ContainerView>();
-    for (const container of taskContainers ?? []) {
+    for (const container of taskContainers) {
       const taskId = getSwarmTaskIdFromContainerName(container.name);
       if (taskId) result.set(taskId, container);
     }
-    return result;
-  }, [taskContainers]);
-  const columns = useMemo<ColumnDef<StockFeatures, SwarmTaskView>[]>(() => {
-    const result: ColumnDef<StockFeatures, SwarmTaskView>[] = [
+    return items.map((task) => {
+      const container = result.get(task.id);
+      const stats = container?.state === ContainerStateStatus.Running ? container.lastStats : undefined;
+      return { ...task, stats };
+    });
+  }, [items, taskContainers]);
+  const columns = useMemo<ColumnDef<StockFeatures, TaskRow>[]>(() => {
+    const result: ColumnDef<StockFeatures, TaskRow>[] = [
       {
-        accessorKey: 'name',
+        id: 'name',
+        accessorFn: getTaskName,
+        sortFn: sortFn_alphanumeric,
         header: ({ column }) => <SortableCell cellName="Task" column={column} />,
         cell: ({ row }) => (
           <div className="flex min-w-0 items-center gap-2">
@@ -62,7 +72,9 @@ export const TasksTable = ({
 
     if (showService) {
       result.push({
-        accessorKey: 'serviceName',
+        id: 'serviceName',
+        accessorFn: (task) => (task.serviceId ? task.serviceName || task.serviceId.slice(0, 12) : undefined),
+        sortUndefined: 'last',
         header: ({ column }) => <SortableCell cellName="Service" column={column} />,
         cell: ({ row }) =>
           row.original.serviceId ? (
@@ -77,7 +89,9 @@ export const TasksTable = ({
 
     if (showNode) {
       result.push({
-        accessorKey: 'nodeHostname',
+        id: 'nodeHostname',
+        accessorFn: (task) => (task.nodeId ? task.nodeHostname || task.nodeId.slice(0, 12) : undefined),
+        sortUndefined: 'last',
         header: ({ column }) => <SortableCell cellName="Node" column={column} />,
         cell: ({ row }) =>
           row.original.nodeId ? (
@@ -97,8 +111,9 @@ export const TasksTable = ({
         cell: ({ row }) => <StateBadge value={row.original.desiredState} kind="swarmTask" />,
       },
       {
-        accessorKey: 'image',
-        header: 'Image',
+        id: 'image',
+        accessorFn: (task) => imageReference(task.image),
+        header: ({ column }) => <SortableCell cellName="Image" column={column} />,
         cell: ({ row }) => (
           <span className="block max-w-64 truncate" title={row.original.image}>
             {imageReference(row.original.image)}
@@ -107,34 +122,18 @@ export const TasksTable = ({
       },
     );
 
-    if (taskContainers !== undefined) {
-      result.push(
-        {
-          id: 'cpu',
-          header: 'CPU',
-          cell: ({ row }) => {
-            const container = taskContainersById.get(row.original.id);
-            return container ? <CPUCell state={container.state} stats={container.lastStats} /> : <EmptyValue />;
-          },
-        },
-        {
-          id: 'memory',
-          header: 'Memory',
-          cell: ({ row }) => {
-            const container = taskContainersById.get(row.original.id);
-            return container ? <MemoryUsageCell state={container.state} stats={container.lastStats} /> : <EmptyValue />;
-          },
-        },
-      );
-    }
+    if (showMetrics) result.push(...taskMetricColumns<TaskRow>());
 
     result.push({
-      accessorKey: 'statusTimestamp',
-      header: 'Updated',
+      id: 'statusTimestamp',
+      accessorFn: (task) => parseCitadelDate(task.statusTimestamp)?.getTime(),
+      sortFn: sortFn_basic,
+      sortUndefined: 'last',
+      header: ({ column }) => <SortableCell cellName="Updated" column={column} />,
       cell: ({ row }) => <Timestamp value={row.original.statusTimestamp} formatDateTime={formatDateTime} />,
     });
     return result;
-  }, [platformId, showNode, showService, taskContainers, taskContainersById, formatDateTime]);
+  }, [platformId, showNode, showService, showMetrics, formatDateTime]);
 
-  return <DataTable mobileColumns={['name', 'desiredState']} columns={columns} data={items} isLoading={isLoading} />;
+  return <DataTable mobileColumns={['name', 'desiredState']} columns={columns} data={rows} isLoading={isLoading} />;
 };

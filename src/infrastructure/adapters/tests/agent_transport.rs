@@ -98,6 +98,30 @@ impl PlatformService for FixtureService {
         Ok(Response::new(platform_info()))
     }
 
+    type StreamHealthStream =
+        Pin<Box<dyn Stream<Item = Result<CheckHealthResponse, Status>> + Send>>;
+    async fn stream_health(
+        &self,
+        request: Request<tonic::Streaming<()>>,
+    ) -> Result<Response<Self::StreamHealthStream>, Status> {
+        assert!(request.metadata().get_bin("x-signature-bin").is_some());
+        self.nonces.lock().await.push(
+            request
+                .metadata()
+                .get_bin("x-nonce-bin")
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                .to_vec(),
+        );
+        let mut probes = request.into_inner();
+        Ok(Response::new(Box::pin(async_stream::try_stream! {
+            while probes.message().await?.is_some() {
+                yield CheckHealthResponse{healthy:true};
+            }
+        })))
+    }
+
     async fn check_health(
         &self,
         request: Request<()>,
@@ -233,7 +257,7 @@ async fn start_fixture(
 
 #[tokio::test]
 async fn health_uses_the_signed_health_rpc_without_inventory_handshakes() {
-    let (address, attempts, _, stop) = start_fixture(HandshakeBehavior::FailOnce).await;
+    let (address, attempts, openings, stop) = start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
         AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
@@ -243,8 +267,12 @@ async fn health_uses_the_signed_health_rpc_without_inventory_handshakes() {
     .await
     .unwrap();
     let token = CancellationToken::new();
+    for _ in 0..citadel_contracts::DIRECT_HEALTH_PROBES_PER_STREAM {
+        client.clone().probe(&token).await.unwrap();
+    }
+    assert_eq!(openings.lock().await.len(), 1);
     client.probe(&token).await.unwrap();
-    client.probe(&token).await.unwrap();
+    assert_eq!(openings.lock().await.len(), 2);
     assert_eq!(attempts.load(Ordering::Relaxed), 0);
     token.cancel();
     assert_eq!(

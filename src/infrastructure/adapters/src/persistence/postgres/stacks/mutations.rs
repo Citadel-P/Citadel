@@ -119,6 +119,45 @@ impl PostgresStackRepository {
     }
 }
 impl PostgresStackRepository {
+    async fn snapshot_exists(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        stack: Uuid,
+        release: Uuid,
+        applied: &Value,
+        current_applied: bool,
+    ) -> Result<bool, StackError> {
+        use futures_util::TryStreamExt;
+        // A failed or scoped apply can leave an older snapshot as the last
+        // successful deployment. Its ciphertext changes independently on rotation.
+        let mut candidates = sqlx::query_as::<_, (bool, Value)>(
+            "SELECT s.version=r.version, s.spec FROM stackreleases s
+             JOIN stackreleases r ON r.id=$2 AND r.stackid=s.stackid
+             WHERE s.stackid=$1 AND s.id<>r.id AND s.status='Healthy'
+               AND (s.version=r.version OR (NOT $4 AND s.platformid=r.platformid
+                    AND (s.spec #- '{Webhook,Secret}') = ($3::jsonb #- '{Webhook,Secret}')))",
+        )
+        .bind(stack)
+        .bind(release)
+        .bind(applied)
+        .bind(current_applied)
+        .fetch(&mut **tx);
+        let key = self.protector.as_deref();
+        let mut opened = None;
+        while let Some((same_version, spec)) = candidates.try_next().await.map_err(storage)? {
+            if same_version || spec == *applied {
+                return Ok(true);
+            }
+            if opened.is_none() {
+                opened = Some(read_spec(key, applied.clone())?);
+            }
+            if Some(&read_spec(key, spec)?) == opened.as_ref() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn update_impl<'a>(
         &'a self,
         caller: citadel_stacks::StackCaller,
@@ -211,7 +250,7 @@ impl PostgresStackRepository {
                 .clone()
                 .unwrap_or_else(|| old_description.clone());
             let old_spec_value: Value = row.try_get("release_spec").map_err(storage)?;
-            let old_spec = read_spec(self.protector.as_deref(), old_spec_value)?;
+            let old_spec = read_spec(self.protector.as_deref(), old_spec_value.clone())?;
             let mut next = spec.clone();
             self.save_files(
                 &mut tx,
@@ -260,18 +299,17 @@ impl PostgresStackRepository {
                     .try_get::<Option<Uuid>, _>("healthappliedplatformid")
                     .map_err(storage)?
                     == Some(old_platform);
-                sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid)
-                    SELECT $1,r.stackid,r.platformid,'Healthy',r.version,$3,r.source,r.resourcebindings,r.createdat,r.createdbyactorid
-                    FROM stackreleases r WHERE r.id=$2 AND NOT EXISTS(
-                        SELECT 1 FROM stackreleases snapshot WHERE snapshot.stackid=r.stackid
-                        AND snapshot.id<>r.id AND snapshot.status='Healthy'
-                        AND (snapshot.version=r.version OR
-                            (NOT $4 AND snapshot.platformid=r.platformid AND snapshot.spec=$3)))")
-                    .bind(Uuid::now_v7())
-                    .bind(release_id)
-                    .bind(snapshot.to_storage_value()?)
-                    .bind(current_applied)
-                    .execute(&mut *tx).await.map_err(storage)?;
+                let stored = snapshot.to_storage_value()?;
+                if !self
+                    .snapshot_exists(&mut tx, id, release_id, &stored, current_applied)
+                    .await?
+                {
+                    sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,source,resourcebindings,createdat,createdbyactorid)
+                        SELECT $1,stackid,platformid,'Healthy',version,$3,source,resourcebindings,createdat,createdbyactorid
+                        FROM stackreleases WHERE id=$2")
+                        .bind(Uuid::now_v7()).bind(release_id).bind(stored)
+                        .execute(&mut *tx).await.map_err(storage)?;
+                }
             }
             if old_platform != new_platform {
                 sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,lastappliedspec=NULL,lastappliedbindings=NULL,mixedfiles=false WHERE id=$1")
@@ -295,8 +333,7 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
             }
-            let next_spec =
-                seal_spec(self.protector.as_deref(), spec.to_storage_value()?).map_err(storage)?;
+            let next_spec = store_spec(self.protector.as_deref(), spec, &old_spec_value)?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
                 .bind(release_id)
                 .bind(new_platform)

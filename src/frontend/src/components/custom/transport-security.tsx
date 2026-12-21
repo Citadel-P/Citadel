@@ -10,7 +10,7 @@ export function SecurityFact({
 }: {
   label: string;
   value?: ReactNode;
-  source?: 'Configured' | 'Observed' | 'Reported';
+  source?: 'Configured' | 'Observed' | 'Reported' | null;
   warning?: boolean;
 }) {
   const evidence = value == null ? 'Unknown' : source;
@@ -19,10 +19,12 @@ export function SecurityFact({
       <dt className="text-sm text-muted-foreground">{label}</dt>
       <dd className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 text-sm">
         {value != null && <span className="min-w-0 font-medium wrap-anywhere">{value}</span>}
-        <StateBadge
-          value={evidence}
-          tone={value == null ? 'unknown' : warning ? 'warning' : source === 'Configured' ? 'neutral' : 'info'}
-        />
+        {evidence && (
+          <StateBadge
+            value={evidence}
+            tone={value == null ? 'unknown' : warning ? 'warning' : source === 'Configured' ? 'neutral' : 'info'}
+          />
+        )}
       </dd>
     </div>
   );

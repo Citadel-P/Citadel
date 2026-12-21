@@ -5,7 +5,19 @@ import { collectionGroup, collectionEventKey } from '@/lib/collection-scope';
 import { act, screen, waitFor } from '@testing-library/react';
 import type { AuthorizedProject } from '@/api/generated/api.types';
 import { http, HttpResponse } from 'msw';
-import { renderCitadel } from '@/test/render-citadel';
+import { createQueryClient } from '@/query-client-wrapper';
+import { notifyManager } from '@tanstack/react-query';
+import { resources } from '@/api/generated/resources';
+import { createManagedSwarmService } from '@/test/factories/resources';
+import { useStacksGroup } from '@/features/stacks/hooks/useStacksGroup';
+import { useSwarmServicesGroup } from '@/features/swarm-services/hooks/useSwarmServicesGroup';
+import { useBuildPoolsGroup } from '@/features/build-pools/useBuildPoolsGroup';
+import { useScriptsGroup } from '@/features/scripts/hooks/useScriptsGroup';
+import { useRegistriesGroup } from '@/features/registries/useRegistriesGroup';
+import { useCredentialsGroup } from '@/features/credentials/useCredentialsGroup';
+import { useBackupRepositoriesGroup } from '@/features/backup-repositories/hooks/useBackupRepositoriesGroup';
+import { useDeploymentsGroup } from '@/features/deployments/hooks/useDeploymentsGroup';
+import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { FakeWebSocket } from '@/test/fakes/websocket';
 import { useVolumesGroup } from '@/features/docker-resources/volumes/hooks/useVolumesGroup';
@@ -24,7 +36,7 @@ import { BuildFormComponents } from '@/features/builds/form';
 import { BuildPoolFormComponents } from '@/features/build-pools/form';
 import { useActivitiesGroup } from '@/features/activities/hooks/useActivitiesGroup';
 import { Route, Routes, useSearchParams } from 'react-router';
-import { ComponentProps, useCallback, useState } from 'react';
+import { ComponentProps, startTransition, useCallback, useState } from 'react';
 import { Platforms } from '@/features/platforms/platforms';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
@@ -215,9 +227,9 @@ function holdResponse() {
   return { pending, release };
 }
 
-it.each([
+const listsWithRetryTests = [
   {
-    path: 'gitRepositories',
+    route: '/git-repos',
     field: 'gitRepositories',
     key: 'listGitRepositories',
     event: 'GitRepositoryInfoUpdated',
@@ -225,7 +237,7 @@ it.each([
     cancel: false,
   },
   {
-    path: 'backupPolicies',
+    route: '/backup-policies',
     field: 'policies',
     key: 'listBackupPolicies',
     event: 'BackupPolicyInfoUpdated',
@@ -233,16 +245,218 @@ it.each([
     cancel: true,
   },
   {
-    path: 'buildProjects',
+    route: '/builds',
     field: 'projects',
     key: 'listBuildProjects',
     event: 'BuildProjectInfoUpdated',
     useRows: () => useBuildsGroup().projects,
     cancel: false,
   },
-])(
-  'only carries creates from the successful $path request into its baseline',
-  async ({ path, field, key, event, useRows, cancel }) => {
+] as const;
+
+const registryScope = collectionGroup('registries', [], undefined, true);
+
+describe.each([
+  ...listsWithRetryTests,
+  {
+    route: '/deployments',
+    key: 'listDeployments',
+    field: 'deployments',
+    event: 'DeploymentInfoUpdated',
+    useRows: () => useDeploymentsGroup().deployments,
+  },
+  {
+    route: '/stacks',
+    key: 'listStacks',
+    field: 'stacks',
+    event: 'StackCatalogUpdated',
+    useRows: () => useStacksGroup().stacks,
+  },
+  {
+    route: '/swarm-services',
+    key: 'listManagedSwarmServices',
+    field: 'swarmServices',
+    event: 'ManagedSwarmServiceUpdated',
+    useRows: () => useSwarmServicesGroup().services,
+  },
+  {
+    route: '/build-pools',
+    key: 'listBuildAgentPools',
+    field: 'pools',
+    event: 'BuildAgentPoolInfoUpdated',
+    useRows: () => useBuildPoolsGroup().pools,
+  },
+  {
+    route: '/scripts',
+    key: 'listScripts',
+    field: 'scripts',
+    event: 'ScriptSummaryUpdated',
+    useRows: () => useScriptsGroup().scripts,
+  },
+  {
+    route: '/credentials',
+    key: 'listCredentials',
+    field: 'credentials',
+    event: 'CredentialInfoUpdated',
+    useRows: () => useCredentialsGroup([], true).credentials,
+  },
+  {
+    route: '/backup-repositories',
+    key: 'listBackupRepositories',
+    field: 'repositories',
+    event: 'BackupRepositoryInfoUpdated',
+    useRows: () => useBackupRepositoriesGroup().repositories,
+  },
+  {
+    route: '/registries',
+    key: 'listRegistries',
+    field: 'registries',
+    event: collectionEventKey(registryScope, 'RegistryInfoUpdated'),
+    useRows: () => useRegistriesGroup([], true).registries,
+  },
+] as const)('$route after leaving Platforms', ({ route, key, field, event, useRows }) => {
+  it.each([
+    { cached: false, settled: false },
+    { cached: true, settled: false },
+    { cached: false, settled: true },
+    { cached: true, settled: true },
+  ])('keeps live rows during the first read (cached: $cached, settled: $settled)', async ({ cached, settled }) => {
+    const fake = new FakeRealtimeConnection();
+    const first = holdResponse();
+    const rows = [
+      { id: 'a', name: 'Web' },
+      { id: 'b', name: 'Worker' },
+    ].map((row) => (key === 'listManagedSwarmServices' ? createManagedSwarmService(row) : row));
+    const read = vi.fn(async () => {
+      await first.pending;
+      const snapshot = cached ? [] : [{ ...rows[0], name: 'Old' }, rows[1]];
+      return HttpResponse.json({ [field]: snapshot, capabilities: {} });
+    });
+    server.use(
+      http.get('*/api/v1/platforms', () => HttpResponse.json({ platforms: [{ id: 'p1', name: 'Production' }] })),
+      http.get('*' + resources[key].path, read),
+    );
+    function Names() {
+      return (
+        <output>
+          {useRows()
+            ?.map((row) => row.name)
+            .join(', ')}
+        </output>
+      );
+    }
+    const queryClient = createQueryClient();
+    const args =
+      key === 'listStacks'
+        ? { query: { catalog: true } }
+        : key === 'listRegistries'
+          ? { query: { includeDisabled: true } }
+          : {};
+    const queryKey = [key, args];
+    if (cached) queryClient.setQueryData(queryKey, { data: { [field]: [rows[1]], capabilities: {} } });
+    const { router } = renderCitadelRoutes(
+      [
+        { path: '/platforms', Component: PlatformNames },
+        { path: route, Component: Names },
+      ],
+      {
+        route: '/platforms',
+        queryClient,
+        groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+      },
+    );
+    expect(await screen.findByText('Production')).toBeVisible();
+    await act(() => router.navigate(route));
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    expect(fake.listenerCount(event)).toBe(1);
+    if (cached) expect(screen.getByText('Worker')).toBeVisible();
+    // Exercise both an in-flight request and the gap between the cache write
+    // and React Query notifying the page.
+    await act(async () => {
+      if (!settled) startTransition(() => fake.emit(event, rows[0], 'update'));
+      first.release();
+      await queryClient.getQueryCache().find({ queryKey })?.promise;
+      if (settled) {
+        expect(queryClient.getQueryState(queryKey)?.fetchStatus).toBe('idle');
+        fake.emit(event, rows[0], 'update');
+      }
+      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+    });
+    expect(screen.getByText(cached ? 'Web' : 'Web, Worker')).toBeVisible();
+    act(() => fake.emit(event, { ...rows[0], name: 'API' }, 'update'));
+    expect(screen.getByText(cached ? 'API' : 'API, Worker')).toBeVisible();
+    expect(read).toHaveBeenCalledOnce();
+    if (cached) {
+      await act(() => queryClient.refetchQueries({ queryKey }));
+      await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
+    }
+  });
+});
+
+it('retains a pending live update when only permissions change during a list read', async () => {
+  const fake = new FakeRealtimeConnection();
+  const first = holdResponse();
+  const deployments = [{ id: 'a', name: 'Cached' }];
+  const queryClient = createQueryClient();
+  const key = ['listDeployments', {}];
+  queryClient.setQueryData(key, { data: { deployments, capabilities: { canWrite: true } } });
+  server.use(
+    http.get('*/api/v1/deployments', async () => {
+      await first.pending;
+      return HttpResponse.json({ deployments: [], capabilities: { canWrite: false } });
+    }),
+  );
+  function Page() {
+    const { capabilities, deployments, isFetching } = useDeploymentsGroup();
+    return (
+      <output>
+        {isFetching ? 'Reading' : 'Ready'} {capabilities?.canWrite ? 'editable' : 'read only'} {deployments?.[0]?.name}
+      </output>
+    );
+  }
+  renderCitadel(<Page />, {
+    queryClient,
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+  await waitFor(() => expect(fake.listenerCount('DeploymentInfoUpdated')).toBe(1));
+  act(() => fake.emit('DeploymentInfoUpdated', { id: 'a', name: 'Live' }, 'update'));
+  expect(screen.getByText('Reading editable Live')).toBeVisible();
+  act(() => {
+    queryClient.setQueryData(key, { data: { deployments, capabilities: { canWrite: false } } });
+  });
+  expect(await screen.findByText('Reading read only Live')).toBeVisible();
+  first.release();
+  expect(await screen.findByText('Ready read only Live')).toBeVisible();
+});
+
+it('keeps the scoped registry snapshot when the initial HTTP response arrives late', async () => {
+  const fake = new FakeRealtimeConnection();
+  const first = holdResponse();
+  server.use(
+    http.get('*/api/v1/registries', async () => {
+      await first.pending;
+      return HttpResponse.json({ registries: [{ id: 'old', name: 'Old' }], capabilities: {} });
+    }),
+  );
+  function Registries() {
+    const { registries, isLoading } = useRegistriesGroup([], true);
+    return <output>{isLoading ? 'Loading' : registries?.map((row) => row.name).join(', ')}</output>;
+  }
+  renderCitadel(<Registries />, {
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+  await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', registryScope));
+  act(() => {
+    fake.emit(collectionEventKey(registryScope, 'CollectionSnapshotStarted'));
+    fake.emit(collectionEventKey(registryScope, 'RegistryInfoUpdated'), { id: 'new', name: 'Current' }, 'update');
+  });
+  first.release();
+  expect(await screen.findByText('Current')).toBeVisible();
+});
+
+it.each(listsWithRetryTests)(
+  'only carries creates from the successful $route request into its baseline',
+  async ({ field, key, event, useRows, cancel }) => {
     const fake = new FakeRealtimeConnection();
     const first = holdResponse();
     const retry = holdResponse();
@@ -254,7 +468,7 @@ it.each([
       await retry.pending;
       return HttpResponse.json({ [field]: [], capabilities: {} });
     });
-    server.use(http.get('*/api/v1/' + path, read));
+    server.use(http.get('*' + resources[key].path, read));
     function Probe() {
       return (
         <output>
@@ -278,10 +492,12 @@ it.each([
     await waitFor(() => expect(screen.queryByText('Stale')).not.toBeInTheDocument());
     const refresh = queryClient.refetchQueries({ queryKey });
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    if (path === 'buildProjects') act(() => fake.emit(event, { id: 'b', name: 'Fresh' }, 'create'));
+    if (key === 'listBuildProjects') act(() => fake.emit(event, { id: 'b', name: 'Fresh' }, 'create'));
     retry.release();
     await act(() => refresh);
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(path === 'buildProjects' ? 'Fresh' : ''));
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(key === 'listBuildProjects' ? 'Fresh' : ''),
+    );
   },
 );
 

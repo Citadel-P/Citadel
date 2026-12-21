@@ -139,6 +139,7 @@ pub(crate) fn observes(method: &str) -> bool {
                 | "GetAgentUpdateInfo"
                 | "UpdateAgent"
                 | "CheckHealth"
+                | "StreamHealth"
                 | "GetPlatformInfo"
                 | "StreamPlatformStats"
                 | "StreamDaemonEvent"

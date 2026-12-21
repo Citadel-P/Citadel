@@ -97,15 +97,23 @@ impl EdgeAgentService for EdgeIntake {
                     return;
                 }
             };
-            let (session, mut outbound) = registry.register(binding.target.clone(), binding.agent_id).map_err(|error| Status::already_exists(error.to_string()))?;
+            let (session, mut outbound) = registry.prepare(binding.target.clone(), binding.agent_id).map_err(|error| Status::already_exists(error.to_string()))?;
             let at = session.connected_at;
-            let _lease = SessionLease { registry, session: session.clone(), store: store.clone(), at };
-            // Recheck revocation after registering, closing the authenticate /
-            // revoke race. Revocation commits before disconnecting the registry.
-            store.connected(&binding, at).await.map_err(|_| Status::unauthenticated("Edge binding is no longer active."))?;
+            let _lease = SessionLease { registry: registry.clone(), session: session.clone(), store: store.clone(), at };
+            // Pending sessions are visible to revocation, never to command routing.
+            // Keep the previous session live until acceptance commits.
+            tokio::select! {
+                () = session.closed() => return,
+                result = tokio::time::timeout(Duration::from_secs(10), store.connected(&binding, at)) => result,
+            }.map_err(|_| Status::deadline_exceeded("Edge acceptance timed out."))?
+              .map_err(|error| match error {
+                EdgeStoreError::Storage(_) => Status::unavailable("Could not persist Edge session."),
+                _ => Status::unauthenticated("Edge binding is no longer active."),
+              })?;
             if let Some(transport) = transport {
                 session.transport.get_or_init(|| transport);
             }
+            registry.activate(&session).map_err(|error| error.status())?;
             yield CoreEnvelope {
                 envelope_id: Uuid::now_v7().to_string(), session_id: session.id.to_string(), command_id: String::new(),
                 body: Some(core_envelope::Body::SessionAccepted(SessionAccepted {

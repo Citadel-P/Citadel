@@ -10,6 +10,9 @@ they are not available in the volume browser.
 A shield beside the name identifies Citadel system storage. Use the **Backup** filter
 to find volumes by backup status.
 
+Select **Size** to sort by bytes. Volumes with an unknown size stay last in
+both directions. Select **Backup** to see failures and warnings first.
+
 ## Create and attach a volume
 
 1. On an online Platform, select **Add Volume**.

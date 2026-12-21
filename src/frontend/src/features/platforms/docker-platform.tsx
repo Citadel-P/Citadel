@@ -33,6 +33,8 @@ import {
 import { useSwarmOverview } from '@/features/swarm/hooks/useSwarmOverview';
 import { SwarmQuorumStatus } from '@/features/swarm/swarm-quorum-status';
 import { categoryColors, resourceColor } from '@/components/custom/category-colors';
+import { PlatformPin } from './platform-order';
+import { platformUsage } from './platform-stats';
 
 export const DockerPlatform = ({
   platform,
@@ -100,8 +102,8 @@ const DockerPlatformCard = ({
   const lastSnapshot = platform.stats?.at(0)?.created
     ? new Date(Number(platform.stats[0].created) * 1000).getTime()
     : undefined;
-  const cpuUsage = platform.stats && isOnline ? Number(toFixedNumber(Number(platform.stats[0]?.cpuUsage))) || 0 : 0;
-  const memUsage = platform.stats && isOnline ? Number(toFixedNumber(Number(platform.stats[0]?.memoryUsage))) || 0 : 0;
+  const cpuUsage = platformUsage(platform, 'cpuUsage');
+  const memUsage = platformUsage(platform, 'memoryUsage');
   const currentStat = platform.stats?.[0];
   const rawDiskUsage = currentStat?.diskUsage;
   const parsedDiskUsage = rawDiskUsage == null ? null : Number(rawDiskUsage);
@@ -234,7 +236,8 @@ const DockerPlatformCard = ({
             </div>
           </div>
 
-          <div className="absolute right-2 top-2 2xl:static 2xl:col-start-5 2xl:row-start-1 2xl:justify-self-end 2xl:self-center">
+          <div className="absolute right-2 top-2 flex flex-col items-center gap-1 2xl:static 2xl:col-start-5 2xl:row-start-1 2xl:justify-self-end 2xl:self-center">
+            <PlatformPin id={platform.id} />
             <RowActionMenu resource={platform} actions={actions} />
           </div>
 

@@ -78,7 +78,7 @@ If the proxy does not support gRPC over HTTP/2, the agent may connect and then f
 
 The token is shown once and stored only as a hash. Copy the command before leaving
 the page. If you need new instructions, use **Generate Enrollment Token** in the
-saved Platform. An existing displayed token or enrolled identity changes the action label.
+saved Platform before the Agent connects. See [pending enrollment recovery](#rotate-enrollment) if the first connection was interrupted.
 
 ## Run the Agent
 
@@ -146,7 +146,8 @@ identity in the data volume. The token is no longer needed after enrollment.
 If it expires before use, generate a replacement and recreate the Agent with it.
 If the connection drops before the Agent saves its ID, keep the same volume
 and token. While the token is valid, the same Agent can complete its pending
-Platform or Build Pool enrollment and receive the original ID.
+Platform or Build Pool enrollment and receive the original ID. If the token
+expires before the Agent saves its ID, [replace the pending token](#rotate-enrollment).
 
 Core checks both Ed25519 and ML-DSA-44 signatures before it consumes the
 token and records the public keys. A failed proof leaves the token unused.
@@ -166,8 +167,8 @@ The Agent reconnects automatically using its saved identity after a short networ
 interruption. A rejected reconnect leaves the saved identity in place, even
 if the original token is still configured. Keep the data volume and remove
 spent tokens from the deployment. Replacing the token at startup resets the
-ordinary Agent's local identity. Losing the key or identity requires fresh
-enrollment.
+ordinary Agent's local identity. If you lose the key or a confirmed identity,
+create a new Platform or Build Pool and enroll a fresh Agent.
 
 ## Platform status
 
@@ -224,8 +225,21 @@ tokens are single-use and expire after 24 hours. **Generating a token does
 not invalidate earlier unused tokens.** If one was exposed, [revoke access](#revoke-access)
 before issuing a replacement.
 
-For an enrolled Agent, keep the persistent data volume. Starting it with a
-different token can reset its local identity. See [Reconnects](#reconnects).
+If the Agent connected but never confirmed its ID, the Platform or Build Pool
+shows **Pending enrollment** and offers **Replace Enrollment Token**.
+
+1. Restart the Agent with the original data volume and unchanged settings first.
+   If it saved its ID, it can [reconnect](#reconnects) even after the token expires.
+2. If the Agent never saved its ID and the token expired or was lost, select
+   **Replace Enrollment Token**. This invalidates the previous pending token.
+3. Recreate the Agent on the same Docker daemon with the new token and the
+   original data volume mounted at `/app/data`. Check the volume name in the
+   generated command if you customized it. Core verifies the original key
+   and returns the original Agent ID.
+
+The first authenticated heartbeat or signed reconnect confirms enrollment.
+After confirmation, reconnect using the saved identity. Changing the token
+at startup can erase that identity. Revoked bindings cannot be renewed.
 
 ## Revoke access
 

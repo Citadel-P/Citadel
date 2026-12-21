@@ -1,19 +1,18 @@
-import { useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
-import { useRead } from '@/lib/hooks';
+import { useCollectionQuery, useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
 
 export const useBackupRepositoriesGroup = () => {
   const groupName = 'backup-repositories';
   const structuralSharing = useCollectionStructuralSharing(groupName);
-  const query = useRead('listBackupRepositories', undefined, {
+  const read = useCollectionQuery('listBackupRepositories', undefined, {
     structuralSharing,
   });
   const repositories = useCollectionSubscription({
     groupName,
     eventName: 'BackupRepositoryInfoUpdated',
     field: 'repositories',
-    query,
+    read,
   });
-  const { data, error, refetch, isFetching, isLoading } = query;
+  const { data, error, refetch, isFetching, isLoading } = read.query;
   return { error, refetch, isFetching, repositories, isLoading, capabilities: data?.data.capabilities };
 };

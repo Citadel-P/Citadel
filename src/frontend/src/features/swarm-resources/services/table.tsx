@@ -17,16 +17,23 @@ import { DataTable } from '@/components/ui/data-table';
 import { getSwarmTaskIdFromContainerName, getTaskName } from '@/lib/utils';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
-import { StockFeatures, CellContext, ColumnDef, Row } from '@tanstack/react-table';
+import { StockFeatures, CellContext, ColumnDef, Row, sortFn_alphanumeric } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { Link, useParams } from 'react-router';
-import { getServiceAvailability, imageReference, isServiceUpdatePaused, swarmOwnershipLabel } from '../shared';
+import {
+  taskMetricColumns,
+  type TaskMetrics,
+  getServiceAvailability,
+  imageReference,
+  isServiceUpdatePaused,
+  swarmOwnershipLabel,
+} from '../shared';
 import { SwarmServiceListView } from './hooks/useServicesGroup';
-import { CPUCell, MemoryUsageCell, UnmanagedResourceIcon } from '@/components/custom/common';
+import { UnmanagedResourceIcon } from '@/components/custom/common';
 import { getServiceViewRoute } from './actions';
 
-type HealthRowContext = { healthResource?: HealthResource; platformId: string };
+type HealthRowContext = TaskMetrics & { healthResource?: HealthResource; platformId: string };
 
 type ServiceRow = HealthRowContext & {
   id: string;
@@ -79,21 +86,24 @@ export const ServicesTable = ({
   const { platformId: routePlatformId = '' } = useParams<{ platformId: string }>();
   const platformId = platformIdProp ?? routePlatformId;
   const setSelectedResources = useSetSelectedResources<SwarmServiceListView>('Service');
-  const rows = useMemo<ServiceTableRow[]>(
-    () =>
-      items.map((service) => ({
-        id: `service:${service.id}`,
-        kind: 'service',
-        service,
-        healthResource,
-        platformId,
-        tasks: service.tasks.map((task) => ({ id: `task:${task.id}`, kind: 'task', task, healthResource, platformId })),
-      })),
-    [items, healthResource, platformId],
-  );
+  const rows = useMemo<ServiceTableRow[]>(() => {
+    const containers = mapTaskContainers(items, taskContainers);
+    return items.map((service) => ({
+      id: `service:${service.id}`,
+      kind: 'service',
+      service,
+      healthResource,
+      platformId,
+      stats: aggregateTaskStats(service, containers),
+      tasks: service.tasks.map((task) => {
+        const container = containers.get(task.id);
+        const stats = container?.state === ContainerStateStatus.Running ? container.containerStat : undefined;
+        return { id: `task:${task.id}`, kind: 'task', task, healthResource, platformId, stats };
+      }),
+    }));
+  }, [items, healthResource, platformId, taskContainers]);
   const getSubRows = useCallback((row: ServiceTableRow) => (isServiceRow(row) ? row.tasks : undefined), []);
-  const taskContainersById = useMemo(() => mapTaskContainers(items, taskContainers), [items, taskContainers]);
-  const serviceStatsById = useMemo(() => mapServiceStats(items, taskContainersById), [items, taskContainersById]);
+  const showMetrics = taskContainers !== undefined;
   const columns = useMemo<ColumnDef<StockFeatures, ServiceTableRow>[]>(() => {
     const allColumns: ColumnDef<StockFeatures, ServiceTableRow>[] = [
       selectionColumn<ServiceTableRow>(
@@ -114,7 +124,10 @@ export const ServicesTable = ({
       },
       {
         id: 'runtime',
-        header: 'Runtime',
+        accessorFn: (row) =>
+          isServiceRow(row) ? `${row.service.runningTaskCount}/${row.service.desiredTaskCount}` : row.task.desiredState,
+        sortFn: sortFn_alphanumeric,
+        header: ({ column }) => <SortableCell cellName="Runtime" column={column} />,
         cell: ({ row }) =>
           isServiceRow(row.original) ? (
             <div className="flex items-center gap-2">
@@ -131,7 +144,10 @@ export const ServicesTable = ({
       },
       {
         id: 'node',
-        header: 'Node',
+        accessorFn: (row) =>
+          !isServiceRow(row) && row.task.nodeId ? row.task.nodeHostname || row.task.nodeId.slice(0, 12) : undefined,
+        sortUndefined: 'last',
+        header: ({ column }) => <SortableCell cellName="Node" column={column} />,
         cell: ({ row }) => {
           if (isServiceRow(row.original)) return <EmptyValue />;
           const task = row.original.task;
@@ -146,8 +162,8 @@ export const ServicesTable = ({
       },
       {
         id: 'image',
-        accessorFn: (row) => (isServiceRow(row) ? row.service.image : row.task.image),
-        header: 'Image',
+        accessorFn: (row) => imageReference(isServiceRow(row) ? row.service.image : row.task.image),
+        header: ({ column }) => <SortableCell cellName="Image" column={column} />,
         cell: ({ row }) => {
           const image = isServiceRow(row.original) ? row.original.service.image : row.original.task.image;
           return (
@@ -163,36 +179,7 @@ export const ServicesTable = ({
         enableSorting: false,
         cell: ServiceHealthCell,
       },
-      {
-        id: 'cpu',
-        header: 'CPU',
-        cell: ({ row }) => {
-          if (isServiceRow(row.original)) {
-            const stats = serviceStatsById.get(row.original.service.id);
-            return stats ? <CPUCell state={ContainerStateStatus.Running} stats={stats} /> : <EmptyValue />;
-          }
-
-          const container = taskContainersById.get(row.original.task.id);
-          return container ? <CPUCell state={container.state} stats={container.containerStat} /> : <EmptyValue />;
-        },
-      },
-      {
-        id: 'memory',
-        header: 'Memory',
-        cell: ({ row }) => {
-          if (isServiceRow(row.original)) {
-            const stats = serviceStatsById.get(row.original.service.id);
-            return stats ? <MemoryUsageCell state={ContainerStateStatus.Running} stats={stats} /> : <EmptyValue />;
-          }
-
-          const container = taskContainersById.get(row.original.task.id);
-          return container ? (
-            <MemoryUsageCell state={container.state} stats={container.containerStat} />
-          ) : (
-            <EmptyValue />
-          );
-        },
-      },
+      ...(showMetrics ? taskMetricColumns<ServiceTableRow>() : []),
       {
         id: 'ownership',
         accessorFn: (row) => (isServiceRow(row) ? swarmOwnershipLabel(row.service.ownership) : ''),
@@ -218,19 +205,9 @@ export const ServicesTable = ({
       if (column.id === 'health') return healthResource !== undefined;
       if (column.id === 'select') return selectable;
       if (column.id === 'actions') return showActions;
-      if (column.id === 'cpu' || column.id === 'memory') return taskContainers !== undefined;
       return true;
     });
-  }, [
-    actions,
-    healthResource,
-    platformId,
-    selectable,
-    serviceStatsById,
-    showActions,
-    taskContainers,
-    taskContainersById,
-  ]);
+  }, [actions, healthResource, platformId, selectable, showActions, showMetrics]);
 
   return (
     <DataTable
@@ -258,16 +235,6 @@ const mapTaskContainers = (services: SwarmServiceListView[], containers?: Contai
   for (const container of containers) {
     const taskId = getSwarmTaskIdFromContainerName(container.name);
     if (taskId && taskIds.has(taskId)) result.set(taskId, container);
-  }
-
-  return result;
-};
-
-const mapServiceStats = (services: SwarmServiceListView[], containers: Map<string, ContainerRuntimeView>) => {
-  const result = new Map<string, Omit<ContainerStatView, 'containerId'>>();
-  for (const service of services) {
-    const stats = aggregateTaskStats(service, containers);
-    if (stats) result.set(service.id, stats);
   }
 
   return result;

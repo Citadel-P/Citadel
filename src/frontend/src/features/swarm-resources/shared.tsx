@@ -1,4 +1,6 @@
 import {
+  ContainerStateStatus,
+  ContainerStatView,
   PlatformCapabilitiesView,
   PlatformStatus,
   ProblemDetails,
@@ -6,6 +8,10 @@ import {
   SwarmServiceOwnership,
   SwarmServiceView,
 } from '@/api/generated/api.types';
+import { sortFn_basic, type StockFeatures, type ColumnDef } from '@tanstack/react-table';
+import SortableCell from '@/components/custom/sortable-cell';
+import { CPUCell, MemoryUsageCell } from '@/components/custom/common';
+import { EmptyValue } from '@/features/tags/components';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Badge } from '@/components/ui/badge';
 import { PlatformContext, PlatformInventoryContext } from '@/lib/context/app-context';
@@ -138,3 +144,36 @@ export const getServiceAvailability = (
   if (running > 0) return { status: StackReleaseStatus.Degraded, tooltip: tasks };
   return { status: StackReleaseStatus.Failed, tooltip: tasks };
 };
+
+export type TaskMetrics = { stats?: Partial<ContainerStatView> | null };
+
+export function taskMetricColumns<T extends TaskMetrics>(): ColumnDef<StockFeatures, T>[] {
+  return [
+    {
+      id: 'cpu',
+      accessorFn: (row) => row.stats?.cpuUsage,
+      sortFn: sortFn_basic,
+      sortUndefined: 'last',
+      header: ({ column }) => <SortableCell cellName="CPU" column={column} />,
+      cell: ({ row }) =>
+        row.original.stats ? (
+          <CPUCell state={ContainerStateStatus.Running} stats={row.original.stats} />
+        ) : (
+          <EmptyValue />
+        ),
+    },
+    {
+      id: 'memory',
+      accessorFn: (row) => row.stats?.memoryActive,
+      sortFn: sortFn_basic,
+      sortUndefined: 'last',
+      header: ({ column }) => <SortableCell cellName="Memory" column={column} />,
+      cell: ({ row }) =>
+        row.original.stats ? (
+          <MemoryUsageCell state={ContainerStateStatus.Running} stats={row.original.stats} />
+        ) : (
+          <EmptyValue />
+        ),
+    },
+  ];
+}

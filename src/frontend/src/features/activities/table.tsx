@@ -1,13 +1,13 @@
 import type { ActivityView, PagedActivityView } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic } from '@tanstack/react-table';
 import { useMemo } from 'react';
 import { useActivityQuery, useTaskSheet } from '@/lib/atoms';
 import { ActorCell, PagedDataTable } from '@/components/custom/common';
 import { createResourceTargetColumn } from '@/components/custom/resource-target-column';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Timestamp } from '@/components/custom/timestamp';
-import type { DateTimeFormatter } from '@/lib/date-time';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { formatActivityTitle } from '@/lib/utils';
 
@@ -60,10 +60,10 @@ const columns = (
 ): ColumnDef<StockFeatures, ActivityView>[] => {
   const cols: ColumnDef<StockFeatures, ActivityView>[] = [
     {
-      accessorKey: 'eventType',
+      id: 'eventType',
+      accessorFn: formatActivityTitle,
       header: ({ column }) => <SortableCell cellName="Event type" column={column} />,
       cell: ({ row }) => <EventTypeCell activity={row.original} />,
-      sortFn: (rowA: any, rowB: any): number => rowA.original?.eventType?.localeCompare(rowB.original?.eventType),
     },
   ];
 
@@ -88,21 +88,23 @@ const columns = (
       accessorKey: 'status',
       header: ({ column }) => <SortableCell cellName="Status" column={column} />,
       cell: ({ row }) => <StateBadge value={row.original.status} kind="activity" />,
-      sortFn: (rowA, rowB) => (rowA.original.status! < rowB.original.status! ? 1 : -1),
     },
     {
-      accessorKey: 'createdAt',
+      id: 'createdAt',
+      accessorFn: (activity) => parseCitadelDate(activity.createdAt)?.getTime(),
+      sortFn: sortFn_basic,
+      sortUndefined: 'last',
       header: ({ column }) => <SortableCell cellName="Created" column={column} />,
       cell: ({ row }) => {
         return <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />;
       },
-      sortFn: (rowA, rowB) => (rowA.original.createdAt! < rowB.original.createdAt! ? 1 : -1),
     },
     {
-      accessorKey: 'user',
+      id: 'user',
+      accessorFn: (activity) => activity.actorName ?? undefined,
+      sortUndefined: 'last',
       header: ({ column }) => <SortableCell cellName="User" column={column} />,
       cell: ({ row }) => <ActorCell type={row.original.actorType} name={row.original.actorName ?? ''} />,
-      sortFn: (rowA, rowB) => (rowA.original.platformName! < rowB.original.platformName! ? 1 : -1),
     },
   );
 

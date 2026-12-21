@@ -26,7 +26,7 @@ pub(super) fn build(
 ) -> Result<Arc<BackupService>, Box<dyn std::error::Error>> {
     let RuntimeContext {
         pool,
-        agent,
+        platform_targets,
         edge_registry,
         realtime_hub,
         container_runtime,
@@ -58,7 +58,7 @@ pub(super) fn build(
                 .with_local_authority(runtime.local_execution_authority)
                 .with_restic(config.execution.tools.restic.clone())
                 .with_settings(options.settings.clone())
-                .with_agent(agent.clone())
+                .with_agent_resolver(platform_targets.clone())
                 .with_edge(edge_registry.clone()),
             ),
             Arc::new(

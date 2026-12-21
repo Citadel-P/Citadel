@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { useContext, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { useBuildPoolInventory } from '@/features/build-pools/useBuildPoolsGroup';
+import { RealtimeContext } from '@/lib/context/realtime-context';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { PlatformConnectorType, PlatformStatus, type InstanceSecurityView } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -23,18 +25,18 @@ import { useRead } from '@/lib/hooks';
 
 function SecurityGroup({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
   return (
-    <section className="min-w-0 space-y-3 bg-sidebar py-4 last:pb-0 @min-[48rem]:last:odd:col-span-2 @min-[48rem]:odd:not-last:pr-6 @min-[48rem]:even:pl-6">
+    <section className="min-w-0 space-y-3">
       <h4 className="flex items-center gap-2 text-sm font-semibold">
         <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
         {title}
       </h4>
-      <dl className="space-y-2 [&>div]:py-0">{children}</dl>
+      <dl className="divide-y text-sm [&>div]:py-2">{children}</dl>
     </section>
   );
 }
 
 export function InstanceSecurity() {
-  const inventory = useContext(PlatformInventoryContext);
+  const realtime = useContext(RealtimeContext);
   const query = useRead('getInstanceSecurity', undefined, { refetchOnMount: 'always', retry: false });
   const snapshot = query.data?.data;
   if (query.isError)
@@ -55,38 +57,69 @@ export function InstanceSecurity() {
       </AlertMessage>
     );
   if (!snapshot) return <Loader label="Loading control plane security…" />;
+  return realtime?.groups ? <LiveSecurity snapshot={snapshot} /> : <SecurityOverview snapshot={snapshot} />;
+}
+
+function LiveSecurity({ snapshot }: { snapshot: InstanceSecurityView }) {
+  const { pools, isConnected, error } = useBuildPoolInventory();
+  const edgePools = isConnected
+    ? pools
+        .filter((pool) => pool.enabled && !pool.archivedAt && pool.connectionStatus === 'Connected')
+        .map((pool) => pool.name)
+    : [];
+  return <SecurityOverview snapshot={snapshot} edgePools={edgePools} poolError={!!error} />;
+}
+
+function SecurityOverview({
+  snapshot,
+  edgePools = [],
+  poolError,
+}: {
+  snapshot: InstanceSecurityView;
+  edgePools?: string[];
+  poolError?: boolean;
+}) {
+  const inventory = useContext(PlatformInventoryContext);
   const live = inventory?.platformsLive && !inventory.isLoading ? inventory.platforms : undefined;
   const online = live ? live.filter((platform) => platform.status === PlatformStatus.Online) : [];
   const agents = {
+    edgePools,
     direct: online.filter((platform) => platform.connectorType === PlatformConnectorType.Agent),
     edge: online.filter((platform) => platform.connectorType === PlatformConnectorType.EdgeAgent),
   };
   const checks = securityChecks(snapshot, agents);
   const review = checks.filter((check) => check.status === 'Review').length;
-  const unknown = checks.filter((check) => check.status === 'Unknown').length + (live ? 0 : 1);
+  const unknown = checks.filter((check) => check.status === 'Unknown').length;
+  const summary = [
+    review && (review === 1 ? '1 setting needs attention' : review + ' settings need attention'),
+    unknown && (unknown === 1 ? '1 check unavailable' : unknown + ' checks unavailable'),
+    !live && 'Platform inventory unavailable',
+    poolError && 'Build Pool inventory unavailable',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <div className="@container">
-      <p className="pb-3 text-sm text-muted-foreground" aria-live="polite">
-        Running on this Core · {review} to review · {unknown} unknown
-        {!live && ' · Platform inventory unavailable'}
+      <p className="mb-3 text-sm text-muted-foreground empty:hidden" aria-live="polite">
+        {summary}
       </p>
-      <div className="divide-y border-y">
-        {checks.map(({ title, status, summary, guidance, guide, showRuntimeLink, platforms }) => (
+      <div className="overflow-hidden rounded-md border divide-y">
+        {checks.map(({ title, status, label, summary, guidance, guide, showRuntimeLink, platforms, pools }) => (
           <Collapsible key={title}>
-            <div className="flex items-center gap-3">
-              <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-3 rounded-sm py-3 text-left hover:bg-muted/30 focus-visible:outline-ring">
+            <div className="flex items-center gap-1 pr-2 hover:bg-muted/30">
+              <CollapsibleTrigger className="group grid min-w-0 flex-1 grid-cols-[auto_1fr] items-start gap-2 py-3 pl-3 pr-1 text-left @min-[26rem]:flex @min-[26rem]:items-center focus-visible:outline-ring focus-visible:-outline-offset-2">
                 <ChevronDown
                   aria-hidden="true"
-                  className="size-4 shrink-0 -rotate-90 text-muted-foreground group-data-[state=open]:rotate-0"
+                  className="size-4 shrink-0 -rotate-90 text-muted-foreground group-data-[state=open]:rotate-0 @max-[26rem]:mt-0.5"
                 />
-                <span className="flex min-w-0 flex-1 flex-col gap-1 text-sm @min-[48rem]:flex-row @min-[48rem]:items-center @min-[48rem]:gap-4">
-                  <span className="font-medium @min-[48rem]:w-48 @min-[48rem]:shrink-0">{title}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-1 text-sm @min-[52rem]:flex-row @min-[52rem]:items-center @min-[52rem]:gap-4">
+                  <span className="font-medium @min-[52rem]:w-48 @min-[52rem]:shrink-0">{title}</span>
                   <span className="wrap-anywhere text-muted-foreground">{summary}</span>
                 </span>
-                <StateBadge kind="security" value={status} />
+                <StateBadge kind="security" value={status} label={label} className="col-start-2" />
               </CollapsibleTrigger>
               <a
-                className="table-link inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 text-sm"
+                className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-sm text-sm text-muted-foreground hover:bg-muted hover:text-primary @max-[26rem]:mt-1.5 @max-[26rem]:self-start"
                 href={guide}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -95,12 +128,17 @@ export function InstanceSecurity() {
                 <ExternalLink aria-hidden="true" className="size-3.5" />
               </a>
             </div>
-            <CollapsibleContent className="max-w-3xl space-y-2 pb-4 pl-7 text-sm leading-relaxed">
+            <CollapsibleContent className="max-w-3xl space-y-2 pb-4 pl-9 pr-4 text-sm leading-relaxed">
               <p>{guidance}</p>
               {showRuntimeLink && (
                 <a className="table-link" href="#runtime">
                   Go to Runtime settings
                 </a>
+              )}
+              {pools && pools.length > 0 && (
+                <p className="max-h-40 overflow-y-auto wrap-anywhere text-muted-foreground">
+                  Connected Build Pools · {pools.join(', ')}
+                </p>
               )}
               {platforms && platforms.length > 0 && (
                 <div className="max-h-40 overflow-y-auto">
@@ -128,7 +166,7 @@ export function InstanceSecurity() {
       </div>
       <Collapsible>
         <CollapsibleTrigger asChild>
-          <Button type="button" variant="ghost" size="sm" className="group -ml-2 mt-3 text-muted-foreground">
+          <Button type="button" variant="ghost" size="sm" className="group -ml-2 mt-2 text-muted-foreground">
             <ChevronDown aria-hidden="true" className="size-4 group-data-[state=open]:rotate-180" />
             Technical details
           </Button>
@@ -144,21 +182,13 @@ export function InstanceSecurity() {
 function TechnicalDetails({ snapshot }: { snapshot: InstanceSecurityView }) {
   const { configuration, databaseBackend: backend, ingress } = snapshot;
   return (
-    <div className="grid gap-px border-t bg-border @min-[48rem]:grid-cols-2">
+    <div className="mt-2 grid gap-x-8 gap-y-5 rounded-md border bg-sidebar p-4 @min-[48rem]:grid-cols-2">
       <SecurityGroup title="API connection" icon={Network}>
-        <SecurityFact
-          label="Public URL"
-          value={configuration.apiHttps ? 'HTTPS' : 'HTTP'}
-          warning={!configuration.apiHttps}
-        />
+        <SecurityFact source={null} label="Public URL" value={configuration.apiHttps ? 'HTTPS' : 'HTTP'} />
         <IngressFacts transport={ingress} label="Connection to Core" />
       </SecurityGroup>
       <SecurityGroup title="PostgreSQL" icon={Database}>
-        <SecurityFact
-          label="Core TLS mode"
-          value={snapshot.databaseSslMode}
-          warning={snapshot.databaseSslMode !== 'verify-full'}
-        />
+        <SecurityFact source={null} label="Core TLS mode" value={snapshot.databaseSslMode} />
         <SecurityFact
           label="Database session"
           value={backend ? (backend.encrypted ? (backend.version ?? 'TLS') : 'No TLS') : null}
@@ -178,22 +208,23 @@ function TechnicalDetails({ snapshot }: { snapshot: InstanceSecurityView }) {
       </SecurityGroup>
       <SecurityGroup title="Agent policy" icon={ShieldCheck}>
         <SecurityFact
+          source={null}
           label="Direct Agent"
           value={snapshot.requireDirectAgentHttps ? 'HTTPS required' : 'HTTP permitted'}
-          warning={!snapshot.requireDirectAgentHttps}
         />
-        <SecurityFact
-          label="Edge public URL"
-          value={configuration.edgeHttps ? 'HTTPS' : 'HTTP'}
-          warning={!configuration.edgeHttps}
-        />
+        <SecurityFact source={null} label="Edge public URL" value={configuration.edgeHttps ? 'HTTPS' : 'HTTP'} />
       </SecurityGroup>
       <SecurityGroup title="Key sources" icon={KeyRound}>
         <SecurityFact
+          source={null}
           label="Secret encryption"
           value={configuration.externalEncryptionKey ? 'Environment' : 'Data directory'}
         />
-        <SecurityFact label="JWT signing" value={configuration.externalSigningKey ? 'Environment' : 'Data directory'} />
+        <SecurityFact
+          source={null}
+          label="JWT signing"
+          value={configuration.externalSigningKey ? 'Environment' : 'Data directory'}
+        />
       </SecurityGroup>
     </div>
   );

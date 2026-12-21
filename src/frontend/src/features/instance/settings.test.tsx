@@ -33,6 +33,7 @@ beforeEach(() => {
   server.use(
     http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('http://localhost/api/v1/instance/security', () => HttpResponse.json(instanceSecurity)),
+    http.get('http://localhost/api/v1/buildAgentPools', () => HttpResponse.json({ pools: [], capabilities: {} })),
     http.get('http://localhost/api/v1/instance/database-connections', () =>
       HttpResponse.json({ maximum: 5, open: 2, idle: 1, borrowed: 1, sharedBuffersBytes: 134217728 }),
     ),

@@ -1,6 +1,6 @@
 import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
-import { useRead } from '@/lib/hooks';
+import { useCollectionQuery } from '@/hooks/useQueryReconciliation';
 import { useResourceTagFilter } from '@/features/tags/components';
 import { useResourcePlatformFilter } from '@/features/platforms/platform-filter';
 
@@ -11,18 +11,17 @@ export const useStacksGroup = () => {
     platformId: selectedPlatformId,
     catalog: true,
   });
-  const query = useRead('listStacks', readArgs, {
+  const read = useCollectionQuery('listStacks', readArgs, {
     enabled: filterReady,
   });
-  const { error, refetch, isFetching, isLoading } = query;
-  const capabilities = query.data?.data.capabilities;
+  const { error, refetch, isFetching, isLoading } = read.query;
+  const capabilities = read.query.data?.data.capabilities;
 
   const stacks = useCollectionSubscription({
     groupName,
     eventName: 'StackCatalogUpdated',
-    enabled: filterReady,
     field: 'stacks',
-    query,
+    read,
   });
   return { error, refetch, isFetching, stacks, isLoading, capabilities, selectedTagNames, selectedPlatformId };
 };

@@ -5,6 +5,7 @@ use std::fs;
 
 mod build_output;
 mod containers;
+mod health;
 pub(crate) use containers::container_metadata_request;
 mod scripts;
 pub(crate) use build_output::{BuildStreamSummary, consume_image_build_stream};
@@ -455,6 +456,7 @@ fn insert_binary<T>(
 
 #[derive(Clone)]
 pub struct AgentClient {
+    health: std::sync::Arc<tokio::sync::Mutex<Option<health::Session>>>,
     channel: Channel,
     signer: AgentRequestSigner,
     operation_timeout: Duration,
@@ -504,6 +506,7 @@ impl AgentClient {
             operation_timeout,
             address,
             allow_insecure,
+            health: Default::default(),
             ca_certificate: None,
         })
     }
@@ -539,6 +542,7 @@ impl AgentClient {
             operation_timeout,
             address,
             allow_insecure,
+            health: Default::default(),
             ca_certificate: None,
         })
     }
@@ -579,6 +583,7 @@ impl AgentClient {
             operation_timeout: self.operation_timeout,
             address,
             allow_insecure: self.allow_insecure,
+            health: Default::default(),
             ca_certificate: self.ca_certificate.clone(),
         })
     }
@@ -600,6 +605,7 @@ impl AgentClient {
         }
         self.channel =
             agent_endpoint(&self.address, self.operation_timeout, ca.as_deref())?.connect_lazy();
+        self.health = Default::default();
         self.ca_certificate = ca;
         Ok(self)
     }
@@ -630,6 +636,7 @@ impl AgentClient {
             operation_timeout: self.operation_timeout,
             address,
             allow_insecure: self.allow_insecure,
+            health: Default::default(),
             ca_certificate: self.ca_certificate.clone(),
         })
     }
@@ -1855,38 +1862,6 @@ impl citadel_platforms::VolumeMutationPort for AgentClient {
             Ok(())
         }
         .boxed()
-    }
-}
-
-impl citadel_platforms::PlatformHealthPort for AgentClient {
-    fn probe<'a>(
-        &'a self,
-        cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
-        Box::pin(async move {
-            let request = self.signer.sign(
-                (),
-                "/citadel.platforms.v1.PlatformService/CheckHealth",
-                Some(self.operation_timeout),
-            )?;
-            let mut client = self.platform_client();
-            let response = tokio::select! {
-                biased;
-                () = cancellation.cancelled() => return Err(cancelled_error()),
-                result = tokio::time::timeout(self.operation_timeout, client.check_health(request)) => {
-                    result.map_err(|_| timeout_error("checking Agent health"))?.map_err(normalize_status)?
-                }
-            };
-            if response.into_inner().healthy {
-                Ok(())
-            } else {
-                Err(RuntimeCapabilityError::new(
-                    RuntimeErrorKind::Unavailable,
-                    "Agent health check failed",
-                    true,
-                ))
-            }
-        })
     }
 }
 

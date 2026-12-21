@@ -29,6 +29,7 @@ struct DockerState {
     calls: AtomicUsize,
     policy_memory_bytes: AtomicUsize,
     fail_network_inspection: std::sync::atomic::AtomicBool,
+    hold_ping: std::sync::atomic::AtomicBool,
     hold_network: std::sync::atomic::AtomicBool,
     inspecting: tokio::sync::Notify,
     resume_inspect: tokio::sync::Notify,
@@ -130,7 +131,12 @@ async fn mock_docker(
     }
     let result=match path.as_str() {
         "/version"|"/v1.49/version" => json!({"Version":"28.0.0","ApiVersion":"1.49","MinAPIVersion":"1.41","Os":"linux","Arch":"amd64","Components":[{"Name":"BuildKit","Version":"v0.20.0"}]}),
-        "/_ping"|"/v1.49/_ping"=>return "OK".into_response(),
+        "/_ping"|"/v1.49/_ping"=> {
+            if state.hold_ping.swap(false,Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            return "OK".into_response()
+        },
         "/v1.49/info" => json!({"ID":"admission-fixture","MemoryLimit":true,"Swarm":{"NodeID":"manager","ControlAvailable":true}}),
         "/v1.49/nodes" => json!([{"ID":"manager", "Description":{"Platform":{"OS":"linux"},"Engine":{"EngineVersion":"28.0.0"}}}]),
         "/v1.49/volumes/create" => {
@@ -219,6 +225,34 @@ fn signed<T: Message>(
             .insert_bin(name, MetadataValue::from_bytes(bytes));
     }
     request
+}
+
+#[tokio::test]
+async fn health_stream_rechecks_docker_and_discards_stalled_probes() {
+    use citadel_platforms::PlatformHealthPort;
+    let host = Harness::start().await;
+    let client = AgentClient::connect(
+        &host.address,
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
+        Duration::from_secs(2),
+        true,
+    )
+    .await
+    .unwrap();
+    let token = CancellationToken::new();
+    client.probe(&token).await.unwrap();
+    host.state.hold_ping.store(true, Ordering::SeqCst);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), client.probe(&token))
+            .await
+            .is_err()
+    );
+    assert!(!host.state.hold_ping.load(Ordering::SeqCst));
+    client.probe(&token).await.unwrap();
+    host.stop.cancel();
+    assert!(client.probe(&token).await.is_err());
 }
 
 #[tokio::test]
@@ -379,7 +413,7 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
         }
     }
     // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 83);
+    assert_eq!(count, 84);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 

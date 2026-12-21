@@ -96,7 +96,22 @@ impl PostgresEdgeStore {
     pub async fn status(&self, target: &EdgeTarget) -> Result<EdgeStatus, EdgeStoreError> {
         let mut tx = self.pool.begin().await?;
         validate_target(&mut tx, target).await?;
-        let result: EdgeStatusRow = sqlx::query_as("SELECT COALESCE(CASE WHEN b.revokedatutc IS NOT NULL THEN 'Revoked' WHEN b.lastheartbeatatutc < now()-interval '90 seconds' THEN 'Offline' ELSE b.connectionstatus END,'PendingEnrollment') AS connection_status, b.lastconnectedatutc AS last_connected_at_utc,b.lastdisconnectedatutc AS last_disconnected_at_utc,b.lastheartbeatatutc AS last_heartbeat_at_utc,b.lastseenversion AS last_seen_version,b.lastseenhostname AS last_seen_hostname,left(b.agentfingerprint,20) AS agent_fingerprint,b.protocolversion AS protocol_version,b.revokedatutc AS revoked_at_utc,(SELECT max(expiresatutc) FROM edgeagentenrollments WHERE resourceid=$1 AND resourcetype=$2 AND usedatutc IS NULL AND revokedatutc IS NULL AND expiresatutc>now()) AS enrollment_expires_at_utc FROM (SELECT 1) seed LEFT JOIN LATERAL (SELECT * FROM edgeagentbindings WHERE resourceid=$1 AND resourcetype=$2 AND dockernodeid IS NULL ORDER BY createdatutc DESC LIMIT 1) b ON true")
+        let result: EdgeStatusRow = sqlx::query_as(
+            "SELECT CASE WHEN b.revokedatutc IS NOT NULL THEN 'Revoked'
+                         WHEN b.firstenrolledatutc IS NULL THEN 'PendingEnrollment'
+                         WHEN b.lastheartbeatatutc < now()-interval '90 seconds' THEN 'Offline'
+                         ELSE b.connectionstatus END AS connection_status,
+                    b.lastconnectedatutc AS last_connected_at_utc,b.lastdisconnectedatutc AS last_disconnected_at_utc,
+                    b.lastheartbeatatutc AS last_heartbeat_at_utc,b.lastseenversion AS last_seen_version,
+                    b.lastseenhostname AS last_seen_hostname,left(b.agentfingerprint,20) AS agent_fingerprint,
+                    b.protocolversion AS protocol_version,b.revokedatutc AS revoked_at_utc,
+                    (SELECT max(expiresatutc) FROM edgeagentenrollments
+                     WHERE resourceid=$1 AND resourcetype=$2 AND revokedatutc IS NULL AND expiresatutc>now()
+                       AND ((b.id IS NULL AND usedatutc IS NULL)
+                         OR (b.firstenrolledatutc IS NULL AND id=b.id))) AS enrollment_expires_at_utc
+             FROM (SELECT 1) seed LEFT JOIN LATERAL
+                 (SELECT * FROM edgeagentbindings WHERE resourceid=$1 AND resourcetype=$2
+                  AND dockernodeid IS NULL ORDER BY createdatutc DESC LIMIT 1) b ON true")
             .bind(target.resource_id).bind(resource_type(target)).fetch_one(&mut *tx).await?;
         tx.commit().await?;
         Ok(EdgeStatus {
@@ -123,20 +138,47 @@ impl PostgresEdgeStore {
             .execute(&mut *transaction)
             .await?;
         validate_target(&mut transaction, target).await?;
-        let revoked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edgeagentbindings WHERE resourceid=$1 AND resourcetype=$2 AND dockernodeid IS NULL AND revokedatutc IS NOT NULL)")
-            .bind(target.resource_id).bind(resource_type(target)).fetch_one(&mut *transaction).await?;
-        if revoked {
-            return Err(EdgeStoreError::Unauthorized);
-        }
+        // A pending Agent already owns its key and daemon. Refresh only the
+        // credential for that exact binding. Serialize with the first heartbeat.
+        let binding: Option<(Uuid, bool, bool)> = sqlx::query_as(
+            "SELECT id, revokedatutc IS NOT NULL, firstenrolledatutc IS NOT NULL
+             FROM edgeagentbindings WHERE resourceid=$1 AND resourcetype=$2
+               AND dockernodeid IS NULL ORDER BY createdatutc DESC LIMIT 1 FOR UPDATE",
+        )
+        .bind(target.resource_id)
+        .bind(resource_type(target))
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let id = match binding {
+            Some((_, true, _)) => return Err(EdgeStoreError::Unauthorized),
+            Some((_, _, true)) => {
+                return Err(EdgeStoreError::Invalid(
+                    "This Agent is already enrolled. Reconnect with its saved identity and key.",
+                ));
+            }
+            Some((id, _, _)) => id,
+            None => Uuid::now_v7(),
+        };
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes)
             .map_err(|_| EdgeStoreError::Invalid("Could not generate enrollment credential."))?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
-        let id = Uuid::now_v7();
         let expires = Utc::now() + chrono::Duration::hours(24);
-        sqlx::query("INSERT INTO edgeagentenrollments(id,platformid,resourceid,resourcetype,tokenhash,expiresatutc,createdbyactorid) VALUES($1,$2,$3,$4,$5,$6,$7)")
+        if binding.is_some() {
+            let replaced = sqlx::query(
+                "UPDATE edgeagentenrollments SET tokenhash=$2,expiresatutc=$3,createdbyactorid=$4,createdatutc=now()
+                 WHERE id=$1 AND usedatutc IS NOT NULL AND revokedatutc IS NULL
+                   AND resourceid=$5 AND resourcetype=$6")
+                .bind(id).bind(token_hash(&token)).bind(expires).bind(actor_id)
+                .bind(target.resource_id).bind(resource_type(target)).execute(&mut *transaction).await?;
+            if replaced.rows_affected() != 1 {
+                return Err(EdgeStoreError::Unauthorized);
+            }
+        } else {
+            sqlx::query("INSERT INTO edgeagentenrollments(id,platformid,resourceid,resourcetype,tokenhash,expiresatutc,createdbyactorid) VALUES($1,$2,$3,$4,$5,$6,$7)")
             .bind(id).bind(target.platform_id).bind(target.resource_id).bind(resource_type(target))
             .bind(token_hash(&token)).bind(expires).bind(actor_id).execute(&mut *transaction).await?;
+        }
         transaction.commit().await?;
         Ok((id, token, expires))
     }
@@ -454,12 +496,35 @@ impl PostgresEdgeStore {
     ) -> Result<(), EdgeStoreError> {
         let mut tx = self.pool.begin().await?;
         if binding.target.node_id.is_none() {
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('citadel-platform-registration'))")
-                .execute(&mut *tx)
-                .await?;
-            validate_target(&mut tx, &binding.target).await?;
-            if binding.target.resource_type == 0 {
-                claim_daemon(&mut tx, &binding.target, &binding.daemon_id).await?;
+            if binding.target.resource_type == 1 {
+                // Pool Agents do not claim a Platform daemon.
+                sqlx::query(
+                    "SELECT id FROM buildagentpools WHERE id=$1 AND provider='SelfManagedVm'
+                    AND archivedat IS NULL AND enabled AND COALESCE(providerspec->>'ConnectionMode',
+                    providerspec->>'connectionMode')='EdgeAgent' FOR SHARE",
+                )
+                .bind(binding.target.resource_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(EdgeStoreError::Unauthorized)?;
+            } else {
+                // Existing ownership needs only a lock on this Platform. Never
+                // take a row lock before the global lock on the claim path.
+                let owned = sqlx::query("SELECT id FROM platforms WHERE id=$1 AND connectortype='EdgeAgent'
+                    AND platformdescriptor::jsonb->>'daemonId'=$2
+                    AND NOT EXISTS (SELECT 1 FROM platforms WHERE id<>$1 AND platformdescriptor::jsonb->>'daemonId'=$2)
+                    FOR SHARE")
+                    .bind(binding.target.platform_id).bind(&binding.daemon_id)
+                    .fetch_optional(&mut *tx).await?;
+                if owned.is_none() {
+                    sqlx::query(
+                        "SELECT pg_advisory_xact_lock(hashtext('citadel-platform-registration'))",
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                    validate_target(&mut tx, &binding.target).await?;
+                    claim_daemon(&mut tx, &binding.target, &binding.daemon_id).await?;
+                }
             }
         }
         // Record the current Task only after signature proof, including a rollout

@@ -13,6 +13,11 @@ Search by network, driver, subnet, Node, or known workload name. Use **Driver**,
 **Scope**, and **Usage** filters to narrow the list, and **Columns** to choose
 visible details. Turn off **Show system networks** to hide Docker's built-in networks.
 
+Select **Used by** to sort by the count shown for each network. Depending on the
+available information, this can be connected containers, observed services, or
+saved references. Labels without a count, such as **In use** and **Unknown**,
+stay after the numeric results.
+
 Select a network to see its addresses, connected containers, and configured
 workloads. **Configured workloads** shows saved references even when a workload
 is stopped. The open sheet refreshes when those references change in the list.

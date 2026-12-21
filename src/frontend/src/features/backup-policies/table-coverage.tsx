@@ -1,14 +1,15 @@
 import { EmptyValue } from '@/features/tags/components';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import SortableCell from '@/components/custom/sortable-cell';
+import { StockFeatures, ColumnDef, sortFn_basic } from '@tanstack/react-table';
 import { BackupCoverageStatus, ResourceBackupSummaryView } from '@/api/generated/api.types';
 import { backupStatusOptions } from './coverage-status-options';
 import { DatabaseBackup } from 'lucide-react';
 import { ResourceFilterChip, ResourceFilterDropdown } from '@/components/custom/resource-filter';
 import { CommandGroup, CommandItem } from '@/components/ui/command';
 import { Button } from '@/components/ui/button';
-import { backupSummaryStatus, type BackupCoverageState } from './coverage';
+import { backupCoverageRank, backupSummaryStatus, type BackupCoverageState } from './coverage';
 import { ResourceBackupIndicator } from './resource-backup-indicator';
 import { ResourceBackupSource } from './resource-backup-summary';
 
@@ -115,8 +116,10 @@ export function backupColumn<T extends object>(
 ): ColumnDef<StockFeatures, T> {
   return {
     id: 'backup',
-    header: 'Backup',
-    accessorFn: (row) => backupSummaryStatus(target(row)?.coverage),
+    header: ({ column }) => <SortableCell cellName="Backup" column={column} />,
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
+    accessorFn: (row) => backupCoverageRank(target(row)?.coverage),
     cell: ({ row }) => {
       const value = target(row.original);
       return value ? <ResourceBackupCell {...value} /> : <EmptyValue centered className="size-6" />;

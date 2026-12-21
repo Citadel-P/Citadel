@@ -425,8 +425,11 @@ impl PostgresStackRepository {
             let source = source
                 .map(StackReleaseSource::to_storage_value)
                 .transpose()?;
-            let stored_spec = seal_spec(self.protector.as_deref(), claim.spec.to_storage_value()?)
-                .map_err(storage)?;
+            let stored_spec = store_spec(
+                self.protector.as_deref(),
+                &claim.spec,
+                &row.try_get("spec").map_err(storage)?,
+            )?;
             let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=$6 WHERE id=$1 AND stackid=$2 AND status='Applying'")
                 .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(source).bind(&stored_spec)
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();

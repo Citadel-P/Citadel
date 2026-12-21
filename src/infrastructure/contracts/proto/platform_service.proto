@@ -12,6 +12,8 @@ service PlatformService {
     rpc UpdateAgent (UpdateAgentRequest) returns (UpdateAgentResponse);
     rpc GetPlatformInfo (google.protobuf.Empty) returns (citadel.shared_models.v1.PlatformInfoResponse);
     rpc CheckHealth (google.protobuf.Empty) returns (CheckHealthResponse);
+    // Each empty message requests one fresh Docker probe. No background polling.
+    rpc StreamHealth (stream google.protobuf.Empty) returns (stream CheckHealthResponse);
     rpc Prune (PruneRequest) returns (PruneResponse);
 
     rpc StreamPlatformStats (PlatformStatsRequest) returns (stream PlatformStatsResponse);

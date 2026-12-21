@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { instanceSecurity as snapshot } from '@/test/factories/instance';
 import { renderCitadel } from '@/test/render-citadel';
@@ -22,10 +22,17 @@ function withInventory(platforms: PlatformView[], platformsLive = true) {
 
 const endpoint = 'http://localhost/api/v1/instance/security';
 
+const poolsEndpoint = 'http://localhost/api/v1/buildAgentPools';
+
+beforeEach(() => {
+  server.use(http.get(poolsEndpoint, () => HttpResponse.json({ pools: [], capabilities: {} })));
+});
+
 it('separates negotiated API evidence, running policy, backend TLS and key sources', async () => {
   server.use(http.get(endpoint, () => HttpResponse.json({ ...snapshot, requireDirectAgentHttps: true })));
   const { user, container } = renderCitadel(withInventory([direct, edge]));
-  expect(await screen.findByText(/0 to review · 0 unknown/)).toBeVisible();
+  expect(await screen.findByRole('button', { name: /Direct Agents/ })).toHaveTextContent('HTTPS required');
+  expect(screen.queryByText(/needs? attention/)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Refresh/ })).not.toBeInTheDocument();
   expect(container.querySelector('time')).toBeNull();
   expect(screen.queryByText('TLS_AES_256_GCM_SHA384')).not.toBeInTheDocument();
@@ -37,7 +44,8 @@ it('separates negotiated API evidence, running policy, backend TLS and key sourc
   expect(screen.getByText('verify-full')).toBeVisible();
   expect(screen.getByText('TLSv1.3')).toBeVisible();
   expect(screen.getByText('Presented')).toBeVisible();
-  expect(screen.getByText('HTTPS required')).toBeVisible();
+  expect(screen.getAllByText('HTTPS required')).toHaveLength(2);
+  expect(screen.queryByText('Configured')).not.toBeInTheDocument();
   expect(screen.getByText('Environment')).toBeVisible();
   expect(screen.getByText('Data directory')).toBeVisible();
 });
@@ -52,7 +60,7 @@ it('keeps an unseen proxy hop and an unavailable database sample unknown, then c
   const { user } = renderCitadel(withInventory([direct, edge]), {
     groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
   });
-  expect(await screen.findByText(/1 to review · 2 unknown/)).toBeVisible();
+  expect(await screen.findByText(/1 setting needs attention · 2 checks unavailable/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'API connection guide' })).toHaveAttribute(
     'href',
     'https://docs.citadelplane.com/operations/tls-and-secure-agent-transport/#recommended-reverse-proxy',
@@ -86,7 +94,7 @@ it('links each check directly to its guide and explains how to change the runnin
     ),
   );
   const { user } = renderCitadel(withInventory([direct, edge]));
-  expect(await screen.findByText(/4 to review · 0 unknown/)).toBeVisible();
+  expect(await screen.findByText(/4 settings need attention/)).toBeVisible();
   const tls = 'operations/tls-and-secure-agent-transport/';
   for (const [title, page] of Object.entries({
     PostgreSQL: 'reference/environment-variables/#database-and-persistent-paths',
@@ -99,6 +107,10 @@ it('links each check directly to its guide and explains how to change the runnin
     expect(link).toHaveAttribute('href', 'https://docs.citadelplane.com/' + page);
     expect(link).toHaveAttribute('target', '_blank');
   }
+  expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('Hostname unverified');
+  expect(screen.getByRole('button', { name: /Direct Agents/ })).toHaveTextContent('HTTP allowed');
+  expect(screen.getByRole('button', { name: /Edge Agent endpoint/ })).toHaveTextContent('HTTP');
+  expect(screen.queryByText('Review')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /PostgreSQL/ }));
   expect(screen.getByText(/does not verify the server name/)).toBeVisible();
   expect(screen.getByText(/sslmode=verify-full/)).toBeVisible();
@@ -120,26 +132,35 @@ it('keeps a classical handshake and file-backed keys informational when the data
     ),
   );
   renderCitadel(withInventory([]));
-  expect(await screen.findByText(/1 to review · 0 unknown/)).toBeVisible();
+  expect(await screen.findByText(/1 setting needs attention/)).toBeVisible();
   expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('without TLS');
   expect(screen.getByRole('button', { name: /API connection/ })).toHaveTextContent('TLS 1.3 · X25519');
-  expect(screen.getByRole('button', { name: /Encryption and signing keys/ })).toHaveTextContent('Information');
+  expect(screen.getByRole('button', { name: /Encryption and signing keys/ })).toHaveTextContent('Data directory');
 });
 
-it('keeps policy visible without Platform entries, including Build Pool-only deployments', async () => {
-  server.use(http.get(endpoint, () => HttpResponse.json(snapshot)));
+it('keeps unused policies in details and out of the overview and its count', async () => {
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...snapshot,
+        databaseSslMode: 'disable',
+        configuration: { ...snapshot.configuration, edgeHttps: false },
+      }),
+    ),
+  );
   const { user, rerender } = renderCitadel(withInventory([]));
-  expect(await screen.findByText(/1 to review · 0 unknown/)).toBeVisible();
-  expect(screen.getByText(/including Build Pool Agents/)).toBeVisible();
+  expect(await screen.findByText('1 setting needs attention')).toBeVisible();
+  expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('TLS disabled');
+  expect(screen.queryByRole('button', { name: /Direct Agents|Edge Agent endpoint/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Technical details' }));
   expect(screen.getByText('HTTP permitted')).toBeVisible();
   expect(screen.getByText('Edge public URL')).toBeVisible();
-  rerender(withInventory([local]));
-  expect(screen.getByText(/1 to review · 0 unknown/)).toBeVisible();
-  expect(screen.queryByRole('link', { name: /View platform security/ })).not.toBeInTheDocument();
+  rerender(withInventory([local, { ...direct, status: 'Offline' } as PlatformView]));
+  expect(screen.getByText('1 setting needs attention')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Direct Agents|Edge Agent endpoint/ })).not.toBeInTheDocument();
 });
 
-it('keeps review counts and reports unknown coverage until inventory reconnects', async () => {
+it('drops stale Agent rows and recomputes attention counts after reconnect', async () => {
   server.use(
     http.get(endpoint, () =>
       HttpResponse.json({
@@ -149,11 +170,45 @@ it('keeps review counts and reports unknown coverage until inventory reconnects'
     ),
   );
   const { rerender } = renderCitadel(withInventory([direct, edge]));
-  expect(await screen.findByText(/2 to review · 0 unknown/)).toBeVisible();
+  expect(await screen.findByText('2 settings need attention')).toBeVisible();
   rerender(withInventory([direct, edge], false));
-  expect(screen.getByText(/2 to review · 1 unknown · Platform inventory unavailable/)).toBeVisible();
+  expect(screen.getByText('Platform inventory unavailable')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Direct Agents|Edge Agent endpoint/ })).not.toBeInTheDocument();
+  rerender(withInventory([edge]));
+  expect(screen.getByText('1 setting needs attention')).toBeVisible();
   rerender(withInventory([]));
-  expect(screen.getByText(/2 to review · 0 unknown/)).toBeVisible();
+  expect(screen.queryByText(/needs? attention|inventory unavailable/)).not.toBeInTheDocument();
+});
+
+it('counts live Edge Build Pools without mistaking validation for a live Direct Agent', async () => {
+  const pool = { id: 'p1', name: 'Builder', enabled: true, connectionStatus: 'Connected' };
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({ ...snapshot, configuration: { ...snapshot.configuration, edgeHttps: false } }),
+    ),
+    http.get(poolsEndpoint, () =>
+      HttpResponse.json({
+        pools: [pool, { id: 'p2', enabled: true, lastValidationStatus: 'Ready' }],
+        capabilities: {},
+      }),
+    ),
+  );
+  const fake = new FakeRealtimeConnection();
+  const { user } = renderCitadel(withInventory([local]), {
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+  const button = await screen.findByRole('button', { name: /Edge Agent endpoint/ });
+  expect(button).toHaveTextContent('1 connected Build Pool');
+  expect(screen.queryByRole('button', { name: /Direct Agents/ })).not.toBeInTheDocument();
+  await user.click(button);
+  expect(screen.getByText(/Connected Build Pools · Builder/)).toBeVisible();
+  act(() => fake.reconnecting());
+  expect(screen.queryByRole('button', { name: /Edge Agent endpoint/ })).not.toBeInTheDocument();
+  act(() => fake.reconnected());
+  expect(await screen.findByRole('button', { name: /Edge Agent endpoint/ })).toBeVisible();
+  act(() => fake.emit('BuildAgentPoolInfoUpdated', { ...pool, connectionStatus: 'Offline' }, 'update'));
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Edge Agent endpoint/ })).not.toBeInTheDocument());
+  expect(screen.queryByText(/needs attention/)).not.toBeInTheDocument();
 });
 
 it('links each expanded Agent check to only its online Platforms and removes stale links', async () => {

@@ -136,9 +136,15 @@ impl EdgeError {
 
 pub use citadel_platforms::edge_management::EdgeTarget;
 
+#[derive(Default)]
+struct Sessions {
+    active: HashMap<EdgeTarget, Arc<EdgeSession>>,
+    accepting: HashMap<EdgeTarget, Arc<EdgeSession>>,
+}
+
 #[derive(Clone)]
 pub struct EdgeRegistry {
-    sessions: Arc<Mutex<HashMap<EdgeTarget, Arc<EdgeSession>>>>,
+    sessions: Arc<Mutex<Sessions>>,
     // Across all sessions, not a per-node multiplier. Slow consumers fail
     // explicitly instead of retaining an unbounded log/backup output backlog.
     output_budget: Arc<Semaphore>,
@@ -157,23 +163,24 @@ impl Default for EdgeRegistry {
 }
 impl EdgeRegistry {
     pub fn disconnect_platform(&self, id: Uuid) {
-        self.sessions
-            .lock()
-            .expect("Edge registry lock poisoned")
-            .retain(|target, session| {
-                if target.resource_type == 0 && target.platform_id == id {
-                    session.close();
-                    false
-                } else {
-                    true
-                }
-            });
+        let mut sessions = self.sessions.lock().expect("Edge registry lock poisoned");
+        let keep = |target: &EdgeTarget, session: &mut Arc<EdgeSession>| {
+            if target.resource_type == 0 && target.platform_id == id {
+                session.close();
+                false
+            } else {
+                true
+            }
+        };
+        sessions.accepting.retain(keep);
+        sessions.active.retain(keep);
     }
 
     pub fn current_sessions(&self) -> Vec<Arc<EdgeSession>> {
         self.sessions
             .lock()
             .expect("Edge registry lock poisoned")
+            .active
             .values()
             .filter(|session| !session.is_closed())
             .cloned()
@@ -184,8 +191,24 @@ impl EdgeRegistry {
         target: EdgeTarget,
         agent_id: Uuid,
     ) -> Result<(Arc<EdgeSession>, EdgeOutbound), EdgeError> {
+        let (session, outbound) = self.prepare(target, agent_id)?;
+        self.activate(&session)?;
+        Ok((session, outbound))
+    }
+
+    pub(super) fn prepare(
+        &self,
+        target: EdgeTarget,
+        agent_id: Uuid,
+    ) -> Result<(Arc<EdgeSession>, EdgeOutbound), EdgeError> {
         let mut sessions = self.sessions.lock().expect("Edge registry lock poisoned");
-        if let Some(previous) = sessions.get(&target)
+        if sessions.accepting.contains_key(&target) {
+            return Err(EdgeError::new(
+                Code::AlreadyExists,
+                "Edge session acceptance in progress.",
+            ));
+        }
+        if let Some(previous) = sessions.active.get(&target)
             && target.node_id.is_some()
             && previous.agent_id != agent_id
             && !previous.is_closed()
@@ -196,7 +219,7 @@ impl EdgeRegistry {
             ));
         }
         let (outbound, receiver) = mpsc::channel(OUTBOUND_CAPACITY);
-        let connected_micros = sessions.get(&target).map_or_else(
+        let connected_micros = sessions.active.get(&target).map_or_else(
             || chrono::Utc::now().timestamp_micros(),
             |previous| {
                 chrono::Utc::now()
@@ -218,9 +241,7 @@ impl EdgeRegistry {
             transfer_budget: self.transfer_budget.clone(),
             control_budget: self.control_budget.clone(),
         });
-        if let Some(previous) = sessions.insert(target, session.clone()) {
-            previous.close();
-        }
+        sessions.accepting.insert(target, session.clone());
         Ok((
             session,
             EdgeOutbound {
@@ -230,10 +251,33 @@ impl EdgeRegistry {
             },
         ))
     }
+    pub(super) fn activate(&self, session: &Arc<EdgeSession>) -> Result<(), EdgeError> {
+        let mut sessions = self.sessions.lock().expect("Edge registry lock poisoned");
+        if !sessions
+            .accepting
+            .get(&session.target)
+            .is_some_and(|s| Arc::ptr_eq(s, session))
+        {
+            return Err(EdgeError::new(
+                Code::Unauthenticated,
+                "Edge session was revoked.",
+            ));
+        }
+        sessions.accepting.remove(&session.target);
+        if let Some(previous) = sessions
+            .active
+            .insert(session.target.clone(), session.clone())
+        {
+            previous.close();
+        }
+        Ok(())
+    }
+
     pub fn get(&self, target: &EdgeTarget) -> Result<Arc<EdgeSession>, EdgeError> {
         self.sessions
             .lock()
             .expect("Edge registry lock poisoned")
+            .active
             .get(target)
             .filter(|session| !session.is_closed())
             .cloned()
@@ -244,24 +288,23 @@ impl EdgeRegistry {
     }
     pub fn remove(&self, session: &Arc<EdgeSession>) -> bool {
         let mut sessions = self.sessions.lock().expect("Edge registry lock poisoned");
-        if sessions
-            .get(&session.target)
-            .is_some_and(|current| Arc::ptr_eq(current, session))
-        {
-            sessions.remove(&session.target);
-            session.close();
-            true
+        let matches = |s: &Arc<EdgeSession>| Arc::ptr_eq(s, session);
+        if sessions.accepting.get(&session.target).is_some_and(matches) {
+            sessions.accepting.remove(&session.target);
+        } else if sessions.active.get(&session.target).is_some_and(matches) {
+            sessions.active.remove(&session.target);
         } else {
-            false
+            return false;
         }
+        session.close();
+        true
     }
     pub fn disconnect(&self, target: &EdgeTarget) {
-        if let Some(session) = self
-            .sessions
-            .lock()
-            .expect("Edge registry lock poisoned")
-            .remove(target)
-        {
+        let mut sessions = self.sessions.lock().expect("Edge registry lock poisoned");
+        if let Some(session) = sessions.accepting.remove(target) {
+            session.close();
+        }
+        if let Some(session) = sessions.active.remove(target) {
             session.close();
         }
     }

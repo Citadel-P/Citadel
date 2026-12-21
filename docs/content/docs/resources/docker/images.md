@@ -10,6 +10,10 @@ copies stored on the host.
 Use **Columns** to choose the image details shown in the list. Your choices are
 remembered in this browser. On Swarm, check the **Node** before acting on an image.
 
+Select **Size** to sort by bytes, **Update status** to group matching labels,
+or **Used by** to sort by the total number of visible references across all
+categories. Unavailable counts stay last in both directions.
+
 ## Pull an image
 
 You need an online Platform, permission to pull images, and access to the

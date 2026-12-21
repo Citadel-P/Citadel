@@ -5,11 +5,13 @@ const transportGuide = 'https://docs.citadelplane.com/operations/tls-and-secure-
 type SecurityCheck = {
   title: string;
   status: 'Review' | 'Unknown' | 'TLS' | 'HTTPS' | 'Required' | 'Information';
+  label?: string;
   summary: string;
   guidance: string;
   guide: string;
   showRuntimeLink?: boolean;
   platforms?: PlatformView[];
+  pools?: string[];
 };
 
 function databaseCheck({ databaseSslMode: mode, databaseBackend: backend }: InstanceSecurityView): SecurityCheck {
@@ -21,6 +23,7 @@ function databaseCheck({ databaseSslMode: mode, databaseBackend: backend }: Inst
     return {
       ...database,
       status: 'Review',
+      label: mode === 'disable' ? 'TLS disabled' : 'Hostname unverified',
       summary: mode === 'disable' ? 'Core connects without TLS.' : 'Core does not verify the server name.',
       guidance:
         'For an external database, set sslmode=verify-full in CITADEL_DATABASE_URL. Use a matching hostname and trusted CA before restarting Core. The bundled database can stay on its private network.',
@@ -37,8 +40,9 @@ function databaseCheck({ databaseSslMode: mode, databaseBackend: backend }: Inst
   return {
     ...database,
     status: backend.encrypted ? 'TLS' : 'Review',
+    label: backend.encrypted ? 'TLS verified' : 'No TLS',
     summary: backend.encrypted
-      ? 'Full verification is configured. PostgreSQL reports TLS.'
+      ? 'Core verifies the server name. PostgreSQL reports TLS.'
       : 'PostgreSQL reports a connection without TLS.',
     guidance:
       'Core verifies its endpoint. If a pooler or proxy sits between Core and PostgreSQL, check its connection to the database separately.',
@@ -51,6 +55,7 @@ function apiCheck({ configuration, ingress }: InstanceSecurityView): SecurityChe
     return {
       title,
       status: 'Review',
+      label: 'HTTP',
       summary: !configuration.apiHttps ? 'The public API URL uses HTTP.' : 'This request reached Core over HTTP.',
       guidance:
         'Before exposing Core outside a trusted network, configure HTTPS at a reverse proxy or on Core. Check the public URL and sign-in redirects when you change it.',
@@ -61,7 +66,9 @@ function apiCheck({ configuration, ingress }: InstanceSecurityView): SecurityChe
     return {
       title,
       status: 'TLS',
-      summary: [ingress.version, ingress.keyExchange].filter(Boolean).join(' · '),
+      label: 'HTTPS',
+      summary:
+        [ingress.version, ingress.keyExchange].filter(Boolean).join(' · ') || 'Core received this request over TLS.',
       guidance:
         'This handshake covers the connection to Core. If a proxy opens a second TLS connection, check the client-facing handshake at the proxy.',
       guide: transportGuide + '#direct-core-tls',
@@ -81,7 +88,7 @@ function apiCheck({ configuration, ingress }: InstanceSecurityView): SecurityChe
   };
 }
 
-export type OnlineAgents = { direct: PlatformView[]; edge: PlatformView[] };
+type OnlineAgents = { direct: PlatformView[]; edge: PlatformView[]; edgePools: string[] };
 
 export function securityChecks(snapshot: InstanceSecurityView, agents: OnlineAgents): SecurityCheck[] {
   const { configuration, requireDirectAgentHttps } = snapshot;
@@ -93,39 +100,55 @@ export function securityChecks(snapshot: InstanceSecurityView, agents: OnlineAge
       platforms: agents.direct,
       showRuntimeLink: !requireDirectAgentHttps,
       status: requireDirectAgentHttps ? 'Required' : 'Review',
-      summary: requireDirectAgentHttps
-        ? 'Core requires HTTPS for Direct Agents.'
-        : 'Core permits HTTP for Direct Agents.',
+      label: requireDirectAgentHttps ? 'HTTPS required' : 'HTTP allowed',
+      summary: platformCount(agents.direct.length),
       guidance: requireDirectAgentHttps
-        ? 'Check the address and certificate for each Agent. The policy alone cannot confirm the handshake.'
-        : 'Signed requests over HTTP remain readable in transit. Move all Direct Agents and inbound Build Pool Agents to HTTPS before enabling Require HTTPS for Direct Agents. Restart Core to apply the policy.',
+        ? 'Core requires HTTPS for Direct Agents and inbound Build Pool Agents. Check each Agent’s address and certificate separately.'
+        : 'Move all Direct Agents and inbound Build Pool Agents to HTTPS before enabling Require HTTPS for Direct Agents. Restart Core to apply the policy.',
       guide: transportGuide + '#secure-a-regular-agent',
     });
   }
-  if (agents.edge.length) {
+  if (agents.edge.length || agents.edgePools.length) {
     checks.push({
       title: 'Edge Agent endpoint',
       platforms: agents.edge,
+      pools: agents.edgePools,
       status: edgeHttps ? 'HTTPS' : 'Review',
-      summary: edgeHttps ? 'The advertised Edge URL uses HTTPS.' : 'The advertised Edge URL uses HTTP.',
+      label: edgeHttps ? 'HTTPS URL' : 'HTTP URL',
+      summary: [
+        agents.edge.length && platformCount(agents.edge.length),
+        agents.edgePools.length &&
+          (agents.edgePools.length === 1
+            ? '1 connected Build Pool'
+            : agents.edgePools.length + ' connected Build Pools'),
+      ]
+        .filter(Boolean)
+        .join(' · '),
       guidance: edgeHttps
-        ? 'Check the platform’s Security tab for its current session. A proxy may terminate TLS before the connection reaches Core.'
-        : 'Use HTTPS for Edge traffic across untrusted networks. Configure TLS on Core or the proxy, then check the advertised URL and the URL used by each Agent.',
+        ? 'A proxy may terminate TLS before the connection reaches Core. Check the public certificate and the URL used by each Agent.'
+        : 'Configure HTTPS for Edge traffic across untrusted networks and check the URL used by each Agent.',
       guide: transportGuide + '#secure-an-edge-agent',
     });
   }
+  const mixed = externalEncryptionKey !== externalSigningKey;
   checks.push({
     title: 'Encryption and signing keys',
     status: 'Information',
-    summary:
-      externalEncryptionKey !== externalSigningKey
-        ? 'Core loads keys from the environment and data directory.'
-        : externalEncryptionKey
-          ? 'Core loads both keys from the environment.'
-          : 'Core loads both keys from the data directory.',
+    label: mixed ? 'Mixed sources' : externalEncryptionKey ? 'Environment' : 'Data directory',
+    summary: mixed
+      ? externalEncryptionKey
+        ? 'Encryption key in the environment, signing key in the data directory.'
+        : 'Encryption key in the data directory, signing key in the environment.'
+      : externalEncryptionKey
+        ? 'Back up both keys separately from the data volume.'
+        : 'Keep both keys with your data volume backup.',
     guidance:
       'Preserve the original encryption and JWT signing keys for recovery. Back up external values separately from the data volume and rehearse a restore.',
     guide: 'https://docs.citadelplane.com/operations/control-plane-recovery/#required-inputs',
   });
   return checks.sort((a, b) => Number(b.status === 'Review') - Number(a.status === 'Review'));
+}
+
+function platformCount(count: number) {
+  return count === 1 ? '1 online Platform' : count + ' online Platforms';
 }

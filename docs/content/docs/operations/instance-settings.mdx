@@ -25,14 +25,19 @@ a restart do not affect the results. The API handshake and database session
 describe the last read.
 
 Expand a row for guidance or select its guide link to open the relevant steps
-in a new tab. **Review** flags a setting to check in your deployment.
+in a new tab. The overview lists settings that need attention first. Each
+badge names the condition, such as **TLS disabled** or **HTTP allowed**.
 **Unknown** means Core lacks evidence for that connection.
 
-Direct and Edge checks show the running Core policies even when there are no
-Platforms or only Build Pools. If the live Platform inventory is unavailable,
-its coverage counts as **Unknown**. Expand a check to open the Security tab
-for an online Platform using that connector. Links require live inventory.
-Build Pool and individual Swarm node sessions are tracked separately.
+The Direct and Edge rows appear for online Platforms using those connectors.
+A connected Edge Build Pool also makes the Edge row visible. Inbound Build
+Pools report their last validation, which cannot establish a live connection.
+Check their Direct Agent policy under **Technical details**. Policies for
+unused connectors stay there and do not increase the attention count.
+
+Expand an Agent row to open the Security tab for an online Platform. Citadel
+hides stale links when live inventory is unavailable and restores them as
+connections return.
 
 - **PostgreSQL** compares Core's TLS policy with one backend session.
   [Verify an external PostgreSQL server](../reference/environment-variables.mdx#verify-an-external-postgresql-server)
@@ -54,9 +59,9 @@ Build Pool and individual Swarm node sessions are tracked separately.
   and JWT signing keys. Preserve the [required recovery inputs](control-plane-recovery.md#required-inputs)
   separately. The snapshot does not test your backup.
 
-Open **Technical details** to inspect the evidence. **Configured** describes
-running settings, **Observed** comes from Core's socket and **Reported** comes
-from PostgreSQL. A client certificate alone cannot establish how the database
+Open **Technical details** to inspect running settings and the source of each
+connection measurement. **Observed** comes from Core's socket and **Reported**
+comes from PostgreSQL. A client certificate alone cannot establish how the database
 authenticated Core. This check does not cover backup and restore tools.
 
 The hybrid label applies to the observed key exchange on that connection.

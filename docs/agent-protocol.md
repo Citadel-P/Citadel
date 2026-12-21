@@ -294,6 +294,19 @@ retains nonces through the last accepted timestamp second, and is capped at
 65,536 entries. A full cache rejects new requests rather than evicting a nonce
 that could still be replayed.
 
+The Direct listener admits eight openings at once. Up to 16 more can wait
+for 500 ms before the Agent returns `ResourceExhausted`. Waiting counts
+toward both the opening limit of ten seconds and any shorter RPC deadline.
+The permit covers opening authentication only.
+
+For Direct Platform health, Core signs the opening of a bidirectional
+`StreamHealth` RPC. Each request triggers a fresh Docker health check.
+Core keeps one probe outstanding per registered client and discards the
+stream if a probe fails or is cancelled. The Agent ends a stream after
+60 probes or 15 seconds without a request. The next probe opens a fresh
+stream. Core retains its five-second cadence, two-second probe timeout,
+two successes for recovery and three failures for loss of health.
+
 For interactive Exec, the first signed message must be `Open` and arrive within
 10 seconds. Authentication completes before Docker execution. Preserve the
 verified message when handing the stream to the handler; resize-first input
@@ -345,13 +358,20 @@ identity file. Keep both files across restarts. Corrupt state fails startup and
 is left untouched. A rejected reconnect preserves ordinary identity and key
 state, even if the spent token is still configured. A changed enrollment-token
 fingerprint at startup resets that state. If the first acceptance is lost, the
-same key can finish the pending enrollment with a fresh proof and the original
-unexpired, unrevoked token. Core matches the enrollment, target, daemon and
-profile and returns the original Agent ID. A Swarm node can also finish a
+same key can finish the pending enrollment with a fresh proof and a valid
+token. For a pending ordinary binding, authorized issuance replaces the
+token hash and expiry on the original enrollment under a binding row lock.
+This serializes with the first heartbeat. Core matches the enrollment, target,
+daemon and profile and returns the original Agent ID. A Swarm node can also finish a
 pending enrollment using its original key, a live cluster bootstrap and
 the same node and daemon. Core checks the current task with the manager
 again. The first authenticated heartbeat or signed reconnect records
 enrollment completion in the same database write and ends the retry window.
+
+Core routes commands to a replacement session only after its connection
+transaction commits. Acceptance has a ten-second timeout. An ordinary
+reconnect locks its own Platform or Build Pool. A Platform daemon claim
+requires the registration lock and a fresh ownership check.
 
 A Swarm node with a changed bootstrap includes its SHA-256 digest in the signed
 Hello. Only a proven revoked identity with matching node, daemon, cluster and

@@ -1473,9 +1473,35 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
     ));
     assert_eq!(platform_version().await.unwrap(), unchanged);
     assert!(Arc::ptr_eq(&registry.get(&target).unwrap(), &previous));
+    // A reconnect waits for durable acceptance without replacing the active
+    // session, and does not wait behind unrelated Platform registration.
+    let mut registration = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('citadel-platform-registration'))")
+        .execute(&mut *registration)
+        .await
+        .unwrap();
+    let mut blocked = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM edgeagentbindings WHERE resourceid=$1 FOR UPDATE")
+        .bind(target.resource_id)
+        .execute(&mut *blocked)
+        .await
+        .unwrap();
     let (send2, mut response2) =
         answer_challenge(&mut client, opening, |payload| key.sign(payload).unwrap()).await;
-    let accepted2 = match response2.message().await.unwrap().unwrap().body.unwrap() {
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), response2.message())
+            .await
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&registry.get(&target).unwrap(), &previous));
+    blocked.rollback().await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(3), response2.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    registration.rollback().await.unwrap();
+    let accepted2 = match message.body.unwrap() {
         core_envelope::Body::SessionAccepted(value) => value,
         _ => panic!("expected reconnect acceptance"),
     };
@@ -1983,6 +2009,44 @@ async fn lost_first_acceptance_requires_original_enrollment_key_and_daemon() {
             }
         }).await.unwrap();
         drop((sender, response));
+        sqlx::query("UPDATE edgeagentenrollments SET expiresatutc=now()-interval '1 minute' WHERE resourceid=$1")
+            .bind(target.resource_id).execute(&pool).await.unwrap();
+        let status = store.status(&target).await.unwrap();
+        assert_eq!(status.connection_status, "PendingEnrollment");
+        assert!(status.agent_fingerprint.is_some());
+        assert!(status.enrollment_expires_at_utc.is_none());
+        let (pending, replacement, _) = store
+            .create_enrollment(&target, SYSTEM_ACTOR_ID)
+            .await
+            .unwrap();
+        assert!(
+            store
+                .status(&target)
+                .await
+                .unwrap()
+                .enrollment_expires_at_utc
+                .is_some()
+        );
+        let (same, fresh, _) = store
+            .create_enrollment(&target, SYSTEM_ACTOR_ID)
+            .await
+            .unwrap();
+        assert_eq!(pending, same);
+        for stale in [request.enrollment_token.clone(), replacement] {
+            request.enrollment_token = stale;
+            let (_send, mut rejected) = answer_challenge(
+                &mut client,
+                envelope(agent_envelope::Body::EnrollmentRequest(request.clone())),
+                |msg| key.sign(msg).unwrap(),
+            )
+            .await;
+            assert!(matches!(
+                rejected.message().await.unwrap().unwrap().body,
+                Some(core_envelope::Body::SessionRejected(_))
+            ));
+        }
+        request.enrollment_token = fresh;
+        let opening = envelope(agent_envelope::Body::EnrollmentRequest(request.clone()));
         let restarted = SigningKey::from_bytes(&seed).unwrap();
         let other = SigningKey::from_bytes(&[6; 32]).unwrap();
         for wrong_key in [true, false] {
@@ -2074,9 +2138,12 @@ async fn lost_first_acceptance_requires_original_enrollment_key_and_daemon() {
         };
         assert_eq!(retry.agent_id, id.to_string());
         heartbeat.session_id = retry.session_id;
-        send.send(heartbeat).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !sqlx::query_scalar::<_, bool>(
+        // Whichever acquires the binding first, the first heartbeat must
+        // close the retry window for every credential.
+        let confirm = async {
+            send.send(heartbeat).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !sqlx::query_scalar::<_, bool>(
                 "SELECT firstenrolledatutc IS NOT NULL FROM edgeagentbindings WHERE resourceid=$1",
             )
             .bind(target.resource_id)
@@ -2086,9 +2153,25 @@ async fn lost_first_acceptance_requires_original_enrollment_key_and_daemon() {
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        })
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
+        };
+        let ((), replacement) =
+            tokio::join!(confirm, store.create_enrollment(&target, SYSTEM_ACTOR_ID));
+        let opening = match replacement {
+            Ok((_, token, _)) => {
+                request.enrollment_token = token;
+                envelope(agent_envelope::Body::EnrollmentRequest(request))
+            }
+            Err(_) => opening,
+        };
+        assert!(
+            store
+                .create_enrollment(&target, SYSTEM_ACTOR_ID)
+                .await
+                .is_err()
+        );
         let (_send, mut rejected) =
             answer_challenge(&mut client, opening, |msg| restarted.sign(msg).unwrap()).await;
         assert!(matches!(

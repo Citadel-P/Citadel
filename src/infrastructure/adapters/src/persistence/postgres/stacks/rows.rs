@@ -5,6 +5,24 @@ pub(super) fn read_spec(key: Protector<'_>, value: Value) -> Result<StackSpec, S
     StackSpec::from_storage_value(open_spec(key, value).map_err(storage)?)
 }
 
+// Keep the envelope from the locked release for unchanged webhook inputs.
+// Only a new secret (or explicit key rotation) needs new ciphertext.
+pub(super) fn store_spec(
+    key: Protector<'_>,
+    spec: &StackSpec,
+    previous: &Value,
+) -> Result<Value, StackError> {
+    let mut value = spec.to_storage_value()?;
+    if let Some(Value::String(secret)) = value.pointer_mut("/Webhook/Secret")
+        && let Some(Value::String(stored)) = previous.pointer("/Webhook/Secret")
+        && super::super::protected_fields::open(key, stored).map_err(storage)? == *secret
+    {
+        secret.clone_from(stored);
+        return Ok(value);
+    }
+    seal_spec(key, value).map_err(storage)
+}
+
 pub(super) fn map_stack(
     key: Protector<'_>,
     row: PgRow,

@@ -60,6 +60,15 @@ impl PlatformService for RejectingAgent {
         }
         Err(Status::permission_denied("fixture rejection"))
     }
+    type StreamHealthStream =
+        Pin<Box<dyn futures_util::Stream<Item = Result<CheckHealthResponse, Status>> + Send>>;
+    async fn stream_health(
+        &self,
+        _: Request<tonic::Streaming<()>>,
+    ) -> Result<Response<Self::StreamHealthStream>, Status> {
+        self.check_health(Request::new(())).await?;
+        unreachable!()
+    }
     async fn check_health(&self, _: Request<()>) -> Result<Response<CheckHealthResponse>, Status> {
         if self.delay {
             tokio::time::sleep(Duration::from_secs(3)).await;

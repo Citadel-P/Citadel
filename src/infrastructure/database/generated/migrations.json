@@ -2,7 +2,7 @@
   "schemaVersion": 4,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "f2a66c9749580a2ea1e3821afbfa334e93d6a27447160a01f2dc3f1d234c2416"
+    "sha256": "d03c5daf4dac89865627a3deb4237956b1023924e824139c992ec2ed445fd0f5"
   },
   "migrations": [
     {
@@ -33,7 +33,7 @@
       "id": "0004",
       "name": "mfa_recovery_key",
       "file": "0004_mfa_recovery_key.sql",
-      "sha256": "ce1d094f024853586e82612fd9cbe8825ff51a33f02d22f57dd1914f256d284e",
+      "sha256": "b85c02ba5836a1cf3f2ddb3329e60579d0c4cb3a1091c8d1532d9bf8258a3af0",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

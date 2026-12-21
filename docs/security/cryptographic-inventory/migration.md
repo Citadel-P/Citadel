@@ -129,7 +129,7 @@ Ed25519 alone and 168 µs for both signatures. Median verification was about
 from concurrent requests. ARM64 and sustained fleet load remain unmeasured.
 
 **Direct RPC comparison.** A Linux x86-64 loopback trial compared the
-classical pair at `8e418b90` with the current pair. Each used the release
+classical pair at `8e418b90` with the dual-signature pair before opening queueing was introduced. Each used the release
 Core client library and Agent in separate processes, a mock Docker endpoint
 and the same one-container inventory response. Both processes and the relay
 shared four logical CPUs on the i7-9750H. After one warmup, the relay counted
@@ -150,6 +150,11 @@ calls at concurrency 16 hit the Agent's eight-opening limit. All 1,024 calls
 at concurrency eight succeeded. Scheduling and competing builds varied across
 runs. Pooled bytes grew about 8.8 times in both comparisons, while the
 relative latency and rejection rates varied. Native ARM64 remains unmeasured.
+
+The Agent now briefly queues excess openings. Core reuses the registered
+Platform channel for Direct backup items and signs each new health stream.
+Each probe on that stream still checks Docker. See [Direct authentication](../../agent-protocol.md#direct-authentication)
+for the current limits. The table above measures inventory calls before these changes.
 
 Recovery preserves the signing root. [Provisioning](../../content/docs/operations/tls-and-secure-agent-transport.md#agent-authentication)
 changes for both paths. Enrollment requires a bearer or node bootstrap in addition to the signed challenge.

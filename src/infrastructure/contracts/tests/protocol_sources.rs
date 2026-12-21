@@ -42,7 +42,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "platform_service.proto",
             include_str!("../proto/platform_service.proto"),
-            "fda967113675c76d25bb5b8d2303ed130f995afb3c37bacef8248678f1ffb623",
+            "5684e43f6f758fe27854abc29727bdaf25185ca55f84669bb6bfd3fe6eb7dac3",
         ),
         (
             "container_service.proto",

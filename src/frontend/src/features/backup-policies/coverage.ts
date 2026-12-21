@@ -58,6 +58,23 @@ export function backupSummaryStatus(coverage?: BackupCoverageState | null): Back
   return coverage.status ?? 'Unavailable';
 }
 
+export function backupCoverageRank(coverage?: BackupCoverageState | null) {
+  switch (backupSummaryStatus(coverage)) {
+    case BackupCoverageStatus.Failed:
+      return 0;
+    case BackupCoverageStatus.Warning:
+      return 1;
+    case BackupCoverageStatus.Unprotected:
+      return 2;
+    case BackupCoverageStatus.Protected:
+      return 3;
+    case BackupCoverageStatus.NotApplicable:
+      return 4;
+    default:
+      return undefined;
+  }
+}
+
 export function backupCoverageMessages(coverage: ResourceBackupSummaryView): string[] {
   const messages = (coverage.reasons ?? [])
     .map((reason) => {

@@ -12,13 +12,11 @@ export type NodeScopedResource = {
 };
 
 export const createNodeResourceColumn = <T extends NodeScopedResource>(): ColumnDef<StockFeatures, T> => ({
-  accessorKey: 'nodeHostname',
+  id: 'nodeHostname',
+  accessorFn: (row) => row.nodeHostname ?? row.dockerNodeId ?? undefined,
+  sortUndefined: 'last',
   header: ({ column }) => <SortableCell cellName="Node" column={column} />,
   cell: ({ row }) => <NodeResourceCell resource={row.original} />,
-  sortFn: (rowA, rowB) =>
-    (rowA.original.nodeHostname ?? rowA.original.dockerNodeId ?? '').localeCompare(
-      rowB.original.nodeHostname ?? rowB.original.dockerNodeId ?? '',
-    ),
 });
 
 const NodeResourceCell = ({ resource }: { resource: NodeScopedResource }) => {

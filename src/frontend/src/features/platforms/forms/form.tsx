@@ -1,14 +1,8 @@
 import { resourceDetails } from '@/components/custom/resource-details';
-import {
-  AgentSetupView,
-  EdgeEnrollmentView,
-  EdgeStatusView,
-  PlatformConnectorType,
-  PlatformType,
-  PlatformView,
-} from '@/api/generated/api.types';
+import { AgentSetupView, PlatformConnectorType, PlatformType, PlatformView } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { EdgeEnrollment } from '@/components/custom/edge-enrollment';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import {
   defineField,
@@ -24,7 +18,7 @@ import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useMutate, useRead } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCheck, Clipboard, KeyRound, Loader2, PlugZap, RefreshCw, Server, ShieldCheck } from 'lucide-react';
+import { CheckCheck, Clipboard, PlugZap, RefreshCw, Server, ShieldCheck } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -127,7 +121,6 @@ export const PlatformForm = ({
   const isEdit = mode === 'edit';
   const formDisabled = disabled || Boolean(createdPlatform);
   const canGenerateEnrollment = Boolean(enrollmentPlatform?.id);
-  const isEnrolled = edgeStatus ? edgeStatus.connectionStatus !== 'PendingEnrollment' : false;
   const dockerCommand = enrollment?.instructions.dockerRunCommand ?? '';
   const rotateAgentHubKey = useCallback(async () => {
     await rotateAgentHubKeyAsync({});
@@ -317,9 +310,6 @@ export const PlatformForm = ({
                   id: 'enrollment',
                   label: 'Enrollment',
                   title: 'Enrollment',
-                  description: canGenerateEnrollment
-                    ? getEnrollmentDescription(isEnrolled)
-                    : 'Save this Edge Agent platform before generating enrollment instructions.',
                   items: [
                     defineField<PlatformFormInput, 'edgeEnrollmentAction'>({
                       key: 'edgeEnrollmentAction',
@@ -329,11 +319,11 @@ export const PlatformForm = ({
                       hideValidationMessage: true,
                       render: () =>
                         canGenerateEnrollment ? (
-                          <EnrollmentTokenField
+                          <EdgeEnrollment
+                            target="platform"
                             enrollment={enrollment}
                             edgeStatus={edgeStatus}
                             isEdgeStatusLoading={isEdgeStatusLoading}
-                            isEnrolled={isEnrolled}
                             isPending={isPending}
                             onRegenerate={regenerateEnrollment}
                           />
@@ -341,7 +331,7 @@ export const PlatformForm = ({
                           <EdgeEnrollmentPending />
                         ),
                     }),
-                    ...(enrollment
+                    ...(enrollment && edgeStatus?.connectionStatus === 'PendingEnrollment'
                       ? [
                           defineField<PlatformFormInput, 'edgeDockerCommand'>({
                             key: 'edgeDockerCommand',
@@ -382,7 +372,6 @@ export const PlatformForm = ({
       isAgentSetupLoading,
       isEdge,
       isEdgeStatusLoading,
-      isEnrolled,
       isEdit,
       isLocalConnectorDisabled,
       isPending,
@@ -427,51 +416,6 @@ const EdgeEnrollmentPending = () => (
     Save this Edge Agent platform to generate enrollment instructions.
   </div>
 );
-
-const EnrollmentTokenField = ({
-  enrollment,
-  edgeStatus,
-  isEdgeStatusLoading,
-  isEnrolled,
-  isPending,
-  onRegenerate,
-}: {
-  enrollment?: EdgeEnrollmentView;
-  edgeStatus?: EdgeStatusView;
-  isEdgeStatusLoading?: boolean;
-  isEnrolled: boolean;
-  isPending?: boolean;
-  onRegenerate: () => void;
-}) => {
-  const actionLabel = getEnrollmentActionLabel(Boolean(enrollment), isEnrolled);
-  const detail = getEnrollmentStatusDetail(enrollment, edgeStatus, isEnrolled);
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
-          <KeyRound className="mt-0.5 size-4 text-primary" />
-          <div className="grid gap-1 text-sm">
-            <div className="font-medium">
-              {edgeStatus?.connectionStatus ?? (isEdgeStatusLoading ? 'Loading status...' : 'Pending enrollment')}
-            </div>
-            {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
-          </div>
-        </div>
-
-        <Button
-          type="button"
-          className="w-fit"
-          variant={enrollment ? 'outline' : 'default'}
-          onClick={onRegenerate}
-          disabled={isPending || isEdgeStatusLoading}>
-          {(isPending || isEdgeStatusLoading) && <Loader2 className="size-4 animate-spin" />}
-          {actionLabel}
-        </Button>
-      </div>
-    </div>
-  );
-};
 
 const AgentPublicKeyField = ({
   value,
@@ -570,39 +514,6 @@ const SetupCommandEditor = ({ value, filename, onCopy }: { value: string; filena
       />
     </div>
   );
-};
-
-const getEnrollmentDescription = (isEnrolled: boolean) =>
-  isEnrolled
-    ? 'This platform is enrolled. Rotate the token only when replacing or re-enrolling the Edge Agent.'
-    : 'Generate a one-time token and run the generated Docker command on the target host.';
-
-const getEnrollmentStatusDetail = (
-  enrollment: EdgeEnrollmentView | undefined,
-  edgeStatus: EdgeStatusView | undefined,
-  isEnrolled: boolean,
-) => {
-  if (enrollment) {
-    return `Token expires ${formatDate(enrollment.expiresAtUtc)}. It is shown once.`;
-  }
-
-  if (edgeStatus?.enrollmentExpiresAtUtc) {
-    return `Active token expires ${formatDate(edgeStatus.enrollmentExpiresAtUtc)}. Generate a new token to show a fresh value.`;
-  }
-
-  return isEnrolled ? null : 'No token has been generated yet.';
-};
-
-const getEnrollmentActionLabel = (hasVisibleEnrollment: boolean, isEnrolled: boolean) => {
-  if (isEnrolled) return 'Rotate Enrollment Token';
-  if (hasVisibleEnrollment) return 'Generate New Token';
-
-  return 'Generate Enrollment Token';
-};
-
-const formatDate = (value: unknown) => {
-  if (!value) return '-';
-  return new Date(value as string).toLocaleString();
 };
 
 const platformTypeOptions = Object.entries(platformTypeInfo).map(([value, info]) => ({

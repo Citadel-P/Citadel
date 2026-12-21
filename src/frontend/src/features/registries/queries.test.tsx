@@ -28,7 +28,7 @@ it('refreshes filtered lists and only the edited Registry config before success 
     }),
   );
   function Probe() {
-    const list = useRegistryList({ query: { includeDisabled: true, tags: ['production'] } });
+    const { query: list } = useRegistryList({ query: { includeDisabled: true, tags: ['production'] } });
     const edited = useRegistryConfig('edited');
     const other = useRegistryConfig('other');
     const update = useUpdateRegistry();

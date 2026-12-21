@@ -3,7 +3,7 @@ import { EmptyValue } from '@/features/tags/components';
 import { DataTable } from '@/components/ui/data-table';
 import { NetworkView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic, sortFn_alphanumeric } from '@tanstack/react-table';
 import { truncate } from '@/lib/truncate';
 import { createContext, useCallback, useContext, useMemo, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -17,13 +17,14 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import type { DateTimeFormatter } from '@/lib/date-time';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { networkColumnsAtom, networkOptionalColumns } from './table-columns';
 import {
   networkAddresses,
   networkMapParams,
   networkProperties,
   networkRowId,
+  networkUsage,
   networkUsageLabel,
 } from './network-presentation';
 import { NetworkDetailsSheet } from './network-details-sheet';
@@ -120,26 +121,32 @@ const columns = (
   ...(showNode ? [createNodeResourceColumn<NetworkView>()] : []),
   {
     id: 'driver',
-    accessorFn: (network) => `${network.driver} / ${network.scope}`,
+    accessorFn: (network) => [network.driver, network.scope].filter(Boolean).join(' / ') || undefined,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Driver / scope" column={column} />,
-    cell: ({ row }) => (
-      <span>{[row.original.driver, row.original.scope].filter(Boolean).join(' / ') || <EmptyValue />}</span>
-    ),
+    cell: ({ row }) => <span>{row.getValue<string>('driver') || <EmptyValue />}</span>,
   },
   {
     id: 'subnets',
-    accessorFn: (network) => networkAddresses(network, 'subnet').join(', '),
+    accessorFn: (network) => networkAddresses(network, 'subnet').join(', ') || undefined,
+    sortFn: sortFn_alphanumeric,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Subnets" column={column} />,
     cell: ({ row }) => <AddressValues values={networkAddresses(row.original, 'subnet')} />,
   },
   {
     id: 'usage',
-    header: () => <span>Used by</span>,
+    accessorFn: (network) => networkUsage(network).count,
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
+    header: ({ column }) => <SortableCell cellName="Used by" column={column} />,
     cell: ({ row }) => <span className="text-muted-foreground">{networkUsageLabel(row.original)}</span>,
   },
   {
     id: 'properties',
-    accessorFn: (network) => networkProperties(network).join(', '),
+    accessorFn: (network) => networkProperties(network).join(', ') || undefined,
+    sortFn: sortFn_alphanumeric,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Properties" column={column} />,
     cell: ({ row }) => (
       <span className="text-muted-foreground">{networkProperties(row.original).join(' · ') || <EmptyValue />}</span>
@@ -147,13 +154,17 @@ const columns = (
   },
   {
     id: 'gateway',
-    accessorFn: (network) => networkAddresses(network, 'gateway').join(', '),
+    accessorFn: (network) => networkAddresses(network, 'gateway').join(', ') || undefined,
+    sortFn: sortFn_alphanumeric,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Gateway" column={column} />,
     cell: ({ row }) => <AddressValues values={networkAddresses(row.original, 'gateway')} />,
   },
   {
     id: 'ipRange',
-    accessorFn: (network) => networkAddresses(network, 'ipRange').join(', '),
+    accessorFn: (network) => networkAddresses(network, 'ipRange').join(', ') || undefined,
+    sortFn: sortFn_alphanumeric,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="IP range" column={column} />,
     cell: ({ row }) => <AddressValues values={networkAddresses(row.original, 'ipRange')} />,
   },
@@ -165,7 +176,9 @@ const columns = (
   },
   {
     id: 'created',
-    accessorKey: 'created',
+    accessorFn: (network) => parseCitadelDate(network.created)?.getTime(),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Created" column={column} />,
     cell: ({ row }) => <Timestamp value={row.original.created} formatDateTime={formatDateTime} />,
   },
