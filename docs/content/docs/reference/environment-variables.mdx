@@ -87,6 +87,9 @@ for details and how to turn checks on or off.
 
 ## Database and persistent paths
 
+For an external database, [verify the PostgreSQL server](#verify-an-external-postgresql-server)
+using a trusted certificate and a matching hostname.
+
 Core chooses its database connection in this order:
 
 1. `CITADEL_DATABASE_URL`, if set: a PostgreSQL URI (`postgres://` or `postgresql://`). A blank or malformed selected URI fails startup.
@@ -107,6 +110,48 @@ database password in `.env` does not reset the password of an existing database.
 Preserve original keys and verify the database target before
 [control-plane recovery](/operations/control-plane-recovery). A new Compose
 project does not isolate an external database configured by an override.
+
+### Verify an external PostgreSQL server
+
+Set `CITADEL_DATABASE_URL` in Core's environment with `sslmode=verify-full`.
+Use the DNS name on the server certificate. This example uses a private
+certificate authority (CA) and a placeholder password.
+
+```dotenv
+CITADEL_DATABASE_URL=postgresql://citadel:REPLACE_ME@db.example.org:5432/citadel?sslmode=verify-full&sslrootcert=/run/postgres/ca.pem
+```
+
+- Mount the CA bundle read-only at the absolute path visible to Core. For a
+  certificate trusted by the system, omit `sslrootcert`. Core adds a supplied
+  CA to its native roots. The PostgreSQL 19 tools use the supplied bundle
+  or the system store when `verify-full` has no explicit CA.
+- If PostgreSQL requires a client certificate, append
+  `&sslcert=/run/postgres/client.pem&sslkey=/run/postgres/client.key`.
+  Supply both files in PEM format. Keep the unencrypted private key readable
+  only by the Core user (mode `0600`). Percent-encode special characters in
+  the URI. Keep the complete URL private.
+- Use the same settings for migrations, backups and recovery. Mount the
+  files separately on a clean recovery host. Test a backup and restore into
+  an empty database before relying on the configuration.
+
+Set each TLS option once. A CA file requires `verify-full` or `verify-ca`.
+For `verify-ca`, Core requires an explicit CA file via `sslrootcert` or
+`PGSSLROOTCERT`. Mount it on the recovery host too. This mode skips the
+server name check.
+Core rejects `require` with a CA file because SQLx and the PostgreSQL tools
+would apply different certificate checks. A client certificate and key must
+be supplied together with `require`, `verify-ca` or `verify-full`. Use absolute
+paths. Core rejects duplicate or unknown SSL options.
+
+URL options take precedence over `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`
+and `PGSSLKEY` individually. With no TLS settings, Core keeps its existing
+plaintext connection and the backup tools keep their own negotiation defaults.
+For `require`, `verify-ca` and `verify-full`, backup and restore tools use TLS
+even when GSSAPI encryption is available.
+The packaged database needs no change. Only `verify-full` checks both the
+certificate chain and the server name. Core's browser HTTPS settings are
+independent of PostgreSQL.
+See [PostgreSQL certificate verification](https://www.postgresql.org/docs/19/libpq-ssl.html).
 
 ## Jobs and diagnostics
 
@@ -259,11 +304,11 @@ generates replacement keys.
 
 | Setting | Default / units |
 | --- | --- |
-| `CITADEL_CORE_AGENT_ADDRESS` / `CITADEL_CORE_AGENT_PRIVATE_KEY_PATH` | Optional pair; configure both together |
+| `CITADEL_CORE_AGENT_ADDRESS` / `CITADEL_CORE_AGENT_PRIVATE_KEY_PATH` | Configure both together or omit both. [Preserve the custom signing root separately](/operations/control-plane-recovery#custom-key-sources). |
 | `CITADEL_CORE_AGENT_TIMEOUT_SECONDS` | Required positive seconds when that pair is set |
 | <code id="citadel-core-agent-allow-insecure" className="scroll-mt-24">CITADEL_CORE_AGENT_ALLOW_INSECURE</code> | `true`; set `false` to require HTTPS |
-| `CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH` | Optional PEM trust bundle for Direct Agents |
-| `CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH` | Optional Core CA distributed to Swarm node agents |
+| `CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH` | Optional public PEM bundle for Direct Agents, up to 1 MiB |
+| `CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH` | Optional public PEM bundle for Swarm node Agents. Setup requires an HTTPS Edge URL and at most 1000 KiB of exported certificates |
 | <code id="citadel-edge-agent-image" className="scroll-mt-24">CITADEL_EDGE_AGENT_IMAGE</code> | Optional full image override |
 | `CITADEL_EDGE_AGENT_IMAGE_REPOSITORY` / `CITADEL_EDGE_AGENT_IMAGE_TAG` | `ghcr.io/citadel-p/citadel.agent` / current build version; used without the full-image override |
 | `CITADEL_EDGE_AGENT_SUPPORTED_NODE_ARCHITECTURE_<n>` | `amd64`, `arm64`; indices 0–31, numeric order, sparse indices allowed; blank/unknown values rejected |
@@ -295,7 +340,7 @@ and [TLS configuration](/operations/tls-and-secure-agent-transport).
 | --- | --- | --- |
 | `CITADEL_AGENT_MODE` | Unset selects Direct mode | Set `edge` only for an Edge Agent |
 | `CITADEL_AGENT_ID` | Required | Platform or dedicated Build Pool UUID from setup; remains stable when the address changes |
-| `CITADEL_CORE_PUBLIC_KEY` | Required | Base64 Ed25519 public key emitted by Core setup |
+| `CITADEL_CORE_PUBLIC_KEY` | Required | Base64 Ed25519 + ML-DSA-44 public key emitted by Core setup |
 | `CITADEL_AGENT_PORT` | `9000` | Agent listener port inside the container |
 | `CITADEL_AGENT_BUILD_SLOTS` | `2` | Complete build attempts on this Agent, including pushes; accepts 1–64 |
 | `CITADEL_AGENT_DATA_SLOTS` | `2` | Data operations including helper cleanup; accepts 1–64 |
@@ -320,7 +365,7 @@ the Direct-only identity, Core public-key, or listener TLS settings above.
 | `CITADEL_CORE_URL` | Required | Core's Edge gRPC URL; it can share the browser URL when a proxy routes gRPC to the Edge listener |
 | `CITADEL_EDGE_AGENT_PROFILE` | `edge-agent` | `edge-build-agent` selects a dedicated Build Pool Agent; Swarm node profiles are generated by Core |
 | `CITADEL_EDGE_ENROLLMENT_TOKEN` | Required for initial enrollment | Enrollment credential from Citadel; an enrolled Agent reconnects using its persisted identity |
-| `CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH` | Optional | PEM trust bundle for an HTTPS Core endpoint using a private CA |
+| `CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH` | Optional | Public PEM bundle for an HTTPS Core or proxy endpoint, up to 1 MiB |
 | `CITADEL_EDGE_AGENT_KEY_PATH` | `/app/data/edge-agent.key` | Persisted private-key path |
 | `CITADEL_EDGE_IDENTITY_PATH` | `/app/data/edge-agent.identity.json` | Persisted enrollment identity path |
 

@@ -45,6 +45,7 @@ it('groups backup choices and updates the accessible scope description when sele
   const { user } = renderCitadel(<BackupPolicyForm mode="add" />, { groups: { realtimeTransport: 'None' } });
   const trigger = screen.getByRole('combobox', { name: 'Back up' });
   expect(trigger).toHaveTextContent('Citadel system');
+  expect(screen.getByText(/custom Direct Agent signing key/i)).toBeVisible();
   expect(trigger).toHaveAccessibleDescription("Back up Citadel's database and recovery keys.");
 
   await user.click(trigger);

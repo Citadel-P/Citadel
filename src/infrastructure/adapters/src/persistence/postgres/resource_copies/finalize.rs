@@ -137,6 +137,7 @@ async fn create_destination(
         .await
         .map_err(deployments_creation_error)?,
         CopySpec::Stack(spec) => super::super::stacks::create_in_transaction(
+            None, // Configuration copies must be webhook-free.
             tx,
             access.actor,
             access.administrator,
@@ -158,6 +159,7 @@ async fn create_destination(
         .await
         .map_err(stacks_creation_error)?,
         CopySpec::SwarmService(spec) => super::super::swarm_services::create_in_transaction(
+            None, // Configuration copies must be webhook-free.
             tx,
             access.actor,
             access.administrator,

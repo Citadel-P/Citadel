@@ -402,3 +402,33 @@ it('keeps a completed build when the older history request finishes late', async
   expect(screen.queryByTitle('Cancel build')).toBeNull();
   expect(list).toHaveBeenCalledTimes(1);
 });
+
+it('sorts builds by the visible runner and last run time, with missing runs last', async () => {
+  const project = (name: string, runner: string, completedAt?: string) =>
+    ({
+      id: name,
+      name,
+      tagTemplates: ['latest'],
+      enabled: true,
+      branch: 'main',
+      imageRepository: name,
+      builderKind: BuildProjectBuilderKind.Platform,
+      platformId: name,
+      latestRun: completedAt
+        ? { status: 'Succeeded', queuedAt: '2026-09-22T10:00:00Z', completedAt, platformSnapshot: { name: runner } }
+        : null,
+    }) as AuthorizedProject;
+  const items = [
+    project('a', 'Zulu', '2026-09-22T10:03:00Z'),
+    project('b', 'Alpha', '2026-09-22T10:01:00Z'),
+    project('c', 'c'),
+  ];
+  const { user } = renderCitadel(<BuildsTable items={items} actions={{}} isLoading={false} />);
+  const order = () => screen.getAllByRole('link').map((link) => link.textContent);
+  await user.click(screen.getByTitle('Sort by Runner'));
+  expect(order()).toEqual(['b', 'c', 'a']);
+  await user.click(screen.getByTitle('Sort by Last run'));
+  expect(order()).toEqual(['b', 'a', 'c']);
+  await user.click(screen.getByTitle('Sort by Last run'));
+  expect(order()).toEqual(['a', 'b', 'c']);
+});

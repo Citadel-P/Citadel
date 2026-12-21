@@ -13,7 +13,8 @@ import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { parseCitadelDate } from '@/lib/date-time';
+import { StockFeatures, ColumnDef, sortFn_basic } from '@tanstack/react-table';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { displayList } from './shared';
@@ -31,9 +32,12 @@ export type ConfigSecretTableProps<T extends Resource> = {
 function driverColumn<T extends Resource>(kind: Kind, sortable: boolean): ColumnDef<StockFeatures, T> {
   const title = kind === 'secret' ? 'Driver' : sortable ? 'Templating' : 'Templating driver';
   return {
-    accessorKey: kind === 'config' ? 'templatingDriver' : 'driver',
+    id: kind === 'config' ? 'templatingDriver' : 'driver',
+    accessorFn: (item) =>
+      'templatingDriver' in item ? (item.templatingDriver ?? undefined) : (item.driver ?? 'Swarm'),
+    sortUndefined: 'last',
     header: sortable ? ({ column }) => <SortableCell cellName={title} column={column} /> : title,
-    cell: ({ getValue }) => getValue<string | null>() ?? (kind === 'config' ? <EmptyValue /> : 'Swarm'),
+    cell: ({ getValue }) => getValue<string | undefined>() ?? <EmptyValue />,
   };
 }
 
@@ -51,7 +55,8 @@ export function ConfigSecretTable<T extends Resource>({
     () => [
       selectionColumn<T>((item) => `Select ${item.name}`, `Select all ${kind}s`),
       {
-        accessorKey: 'name',
+        id: 'name',
+        accessorFn: (resource) => resource.name || resource.id.slice(0, 12),
         header: ({ column }) => <SortableCell cellName="Name" column={column} />,
         cell: ({ row }) => (
           <div className="flex min-w-0 items-center gap-2">
@@ -64,9 +69,20 @@ export function ConfigSecretTable<T extends Resource>({
         ),
       },
       driverColumn<T>(kind, true),
-      { id: 'services', header: 'Used by', cell: ({ row }) => displayList(row.original.serviceNames) },
       {
-        accessorKey: 'createdAt',
+        id: 'services',
+        accessorFn: (resource) => resource.serviceNames.length,
+        sortFn: (a, b, id) =>
+          a.getValue<number>(id) - b.getValue<number>(id) ||
+          displayList(a.original.serviceNames).localeCompare(displayList(b.original.serviceNames)),
+        header: ({ column }) => <SortableCell cellName="Used by" column={column} />,
+        cell: ({ row }) => displayList(row.original.serviceNames),
+      },
+      {
+        id: 'createdAt',
+        accessorFn: (resource) => parseCitadelDate(resource.createdAt)?.getTime(),
+        sortUndefined: 'last',
+        sortFn: sortFn_basic,
         header: ({ column }) => <SortableCell cellName="Created" column={column} />,
         cell: ({ row }) => <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />,
       },

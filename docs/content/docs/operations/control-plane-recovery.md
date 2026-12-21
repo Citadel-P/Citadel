@@ -4,18 +4,19 @@ description: "Back up and recover the Citadel database, keys, and control-plane 
 ---
 
 Citadel workload backups and recovery of Citadel itself are separate
-operations. A complete Citadel control-plane backup contains:
+operations. A complete recovery requires the bundle and any separately
+managed keys. Keep these items available together for each snapshot.
 
 - a PostgreSQL logical dump created with `pg_dump --format=custom`;
 - the JWT signing key;
 - the local secret-encryption key;
-- the Core-to-Agent Ed25519 private signing key (the public key is derived from it);
+- the 32-byte Core-to-Agent signing root (derives the Ed25519 and ML-DSA-44 keys);
 - a manifest listing any keys that must instead be recovered from external
   configuration.
 
 The database alone is not a usable control-plane backup. Losing the
-secret-encryption key makes stored local secrets and provider credentials
-undecryptable. Losing the Core Ed25519 private key prevents existing regular Agents
+secret-encryption key makes stored local secrets, provider credentials, webhook
+secrets and alert channel URLs unreadable. Losing the Core signing root prevents existing regular Agents
 from trusting Core requests.
 
 For an upgrade, create and export a bundle before replacing Core. For a lost or
@@ -65,16 +66,17 @@ to the Docker host even when Citadel marks containers as System.
 
 ## Current availability
 
-Citadel creates complete control-plane backup bundles from the **Citadel
-system** source in the backup-policy UI. Each restic snapshot contains a
-PostgreSQL custom-format dump, a recovery manifest, checksums, and every
-required file-backed recovery key.
+Select **Citadel system** in the backup-policy UI to back up the control plane.
+Each restic snapshot contains a PostgreSQL custom-format dump, a recovery
+manifest, checksums and any keys managed in the data volume. If you use custom paths,
+[check the key sources](#custom-key-sources) before relying on the backup.
 
 The Core executable includes an offline `restore-system` command. It validates
-the bundle inventory and checksums before restoring PostgreSQL in one transaction.
+the bundle inventory, checksums and field key ID before restoring PostgreSQL
+in one transaction. It then verifies encrypted records in the restored database.
 It requires the original secret-encryption key and explicit confirmation. It
-does not copy recovery keys into the data volume; the procedure below does that
-first. Test recovery before relying on it in production.
+does not copy recovery keys into the data volume. The procedure below installs
+them after a successful import. Test recovery before relying on it in production.
 
 ## Required inputs
 
@@ -89,7 +91,7 @@ agent/signing-key
 
 If `CITADEL_JWT_KEY` or `CITADEL_SECRETS_ENCRYPTION_KEY` is supplied by a secret manager or
 environment configuration, preserve that external value through the same
-secure system. It will not exist as a file in `/app/data`.
+secure system. A file left in `/app/data` can contain an older value.
 
 Also retain:
 
@@ -103,6 +105,30 @@ Also retain:
 Do not include Git caches, stack workspaces, scripts working directories,
 logs, or backup staging folders. Citadel rebuilds those from database state and
 the original external systems.
+
+### Custom key sources
+
+File-backed keys come from `CITADEL_BACKUPS_CORE_DATA_PATH`, which defaults to
+`CITADEL_DATA_ROOT`. If you override it, verify that the backup can read the
+same files Core uses.
+
+- **File-backed JWT and field-encryption keys.** Core compares the exact JWT
+  file contents and the decoded field-encryption key with the values loaded
+  at startup. If either differs, check the backup mount and any recent key
+  changes. Preserve the originals before replacing any files.
+- **Default Direct Agent key.** Core checks the public key derived from the
+  backup copy of `agent/signing-key` against its active signing identity. A
+  missing, malformed or mismatched root fails the backup. Check the mount
+  and retry after any rotation finishes.
+- **Custom Direct Agent key.** When `CITADEL_CORE_AGENT_ADDRESS` and
+  `CITADEL_CORE_AGENT_PRIVATE_KEY_PATH` are set, the backup lists
+  `CITADEL_CORE_AGENT_PRIVATE_KEY_PATH` in `requiredExternalConfiguration`.
+  It omits both the custom signing file and any leftover default signer.
+  Preserve the active root, mount and configuration separately. This profile
+  requires [manual updates](/operations/upgrade-and-rollback#manual-updates).
+
+Record the **public** key from **Agent Setup** with each snapshot. Take a new
+backup after [rotating the signing key](/operations/agent#rotate-the-signing-key).
 
 ## Create a backup
 
@@ -125,7 +151,11 @@ The official Citadel Core image includes the PostgreSQL client. Native
 installations and custom images require PG19 `pg_dump` and `pg_restore`. Set
 `CITADEL_PG_DUMP_PATH` and `CITADEL_PG_RESTORE_PATH` to select their executables.
 
-The recovery bundle directory contains:
+If either tool fails, Citadel reports its exit status and omits raw diagnostics
+because they can contain SQL or row values. Check the PostgreSQL server logs
+at the time of the failure and keep those logs private.
+
+With all three keys in the data volume, the recovery bundle contains these files.
 
 ```text
 manifest.json
@@ -136,9 +166,11 @@ recovery/secret-encryption-key
 recovery/agent/signing-key
 ```
 
-Keys supplied through `CITADEL_JWT_KEY` or `CITADEL_SECRETS_ENCRYPTION_KEY` are listed in
-`manifest.json` under `requiredExternalConfiguration` and are not copied into
-the bundle. Recover their original values from your secret manager.
+In `manifest.json`, use the public `fieldKeyId` to identify the key active
+when the backup was taken, including for external keys. Check `recoveryFiles` for the files included and
+`requiredExternalConfiguration` for settings you must restore separately.
+Only the setting names are recorded for external keys. If all three keys
+are external, `recoveryFiles` is empty and there is no `recovery/` directory.
 
 ## Export a recovery bundle
 
@@ -153,7 +185,6 @@ backup-run tag, then list its contents:
 
 ```bash
 run_id="<backup-run-id>"
-backup="$PWD/citadel-recovery-$run_id"
 umask 077
 restic snapshots --tag "backup-run:$run_id"
 
@@ -161,12 +192,14 @@ snapshot_id="<snapshot-id-from-the-list>"
 restic ls "$snapshot_id"
 ```
 
-Find the directory containing `manifest.json`, `checksums.json`, `database/`,
-and `recovery/`. Set `bundle_path` to that directory's full path **inside the
+Find the directory containing `manifest.json`, `checksums.json` and `database/`.
+Set `bundle_path` to that directory's full path **inside the
 snapshot**, then restore just that directory:
 
 ```bash
 bundle_path="/<bundle-directory-from-restic-ls>"
+backup=$(mktemp -d "$PWD/citadel-recovery-$run_id.XXXXXXXX") || exit 1
+printf 'Recovery directory: %s\n' "$backup"
 restic restore "${snapshot_id}:${bundle_path}" --target "$backup"
 ls -la "$backup"
 ```
@@ -176,9 +209,75 @@ those parent directories, so the manifest would not be directly under
 `$backup`. Restic's [subfolder restore syntax](https://restic.readthedocs.io/en/stable/050_restore.html)
 places the bundle's contents directly in the target directory.
 
-Keep the export private: it can contain keys that decrypt stored secrets and
-authenticate Core to Agents. The offline command below verifies every checksum
-before modifying PostgreSQL.
+Use a fresh private directory for each export. A bundle can contain keys that
+decrypt stored secrets and authenticate Core to Agents. Before modifying
+PostgreSQL, the offline command verifies checksums and requires exactly one
+source per key. It rejects leftover files for external keys and bundled Agent
+signing roots that are not exactly 32 bytes.
+
+## Rotate the field encryption key
+
+Use this offline procedure for a planned change of the 32-byte key that protects
+database fields. It requires the current `cit_secret_v2` format. It cannot convert
+plaintext or earlier envelopes. Keep the current key. Rotation requires it and cannot recover
+data if it is lost. After a compromise, also revoke exposed provider credentials
+and replace affected secrets and MFA factors.
+
+1. Export a fresh recovery bundle and securely retain the matching key. Keep
+   each older backup or checkpoint paired with its own key.
+2. Finish any managed update. Stop Core and all other database writers. Leave
+   PostgreSQL running. Allow space for a transaction that rewrites all protected
+   fields, including retained Stack revisions, and the resulting PostgreSQL WAL.
+3. Generate a new random key in a private directory outside the installation.
+   Preserve both keys until you have tested the result. For the standard Compose
+   installation, run the following from the directory containing the Compose file.
+
+```bash
+docker compose stop server
+umask 077
+keydir=$(mktemp -d "$HOME/citadel-rotation.XXXXXXXX")
+openssl rand -base64 32 > "$keydir/new-key"
+docker compose run --rm --no-deps --user 0 \
+  --entrypoint /app/citadel-server \
+  --volume "$keydir/new-key:/run/citadel-new-key:ro" server \
+  rotate-encryption-key --new-key-file /run/citadel-new-key
+```
+
+The command reads the current key from `CITADEL_SECRETS_ENCRYPTION_KEY` or
+`secret-encryption-key` in the data root. It takes the Core lease and locks
+the affected tables against writes. If a writer already holds a conflicting
+lock, stop that writer and retry. Core checks the migration journal and
+verifies the re-encrypted fields before committing. The key identifier in the success message is public.
+The command leaves the configured key source unchanged. MFA recovery codes
+remain valid because Core re-encrypts the same recovery seed. Reopen any
+Deployment or Swarm Service adoption previews made before the change.
+
+**Wait for successful verification before replacing the configured key.**
+If the command loses its connection during commit, leave Core stopped and
+repeat the command with the same two keys. It verifies an already completed
+rotation without rewriting it. If verification fails, preserve both keys and
+the database for diagnosis.
+
+4. Install the new key in the same source, then recreate the server container.
+   For an environment override, update the deployment secret that supplies
+   `CITADEL_SECRETS_ENCRYPTION_KEY`. For the default file-backed setup only,
+   replace the file atomically in the data volume.
+
+```bash
+docker compose run --rm --no-deps --user 0 --entrypoint sh \
+  --volume "$keydir/new-key:/run/citadel-new-key:ro" server -ec '
+    umask 077
+    tmp=$(mktemp /app/data/.secret-encryption-key.XXXXXXXX)
+    cat /run/citadel-new-key > "$tmp"
+    chown 65532:0 "$tmp"
+    mv "$tmp" /app/data/secret-encryption-key
+  '
+```
+
+5. Run `docker compose up -d --no-deps --force-recreate --wait server`.
+   Confirm sign-in and access to a protected resource. Export and rehearse a
+   fresh backup with the new key. Keep keys in secure storage outside the host
+   and remove the temporary copy once it is safely backed up.
 
 ## Restore into a clean environment
 
@@ -196,7 +295,9 @@ those settings, configure separate recovery storage before continuing.
 Check for a `CITADEL_DATABASE_URL` override in the copied environment: it takes precedence over `PG_HOST` and the other `PG_*`
 settings. Remove it to use the example's new `pg_db`, or point it explicitly
 at an empty recovery database. Likewise, the commands below assume the default
-data path `/app/data`; adapt them if you use `CITADEL_DATA_ROOT`.
+data path `/app/data`; adapt them if you use `CITADEL_DATA_ROOT`. For an external
+database, [verify the recovery server's certificate](/reference/environment-variables#verify-an-external-postgresql-server)
+and mount the required CA and client files in the recovery container before import.
 
 Include the appropriate proxy, TLS, and Edge overlays in every Compose command
 below, for both the original and recovery installations.
@@ -231,7 +332,7 @@ docker compose stop server
    and choose a project name that has never been used. Check for existing volumes:
 
 ```bash
-backup="/absolute/path/to/citadel-recovery-<backup-run-id>"
+backup="/absolute/path/printed-during-export"
 recovery_project="citadel-recovery"
 docker volume ls --filter "label=com.docker.compose.project=$recovery_project"
 ```
@@ -243,28 +344,66 @@ volumes intact. Start only the new PostgreSQL instance and wait for it to be hea
 docker compose -p "$recovery_project" up -d --wait pg_db
 ```
 
-4. Copy the recovery keys into the new data volume, give them to the Core
-   runtime user, and run the offline restore. This one-off container runs the
-   restore command, not the Core server:
+4. Confirm the exported files match `recoveryFiles`. Supply every setting
+   listed in `requiredExternalConfiguration` through the original configuration
+   and mounts. Keep externally managed files outside the three bundled key
+   locations. Import the database, then install only the verified key files
+   into the new data volume.
 
 ```bash
 docker compose -p "$recovery_project" run --rm --no-deps \
   --user 0 --entrypoint sh \
   --volume "$backup:/bundle:ro" server -ec '
     umask 077
-    cp -R /bundle/recovery/. /app/data/
-    chown -R 65532:0 /app/data
-    chmod -R go-rwx /app/data
-    exec /app/citadel-server restore-system \
+    CITADEL_DATA_ROOT=/bundle/recovery /app/citadel-server restore-system \
       --bundle /bundle --confirm-instance-replacement
+    install -d -o 65532 -g 0 -m 700 /app/data
+    for key in jwtsecret secret-encryption-key agent/signing-key; do
+      [ -f "/bundle/recovery/$key" ] || continue
+      if [ "$key" = agent/signing-key ]; then
+        install -d -o 65532 -g 0 -m 700 /app/data/agent
+      fi
+      install -o 65532 -g 0 -m 600 "/bundle/recovery/$key" "/app/data/$key"
+    done
   '
 ```
 
-The command reads the original file-backed encryption key from `/app/data`,
-or the original `CITADEL_SECRETS_ENCRYPTION_KEY` from the container environment.
-It never generates a replacement key. A new key cannot decrypt the restored
-secrets. Wait for `Citadel system recovery bundle restored successfully.`
-before continuing.
+The command uses `CITADEL_SECRETS_ENCRYPTION_KEY` when set. Otherwise it reads
+the key from `/bundle/recovery`. It never generates a replacement. Before import,
+it checks the key encoding, length and public ID against the manifest and
+compares any bundled copy. A missing or different ID stops the import.
+After rotation, use the key that was active when the backup was made.
+
+After PostgreSQL commits the import, Core verifies the MFA recovery seed,
+encrypted settings and secrets, and every retained Stack file revision and
+its optional bindings. This uses the same checks as
+[update checkpoint recovery](/operations/upgrade-and-rollback#recover-an-in-app-update-checkpoint).
+If verification fails or is interrupted, the error says the import committed.
+Keep Core stopped and retry with a fresh target after checking the backup and
+key. The verification step cannot roll back a committed import.
+
+Wait for `Citadel system recovery bundle restored successfully.` and a zero
+exit status from the entire command. If key installation fails after the
+import, keep Core stopped and follow the [failure rules](#failure-rules).
+
+### Verify the Direct Agent identity
+
+Before starting the recovered server, print the public key derived from the
+restored signing root. This command reads the file without creating a key or
+starting Core. For the standard Compose installation, run it from the
+recovery directory with the same project and overlays.
+
+```bash
+docker compose -p "$recovery_project" run --rm --no-deps server \
+  agent-public-key --private-key-path /app/data/agent/signing-key
+```
+
+For a [custom signing root](#custom-key-sources), restore the separately saved
+file and its mount first. Pass the configured **container path** to
+`--private-key-path`. Compare the entire output with the public key recorded
+for the snapshot and the `CITADEL_CORE_PUBLIC_KEY` pinned by each regular
+Platform and Build Pool Agent. If a pin changed after the snapshot, resolve
+the difference before reconnecting. Never copy the private root to an Agent.
 
 ### Start the recovered installation
 
@@ -298,6 +437,8 @@ Confirm that:
 - the instance and license state are unchanged;
 - users, teams, roles, and resource access remain correct;
 - a saved credential can be decrypted and used against a safe test destination;
+- an authorized operator can open a file from the current Stack release and
+  inspect any saved binding references without deploying the Stack;
 - platforms, stacks, releases, Git repositories, backup history, activity, and
   schedules are present;
 - Agents reconnect without re-enrollment;
@@ -329,8 +470,9 @@ Agents to remain disconnected in the drill; test those connections only during
 a controlled recovery or against separate test Agents.
 
 Record the snapshot, image versions, required external keys, and time taken to
-recover. An offline restore success validates the bundle and database import;
-sign-in and functional checks establish whether the recovered instance is usable.
+recover. A successful offline restore verifies the bundle, database import and
+encrypted records. Sign-in and functional checks establish whether the
+recovered instance is usable.
 
 ## Failure rules
 
@@ -341,7 +483,8 @@ Do not start Core when:
 - `secret-encryption-key` is missing and no external
   `CITADEL_SECRETS_ENCRYPTION_KEY` is available;
 - `jwtsecret` is missing and no external `CITADEL_JWT_KEY` is available;
-- `agent/signing-key` is missing.
+- the configured Direct signing root is missing or its public key does not
+  match the expected recovery identity.
 
 Keep the failed target isolated, correct the recovery inputs, and repeat the
 procedure with a new empty target. Preserve the original installation and backup.

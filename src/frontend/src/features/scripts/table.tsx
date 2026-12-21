@@ -5,11 +5,11 @@ import { Timestamp } from '@/components/custom/timestamp';
 import SortableCell from '@/components/custom/sortable-cell';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { DataTable } from '@/components/ui/data-table';
-import type { DateTimeFormatter } from '@/lib/date-time';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic } from '@tanstack/react-table';
 import { CalendarClock } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
@@ -42,21 +42,22 @@ const columns = (
     sortFn: (rowA, rowB) => rowA.original.name.localeCompare(rowB.original.name),
   },
   {
-    accessorKey: 'schedule',
+    id: 'schedule',
+    accessorFn: (script) => (script.scheduleEnabled ? script.scheduleCron : 'Off'),
     header: ({ column }) => <SortableCell cellName="Schedule" column={column} />,
     cell: ({ row }) => <ScheduleCell script={row.original} />,
-    sortFn: (rowA, rowB) => Number(rowA.original.scheduleEnabled) - Number(rowB.original.scheduleEnabled),
   },
   {
-    accessorKey: 'latestRun',
+    id: 'latestRun',
+    accessorFn: (script) => parseCitadelDate(script.latestRun?.queuedAt)?.getTime(),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Last run" column={column} />,
     cell: ({ row }) => (
       <LastRunCell status={row.original.latestRun?.status}>
         <Timestamp value={row.original.latestRun?.queuedAt} formatDateTime={formatDateTime} />
       </LastRunCell>
     ),
-    sortFn: (rowA, rowB) =>
-      String(rowA.original.latestRun?.queuedAt ?? '').localeCompare(String(rowB.original.latestRun?.queuedAt ?? '')),
   },
   tagsColumn<ScriptSummaryView>(),
   actionsColumn(actions),

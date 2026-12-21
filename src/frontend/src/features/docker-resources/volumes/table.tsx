@@ -1,12 +1,13 @@
 import { selectionColumn } from '@/components/custom/resource-columns';
 import { ByteSize } from '@/features/tags/components';
 import { DataTable } from '@/components/ui/data-table';
-import { BackupCoverageStatus, VolumeView, PlatformType } from '@/api/generated/api.types';
+import { backupCoverageRank } from '@/features/backup-policies/coverage';
+import { VolumeView, PlatformType } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic } from '@tanstack/react-table';
 import { useMemo, useState } from 'react';
 import { Timestamp } from '@/components/custom/timestamp';
-import type { DateTimeFormatter } from '@/lib/date-time';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useNavigate, useParams } from 'react-router';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -69,45 +70,45 @@ const columns = (
 ): ColumnDef<StockFeatures, VolumeView>[] => [
   selectionColumn<VolumeView>('Select volume'),
   {
-    accessorKey: 'name',
+    id: 'name',
+    accessorFn: (volume) => volume.id,
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
     cell: ({ row }) => <VolumeNameRow volume={row.original} />,
-    sortFn: (rowA: any, rowB: any): number => rowA.original?.name?.localeCompare(rowB.original?.name),
   },
   ...(showNode ? [createNodeResourceColumn<VolumeView>()] : []),
   {
-    accessorKey: 'created',
+    id: 'created',
+    accessorFn: (volume) => parseCitadelDate(volume.createdAt)?.getTime(),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Created" column={column} />,
     cell: ({ row }) => <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />,
-    sortFn: (rowA, rowB) => (rowA.original.createdAt! < rowB.original.createdAt! ? 1 : -1),
   },
   {
-    accessorKey: 'backupCoverage.status',
+    id: 'backup',
+    accessorFn: (volume) => backupCoverageRank(volume.backupCoverage),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Backup" column={column} />,
     cell: ({ row }) => <VolumeBackupCoverage volume={row.original} compact />,
-    sortFn: (rowA, rowB) => backupCoverageRank(rowA.original) - backupCoverageRank(rowB.original),
   },
   {
     accessorKey: 'driver',
     header: ({ column }) => <SortableCell cellName="Driver" column={column} />,
     cell: ({ row }) => <span className="">{row.original.driver}</span>,
-    sortFn: (rowA, rowB) => (rowA.original.createdAt! < rowB.original.createdAt! ? 1 : -1),
   },
   {
     accessorKey: 'scope',
     header: ({ column }) => <SortableCell cellName="Scope" column={column} />,
     cell: ({ row }) => <span className="">{row.original.scope}</span>,
-    sortFn: (rowA, rowB) => (rowA.original.createdAt! < rowB.original.createdAt! ? 1 : -1),
   },
   {
-    accessorKey: 'size',
+    id: 'size',
+    accessorFn: ({ usageData }) => (usageData && usageData.size >= 0 ? usageData.size : undefined),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Size" column={column} />,
     cell: ({ row }) => <ByteSize value={row.original.usageData?.size} />,
-    sortFn: (rowA, rowB) => {
-      const sizeA = rowA.original.usageData?.size ?? 0;
-      const sizeB = rowB.original.usageData?.size ?? 0;
-      return sizeA < sizeB ? 1 : -1;
-    },
   },
   {
     id: 'actions',
@@ -122,23 +123,6 @@ const columns = (
     ),
   },
 ];
-
-const backupCoverageRank = (volume: VolumeView) => {
-  switch (volume.backupCoverage?.status) {
-    case BackupCoverageStatus.Failed:
-      return 0;
-    case BackupCoverageStatus.Warning:
-      return 1;
-    case BackupCoverageStatus.Unprotected:
-      return 2;
-    case BackupCoverageStatus.Protected:
-      return 3;
-    case BackupCoverageStatus.NotApplicable:
-      return 4;
-    default:
-      return 5;
-  }
-};
 
 const VolumeNameRow = ({ volume }: { volume: VolumeView }) => {
   const { platformId } = useParams<{ platformId: string }>();

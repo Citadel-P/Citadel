@@ -406,11 +406,15 @@ it.each([false, true])('keeps the description draft when closing Markdown help (
   expect(description).toHaveValue('**Release** reader');
 });
 
-it('uses the Deployment form actions for invalid credentials on creation', async () => {
-  const { user } = renderCitadel(<CredentialForm mode="add" />);
+it('disables both Create Credential buttons for invalid credentials on the resource page', async () => {
+  const { user } = renderCitadel(
+    <ResourceFormView type="Credential" mode="add" Components={CredentialFormComponents} />,
+  );
   await user.type(screen.getByLabelText('Name'), 'f');
   expect(screen.getByText('Enter a valid credential name.')).toBeVisible();
-  for (const button of screen.getAllByRole('button', { name: 'Save' })) expect(button).toBeDisabled();
+  const buttons = screen.getAllByRole('button', { name: 'Create Credential' });
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) expect(button).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Review errors' })).toBeNull();
 });
 
@@ -698,7 +702,7 @@ it('offers one fixed Vault method and probes a candidate without caching its tok
   await user.click(screen.getByRole('option', { name: /Secret Provider/ }));
   expect(screen.queryByRole('combobox', { name: 'Method' })).toBeNull();
   expect(screen.getByText('Vault / OpenBao · KV v2')).toBeVisible();
-  expect(screen.getByLabelText('Mount path')).toHaveValue('secret');
+  expect(screen.getByRole('textbox', { name: 'Mount path' })).toHaveValue('secret');
   await user.type(screen.getByPlaceholderText('https://vault.example.com'), 'https://vault.test');
   await user.type(screen.getByLabelText('Vault token'), 'private-sentinel');
   await user.click(screen.getByRole('button', { name: 'Test connection' }));

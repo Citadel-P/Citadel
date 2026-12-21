@@ -53,7 +53,7 @@ impl PatchAlertRuleInput {
     }
 }
 
-#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+#[derive(Default, Deserialize, utoipa::ToSchema)]
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct PatchAlertChannelInput {
     #[serde(default)]

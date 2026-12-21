@@ -283,6 +283,7 @@ async fn alert_mutations_are_atomic_and_incidents_are_deduplicated() {
     let notifications = Arc::new(AtomicUsize::new(0));
     let changes = notifications.clone();
     let store = PostgresAlertRepository::new(pool.clone())
+        .with_protector(std::sync::Arc::new(citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17;32]).unwrap()))
         .with_entitlements(Arc::new(
             citadel_adapters::persistence::postgres::identity::authentication::store::StaticEntitlementService::new(true),
         ))
@@ -360,7 +361,8 @@ async fn alert_mutations_are_atomic_and_incidents_are_deduplicated() {
     assert_eq!(claims.iter().filter(|claim| claim.is_some()).count(), 1);
     let claim = claims.into_iter().flatten().next().unwrap();
     assert_eq!(claim.event.id, raised.id);
-    assert_eq!(claim.channel.id, channel.id);
+    assert_eq!(claim.channel_id, channel.id);
+    assert_eq!(claim.url.unwrap(), "https://alerts.example.test/hook");
     let claimed_at: chrono::DateTime<Utc> =
         sqlx::query_scalar("SELECT claimedat FROM alertdeliveryoutbox WHERE id=$1")
             .bind(claim.id)
@@ -417,12 +419,64 @@ async fn alert_mutations_are_atomic_and_incidents_are_deduplicated() {
         .execute(&pool)
         .await
         .unwrap();
+    // A damaged URL must not break the catalog or leave a claim stuck in Delivering.
+    sqlx::query("UPDATE alertchannels SET url='broken-test-envelope' WHERE id=$1")
+        .bind(channel.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .list_rules(actor, true)
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.rule.id == rule.id)
+    );
+    store.get_channel(channel.id).await.unwrap();
+    let worker = citadel_alerts::AlertDeliveryService::new(
+        Arc::new(store.clone()),
+        Arc::new(
+            citadel_adapters::external::alerts::shoutrrr::ShoutrrrAlertDelivery::new(
+                "/unused-shoutrrr",
+                std::time::Duration::from_secs(1),
+            ),
+        ),
+    );
+    assert!(
+        worker
+            .process_one(&tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap()
+    );
+    let error: String = sqlx::query_scalar(
+        "SELECT lasterror FROM alertdeliveryoutbox WHERE id=$1 AND status='Pending' AND claimowner IS NULL AND attemptcount=2",
+    )
+    .bind(claim.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(error.contains("stored credential"));
+    assert!(!error.contains("broken-test-envelope"));
+    store
+        .update_channel(
+            channel.id,
+            &json!({"url":"https://alerts.example.test/replaced"}),
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE alertdeliveryoutbox SET nextattemptat=now() WHERE id=$1")
+        .bind(claim.id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let retried = store
         .claim_delivery(owner, Utc::now() - Duration::minutes(2))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(retried.attempt_count, 1);
+    assert_eq!(retried.attempt_count, 2);
+    assert_eq!(retried.url.unwrap(), "https://alerts.example.test/replaced");
     assert!(store.complete_delivery(retried.id, owner).await.unwrap());
     let pending: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM alertdeliveryoutbox WHERE alerteventid=$1")

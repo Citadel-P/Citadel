@@ -242,7 +242,7 @@ mod tests {
         let pool = PgPool::connect(&url).await.unwrap();
         let base = AgentClient::lazy(
             "http://localhost",
-            crate::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32]),
+            crate::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
             Duration::from_secs(1),
             true,
         )

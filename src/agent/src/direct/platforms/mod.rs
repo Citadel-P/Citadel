@@ -164,6 +164,31 @@ impl platform_service_server::PlatformService for Runtime {
         Ok(Response::new(CheckHealthResponse { healthy: true }))
     }
 
+    type StreamHealthStream = BoxStream<'static, Result<CheckHealthResponse, Status>>;
+
+    async fn stream_health(
+        &self,
+        request: Request<tonic::Streaming<()>>,
+    ) -> Result<Response<Self::StreamHealthStream>, Status> {
+        let mut probes = request.into_inner();
+        let runtime = self.clone();
+        Ok(Response::new(Box::pin(async_stream::try_stream! {
+            for _ in 0..citadel_contracts::DIRECT_HEALTH_PROBES_PER_STREAM {
+                let probe = tokio::select! {
+                    () = runtime.shutdown.cancelled() => break,
+                    result = tokio::time::timeout(std::time::Duration::from_secs(15), probes.message()) =>
+                        result,
+                };
+                let Some(()) = probe.map_err(|_| Status::deadline_exceeded("Idle health stream"))?? else { break };
+                let response = tokio::select! {
+                    () = runtime.shutdown.cancelled() => break,
+                    result = runtime.check_health(Request::new(())) => result,
+                };
+                yield response?.into_inner();
+            }
+        })))
+    }
+
     async fn prune(
         &self,
         request: Request<PruneRequest>,

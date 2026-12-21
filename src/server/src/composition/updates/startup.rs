@@ -122,6 +122,7 @@ async fn accept(
         journal,
         Some(&session.evidence.source_catalog),
         config.identity.secret_encryption_key.expose(),
+        cancellation,
     )
     .await?;
     session.revalidate(&process, cancellation).await?;
@@ -140,6 +141,7 @@ async fn accept(
         journal,
         None,
         config.identity.secret_encryption_key.expose(),
+        cancellation,
     )
     .await?;
     session.revalidate(&process, cancellation).await?;

@@ -311,11 +311,11 @@ To install a license:
 4. Confirm that the expected edition, customer, dates, and capabilities appear.
 
 Installing a new license replaces the previously installed license atomically.
-Citadel verifies the signature, instance binding, dates, and payload before
-storing it.
+Citadel verifies both the Ed25519 and ML-DSA-44 signatures locally, then checks
+the instance ID, dates, and signed capabilities before storing the license.
 
-A license for another Citadel instance is rejected. Do not edit the license
-text: changing any signed content invalidates its signature.
+Use the complete file from the issuer. A license for another instance, a
+modified file, or an older single-signature license will be rejected.
 
 ## License Statuses
 
@@ -385,18 +385,6 @@ The same non-destructive rules used for expiration apply:
 Removing a license cannot be used to delete the license file from another
 installation or revoke a license remotely. Citadel licensing is offline.
 
-## Business-format licenses
-
-Citadel recognizes the Business license format used during development. If you
-install one, the License page shows a legacy-license warning:
-
-- a valid or grace-period Business license is treated as Team
-- all implemented Team capabilities are enabled
-- numeric resource limits in that format are not enforced
-- request a Team-format replacement from the issuer at renewal
-
-An expired or invalid Business-format license provides only Community capabilities.
-
 ## Moving Or Restoring Citadel
 
 The Citadel instance ID is stored in the Citadel database.
@@ -435,6 +423,8 @@ license request from the current installation and request a rehosted license.
 ### The license reports Unknown Signing Key
 
 The signing key identified by the license is not in Core's trusted key set.
+Release builds trust only the production signing pair. Debug builds also
+accept the development pair.
 Ask the issuer to verify that the license was issued for your Core build and
 provide a license signed with a trusted key.
 

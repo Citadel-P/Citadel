@@ -120,6 +120,71 @@ function View() {
   );
 }
 
+function measured(name: string, cpuUsage: number, memoryActive: number): ContainerView {
+  return {
+    ...container(name),
+    lastStats: {
+      containerId: name,
+      created: 1,
+      cpuUsage,
+      memoryActive: memoryActive * 1024 ** 2,
+      memoryLimit: 1024 ** 3,
+      memoryCache: 0,
+      rxBytes: 0,
+      txBytes: 0,
+    },
+  };
+}
+
+const rowNames = () => screen.getAllByRole('link', { name: /^app-/ }).map((link) => link.textContent);
+
+it.each([
+  { column: 'CPU', ascending: ['app-zero', 'app-b', 'app-a'], descending: ['app-a', 'app-b', 'app-zero'] },
+  { column: 'Memory', ascending: ['app-zero', 'app-a', 'app-b'], descending: ['app-b', 'app-a', 'app-zero'] },
+])(
+  'sorts $column numerically in both directions and keeps unavailable readings last',
+  async ({ column, ascending, descending }) => {
+    data.items = [
+      { ...measured('app-stopped', 50, 900), state: ContainerStateStatus.Exited },
+      measured('app-a', 10.2, 9),
+      container('app-waiting'),
+      measured('app-zero', 0, 0),
+      { ...measured('app-stale', 75, 800), projectionStaleSince: 1 },
+      measured('app-b', 2.3, 100),
+    ];
+    const unavailable = ['app-stopped', 'app-waiting', 'app-stale'];
+    const { user, rerender } = renderCitadel(<View />, { route: '/containers' });
+    const header = screen.getByRole('columnheader', { name: column });
+    expect(screen.getAllByText('0%')).toHaveLength(1);
+    await user.click(within(header).getByRole('button'));
+    expect(header).toHaveAttribute('aria-sort', 'ascending');
+    expect(rowNames()).toEqual([...ascending, ...unavailable]);
+    await user.click(within(header).getByRole('button'));
+    expect(header).toHaveAttribute('aria-sort', 'descending');
+    expect(rowNames()).toEqual([...descending, ...unavailable]);
+    data.items = data.items.map((row) => (row.name === 'app-waiting' ? measured(row.name, 85, 300) : row));
+    rerender(<View />);
+    expect(rowNames()).toEqual(['app-waiting', ...descending, 'app-stopped', 'app-stale']);
+  },
+);
+
+it('sorts stack totals alongside standalone containers and sorts expanded children within the stack', async () => {
+  data.items = [
+    { ...container('app-waiting'), stack: 'starting' },
+    measured('app-alone', 5, 80),
+    { ...measured('app-worker', 4, 20), stack: 'project' },
+    { ...measured('app-web', 3, 30), stack: 'project' },
+  ];
+  const { user } = renderCitadel(<View />, { route: '/containers' });
+  await user.click(screen.getByRole('button', { name: 'project' }));
+  await user.click(screen.getByTitle('Sort by CPU'));
+  expect(rowNames()).toEqual(['app-alone', 'app-web', 'app-worker']);
+  expect(screen.getAllByRole('row').at(-1)).toHaveTextContent('starting');
+  await user.click(screen.getByTitle('Sort by Memory'));
+  expect(rowNames()).toEqual(['app-worker', 'app-web', 'app-alone']);
+  expect(screen.getAllByRole('row').at(-1)).toHaveTextContent('starting');
+});
+
 it('remembers expanded stacks when returning to Containers', async () => {
   data.items = data.items.map((item) => ({ ...item, stack: 'wordpress', stackId: 'stack-wordpress' }));
   const first = renderCitadel(<View />, { route: '/containers' });
@@ -319,4 +384,25 @@ it('expires a quiet stack health summary without new inventory or requests', asy
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('sorts by display name, published ports and backup coverage including stack rows', async () => {
+  const failed = container('app-a', undefined, BackupCoverageStatus.Failed);
+  data.items = [
+    { ...container('app-c'), ports: { '80/tcp': [{ hostPort: '8080' }] } },
+    { ...failed, ports: { '80/tcp': [{ hostPort: '443' }], '53/udp': [] } },
+    { ...container('app-b', undefined, BackupCoverageStatus.Warning), stack: 'db', ports: { '5432/tcp': [] } },
+  ];
+  const { user } = renderCitadel(<View />, { route: '/containers' });
+  await user.click(screen.getByRole('button', { name: 'Expand stack' }));
+  await user.click(screen.getByTitle('Sort by Name'));
+  expect(rowNames()).toEqual(['app-a', 'app-c', 'app-b']);
+  await user.click(screen.getByTitle('Sort by Ports'));
+  expect(rowNames()).toEqual(['app-b', 'app-a', 'app-c']);
+  await user.click(screen.getByTitle('Sort by Ports'));
+  expect(rowNames()).toEqual(['app-c', 'app-a', 'app-b']);
+  await user.click(screen.getByTitle('Sort by Backup'));
+  expect(rowNames()).toEqual(['app-a', 'app-b', 'app-c']);
+  await user.click(screen.getByTitle('Sort by Backup'));
+  expect(rowNames()).toEqual(['app-c', 'app-b', 'app-a']);
 });

@@ -1,4 +1,4 @@
-use citadel_alerts::{AlertChannel, AlertDelivery, AlertError, AlertEvent};
+use citadel_alerts::{AlertDelivery, AlertError, AlertEvent};
 use citadel_execution::{OutputLimitPolicy, ProcessLimits, ProcessRequest};
 use citadel_processes::run;
 use futures_util::future::BoxFuture;
@@ -23,7 +23,7 @@ impl ShoutrrrAlertDelivery {
 impl AlertDelivery for ShoutrrrAlertDelivery {
     fn send<'a>(
         &'a self,
-        channel: &'a AlertChannel,
+        url: &'a str,
         event: &'a AlertEvent,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), AlertError>> {
@@ -32,13 +32,13 @@ impl AlertDelivery for ShoutrrrAlertDelivery {
                 ProcessRequest::new(self.executable.clone())
                     .args([
                         "send",
-                        "--url",
-                        channel.url.as_str(),
                         "--title",
                         &format!("[{}] Citadel alert", event.severity),
                         "--message",
-                        event.message.as_str(),
+                        "-",
                     ])
+                    .env("SHOUTRRR_URL", url)
+                    .stdin(event.message.as_bytes().to_vec())
                     .limits(ProcessLimits {
                         timeout: self.timeout,
                         maximum_stdout_bytes: 64 * 1024,

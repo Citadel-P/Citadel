@@ -11,7 +11,7 @@ import { Provider } from 'jotai';
 import { Route, Routes, useLocation, useNavigate } from 'react-router';
 import { RegularResourceView } from '@/pages/regular-resource';
 import { ResourceInfoView } from '@/pages/resource-info';
-import type { ImageView, ImageInspectionView } from '@/api/generated/api.types';
+import { RegistryKind, type ImageView, type ImageInspectionView } from '@/api/generated/api.types';
 vi.mock('@/lib/context/app-context', () => ({
   usePlatformContext: () => ({ currentPlatform: { id: 'platform-1', name: 'Host' } }),
 }));
@@ -436,4 +436,54 @@ it('refreshes inventory without rereading the deleted image by its short or full
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   expect(usage).toHaveBeenCalledOnce();
   expect(inspect).toHaveBeenCalledOnce();
+});
+
+it('sorts image columns by visible values and combined usage', async () => {
+  localStorage.setItem('images-show-created', 'true');
+  localStorage.setItem('images-show-registry', 'true');
+  const registry = (name: string) => ({ id: name, name, registryHost: name, type: RegistryKind.Custom });
+  const items = [
+    { ...image, id: 'a', registry: registry('alpha'), tags: ['zulu:10'] },
+    {
+      ...image,
+      id: 'b',
+      createdAt: '2026-10-12T00:00:00Z',
+      tags: ['alpha:2'],
+      updates: [],
+      size: 2048,
+      usedBy: { ...image.usedBy!, containers: 1, stacks: 10 },
+    },
+    {
+      ...image,
+      id: 'c',
+      registry: registry('zulu'),
+      createdAt: '2026-10-14T00:00:00Z',
+      tags: ['beta:1'],
+      size: 512,
+      usedBy: null,
+    },
+  ];
+  const { user } = renderCitadel(
+    <Provider>
+      <ImagesTable items={items} actions={{}} isLoading={false} />
+    </Provider>,
+  );
+  for (const [column, expected] of [
+    ['Container Registry', ['zulu', 'beta', 'alpha']],
+    ['Container Registry', ['beta', 'zulu', 'alpha']],
+    ['Created', ['alpha', 'beta', 'zulu']],
+    ['Created', ['zulu', 'beta', 'alpha']],
+    ['Image', ['alpha', 'beta', 'zulu']],
+    ['Update status', ['alpha', 'zulu', 'beta']],
+    ['Size', ['beta', 'zulu', 'alpha']],
+    ['Size', ['alpha', 'zulu', 'beta']],
+    ['Used by', ['zulu', 'alpha', 'beta']],
+    ['Used by', ['alpha', 'zulu', 'beta']],
+  ] as const) {
+    await user.click(screen.getByTitle(`Sort by ${column}`));
+    expect(
+      screen.getAllByRole('link', { name: /Show image details:/ }).map((link) => link.textContent),
+      column,
+    ).toEqual(expected);
+  }
 });

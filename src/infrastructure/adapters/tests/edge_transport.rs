@@ -6,6 +6,7 @@ use citadel_adapters::connectors::edge::EdgeIntake;
 use citadel_adapters::connectors::edge::EdgeRegistry;
 use citadel_adapters::connectors::edge::EdgeTarget;
 use citadel_adapters::persistence::postgres::platforms::edge::store::PostgresEdgeStore;
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::edge::v1::{
     AgentEnvelope, AgentHello, AuthChallengeResponse, CommandCompleted, EdgeCommandKind,
     EnrollmentRequest, agent_envelope, core_envelope,
@@ -14,7 +15,6 @@ use citadel_contracts::citadel::edge::v1::{
 };
 use citadel_database::MigrationRunner;
 use citadel_identity::SYSTEM_ACTOR_ID;
-use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{sync::Arc, time::Duration};
@@ -25,6 +25,8 @@ use uuid::Uuid;
 const CAPABILITIES: &str =
     r#"{"commands":["platform.checkHealth","containers.list","containers.logs"]}"#;
 
+const BUILD_CAPABILITIES: &str = r#"{"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}"#;
+
 async fn setup() -> (PgPool, PostgresEdgeStore, EdgeTarget) {
     let url =
         std::env::var("CITADEL_EXECUTION_DATABASE_URL").expect("CITADEL_EXECUTION_DATABASE_URL");
@@ -34,21 +36,43 @@ async fn setup() -> (PgPool, PostgresEdgeStore, EdgeTarget) {
         .connect(&url)
         .await
         .unwrap();
-    let target = EdgeTarget::platform(Uuid::now_v7());
-    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'EdgeAgent',0,0,0,$2,0,'{\"$type\":\"DockerStandalone\"}','Offline',0)")
-        .bind(target.resource_id).bind(format!("edge-{}", target.resource_id)).execute(&pool).await.unwrap();
+    let target = platform_target(&pool).await;
     (pool.clone(), PostgresEdgeStore::new(pool), target)
 }
+
+async fn platform_target(pool: &PgPool) -> EdgeTarget {
+    let target = EdgeTarget::platform(Uuid::now_v7());
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'EdgeAgent',0,0,0,$2,0,'{\"$type\":\"DockerStandalone\"}','Offline',0)")
+        .bind(target.resource_id).bind(format!("edge-{}", target.resource_id)).execute(pool).await.unwrap();
+    target
+}
+
+async fn build_pool_target(pool: &PgPool) -> EdgeTarget {
+    let builder = EdgeTarget::build_pool(Uuid::now_v7());
+    sqlx::query("INSERT INTO buildagentpools(id,name,normalizedname,createdbyactorid,provider,providerspec) VALUES($1,$2,$2,$3,'SelfManagedVm','{\"$type\":\"SelfManagedVm\",\"connectionMode\":\"EdgeAgent\"}')")
+        .bind(builder.resource_id).bind(builder.resource_id.to_string()).bind(SYSTEM_ACTOR_ID).execute(pool).await.unwrap();
+    builder
+}
+
 fn enrollment(token: String, key: &SigningKey, daemon: String) -> EnrollmentRequest {
     EnrollmentRequest {
         enrollment_token: token,
-        public_key: key.verifying_key().to_bytes().to_vec(),
-        protocol_version: 2,
+        public_key: key.verifying_key().as_bytes().to_vec(),
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: CAPABILITIES.into(),
         daemon_id: daemon,
         ..Default::default()
     }
 }
+
+fn build_capable_enrollment(token: String, daemon: String) -> EnrollmentRequest {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    let mut request = enrollment(token, &SigningKey::from_bytes(&bytes).unwrap(), daemon);
+    request.capabilities_json = BUILD_CAPABILITIES.into();
+    request
+}
+
 fn envelope(body: agent_envelope::Body) -> AgentEnvelope {
     AgentEnvelope {
         body: Some(body),
@@ -74,7 +98,7 @@ async fn manager_inventory_pins_cluster_and_rejects_identity_changes() {
         .create_enrollment(&target, SYSTEM_ACTOR_ID)
         .await
         .unwrap();
-    let key = SigningKey::from_bytes(&[29; 32]);
+    let key = SigningKey::from_bytes(&[29; 32]).unwrap();
     let binding = store
         .enroll(&enrollment(token, &key, Uuid::now_v7().to_string()))
         .await
@@ -160,9 +184,7 @@ async fn manager_inventory_pins_cluster_and_rejects_identity_changes() {
 async fn platform_and_build_pool_can_share_a_daemon_in_either_enrollment_order() {
     for builder_first in [false, true] {
         let (pool, store, platform) = setup().await;
-        let builder = EdgeTarget::build_pool(Uuid::now_v7());
-        sqlx::query("INSERT INTO buildagentpools(id,name,normalizedname,createdbyactorid,provider,providerspec) VALUES($1,$2,$2,$3,'SelfManagedVm','{\"$type\":\"SelfManagedVm\",\"connectionMode\":\"EdgeAgent\"}')")
-            .bind(builder.resource_id).bind(builder.resource_id.to_string()).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
+        let builder = build_pool_target(&pool).await;
         let daemon = Uuid::now_v7().to_string();
         let targets = if builder_first {
             [&builder, &platform]
@@ -175,11 +197,7 @@ async fn platform_and_build_pool_can_share_a_daemon_in_either_enrollment_order()
                 .create_enrollment(target, SYSTEM_ACTOR_ID)
                 .await
                 .unwrap();
-            let mut bytes = [0; 32];
-            getrandom::fill(&mut bytes).unwrap();
-            let key = SigningKey::from_bytes(&bytes);
-            let mut request = enrollment(token, &key, daemon.clone());
-            request.capabilities_json = serde_json::json!({"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}).to_string();
+            let request = build_capable_enrollment(token, daemon.clone());
             let binding = store.enroll(&request).await.unwrap();
             assert_eq!(&binding.target, target);
             let (session, _receiver) = registry.register(target.clone(), binding.agent_id).unwrap();
@@ -218,13 +236,13 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         .unwrap();
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).unwrap();
-    let key = SigningKey::from_bytes(&bytes);
+    let key = SigningKey::from_bytes(&bytes).unwrap();
     let mut request = enrollment(token, &key, Uuid::now_v7().to_string());
     assert!(
         store.enroll(&request).await.is_err(),
         "ordinary capabilities are insufficient for a builder"
     );
-    request.capabilities_json = serde_json::json!({"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}).to_string();
+    request.capabilities_json = BUILD_CAPABILITIES.into();
     let binding = store.enroll(&request).await.unwrap();
     assert_eq!(binding.target, target);
     assert!(binding.target.platform_id.is_nil());
@@ -245,7 +263,7 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         resource_id: target.resource_id.to_string(),
         resource_type: 1,
         daemon_id: request.daemon_id,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: request.capabilities_json,
         ..Default::default()
     };
@@ -256,6 +274,26 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         "a builder cannot reconnect as another Pool"
     );
     hello.resource_id = target.resource_id.to_string();
+    sqlx::query(
+        "UPDATE edgeagentbindings SET protocolversion = protocolversion - 1 WHERE agentid = $1",
+    )
+    .bind(binding.agent_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(store.reconnect(&hello).await.is_err());
+    sqlx::query("UPDATE edgeagentbindings SET protocolversion = $2, agentfingerprint = $3 WHERE agentid = $1")
+        .bind(binding.agent_id).bind(hello.protocol_version).bind("inconsistent").execute(&pool).await.unwrap();
+    let fingerprint = std::mem::replace(&mut hello.agent_fingerprint, "inconsistent".into());
+    assert!(store.reconnect(&hello).await.is_err());
+    hello.agent_fingerprint = fingerprint;
+    sqlx::query("UPDATE edgeagentbindings SET agentfingerprint = $2 WHERE agentid = $1")
+        .bind(binding.agent_id)
+        .bind(&hello.agent_fingerprint)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.reconnect(&hello).await.is_ok());
     store.revoke(&target).await.unwrap();
     assert!(store.reconnect(&hello).await.is_err());
 }
@@ -283,7 +321,7 @@ async fn node_enrollment_requires_manager_verified_installation_and_exact_task_i
         .bind(platform).bind(&service_id).execute(&pool).await.unwrap();
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).unwrap();
-    let key = SigningKey::from_bytes(&bytes);
+    let key = SigningKey::from_bytes(&bytes).unwrap();
     let mut request = enrollment(token, &key, Uuid::now_v7().to_string());
     request.profile = 1;
     request.cluster_id = cluster;
@@ -327,6 +365,135 @@ async fn node_enrollment_requires_manager_verified_installation_and_exact_task_i
         store.enroll(&request).await.is_err(),
         "duplicate active node identity"
     );
+    // A replacement is authorized only for a revoked node and a new live bootstrap.
+    sqlx::query("UPDATE edgeagentbindings SET revokedatutc=now() WHERE agentid=$1")
+        .bind(binding.agent_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE swarmnodeagentbootstraps SET revokedatutc=now() WHERE platformid=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let replacement = Uuid::now_v7().to_string();
+    let digest = Sha256::digest(replacement.as_bytes()).to_vec();
+    sqlx::query("INSERT INTO swarmnodeagentbootstraps(id,platformid,clusterid,createdbyactorid,dockersecretname,expiresatutc,tokenhash,version) VALUES($1,$2,$3,$4,'replacement',now()+interval '1 hour',$5,2)")
+        .bind(Uuid::now_v7()).bind(platform).bind(&request.cluster_id).bind(SYSTEM_ACTOR_ID).bind(URL_SAFE_NO_PAD.encode(&digest)).execute(&pool).await.unwrap();
+    let hello = AgentHello {
+        agent_id: binding.agent_id.to_string(),
+        agent_fingerprint: sqlx::query_scalar(
+            "SELECT agentfingerprint FROM edgeagentbindings WHERE agentid=$1",
+        )
+        .bind(binding.agent_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        platform_id: platform.to_string(),
+        resource_id: platform.to_string(),
+        profile: 1,
+        protocol_version: request.protocol_version,
+        capabilities_json: request.capabilities_json.clone(),
+        daemon_id: request.daemon_id.clone(),
+        cluster_id: request.cluster_id.clone(),
+        node_id: request.node_id.clone(),
+        docker_hostname: request.docker_hostname.clone(),
+        swarm_role: request.swarm_role.clone(),
+        service_id: request.service_id.clone(),
+        task_id: request.task_id.clone(),
+        repair_bootstrap_sha256: digest.clone(),
+        ..Default::default()
+    };
+    let (mut client, shutdown, task) = intake_server(&store, &EdgeRegistry::default()).await;
+    for scenario in ["invalid proof", "stale bootstrap", "valid"] {
+        let mut opening = hello.clone();
+        if scenario == "stale bootstrap" {
+            opening.repair_bootstrap_sha256 = vec![0; 32];
+        }
+        let (_send, mut rejected) = answer_challenge(
+            &mut client,
+            envelope(agent_envelope::Body::Hello(opening)),
+            |payload| {
+                let mut proof = key.sign(payload).unwrap();
+                if scenario == "invalid proof" {
+                    proof[0] ^= 1;
+                }
+                proof
+            },
+        )
+        .await;
+        let Some(core_envelope::Body::SessionRejected(rejection)) =
+            rejected.message().await.unwrap().unwrap().body
+        else {
+            panic!("revoked credentials cannot open a session")
+        };
+        assert_eq!(
+            rejection.repair_bootstrap_sha256,
+            if scenario == "valid" {
+                digest.clone()
+            } else {
+                vec![]
+            }
+        );
+    }
+    // Lose the repaired binding's acceptance after commit. A fresh proof
+    // using the retained node key can finish enrollment with the same ID.
+    request.enrollment_token = replacement;
+    let replacement_key = SigningKey::from_bytes(&[73; 32]).unwrap();
+    request.public_key = replacement_key.verifying_key().as_bytes().to_vec();
+    let binding = store.enroll(&request).await.unwrap();
+    let opening = envelope(agent_envelope::Body::EnrollmentRequest(request.clone()));
+    let (send, mut response) = answer_challenge(&mut client, opening.clone(), |msg| {
+        replacement_key.sign(msg).unwrap()
+    })
+    .await;
+    let Some(core_envelope::Body::SessionAccepted(accepted)) =
+        response.message().await.unwrap().unwrap().body
+    else {
+        panic!("pending Swarm enrollment should resume")
+    };
+    assert_eq!(accepted.agent_id, binding.agent_id.to_string());
+    drop((send, response));
+    // A signed reconnect also closes the retry window without a heartbeat.
+    let mut reconnect = hello;
+    reconnect.agent_id = accepted.agent_id;
+    reconnect.agent_fingerprint =
+        sqlx::query_scalar("SELECT agentfingerprint FROM edgeagentbindings WHERE agentid=$1")
+            .bind(binding.agent_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    reconnect.repair_bootstrap_sha256.clear();
+    let (send, mut response) = answer_challenge(
+        &mut client,
+        envelope(agent_envelope::Body::Hello(reconnect.clone())),
+        |msg| replacement_key.sign(msg).unwrap(),
+    )
+    .await;
+    assert!(matches!(
+        response.message().await.unwrap().unwrap().body,
+        Some(core_envelope::Body::SessionAccepted(_))
+    ));
+    drop((send, response));
+    let (send, mut response) = answer_challenge(&mut client, opening, |msg| {
+        replacement_key.sign(msg).unwrap()
+    })
+    .await;
+    assert!(matches!(
+        response.message().await.unwrap().unwrap().body,
+        Some(core_envelope::Body::SessionRejected(_))
+    ));
+    drop((send, response, client));
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store.connected(&binding, chrono::Utc::now()).await.is_err(),
+        "a late enrollment cannot replace a confirmed session"
+    );
+    let binding = store.reconnect(&reconnect).await.unwrap();
     verify_same_node_task_replacement(&pool, &store, &binding, &request).await;
     verify_node_projection_isolation(&pool, &store, &binding).await;
     let rebound = verify_node_rebind(&pool, &store, &binding, &request).await;
@@ -361,7 +528,7 @@ async fn verify_same_node_task_replacement(
         platform_id: binding.target.platform_id.to_string(),
         resource_id: binding.target.resource_id.to_string(),
         profile: 1,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: request.capabilities_json.clone(),
         daemon_id: request.daemon_id.clone(),
         cluster_id: request.cluster_id.clone(),
@@ -463,7 +630,7 @@ async fn verify_node_rebind(
         resource_id: platform.to_string(),
         resource_type: 0,
         profile: 1,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: request.capabilities_json.clone(),
         daemon_id: request.daemon_id.clone(),
         cluster_id: request.cluster_id.clone(),
@@ -1038,6 +1205,60 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
     pool.close().await;
 }
 
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn revoking_pending_tokens_allows_retry_but_revoking_a_binding_requires_a_new_target() {
+    use citadel_adapters::persistence::postgres::platforms::deletion::PostgresPlatformDeletionRepository;
+    use citadel_adapters::persistence::postgres::platforms::edge::store::EdgeStoreError;
+    use citadel_platforms::deletion::PlatformDeletionRepository;
+    use citadel_primitives::ActorId;
+
+    let (pool, store, platform) = setup().await;
+    for (target, replacement) in [
+        (platform.clone(), platform_target(&pool).await),
+        (
+            build_pool_target(&pool).await,
+            build_pool_target(&pool).await,
+        ),
+    ] {
+        let issue = |target| store.create_enrollment(target, SYSTEM_ACTOR_ID);
+        let (_, pending, _) = issue(&target).await.unwrap();
+        store.revoke(&target).await.unwrap();
+        let daemon = Uuid::now_v7().to_string();
+        let mut request = build_capable_enrollment(pending, daemon.clone());
+        assert!(matches!(
+            store.enroll(&request).await,
+            Err(EdgeStoreError::Unauthorized)
+        ));
+
+        request.enrollment_token = issue(&target).await.unwrap().1;
+        let original = store.enroll(&request).await.unwrap();
+        store.revoke(&target).await.unwrap();
+        assert!(matches!(
+            issue(&target).await,
+            Err(EdgeStoreError::Unauthorized)
+        ));
+
+        let (_, fresh, _) = issue(&replacement).await.unwrap();
+        let replacement_request = build_capable_enrollment(fresh, daemon);
+        if target == platform {
+            // Revocation keeps the daemon registered to the original Platform.
+            assert!(matches!(
+                store.enroll(&replacement_request).await,
+                Err(EdgeStoreError::Unauthorized)
+            ));
+            PostgresPlatformDeletionRepository::new(pool.clone())
+                .delete(ActorId::new(SYSTEM_ACTOR_ID), &[platform.platform_id])
+                .await
+                .unwrap();
+        }
+        let enrolled = store.enroll(&replacement_request).await.unwrap();
+        assert_eq!(enrolled.target, replacement);
+        assert_ne!(enrolled.agent_id, original.agent_id);
+    }
+    pool.close().await;
+}
+
 // Ports EdgeAgentTests enrollment lifecycle and EdgeAgentRepositoryTests
 // one-time consumption using PostgreSQL rather than an in-memory substitute.
 #[tokio::test]
@@ -1058,10 +1279,13 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
         hash,
         URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
     );
-    let key = SigningKey::from_bytes(&[29; 32]);
+    let key = SigningKey::from_bytes(&[29; 32]).unwrap();
     let request = enrollment(token, &key, Uuid::now_v7().to_string());
     let mut incompatible = request.clone();
-    incompatible.protocol_version = 1;
+    incompatible.protocol_version = 2;
+    assert!(store.enroll(&incompatible).await.is_err());
+    incompatible.protocol_version = citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION;
+    incompatible.public_key.truncate(32);
     assert!(store.enroll(&incompatible).await.is_err());
     let unused: bool =
         sqlx::query_scalar("SELECT usedatutc IS NULL FROM edgeagentenrollments WHERE id=$1")
@@ -1078,7 +1302,7 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(persisted_version, 2);
+    assert_eq!(persisted_version, 3);
     store.revoke(&target).await.unwrap();
     assert!(store.enroll(&request).await.is_err());
     assert!(
@@ -1109,48 +1333,19 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
     other_pool.close().await;
 }
 
-// Exercise a real HTTP/2 bidirectional RPC with a protocol client,
-// including Ed25519's little-endian timestamp + nonce challenge payload.
-#[tokio::test]
-#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
-async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
-    let (pool, store, target) = setup().await;
-    let registry = EdgeRegistry::default();
-    let service = EdgeAgentServiceServer::new(EdgeIntake::new(store.clone(), registry.clone()))
-        .max_decoding_message_size(16 * 1024 * 1024 + 4096)
-        .max_encoding_message_size(16 * 1024 * 1024 + 4096);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let shutdown = CancellationToken::new();
-    let stop = shutdown.clone();
-    let task = tokio::spawn(async move {
-        let incoming = async_stream::stream! { loop { yield listener.accept().await.map(|(socket,_)| socket); } };
-        tonic::transport::Server::builder()
-            .add_service(service)
-            .serve_with_incoming_shutdown(incoming, stop.cancelled())
-            .await
-            .unwrap();
-    });
-    let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
-        .unwrap()
-        .connect()
-        .await
-        .unwrap();
-    let mut client = EdgeAgentServiceClient::new(channel);
-    let (_, token, _) = store
-        .create_enrollment(&target, SYSTEM_ACTOR_ID)
-        .await
-        .unwrap();
-    let mut key_bytes = [0u8; 32];
-    getrandom::fill(&mut key_bytes).unwrap();
-    let key = SigningKey::from_bytes(&key_bytes);
-    let daemon = Uuid::now_v7().to_string();
+// Build the signed transcript independently of the production helper.
+async fn answer_challenge(
+    client: &mut EdgeAgentServiceClient<tonic::transport::Channel>,
+    opening: AgentEnvelope,
+    sign: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> (
+    mpsc::Sender<AgentEnvelope>,
+    tonic::Streaming<citadel_contracts::citadel::edge::v1::CoreEnvelope>,
+) {
+    use prost::Message;
+    let hash = Sha256::digest(opening.encode_to_vec());
     let (send, mut receive) = mpsc::channel(8);
-    send.send(envelope(agent_envelope::Body::EnrollmentRequest(
-        enrollment(token.clone(), &key, daemon.clone()),
-    )))
-    .await
-    .unwrap();
+    send.send(opening).await.unwrap();
     let mut response = client
         .connect(
             async_stream::stream! { while let Some(item) = receive.recv().await { yield item; } },
@@ -1158,12 +1353,82 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         .await
         .unwrap()
         .into_inner();
+    let Some(core_envelope::Body::AuthChallenge(challenge)) =
+        response.message().await.unwrap().unwrap().body
+    else {
+        panic!("expected an Edge authentication challenge");
+    };
+    assert_eq!(challenge.nonce.len(), 32);
+    let mut payload = b"citadel-edge-v3\0".to_vec();
+    payload.extend(challenge.timestamp_unix_seconds.to_le_bytes());
+    payload.extend(&challenge.nonce);
+    payload.extend(hash);
+    send.send(envelope(agent_envelope::Body::AuthChallengeResponse(
+        AuthChallengeResponse {
+            nonce: challenge.nonce,
+            timestamp_unix_seconds: challenge.timestamp_unix_seconds,
+            signature: sign(&payload),
+        },
+    )))
+    .await
+    .unwrap();
+    (send, response)
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
+    use citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter;
+    use citadel_docker::client::DockerClient;
+    use citadel_platforms::{
+        edge_management::IngressTransport, runtime_provider::PlatformRuntimeProvider,
+    };
+
+    let (pool, store, target) = setup().await;
+    let registry = EdgeRegistry::default();
+    let runtime = PlatformRuntimeRouter::new(
+        pool.clone(),
+        DockerClient::new("/nonexistent/socket", Duration::from_secs(1)).unwrap(),
+        None,
+        registry.clone(),
+    );
+    let (mut client, shutdown, task) = intake_server(&store, &registry).await;
+    let (_, token, _) = store
+        .create_enrollment(&target, SYSTEM_ACTOR_ID)
+        .await
+        .unwrap();
+    let mut key_bytes = [0u8; 32];
+    getrandom::fill(&mut key_bytes).unwrap();
+    let key = SigningKey::from_bytes(&key_bytes).unwrap();
+    let daemon = Uuid::now_v7().to_string();
+    let opening = envelope(agent_envelope::Body::EnrollmentRequest(enrollment(
+        token,
+        &key,
+        daemon.clone(),
+    )));
+    // A proof for a different opening must not consume the one-time token.
+    let (_failed, mut rejected) = answer_challenge(&mut client, opening.clone(), |payload| {
+        let mut changed = payload.to_vec();
+        *changed.last_mut().unwrap() ^= 1;
+        key.sign(&changed).unwrap()
+    })
+    .await;
+    assert!(matches!(
+        rejected.message().await.unwrap().unwrap().body,
+        Some(core_envelope::Body::SessionRejected(_))
+    ));
+    assert!(registry.get(&target).is_err());
+    let (send, mut response) =
+        answer_challenge(&mut client, opening, |payload| key.sign(payload).unwrap()).await;
     let accepted = match response.message().await.unwrap().unwrap().body.unwrap() {
         core_envelope::Body::SessionAccepted(value) => value,
         _ => panic!("expected acceptance"),
     };
     assert_eq!(accepted.platform_id, target.platform_id.to_string());
     let previous = registry.get(&target).unwrap();
+    let observed = runtime.edge_connection(target.platform_id).unwrap();
+    assert_eq!(observed.transport, IngressTransport::Cleartext);
+    assert_eq!(observed.connected_at, previous.connected_at);
     let mut old_events = previous
         .command(
             EdgeCommandKind::PlatformDaemonEventsStream,
@@ -1184,76 +1449,63 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         agent_id: accepted.agent_id.clone(),
         agent_fingerprint: format!("SHA256:{hex}"),
         daemon_id: daemon,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: CAPABILITIES.into(),
         ..Default::default()
     };
     // A reconnect cannot replace a live session until it proves key ownership.
-    let (bad_send, mut bad_receive) = mpsc::channel(2);
-    bad_send
-        .send(envelope(agent_envelope::Body::Hello(hello.clone())))
-        .await
-        .unwrap();
-    let mut bad_response = client
-        .connect(async_stream::stream! {
-            while let Some(message) = bad_receive.recv().await { yield message; }
-        })
-        .await
-        .unwrap()
-        .into_inner();
-    let challenge = match bad_response.message().await.unwrap().unwrap().body.unwrap() {
-        core_envelope::Body::AuthChallenge(value) => value,
-        _ => panic!("expected challenge"),
+    let opening = envelope(agent_envelope::Body::Hello(hello));
+    let platform_version = || {
+        sqlx::query_scalar::<_, String>("SELECT xmin::text FROM platforms WHERE id=$1")
+            .bind(target.platform_id)
+            .fetch_one(&pool)
     };
-    bad_send
-        .send(envelope(agent_envelope::Body::AuthChallengeResponse(
-            AuthChallengeResponse {
-                nonce: challenge.nonce,
-                timestamp_unix_seconds: challenge.timestamp_unix_seconds,
-                signature: vec![0; 64],
-            },
-        )))
-        .await
-        .unwrap();
+    let unchanged = platform_version().await.unwrap();
+    let (_bad_send, mut bad_response) = answer_challenge(&mut client, opening.clone(), |payload| {
+        let mut invalid = key.sign(payload).unwrap();
+        invalid[64] ^= 1;
+        invalid
+    })
+    .await;
     assert!(matches!(
         bad_response.message().await.unwrap().unwrap().body,
         Some(core_envelope::Body::SessionRejected(_))
     ));
+    assert_eq!(platform_version().await.unwrap(), unchanged);
     assert!(Arc::ptr_eq(&registry.get(&target).unwrap(), &previous));
-    drop(bad_response);
-    drop(bad_send);
-    let (send2, mut receive2) = mpsc::channel(8);
-    send2
-        .send(envelope(agent_envelope::Body::Hello(hello)))
+    // A reconnect waits for durable acceptance without replacing the active
+    // session, and does not wait behind unrelated Platform registration.
+    let mut registration = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('citadel-platform-registration'))")
+        .execute(&mut *registration)
         .await
         .unwrap();
-    let mut response2 = client
-        .connect(
-            async_stream::stream! { while let Some(item) = receive2.recv().await { yield item; } },
-        )
+    let mut blocked = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM edgeagentbindings WHERE resourceid=$1 FOR UPDATE")
+        .bind(target.resource_id)
+        .execute(&mut *blocked)
+        .await
+        .unwrap();
+    let (send2, mut response2) =
+        answer_challenge(&mut client, opening, |payload| key.sign(payload).unwrap()).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), response2.message())
+            .await
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&registry.get(&target).unwrap(), &previous));
+    blocked.rollback().await.unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(3), response2.message())
         .await
         .unwrap()
-        .into_inner();
-    let challenge = match response2.message().await.unwrap().unwrap().body.unwrap() {
-        core_envelope::Body::AuthChallenge(value) => value,
-        _ => panic!("expected challenge"),
-    };
-    let mut payload = challenge.timestamp_unix_seconds.to_le_bytes().to_vec();
-    payload.extend(&challenge.nonce);
-    send2
-        .send(envelope(agent_envelope::Body::AuthChallengeResponse(
-            AuthChallengeResponse {
-                nonce: challenge.nonce,
-                timestamp_unix_seconds: challenge.timestamp_unix_seconds,
-                signature: key.sign(&payload).to_bytes().to_vec(),
-            },
-        )))
-        .await
+        .unwrap()
         .unwrap();
-    let accepted2 = match response2.message().await.unwrap().unwrap().body.unwrap() {
+    registration.rollback().await.unwrap();
+    let accepted2 = match message.body.unwrap() {
         core_envelope::Body::SessionAccepted(value) => value,
         _ => panic!("expected reconnect acceptance"),
     };
+    assert_eq!(platform_version().await.unwrap(), unchanged);
     assert!(previous.is_closed());
     drop(response);
     drop(send);
@@ -1323,6 +1575,29 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         decoded.container_id.as_deref(),
         Some("container-after-reconnect")
     );
+    // Authenticated command output retains the larger budget.
+    let payload = vec![7; 128 * 1024];
+    send2
+        .send(AgentEnvelope {
+            session_id: accepted2.session_id.clone(),
+            command_id: new_request.command_id.clone(),
+            body: Some(agent_envelope::Body::CommandOutput(
+                citadel_contracts::citadel::edge::v1::CommandOutput {
+                    payload: payload.clone(),
+                },
+            )),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        new_events
+            .next(&CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap(),
+        payload
+    );
     // Storage uses the same session fence as commands: old samples cannot alter
     // the replacement's platform descriptor, even after successful re-enrollment.
     let sample = citadel_platforms::RuntimePlatformStats {
@@ -1362,6 +1637,13 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         .await
         .unwrap(),
         "0.1.2"
+    );
+    assert_eq!(
+        runtime
+            .edge_connection(target.platform_id)
+            .unwrap()
+            .connected_at,
+        current.connected_at
     );
     // An old stream's late heartbeat/disconnect must not touch its replacement.
     store
@@ -1419,6 +1701,7 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
     store.revoke(&target).await.unwrap();
     registry.disconnect(&target);
     assert!(registry.get(&target).is_err());
+    assert!(runtime.edge_connection(target.platform_id).is_none());
     assert!(
         tokio::time::timeout(Duration::from_secs(3), response2.message())
             .await
@@ -1443,7 +1726,7 @@ async fn edge_container_replay_is_a_committed_noop_and_remains_session_fenced() 
         .create_enrollment(&target, SYSTEM_ACTOR_ID)
         .await
         .unwrap();
-    let key = SigningKey::from_bytes(&[39; 32]);
+    let key = SigningKey::from_bytes(&[39; 32]).unwrap();
     let binding = store
         .enroll(&enrollment(token, &key, Uuid::now_v7().to_string()))
         .await
@@ -1662,4 +1945,245 @@ async fn health_collection_stays_on_the_exact_edge_node_and_rejects_replaced_ses
     );
     registry.register(target, agent).unwrap();
     assert!(runtime.observe_containers(&cancel).await.is_err());
+}
+
+async fn intake_server(
+    store: &PostgresEdgeStore,
+    registry: &EdgeRegistry,
+) -> (
+    EdgeAgentServiceClient<tonic::transport::Channel>,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    use citadel_platforms::edge_management::IngressTransport;
+    let service = EdgeAgentServiceServer::new(EdgeIntake::new(store.clone(), registry.clone()))
+        .max_decoding_message_size(16 * 1024 * 1024 + 4096)
+        .max_encoding_message_size(16 * 1024 * 1024 + 4096);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let stop = shutdown.clone();
+    let task = tokio::spawn(async move {
+        let incoming = async_stream::stream! { loop { yield listener.accept().await.map(|(socket,_)| socket); } };
+        tonic::transport::Server::builder()
+            .layer(axum::Extension(IngressTransport::Cleartext))
+            .add_service(service)
+            .serve_with_incoming_shutdown(incoming, stop.cancelled())
+            .await
+            .unwrap();
+    });
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
+        .unwrap()
+        .connect()
+        .await
+        .unwrap();
+    let client = EdgeAgentServiceClient::new(channel);
+    (client, shutdown, task)
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn lost_first_acceptance_requires_original_enrollment_key_and_daemon() {
+    let (pool, store, platform) = setup().await;
+    let registry = EdgeRegistry::default();
+    let (mut client, shutdown, task) = intake_server(&store, &registry).await;
+    for target in [platform, build_pool_target(&pool).await] {
+        let (_, token, _) = store
+            .create_enrollment(&target, SYSTEM_ACTOR_ID)
+            .await
+            .unwrap();
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).unwrap();
+        let key = SigningKey::from_bytes(&seed).unwrap();
+        let mut request = enrollment(token, &key, Uuid::now_v7().to_string());
+        request.capabilities_json = BUILD_CAPABILITIES.into();
+        let opening = envelope(agent_envelope::Body::EnrollmentRequest(request.clone()));
+        let (sender, response) =
+            answer_challenge(&mut client, opening.clone(), |msg| key.sign(msg).unwrap()).await;
+        // Wait for the durable connection, then lose the response without reading the assigned ID.
+        let id: Uuid = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(id) = sqlx::query_scalar("SELECT agentid FROM edgeagentbindings WHERE resourceid=$1 AND connectionstatus='Connected'")
+                    .bind(target.resource_id).fetch_optional(&pool).await.unwrap() {break id;}
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        drop((sender, response));
+        sqlx::query("UPDATE edgeagentenrollments SET expiresatutc=now()-interval '1 minute' WHERE resourceid=$1")
+            .bind(target.resource_id).execute(&pool).await.unwrap();
+        let status = store.status(&target).await.unwrap();
+        assert_eq!(status.connection_status, "PendingEnrollment");
+        assert!(status.agent_fingerprint.is_some());
+        assert!(status.enrollment_expires_at_utc.is_none());
+        let (pending, replacement, _) = store
+            .create_enrollment(&target, SYSTEM_ACTOR_ID)
+            .await
+            .unwrap();
+        assert!(
+            store
+                .status(&target)
+                .await
+                .unwrap()
+                .enrollment_expires_at_utc
+                .is_some()
+        );
+        let (same, fresh, _) = store
+            .create_enrollment(&target, SYSTEM_ACTOR_ID)
+            .await
+            .unwrap();
+        assert_eq!(pending, same);
+        for stale in [request.enrollment_token.clone(), replacement] {
+            request.enrollment_token = stale;
+            let (_send, mut rejected) = answer_challenge(
+                &mut client,
+                envelope(agent_envelope::Body::EnrollmentRequest(request.clone())),
+                |msg| key.sign(msg).unwrap(),
+            )
+            .await;
+            assert!(matches!(
+                rejected.message().await.unwrap().unwrap().body,
+                Some(core_envelope::Body::SessionRejected(_))
+            ));
+        }
+        request.enrollment_token = fresh;
+        let opening = envelope(agent_envelope::Body::EnrollmentRequest(request.clone()));
+        let restarted = SigningKey::from_bytes(&seed).unwrap();
+        let other = SigningKey::from_bytes(&[6; 32]).unwrap();
+        for wrong_key in [true, false] {
+            let mut wrong = request.clone();
+            let signer = if wrong_key {
+                wrong.public_key = other.verifying_key().as_bytes().to_vec();
+                &other
+            } else {
+                wrong.daemon_id = "another-daemon".into();
+                &restarted
+            };
+            let (_send, mut rejected) = answer_challenge(
+                &mut client,
+                envelope(agent_envelope::Body::EnrollmentRequest(wrong)),
+                |msg| signer.sign(msg).unwrap(),
+            )
+            .await;
+            assert!(matches!(
+                rejected.message().await.unwrap().unwrap().body,
+                Some(core_envelope::Body::SessionRejected(_))
+            ));
+        }
+        let (send, mut response) = answer_challenge(&mut client, opening.clone(), |msg| {
+            restarted.sign(msg).unwrap()
+        })
+        .await;
+        let Some(core_envelope::Body::SessionAccepted(accepted)) =
+            response.message().await.unwrap().unwrap().body
+        else {
+            panic!("expected resumed enrollment")
+        };
+        assert_eq!(accepted.agent_id, id.to_string());
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM edgeagentbindings WHERE resourceid=$1")
+                .bind(target.resource_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 1);
+        // A storage failure while confirming the first heartbeat must not
+        // persist the version or consume the remaining retry.
+        let constraint = format!("reject_confirmation_{}", id.simple());
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE edgeagentbindings ADD CONSTRAINT {constraint}
+             CHECK (resourceid <> '{}' OR firstenrolledatutc IS NULL) NOT VALID",
+            target.resource_id
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut heartbeat = envelope(agent_envelope::Body::Heartbeat(
+            citadel_contracts::citadel::edge::v1::AgentHeartbeat {
+                agent_version: "first-heartbeat".into(),
+                daemon_id: request.daemon_id.clone(),
+                ..Default::default()
+            },
+        ));
+        heartbeat.session_id = accepted.session_id;
+        send.send(heartbeat.clone()).await.unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(5), response.message())
+            .await
+            .unwrap()
+            .unwrap_err();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE edgeagentbindings DROP CONSTRAINT {constraint}"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(err.code(), tonic::Code::Unavailable);
+        let version: Option<String> =
+            sqlx::query_scalar("SELECT lastseenversion FROM edgeagentbindings WHERE agentid=$1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(
+            version.is_none(),
+            "failed confirmation committed the heartbeat"
+        );
+        let (send, mut response) = answer_challenge(&mut client, opening.clone(), |msg| {
+            restarted.sign(msg).unwrap()
+        })
+        .await;
+        let Some(core_envelope::Body::SessionAccepted(retry)) =
+            response.message().await.unwrap().unwrap().body
+        else {
+            panic!("expected retry after confirmation failure")
+        };
+        assert_eq!(retry.agent_id, id.to_string());
+        heartbeat.session_id = retry.session_id;
+        // Whichever acquires the binding first, the first heartbeat must
+        // close the retry window for every credential.
+        let confirm = async {
+            send.send(heartbeat).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !sqlx::query_scalar::<_, bool>(
+                "SELECT firstenrolledatutc IS NOT NULL FROM edgeagentbindings WHERE resourceid=$1",
+            )
+            .bind(target.resource_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            })
+            .await
+            .unwrap();
+        };
+        let ((), replacement) =
+            tokio::join!(confirm, store.create_enrollment(&target, SYSTEM_ACTOR_ID));
+        let opening = match replacement {
+            Ok((_, token, _)) => {
+                request.enrollment_token = token;
+                envelope(agent_envelope::Body::EnrollmentRequest(request))
+            }
+            Err(_) => opening,
+        };
+        assert!(
+            store
+                .create_enrollment(&target, SYSTEM_ACTOR_ID)
+                .await
+                .is_err()
+        );
+        let (_send, mut rejected) =
+            answer_challenge(&mut client, opening, |msg| restarted.sign(msg).unwrap()).await;
+        assert!(matches!(
+            rejected.message().await.unwrap().unwrap().body,
+            Some(core_envelope::Body::SessionRejected(_))
+        ));
+    }
+    drop(client);
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    pool.close().await;
 }

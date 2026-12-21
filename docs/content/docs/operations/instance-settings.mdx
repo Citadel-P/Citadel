@@ -11,6 +11,63 @@ including who made them and the previous and new values. Unsaved edits and saves
 without changes are not logged. Update checks and schedules are managed in
 **Administration → Updates**; personal account settings remain in **Profile**.
 
+## Control plane security
+
+In **Config**, select **Control plane security** below **Database connections**.
+This section covers how Core protects its API, database connections, credentials
+and Agent communications. For an individual connection, Docker host or workload
+protection, open [Platform → Security](../resources/platforms/security.mdx).
+
+The checks show what is running on the responding Core. Citadel reads them
+when you open Config, when the live connection starts or reconnects, and when
+Core announces a settings change. Unsaved edits stay intact. Changes awaiting
+a restart do not affect the results. The API handshake and database session
+describe the last read.
+
+Expand a row for guidance or select its guide link to open the relevant steps
+in a new tab. The overview lists settings that need attention first. Each
+badge names the condition, such as **TLS disabled** or **HTTP allowed**.
+**Unknown** means Core lacks evidence for that connection.
+
+The Direct and Edge rows appear for online Platforms using those connectors.
+A connected Edge Build Pool also makes the Edge row visible. Inbound Build
+Pools report their last validation, which cannot establish a live connection.
+Check their Direct Agent policy under **Technical details**. Policies for
+unused connectors stay there and do not increase the attention count.
+
+Expand an Agent row to open the Security tab for an online Platform. Citadel
+hides stale links when live inventory is unavailable and restores them as
+connections return.
+
+- **PostgreSQL** compares Core's TLS policy with one backend session.
+  [Verify an external PostgreSQL server](../reference/environment-variables.mdx#verify-an-external-postgresql-server)
+  when Core connects across a network. The bundled database can stay on its
+  private network. A pooler can use different TLS settings on either side.
+- **API connection** shows the handshake for the request to Core.
+  [Plan an HTTPS change](tls-and-secure-agent-transport.md#plan-an-https-change)
+  for HTTP access. With a [reverse proxy](tls-and-secure-agent-transport.md#recommended-reverse-proxy),
+  inspect public TLS at the proxy. With [Direct Core TLS](tls-and-secure-agent-transport.md#direct-core-tls),
+  the handshake describes the connection that reaches Core.
+- **Direct Agents** shows the running policy. [Secure each regular Agent](tls-and-secure-agent-transport.md#secure-a-regular-agent)
+  before requiring HTTPS in **Runtime**. The policy alone cannot confirm
+  which connections use HTTP.
+- **Edge Agent endpoint** shows the advertised URL scheme.
+  [Configure Edge HTTPS](tls-and-secure-agent-transport.md#secure-an-edge-agent)
+  and review [Platform security](../resources/platforms/security.mdx#connection-security)
+  for session details.
+- **Encryption and signing keys** identifies the sources of Core's encryption
+  and JWT signing keys. Preserve the [required recovery inputs](control-plane-recovery.md#required-inputs)
+  separately. The snapshot does not test your backup.
+
+Open **Technical details** to inspect running settings and the source of each
+connection measurement. **Observed** comes from Core's socket and **Reported**
+comes from PostgreSQL. A client certificate alone cannot establish how the database
+authenticated Core. This check does not cover backup and restore tools.
+
+The hybrid label applies to the observed key exchange on that connection.
+A TLS version alone cannot establish post-quantum protection. See
+[Hybrid TLS key exchange](tls-and-secure-agent-transport.md#hybrid-tls-key-exchange) for negotiation and fallback.
+
 ## Restart Core
 
 Use **Restart Core** at the right of the tab bar while **Config** is open to apply saved settings. Confirm the
@@ -67,7 +124,7 @@ Database connection details, ports, public URLs, keys, bootstrap credentials,
 mounts, Agent host capacities, certificate/known-host paths and terminal log color
 remain deployment configuration.
 
-## Security
+## Access policies
 
 - **Minimum password length:** 15 characters by default; accepts 8–128. Applies to
   setup and new/changed passwords, including administrator and self-service

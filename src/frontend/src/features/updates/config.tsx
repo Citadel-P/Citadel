@@ -1,6 +1,7 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Clock } from 'lucide-react';
+import { CalendarClock, Clock, Search } from 'lucide-react';
 import { AgentUpdates, agentOptions } from './agents';
 import { ReviewUpdates } from './review';
 import { AvailableUpdateHeading, CoreUpdateAvailability, DatabaseUpdateAvailability } from './available';
@@ -97,6 +98,7 @@ export function UpdateCheckSettings() {
         items: [
           defineGroupField<UpdateConfig>({
             id: 'available-updates',
+            navigation: { icon: CitadelIcons.Updates },
             label: 'Available updates',
             title: <AvailableUpdateHeading status={status.data?.data} />,
             items: [
@@ -143,6 +145,7 @@ export function UpdateCheckSettings() {
           }),
           defineGroupField<UpdateConfig>({
             id: 'release-checks',
+            navigation: { icon: Search },
             label: 'Release checks',
             description: 'Find new releases. This does not install updates.',
             items: [
@@ -195,6 +198,7 @@ export function UpdateCheckSettings() {
           }),
           defineGroupField<UpdateConfig>({
             id: 'scheduled-updates',
+            navigation: { icon: CalendarClock },
             label: 'Scheduled updates',
             requiredLicense: 'Team',
             description: 'Install supported updates for the components you select.',

@@ -3,7 +3,7 @@ use citadel_adapters::{
     persistence::postgres::licensing::store::{
         PostgresLicenseEntitlementService, PostgresLicenseStore,
     },
-    security::licensing::verifier::Ed25519LicenseVerifier,
+    security::licensing::verifier::HybridLicenseVerifier,
 };
 use citadel_licensing::{LicenseService, LicenseTransitionMonitor};
 use citadel_server::{application_info_http, license_realtime, realtime::RealtimeHub};
@@ -18,7 +18,7 @@ pub(super) struct LicensingComponents {
 
 pub(super) fn build(pool: &PgPool, realtime_hub: &Option<RealtimeHub>) -> LicensingComponents {
     let license_store = Arc::new(PostgresLicenseStore::new(pool.clone()));
-    let license_verifier = Arc::new(Ed25519LicenseVerifier::default());
+    let license_verifier = Arc::new(HybridLicenseVerifier::default());
     let entitlements = Arc::new(PostgresLicenseEntitlementService::with(
         license_store.clone(),
         license_verifier.clone(),

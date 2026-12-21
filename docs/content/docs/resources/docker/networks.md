@@ -13,6 +13,11 @@ Search by network, driver, subnet, Node, or known workload name. Use **Driver**,
 **Scope**, and **Usage** filters to narrow the list, and **Columns** to choose
 visible details. Turn off **Show system networks** to hide Docker's built-in networks.
 
+Select **Used by** to sort by the count shown for each network. Depending on the
+available information, this can be connected containers, observed services, or
+saved references. Labels without a count, such as **In use** and **Unknown**,
+stay after the numeric results.
+
 Select a network to see its addresses, connected containers, and configured
 workloads. **Configured workloads** shows saved references even when a workload
 is stopped. The open sheet refreshes when those references change in the list.
@@ -60,7 +65,7 @@ You need an online Platform and permission to create networks.
 2. For Docker Standalone, keep **Bridge** for a typical application network.
 3. Leave address allocation at its defaults unless you need a particular subnet
    or gateway. If you specify a subnet, avoid overlap with existing networks.
-4. Select **Save** and check that the network appears in the list.
+4. Select **Create Network** and check that the network appears in the list.
 
 On Swarm, choose **Swarm** scope and **Overlay** for a cluster network. **Local manager**
 scope creates a network only on the connected manager. Enable **Attachable**

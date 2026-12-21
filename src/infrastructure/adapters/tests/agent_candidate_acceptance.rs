@@ -48,7 +48,9 @@ async fn published_agent_authenticates_bounded_logs_and_interactive_terminal() {
     let mut key = [0; 32];
     getrandom::fill(&mut key).unwrap();
     let agent_id = Uuid::now_v7();
-    let signer = AgentRequestSigner::from_bytes(&key).for_agent(agent_id);
+    let signer = AgentRequestSigner::from_bytes(&key)
+        .unwrap()
+        .for_agent(agent_id);
     key.fill(0);
     let public_key = format!("CITADEL_CORE_PUBLIC_KEY={}", signer.public_key_base64());
     let host_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -118,7 +120,9 @@ async fn published_agent_authenticates_bounded_logs_and_interactive_terminal() {
         };
         let bad = AgentClient::connect(
             &address,
-            AgentRequestSigner::from_bytes(&[9; 32]).for_agent(agent_id),
+            AgentRequestSigner::from_bytes(&[9; 32])
+                .unwrap()
+                .for_agent(agent_id),
             Duration::from_secs(3),
             true,
         )

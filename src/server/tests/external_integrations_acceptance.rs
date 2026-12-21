@@ -197,9 +197,9 @@ name:format!("forgejo-{repository}"),description:None,tag_ids:vec![],scope:citad
             .bind(secret).bind(secret.to_string()).bind(provider.id).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,'Global','00000000-0000-0000-0000-000000000000')").bind(secret).execute(&pool).await.unwrap();
         let stacks = Arc::new(StackService::new(
-Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()))),Arc::new(PostgresStackRepository::new(pool.clone())),
+Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()))),Arc::new(PostgresStackRepository::new(pool.clone()).with_protector(protector.clone())),
             Arc::new(StackRuntimeRouter::new(pool.clone(),docker.clone(),None)),
-            Arc::new(PostgresStackBindingResolver::new(pool.clone(),protector).unwrap()),
+            Arc::new(PostgresStackBindingResolver::new(pool.clone(),protector.clone()).unwrap()),
             Arc::new(NoopStackChangeNotifier),shutdown.child_token())
             .with_source_materializer(Arc::new(GitStackSourceMaterializer::new(git.clone())))
             .with_entitlements(Arc::new(Entitlements)));
@@ -219,7 +219,7 @@ Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(citadel_runtime::
             assert!(!serde_json::to_string(&citadel_server::api::resources::stacks::views::StackStreamItem::from(item.clone())).unwrap().contains(VALUE));
             output.push(item);
         }
-        let initial_view=PostgresStackRepository::new(pool.clone()).get_authorized(ActorId::new(SYSTEM_ACTOR_ID),true,stack.id).await.unwrap();
+        let initial_view=PostgresStackRepository::new(pool.clone()).with_protector(protector.clone()).get_authorized(ActorId::new(SYSTEM_ACTOR_ID),true,stack.id).await.unwrap();
         assert_eq!(initial_view.status,citadel_stacks::StackReleaseStatus::Healthy,"Initial Stack Apply failed: {output:?}");
         assert_runtime(&docker,stack.id,"one").await;
         inspection_tests::verify(&pool, &docker, &provider, platform, stack.id, "one").await;
@@ -250,7 +250,7 @@ Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(citadel_runtime::
             }
         }).await.expect("The real Forgejo delivery did not queue Stack Apply");
         assert_eq!(stacks.process_webhooks().await.unwrap(),1);
-        let applied=PostgresStackRepository::new(pool.clone()).get_authorized(ActorId::new(SYSTEM_ACTOR_ID),true,stack.id).await.unwrap();
+        let applied=PostgresStackRepository::new(pool.clone()).with_protector(protector.clone()).get_authorized(ActorId::new(SYSTEM_ACTOR_ID),true,stack.id).await.unwrap();
         assert_eq!(applied.status,citadel_stacks::StackReleaseStatus::Healthy);
         assert_eq!(applied.source.as_ref().unwrap().resolved_commit_sha,updated_commit);
         assert_runtime(&docker,stack.id,"two").await;

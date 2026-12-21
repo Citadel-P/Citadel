@@ -161,6 +161,8 @@ message AgentHello {
   string swarm_role = 15;
   string service_id = 16;
   string task_id = 17;
+  // Signed SHA-256 of a changed Swarm bootstrap, never its bearer value.
+  bytes repair_bootstrap_sha256 = 18;
 }
 
 message EnrollmentRequest {
@@ -217,6 +219,8 @@ message SessionAccepted {
 
 message SessionRejected {
   string reason = 1;
+  // Only for a proven revoked node with a matching active replacement.
+  bytes repair_bootstrap_sha256 = 2;
 }
 
 message EdgeCommand {

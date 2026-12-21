@@ -32,6 +32,20 @@ describe('SecretsTable', () => {
     expect(screen.getByRole('link', { name: 'Unused secret' }).previousElementSibling).toHaveClass('bg-status-neutral');
   });
 
+  it('sorts by the displayed driver and by the number of referring services', async () => {
+    const items = [
+      { ...createSecret(true), driver: 'Vault' },
+      createSecret(false),
+      { ...createSecret(true), id: 'multi', name: 'Shared secret', driver: 'Local', serviceNames: ['api', 'web'] },
+    ];
+    const { user } = renderCitadel(<SecretsTable items={items} actions={{}} isLoading={false} />);
+    const order = () => screen.getAllByRole('link').map((link) => link.textContent);
+    await user.click(screen.getByTitle('Sort by Driver'));
+    expect(order()).toEqual(['Shared secret', 'Unused secret', 'Used secret']);
+    await user.click(screen.getByTitle('Sort by Used by'));
+    expect(order()).toEqual(['Unused secret', 'Used secret', 'Shared secret']);
+  });
+
   it('allows deletion only when the projection is current and unused', () => {
     expect(canDeleteSecret(createSecret(false))).toBe(true);
     expect(canDeleteSecret(createSecret(true))).toBe(false);

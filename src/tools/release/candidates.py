@@ -24,7 +24,7 @@ SUITES = {
 def run_suite(suite, core, agent, version):
     if suite == "runtime":
         subprocess.run(["bash", "test/scripts/test-runtime-image.sh", core], check=True)
-        subprocess.run(["bash", "test/scripts/test-agent-image.sh", agent, version], check=True)
+        subprocess.run(["bash", "test/scripts/test-agent-image.sh", agent, core, version], check=True)
         subprocess.run(["bash", "test/scripts/test-agent-compatibility.sh", agent], check=True)
         subprocess.run([sys.executable, "test/scripts/test-update-registration.py", core], check=True)
         subprocess.run([sys.executable, "test/scripts/test-update-registration.py", core, "--automatic"], check=True)

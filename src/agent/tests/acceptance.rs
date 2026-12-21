@@ -601,6 +601,7 @@ async fn exercise(f: &mut Fixture, core: String, agent: String) {
     let agent_id = Uuid::now_v7();
     let wrong_key =
         citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&[9; 32])
+            .unwrap()
             .public_key_base64();
     f.run(
         "invalid",

@@ -50,6 +50,7 @@ it('uses the same authorized name scope for the catalogue GET and group on a cop
   });
   await waitFor(() => expect(resolve).toHaveBeenCalledOnce());
   expect(read).not.toHaveBeenCalled();
+  expect(socket.invoke).not.toHaveBeenCalledWith('JoinGroup', expect.any(String));
   release();
   expect(await screen.findByText('Repository match')).toBeVisible();
   expect(await screen.findByText('Registry match')).toBeVisible();
@@ -57,6 +58,7 @@ it('uses the same authorized name scope for the catalogue GET and group on a cop
     expect(socket.invoke).toHaveBeenCalledWith('JoinGroup', collectionGroup('registries', tags, undefined, true)),
   );
   expect(socket.invoke).toHaveBeenCalledWith('JoinGroup', collectionGroup('git-repositories', tags));
+  expect(socket.invoke.mock.calls.filter(([method]) => method === 'JoinGroup')).toHaveLength(2);
   expect(read).toHaveBeenCalledTimes(2);
   expect(screen.getAllByRole('button', { name: /Remove .* tag filter/ })).toHaveLength(2);
 });

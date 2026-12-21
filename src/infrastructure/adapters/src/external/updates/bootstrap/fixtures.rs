@@ -55,6 +55,8 @@ impl Fixture {
             &base,
         )
         .unwrap();
+        // fs::copy preserves the checkout's mode, which may be group-writable.
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o644)).unwrap();
         fs::write(
             directory.join(".env"),
             "PG_PASSWORD=private-test-password\nCITADEL_IMAGE=ghcr.io/citadel-p/citadel:v0.1.1\n",

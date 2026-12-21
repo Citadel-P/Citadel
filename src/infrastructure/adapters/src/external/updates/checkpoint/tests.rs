@@ -112,9 +112,13 @@ impl Fixture {
             .unwrap();
         let keys = root.path().join("keys");
         fs::create_dir_all(keys.join("agent")).unwrap();
-        for name in ["jwtsecret", "secret-encryption-key", "agent/signing-key"] {
-            fs::write(keys.join(name), b"private-fixture-key").unwrap();
-        }
+        fs::write(keys.join("agent/signing-key"), [9; 32]).unwrap();
+        fs::write(keys.join("jwtsecret"), [b'j'; 32]).unwrap();
+        fs::write(
+            keys.join("secret-encryption-key"),
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7; 32]),
+        )
+        .unwrap();
         Self {
             root,
             state,
@@ -137,11 +141,11 @@ impl Fixture {
             4096,
             "0.1.1".into(),
         )
-        .with_recovery_assets(RecoveryAssets {
-            core_data_path: self.root.path().join("keys"),
-            jwt_key_is_external: false,
-            encryption_key_is_external: false,
-        })
+        .with_recovery_assets(RecoveryAssets::for_checkpoint(
+            self.root.path().join("keys"),
+            false,
+            false,
+        ))
     }
     pub(super) fn stage(&self) -> PathBuf {
         self.state
@@ -307,7 +311,7 @@ async fn checkpoint_builds_real_bundle_and_preserves_failed_or_interrupted_attem
     assert!(!format!("{result:?}").contains("private-checkpoint-fixture"));
     assert_eq!(
         fs::read(result.bundle.join("recovery/agent/signing-key")).unwrap(),
-        b"private-fixture-key"
+        [9; 32]
     );
     assert!(
         prepare_update_checkpoint(&f.state, &f.owner, &f.operation, &builder, &token)
@@ -342,9 +346,9 @@ async fn checkpoint_builds_real_bundle_and_preserves_failed_or_interrupted_attem
         .unwrap()
     );
     use crate::external::backups::system_recovery::{
-        CitadelSystemRestoreOptions, restore_citadel_system,
+        CitadelSystemRestoreOptions, restore_checkpoint_database,
     };
-    restore_citadel_system(
+    restore_checkpoint_database(
         &CitadelSystemRestoreOptions {
             bundle: result.bundle.clone(),
             database_url: target_url,

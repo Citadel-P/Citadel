@@ -13,8 +13,6 @@ pub const LICENSE_ISSUER: &str = "citadel-p";
 pub const LICENSE_AUDIENCE: &str = "citadel-core";
 pub const COMMUNITY_EDITION: &str = "Community";
 pub const TEAM_EDITION: &str = "Team";
-pub const LEGACY_BUSINESS_EDITION: &str = "Business";
-pub const LEGACY_LICENSE_SCHEMA: u8 = 1;
 pub const CURRENT_LICENSE_SCHEMA: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -95,12 +95,12 @@ impl GithubReleaseArtifacts {
         }
         let claims: Vec<serde_json::Value> =
             serde_json::from_slice(&output.stdout).map_err(|_| signature_failed())?;
-        let digest = image
-            .split_once('@')
-            .map(|(_, digest)| digest)
-            .ok_or_else(signature_failed)?;
+        let (repository, digest) = image.split_once('@').ok_or_else(signature_failed)?;
         if !claims.iter().any(|claim| {
-            claim["critical"]["image"]["docker-manifest-digest"].as_str() == Some(digest)
+            let critical = &claim["critical"];
+            critical["type"] == "cosign container image signature"
+                && critical["identity"]["docker-reference"] == repository
+                && critical["image"]["docker-manifest-digest"] == digest
         }) {
             return Err(signature_failed());
         }

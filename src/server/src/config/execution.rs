@@ -159,8 +159,10 @@ impl ExecutionConfig {
             std::path::absolute(get(name).map(PathBuf::from).unwrap_or(default))
                 .map_err(|error| invalid(name, error))
         };
-        let node_agent_ca_bundle = get("CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH")
-            .map(|path| read_ca_bundle(PathBuf::from(path)))
+        const NODE_CA: &str = "CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH";
+        const DIRECT_CA: &str = "CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH";
+        let node_agent_ca_bundle = get(NODE_CA)
+            .map(|path| read_ca_bundle(NODE_CA, path.into()))
             .transpose()?;
         let allowed_core_paths: Vec<_> = (0..128)
             .filter_map(|i| {
@@ -244,9 +246,9 @@ impl ExecutionConfig {
                 setup_policy,
                 allow_insecure,
                 node_agent_ca_bundle,
-                ca_certificate: get("CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH")
-                    .filter(|p| !p.is_empty())
-                    .map(|path| read_agent_ca(PathBuf::from(path)))
+                ca_certificate: get(DIRECT_CA)
+                    .filter(|path| !path.is_empty())
+                    .map(|path| read_ca_bundle(DIRECT_CA, path.into()))
                     .transpose()?,
             },
             restic_image: string("CITADEL_RESTIC_IMAGE")
@@ -292,33 +294,46 @@ fn invalid(name: &'static str, error: impl std::fmt::Display) -> ConfigError {
     }
 }
 
-fn read_agent_ca(path: PathBuf) -> Result<Arc<[u8]>, ConfigError> {
-    const NAME: &str = "CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH";
-    let data = read_ca_bundle(path)
-        .map_err(|_| invalid(NAME, "cannot read a CA bundle between 1 byte and 1 MiB"))?;
-    let certificates = reqwest::Certificate::from_pem_bundle(&data)
-        .map_err(|_| invalid(NAME, "must contain PEM certificates"))?;
-    if certificates.is_empty() {
-        return Err(invalid(NAME, "must contain PEM certificates"));
-    }
-    Ok(data)
-}
+fn read_ca_bundle(name: &'static str, path: PathBuf) -> Result<Arc<[u8]>, ConfigError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
 
-fn read_ca_bundle(path: PathBuf) -> Result<Arc<[u8]>, ConfigError> {
-    const NAME: &str = "CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH";
+    const MAX_BYTES: usize = 1024 * 1024;
     let mut data = Vec::new();
     std::fs::File::open(path)
-        .map_err(|error| invalid(NAME, error))?
-        .take(1024 * 1024 + 1)
+        .map_err(|error| invalid(name, error))?
+        .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut data)
-        .map_err(|error| invalid(NAME, error))?;
-    if data.is_empty() || data.len() > 1024 * 1024 {
-        return Err(invalid(
-            NAME,
-            "Node-agent CA bundle must be between 1 byte and 1 MiB",
-        ));
+        .map_err(|error| invalid(name, error))?;
+    if data.len() > MAX_BYTES {
+        return Err(invalid(name, "CA bundle exceeds 1 MiB"));
     }
-    Ok(data.into())
+    if data
+        .split(|&b| b == b'\n')
+        .any(|line| line.trim_ascii().ends_with(b"PRIVATE KEY-----"))
+    {
+        return Err(invalid(name, "CA bundle must not include private keys"));
+    }
+
+    // Swarm receives a public Docker Config. Never forward the original file.
+    let mut bundle = Vec::new();
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(&data) {
+        let cert = cert.map_err(|_| invalid(name, "invalid certificate PEM"))?;
+        roots
+            .add(cert.clone())
+            .map_err(|_| invalid(name, "invalid CA certificate"))?;
+        bundle.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n");
+        for line in STANDARD.encode(cert).as_bytes().chunks(64) {
+            bundle.extend_from_slice(line);
+            bundle.push(b'\n');
+        }
+        bundle.extend_from_slice(b"-----END CERTIFICATE-----\n");
+    }
+    if bundle.is_empty() || bundle.len() > MAX_BYTES {
+        return Err(invalid(name, "expected PEM certificates up to 1 MiB"));
+    }
+    Ok(bundle.into())
 }
 
 #[cfg(test)]
@@ -420,6 +435,7 @@ mod tests {
         for (key, value) in [
             ("CITADEL_SCRIPTS_MAX_LOG_BYTES", "invalid"),
             ("CITADEL_CORE_AGENT_ALLOW_INSECURE", "yes"),
+            ("CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH", ""),
             (
                 "CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH",
                 "/missing-citadel-ca",
@@ -434,24 +450,57 @@ mod tests {
     #[test]
     fn ca_bundle_is_bounded_and_loaded_before_services() {
         let path = std::env::temp_dir().join(format!("citadel-ca-{}", uuid::Uuid::now_v7()));
-        std::fs::write(&path, b"certificate").unwrap();
-        let config = ExecutionConfig::read(
-            |key| {
-                (key == "CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH")
-                    .then(|| path.clone().into_os_string())
-            },
-            8000,
-            &Default::default(),
-        )
-        .unwrap();
-        std::fs::remove_file(&path).unwrap();
+        let fixture = std::process::Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=agent-test",
+                "-keyout",
+            ])
+            .arg(path.with_extension("key"))
+            .output()
+            .unwrap();
+        assert!(fixture.status.success());
+        let key = std::fs::read(path.with_extension("key")).unwrap();
+        std::fs::remove_file(path.with_extension("key")).unwrap();
+        let cert = fixture.stdout;
+        let bundle = [cert.as_slice(), &cert].concat();
+        std::fs::write(&path, [b"# local comment\n".as_slice(), &bundle].concat()).unwrap();
+        let direct = "CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH";
+        let node = "CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH";
+        let file = path.to_str().unwrap();
+        let config = parse(&[(direct, file), (node, file)]).unwrap();
         assert_eq!(
             config.edge_agent.node_agent_ca_bundle.as_deref(),
-            Some(b"certificate".as_slice())
+            Some(bundle.as_slice())
         );
-        for bytes in [vec![], vec![0; 1024 * 1024 + 1]] {
+        assert_eq!(
+            config.edge_agent.ca_certificate.as_deref(),
+            Some(bundle.as_slice())
+        );
+        for bytes in [
+            vec![],
+            b"not a certificate".to_vec(),
+            [cert.as_slice(), &key].concat(),
+            [
+                cert.as_slice(),
+                b"-----BEGIN CERTIFICATE-----\nbm90LWRlcg==\n-----END CERTIFICATE-----\n",
+            ]
+            .concat(),
+            vec![0; 1024 * 1024 + 1],
+        ] {
             std::fs::write(&path, bytes).unwrap();
-            assert!(read_ca_bundle(path.clone()).is_err());
+            for setting in [direct, node] {
+                assert!(
+                    matches!(parse(&[(setting, file)]), Err(ConfigError::Invalid { name, .. }) if name == setting)
+                );
+            }
         }
         std::fs::remove_file(path).unwrap();
     }

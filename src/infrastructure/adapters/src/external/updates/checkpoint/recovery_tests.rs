@@ -43,12 +43,6 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         .unwrap();
     let instance = Uuid::now_v7();
     let mut f = Fixture::new(instance);
-    use base64::Engine;
-    std::fs::write(
-        f.root.path().join("keys/secret-encryption-key"),
-        base64::engine::general_purpose::STANDARD.encode([7; 32]),
-    )
-    .unwrap();
     f.operation.plan.source.catalog_sha256 =
         citadel_database::MigrationRunner::catalog_sha256().unwrap();
     f.operation.plan.target.catalog_sha256 = f.operation.plan.source.catalog_sha256.clone();
@@ -76,6 +70,10 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
     sqlx::query("UPDATE instancesetupstates SET initializedat=now(),initialadministratoractorid=$1 WHERE id=1").bind(actor).execute(&source).await.unwrap();
     sqlx::query("INSERT INTO instanceupdates(id,instanceid,actorid,idempotencykey,revision,operation) VALUES($1,$2,$3,$4,1,$5)")
         .bind(draining.id).bind(instance).bind(actor).bind(draining.idempotency_key).bind(sqlx::types::Json(&draining)).execute(&source).await.unwrap();
+    crate::persistence::postgres::identity::mfa::store::PostgresMfaStore::new(source.clone())
+        .recovery_codes(&AesGcmSecretProtector::new(&[7; 32]).unwrap())
+        .await
+        .unwrap();
     let envelope = AesGcmSecretProtector::new(&[7; 32])
         .unwrap()
         .protect(b"retained credential")
@@ -113,13 +111,35 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         .execute(&source)
         .await
         .unwrap();
+    // A retained revision must be readable even when all other credentials are valid.
+    let stack = Uuid::now_v7();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'restore-stack',$2,'WebEditor','{}','{}')")
+        .bind(stack).bind(actor).execute(&source).await.unwrap();
+    let content = AesGcmSecretProtector::new(&[7; 32])
+        .unwrap()
+        .protect(b"retained configuration")
+        .unwrap();
+    sqlx::query("INSERT INTO stackfilerevisions(stackid,id,kind,encryptedcontent,createdbyactorid,encryptedbindings)
+                 VALUES($1,$2,'Config',$3,$4,'unreadable-bindings')")
+        .bind(stack).bind(Uuid::now_v7()).bind(content).bind(actor)
+        .execute(&source).await.unwrap();
+    let error = finish(&source, &f.operation, &[7; 32], &token)
+        .await
+        .unwrap_err();
+    assert!(!error.to_string().contains("unreadable-bindings"));
     let cancelled = CancellationToken::new();
     cancelled.cancel();
-    assert!(
-        finish(&source, &f.operation, &[7; 32], &cancelled)
-            .await
-            .is_err()
-    );
+    assert!(matches!(
+        finish(&source, &f.operation, &[7; 32], &cancelled).await,
+        Err(UpdateError::Cancelled)
+    ));
+    let repaired = sqlx::query("UPDATE stackfilerevisions SET encryptedbindings=NULL WHERE stackid=$1 AND encryptedbindings='unreadable-bindings'")
+        .bind(stack).execute(&source).await.unwrap();
+    assert_eq!(repaired.rows_affected(), 1);
+    assert!(matches!(
+        finish(&source, &f.operation, &[7; 32], &cancelled).await,
+        Err(UpdateError::Cancelled)
+    ));
     sqlx::raw_sql("CREATE FUNCTION reject_recovery_outcome() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture outcome failure'; END $$; CREATE TRIGGER reject_recovery_outcome BEFORE INSERT ON activityevents FOR EACH ROW EXECUTE FUNCTION reject_recovery_outcome();")
         .execute(&source).await.unwrap();
     assert!(

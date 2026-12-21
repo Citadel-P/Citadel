@@ -202,11 +202,11 @@ impl OwnedUpdateHelper {
             database_url: url.to_string(),
             pg_dump: packaged_tool(external("CITADEL_PG_DUMP_PATH"), "pg_dump")?,
             pg_restore: packaged_tool(external("CITADEL_PG_RESTORE_PATH"), "pg_restore")?,
-            assets: RecoveryAssets {
-                core_data_path: root.into(),
-                jwt_key_is_external: external("CITADEL_JWT_KEY").is_some(),
-                encryption_key_is_external: external("CITADEL_SECRETS_ENCRYPTION_KEY").is_some(),
-            },
+            assets: RecoveryAssets::for_checkpoint(
+                root.into(),
+                external("CITADEL_JWT_KEY").is_some(),
+                external("CITADEL_SECRETS_ENCRYPTION_KEY").is_some(),
+            ),
         })
     }
 }

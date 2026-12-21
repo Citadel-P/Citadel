@@ -63,17 +63,18 @@ where
 pub trait AlertDelivery: Send + Sync {
     fn send<'a>(
         &'a self,
-        channel: &'a AlertChannel,
+        url: &'a str,
         event: &'a AlertEvent,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), AlertError>>;
 }
 
-#[derive(Debug, Clone)]
 pub struct AlertDeliveryClaim {
     pub id: Uuid,
     pub attempt_count: i32,
-    pub channel: AlertChannel,
+    pub channel_id: Uuid,
+    /// Resolution failures belong to the claimed attempt and use the same retry limit.
+    pub url: Result<String, AlertError>,
     pub event: AlertEvent,
 }
 

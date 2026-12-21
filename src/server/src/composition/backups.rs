@@ -19,12 +19,14 @@ pub(super) fn build(
     config: &Config,
     runtime: &RuntimeContext,
     identity: &Arc<IdentityService>,
+    agent_signer: Arc<dyn citadel_platforms::management::AgentSigningPort>,
+    field_key_id: &str,
     git_execution: &Arc<GitRepositoryExecutionService>,
     entitlements: &Arc<PostgresLicenseEntitlementService>,
 ) -> Result<Arc<BackupService>, Box<dyn std::error::Error>> {
     let RuntimeContext {
         pool,
-        agent,
+        platform_targets,
         edge_registry,
         realtime_hub,
         container_runtime,
@@ -34,10 +36,12 @@ pub(super) fn build(
     let backups = Arc::new(
         BackupService::new(
             Arc::new(
-                PostgresBackupPersistence::new(pool.clone()).with_lease_options(
-                    options.repository_lease_seconds,
-                    options.source_lease_seconds,
-                ),
+                PostgresBackupPersistence::new(pool.clone())
+                    .with_protector(runtime.secret_protector.clone())
+                    .with_lease_options(
+                        options.repository_lease_seconds,
+                        options.source_lease_seconds,
+                    ),
             ),
             Arc::new(
                 DockerResticBackupExecutor::new(
@@ -54,7 +58,7 @@ pub(super) fn build(
                 .with_local_authority(runtime.local_execution_authority)
                 .with_restic(config.execution.tools.restic.clone())
                 .with_settings(options.settings.clone())
-                .with_agent(agent.clone())
+                .with_agent_resolver(platform_targets.clone())
                 .with_edge(edge_registry.clone()),
             ),
             Arc::new(
@@ -72,11 +76,15 @@ pub(super) fn build(
                             env!("CITADEL_BUILD_VERSION").to_owned(),
                         )
                         .with_local_budget(runtime.local_heavy_work.clone())
-                        .with_recovery_assets(RecoveryAssets {
-                            core_data_path: options.core_data_path.clone(),
-                            jwt_key_is_external: config.identity.jwt_key_is_external,
-                            encryption_key_is_external: config.identity.encryption_key_is_external,
-                        }),
+                        .with_recovery_assets(RecoveryAssets::for_core(
+                            field_key_id,
+                            options.core_data_path.clone(),
+                            (!config.identity.jwt_key_is_external)
+                                .then(|| config.identity.jwt_key.expose()),
+                            (!config.identity.encryption_key_is_external)
+                                .then(|| config.identity.secret_encryption_key.expose()),
+                            config.agent.is_none().then_some(agent_signer),
+                        )),
                     )),
             ),
             chrono::Duration::minutes(10),

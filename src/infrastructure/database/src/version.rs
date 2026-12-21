@@ -7,7 +7,8 @@ use tokio::time::timeout;
 const LIMIT: Duration = Duration::from_secs(5);
 
 pub async fn admit_database(url: &str) -> Result<u32, MigrationError> {
-    let mut connection = timeout(LIMIT, PgConnection::connect(url))
+    let options = crate::connection_options(url).map_err(|_| unavailable())?;
+    let mut connection = timeout(LIMIT, PgConnection::connect_with(&options))
         .await
         .map_err(|_| unavailable())?
         .map_err(|_| unavailable())?;

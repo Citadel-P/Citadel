@@ -39,6 +39,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         [command] if command == "healthcheck" => Command::Healthcheck,
         _ => return Err("Usage: citadel-agent [--version|version-json|healthcheck]".into()),
     };
+    citadel_tls::install_provider()?;
     runtime(&command)?.block_on(dispatch(command))
 }
 

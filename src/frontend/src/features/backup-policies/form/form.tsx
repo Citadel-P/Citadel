@@ -1,3 +1,4 @@
+import { FolderOpen, Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { executionSection, scheduleSection } from './execution';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { CitadelIcons } from '@/lib/icons';
@@ -36,7 +37,6 @@ import { useLicenseEntitlements } from '@/features/license/use-license-entitleme
 import { byteTransform } from '@/lib/bytes.helper';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
-import { FolderOpen, Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { backupReturnPath, backupSourceFromSearch } from '../navigation';
@@ -285,6 +285,7 @@ export function BackupPolicyForm({
 
           defineGroupField<BackupPolicyFormValue>({
             id: 'source',
+            navigation: { icon: sourceTypes[currentSourceType].icon },
             label: 'Source',
             description:
               mode === 'edit' && resource?.firstSuccessfulRunAt
@@ -311,9 +312,9 @@ export function BackupPolicyForm({
                         <div className="min-w-0">
                           <div className="text-sm font-medium">Offline recovery</div>
                           <p className="text-xs text-muted-foreground">
-                            The backup includes a PostgreSQL logical dump and file-backed recovery keys. Keys supplied
-                            through external configuration are recorded in the manifest and must be preserved
-                            separately. Restore while Citadel Core is stopped.
+                            The backup includes a PostgreSQL dump and keys managed in the data volume. The manifest
+                            lists external settings by name only. Save external keys, including any custom Direct Agent
+                            signing key, separately. Stop Citadel Core before restoring.
                           </p>
                         </div>
                       </div>
@@ -520,6 +521,7 @@ export function BackupPolicyForm({
           }),
           defineGroupField<BackupPolicyFormValue>({
             id: 'destination',
+            navigation: { icon: CitadelIcons.BackupRepository },
             label: 'Destination',
             items: [
               defineField<BackupPolicyFormValue, 'backupRepositoryId'>({

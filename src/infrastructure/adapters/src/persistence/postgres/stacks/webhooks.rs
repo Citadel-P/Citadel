@@ -2,6 +2,7 @@ use super::*;
 use citadel_stacks::{StackWebhookJob, can_queue_stack_webhook, stack_webhook_fingerprint};
 
 pub(super) fn matches_applied(
+    key: Protector<'_>,
     row: &sqlx::postgres::PgRow,
     fingerprint: &str,
 ) -> Result<bool, StackError> {
@@ -15,7 +16,7 @@ pub(super) fn matches_applied(
         .try_get::<Option<Uuid>, _>("healthappliedplatformid")
         .map_err(storage)?
         == Some(row.try_get("platformid").map_err(storage)?)
-        && stack_webhook_fingerprint(&StackSpec::from_storage_value(applied)?)? == fingerprint)
+        && stack_webhook_fingerprint(&read_spec(key, applied)?)? == fingerprint)
 }
 
 impl PostgresStackRepository {
@@ -43,7 +44,10 @@ impl PostgresStackRepository {
         let row = sqlx::query("SELECT s.currentstackreleaseid,s.lastappliedgitcommitsha,s.healthappliedspec,s.healthappliedplatformid,r.platformid,r.spec,r.status,
             EXISTS (SELECT 1 FROM stackwebhookdeployqueue q WHERE q.stackid=s.id AND q.status='Checking') AS branch_check_active FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
             .bind(expected.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
-        let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
+        let spec = read_spec(
+            self.protector.as_deref(),
+            row.try_get("spec").map_err(storage)?,
+        )?;
         if row
             .try_get::<Uuid, _>("currentstackreleaseid")
             .map_err(storage)?
@@ -62,7 +66,8 @@ impl PostgresStackRepository {
             .is_some_and(|(commit, applied)| commit.eq_ignore_ascii_case(applied));
         let checking: bool = row.try_get("branch_check_active").map_err(storage)?;
         let applying = row.try_get::<&str, _>("status").map_err(storage)? == "Applying";
-        let same_config = installed && matches_applied(&row, &fingerprint)?;
+        let same_config =
+            installed && matches_applied(self.protector.as_deref(), &row, &fingerprint)?;
         if same_config && !checking && !applying {
             tx.commit().await.map_err(storage)?;
             return Ok(citadel_stacks::StackWebhookOutcome::AlreadyApplied);
@@ -244,6 +249,7 @@ pub(super) async fn settle(
 }
 
 pub(super) async fn settle_redundant(
+    key: Protector<'_>,
     pool: &PgPool,
     job: Uuid,
     head: &str,
@@ -284,6 +290,7 @@ pub(super) async fn settle_redundant(
     };
     // The applied commit is recorded with the configuration of that successful full Apply.
     if !matches_applied(
+        key,
         &row,
         row.try_get("expectedspecfingerprint").map_err(storage)?,
     )? {
@@ -300,7 +307,11 @@ pub(super) async fn settle_redundant(
 
 /// The webhook worker owns the active check. A Checking row survives worker
 /// restart and cannot be replaced by enqueue while external Git work runs.
-pub(super) async fn reserve(pool: &PgPool, job: Uuid) -> Result<Option<i64>, StackError> {
+pub(super) async fn reserve(
+    key: Protector<'_>,
+    pool: &PgPool,
+    job: Uuid,
+) -> Result<Option<i64>, StackError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     let stack = sqlx::query(
         "SELECT s.id,s.rowversion,s.controlstate,s.currentstackreleaseid,r.spec,p.status AS platformstatus
@@ -314,7 +325,7 @@ pub(super) async fn reserve(pool: &PgPool, job: Uuid) -> Result<Option<i64>, Sta
     .await
     .map_err(storage)?;
     let Some(stack) = stack else { return Ok(None) };
-    let spec = StackSpec::from_storage_value(stack.try_get("spec").map_err(storage)?)?;
+    let spec = read_spec(key, stack.try_get("spec").map_err(storage)?)?;
     let row = sqlx::query(
         "SELECT expectedstackreleaseid,expectedspecfingerprint,dispatchedcommitsha,resolvedcommitsha,comparepaths
          FROM stackwebhookdeployqueue WHERE id=$1 AND status IN ('Queued','Checking') AND availableat<=now() FOR UPDATE",

@@ -426,21 +426,10 @@ async fn verify_channel(
         is_active: true,
     };
     result(i.validate(), &h)?;
-    let channel = citadel_alerts::AlertChannel {
-        id: Uuid::nil(),
-        name: i.name,
-        alert_destination: i.alert_destination,
-        url: i.url,
-        is_active: true,
-        audit: citadel_primitives::AuditMetadata {
-            created_by_actor_id: p.actor_id,
-            created_at: chrono::Utc::now(),
-        },
-    };
     let event = test_event();
     result(
         s.delivery
-            .send(&channel, &event, &CancellationToken::new())
+            .send(&i.url, &event, &CancellationToken::new())
             .await,
         &h,
     )?;

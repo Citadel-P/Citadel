@@ -34,7 +34,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::persistence::postgres::activities::store::insert_activity;
 
-use crate::security::licensing::verifier::Ed25519LicenseVerifier;
+use crate::security::licensing::verifier::HybridLicenseVerifier;
 use crate::security::licensing::verifier::temporal_status;
 
 #[derive(Clone)]
@@ -193,7 +193,7 @@ struct CachedVerification {
 
 pub struct PostgresLicenseEntitlementService {
     store: Arc<PostgresLicenseStore>,
-    verifier: Arc<Ed25519LicenseVerifier>,
+    verifier: Arc<HybridLicenseVerifier>,
     cached: RwLock<Option<CachedVerification>>,
     automation: automation::AdmissionChecks,
 }
@@ -203,12 +203,12 @@ impl PostgresLicenseEntitlementService {
     pub fn new(pool: PgPool) -> Self {
         Self::with(
             Arc::new(PostgresLicenseStore::new(pool)),
-            Arc::new(Ed25519LicenseVerifier::default()),
+            Arc::new(HybridLicenseVerifier::default()),
         )
     }
 
     #[must_use]
-    pub fn with(store: Arc<PostgresLicenseStore>, verifier: Arc<Ed25519LicenseVerifier>) -> Self {
+    pub fn with(store: Arc<PostgresLicenseStore>, verifier: Arc<HybridLicenseVerifier>) -> Self {
         Self {
             store,
             verifier,

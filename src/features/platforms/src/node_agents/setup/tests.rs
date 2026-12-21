@@ -59,6 +59,15 @@ fn setup_rejects_unreachable_or_credential_bearing_core_urls() {
         assert!(options.validate().is_err(), "{url}");
     }
     assert!(options().validate().is_ok());
+    let mut setup = options();
+    setup.core_url = "http://core.test".into();
+    assert!(setup.validate().is_ok());
+    setup.ca_bundle = Some(vec![0; 1000 * 1024].into());
+    assert!(setup.validate().is_err());
+    setup.core_url = "https://core.test".into();
+    assert!(setup.validate().is_ok());
+    setup.ca_bundle = Some(vec![0; 1000 * 1024 + 1].into());
+    assert!(setup.validate().is_err());
 }
 #[test]
 fn image_pin_preserves_registry_port_and_requires_digest_and_architecture_coverage() {

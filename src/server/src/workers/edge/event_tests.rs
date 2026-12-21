@@ -50,7 +50,8 @@ async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
     let mut key_bytes = [0; 32];
     getrandom::fill(&mut key_bytes).unwrap();
     let key =
-        citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&key_bytes);
+        citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&key_bytes)
+            .unwrap();
     let public_key = base64::engine::general_purpose::STANDARD
         .decode(key.public_key_base64())
         .unwrap();
@@ -58,7 +59,7 @@ async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
         .enroll(&EnrollmentRequest {
             enrollment_token: token,
             public_key,
-            protocol_version: 2,
+            protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
             capabilities_json:
                 r#"{"commands":["platform.checkHealth","containers.list","containers.logs"]}"#
                     .into(),
@@ -318,7 +319,8 @@ async fn edge_six_lifecycle_events_share_one_commit_and_notification() {
     let mut key_bytes = [0; 32];
     getrandom::fill(&mut key_bytes).unwrap();
     let key =
-        citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&key_bytes);
+        citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&key_bytes)
+            .unwrap();
     let public_key = base64::engine::general_purpose::STANDARD
         .decode(key.public_key_base64())
         .unwrap();
@@ -326,7 +328,7 @@ async fn edge_six_lifecycle_events_share_one_commit_and_notification() {
         .enroll(&EnrollmentRequest {
             enrollment_token: token,
             public_key,
-            protocol_version: 2,
+            protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
             capabilities_json:
                 r#"{"commands":["platform.checkHealth","containers.list","containers.logs"]}"#
                     .into(),

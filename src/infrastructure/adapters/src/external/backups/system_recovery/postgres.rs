@@ -1,4 +1,5 @@
 use citadel_backups::BackupError;
+use citadel_execution::ProcessOutput;
 use std::{ffi::OsString, path::Path};
 use url::Url;
 type ProcessEnvironment = Vec<(OsString, OsString)>;
@@ -99,8 +100,26 @@ fn postgres_environment(database_url: &str) -> Result<ProcessEnvironment, Backup
             decode_postgres_component(password)?.into(),
         ));
     }
-    if let Some((_, ssl_mode)) = url.query_pairs().find(|(key, _)| key == "sslmode") {
-        environment.push(("PGSSLMODE".into(), ssl_mode.as_ref().into()));
+    let tls = citadel_database::PostgresTls::from_url(&url)
+        .map_err(|message| BackupError::Validation(message.into()))?;
+    // libpq otherwise prefers GSS encryption over TLS when both are available.
+    if tls.requires_tls() {
+        environment.push(("PGGSSENCMODE".into(), "disable".into()));
+    }
+    // SQLx uses native roots. PG19 needs an explicit "system" to use the
+    // system trust store for verify-full when no CA file was supplied.
+    let root = tls
+        .root_cert
+        .or_else(|| (tls.mode.as_deref() == Some("verify-full")).then(|| "system".to_owned()));
+    for (name, value) in [
+        ("PGSSLMODE", tls.mode),
+        ("PGSSLROOTCERT", root),
+        ("PGSSLCERT", tls.client_cert),
+        ("PGSSLKEY", tls.client_key),
+    ] {
+        if let Some(value) = value {
+            environment.push((name.into(), value.into()));
+        }
     }
     Ok(environment)
 }
@@ -132,6 +151,19 @@ fn postgres_url(database_url: &str) -> Result<Url, BackupError> {
     Ok(url)
 }
 
-pub(super) fn bounded_error(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).chars().take(4096).collect()
+pub(super) fn check_postgres_output(
+    tool: &'static str,
+    output: ProcessOutput,
+) -> Result<(), BackupError> {
+    if output.succeeded() {
+        return Ok(());
+    }
+    // PostgreSQL diagnostics can include SQL, COPY rows and connection details.
+    let status = match output.exit_code {
+        Some(code) => format!("exit code {code}"),
+        None => "process terminated".into(),
+    };
+    Err(BackupError::External(format!(
+        "{tool} failed ({status}). Check database connectivity, permissions and PostgreSQL server logs."
+    )))
 }

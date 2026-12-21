@@ -141,6 +141,14 @@ The proxy must:
 - disable buffering for long-lived gRPC and streaming requests;
 - use idle timeouts longer than long-lived Citadel connections.
 
+In `ReverseProxy` mode, Core accepts Edge gRPC connections only from a
+configured proxy address or network. The proxy must replace client-supplied
+headers and send one `X-Forwarded-Proto: https` and one `X-Forwarded-For`
+with a valid IP chain within `CITADEL_HTTP_FORWARDED_LIMIT`. Missing or
+duplicate headers cause HTTP 400 before enrollment or reconnect. Check custom
+proxy rules before upgrading. These headers describe the public hop. The
+private HTTP/2 connection from the proxy to Core is still cleartext.
+
 Keep Core ports `8000` and `8001` on the private proxy network. If a proxy
 installed directly on the host requires published ports, bind them to
 `127.0.0.1` instead of every interface.
@@ -352,6 +360,16 @@ https://docker-host.internal.example:9000
 
 Core still signs every Agent request. TLS does not replace `CITADEL_CORE_PUBLIC_KEY`.
 
+### Regular Agent behind a proxy
+
+Use the proxy's HTTPS address in the Platform or Build Pool. Core verifies
+the certificate for that address. With TLS passthrough the Agent serves the
+certificate. With TLS termination the proxy serves it and can read the traffic.
+Configure the proxy to verify the Agent's certificate on a second TLS connection,
+or isolate the cleartext HTTP/2 upstream on a trusted network. Keep the Agent
+port private and preserve gRPC method paths, signed metadata and bidirectional
+streams. Core's HTTPS requirement covers its own connection to the proxy.
+
 ### Private CA for regular Agents
 
 If Agent certificates use a private CA, mount the CA's public certificate into
@@ -403,7 +421,16 @@ Add:
 CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH=/etc/citadel/tls/core-ca.pem
 ```
 
-Do not mount a CA private key into an Agent.
+Use a public PEM bundle up to 1 MiB for each Agent CA setting. Core and
+Edge load the files at startup and reject invalid certificates or private keys.
+Trust is added to the system roots. Restart the affected process after changing
+its bundle. Keep the private key on the issuing system.
+
+For Swarm node Agents, mount the public CA file on Core and set
+`CITADEL_NODE_AGENT_CA_CERTIFICATE_PATH`. Node setup requires an HTTPS Edge URL
+when a CA is configured. Core copies only the certificates into a Docker Config.
+The resulting bundle must fit the 1000 KiB Swarm Config limit.
+Existing services keep their current Config until redeployed.
 
 For cleartext communication on a trusted private network, use:
 
@@ -438,6 +465,43 @@ OIDC providers must register Citadel's HTTPS callback:
 ```text
 https://citadel.example.com/api/v1/authentication/oidc/<provider-id>/callback
 ```
+
+## Agent authentication
+
+Use the same build of Core and Agent. Citadel requires both Ed25519 and
+ML-DSA-44 signatures on Direct requests and on Edge challenges during
+enrollment and reconnect.
+This applies independently of TLS key exchange. Keep TLS enabled to protect
+the contents of requests, replies and streams.
+
+- **Direct Agents and inbound Build Pools** use the complete
+  `CITADEL_CORE_PUBLIC_KEY` from Core setup. When replacing an Ed25519-only
+  deployment, copy the new value and keep the existing `CITADEL_AGENT_ID`.
+  The same backed-up 32-byte signing root produces the same pair of keys.
+  A gRPC proxy must pass the full `x-signature-bin` value (3,312 Base64
+  characters) along with the other request headers.
+- **Edge Agents and Edge Build Pools** register their public key at enrollment.
+  Keep the Agent volume and matching Core binding for subsequent restarts.
+  An older single-key binding requires [fresh enrollment](/operations/edge-agent#enrollment).
+  Changing the TLS certificate does not update that binding.
+
+## Hybrid TLS key exchange
+
+Core and Agents automatically prefer `X25519MLKEM768` on TLS 1.3 connections.
+This combines classical and post-quantum key exchange. A peer can still
+negotiate a classical group such as `X25519`. The TLS preference itself
+requires no additional setting, certificate change or Agent re-enrollment.
+
+This preference also applies to outbound HTTPS clients that use the process
+default. It leaves HTTP connections, PostgreSQL transport, certificate
+verification and Agent signatures unchanged.
+
+Check **Instance → Config → Control plane security → Technical details** for
+the current API connection and **Platform → Security** for an authenticated
+Edge session. A hybrid label describes only the handshake Core observed.
+A terminating proxy negotiates each hop independently. Check the proxy for
+the public connection and verify Direct Agent handshakes separately, since
+Core cannot report their negotiated group.
 
 ## Certificate renewal
 

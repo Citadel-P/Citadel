@@ -1,3 +1,4 @@
+import { useCollectionQuery } from '@/hooks/useQueryReconciliation';
 import { useQueryClient } from '@tanstack/react-query';
 import { resourceCache } from '@/lib/resource-cache';
 import { resourceQueryKey } from '@/api/dispatch';
@@ -16,7 +17,7 @@ const cache = resourceCache(registryKeys.lists, (id) => [registryKeys.config(id)
 export const invalidateRegistries = cache.invalidate;
 
 export function useRegistryList(args: RegistryListArgs, enabled = true) {
-  return useRead('listRegistries', args, { enabled });
+  return useCollectionQuery('listRegistries', args, { enabled });
 }
 
 export function useRegistryConfig(id?: string) {

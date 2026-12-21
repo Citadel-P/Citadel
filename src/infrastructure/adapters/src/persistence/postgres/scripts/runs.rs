@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::open_webhook;
 
 impl PostgresScriptRepository {
     pub(super) fn enqueue_run<'a>(
@@ -43,6 +44,7 @@ impl PostgresScriptRepository {
                     .try_get::<Option<sqlx::types::Json<Option<WebhookConfig>>>, _>("webhook")
                     .map_err(storage)?
                     .and_then(|sqlx::types::Json(value)| value);
+                let current = open_webhook(self.protector.as_deref(), current).map_err(storage)?;
                 if current.as_ref() != Some(expected) {
                     return Err(ScriptError::Conflict(
                         "Webhook configuration changed. Retry with the current configuration."

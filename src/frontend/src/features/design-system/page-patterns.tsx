@@ -1,5 +1,6 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { CitadelIcons } from '@/lib/icons';
 import { Box, ChevronDown, ChevronRight, Ellipsis, Home, Rocket, Server, SlidersHorizontal } from 'lucide-react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { defineField, defineGroupField, defineSection, FieldInput, FormShell } from '@/components/custom/form-builder';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
@@ -262,6 +263,7 @@ function DeploymentForm({
           defineGroupField({
             id: `design-${mode}-image`,
             label: 'Image',
+            navigation: { icon: CitadelIcons.Image },
             items: [
               defineField({
                 id: `design-${mode}-image-name`,
@@ -275,6 +277,7 @@ function DeploymentForm({
           defineGroupField({
             id: `design-${mode}-network`,
             label: 'Networks',
+            navigation: { icon: CitadelIcons.Network },
             items: [
               defineField({
                 id: `design-${mode}-network-name`,

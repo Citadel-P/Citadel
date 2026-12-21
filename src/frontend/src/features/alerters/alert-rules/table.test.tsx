@@ -103,7 +103,6 @@ it('filters locally without turning mixed rule configuration into incident healt
       name: 'Operations',
       alertDestination: AlertDestination.Slack,
       isActive: true,
-      url: '',
       capabilities: null,
       createdByActorId: 'actor',
       createdAt: '2026-01-01T00:00:00Z',

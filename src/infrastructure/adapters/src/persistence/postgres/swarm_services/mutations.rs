@@ -94,11 +94,19 @@ impl PostgresSwarmServiceRepository {
             let id = Uuid::now_v7();
             let mut input = input.clone();
             save_configs(&mut tx, id, &mut input.spec).await?;
-            create_in_transaction(&mut tx, actor_id, administrator, id, &input).await?;
+            create_in_transaction(
+                self.protector.as_deref(),
+                &mut tx,
+                actor_id,
+                administrator,
+                id,
+                &input,
+            )
+            .await?;
             self.save_import(&mut tx, actor_id, administrator, id, &input.spec)
                 .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor_id, administrator, id).await
+            self.get_authorized_impl(actor_id, administrator, id).await
         })
     }
 }
@@ -149,7 +157,8 @@ impl PostgresSwarmServiceRepository {
                 duplicate_source: None,
             };
             validate_references(&mut tx, actor_id, administrator, &synthetic).await?;
-            let spec = input.spec.to_storage_value()?;
+            let spec = seal_spec(self.protector.as_deref(), input.spec.to_storage_value()?)
+                .map_err(storage)?;
             let desired = input.spec.desired_hash();
             let changed=sqlx::query("UPDATE swarmservices SET spec=$3,desiredspechash=$4,synchronizationstate=CASE WHEN lastapplieddesiredspechash=$4 THEN 'InSync' ELSE 'DesiredChangesPending' END,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND rowversion=$2 AND controlstate='Idle'")
                 .bind(id).bind(input.row_version).bind(spec).bind(desired).bind(Utc::now()).execute(&mut *tx).await.map_err(database_error)?.rows_affected();
@@ -176,7 +185,7 @@ impl PostgresSwarmServiceRepository {
             self.save_import(&mut tx, actor_id, administrator, id, &input.spec)
                 .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor_id, administrator, id).await
+            self.get_authorized_impl(actor_id, administrator, id).await
         })
     }
 }
@@ -228,7 +237,7 @@ impl PostgresSwarmServiceRepository {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor_id, administrator, id).await
+            self.get_authorized_impl(actor_id, administrator, id).await
         })
     }
 }
@@ -279,7 +288,8 @@ impl PostgresSwarmServiceRepository {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor_id, administrator, input.id).await
+            self.get_authorized_impl(actor_id, administrator, input.id)
+                .await
         })
     }
 }
@@ -420,6 +430,7 @@ pub(super) async fn insert_tags(
 
 /// Shared atomic creation used by ordinary creates and copy finalization.
 pub(crate) async fn create_in_transaction(
+    key: Protector<'_>,
     tx: &mut Transaction<'_, Postgres>,
     actor_id: ActorId,
     administrator: bool,
@@ -477,7 +488,7 @@ pub(crate) async fn create_in_transaction(
     };
     let now = Utc::now();
     let docker_name = docker_name(&input.name, id);
-    let spec = input.spec.to_storage_value()?;
+    let spec = seal_spec(key, input.spec.to_storage_value()?).map_err(storage)?;
     let desired = input.spec.desired_hash();
     sqlx::query(r#"INSERT INTO swarmservices(
         id,platformid,name,description,dockername,spec,desiredspechash,health,synchronizationstate,

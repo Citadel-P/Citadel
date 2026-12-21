@@ -14,7 +14,7 @@ class UpdateManifestFixtures(unittest.TestCase):
             with self.subTest(path=path), tempfile.TemporaryDirectory() as temporary:
                 fixture = json.loads(path.read_text())
                 record = dict(tag=fixture['tag'], metadata=fixture['metadata'],
-                              signingIdentity=fixture['signatures']['certificateIdentity'],
+                              signingIdentity=release.signing_identity('citadel-p/citadel', fixture['tag']),
                               artifacts={'release-notes.md': fixture['releaseNotesSha256']},
                               indexes={c: images[0]['digest'].split('@')[1]
                                        for c, images in fixture['images'].items()},
@@ -27,7 +27,7 @@ class UpdateManifestFixtures(unittest.TestCase):
     def test_publication_retains_accepted_descriptor_and_rejects_disagreement(self):
         fixture = json.loads((Path(__file__).parent / 'fixtures/update-stable.json').read_text())
         record = dict(tag=fixture['tag'], metadata=fixture['metadata'],
-                      signingIdentity=fixture['signatures']['certificateIdentity'],
+                      signingIdentity=release.signing_identity('citadel-p/citadel', fixture['tag']),
                       artifacts={'release-notes.md': fixture['releaseNotesSha256']},
                       indexes={c: images[0]['digest'].split('@')[1] for c, images in fixture['images'].items()},
                       steps={'signed:' + ref: digest for ref, digest in fixture['verifiedSignatures'].items()},

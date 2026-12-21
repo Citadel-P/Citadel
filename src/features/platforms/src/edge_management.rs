@@ -1,6 +1,23 @@
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
+/// Transport at Core's socket. A terminating proxy owns the preceding hop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IngressTransport {
+    Tls {
+        version: &'static str,
+        cipher: Option<&'static str>,
+        key_exchange: Option<&'static str>,
+    },
+    ReverseProxy,
+    Cleartext,
+}
+
+pub struct EdgeConnection {
+    pub connected_at: DateTime<Utc>,
+    pub transport: IngressTransport,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EdgeTarget {
     pub resource_type: i32,

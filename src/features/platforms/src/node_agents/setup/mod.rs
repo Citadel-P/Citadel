@@ -677,12 +677,17 @@ impl SetupOptions {
         {
             return Err(fail("The configured Agent image is invalid."));
         }
+        if self.ca_bundle.is_some() && url.scheme() != "https" {
+            return Err(fail("A Core CA bundle requires an HTTPS Core URL."));
+        }
         if self
             .ca_bundle
             .as_ref()
-            .is_some_and(|b| b.is_empty() || b.len() > 1024 * 1024)
+            .is_some_and(|b| b.is_empty() || b.len() > 1000 * 1024)
         {
-            return Err(fail("Core CA bundle must be between 1 byte and 1 MiB."));
+            return Err(fail(
+                "Core CA bundle must fit a Swarm Config (1 byte to 1000 KiB).",
+            ));
         }
         Ok(())
     }

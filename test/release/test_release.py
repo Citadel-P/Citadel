@@ -29,6 +29,42 @@ def record(product='1.2.3'):
                 signingIdentity='https://example.invalid/ci', sourceRunId='42')
 
 
+class SigningTests(unittest.TestCase):
+    repository = 'ghcr.io/citadel-p/citadel'
+    digest = 'sha256:' + 'b' * 64
+
+    def claim(self, repository, digest):
+        return {'critical': {'type': 'cosign container image signature',
+                             'identity': {'docker-reference': repository},
+                             'image': {'docker-manifest-digest': digest}}}
+
+    def test_sign_verifies_exact_workflow_and_docker_hub_claim(self):
+        backend = release.Backend('Citadel-P/Citadel')
+        identity = release.signing_identity(backend.repository, 'v1.2.3')
+        reference = 'docker.io/citadelplane/citadel@' + self.digest
+        claim = self.claim('index.docker.io/citadelplane/citadel', self.digest)
+        with patch.object(backend, 'command', side_effect=['', json.dumps([claim])]) as command:
+            backend.sign(reference, identity)
+        command.assert_called_with('cosign', 'verify', '--certificate-identity', identity,
+                                   '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com',
+                                   '--check-claims=true', '--output=json', reference)
+
+    def test_requires_repository_and_digest_in_one_image_claim(self):
+        reference = self.repository + '@' + self.digest
+        valid = self.claim(self.repository, self.digest)
+        wrong_type = copy.deepcopy(valid)
+        wrong_type['critical']['type'] = 'other'
+        wrong_digest = self.claim(self.repository, 'sha256:' + 'a' * 64)
+        wrong_repository = self.claim(self.repository + '.agent', self.digest)
+        backend = release.Backend('Citadel-P/Citadel')
+        identity = release.signing_identity(backend.repository, 'v1.2.3')
+        for claims in [[], valid, [None, {}], [wrong_type], [wrong_repository, wrong_digest]]:
+            with self.subTest(claims=claims), patch.object(backend, 'command', side_effect=['', json.dumps(claims)]):
+                with self.assertRaises(ValueError):
+                    backend.sign(reference, identity)
+        release.check_image_claims(reference, json.dumps([wrong_digest, valid]))
+
+
 class FakeBackend:
     repository = 'Citadel-P/Citadel'
 
@@ -288,6 +324,16 @@ class CommandBoundaryTests(unittest.TestCase):
             self.assertEqual(output.call_args_list[-1].args[0],'eligible=false')
         self.assertFalse(self.backend.operations)
 
+    def test_promotion_rejects_missing_archives_and_changed_journal_before_registry_writes(self):
+        with patch.dict(release.os.environ, self.env, clear=True):
+            with self.assertRaisesRegex(ValueError, 'Missing release image archives'):
+                self.main('promote')
+            self.value['artifacts'] = {'agent.oci.tar': 'a' * 64, 'core.oci.tar': 'b' * 64}
+            with patch.object(release, 'recover', return_value=dict(self.value, sequence=2)):
+                with self.assertRaisesRegex(ValueError, 'journal changed'):
+                    self.main('promote')
+        self.assertFalse(self.backend.operations)
+
     def test_missing_doc_success_cannot_finalize_current_release(self):
         self.backend.apply=True
         with patch.dict(release.os.environ,dict(self.env,GITHUB_EVENT_NAME='push',
@@ -334,6 +380,23 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'architecture'): release.assemble('agent',self.root)
         (self.root/'agent-arm64.oci.tar').unlink()
         with self.assertRaises(FileNotFoundError): release.assemble('agent',self.root)
+
+    def test_recovery_checks_signing_digest_against_retained_oci_index(self):
+        backend = FakeBackend()
+        value = record()
+        for arch in ['amd64', 'arm64']:
+            fixture_oci(self.root / f'agent-{arch}.oci.tar', arch)
+        digest = release.assemble('agent', self.root)
+        archive = self.root / 'agent.oci.tar'
+        value['artifacts'][archive.name] = release.version.sha256(archive)
+        backend.assets[value['tag'], archive.name] = archive.read_bytes()
+        backend.records[value['tag']] = value
+        retry = self.root / 'retry'
+        with self.assertRaisesRegex(ValueError, 'index identity'):
+            release.recover(backend, value['tag'], retry)
+        value['indexes']['agent'] = digest
+        self.assertEqual(release.recover(backend, value['tag'], retry), value)
+        self.assertFalse(backend.operations)
 
     def test_interrupted_upload_recovers_only_original_hashes_and_retains(self):
         backend=FakeBackend(); value=record(); value['steps']={}

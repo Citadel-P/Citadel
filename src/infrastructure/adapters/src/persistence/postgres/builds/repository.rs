@@ -1,11 +1,23 @@
 #[derive(Clone)]
 pub struct PostgresBuildRepository {
+    pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
     pub(super) pool: PgPool,
 }
 
 impl PostgresBuildRepository {
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_identity::SecretProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
+    }
+
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            protector: None,
+        }
     }
 }
 use super::*;

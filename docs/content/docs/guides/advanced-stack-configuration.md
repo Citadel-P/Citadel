@@ -97,7 +97,7 @@ rendered page to visitors. Use only public values here.
 
 Return to `compose.yml`. Under **Variable references**, check that `DEMO_STAGE`
 comes from `.env`. If you see **Checked on deploy**, open `.env` and return to
-`compose.yml`. Select **Docker Hub** under **Container Registry**, then **Save**.
+`compose.yml`. Select **Docker Hub** under **Container Registry**, then **Create Stack**.
 Wait to deploy until you've linked the files.
 
 ![Compose editor with all four files and .env as the source for DEMO_STAGE](../../../public/screenshots/stack-tutorial-compose.png)
@@ -132,7 +132,7 @@ to `LOG_LEVEL` and `DEMO_PASSWORD` maps to `DB_PASSWORD`. Choose **Link all (2)*
 ![The app.env editor with Compose interpolation off and two matches ready to link to LOG_LEVEL and DB_PASSWORD](../../../public/screenshots/stack-tutorial-env-dark.png)
 
 Open `index.html` and choose **Link all (2)** again. The two occurrences of
-`DEMO_TITLE` share one link. Check for **Linked to Citadel**, then **Save**.
+`DEMO_TITLE` share one link. Check for **Linked to Citadel**, then **Save Changes**.
 
 ![The linked HTML template showing two references to DEMO_TITLE and one to DEMO_LOG_LEVEL](../../../public/screenshots/stack-tutorial-html.png)
 ![The linked HTML template showing two references to DEMO_TITLE and one to DEMO_LOG_LEVEL](../../../public/screenshots/stack-tutorial-html-dark.png)

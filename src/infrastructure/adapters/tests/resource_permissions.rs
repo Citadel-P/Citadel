@@ -35,7 +35,10 @@ async fn migrated_lists_and_capabilities_reject_invalid_permission_levels() {
         )
         .await
         .unwrap();
-    let alerts = PostgresAlertRepository::new(pool.clone());
+    let alerts = PostgresAlertRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
     let channel = alerts
         .create_channel(
             actor,

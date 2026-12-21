@@ -5,45 +5,61 @@ import type { RealtimeConnection } from '@/lib/realtime-connection';
 
 type CollectionResult<Key extends string, Row> = { data: Record<Key, Row[] | undefined> };
 
-type CollectionSubscription<Key extends string, Row> = {
-  groupName: string;
-  eventName: string;
+type CollectionRead<Key extends string, Row> = {
   enabled?: boolean;
-  field: Key;
   query: {
     data?: CollectionResult<Key, Row>;
     isSuccess: boolean;
+    isFetching: boolean;
     dataUpdatedAt: number;
     refetch: () => Promise<{ isSuccess: boolean; data?: CollectionResult<Key, Row> }>;
   };
-  currentRead?: () => Promise<unknown> | undefined;
-  merge?: (incoming: Row, existing: Row) => Row;
+  currentRead: () => { promise?: Promise<unknown>; data?: CollectionResult<Key, Row>; successfulRead?: number };
 };
 
-export function useCollectionSubscription<Key extends string, Row extends { id: string }>({
+type CollectionOptions<Key extends string, Row> = {
+  groupName: string;
+  field: Key;
+  read: CollectionRead<Key, Row>;
+  merge?: (incoming: Row, existing: Row) => Row;
+  mergeSnapshot?: (incoming: Row, existing: Row) => Row;
+  keepInitialRowsOnError?: boolean;
+};
+
+export function useCollectionQueryRows<Key extends string, Row extends { id: string }>({
   groupName,
-  eventName,
-  enabled,
   field,
-  query,
-  currentRead,
+  read: { query, currentRead },
   merge,
-}: CollectionSubscription<Key, Row>) {
+  mergeSnapshot,
+  keepInitialRowsOnError,
+}: CollectionOptions<Key, Row>) {
   const { refetch } = query;
   const reload = useCallback(async () => {
     const result = await refetch();
     return result.isSuccess ? result.data?.data[field] : undefined;
   }, [refetch, field]);
-  const { rows, onEvent, onJoinedGroup, onCollectionSnapshot } = useCollectionRows(
+  const readRows = useCallback(() => {
+    const { promise, data, successfulRead } = currentRead();
+    return { promise, snapshot: data?.data[field], successfulRead };
+  }, [currentRead, field]);
+  return useCollectionRows(
     query.data?.data[field],
     groupName,
     reload,
-    query.isSuccess ? query.dataUpdatedAt : undefined,
-    { merge, currentRead },
+    query.isSuccess && !query.isFetching ? query.dataUpdatedAt : undefined,
+    { merge, mergeSnapshot, keepInitialRowsOnError, currentRead: readRows },
   );
+}
+
+export function useCollectionSubscription<Key extends string, Row extends { id: string }>(
+  options: CollectionOptions<Key, Row> & { eventName: string },
+) {
+  const { groupName, eventName, read } = options;
+  const { rows, onEvent, onJoinedGroup, onCollectionSnapshot } = useCollectionQueryRows(options);
   useRealtimeGroup({
     groupName,
-    enabled,
+    enabled: read.enabled,
     onJoinedGroup,
     onCollectionSnapshot,
     setupEventListeners: useCallback((hub: RealtimeConnection) => hub.on(eventName, onEvent), [eventName, onEvent]),

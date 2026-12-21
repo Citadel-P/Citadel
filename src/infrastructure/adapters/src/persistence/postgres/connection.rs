@@ -17,7 +17,7 @@ pub async fn connect_pool(
         .max_connections(max_connections)
         .idle_timeout(Duration::from_secs(60))
         .acquire_timeout(acquire_timeout)
-        .connect(database_url)
+        .connect_with(citadel_database::connection_options(database_url)?)
         .await
 }
 

@@ -590,11 +590,11 @@ workspaces, scripts working directories, logs, and backup staging files are
 recreated from database state or external systems and are deliberately
 excluded.
 
-If the JWT or local secret-encryption key is supplied through external
-configuration, its plaintext value is not copied into the snapshot. The
-manifest records that dependency. Preserve the external value separately or
-the recovered installation will not be able to authenticate existing sessions
-or decrypt stored credentials.
+The manifest lists [externally managed keys](/operations/control-plane-recovery#custom-key-sources)
+under `requiredExternalConfiguration`. Preserve external JWT and field-encryption
+keys and any custom Direct Agent signing root separately. The snapshot omits
+these keys. The backup fails if a file-backed key differs from the one
+Core is using. Check the backup mount before retrying.
 
 The official Core image includes PG19 `pg_dump` and `pg_restore`. Native
 installations and custom images need both PG19 tools to create and verify a

@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { DataTable } from '@/components/ui/data-table';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { getTaskName } from '@/lib/utils';
-import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, Row, sortFn_alphanumeric } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -78,7 +78,10 @@ export const NodesTable = ({
       },
       {
         id: 'runtime',
-        header: 'Runtime',
+        accessorFn: (row) =>
+          isNodeRow(row) ? `${row.node.runningTaskCount}/${row.node.desiredTaskCount}` : row.task.desiredState,
+        sortFn: sortFn_alphanumeric,
+        header: ({ column }) => <SortableCell cellName="Runtime" column={column} />,
         cell: ({ row }) =>
           isNodeRow(row.original) ? (
             `${row.original.node.runningTaskCount}/${row.original.node.desiredTaskCount} tasks`
@@ -88,7 +91,10 @@ export const NodesTable = ({
       },
       {
         id: 'service',
-        header: 'Service',
+        accessorFn: (row) =>
+          !isNodeRow(row) && row.task.serviceId ? row.task.serviceName || row.task.serviceId.slice(0, 12) : undefined,
+        sortUndefined: 'last',
+        header: ({ column }) => <SortableCell cellName="Service" column={column} />,
         cell: ({ row }) => {
           if (isNodeRow(row.original)) return <EmptyValue />;
           const task = row.original.task;
@@ -103,8 +109,8 @@ export const NodesTable = ({
       },
       {
         id: 'image',
-        accessorFn: (row) => (isNodeRow(row) ? '' : row.task.image),
-        header: 'Image',
+        accessorFn: (row) => (isNodeRow(row) ? undefined : imageReference(row.task.image)),
+        header: ({ column }) => <SortableCell cellName="Image" column={column} />,
         cell: ({ row }) =>
           isNodeRow(row.original) ? (
             <EmptyValue />
@@ -116,6 +122,7 @@ export const NodesTable = ({
       },
       {
         id: 'engine',
+        sortFn: sortFn_alphanumeric,
         accessorFn: (row) => (isNodeRow(row) ? row.node.engineVersion : ''),
         header: ({ column }) => <SortableCell cellName="Engine" column={column} />,
         cell: ({ row }) =>
@@ -123,6 +130,7 @@ export const NodesTable = ({
       },
       {
         id: 'address',
+        sortFn: sortFn_alphanumeric,
         accessorFn: (row) => (isNodeRow(row) ? row.node.address : ''),
         header: ({ column }) => <SortableCell cellName="Address" column={column} />,
         cell: ({ row }) => (isNodeRow(row.original) ? row.original.node.address || <EmptyValue /> : <EmptyValue />),

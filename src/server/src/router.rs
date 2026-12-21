@@ -140,7 +140,15 @@ pub fn router(
         },
     ))
     .merge(citadel_server::api::routes::instance::router(
-        citadel_server::api::routes::instance::InstanceHttpState { instance },
+        citadel_server::api::routes::instance::InstanceHttpState {
+            instance,
+            security: citadel_server::api::resources::instance::views::InstanceSecurityConfig {
+                api_https: config.transport.public_url.scheme() == "https",
+                edge_https: config.transport.edge_agent_public_url.scheme() == "https",
+                external_encryption_key: config.identity.encryption_key_is_external,
+                external_signing_key: config.identity.jwt_key_is_external,
+            },
+        },
     ))
     .merge(application_info_http::router(
         updates,
@@ -318,7 +326,9 @@ pub fn router(
             },
         ));
     }
-    let edge_routes = tonic::service::Routes::new(edge_service).into_axum_router();
+    let edge_routes = tonic::service::Routes::new(edge_service)
+        .into_axum_router()
+        .layer(middleware::map_request(transport::edge_handshake::limit));
     app = app.layer(axum::Extension(edge_context));
     let mut edge_transport = config.transport.clone();
     edge_transport.static_root = None;

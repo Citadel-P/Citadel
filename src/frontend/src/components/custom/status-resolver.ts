@@ -429,6 +429,7 @@ export type StateBadgeKind =
   | 'health'
   | 'job'
   | 'run'
+  | 'security'
   | 'swarmNode'
   | 'swarmTask'
   | 'visibility';
@@ -501,6 +502,13 @@ export const resolveBadgeTone = (value: StateBadgeValue, kind: StateBadgeKind): 
   if (value === null || value === undefined || value === '') return 'unknown';
   if (kind === 'default' && typeof value === 'boolean') return value ? 'success' : 'neutral';
   const normalized = normalizeStatusValue(value);
+  if (kind === 'security') {
+    if (normalized === 'review') return 'warning';
+    if (normalized === 'unknown') return 'unknown';
+    if (normalized === 'tls') return 'success';
+    if (normalized === 'https' || normalized === 'required') return 'info';
+    return 'neutral';
+  }
   if (kind === 'visibility') {
     if (normalized === 'instanceshared') return 'info';
     if (normalized === 'restricted') return 'special';

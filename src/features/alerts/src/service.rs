@@ -37,11 +37,11 @@ impl AlertDeliveryService {
         else {
             return Ok(false);
         };
-        match self
-            .delivery
-            .send(&claim.channel, &claim.event, cancellation)
-            .await
-        {
+        let result = match claim.url {
+            Ok(url) => self.delivery.send(&url, &claim.event, cancellation).await,
+            Err(error) => Err(error),
+        };
+        match result {
             Ok(()) => {
                 self.store.complete_delivery(claim.id, self.owner).await?;
             }

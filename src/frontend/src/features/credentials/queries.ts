@@ -1,3 +1,4 @@
+import { useCollectionQuery } from '@/hooks/useQueryReconciliation';
 import { useResourceSnapshot } from '@/hooks/useResourceSnapshot';
 import { useQueryClient } from '@tanstack/react-query';
 import { resourceCache } from '@/lib/resource-cache';
@@ -18,7 +19,7 @@ const cache = resourceCache(credentialKeys.lists, (id) => [credentialKeys.config
 export const invalidateCredentials = cache.invalidate;
 
 export function useCredentialList(args: CredentialListArgs, enabled = true) {
-  return useRead('listCredentials', args, { enabled });
+  return useCollectionQuery('listCredentials', args, { enabled });
 }
 
 export function useCredentialConfig(id?: string) {

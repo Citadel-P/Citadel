@@ -37,26 +37,20 @@ async fn registered_build_pools_share_connections_and_fence_changes_without_reta
         },
         move |request: Request<()>| {
             use base64::Engine;
-            use ed25519_dalek::Verifier;
             let binary = |key| request.metadata().get_bin(key).unwrap().to_bytes().unwrap();
             let audience = binary("x-audience-sha256-bin");
-            let mut payload = b"citadel-direct-v2\0".to_vec();
+            let mut payload = b"citadel-direct-v3\0".to_vec();
             payload.extend_from_slice(&audience);
             payload.extend_from_slice(&binary("x-timestamp-bin"));
             payload.extend_from_slice(&binary("x-nonce-bin"));
             payload.extend_from_slice(b"/citadel.platforms.v1.PlatformService/GetPlatformInfo");
             payload.extend_from_slice(&Sha256::digest([]));
-            let key: [u8; 32] = base64::engine::general_purpose::STANDARD
+            let key = base64::engine::general_purpose::STANDARD
                 .decode(checking_signer.public_key_base64())
-                .unwrap()
-                .try_into()
                 .unwrap();
-            ed25519_dalek::VerifyingKey::from_bytes(&key)
+            citadel_agent_auth::VerifyingKey::from_bytes(&key)
                 .unwrap()
-                .verify(
-                    &payload,
-                    &ed25519_dalek::Signature::from_slice(&binary("x-signature-bin")).unwrap(),
-                )
+                .verify(&payload, &binary("x-signature-bin"))
                 .map_err(|_| Status::unauthenticated("signature mismatch"))?;
             observed.try_lock().unwrap().push(audience.to_vec());
             Ok(request)

@@ -5,8 +5,9 @@ use citadel_contracts::citadel::edge::v1::{
     AgentEnvelope, AuthChallenge, CoreEnvelope, SessionAccepted, SessionRejected, agent_envelope,
     core_envelope, edge_agent_service_server::EdgeAgentService,
 };
-use ed25519_dalek::Signature;
-use futures_util::Stream;
+use futures_util::{Stream, future::Either};
+use prost::Message;
+use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
@@ -44,45 +45,47 @@ impl EdgeAgentService for EdgeIntake {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Status::resource_exhausted("Edge connection limit reached."))?;
+        let transport = request
+            .extensions()
+            .get::<citadel_platforms::edge_management::IngressTransport>()
+            .cloned();
         let mut inbound = request.into_inner();
         let store = self.store.clone();
         let registry = self.registry.clone();
         let stream = async_stream::try_stream! {
             let _permit = permit;
             let first = read_handshake(&mut inbound).await?;
-            let authentication = match first.body {
-                Some(agent_envelope::Body::EnrollmentRequest(request)) => {
-                    tokio::time::timeout(Duration::from_secs(15), store.enroll(&request)).await
-                        .map_err(|_| Status::deadline_exceeded("Enrollment timed out."))?
-                }
-                Some(agent_envelope::Body::Hello(hello)) => {
-                    match tokio::time::timeout(Duration::from_secs(15), store.reconnect(&hello)).await
-                        .map_err(|_| Status::deadline_exceeded("Authentication timed out."))? {
-                        Ok(binding) => {
-                            let mut nonce = [0u8; 32];
-                            getrandom::fill(&mut nonce).map_err(|_| Status::internal("Challenge generation failed."))?;
-                            let timestamp = Utc::now().timestamp();
-                            yield envelope(core_envelope::Body::AuthChallenge(AuthChallenge { nonce: nonce.to_vec(), timestamp_unix_seconds: timestamp }));
-                            let response = read_handshake(&mut inbound).await?;
-                            let verified = match response.body {
-                                Some(agent_envelope::Body::AuthChallengeResponse(response)) => {
-                                    let mut payload = [0u8; 40];
-                                    payload[..8].copy_from_slice(&timestamp.to_le_bytes());
-                                    payload[8..].copy_from_slice(&nonce);
-                                    response.nonce == nonce && response.timestamp_unix_seconds == timestamp
-                                        && Signature::from_slice(&response.signature).is_ok_and(|signature| binding.public_key.verify_strict(&payload, &signature).is_ok())
-                                }
-                                _ => false,
-                            };
-                            if verified { Ok(binding) } else { Err(EdgeStoreError::Unauthorized) }
-                        }
-                        Err(error) => Err(error),
+            let protocol = match &first.body {
+                Some(agent_envelope::Body::EnrollmentRequest(request)) => request.protocol_version,
+                Some(agent_envelope::Body::Hello(hello)) => hello.protocol_version,
+                _ => Err(Status::unauthenticated("Expected an Edge opening message."))?,
+            };
+            if protocol != citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION {
+                yield envelope(core_envelope::Body::SessionRejected(SessionRejected { reason: "Incompatible Edge Agent protocol.".into(), ..Default::default() }));
+                return;
+            }
+            let mut nonce = [0u8; 32];
+            getrandom::fill(&mut nonce).map_err(|_| Status::internal("Challenge generation failed."))?;
+            let timestamp = Utc::now().timestamp();
+            yield envelope(core_envelope::Body::AuthChallenge(AuthChallenge { nonce: nonce.to_vec(), timestamp_unix_seconds: timestamp }));
+            let response = read_handshake(&mut inbound).await?;
+            let authentication = match response.body {
+                Some(agent_envelope::Body::AuthChallengeResponse(proof))
+                    if proof.nonce == nonce && proof.timestamp_unix_seconds == timestamp => {
+                        tokio::time::timeout(Duration::from_secs(15), authenticate(&store, &first, timestamp, &nonce, &proof.signature)).await
+                            .map_err(|_| Status::deadline_exceeded("Edge authentication timed out."))?
                     }
-                }
                 _ => Err(EdgeStoreError::Unauthorized),
             };
+            drop(first);
             let binding = match authentication {
-                Ok(binding) => binding,
+                Ok(Authentication::Session(binding)) => binding,
+                Ok(Authentication::Repair(hash)) => {
+                    yield envelope(core_envelope::Body::SessionRejected(SessionRejected {
+                        reason: "Swarm node replacement authorized.".into(), repair_bootstrap_sha256: hash,
+                    }));
+                    return;
+                }
                 Err(EdgeStoreError::Storage(source)) => {
                     tracing::warn!(%source, "Edge authentication persistence failed");
                     // A retryable storage failure must not tell Agents to discard
@@ -90,16 +93,27 @@ impl EdgeAgentService for EdgeIntake {
                     Err(Status::unavailable("Edge authentication is temporarily unavailable."))?
                 }
                 Err(_) => {
-                    yield envelope(core_envelope::Body::SessionRejected(SessionRejected { reason: "Edge Agent authentication or enrollment was rejected.".into() }));
+                    yield envelope(core_envelope::Body::SessionRejected(SessionRejected { reason: "Edge Agent authentication or enrollment was rejected.".into(), ..Default::default() }));
                     return;
                 }
             };
-            let (session, mut outbound) = registry.register(binding.target.clone(), binding.agent_id).map_err(|error| Status::already_exists(error.to_string()))?;
+            let (session, mut outbound) = registry.prepare(binding.target.clone(), binding.agent_id).map_err(|error| Status::already_exists(error.to_string()))?;
             let at = session.connected_at;
-            let _lease = SessionLease { registry, session: session.clone(), store: store.clone(), at };
-            // Recheck revocation after registering, closing the authenticate /
-            // revoke race. Revocation commits before disconnecting the registry.
-            store.connected(&binding, at).await.map_err(|_| Status::unauthenticated("Edge binding is no longer active."))?;
+            let _lease = SessionLease { registry: registry.clone(), session: session.clone(), store: store.clone(), at };
+            // Pending sessions are visible to revocation, never to command routing.
+            // Keep the previous session live until acceptance commits.
+            tokio::select! {
+                () = session.closed() => return,
+                result = tokio::time::timeout(Duration::from_secs(10), store.connected(&binding, at)) => result,
+            }.map_err(|_| Status::deadline_exceeded("Edge acceptance timed out."))?
+              .map_err(|error| match error {
+                EdgeStoreError::Storage(_) => Status::unavailable("Could not persist Edge session."),
+                _ => Status::unauthenticated("Edge binding is no longer active."),
+              })?;
+            if let Some(transport) = transport {
+                session.transport.get_or_init(|| transport);
+            }
+            registry.activate(&session).map_err(|error| error.status())?;
             yield CoreEnvelope {
                 envelope_id: Uuid::now_v7().to_string(), session_id: session.id.to_string(), command_id: String::new(),
                 body: Some(core_envelope::Body::SessionAccepted(SessionAccepted {
@@ -109,23 +123,25 @@ impl EdgeAgentService for EdgeIntake {
             };
             let mut heartbeat_deadline = tokio::time::Instant::now() + Duration::from_secs(90);
             loop {
-                enum Event { Closed, Incoming(Result<Option<AgentEnvelope>, Status>), Outgoing(Option<CoreEnvelope>) }
                 let event = tokio::select! {
                     biased;
-                    () = session.closed() => Event::Closed,
-                    () = tokio::time::sleep_until(heartbeat_deadline) => Event::Closed,
-                    incoming = inbound.message() => Event::Incoming(incoming),
-                    outgoing = outbound.recv() => Event::Outgoing(outgoing),
+                    () = session.closed() => break,
+                    () = tokio::time::sleep_until(heartbeat_deadline) => break,
+                    incoming = inbound.message() => Either::Left(incoming),
+                    outgoing = outbound.recv() => Either::Right(outgoing),
                 };
                 match event {
-                    Event::Closed => break,
-                    Event::Incoming(incoming) => {
+                    Either::Left(incoming) => {
                         let Some(incoming) = incoming? else { break; };
                         if incoming.session_id != session.id.to_string() { Err(Status::permission_denied("Edge session identity mismatch."))?; }
                         match incoming.body {
                             Some(agent_envelope::Body::Heartbeat(heartbeat)) => {
                                 if !heartbeat_identity_matches(&binding, &heartbeat) { Err(Status::permission_denied("Edge Docker identity changed."))?; }
-                                store.heartbeat(binding.agent_id, at, &heartbeat.agent_version).await.map_err(|_| Status::unauthenticated("Edge binding is no longer active."))?;
+                                store.heartbeat(binding.agent_id, at, &heartbeat.agent_version).await
+                                    .map_err(|error| match error {
+                                        EdgeStoreError::Storage(_) => Status::unavailable("Could not persist Edge heartbeat."),
+                                        _ => Status::unauthenticated("Edge binding is no longer active."),
+                                    })?;
                                 heartbeat_deadline = tokio::time::Instant::now() + Duration::from_secs(90);
                             }
                             Some(agent_envelope::Body::CommandOutput(output)) => {
@@ -140,7 +156,7 @@ impl EdgeAgentService for EdgeIntake {
                             _ => Err(Status::invalid_argument("Unexpected Edge message after authentication."))?,
                         }
                     }
-                    Event::Outgoing(outgoing) => { match outgoing {
+                    Either::Right(outgoing) => { match outgoing {
                         Some(value) => {
                             yield value;
                             // The encoder consumed this frame. Release transfer
@@ -164,11 +180,70 @@ fn envelope(body: core_envelope::Body) -> CoreEnvelope {
     }
 }
 async fn read_handshake(stream: &mut Streaming<AgentEnvelope>) -> Result<AgentEnvelope, Status> {
-    tokio::time::timeout(Duration::from_secs(15), stream.message())
+    let message = tokio::time::timeout(Duration::from_secs(15), stream.message())
         .await
         .map_err(|_| Status::deadline_exceeded("Edge authentication timed out."))??
-        .ok_or_else(|| Status::unauthenticated("Edge authentication ended early."))
+        .ok_or_else(|| Status::unauthenticated("Edge authentication ended early."))?;
+    // The opening is retained until the proof arrives. Keep the much larger
+    // command payload allowance out of the unauthenticated handshake.
+    if message.encoded_len() > 64 * 1024 {
+        return Err(Status::resource_exhausted(
+            "Edge handshake message exceeds 64 KiB.",
+        ));
+    }
+    Ok(message)
 }
+
+enum Authentication {
+    Session(Box<EdgeBinding>),
+    Repair(Vec<u8>),
+}
+
+async fn authenticate(
+    store: &PostgresEdgeStore,
+    first: &AgentEnvelope,
+    timestamp: i64,
+    nonce: &[u8; 32],
+    signature: &[u8],
+) -> Result<Authentication, EdgeStoreError> {
+    // Hello and EnrollmentRequest contain no maps. Both peers hash the same
+    // prost encoding, including the opening kind and the claimed Docker identity.
+    let hash = Sha256::digest(zeroize::Zeroizing::new(first.encode_to_vec()));
+    let payload = citadel_agent_auth::edge_challenge(timestamp, nonce, hash.as_ref());
+    let verify = |key: &citadel_agent_auth::VerifyingKey| {
+        key.verify(&payload, signature)
+            .map_err(|_| EdgeStoreError::Unauthorized)
+    };
+    match &first.body {
+        Some(agent_envelope::Body::EnrollmentRequest(request)) => {
+            let key = citadel_agent_auth::VerifyingKey::from_bytes(&request.public_key)
+                .map_err(|_| EdgeStoreError::Unauthorized)?;
+            // Prove possession before consuming the token or changing a node binding.
+            verify(&key)?;
+            store
+                .enroll_proven(request)
+                .await
+                .map(Box::new)
+                .map(Authentication::Session)
+        }
+        Some(agent_envelope::Body::Hello(hello)) => match store.reconnect(hello).await {
+            Ok(binding) => {
+                verify(&binding.public_key)?;
+                Ok(Authentication::Session(Box::new(binding)))
+            }
+            Err(EdgeStoreError::Unauthorized) if !hello.repair_bootstrap_sha256.is_empty() => {
+                let key = store.repair_key(hello).await?;
+                verify(&key)?;
+                Ok(Authentication::Repair(
+                    hello.repair_bootstrap_sha256.clone(),
+                ))
+            }
+            Err(error) => Err(error),
+        },
+        _ => Err(EdgeStoreError::Unauthorized),
+    }
+}
+
 fn heartbeat_identity_matches(
     binding: &EdgeBinding,
     heartbeat: &citadel_contracts::citadel::edge::v1::AgentHeartbeat,

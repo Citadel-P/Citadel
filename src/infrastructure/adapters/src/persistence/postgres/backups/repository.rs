@@ -1,14 +1,24 @@
 #[derive(Clone)]
 pub struct PostgresBackupPersistence {
+    pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
     pub(super) pool: PgPool,
     pub(super) repository_lease_seconds: i32,
     pub(super) source_lease_seconds: i32,
 }
 
 impl PostgresBackupPersistence {
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_identity::SecretProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
+    }
+
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
+            protector: None,
             repository_lease_seconds: 300,
             source_lease_seconds: 300,
         }

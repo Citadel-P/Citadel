@@ -88,9 +88,15 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'_, Result<citadel_swarm_services::SwarmServiceDuplicateDraft, SwarmServiceError>>
     {
         Box::pin(async move {
-            let source = get_authorized(&self.pool, actor, administrator, id)
-                .await?
-                .resource;
+            let source = get_authorized(
+                self.protector.as_deref(),
+                &self.pool,
+                actor,
+                administrator,
+                id,
+            )
+            .await?
+            .resource;
             let name =
                 available_service_name(&self.pool, source.platform_id, &source.name, true).await?;
             let spec = source.spec.for_duplicate();
@@ -157,7 +163,7 @@ impl PostgresSwarmServiceRepository {
                 .await
                 .map_err(storage)?
                 .into_iter()
-                .map(map_service)
+                .map(|row| map_service(self.protector.as_deref(), row))
                 .collect()
         })
     }
@@ -172,11 +178,21 @@ impl PostgresSwarmServiceRepository {
         '_,
         Result<AuthorizedResource<citadel_swarm_services::SwarmService>, SwarmServiceError>,
     > {
-        Box::pin(async move { get_authorized(&self.pool, actor_id, administrator, id).await })
+        Box::pin(async move {
+            get_authorized(
+                self.protector.as_deref(),
+                &self.pool,
+                actor_id,
+                administrator,
+                id,
+            )
+            .await
+        })
     }
 }
 
 pub(super) async fn get_authorized(
+    key: Protector<'_>,
     pool: &PgPool,
     actor_id: ActorId,
     administrator: bool,
@@ -193,7 +209,7 @@ pub(super) async fn get_authorized(
         .fetch_optional(&mut *conn)
         .await
         .map_err(storage)?
-        .map(map_service)
+        .map(|row| map_service(key, row))
         .transpose()?
         .ok_or(SwarmServiceError::NotFound)?;
     if result.resource.spec.config_files.is_some() {

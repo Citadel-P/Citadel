@@ -39,6 +39,11 @@ separately verified data import. See [development database changes](/reference/r
 Preserve the original database and recovery keys until recovery is verified.
 Never rewrite applied migration history or checksums to force an upgrade.
 
+With registered Agents, the managed Core updater blocks a change of Agent
+protocol. Moving from single-key builds to protocol 3 requires a coordinated
+deployment. Review [Agent authentication](/operations/tls-and-secure-agent-transport#agent-authentication)
+before replacing Direct public keys or enrolling fresh Edge identities.
+
 ## Check for updates
 
 An amber dot beside **Administration → Updates** means an update is available.
@@ -69,6 +74,13 @@ select **Check now** to refresh **Available updates** without installing anythin
 Select **Update and restart** to approve the reviewed version. Citadel waits for
 active work, creates a recovery checkpoint and replaces Core. Running managed
 workloads normally continue. Select the progress message to expand it.
+
+Before accepting the updated database, Core checks that it can decrypt stored
+credentials, internal secrets, OIDC client secrets and MFA seeds. It also reads
+every retained Stack file revision, including older releases, and checks the
+file text and any saved binding references. This check does not contact secret
+providers or deploy workloads. If a revision is unreadable, maintenance stays
+active. Preserve the checkpoint, original keys and database for recovery.
 
 ![Creating recovery checkpoint banner explaining that closing the browser will not cancel the update](../../../public/screenshots/upgrade-progress.png)
 ![Creating recovery checkpoint banner explaining that closing the browser will not cancel the update](../../../public/screenshots/upgrade-progress-dark.png)
@@ -638,8 +650,9 @@ citadel-server restore-update-checkpoint \
   --confirm-instance-replacement
 ```
 
-The command verifies the checkpoint and restored database before releasing the
-restored maintenance claim. It records the update as failed. It does not replace
+The command verifies the checkpoint and checks the restored database, including
+retained Stack files and their binding references, before releasing the restored
+maintenance claim. It records the update as failed. It does not replace
 the original database, restart containers or clear the original journal. Restore
 the original keys and required Core data using the control-plane recovery procedure,
 then use the [clean recovery startup steps](/operations/control-plane-recovery#start-the-recovered-installation)

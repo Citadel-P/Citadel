@@ -60,6 +60,15 @@ impl PlatformService for RejectingAgent {
         }
         Err(Status::permission_denied("fixture rejection"))
     }
+    type StreamHealthStream =
+        Pin<Box<dyn futures_util::Stream<Item = Result<CheckHealthResponse, Status>> + Send>>;
+    async fn stream_health(
+        &self,
+        _: Request<tonic::Streaming<()>>,
+    ) -> Result<Response<Self::StreamHealthStream>, Status> {
+        self.check_health(Request::new(())).await?;
+        unreachable!()
+    }
     async fn check_health(&self, _: Request<()>) -> Result<Response<CheckHealthResponse>, Status> {
         if self.delay {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -131,7 +140,7 @@ async fn all_direct_agents_subscribe_and_permanent_rejections_do_not_exit_core_w
     }
     let base = AgentClient::connect(
         &addresses[0],
-        AgentRequestSigner::from_bytes(&[42; 32]),
+        AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -268,7 +277,7 @@ async fn health_probe_times_out_an_unresponsive_agent() {
     });
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[42; 32]),
+        AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
         Duration::from_secs(5),
         true,
     )

@@ -1,6 +1,7 @@
 import { actionsColumn, platformColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { workloadHealthColumn, useHealthColumn } from '@/features/workload-health/table';
+import { stackBackupTarget } from './backup-cell';
 import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -84,10 +85,10 @@ const columns = (
     ),
   },
   {
-    accessorKey: 'source',
+    id: 'source',
+    accessorFn: getStackSourceLabel,
     header: ({ column }) => <SortableCell cellName="Source" column={column} />,
     cell: ({ row }) => <StackSourceCell stack={row.original} />,
-    sortFn: (rowA, rowB) => getStackSourceLabel(rowA.original).localeCompare(getStackSourceLabel(rowB.original)),
   },
   {
     id: 'updateStatus',
@@ -100,11 +101,7 @@ const columns = (
   platformColumn<StackView>(),
   tagsColumn<StackView>(),
   workloadHealthColumn('Stack'),
-  backupColumn<StackView>((row) => ({
-    coverage: row.backupCoverage,
-    source: { $type: 'Stack', stackId: row.id },
-    returnTo: `/stacks/edit/${row.id}/`,
-  })),
+  backupColumn<StackView>((row) => stackBackupTarget(row.id, row.backupCoverage)),
   actionsColumn(actions),
 ];
 

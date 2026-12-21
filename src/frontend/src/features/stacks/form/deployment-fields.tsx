@@ -1,3 +1,4 @@
+import { GitCompareArrows, Terminal, Trash } from 'lucide-react';
 import { StackDriftMode, StackDriftPolicy } from '@/api/generated/api.types';
 import { defineField, defineGroupField, FieldInput, ItemSelector, FieldSwitch } from '@/components/custom/form-builder';
 import { MonacoToArrayEditor } from '@/lib/monaco';
@@ -72,6 +73,7 @@ function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) 
   const description = `Run commands on the Core or Agent ${timing} Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.`;
   return defineGroupField<StackInput>({
     id: `spec.${key}`,
+    navigation: { icon: Terminal },
     label,
     title: label,
     description,
@@ -194,6 +196,7 @@ export function deploymentFields({
   return [
     defineGroupField<StackInput>({
       id: 'drift_policy',
+      navigation: { icon: GitCompareArrows },
       label: 'Drift Management',
       title: 'Drift Management',
       description: isComposeImport
@@ -223,6 +226,7 @@ export function deploymentFields({
 
     defineField<StackInput, 'spec.destroyBeforeDeploy'>({
       key: 'spec.destroyBeforeDeploy',
+      navigation: { icon: Trash },
       label: 'Destroy',
       description: `Ensure 'docker compose down' is run before redeploying the Stack.`,
       required: false,

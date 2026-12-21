@@ -25,7 +25,10 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         .execute(&pool)
         .await
         .unwrap();
-    let store = PostgresScriptRepository::new(pool.clone());
+    let store = PostgresScriptRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
     let mut input = ScriptConfiguration {
         executor: Default::default(),
         duplicate_source_id: None,
@@ -453,7 +456,12 @@ fn scheduler(pool: sqlx::PgPool) -> citadel_scripts::ScriptService {
         ),
         Arc::new(script_support::Tasks(script_tasks.clone())),
         script_shutdown,
-        Arc::new(PostgresScriptRepository::new(pool)),
+        Arc::new(
+            PostgresScriptRepository::new(pool).with_protector(std::sync::Arc::new(
+                citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                    .unwrap(),
+            )),
+        ),
         Arc::new(SchedulerDependencies),
         citadel_scripts::ScriptRuntimeConfig {
             deno_path: "must-not-execute".into(),

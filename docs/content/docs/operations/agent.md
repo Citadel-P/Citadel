@@ -21,7 +21,7 @@ Use an **Edge Agent** instead when the Docker host is behind NAT, protected by a
 2. Select **Agent** under **Connector**.
 3. Copy the **Docker Command** from **Agent Setup** and run it on that Docker host.
 4. Enter the reachable **Agent Address**, usually `http://HOST:9000` on a trusted private network.
-5. Select **Save** and wait for the Platform to come online.
+5. Select **Create Platform** and wait for the Platform to come online.
 
 Core must reach this address from inside its container. For a public or untrusted
 network, configure TLS using the guide below. Do not use Core's `localhost` as the

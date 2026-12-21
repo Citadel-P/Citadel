@@ -113,7 +113,7 @@ async fn real_script_execution_persists_results_and_retries_failure_notification
     let root = std::env::temp_dir().join(format!("citadel-deno-{}", Uuid::now_v7()));
     let store = Arc::new(PostgresScriptRepository::new(db.clone()));
     let alerts = Arc::new(
-        PostgresAlertRepository::new(db.clone()).with_entitlements(Arc::new(
+        PostgresAlertRepository::new(db.clone()).with_protector(std::sync::Arc::new(citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17;32]).unwrap())).with_entitlements(Arc::new(
             citadel_adapters::persistence::postgres::identity::authentication::store::StaticEntitlementService::new(true),
         )),
     );
@@ -242,7 +242,7 @@ async fn real_script_execution_persists_results_and_retries_failure_notification
             "create, queue, start and one terminal activity"
         );
         assert_eq!(events[2].0, "ScriptRunStarted");
-        assert_eq!(events[3].0, format!("ActionRun{expected}"));
+        assert_eq!(events[3].0, format!("ScriptRun{expected}"));
         assert_eq!(
             events[3].1,
             if expected == "Succeeded" {

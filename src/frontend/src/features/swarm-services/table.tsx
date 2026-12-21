@@ -6,7 +6,7 @@ import { healthOrder, workloadHealthStatus } from '@/features/workload-health/he
 import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { useCallback, useMemo } from 'react';
 import { Link } from 'react-router';
-import { StockFeatures, ColumnDef, Row } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, Row, sortFn_alphanumeric } from '@tanstack/react-table';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ManagedSwarmServiceView, ResourceControlState, SwarmTaskView } from '@/api/generated/api.types';
 import { PlatformStatusCell } from '@/components/custom/common';
@@ -123,22 +123,28 @@ const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, M
   },
   {
     id: 'replicas',
-    header: 'Mode / replicas',
-    cell: ({ row }) => {
-      if (!isServiceRow(row.original)) return <StateBadge value={row.original.task.desiredState} kind="swarmTask" />;
-      const service = row.original.service;
-      return (
-        <span className="whitespace-nowrap">
-          {service.spec.schedulingMode === 'Global'
-            ? 'Global'
-            : `${service.runningTaskCount ?? 0}/${service.desiredTaskCount ?? service.spec.replicas ?? 0}`}
-        </span>
-      );
+    accessorFn: (row) => {
+      if (!isServiceRow(row)) return row.task.desiredState;
+      const { service } = row;
+      return service.spec.schedulingMode === 'Global'
+        ? 'Global'
+        : `${service.runningTaskCount ?? 0}/${service.desiredTaskCount ?? service.spec.replicas ?? 0}`;
     },
+    sortFn: sortFn_alphanumeric,
+    header: ({ column }) => <SortableCell cellName="Mode / replicas" column={column} />,
+    cell: ({ row, getValue }) =>
+      isServiceRow(row.original) ? (
+        <span className="whitespace-nowrap">{getValue<string>()}</span>
+      ) : (
+        <StateBadge value={row.original.task.desiredState} kind="swarmTask" />
+      ),
   },
   {
     id: 'node',
-    header: 'Node',
+    accessorFn: (row) =>
+      !isServiceRow(row) && row.task.nodeId ? row.task.nodeHostname || row.task.nodeId.slice(0, 12) : undefined,
+    sortUndefined: 'last',
+    header: ({ column }) => <SortableCell cellName="Node" column={column} />,
     cell: ({ row }) => {
       if (isServiceRow(row.original)) return <EmptyValue />;
       const { platformId, task } = row.original;
@@ -168,9 +174,10 @@ const createColumns = (actions: SwarmServiceActions): ColumnDef<StockFeatures, M
   },
   {
     id: 'tags',
-    header: 'Tags',
+    accessorFn: (row) => (isServiceRow(row) ? row.service.tags?.map((tag) => tag.name).join(',') : undefined),
+    sortUndefined: 'last',
+    header: ({ column }) => <SortableCell cellName="Tags" column={column} />,
     cell: ({ row }) => (isServiceRow(row.original) ? <TagChips tags={row.original.service.tags} /> : <EmptyValue />),
-    enableSorting: false,
   },
   {
     id: 'probeHealth',

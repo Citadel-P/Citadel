@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::seal_webhook;
 
 impl PostgresBuildRepository {
     pub(super) fn project_permissions_impl<'a>(
@@ -92,7 +93,7 @@ impl PostgresBuildRepository {
                 .bind(serde_json::to_value(input.build_secrets.as_deref().unwrap_or(&[])).map_err(storage)?)
                 .bind(&input.builder_kind).bind(input.platform_id).bind(input.build_agent_pool_id).bind(input.registry_id)
                 .bind(&input.image_repository).bind(serde_json::to_value(input.tag_templates.as_deref().unwrap_or(&[])).map_err(storage)?)
-                .bind(input.webhook.as_ref().map(sqlx::types::Json)).bind(input.timeout_seconds.unwrap_or(1800)).bind(input.retention_run_count.unwrap_or(20)).bind(actor.value()).bind(input.push_to_registry)
+                .bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?).bind(input.timeout_seconds.unwrap_or(1800)).bind(input.retention_run_count.unwrap_or(20)).bind(actor.value()).bind(input.push_to_registry)
                 .execute(&mut *transaction).await.map_err(database)?;
             resource_tags::insert(&mut transaction, "Build", id, &input.tag_ids, actor.value())
                 .await
@@ -102,7 +103,7 @@ impl PostgresBuildRepository {
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(storage)
-                .and_then(map_project)?;
+                .and_then(|row| map_project(self.protector.as_deref(), row))?;
             record_project_activity(
                 &mut transaction,
                 &project,
@@ -138,7 +139,7 @@ impl PostgresBuildRepository {
             .await
             .map_err(storage)?
             .into_iter()
-            .map(map_project)
+            .map(|row| map_project(self.protector.as_deref(), row))
             .collect::<Result<Vec<_>, _>>()?;
             if values.is_empty() {
                 return Ok(values);
@@ -172,7 +173,7 @@ impl PostgresBuildRepository {
                 .await
                 .map_err(storage)?
                 .ok_or(BuildError::NotFound)
-                .and_then(map_project)?;
+                .and_then(|row| map_project(self.protector.as_deref(), row))?;
             enrich_projects(
                 &mut *self.pool.acquire().await.map_err(storage)?,
                 vec![value],
@@ -212,9 +213,9 @@ impl PostgresBuildRepository {
                 .bind(serde_json::to_value(input.build_secrets.as_deref().unwrap_or(&[])).map_err(storage)?)
                 .bind(&input.builder_kind).bind(input.platform_id).bind(input.build_agent_pool_id).bind(input.registry_id).bind(&input.image_repository)
                 .bind(serde_json::to_value(input.tag_templates.as_deref().unwrap_or(&[])).map_err(storage)?)
-                .bind(input.webhook.as_ref().map(sqlx::types::Json)).bind(input.timeout_seconds).bind(input.retention_run_count).bind(input.push_to_registry)
+                .bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?).bind(input.timeout_seconds).bind(input.retention_run_count).bind(input.push_to_registry)
                 .fetch_optional(&mut *tx).await.map_err(database)?.ok_or_else(|| BuildError::Conflict("Build was changed, archived or is processing. Reload before saving.".into()))?;
-            let project = map_project(row)?;
+            let project = map_project(self.protector.as_deref(), row)?;
             let retained = input
                 .build_secrets
                 .iter()
@@ -262,7 +263,7 @@ impl PostgresBuildRepository {
             .await
             .map_err(storage)?
             .ok_or(BuildError::NotFound)
-            .and_then(map_project)?;
+            .and_then(|row| map_project(self.protector.as_deref(), row))?;
             if current.control_state != citadel_primitives::ResourceControlState::Idle {
                 return Err(BuildError::Conflict("Build has an active Run.".into()));
             }

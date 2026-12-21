@@ -111,13 +111,39 @@ The seven-day `job_history_persistence` audit requires a disposable PostgreSQL
 server started with `-c shared_preload_libraries=pg_stat_statements` and permission
 to create that extension. Run this fixture serially; it resets statement statistics.
 
-Platform HTTP, migration/bootstrap and statistics cases that create child
+System recovery, Platform HTTP, migration/bootstrap and statistics cases that create child
 databases need `CREATE DATABASE` permission on a disposable PostgreSQL server.
 Update/checkpoint database names must start with `citadel_update_test_` where
 required by their safety guards. Checkpoint creation uses
 `CITADEL_UPDATE_TEST_DATABASE_URL` as its source; standalone recovery uses
 `CITADEL_CHECKPOINT_DATABASE_URL`. Set `CITADEL_PG_DUMP` and `CITADEL_PG_RESTORE`
 to compatible PostgreSQL executables for real checkpoint tests.
+
+For the opt-in PostgreSQL TLS test, use a fresh PostgreSQL 19 database named
+`citadel_tls_test_*` on loopback. Use a private CA to issue a server certificate
+for DNS `localhost` only (no IP SAN). Require a client certificate for TCP connections
+and reject plaintext. Keep the test CA outside the system trust store. Use a
+clean client environment without other PostgreSQL credentials or certificates.
+Set `CITADEL_POSTGRES_TLS_DATABASE_URL` with host `localhost`, `sslmode=verify-full`
+and absolute `sslrootcert`, `sslcert` and `sslkey` paths. Set `CITADEL_PG_DUMP` and
+`CITADEL_PG_RESTORE` to PG19 executables. The test applies migrations, checks
+the pool and listener, then exercises the tools with a disposable archive.
+It checks the same trusted certificate against an IP address absent from its
+SANs. Only `verify-ca` should accept that mismatch. The TLS fixtures run with
+`PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` cleared.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib postgres_tls_verifies -- --ignored --test-threads=1
+```
+
+For the compatibility check, use a second disposable fixture with the same
+TLS requirements and an additional password-authenticated `hostnossl` rule.
+The test clears the URL query to exercise Core's previous plaintext default,
+then verifies that an explicit `sslmode=require` fails without the client certificate.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib postgres_tls_keeps_unconfigured -- --ignored --test-threads=1
+```
 
 Example after provisioning the appropriate fresh fixture and exporting its URL:
 
@@ -161,6 +187,14 @@ in the change review, rather than appending benchmark histories here.
 
 ### Workload regression tests
 
+The encrypted webhook subscription test uses a fresh, empty
+`CITADEL_WORKLOAD_DATABASE_URL` and an isolated Core data directory. It starts
+only the WebSocket listener on loopback and needs no Docker daemon.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --bin citadel-server encrypted_webhooks -- --ignored
+```
+
 Use a disposable daemon and a fresh `CITADEL_WORKLOAD_DATABASE_URL` for each suite.
 Set `CITADEL_RUNTIME_DOCKER_SOCKET` to the daemon's Unix socket and `DOCKER_HOST`
 to the same socket with the `unix://` prefix. Preload `CITADEL_RUNTIME_IMAGE`
@@ -181,14 +215,60 @@ Swarm manager. The zero-replica cases inspect manager state without starting tas
 
 ### Agent tests
 
-Requires Bash, Docker, OpenSSL and the pinned Rust toolchain. Build the current
+For transport changes, start with the local TLS, proxy and setup tests. These
+use OpenSSL and disposable fixtures and need no running Docker daemon.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-agent --lib --test configuration --test lifecycle --test direct
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --lib -- config::execution::tests:: transport::tests::
+SQLX_OFFLINE=true cargo test --locked -p citadel-platforms --lib node_agents::setup
+```
+
+For a proxy check, use a disposable [Nginx deployment](../docs/content/docs/operations/reverse-proxy-nginx.md)
+with a private CA. Check a signed Direct request, enroll Edge through HTTPS,
+then restart Edge with its identity volume and no token. Check that the private
+Edge listener rejects requests without trusted HTTPS forwarding before enrollment.
+
+#### Hybrid TLS evaluation
+
+The Core handshake test checks the security view for both the automatic
+hybrid preference and a classical-only client. Direct uses a mock Docker
+endpoint. Edge exercises a Platform and a Build Pool. Supply a fresh,
+disposable PostgreSQL database for each Edge run in
+`CITADEL_AGENT_TEST_DATABASE_URL`. Use `sslmode=verify-full` with a trusted
+fixture CA to include SQLx verification.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --lib -- --exact transport::tests::tls_evidence_is_from_the_handshake_and_preserves_peer_info
+SQLX_OFFLINE=true cargo test --locked -p citadel-agent --test lifecycle -- --exact direct_tls_serves_health_and_rejects_untrusted_clients
+SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=auto cargo test --locked -p citadel-agent --test edge_intake -- --ignored --exact rust_agent_enrolls_reconnects_and_restarts_against_core_intake
+```
+
+The Edge fixture uses `auto` to exercise the production TLS defaults and needs
+the OpenSSL CLI to generate certificates. Leave the test variable unset for
+the packaged cleartext Edge case. For a hybrid-only check, run both Agent
+commands with `CITADEL_TEST_HYBRID_TLS=1`. This test-only provider allows just
+`X25519MLKEM768` so a successful handshake proves that neither peer needed
+fallback. Keep the exact filters and run each in its own process.
+
+The [proxy comparisons](../docs/security/cryptographic-inventory/migration.md#r-08)
+used a separate disposable harness. Record the negotiated group on each TLS
+hop and use distinct daemon identities for concurrent Edge enrollments.
+For `citadel-server agent-smoke`, use the same disposable Docker daemon on
+both sides. Check the proxy’s negotiated group for the signed reads and stats
+stream. Expect `X25519MLKEM768` when the proxy prefers it and `X25519` when
+the proxy allows only that group.
+
+#### Agent image tests
+
+The image tests require Bash, Docker, OpenSSL and the pinned Rust toolchain. Build the current
 Core/Agent pair, then increase scope as needed:
 
 ```bash
 docker build -t citadel-agent:local -f Dockerfile.agent .
-bash test/scripts/test-agent-image.sh citadel-agent:local
-bash test/scripts/test-agent-compatibility.sh citadel-agent:local
 docker build -t citadel-core:acceptance -f Dockerfile .
+bash test/scripts/test-agent-image.sh citadel-agent:local citadel-core:acceptance
+bash test/scripts/test-agent-compatibility.sh citadel-agent:local
 bash test/scripts/test-agent-acceptance.sh citadel-core:acceptance citadel-agent:local
 ```
 

@@ -1,9 +1,11 @@
 use super::*;
 use sqlx::PgPool;
 
+const PRE_UPGRADE_MIGRATIONS: usize = 3;
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL cluster with CREATEDB and a Docker daemon"]
-async fn compose_orphan_imported_on_v0_1_6_can_apply_and_delete_after_upgrade() {
+async fn compose_imported_orphan_can_apply_and_delete_after_upgrade() {
     check_upgraded_import(false).await;
 }
 
@@ -13,7 +15,7 @@ async fn compose_orphan_replaced_after_upgrade_is_rejected() {
     check_upgraded_import(true).await;
 }
 
-async fn database_at_v0_1_6() -> (String, PgPool, String, PgPool) {
+async fn database_before_recovery_key() -> (String, PgPool, String, PgPool) {
     let mut url =
         url::Url::parse(&std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap()).unwrap();
     let admin = PgPool::connect(url.as_str()).await.unwrap();
@@ -35,7 +37,7 @@ async fn database_at_v0_1_6() -> (String, PgPool, String, PgPool) {
     let catalog: serde_json::Value =
         serde_json::from_str(citadel_database::MIGRATION_MANIFEST_JSON).unwrap();
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../database/generated");
-    for migration in &catalog["migrations"].as_array().unwrap()[..12] {
+    for migration in &catalog["migrations"].as_array().unwrap()[..PRE_UPGRADE_MIGRATIONS] {
         let sql =
             std::fs::read_to_string(directory.join(migration["file"].as_str().unwrap())).unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
@@ -55,8 +57,12 @@ async fn database_at_v0_1_6() -> (String, PgPool, String, PgPool) {
 }
 
 async fn upgrade(f: &Fixture, url: &str) {
+    // A configured policy must survive the upgrade, even when it differs from the default.
+    sqlx::query("UPDATE platforms SET workloadpolicy=jsonb_set(workloadpolicy,'{mode}',to_jsonb('Evaluate'::text)) WHERE id=$1")
+        .bind(f.platform_id).execute(&f.pool).await.unwrap();
     let result = MigrationRunner::migrate(url).await.unwrap();
-    assert_eq!(result.already_applied, 12);
+    assert_eq!(result.already_applied, PRE_UPGRADE_MIGRATIONS);
+    assert!(result.applied > 0);
     let mode: String =
         sqlx::query_scalar("SELECT workloadpolicy->>'mode' FROM platforms WHERE id=$1")
             .bind(f.platform_id)
@@ -69,7 +75,7 @@ async fn upgrade(f: &Fixture, url: &str) {
 }
 
 async fn check_upgraded_import(replace_container: bool) {
-    let (url, pool, database, admin) = database_at_v0_1_6().await;
+    let (url, pool, database, admin) = database_before_recovery_key().await;
     let f = Fixture::with_pool("Docker", pool).await;
     let former = Uuid::now_v7();
     let directory = tempfile::tempdir().unwrap();
@@ -102,8 +108,9 @@ async fn check_upgraded_import(replace_container: bool) {
     sqlx::query("INSERT INTO containers(id,platformid,stackid,stack,dockercontainerid,dockerimageid,name,state,created,updated,ports) VALUES($1,$2,$3,$4,$5,'fixture-image','web','exited',0,0,'{}')")
         .bind(Uuid::now_v7()).bind(f.platform_id).bind(f.stack_id).bind(&f.project_name).bind(&docker_id)
         .execute(&f.pool).await.unwrap();
-    sqlx::query("UPDATE stackreleases SET spec=spec-'ProjectName' WHERE id=$1")
-        .bind(f.release_id)
+    // The current baseline already records the imported identity at import time.
+    sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,importedcontainers) VALUES($1,$2,$3,ARRAY[$4]::text[])")
+        .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).bind(&docker_id)
         .execute(&f.pool)
         .await
         .unwrap();
@@ -221,7 +228,7 @@ async fn check_upgraded_import(replace_container: bool) {
 #[ignore = "requires disposable PostgreSQL with CREATEDB and a Swarm manager"]
 async fn local_swarm_stale_import_recovers_only_the_recorded_service_after_upgrade() {
     for replace in [false, true] {
-        let (url, pool, database, admin) = database_at_v0_1_6().await;
+        let (url, pool, database, admin) = database_before_recovery_key().await;
         let f = Fixture::with_pool("DockerSwarm", pool).await;
         let name = format!("{}_web", f.project_name);
         let namespace = format!("com.docker.stack.namespace={}", f.project_name);
@@ -269,10 +276,9 @@ async fn local_swarm_stale_import_recovers_only_the_recorded_service_after_upgra
             }
         };
         let original = create().await;
-        sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,createdat) VALUES($1,$2,$3,now())")
-            .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).execute(&f.pool).await.unwrap();
-        // Seed the last observation directly. The current inventory writer needs
-        // host update functions that do not exist on v0.1.6.
+        sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,importedservices) VALUES($1,$2,$3,ARRAY[$4]::text[])")
+            .bind(f.stack_id).bind(f.platform_id).bind(&f.project_name).bind(&original).execute(&f.pool).await.unwrap();
+        // The last observation is stale. Only the reserved service ID can be trusted.
         sqlx::query(
             "INSERT INTO swarmserviceprojections(
                 platformid,dockerserviceid,name,image,mode,desiredtaskcount,runningtaskcount,

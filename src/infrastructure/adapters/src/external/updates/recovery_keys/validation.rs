@@ -60,7 +60,7 @@ fn check_keys(
     if decoded.len() != 32 {
         return Err(unavailable());
     }
-    // Core's local connector persists a raw 32-byte Ed25519 seed. Remote Core
+    // Core's local connector persists a raw 32-byte Agent signing root. Remote Core
     // Agent configurations are outside the qualified Compose installation profile.
     let signing = read_owned_key(&data_root.join("agent/signing-key"), owner)?;
     if signing.len() != 32 {

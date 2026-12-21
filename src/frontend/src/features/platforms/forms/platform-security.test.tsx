@@ -1,9 +1,17 @@
+import { PlatformTransport } from './platform-transport';
+import { usePlatformGroup } from './hooks/usePlatformGroup';
+import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { act, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
-import { PlatformProtection, type PlatformView } from '@/api/generated/api.types';
+import {
+  PlatformConnectorType,
+  PlatformStatus,
+  PlatformProtection,
+  type PlatformView,
+} from '@/api/generated/api.types';
 import { WorkloadOverridesSection } from './workload-overrides';
 import { RuntimeFindings } from './runtime-findings';
 import {
@@ -1047,3 +1055,91 @@ it.each(['Current', 'Stale', 'Unverified'])(
     }
   },
 );
+
+it('shows the local socket under Host & daemon and keeps the Direct connection separate', async () => {
+  const security = 'http://localhost/api/v1/platforms/:id/security';
+  server.use(
+    http.get(security, () => HttpResponse.json({ policy: { mode: 'Disabled', protections: [] } })),
+    http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+  );
+  const platform = { id: 'docker-1', status: 'Online', connectorType: 'Local' } as PlatformView;
+  const { rerender } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const host = within(screen.getByRole('heading', { name: 'Host & daemon' }).closest('section')!);
+  expect(host.getByText('Connection').nextElementSibling).toHaveTextContent('Unix socket');
+  expect(screen.queryByText('Local connection')).not.toBeInTheDocument();
+  expect(screen.queryByText('Key exchange')).not.toBeInTheDocument();
+
+  const direct = { ...platform, connectorType: PlatformConnectorType.Agent, address: 'https://example.test' };
+  rerender(<PlatformSecurityTab platform={direct} canCheck={false} />);
+  expect(await screen.findByRole('heading', { name: 'Direct Agent connection' })).toBeVisible();
+  expect(screen.queryByText('Unix socket')).not.toBeInTheDocument();
+});
+
+it('shows only the configured Direct scheme and keeps the negotiated key exchange unknown', () => {
+  const platform = { connectorType: 'Agent', address: 'https://user:token@private.example:9000' } as PlatformView;
+  const { rerender } = renderCitadel(<PlatformTransport platform={platform} />);
+  expect(screen.getByText('Ed25519 + ML-DSA-44')).toBeVisible();
+  expect(screen.getByText('HTTPS')).toBeVisible();
+  expect(screen.getByText('Unknown')).toBeVisible();
+  expect(screen.queryByText(/private\.example/)).not.toBeInTheDocument();
+  rerender(<PlatformTransport platform={{ ...platform, address: 'http://example.test' }} />);
+  expect(screen.getByText('HTTP')).toBeVisible();
+  expect(screen.getByText(/do not encrypt/)).toBeVisible();
+  rerender(<PlatformTransport platform={{ ...platform, connectorType: PlatformConnectorType.Unknown }} />);
+  expect(screen.getByText('Unknown')).toBeVisible();
+  expect(screen.queryByText('Unix socket')).not.toBeInTheDocument();
+});
+
+it('drops Edge session evidence offline and refetches the replacement session', async () => {
+  const platform = { id: 'edge-test', connectorType: 'EdgeAgent', status: 'Online' } as PlatformView;
+  const fake = new FakeRealtimeConnection();
+  function LiveTransport() {
+    const { platform: current } = usePlatformGroup(platform.id);
+    return current ? <PlatformTransport platform={current} /> : null;
+  }
+  const path = 'http://localhost/api/v1/platforms/edge-test/security';
+  const connectedAt = '2026-12-20T12:00:00Z';
+  let keyExchange = 'X25519';
+  server.use(
+    http.get('http://localhost/api/v1/platforms/edge-test', () => HttpResponse.json(platform)),
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get(path, () =>
+      HttpResponse.json({
+        edgeConnection: { connectedAt, transport: { kind: 'Tls', version: 'TLS 1.3', keyExchange } },
+      }),
+    ),
+  );
+  renderCitadel(<LiveTransport />, {
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+  expect(await screen.findByText('X25519')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Refresh Edge connection' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Snapshot from/)).not.toBeInTheDocument();
+  expect(screen.getByText('Authenticated since')).toBeVisible();
+  expect(screen.getByText('Classical key exchange')).toBeVisible();
+  keyExchange = 'X25519MLKEM768';
+  act(() => {
+    fake.reconnecting();
+    fake.reconnected();
+  });
+  expect(await screen.findByText('X25519MLKEM768')).toBeVisible();
+  expect(screen.getByText('Hybrid key exchange')).toBeVisible();
+  expect(screen.queryByText('Classical key exchange')).not.toBeInTheDocument();
+  act(() => fake.emit('PlatformUpdated', { ...platform, status: PlatformStatus.Offline }));
+  expect(screen.queryByText('X25519MLKEM768')).not.toBeInTheDocument();
+  server.use(
+    http.get(path, () => HttpResponse.json({ edgeConnection: { connectedAt, transport: { kind: 'ReverseProxy' } } })),
+  );
+  act(() => fake.emit('PlatformUpdated', platform));
+  expect(await screen.findByText('Core listener')).toBeVisible();
+  expect(screen.getByText('Cleartext')).toBeVisible();
+  expect(screen.queryByText('X25519MLKEM768')).not.toBeInTheDocument();
+
+  server.use(http.get(path, () => HttpResponse.json({ edgeConnection: null })));
+  act(() => {
+    fake.reconnecting();
+    fake.reconnected();
+  });
+  expect(await screen.findByText(/No transport evidence/)).toBeVisible();
+  expect(screen.queryByText('Cleartext')).not.toBeInTheDocument();
+});

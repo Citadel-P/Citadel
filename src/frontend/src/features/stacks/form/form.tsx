@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Braces, Files, Folder, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import {
   normalizeGitPath,
   shortSha,
@@ -64,7 +66,6 @@ import { ResourceSelectorField } from '@/components/custom/common';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Switch } from '@/components/ui/switch';
-import { FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
@@ -350,10 +351,10 @@ export const StackForm = ({
     [importedPlatformId, original, savedFiles],
   );
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
-  const requiresImageRegistry =
-    currentStackSource === StackSource.WebEditor &&
+  const updatesEnabled =
     (update.spec?.updateBehavior ?? original.spec?.updateBehavior ?? StackUpdateBehavior.Disabled) !==
-      StackUpdateBehavior.Disabled;
+    StackUpdateBehavior.Disabled;
+  const requiresImageRegistry = currentStackSource === StackSource.WebEditor && updatesEnabled;
   const currentPlatformId = importedPlatformId ?? (update as Partial<StackInput>).platformId ?? original.platformId;
   const stackPlatforms = useMemo(
     () =>
@@ -702,6 +703,7 @@ export const StackForm = ({
             : []),
           defineField<StackInput, 'platformId'>({
             key: 'platformId',
+            navigation: { icon: CitadelIcons.Platform },
             label: 'Platform',
             required: true,
             disabled: !canMoveDraftPlatform || isComposeImport,
@@ -760,6 +762,7 @@ export const StackForm = ({
           defineField({
             label: 'Stack Source',
             key: 'stackSource',
+            navigation: { icon: CitadelIcons.Stack },
             description: currentStackSource
               ? 'The stack source is fixed once chosen.'
               : 'Select where the stack configuration is managed.',
@@ -787,6 +790,7 @@ export const StackForm = ({
             ? [
                 defineGroupField<StackInput>({
                   id: 'git_stack_source',
+                  navigation: { icon: CitadelIcons.GitRepository },
                   label: 'Git Stack',
                   title: 'Git Stack',
                   description:
@@ -988,6 +992,7 @@ export const StackForm = ({
                 }),
                 defineField<StackInput, 'spec.fileSetId'>({
                   key: 'spec.fileSetId',
+                  navigation: { icon: Files },
                   ignoreFormDisabled: true,
                   dirtyKey: 'files',
                   label: 'Files',
@@ -1045,6 +1050,7 @@ export const StackForm = ({
               ? [
                   defineGroupField<StackInput>({
                     id: 'manual_stack_source',
+                    navigation: { icon: Files },
                     label: 'Files',
                     items: [
                       defineField<StackInput, 'spec.composeFile'>({
@@ -1098,6 +1104,7 @@ export const StackForm = ({
             ? [
                 defineField<StackInput, 'spec.registryId'>({
                   key: 'spec.registryId',
+                  navigation: { icon: CitadelIcons.Registry },
                   label: 'Container Registry',
                   required: requiresImageRegistry,
                   validate: (value) =>
@@ -1129,6 +1136,7 @@ export const StackForm = ({
                 }),
                 defineGroupField<StackInput>({
                   id: 'build_image_bindings',
+                  navigation: { icon: CitadelIcons.Build },
                   label: 'Build Images',
                   title: 'Build Images',
                   description:
@@ -1161,6 +1169,7 @@ export const StackForm = ({
                 }),
                 defineField<StackInput, 'spec.updateBehavior'>({
                   key: 'spec.updateBehavior',
+                  navigation: { icon: CitadelIcons.Updates, enabled: updatesEnabled },
                   label: 'Auto Update',
                   description:
                     currentStackSource === StackSource.Git
@@ -1197,6 +1206,7 @@ export const StackForm = ({
               items: [
                 defineField<StackInput, 'spec.envFilePath'>({
                   key: 'spec.envFilePath',
+                  navigation: { icon: Braces },
                   label: 'Generated Env File Path',
                   description:
                     'Optional project-relative path for generated Bindings. Leave empty to keep the file private.',
@@ -1218,6 +1228,7 @@ export const StackForm = ({
                 }),
                 defineField<StackInput, 'spec.projectName'>({
                   key: 'spec.projectName',
+                  navigation: { icon: Folder },
                   label: 'Project Name',
                   description: 'Optional Docker Compose project name override.',
                   disabled: isComposeImport,
@@ -1240,6 +1251,7 @@ export const StackForm = ({
                   ? [
                       defineGroupField<StackInput>({
                         id: 'git_stack_paths',
+                        navigation: { icon: FolderGit2 },
                         label: 'Git Source Paths',
                         title: 'Git Source Paths',
                         description:
@@ -1298,6 +1310,7 @@ export const StackForm = ({
                       }),
                       defineGroupField<StackInput>({
                         id: 'webhook',
+                        navigation: { icon: CitadelIcons.Webhook },
                         label: 'Webhook',
                         title: 'Webhook',
                         description: 'Trigger a deploy from your Git provider when this branch receives a push.',
@@ -1352,6 +1365,7 @@ export const StackForm = ({
       id,
       currentStackSource,
       requiresImageRegistry,
+      updatesEnabled,
       currentGitRepoId,
       currentGitBranch,
       currentPinnedCommit,
@@ -1555,7 +1569,7 @@ export const StackForm = ({
               : 'Import Project'
             : duplicateFrom
               ? 'Review & create'
-              : 'Save'
+              : undefined
         }
         confirmSave={
           duplicateFrom

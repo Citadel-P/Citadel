@@ -72,13 +72,13 @@ If the proxy does not support gRPC over HTTP/2, the agent may connect and then f
 1. Open **Platforms** and select **Add Platform**.
 2. Choose **Docker Standalone** or **Docker Swarm** for the host you are connecting.
 3. Select **Edge Agent** under **Connector** and enter a clear name.
-4. Select **Save**. Citadel creates the Platform and generates enrollment instructions.
+4. Select **Create Platform**. Citadel creates the Platform and generates enrollment instructions.
 5. Copy the **Docker Command** from the **Enrollment** section and run it on the target host.
 6. Wait for the Platform to come online, then open it to check its resources.
 
 The token is shown once and stored only as a hash. Copy the command before leaving
 the page. If you need new instructions, use **Generate Enrollment Token** in the
-saved Platform. An existing displayed token or enrolled identity changes the action label.
+saved Platform before the Agent connects. See [pending enrollment recovery](#rotate-enrollment) if the first connection was interrupted.
 
 ## Run the Agent
 
@@ -144,12 +144,31 @@ The browser's default host port is `18000`; it is not the Edge gRPC endpoint.
 On first start, the Agent enrolls using the generated token and saves its key and
 identity in the data volume. The token is no longer needed after enrollment.
 If it expires before use, generate a replacement and recreate the Agent with it.
+If the connection drops before the Agent saves its ID, keep the same volume
+and token. While the token is valid, the same Agent can complete its pending
+Platform or Build Pool enrollment and receive the original ID. If the token
+expires before the Agent saves its ID, [replace the pending token](#rotate-enrollment).
+
+Core checks both Ed25519 and ML-DSA-44 signatures before it consumes the
+token and records the public keys. A failed proof leaves the token unused.
+Core checks both signatures again on every reconnect. An older single-key identity
+cannot reconnect to protocol 3. Preserve the old volume separately and
+use a fresh enrollment target, token and Agent volume. Swarm node Agents
+use the manager's node installation flow. For a revoked node with a new
+bootstrap, Core must confirm the replacement before the Agent resets its
+saved identity. A network or storage error leaves that identity in place.
+If the node loses the enrollment response, keep its volume. The node can
+retry with the same key and a valid bootstrap while the manager confirms
+the running task on that node.
 
 ## Reconnects
 
 The Agent reconnects automatically using its saved identity after a short network
-interruption. Preserve its data volume: losing the key or identity requires
-re-enrollment.
+interruption. A rejected reconnect leaves the saved identity in place, even
+if the original token is still configured. Keep the data volume and remove
+spent tokens from the deployment. Replacing the token at startup resets the
+ordinary Agent's local identity. If you lose the key or a confirmed identity,
+create a new Platform or Build Pool and enroll a fresh Agent.
 
 ## Platform status
 
@@ -200,25 +219,52 @@ operations and permissions.
 
 ## Rotate enrollment
 
-Generate a new enrollment token when:
+For a Platform or Build Pool that has never enrolled, generate a fresh token
+if the previous one expired or you lost the command. Ordinary enrollment
+tokens are single-use and expire after 24 hours. **Generating a token does
+not invalidate earlier unused tokens.** If one was exposed, [revoke access](#revoke-access)
+before issuing a replacement.
 
-- the first token expired before use
-- the token was copied to the wrong place
-- the platform was created but the agent was never enrolled
+If the Agent connected but never confirmed its ID, the Platform or Build Pool
+shows **Pending enrollment** and offers **Replace Enrollment Token**.
 
-Creating a new token does not rotate an already enrolled agent identity. For an enrolled agent, keep the persistent data volume.
+1. Restart the Agent with the original data volume and unchanged settings first.
+   If it saved its ID, it can [reconnect](#reconnects) even after the token expires.
+2. If the Agent never saved its ID and the token expired or was lost, select
+   **Replace Enrollment Token**. This invalidates the previous pending token.
+3. Recreate the Agent on the same Docker daemon with the new token and the
+   original data volume mounted at `/app/data`. Check the volume name in the
+   generated command if you customized it. Core verifies the original key
+   and returns the original Agent ID.
+
+The first authenticated heartbeat or signed reconnect confirms enrollment.
+After confirmation, reconnect using the saved identity. Changing the token
+at startup can erase that identity. Revoked bindings cannot be renewed.
 
 ## Revoke access
 
-Use revoke when the agent identity should no longer connect.
+Revocation invalidates outstanding enrollment tokens for the target. If an
+ordinary Agent is already bound, it also revokes that identity, disconnects
+the active session and blocks reconnects.
 
-Revoking:
+| Target | API operation | Required permission |
+| --- | --- | --- |
+| Platform | `POST /api/v1/platforms/{id}/edge/revoke` | Write |
+| Build Pool | `POST /api/v1/buildAgentPools/{id}/edge/revoke` | Execute |
 
-- marks the Edge Agent binding as revoked
-- disconnects the active session
-- prevents reconnect with the stored identity
+Check the target after revocation. If it never enrolled, you can issue a
+new token on the same target. If the binding shows **Revoked**, create a new
+Platform or Build Pool and use a fresh Agent volume.
 
-After revocation, start over with a new enrollment if the host should be connected again.
+**Reusing the same Docker daemon on a replacement Platform** requires an
+extra step. The old Platform still owns the daemon registration after
+revocation. Preserve its configuration and data, review dependent workloads
+and backups, and retire the old Platform before enrolling the replacement.
+Deleting a Platform removes its inventory and can be blocked by dependencies.
+If you cannot retire it safely, stop and resolve those dependencies first.
+
+A replacement Build Pool can enroll on the same daemon once the old pool's
+binding is revoked. Leave any separate Platform registration in place.
 
 ## Troubleshooting
 
@@ -228,7 +274,11 @@ Check that the agent container is running and can reach `CITADEL_CORE_URL`. Comm
 
 `Enrollment token is rejected`
 
-The token may be expired, already used, copied incorrectly, or revoked. Generate a new token and restart the agent with the new value.
+For a first enrollment, check the target and token. If the token expired,
+[generate a replacement](#rotate-enrollment) and recreate the Agent with it.
+For an enrolled Agent, [check its saved identity](#reconnects)
+before changing the token. A [revoked binding](#revoke-access) requires a new
+Platform or Build Pool.
 
 `Agent reconnects as a new install`
 
@@ -296,6 +346,7 @@ cause:
 
 | Response from the Edge route | What to check |
 | --- | --- |
+| HTTP `400` in `ReverseProxy` mode | Check the allowed host, the immediate proxy address and [forwarded headers](/operations/tls-and-secure-agent-transport#recommended-reverse-proxy). Core requires one `X-Forwarded-For` chain and one `X-Forwarded-Proto: https` header. |
 | HTTP `401` or `403`, a login redirect, or a challenge page | Gateway access policy, gRPC enablement and request-blocking rules; distinguish these from Core's gRPC authentication response below |
 | `404`, `405`, or an HTML page | Missing gRPC location or traffic reaching the browser/API listener |
 | TLS or HTTP/2 negotiation failure | Certificate trust, hostname, ALPN and protocol support at the failing hop |

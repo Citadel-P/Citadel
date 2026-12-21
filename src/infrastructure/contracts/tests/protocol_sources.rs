@@ -32,7 +32,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "e0d622336f323e42cc7dbd2d05b34b305fe2b0e2f1f41963f8944ae4b8c145f8",
+            "6f38e5a0c73a6afc69f1a0139b3eb5561c1eb133fdfd06db396ba472fd5cc8da",
         ),
         (
             "shared_models.proto",
@@ -42,7 +42,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "platform_service.proto",
             include_str!("../proto/platform_service.proto"),
-            "fda967113675c76d25bb5b8d2303ed130f995afb3c37bacef8248678f1ffb623",
+            "5684e43f6f758fe27854abc29727bdaf25185ca55f84669bb6bfd3fe6eb7dac3",
         ),
         (
             "container_service.proto",
@@ -91,7 +91,8 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
             "protocol source changed: {name}; review wire compatibility before updating the baseline"
         );
     }
-    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+    // Protocol 3 changes the contents of public_key and signature while retaining their wire tags.
+    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 3);
 }
 
 #[test]

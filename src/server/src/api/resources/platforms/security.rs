@@ -13,6 +13,15 @@ pub struct PlatformSecurityView {
     pub(crate) changed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(crate) changed_by: Option<Uuid>,
     pub(crate) can_manage: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) edge_connection: Option<EdgeConnectionView>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeConnectionView {
+    pub connected_at: chrono::DateTime<chrono::Utc>,
+    pub transport: super::super::common::IngressTransportView,
 }
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
@@ -23,13 +32,21 @@ pub struct ReplacePlatformPolicy {
     pub(crate) policy: WorkloadPolicy,
 }
 
-pub(crate) fn policy_view(value: StoredPolicy, can_manage: bool) -> PlatformSecurityView {
+pub(crate) fn policy_view(
+    value: StoredPolicy,
+    can_manage: bool,
+    edge: Option<citadel_platforms::edge_management::EdgeConnection>,
+) -> PlatformSecurityView {
     PlatformSecurityView {
         policy: value.policy,
         revision: value.revision,
         changed_at: value.changed_at,
         changed_by: value.changed_by,
         can_manage,
+        edge_connection: edge.map(|session| EdgeConnectionView {
+            connected_at: session.connected_at,
+            transport: session.transport.into(),
+        }),
     }
 }
 

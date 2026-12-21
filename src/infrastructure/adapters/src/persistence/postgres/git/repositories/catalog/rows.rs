@@ -1,6 +1,10 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::{Protector, open_webhook};
 
-pub(super) fn map_git_repository(row: PgRow) -> Result<GitRepository, GitRepositoryError> {
+pub(super) fn map_git_repository(
+    key: Protector<'_>,
+    row: PgRow,
+) -> Result<GitRepository, GitRepositoryError> {
     Ok(GitRepository {
         row_version: row.try_get("rowversion").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,
@@ -11,12 +15,15 @@ pub(super) fn map_git_repository(row: PgRow) -> Result<GitRepository, GitReposit
         credential_id: row.try_get("credentialid").map_err(storage)?,
         sync_mode: parse_git_sync_mode(&row.try_get::<String, _>("syncmode").map_err(storage)?)?,
         sync_interval_minutes: row.try_get("syncintervalminutes").map_err(storage)?,
-        webhook: row
-            .try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>(
+        webhook: open_webhook(
+            key,
+            row.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>(
                 "webhook",
             )
             .map_err(storage)?
             .and_then(|v| v.0),
+        )
+        .map_err(storage)?,
         on_clone: deserialize_optional(row.try_get("onclone").map_err(storage)?)?,
         on_pull: deserialize_optional(row.try_get("onpull").map_err(storage)?)?,
         status: row
@@ -56,6 +63,7 @@ pub(super) fn map_git_repository(row: PgRow) -> Result<GitRepository, GitReposit
 }
 
 pub(super) async fn get_git_repository(
+    key: Protector<'_>,
     pool: &PgPool,
     id: Uuid,
 ) -> Result<GitRepository, GitRepositoryError> {
@@ -69,10 +77,11 @@ pub(super) async fn get_git_repository(
         .await
         .map_err(storage)?
         .ok_or(GitRepositoryError::NotFound)
-        .and_then(map_git_repository)
+        .and_then(|row| map_git_repository(key, row))
 }
 
 pub(super) async fn get_git_repository_tx(
+    key: Protector<'_>,
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     lock: bool,
@@ -88,10 +97,11 @@ pub(super) async fn get_git_repository_tx(
         .await
         .map_err(storage)?
         .ok_or(GitRepositoryError::NotFound)
-        .and_then(map_git_repository)
+        .and_then(|row| map_git_repository(key, row))
 }
 
 pub(super) async fn load_git_repositories_tx(
+    key: Protector<'_>,
     tx: &mut Transaction<'_, Postgres>,
     ids: &[Uuid],
 ) -> Result<Vec<GitRepository>, GitRepositoryError> {
@@ -105,7 +115,7 @@ pub(super) async fn load_git_repositories_tx(
         .await
         .map_err(storage)?
         .into_iter()
-        .map(map_git_repository)
+        .map(|row| map_git_repository(key, row))
         .collect()
 }
 

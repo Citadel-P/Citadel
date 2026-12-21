@@ -92,6 +92,7 @@ pub(super) async fn resume_completed(
         &completed.journal,
         None,
         config.identity.secret_encryption_key.expose(),
+        cancellation,
     )
     .await?;
     if cancellation.is_cancelled() {

@@ -66,3 +66,43 @@ pub struct InstanceRestartView {
     pub pending: bool,
     pub boot_id: Option<uuid::Uuid>,
 }
+
+#[derive(Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceSecurityConfig {
+    pub api_https: bool,
+    pub edge_https: bool,
+    pub external_encryption_key: bool,
+    pub external_signing_key: bool,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceSecurityView {
+    pub observed_at: chrono::DateTime<chrono::Utc>,
+    pub configuration: InstanceSecurityConfig,
+    pub ingress: Option<super::super::common::IngressTransportView>,
+    pub require_direct_agent_https: bool,
+    pub database_ssl_mode: &'static str,
+    pub database_backend: Option<DatabaseTransportView>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseTransportView {
+    pub encrypted: bool,
+    pub version: Option<String>,
+    pub cipher: Option<String>,
+    pub client_certificate: bool,
+}
+
+impl From<citadel_instance::DatabaseTransport> for DatabaseTransportView {
+    fn from(value: citadel_instance::DatabaseTransport) -> Self {
+        Self {
+            encrypted: value.encrypted,
+            version: value.version,
+            cipher: value.cipher,
+            client_certificate: value.client_certificate,
+        }
+    }
+}

@@ -78,7 +78,7 @@ export function PortsDisplay({
   );
 }
 
-const getPublishedPorts = (ports?: Record<string, HostPortBinding[] | null> | null): PublishedPortView[] => {
+export const getPublishedPorts = (ports?: Record<string, HostPortBinding[] | null> | null): PublishedPortView[] => {
   if (!ports) return [];
 
   return Object.entries(ports).flatMap(([containerPort, bindings]) => {

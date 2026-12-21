@@ -8,6 +8,7 @@ mod swarm_guard;
 mod swarm_policy;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 use crate::config::{EdgeConfig, EdgeProfile};
 use citadel_contracts::citadel::edge::v1::{
@@ -16,14 +17,15 @@ use citadel_contracts::citadel::edge::v1::{
 };
 use citadel_docker::client::DockerClient;
 use commands::Commands;
-use ed25519_dalek::Signer;
 use identity::{State, invalid};
 use observation::Observation;
 use outgoing::Outgoing;
+use prost::Message;
+use sha2::{Digest, Sha256};
 use std::{error::Error as _, io, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
+use tonic::transport::Endpoint;
 use uuid::Uuid;
 
 const MAX_ENVELOPE: usize = 16 * 1024 * 1024;
@@ -41,37 +43,7 @@ pub(crate) struct EdgeAgent {
 }
 impl EdgeAgent {
     pub async fn new(config: EdgeConfig, docker: DockerClient) -> io::Result<Self> {
-        let mut endpoint = Endpoint::from_shared(config.core_url.to_string())
-            .map_err(|_| invalid("Invalid Core endpoint"))?
-            .connect_timeout(Duration::from_secs(10))
-            .http2_keep_alive_interval(Duration::from_secs(30))
-            .keep_alive_timeout(Duration::from_secs(10))
-            .keep_alive_while_idle(true);
-        if config.core_url.scheme() == "https" {
-            let mut tls = ClientTlsConfig::new().with_native_roots();
-            if let Some(path) = &config.core_ca_path {
-                let pem = tokio::fs::read(path)
-                    .await
-                    .map_err(|_| invalid("Could not read CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH"))?;
-                use rustls::pki_types::{CertificateDer, pem::PemObject};
-                let certificates = CertificateDer::pem_slice_iter(&pem)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| invalid("Invalid Core CA certificate PEM"))?;
-                if certificates.is_empty() {
-                    return Err(invalid("Core CA file contains no certificates"));
-                }
-                let mut roots = rustls::RootCertStore::empty();
-                for cert in certificates {
-                    roots
-                        .add(cert)
-                        .map_err(|_| invalid("Invalid Core CA certificate"))?;
-                }
-                tls = tls.ca_certificate(Certificate::from_pem(pem));
-            }
-            endpoint = endpoint
-                .tls_config(tls)
-                .map_err(|_| invalid("Could not configure Core TLS"))?;
-        }
+        let endpoint = transport::endpoint(&config).await?;
         let state = State::load(&config)?;
         let shutdown = CancellationToken::new();
         let runtime = crate::direct::Runtime::new(docker.clone(), shutdown.clone(), None)
@@ -162,6 +134,11 @@ impl EdgeAgent {
             .max_decoding_message_size(MAX_ENVELOPE)
             .max_encoding_message_size(MAX_ENVELOPE);
         let (outgoing, receiver) = Outgoing::channel();
+        let opening_hash = Sha256::digest(zeroize::Zeroizing::new(first.encode_to_vec()));
+        let proposed_repair = match &first.body {
+            Some(AgentBody::Hello(hello)) => hello.repair_bootstrap_sha256.clone(),
+            _ => Vec::new(),
+        };
         outgoing.send(first).await?;
         let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
             receiver.recv().await.map(|value| (value.message, receiver))
@@ -232,20 +209,20 @@ impl EdgeAgent {
                     }
                     match message.body {
                         Some(CoreBody::AuthChallenge(challenge))
-                            if session.is_empty()
-                                && self.state.identity.is_some()
-                                && !challenged =>
+                            if session.is_empty() && !challenged =>
                         {
-                            if challenge.nonce.len() != 32 {
-                                return Err(invalid("Invalid Edge authentication challenge"));
-                            }
+                            let nonce =
+                                challenge.nonce.as_slice().try_into().map_err(|_| {
+                                    invalid("Invalid Edge authentication challenge")
+                                })?;
                             challenged = true;
-                            let payload = [
-                                &challenge.timestamp_unix_seconds.to_le_bytes()[..],
-                                &challenge.nonce,
-                            ]
-                            .concat();
-                            let signature = self.state.key.sign(&payload).to_bytes().to_vec();
+                            let payload = citadel_agent_auth::edge_challenge(
+                                challenge.timestamp_unix_seconds,
+                                nonce,
+                                opening_hash.as_ref(),
+                            );
+                            let signature =
+                                self.state.key.sign(&payload).map_err(io::Error::other)?;
                             send(
                                 &outgoing,
                                 envelope(
@@ -261,9 +238,9 @@ impl EdgeAgent {
                             .await?;
                         }
                         Some(CoreBody::SessionAccepted(accepted)) if session.is_empty() => {
-                            if self.state.identity.is_some() && !challenged {
+                            if !challenged {
                                 return Err(invalid(
-                                    "Core accepted reconnect without an authentication challenge",
+                                    "Core accepted an Edge session without an authentication challenge",
                                 ));
                             }
                             if message.session_id != accepted.session_id {
@@ -293,8 +270,11 @@ impl EdgeAgent {
                             tracing::info!(%session, "Edge session accepted");
                         }
                         Some(CoreBody::SessionRejected(rejected)) if session.is_empty() => {
+                            if !challenged || rejected.repair_bootstrap_sha256 != proposed_repair {
+                                return Ok(());
+                            }
                             self.state
-                                .rejected(&self.config, &rejected.reason)
+                                .rejected(&self.config, &rejected.repair_bootstrap_sha256)
                                 .map_err(|error| {
                                     io::Error::new(
                                         io::ErrorKind::InvalidData,
@@ -335,6 +315,7 @@ impl EdgeAgent {
         let profile = i32::from(matches!(self.config.profile, EdgeProfile::SwarmNode(_)));
         let body = if let Some(identity) = &self.state.identity {
             AgentBody::Hello(AgentHello {
+                repair_bootstrap_sha256: self.state.repair_bootstrap(&self.config)?,
                 platform_id: identity.platform_id.to_string(),
                 resource_type: i32::from(identity.resource_type == "BuildAgentPool"),
                 resource_id: identity::target_id(identity).to_string(),

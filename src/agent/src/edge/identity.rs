@@ -1,7 +1,7 @@
 //! Durable Edge enrollment state. Invalid files fail closed and remain untouched.
 use crate::config::{EdgeConfig, EdgeProfile};
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::edge::v1::SessionAccepted;
-use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -143,11 +143,11 @@ impl State {
             resource_type: resource_type.into(),
             agent_id: uuid(&accepted.agent_id)?,
             agent_fingerprint: fingerprint(self.key.verifying_key().as_bytes()),
-            enrollment_token_fingerprint: self.token_fingerprint.clone().or_else(|| {
-                self.identity
-                    .as_ref()
-                    .and_then(|v| v.enrollment_token_fingerprint.clone())
-            }),
+            enrollment_token_fingerprint: self
+                .identity
+                .as_ref()
+                .and_then(|v| v.enrollment_token_fingerprint.clone())
+                .or_else(|| self.token_fingerprint.clone()),
         };
         validate_identity(&value, &config.profile)?;
         if let EdgeProfile::SwarmNode(node) = &config.profile
@@ -172,18 +172,25 @@ impl State {
         Ok(())
     }
 
-    pub fn rejected(&mut self, config: &EdgeConfig, reason: &str) -> io::Result<()> {
-        let token = credential(config)?;
-        if self.identity.is_some()
-            && token.is_some()
-            && (!matches!(config.profile, EdgeProfile::SwarmNode(_))
-                || reason.to_ascii_lowercase().contains("revoked"))
+    pub fn repair_bootstrap(&self, config: &EdgeConfig) -> io::Result<Vec<u8>> {
+        if matches!(config.profile, EdgeProfile::SwarmNode(_))
+            && let Some(old) = &self.identity
+            && let Some(token) = credential(config)?
+            && old.enrollment_token_fingerprint.as_ref() != Some(&fingerprint(token.as_bytes()))
         {
+            return Ok(Sha256::digest(token.as_bytes()).to_vec());
+        }
+        Ok(Vec::new())
+    }
+
+    pub fn rejected(&mut self, config: &EdgeConfig, repair: &[u8]) -> io::Result<()> {
+        // Re-read the mount: a second rotation can race an in-flight reply.
+        if !repair.is_empty() && self.repair_bootstrap(config)? == repair {
             clear(config)?;
             self.key = create_key(&config.key_path)?;
             self.identity = None;
-            self.token_fingerprint = token.as_ref().map(|v| fingerprint(v.as_bytes()));
-            tracing::info!("Core rejected persisted Edge identity; retrying enrollment");
+            self.token_fingerprint = None;
+            tracing::info!("Core authorized Swarm node re-enrollment");
         }
         Ok(())
     }
@@ -261,13 +268,15 @@ fn load_key(path: &Path) -> io::Result<Option<SigningKey>> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
-    Ok(Some(SigningKey::from_bytes(seed)))
+    Ok(Some(
+        SigningKey::from_bytes(seed).map_err(io::Error::other)?,
+    ))
 }
 fn create_key(path: &Path) -> io::Result<SigningKey> {
     let mut seed = Zeroizing::new([0; 32]);
     getrandom::fill(seed.as_mut()).map_err(|_| io::Error::other("Edge key generation failed"))?;
     match atomic_write(path, seed.as_ref(), true) {
-        Ok(()) => Ok(SigningKey::from_bytes(&seed)),
+        Ok(()) => SigningKey::from_bytes(&seed).map_err(io::Error::other),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             load_key(path)?.ok_or_else(|| invalid("Edge key disappeared during creation"))
         }

@@ -19,11 +19,8 @@ use citadel_adapters::persistence::postgres::activities::store::PostgresActivity
 use citadel_adapters::persistence::postgres::alerts::PostgresAlertRepository;
 use citadel_adapters::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
 use citadel_adapters::persistence::postgres::connection as postgres_runtime;
-use citadel_adapters::persistence::postgres::deployments::PostgresDeploymentRepository;
 use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryPersistence;
 use citadel_adapters::persistence::postgres::licensing::store::PostgresLicenseEntitlementService;
-use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
-use citadel_adapters::persistence::postgres::swarm_services::PostgresSwarmServiceRepository;
 use citadel_backups::BackupService;
 use citadel_bindings::SecretService;
 use citadel_builds::BuildService;
@@ -50,6 +47,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct RuntimeContext {
+    pub secret_protector: Arc<dyn citadel_identity::SecretProtector>,
     pub credentials: Arc<citadel_credentials::CredentialService>,
     pub secret_values: PostgresSecretValueResolver,
     pub local_execution_authority: uuid::Uuid,
@@ -180,7 +178,7 @@ impl ServerComponents {
             role_mutations,
             secret_protector,
             last_used_worker,
-        } = identity::build(config, &pool, &entitlements)?;
+        } = identity::build(config, &pool, &entitlements).await?;
         let git_repositories: Arc<dyn citadel_git::GitRepositoryPersistence> = Arc::new(
             PostgresGitRepositoryPersistence::new(pool.clone())
                 .with_protector(secret_protector.clone()),
@@ -218,6 +216,7 @@ impl ServerComponents {
             container_runtime,
         } = connectors::build(config, &pool, &docker)?;
         let runtime = RuntimeContext {
+            secret_protector: secret_protector.clone(),
             credentials: credentials.clone(),
             secret_values,
             local_execution_authority: uuid::Uuid::now_v7(),
@@ -243,7 +242,15 @@ impl ServerComponents {
             alert_deliveries,
         } = alerts::build(config, &runtime, &entitlements);
         let scripts = scripts::build(config, &runtime, &identity, &entitlements, &alert_store)?;
-        let backups = backups::build(config, &runtime, &identity, &git_execution, &entitlements)?;
+        let backups = backups::build(
+            config,
+            &runtime,
+            &identity,
+            agent_setup_context.signer.clone(),
+            secret_protector.key_id(),
+            &git_execution,
+            &entitlements,
+        )?;
         let copy_hub = realtime_hub.clone();
         let copies = Arc::new(citadel_resource_copies::CopyService::new(
             Arc::new(citadel_adapters::persistence::postgres::resource_copies::PostgresCopyRepository::new(pool.clone())),
@@ -259,6 +266,9 @@ impl ServerComponents {
             &alert_store,
         )?;
         let workloads::WorkloadComponents {
+            swarm_store,
+            stack_store,
+            deployment_store,
             deployments,
             swarm_services,
             stacks,
@@ -313,9 +323,9 @@ impl ServerComponents {
                     git_repositories: git_repositories.clone(),
                     identity: Arc::clone(&identity),
                     platforms: Arc::clone(&platform_reads),
-                    deployments: Arc::new(PostgresDeploymentRepository::new(pool.clone())),
-                    stacks: Arc::new(PostgresStackRepository::new(pool.clone())),
-                    services: Arc::new(PostgresSwarmServiceRepository::new(pool.clone())),
+                    deployments: deployment_store.clone(),
+                    stacks: stack_store.clone(),
+                    services: swarm_store.clone(),
                     scripts: Arc::clone(scripts.store()),
                     builds: Arc::clone(builds.store()),
                     backups: Arc::clone(backups.store()),

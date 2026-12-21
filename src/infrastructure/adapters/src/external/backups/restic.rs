@@ -39,6 +39,9 @@ use uuid::Uuid;
 
 use crate::connectors::agent::client::AgentClient;
 use crate::connectors::agent::client::AgentContainerAction;
+use crate::connectors::routing::platforms::{
+    registry::PlatformRuntimeRegistry, runtime::PlatformAgentResolver,
+};
 
 use crate::connectors::agent::execution::AgentExecutionClient;
 
@@ -60,7 +63,7 @@ pub struct DockerResticBackupExecutor {
     secrets: Arc<dyn BackupSecretResolver>,
     maximum_output: usize,
     targets: LocalDockerTargetGuard,
-    agent: Option<AgentClient>,
+    agents: Option<Arc<dyn PlatformAgentResolver>>,
     edge: EdgeRegistry,
 }
 
@@ -163,7 +166,7 @@ impl DockerResticBackupExecutor {
             secrets,
             maximum_output,
             targets: LocalDockerTargetGuard::new(pool),
-            agent: None,
+            agents: None,
             edge: EdgeRegistry::default(),
         }
     }
@@ -208,8 +211,14 @@ impl DockerResticBackupExecutor {
     }
 
     #[must_use]
-    pub fn with_agent(mut self, agent: Option<AgentClient>) -> Self {
-        self.agent = agent;
+    pub fn with_agent(self, agent: Option<AgentClient>) -> Self {
+        let agents = PlatformRuntimeRegistry::new(self.targets.pool().clone(), agent);
+        self.with_agent_resolver(agents)
+    }
+
+    #[must_use]
+    pub fn with_agent_resolver(mut self, agents: Arc<dyn PlatformAgentResolver>) -> Self {
+        self.agents = Some(agents);
         self
     }
 
@@ -297,13 +306,15 @@ impl ResticOperation<'_> {
                 "Platform connector '{connector}' does not support backup execution."
             ));
         }
-        let agent = self
-            .executor
-            .agent
-            .as_ref()
-            .ok_or_else(|| "The configured Agent backup transport is unavailable.".to_owned())?
-            .at_address(&address, platform_id)
-            .map_err(|error| error.message)?;
+        let agents =
+            self.executor.agents.as_ref().ok_or_else(|| {
+                "The configured Agent backup transport is unavailable.".to_owned()
+            })?;
+        let agent = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err("Backup was cancelled.".into()),
+            result = agents.resolve_agent(platform_id, &address) => result.map_err(|error| error.message)?,
+        };
         if let Some(expected_node) = node_id {
             let info = agent
                 .handshake(cancellation)
@@ -321,7 +332,7 @@ impl ResticOperation<'_> {
             }
         }
         Ok(BackupExecutionTarget::Agent(AgentExecutionClient::Direct(
-            Arc::new(agent.clone()),
+            agent,
         )))
     }
 }
@@ -2318,7 +2329,11 @@ impl ResticOperation<'_> {
                         read_only: Some(read_only),
                         consistency: None,
                         bind_options: bind.then_some(citadel_contracts::citadel::shared_models::v1::BindOptions {
-                            propagation: Some("rprivate".into()), non_recursive: Some(name != "/"), create_mountpoint: Some(false), ..Default::default()
+                            // As in the local probe, let Docker choose propagation for /, which contains its data root.
+                            propagation: (name != "/").then(|| "rprivate".into()),
+                            non_recursive: Some(name != "/"),
+                            create_mountpoint: Some(false),
+                            ..Default::default()
                         }),
                         volume_options: None,
                     }).chain(repository_mount).collect(),
@@ -3213,6 +3228,78 @@ impl ResticOperation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires disposable CITADEL_EXECUTION_DATABASE_URL"]
+    async fn backup_items_reuse_the_registered_client_until_the_target_changes() {
+        let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
+        citadel_database::MigrationRunner::migrate(&url)
+            .await
+            .unwrap();
+        let pool = PgPool::connect(&url).await.unwrap();
+        let id = Uuid::now_v7();
+        sqlx::query(r#"INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,volumecount,platformdescriptor,status)
+            VALUES($1,$1::text,'http://127.0.0.1:49151','Agent',0,0,0,0,0,'{"$type":"Docker"}','Online')"#)
+            .bind(id).execute(&pool).await.unwrap();
+        let base = AgentClient::lazy(
+            "http://localhost",
+            crate::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
+            Duration::from_secs(1),
+            true,
+        )
+        .unwrap();
+        let registry = PlatformRuntimeRegistry::new(pool.clone(), Some(base));
+        registry.refresh().await.unwrap();
+        let executor = DockerResticBackupExecutor::new(
+            citadel_runtime::DynamicTasks::new(CancellationToken::new()),
+            "unused",
+            "fixture-image",
+            Arc::new(FixtureSecrets),
+            4096,
+            pool.clone(),
+        )
+        .with_agent_resolver(registry.clone());
+        let op = ResticOperation::new(
+            &executor,
+            OperationOwner {
+                repository: Uuid::now_v7(),
+                run: Uuid::now_v7(),
+                attempt: Uuid::now_v7(),
+            },
+            false,
+            None,
+        );
+        let token = CancellationToken::new();
+        let resolve = async || {
+            let BackupExecutionTarget::Agent(AgentExecutionClient::Direct(agent)) =
+                op.execution_target(id, None, &token).await.unwrap()
+            else {
+                panic!("expected a Direct target")
+            };
+            agent
+        };
+        let first = registry
+            .resolve_agent(id, "http://127.0.0.1:49151")
+            .await
+            .unwrap();
+        for _ in 0..20 {
+            assert!(Arc::ptr_eq(&first, &resolve().await));
+        }
+        sqlx::query("UPDATE platforms SET address='http://127.0.0.1:49152' WHERE id=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let next = resolve().await;
+        assert!(!Arc::ptr_eq(&first, &next));
+        assert_eq!(next.address(), "http://127.0.0.1:49152");
+        sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(op.execution_target(id, None, &token).await.is_err());
+    }
 
     #[test]
     fn repository_mount_permission_error_explains_host_paths_and_preserves_redacted_details() {

@@ -54,6 +54,7 @@ pub async fn check_target_update_database(
     journal: &UpdateJournal,
     source_catalog: Option<&str>,
     encryption_key: &[u8],
+    cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<(), UpdateError> {
     journal.validate_for(journal.history.first().ok_or_else(failed)?)?;
     if journal.operation.phase != citadel_updates::UpdatePhase::Verifying
@@ -91,7 +92,7 @@ pub async fn check_target_update_database(
             {
                 return Err(failed());
             }
-            verify_credentials(&mut tx, encryption_key).await?;
+            verify_credentials(&mut tx, encryption_key, cancellation).await?;
         }
     }
     tx.rollback().await.map_err(|_| failed())

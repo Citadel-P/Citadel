@@ -1,12 +1,12 @@
 use super::*;
+use citadel_agent_auth::VerifyingKey;
 use citadel_contracts::citadel::edge::v1::{
     agent_envelope::Body as AgentBody,
     core_envelope::Body as CoreBody,
     edge_agent_service_server::{EdgeAgentService, EdgeAgentServiceServer},
     *,
 };
-use ed25519_dalek::{Signature, VerifyingKey};
-use futures_util::stream::BoxStream;
+use futures_util::{future::Either, stream::BoxStream};
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 use tonic::{Response, Status, Streaming};
@@ -19,7 +19,7 @@ pub struct Core {
 struct Service {
     sessions: mpsc::Sender<Session>,
     target: SessionAccepted,
-    key: Arc<Mutex<Option<[u8; 32]>>>,
+    key: Arc<Mutex<Option<VerifyingKey>>>,
 }
 pub struct Session {
     sender: mpsc::Sender<CoreEnvelope>,
@@ -45,32 +45,35 @@ impl EdgeAgentService for Service {
         let this = self.clone();
         let mut incoming = request.into_inner();
         Ok(Response::new(Box::pin(async_stream::try_stream! {
-            match incoming.message().await?.unwrap().body.unwrap() {
-                AgentBody::EnrollmentRequest(value)=>{*this.key.lock().unwrap()=Some(value.public_key.try_into().unwrap());}
-                AgentBody::Hello(value)=>{
-                    assert_eq!(value.agent_id,this.target.agent_id);
-                    let nonce=vec![42;32]; let time=chrono::Utc::now().timestamp();
-                    yield envelope("","",CoreBody::AuthChallenge(AuthChallenge{nonce:nonce.clone(),timestamp_unix_seconds:time}));
-                    let Some(AgentBody::AuthChallengeResponse(value))=incoming.message().await?.unwrap().body else {panic!("challenge response required")};
-                    VerifyingKey::from_bytes(&this.key.lock().unwrap().unwrap()).unwrap().verify_strict(&[&time.to_le_bytes()[..],&nonce].concat(),&Signature::from_slice(&value.signature).unwrap()).unwrap();
-                }
+            let first=incoming.message().await?.unwrap();
+            let hash=Sha256::digest(first.encode_to_vec());
+            match first.body.unwrap() {
+                AgentBody::EnrollmentRequest(value)=>{*this.key.lock().unwrap()=Some(VerifyingKey::from_bytes(&value.public_key).unwrap());}
+                AgentBody::Hello(value)=>assert_eq!(value.agent_id,this.target.agent_id),
                 value=>panic!("unexpected opening {value:?}"),
             }
+            let nonce=[42;32]; let time=chrono::Utc::now().timestamp();
+            yield envelope("","",CoreBody::AuthChallenge(AuthChallenge{nonce:nonce.to_vec(),timestamp_unix_seconds:time}));
+            let Some(AgentBody::AuthChallengeResponse(value))=incoming.message().await?.unwrap().body else {panic!("challenge response required")};
+            let payload=citadel_agent_auth::edge_challenge(time,&nonce,hash.as_ref());
+            this.key.lock().unwrap().clone().unwrap().verify(&payload,&value.signature).unwrap();
             let target=SessionAccepted{session_id:Uuid::now_v7().to_string(),..this.target.clone()};
             yield envelope(&target.session_id,"",CoreBody::SessionAccepted(target.clone()));
             let (sender,mut outgoing)=mpsc::channel(4);
             let (received,inbox)=mpsc::channel(4);
             this.sessions.send(Session{sender,incoming:inbox,target}).await.unwrap();
             loop {
-                enum Event { Outgoing(Option<CoreEnvelope>), Incoming(Result<Option<AgentEnvelope>,Status>) }
-                let event=tokio::select! {
-                    value=outgoing.recv()=>Event::Outgoing(value),
-                    value=incoming.message()=>Event::Incoming(value),
+                let event = tokio::select! {
+                    value = outgoing.recv() => Either::Right(value),
+                    value = incoming.message() => Either::Left(value),
                 };
                 match event {
-                    Event::Outgoing(Some(value))=>yield value,
-                    Event::Outgoing(None)=>break,
-                    Event::Incoming(value)=>match value? {Some(value)=>{if received.send(value).await.is_err(){break;}},None=>break},
+                    Either::Right(Some(value)) => yield value,
+                    Either::Right(None) => break,
+                    Either::Left(value) => {
+                        let Some(value) = value? else { break };
+                        if received.send(value).await.is_err() { break; }
+                    }
                 }
             }
         })))

@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import type { WebhookConfig } from '@/api/generated/api.types';
 import type { GroupFieldConfig } from './form-builder';
 import { WebhookConfigField } from './webhook-config-field';
@@ -25,6 +26,7 @@ export function runWebhookGroup({
     kind: 'group',
     direction: 'vertical',
     id: 'webhook',
+    navigation: { icon: CitadelIcons.Webhook },
     label: 'Webhook',
     description,
     requiredLicense: automatedOperationsEnabled ? undefined : 'Team',

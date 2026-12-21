@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Tags, Type } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { FormShell, FieldInput, defineField, defineSection } from '@/components/custom/form-builder';
 import { KeyValuePairInput, KVPair } from '@/components/custom/key-value-pair-input';
@@ -31,6 +33,7 @@ export const SwarmDataResourceForm = ({
         items: [
           defineField({
             key: 'name',
+            navigation: { icon: Type },
             label: 'Name',
             description: `The Swarm ${kind} name.`,
             required: true,
@@ -48,6 +51,7 @@ export const SwarmDataResourceForm = ({
           }),
           defineField({
             key: 'data',
+            navigation: { icon: isSecret ? CitadelIcons.Secret : CitadelIcons.Config },
             persistDraft: !isSecret,
             label: isSecret ? 'Secret value' : 'Config data',
             description: isSecret
@@ -70,6 +74,7 @@ export const SwarmDataResourceForm = ({
           }),
           defineField({
             key: 'labels',
+            navigation: { icon: Tags },
             label: 'Labels',
             description: 'Optional key/value metadata.',
             render: (value, set) => (

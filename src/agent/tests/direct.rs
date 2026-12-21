@@ -6,12 +6,12 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
 use citadel_agent::{app::Agent, config::AgentConfig};
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::volumes::v1::{
     CreateVolumeRequest, volume_service_client::VolumeServiceClient,
 };
 use citadel_platforms::CreateRuntimeVolume;
 use citadel_platforms::VolumeMutationPort;
-use ed25519_dalek::{Signer, SigningKey};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use std::{
@@ -29,6 +29,7 @@ struct DockerState {
     calls: AtomicUsize,
     policy_memory_bytes: AtomicUsize,
     fail_network_inspection: std::sync::atomic::AtomicBool,
+    hold_ping: std::sync::atomic::AtomicBool,
     hold_network: std::sync::atomic::AtomicBool,
     inspecting: tokio::sync::Notify,
     resume_inspect: tokio::sync::Notify,
@@ -66,9 +67,14 @@ impl Harness {
         });
         let mut config = AgentConfig::from_lookup(|name| match name {
             "CITADEL_AGENT_ID" => Some(id.clone()),
-            "CITADEL_CORE_PUBLIC_KEY" => {
-                Some(STANDARD.encode(SigningKey::from_bytes(&[42; 32]).verifying_key().as_bytes()))
-            }
+            "CITADEL_CORE_PUBLIC_KEY" => Some(
+                STANDARD.encode(
+                    SigningKey::from_bytes(&[42; 32])
+                        .unwrap()
+                        .verifying_key()
+                        .as_bytes(),
+                ),
+            ),
             "DOCKER_HOST" => Some(format!("tcp://{daemon_address}")),
             _ => None,
         })
@@ -125,7 +131,12 @@ async fn mock_docker(
     }
     let result=match path.as_str() {
         "/version"|"/v1.49/version" => json!({"Version":"28.0.0","ApiVersion":"1.49","MinAPIVersion":"1.41","Os":"linux","Arch":"amd64","Components":[{"Name":"BuildKit","Version":"v0.20.0"}]}),
-        "/_ping"|"/v1.49/_ping"=>return "OK".into_response(),
+        "/_ping"|"/v1.49/_ping"=> {
+            if state.hold_ping.swap(false,Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            return "OK".into_response()
+        },
         "/v1.49/info" => json!({"ID":"admission-fixture","MemoryLimit":true,"Swarm":{"NodeID":"manager","ControlAvailable":true}}),
         "/v1.49/nodes" => json!([{"ID":"manager", "Description":{"Platform":{"OS":"linux"},"Engine":{"EngineVersion":"28.0.0"}}}]),
         "/v1.49/volumes/create" => {
@@ -189,7 +200,7 @@ fn signed<T: Message>(
     let hash = Sha256::digest(message.encode_to_vec());
     let audience = Sha256::digest(audience.as_bytes());
     let payload = [
-        b"citadel-direct-v2\0".as_slice(),
+        b"citadel-direct-v3\0".as_slice(),
         &audience,
         &timestamp[..],
         &nonce,
@@ -197,7 +208,10 @@ fn signed<T: Message>(
         &hash,
     ]
     .concat();
-    let signature = SigningKey::from_bytes(&[42; 32]).sign(&payload).to_bytes();
+    let signature = SigningKey::from_bytes(&[42; 32])
+        .unwrap()
+        .sign(&payload)
+        .unwrap();
     let mut request = tonic::Request::new(message);
     for (name, bytes) in [
         ("x-audience-sha256-bin", &audience[..]),
@@ -214,11 +228,41 @@ fn signed<T: Message>(
 }
 
 #[tokio::test]
+async fn health_stream_rechecks_docker_and_discards_stalled_probes() {
+    use citadel_platforms::PlatformHealthPort;
+    let host = Harness::start().await;
+    let client = AgentClient::connect(
+        &host.address,
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
+        Duration::from_secs(2),
+        true,
+    )
+    .await
+    .unwrap();
+    let token = CancellationToken::new();
+    client.probe(&token).await.unwrap();
+    host.state.hold_ping.store(true, Ordering::SeqCst);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), client.probe(&token))
+            .await
+            .is_err()
+    );
+    assert!(!host.state.hold_ping.load(Ordering::SeqCst));
+    client.probe(&token).await.unwrap();
+    host.stop.cancel();
+    assert!(client.probe(&token).await.is_err());
+}
+
+#[tokio::test]
 async fn core_client_can_create_a_volume_with_maps_without_reserialization_failures() {
     let host = Harness::start().await;
     let client = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )
@@ -369,7 +413,7 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
         }
     }
     // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 83);
+    assert_eq!(count, 84);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -1145,7 +1189,9 @@ async fn core_volume_inspection_keeps_cluster_metadata_and_attached_container_po
     let host = Harness::start().await;
     let client = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )
@@ -1184,7 +1230,9 @@ async fn core_image_inspection_keeps_launch_fields_with_one_inspection() {
     let host = Harness::start().await;
     let client = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )
@@ -1228,7 +1276,9 @@ async fn container_processes_use_signed_read_only_request() {
     );
     let core = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )

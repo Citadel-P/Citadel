@@ -7,16 +7,18 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { DataTable } from '@/components/ui/data-table';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
-import type { DateTimeFormatter } from '@/lib/date-time';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { DropdownActionComponent } from '@/pages/types';
-import { StockFeatures, ColumnDef } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic } from '@tanstack/react-table';
 import { GitBranch, Server } from 'lucide-react';
 import { useContext, useMemo } from 'react';
 import { Link } from 'react-router';
 import { isActiveBuildRun, isBuildProjectActive } from './build-run-state';
 
 type ActionMap = Record<string, DropdownActionComponent<AuthorizedProject>>;
+
+type BuildRow = AuthorizedProject & { runnerName: string };
 
 export function BuildsTable({
   items,
@@ -29,32 +31,32 @@ export function BuildsTable({
 }) {
   const setSelectedResources = useSetSelectedResources<AuthorizedProject>('Build');
   const formatDateTime = useProfileDateTimeFormatter();
-  const latestRuns = useMemo(() => indexLatestRuns(items), [items]);
-  const cols = useMemo(() => columns(actions ?? {}, latestRuns, formatDateTime), [actions, latestRuns, formatDateTime]);
-
-  return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
-}
-
-function RunnerName({ platformId, snapshot }: { platformId?: string | null; snapshot?: string | null }) {
   const platforms = useContext(PlatformInventoryContext)?.platforms;
-  const name = platforms?.find((platform) => platform.id === platformId)?.name ?? snapshot ?? platformId ?? '-';
-  return (
-    <span className="truncate" title={name}>
-      {name}
-    </span>
-  );
+  const rows = useMemo(() => {
+    const names = new Map(platforms?.map((platform) => [platform.id, platform.name]));
+    return items.map((project) => ({
+      ...project,
+      runnerName:
+        project.builderKind === BuildProjectBuilderKind.BuildAgentPool
+          ? 'Build pool'
+          : (names.get(project.platformId ?? '') ??
+            project.latestRun?.platformSnapshot?.name ??
+            project.platformId ??
+            '-'),
+    }));
+  }, [items, platforms]);
+  const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
+  return <DataTable columns={cols} data={rows} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
 }
 
-const columns = (
-  actions: ActionMap,
-  latestRuns: Map<string, BuildRunView>,
-  formatDateTime: DateTimeFormatter,
-): ColumnDef<StockFeatures, AuthorizedProject>[] => [
-  selectionColumn<AuthorizedProject>('Select build'),
+const runTime = (run: BuildRunView | null) => run?.completedAt ?? run?.startedAt ?? run?.queuedAt;
+
+const columns = (actions: ActionMap, formatDateTime: DateTimeFormatter): ColumnDef<StockFeatures, BuildRow>[] => [
+  selectionColumn<BuildRow>('Select build'),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
-    cell: ({ row }) => <BuildNameRow project={row.original} run={latestRuns.get(row.original.id)} />,
+    cell: ({ row }) => <BuildNameRow project={row.original} run={row.original.latestRun ?? undefined} />,
     sortFn: (rowA, rowB) => rowA.original.name.localeCompare(rowB.original.name),
   },
   {
@@ -71,28 +73,28 @@ const columns = (
     sortFn: (rowA, rowB) => rowA.original.branch.localeCompare(rowB.original.branch),
   },
   {
-    accessorKey: 'platformId',
+    id: 'platformId',
+    accessorKey: 'runnerName',
     header: ({ column }) => <SortableCell cellName="Runner" column={column} />,
     cell: ({ row }) => {
-      const run = latestRuns.get(row.original.id);
-      const isPoolBuild = row.original.builderKind === BuildProjectBuilderKind.BuildAgentPool;
-      const label = isPoolBuild ? row.original.buildAgentPoolId : (run?.platformSnapshot?.name ?? undefined);
+      const { runnerName, builderKind, buildAgentPoolId } = row.original;
       return (
         <span className="inline-flex min-w-0 max-w-72 items-center gap-2 text-sm">
           <Server className="size-3.5 shrink-0 text-muted-foreground" />
-          {isPoolBuild ? (
-            <span className="truncate" title={label ?? undefined}>
-              Build pool
-            </span>
-          ) : (
-            <RunnerName platformId={row.original.platformId} snapshot={label} />
-          )}
+          <span
+            className="truncate"
+            title={
+              builderKind === BuildProjectBuilderKind.BuildAgentPool ? (buildAgentPoolId ?? undefined) : runnerName
+            }>
+            {runnerName}
+          </span>
         </span>
       );
     },
   },
   {
-    accessorKey: 'imageRepository',
+    id: 'imageRepository',
+    accessorFn: (project) => (project.pushToRegistry === false ? 'Local image' : project.imageRepository),
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,
     cell: ({ row }) => (
       <span className="inline-flex min-w-0 max-w-80 flex-col text-sm">
@@ -109,9 +111,12 @@ const columns = (
   },
   {
     id: 'lastRun',
+    accessorFn: (project) => parseCitadelDate(runTime(project.latestRun))?.getTime(),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Last run" column={column} />,
     cell: ({ row }) => {
-      const run = latestRuns.get(row.original.id);
+      const run = row.original.latestRun;
       const isProjectProcessing = isBuildProjectProcessing(row.original);
       if (!run) {
         return (
@@ -123,17 +128,13 @@ const columns = (
 
       return (
         <LastRunCell status={run.status}>
-          <Timestamp value={run.completedAt ?? run.startedAt ?? run.queuedAt} formatDateTime={formatDateTime} />
+          <Timestamp value={runTime(run)} formatDateTime={formatDateTime} />
         </LastRunCell>
       );
     },
-    sortFn: (rowA, rowB) =>
-      String(latestRuns.get(rowA.original.id)?.queuedAt ?? '').localeCompare(
-        String(latestRuns.get(rowB.original.id)?.queuedAt ?? ''),
-      ),
   },
-  tagsColumn<AuthorizedProject>(),
-  actionsColumn(actions),
+  tagsColumn<BuildRow>(),
+  actionsColumn<BuildRow>(actions),
 ];
 
 const BuildNameRow = ({ project, run }: { project: AuthorizedProject; run?: BuildRunView }) => (
@@ -154,16 +155,6 @@ const BuildNameRow = ({ project, run }: { project: AuthorizedProject; run?: Buil
     </Link>
   </div>
 );
-
-function indexLatestRuns(projects: AuthorizedProject[]) {
-  const map = new Map<string, BuildRunView>();
-
-  for (const project of projects) {
-    if (project.latestRun) map.set(project.id, project.latestRun);
-  }
-
-  return map;
-}
 
 export function isActiveRun(run: Pick<BuildRunView, 'status'>) {
   return isActiveBuildRun(run);

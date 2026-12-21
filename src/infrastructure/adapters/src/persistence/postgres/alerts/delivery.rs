@@ -59,16 +59,20 @@ RETURNING queue.id,queue.alerteventid,queue.alertchannelid,queue.attemptcount"#,
             let channel_id: Uuid = claimed.try_get("alertchannelid").map_err(storage)?;
             let attempt_count: i32 = claimed.try_get("attemptcount").map_err(storage)?;
             let event = self.get_event(event_id).await?;
-            let channel = sqlx::query("SELECT * FROM alertchannels WHERE id=$1 AND isactive")
-                .bind(channel_id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(storage)
-                .and_then(map_channel)?;
+            let url = sqlx::query_scalar::<_, String>(
+                "SELECT url FROM alertchannels WHERE id=$1 AND isactive",
+            )
+            .bind(channel_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(storage)?;
+            let url = super::super::protected_fields::open(self.protector.as_deref(), &url)
+                .map_err(|e| AlertError::Delivery(e.into()));
             Ok(Some(AlertDeliveryClaim {
                 id,
                 attempt_count,
-                channel,
+                channel_id,
+                url,
                 event,
             }))
         })

@@ -18,6 +18,57 @@ async fn instance_configuration_patches_are_atomic_audited_and_deployment_restri
         .execute(&fixture.pool)
         .await
         .unwrap();
+    let security_path = "/api/v1/instance/security";
+    let mut reader = fixture.principal.clone();
+    reader.roles.clear();
+    for (actor, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(reader), StatusCode::FORBIDDEN),
+    ] {
+        let response = send_json(
+            &fixture.app,
+            Method::GET,
+            security_path,
+            json!(null),
+            actor,
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), expected);
+    }
+    let response = send_json(
+        &fixture.app,
+        Method::GET,
+        security_path,
+        json!(null),
+        Some(fixture.principal.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let security = json_body(response).await;
+    assert!(
+        security["ingress"].is_null(),
+        "no socket in an in-process router"
+    );
+    assert_eq!(security["configuration"]["externalEncryptionKey"], false);
+    assert_eq!(security["configuration"]["externalSigningKey"], true);
+    let (encrypted, certificate): (bool, bool) = sqlx::query_as(
+        "SELECT ssl, client_dn IS NOT NULL FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()",
+    )
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    let backend = &security["databaseBackend"];
+    assert_eq!(backend["encrypted"], encrypted);
+    assert_eq!(backend["clientCertificate"], certificate);
+    assert_eq!(backend["cipher"].is_string(), encrypted);
+    assert_eq!(backend["version"].is_string(), encrypted);
+    assert!(backend.get("clientDn").is_none());
+    assert!(!security.to_string().contains(&base));
+    assert!(!security.to_string().contains(&name));
+
     let database_path = "/api/v1/instance/database-connections";
     let response = send_json(
         &fixture.app,

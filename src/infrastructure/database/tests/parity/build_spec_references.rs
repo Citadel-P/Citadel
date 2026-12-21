@@ -35,12 +35,36 @@ async fn build_reference_insert_and_concurrent_edits_match_recursive_retention()
         assert_eq!(indexed, scanned);
     }
     check(&mut observer, &[1, 3]).await;
+    // Only the protected envelope changes on rotation. Neither the Git
+    // check nor the build assignment should be invalidated.
+    sqlx::query(r#"UPDATE stackreleases SET spec=spec || '{"Webhook":{"Secret":"first"}}'"#)
+        .execute(&mut writer)
+        .await
+        .unwrap();
+    let inputs = || {
+        sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT r.gitcheckrevision, a.xmin::text FROM stackreleases r
+         JOIN buildspecassignments a ON a.ownerid=r.id WHERE r.id=md5('historical')::uuid",
+        )
+    };
+    let before = inputs().fetch_one(&mut observer).await.unwrap();
+    sqlx::query(r#"UPDATE stackreleases SET spec=jsonb_set(spec,'{Webhook,Secret}','"second"')"#)
+        .execute(&mut writer)
+        .await
+        .unwrap();
+    assert_eq!(inputs().fetch_one(&mut observer).await.unwrap(), before);
+    sqlx::query("UPDATE stackreleases SET spec=jsonb_build_object('nested',md5('4')::uuid::text)")
+        .execute(&mut writer)
+        .await
+        .unwrap();
+    assert_ne!(inputs().fetch_one(&mut observer).await.unwrap().0, before.0);
+    check(&mut observer, &[1, 4]).await;
     for commit in [false, true] {
         let mut tx = writer.begin().await.unwrap();
         sqlx::raw_sql("UPDATE deployments SET spec=jsonb_build_object('nested',jsonb_build_array(md5('7')::uuid::text,md5('7')::uuid::text));
             DELETE FROM stackreleases").execute(&mut *tx).await.unwrap();
         check(&mut tx, &[7]).await;
-        check(&mut observer, &[1, 3]).await;
+        check(&mut observer, &[1, 4]).await;
         if commit {
             tx.commit().await.unwrap();
         } else {

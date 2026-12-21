@@ -959,9 +959,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "url": {
-            "type": "string"
           }
         },
         "required": [
@@ -969,7 +966,6 @@
           "id",
           "name",
           "alertDestination",
-          "url",
           "isActive",
           "createdByActorId",
           "createdAt"
@@ -8923,6 +8919,33 @@
         ],
         "type": "string"
       },
+      "DatabaseTransportView": {
+        "properties": {
+          "cipher": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clientCertificate": {
+            "type": "boolean"
+          },
+          "encrypted": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "encrypted",
+          "clientCertificate"
+        ],
+        "type": "object"
+      },
       "DayOfWeek": {
         "enum": [
           "Sunday",
@@ -10346,6 +10369,22 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "EdgeConnectionView": {
+        "properties": {
+          "connectedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "transport": {
+            "$ref": "#/components/schemas/IngressTransportView"
+          }
+        },
+        "required": [
+          "connectedAt",
+          "transport"
         ],
         "type": "object"
       },
@@ -13249,6 +13288,69 @@
         ],
         "type": "object"
       },
+      "IngressTransportView": {
+        "description": "Core's end of one connection. No claim about TLS beyond a proxy.",
+        "oneOf": [
+          {
+            "properties": {
+              "cipher": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "keyExchange": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "Tls"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "ReverseProxy"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Cleartext"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "InheritedProtections": {
         "properties": {
           "overrides": {
@@ -13719,6 +13821,73 @@
         "required": [
           "available",
           "pending"
+        ],
+        "type": "object"
+      },
+      "InstanceSecurityConfig": {
+        "properties": {
+          "apiHttps": {
+            "type": "boolean"
+          },
+          "edgeHttps": {
+            "type": "boolean"
+          },
+          "externalEncryptionKey": {
+            "type": "boolean"
+          },
+          "externalSigningKey": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "apiHttps",
+          "edgeHttps",
+          "externalEncryptionKey",
+          "externalSigningKey"
+        ],
+        "type": "object"
+      },
+      "InstanceSecurityView": {
+        "properties": {
+          "configuration": {
+            "$ref": "#/components/schemas/InstanceSecurityConfig"
+          },
+          "databaseBackend": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseTransportView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "databaseSslMode": {
+            "type": "string"
+          },
+          "ingress": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IngressTransportView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requireDirectAgentHttps": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "observedAt",
+          "configuration",
+          "requireDirectAgentHttps",
+          "databaseSslMode"
         ],
         "type": "object"
       },
@@ -18176,6 +18345,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "edgeConnection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EdgeConnectionView"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "policy": {
@@ -57652,6 +57831,94 @@
         "x-citadel-principal": "human",
         "x-citadel-public": false,
         "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/instance/security": {
+      "get": {
+        "operationId": "getInstanceSecurity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSecurityView"
+                }
+              }
+            },
+            "description": "Listener, running policy and sampled PostgreSQL transport"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Get this Core's runtime security snapshot (administrator)",
+        "tags": [
+          "Instance"
+        ],
+        "x-citadel-principal": "human",
+        "x-citadel-public": false
       }
     },
     "/api/v1/license": {

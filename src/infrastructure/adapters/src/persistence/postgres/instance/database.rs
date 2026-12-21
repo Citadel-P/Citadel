@@ -28,3 +28,39 @@ pub(super) async fn snapshot(pool: &PgPool) -> DatabaseConnections {
         shared_buffers_bytes,
     }
 }
+
+pub(super) async fn security(pool: &PgPool) -> citadel_instance::DatabaseSecurity {
+    use sqlx::postgres::PgSslMode;
+    let ssl_mode = match pool.connect_options().get_ssl_mode() {
+        PgSslMode::Disable => "disable",
+        PgSslMode::Allow => "allow",
+        PgSslMode::Prefer => "prefer",
+        PgSslMode::Require => "require",
+        PgSslMode::VerifyCa => "verify-ca",
+        PgSslMode::VerifyFull => "verify-full",
+    };
+    // Report only the current backend. A pooler can terminate TLS independently.
+    // Missing catalog access or a busy pool must never be treated as cleartext.
+    let backend = tokio::time::timeout(
+        Duration::from_secs(2),
+        sqlx::query_as::<_, (bool, Option<String>, Option<String>, bool)>(
+            "SELECT ssl, version, cipher, client_dn IS NOT NULL
+             FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()",
+        )
+        .persistent(false)
+        .fetch_optional(pool),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten()
+    .map(
+        |(encrypted, version, cipher, client_certificate)| citadel_instance::DatabaseTransport {
+            encrypted,
+            version,
+            cipher,
+            client_certificate,
+        },
+    );
+    citadel_instance::DatabaseSecurity { ssl_mode, backend }
+}

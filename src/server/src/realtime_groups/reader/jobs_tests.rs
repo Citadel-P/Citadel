@@ -20,6 +20,9 @@ impl citadel_instance::InstanceJobsReader for FixtureJobs {
 }
 struct NoDatabase;
 impl InstanceRepository for NoDatabase {
+    fn database_security(&self) -> BoxFuture<'_, citadel_instance::DatabaseSecurity> {
+        unreachable!("this operation does not read database security")
+    }
     fn database_connections(&self) -> BoxFuture<'_, Result<DatabaseConnections, InstanceError>> {
         panic!("Jobs must not query the database")
     }

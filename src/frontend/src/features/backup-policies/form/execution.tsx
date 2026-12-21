@@ -1,3 +1,4 @@
+import { CalendarClock, Settings2 } from 'lucide-react';
 import { LookupResourceType } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
@@ -17,6 +18,7 @@ export function executionSection({ disabled }: { disabled?: boolean }) {
     items: [
       defineGroupField<BackupPolicyFormValue>({
         id: 'runtime',
+        navigation: { icon: Settings2 },
         label: 'Runtime',
         items: [
           defineField<BackupPolicyFormValue, 'enabled'>({
@@ -106,6 +108,7 @@ export function scheduleSection({
     items: [
       defineGroupField<BackupPolicyFormValue>({
         id: 'schedule',
+        navigation: { icon: CalendarClock },
         label: 'Schedule',
         description: 'Run this policy automatically from a cron expression.',
         requiredLicense: automatedOperationsEnabled ? undefined : 'Team',

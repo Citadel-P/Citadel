@@ -529,7 +529,7 @@ async fn direct_agent_inventory_preserves_wire_contract_and_does_not_retry_write
         });
         let agent = AgentClient::connect(
             &format!("http://{addr}"),
-            AgentRequestSigner::from_bytes(&[5; 32]),
+            AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
             Duration::from_secs(2),
             true,
         )

@@ -27,6 +27,37 @@ pub struct PostgresMfaStore {
 }
 
 impl PostgresMfaStore {
+    /// The recovery-code hashes cannot be recomputed without the original codes.
+    /// Keep their random seed stable across field-key changes.
+    pub async fn recovery_codes(
+        &self,
+        protector: &crate::security::identity::crypto::AesGcmSecretProtector,
+    ) -> Result<crate::security::identity::mfa::HmacRecoveryCodeService, IdentityError> {
+        let mut tx = self.pool.begin().await.map_err(storage)?;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT protectedrecoveryseed FROM public.instancesetupstates WHERE id=1 FOR UPDATE",
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?;
+        let seed = if let Some(envelope) = stored {
+            protector.open_recovery_seed(&envelope)?
+        } else {
+            let mut seed = zeroize::Zeroizing::new(vec![0u8; 32]);
+            getrandom::fill(&mut seed).map_err(|_| IdentityError::Credential)?;
+            let changed = sqlx::query(
+                "UPDATE public.instancesetupstates SET protectedrecoveryseed=$1 WHERE id=1 AND NOT EXISTS (SELECT FROM public.usermfarecoverycodes)",
+            ).bind(protector.protect_recovery_seed(&seed)?).execute(&mut *tx).await.map_err(storage)?;
+            if changed.rows_affected() != 1 {
+                return Err(IdentityError::Credential);
+            }
+            seed
+        };
+        let service = crate::security::identity::mfa::HmacRecoveryCodeService::new(&seed)?;
+        tx.commit().await.map_err(storage)?;
+        Ok(service)
+    }
+
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }

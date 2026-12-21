@@ -5,6 +5,7 @@ use std::fs;
 
 mod build_output;
 mod containers;
+mod health;
 pub(crate) use containers::container_metadata_request;
 mod scripts;
 pub(crate) use build_output::{BuildStreamSummary, consume_image_build_stream};
@@ -23,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_stream::stream;
 use base64::Engine;
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::containers::v1::{
     ContainerIds, CreateContainerRequest, DeleteContainerRequest, ExecBinaryRequest,
     ExecServerMessage, ListContainersRequest, StreamContainersStatsRequest,
@@ -78,7 +80,6 @@ use citadel_platforms::{
     RuntimeContainerSummary, RuntimePlatformInfo, RuntimePlatformStats, RuntimeSwarmInfo,
     RuntimeSwarmPeer,
 };
-use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{FutureExt, StreamExt, future::BoxFuture};
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -292,29 +293,32 @@ impl AgentRequestSigner {
                 false,
             )
         })?;
-        let mut key_bytes: [u8; 32] = bytes.try_into().map_err(|_| {
+        let bytes = zeroize::Zeroizing::new(bytes);
+        let root = bytes.as_slice().try_into().map_err(|_| {
             RuntimeCapabilityError::new(
                 RuntimeErrorKind::Authentication,
                 "the Agent signing key must contain exactly 32 bytes",
                 false,
             )
         })?;
-        let key = SigningKey::from_bytes(&key_bytes);
-        key_bytes.fill(0);
+        let mut signer = Self::from_bytes(root)?;
+        signer.path = Some(std::sync::Arc::new(path.to_owned()));
+        Ok(signer)
+    }
+
+    pub fn from_bytes(bytes: &[u8; 32]) -> Result<Self, RuntimeCapabilityError> {
+        let key = SigningKey::from_bytes(bytes).map_err(|_| {
+            RuntimeCapabilityError::new(
+                RuntimeErrorKind::Authentication,
+                "failed to derive the Agent signing keys",
+                false,
+            )
+        })?;
         Ok(Self {
             audience: [0; 32],
             key: std::sync::Arc::new(std::sync::RwLock::new(key)),
-            path: Some(std::sync::Arc::new(path.to_owned())),
-        })
-    }
-
-    #[must_use]
-    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
-        Self {
-            audience: [0; 32],
-            key: std::sync::Arc::new(std::sync::RwLock::new(SigningKey::from_bytes(bytes))),
             path: None,
-        }
+        })
     }
 
     #[must_use]
@@ -338,7 +342,7 @@ impl AgentRequestSigner {
             .ok_or_else(|| std::io::Error::other("No persistent Agent key is configured."))?;
         let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
         getrandom::fill(bytes.as_mut()).map_err(std::io::Error::other)?;
-        let next = SigningKey::from_bytes(&bytes);
+        let next = SigningKey::from_bytes(&bytes).map_err(std::io::Error::other)?;
         let temporary = path.with_extension(format!("rotate-{}", uuid::Uuid::now_v7()));
         let result = (|| {
             let mut options = fs::OpenOptions::new();
@@ -407,19 +411,25 @@ impl AgentRequestSigner {
         nonce: [u8; 16],
     ) -> Result<Request<T>, RuntimeCapabilityError> {
         let body_hash = Sha256::digest(message.encode_to_vec());
-        let mut payload = Vec::with_capacity(8 + nonce.len() + method.len() + body_hash.len());
-        payload.extend_from_slice(b"citadel-direct-v2\0");
-        payload.extend_from_slice(&self.audience);
-        payload.extend_from_slice(&timestamp.to_le_bytes());
-        payload.extend_from_slice(&nonce);
-        payload.extend_from_slice(method.as_bytes());
-        payload.extend_from_slice(&body_hash);
+        let payload = citadel_agent_auth::direct_request(
+            &self.audience,
+            &timestamp.to_le_bytes(),
+            &nonce,
+            method,
+            body_hash.as_ref(),
+        );
         let signature = self
             .key
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .sign(&payload)
-            .to_bytes();
+            .map_err(|_| {
+                RuntimeCapabilityError::new(
+                    RuntimeErrorKind::Authentication,
+                    "failed to sign the Agent request",
+                    false,
+                )
+            })?;
 
         let mut request = Request::new(message);
         if let Some(timeout) = timeout {
@@ -446,6 +456,7 @@ fn insert_binary<T>(
 
 #[derive(Clone)]
 pub struct AgentClient {
+    health: std::sync::Arc<tokio::sync::Mutex<Option<health::Session>>>,
     channel: Channel,
     signer: AgentRequestSigner,
     operation_timeout: Duration,
@@ -495,6 +506,7 @@ impl AgentClient {
             operation_timeout,
             address,
             allow_insecure,
+            health: Default::default(),
             ca_certificate: None,
         })
     }
@@ -530,6 +542,7 @@ impl AgentClient {
             operation_timeout,
             address,
             allow_insecure,
+            health: Default::default(),
             ca_certificate: None,
         })
     }
@@ -570,6 +583,7 @@ impl AgentClient {
             operation_timeout: self.operation_timeout,
             address,
             allow_insecure: self.allow_insecure,
+            health: Default::default(),
             ca_certificate: self.ca_certificate.clone(),
         })
     }
@@ -591,6 +605,7 @@ impl AgentClient {
         }
         self.channel =
             agent_endpoint(&self.address, self.operation_timeout, ca.as_deref())?.connect_lazy();
+        self.health = Default::default();
         self.ca_certificate = ca;
         Ok(self)
     }
@@ -621,6 +636,7 @@ impl AgentClient {
             operation_timeout: self.operation_timeout,
             address,
             allow_insecure: self.allow_insecure,
+            health: Default::default(),
             ca_certificate: self.ca_certificate.clone(),
         })
     }
@@ -1849,38 +1865,6 @@ impl citadel_platforms::VolumeMutationPort for AgentClient {
     }
 }
 
-impl citadel_platforms::PlatformHealthPort for AgentClient {
-    fn probe<'a>(
-        &'a self,
-        cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
-        Box::pin(async move {
-            let request = self.signer.sign(
-                (),
-                "/citadel.platforms.v1.PlatformService/CheckHealth",
-                Some(self.operation_timeout),
-            )?;
-            let mut client = self.platform_client();
-            let response = tokio::select! {
-                biased;
-                () = cancellation.cancelled() => return Err(cancelled_error()),
-                result = tokio::time::timeout(self.operation_timeout, client.check_health(request)) => {
-                    result.map_err(|_| timeout_error("checking Agent health"))?.map_err(normalize_status)?
-                }
-            };
-            if response.into_inner().healthy {
-                Ok(())
-            } else {
-                Err(RuntimeCapabilityError::new(
-                    RuntimeErrorKind::Unavailable,
-                    "Agent health check failed",
-                    true,
-                ))
-            }
-        })
-    }
-}
-
 impl citadel_platforms::PlatformInfoPort for AgentClient {
     fn refresh_host_updates<'a>(
         &'a self,
@@ -2714,9 +2698,11 @@ fn agent_endpoint(
         .map_err(|error| invalid_address(error.to_string()))?
         .connect_timeout(timeout);
     if address.starts_with("https://") {
-        // Keep the same provider as Core's TLS listener when dependencies enable both.
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let mut tls = ClientTlsConfig::new().with_native_roots();
+        // The URI includes brackets for IPv6. Rustls verifies the bare IP.
+        if let Some(host) = endpoint.uri().host().filter(|h| h.starts_with('[')) {
+            tls = tls.domain_name(host.trim_matches(['[', ']']));
+        }
         if let Some(ca) = ca {
             tls = tls.ca_certificate(Certificate::from_pem(ca));
         }
@@ -2857,7 +2843,6 @@ mod tests {
         IpamConfigMessage, IpamMessage, Network, UsageDataMessage, VolumeResponse,
     };
     use citadel_contracts::citadel::swarm::v1::SwarmServiceMessage;
-    use ed25519_dalek::{Signature, Verifier};
     use uuid::Uuid;
 
     #[test]
@@ -2913,7 +2898,7 @@ mod tests {
 
     #[test]
     fn signs_the_versioned_target_bound_payload() {
-        let signer = AgentRequestSigner::from_bytes(&[7; 32]);
+        let signer = AgentRequestSigner::from_bytes(&[7; 32]).unwrap();
         let nonce = [9; 16];
         let timestamp = 1_725_000_000_i64;
         let request = signer
@@ -2921,7 +2906,7 @@ mod tests {
             .unwrap();
         let body_hash = Sha256::digest([]);
         let mut expected = Vec::new();
-        expected.extend_from_slice(b"citadel-direct-v2\0");
+        expected.extend_from_slice(b"citadel-direct-v3\0");
         expected.extend_from_slice(&signer.audience);
         expected.extend_from_slice(&timestamp.to_le_bytes());
         expected.extend_from_slice(&nonce);
@@ -2938,7 +2923,7 @@ mod tests {
             .read()
             .unwrap()
             .verifying_key()
-            .verify(&expected, &Signature::from_slice(&signature).unwrap())
+            .verify(&expected, &signature)
             .unwrap();
         assert_eq!(
             request

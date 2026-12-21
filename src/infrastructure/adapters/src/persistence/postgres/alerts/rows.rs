@@ -5,7 +5,6 @@ pub(super) fn map_channel(row: sqlx::postgres::PgRow) -> Result<AlertChannel, Al
         id: row.try_get("id").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
         alert_destination: row.try_get("alertdestination").map_err(storage)?,
-        url: row.try_get("url").map_err(storage)?,
         is_active: row.try_get("isactive").map_err(storage)?,
         audit: citadel_primitives::AuditMetadata {
             created_by_actor_id: citadel_primitives::ActorId::new(

@@ -57,7 +57,7 @@ test.describe('Credentials', () => {
         if (source === 'registries') await form.getByLabel('Login username').fill('fixture');
         await form.locator('[name=material]').fill(secret);
         const saved = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'POST');
-        await form.getByRole('button', { name: inline ? 'Create credential' : 'Save', exact: true }).click();
+        await form.getByRole('button', { name: inline ? 'Create credential' : 'Create Credential', exact: true }).click();
         const result = await saved;
         expect(result.ok()).toBeTruthy();
         const value = await result.json();

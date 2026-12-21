@@ -39,7 +39,7 @@ impl WebhookAuthScheme {
 }
 
 /// Shared webhook wire configuration and defaults.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WebhookConfig {
     pub enabled: bool,
@@ -47,6 +47,14 @@ pub struct WebhookConfig {
     pub auth_scheme: WebhookAuthScheme,
     pub secret: Option<String>,
     pub branch_filter: Option<String>,
+}
+
+impl std::fmt::Debug for WebhookConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookConfig")
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 impl WebhookConfig {
@@ -97,7 +105,7 @@ impl WebhookConfig {
 }
 
 /// Partial configuration. Defaults belong to creation, never to omitted patch fields.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WebhookPatch {
     #[serde(default, skip_serializing)]
@@ -112,6 +120,14 @@ pub struct WebhookPatch {
     pub secret: crate::FieldUpdate<Option<String>>,
     #[serde(default, skip_serializing_if = "crate::FieldUpdate::is_missing")]
     pub branch_filter: crate::FieldUpdate<Option<String>>,
+}
+
+impl std::fmt::Debug for WebhookPatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookPatch")
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
 }
 impl WebhookPatch {
     pub fn apply(self, current: WebhookConfig) -> WebhookConfig {
@@ -137,6 +153,7 @@ mod patch_tests {
             branch_filter: Some("main".into()),
         };
         let patch: WebhookPatch = serde_json::from_str(r#"{"secret":"new"}"#).unwrap();
+        assert!(!format!("{patch:?}").contains("new"));
         let value = patch.apply(current);
         assert!(value.enabled);
         assert_eq!(value.provider, WebhookProvider::Generic);
@@ -235,6 +252,7 @@ mod tests {
             branch_filter: Some("main".into()),
             ..Default::default()
         };
+        assert!(!format!("{config:?}").contains("private-key"));
         let redacted = config.redacted();
         assert_eq!(redacted.secret.as_deref(), Some("********"));
         assert_eq!(redacted.branch_filter, config.branch_filter);

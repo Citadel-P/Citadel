@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::seal_webhook;
 
 impl PostgresScriptRepository {
     pub(super) fn permissions_impl<'a>(
@@ -54,7 +55,7 @@ impl PostgresScriptRepository {
                 .bind(input.run_as_actor_id.ok_or_else(|| ScriptError::Validation("Run-as Actor is required.".to_owned()))?)
                 .bind(input.schedule_cron.as_deref()).bind(input.schedule_enabled)
                 .bind(input.schedule_time_zone.as_deref().unwrap_or("UTC"))
-                .bind(input.timeout_seconds.unwrap_or(60)).bind(input.webhook.as_ref().map(sqlx::types::Json))
+                .bind(input.timeout_seconds.unwrap_or(60)).bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?)
                 .execute(&mut *tx).await.map_err(database)?;
             crate::persistence::postgres::tags::links::insert(
                 &mut tx,
@@ -78,10 +79,11 @@ impl PostgresScriptRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
-            let script = get_action_tx(&mut tx, id).await?;
+            let script = get_action_tx(self.protector.as_deref(), &mut tx, id).await?;
             add_activity(
                 &mut tx,
-                &script,
+                script.id,
+                script.name.clone(),
                 actor,
                 ActivityEventInfo::ScriptCreated {
                     source,
@@ -142,7 +144,7 @@ impl PostgresScriptRepository {
     pub(super) fn get_impl<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<Script, ScriptError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            get_action_tx(&mut tx, id).await
+            get_action_tx(self.protector.as_deref(), &mut tx, id).await
         })
     }
 }
@@ -164,7 +166,7 @@ impl PostgresScriptRepository {
                 .bind(input.run_as_actor_id.ok_or_else(|| ScriptError::Validation("Run-as Actor is required.".to_owned()))?)
                 .bind(input.schedule_cron.as_deref()).bind(input.schedule_enabled)
                 .bind(input.schedule_time_zone.as_deref().unwrap_or("UTC"))
-                .bind(input.timeout_seconds.unwrap_or(60)).bind(input.webhook.as_ref().map(sqlx::types::Json))
+                .bind(input.timeout_seconds.unwrap_or(60)).bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?)
                 .bind(current.row_version)
                 .execute(&mut *tx).await.map_err(database)?.rows_affected();
             if affected == 0 {
@@ -178,11 +180,12 @@ impl PostgresScriptRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
-            let script = get_action_tx(&mut tx, current.id).await?;
+            let script = get_action_tx(self.protector.as_deref(), &mut tx, current.id).await?;
             if !metadata_only {
                 add_activity(
                     &mut tx,
-                    &script,
+                    script.id,
+                    script.name.clone(),
                     actor,
                     ActivityEventInfo::ScriptUpdated {
                         old_script: current.snapshot(),
@@ -212,13 +215,14 @@ impl PostgresScriptRepository {
                 ));
             }
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let current = lock_action(&mut tx, id).await?;
+            let current = lock_action(self.protector.as_deref(), &mut tx, id).await?;
             sqlx::query("UPDATE scripts SET name=$2,rowversion=rowversion+1,updatedat=CURRENT_TIMESTAMP WHERE id=$1")
                 .bind(id).bind(name).execute(&mut *tx).await.map_err(database)?;
-            let script = get_action_tx(&mut tx, id).await?;
+            let script = get_action_tx(self.protector.as_deref(), &mut tx, id).await?;
             add_activity(
                 &mut tx,
-                &script,
+                script.id,
+                script.name.clone(),
                 actor,
                 ActivityEventInfo::ScriptRenamed {
                     old_name: current.name,
@@ -240,7 +244,7 @@ impl PostgresScriptRepository {
     ) -> BoxFuture<'a, Result<(), ScriptError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let script = lock_action(&mut tx, id).await?;
+            let script = lock_action(self.protector.as_deref(), &mut tx, id).await?;
             if script.control_state != citadel_primitives::ResourceControlState::Idle {
                 return Err(ScriptError::Conflict(
                     "Script has an active run.".to_owned(),
@@ -253,7 +257,8 @@ impl PostgresScriptRepository {
                 .map_err(storage)?;
             add_activity(
                 &mut tx,
-                &script,
+                script.id,
+                script.name.clone(),
                 actor,
                 ActivityEventInfo::ScriptDeleted {
                     script: script.snapshot(),

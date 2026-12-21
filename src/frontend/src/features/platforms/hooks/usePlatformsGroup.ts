@@ -1,14 +1,13 @@
-import { useCollectionStructuralSharing, useCurrentRead } from '@/hooks/useQueryReconciliation';
+import { useCollectionQuery, useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 import { useCollectionScope } from '@/hooks/useCollectionScope';
 import { applyPlatformStats, mergePlatformStats } from '../platform-stats';
-import { useCollectionRows } from '@/hooks/useCollectionRows';
+import { useCollectionQueryRows } from '@/hooks/useCollectionSubscription';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { use, useCallback, useEffect } from 'react';
 import { PlatformView } from '@/api/generated/api.types';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { PlatformStatsBatchView } from '@/api/types';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
-import { useRead } from '@/lib/hooks';
 import { useResourceTagFilter } from '@/features/tags/components';
 
 type UsePlatformsGroupOptions = {
@@ -29,19 +28,14 @@ export const usePlatformsGroup = ({ useTagFilter = true }: UsePlatformsGroupOpti
 const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, shellLive?: boolean) => {
   const { groupName, readArgs } = useCollectionScope('platforms', selectedTagNames);
   const structuralSharing = useCollectionStructuralSharing(groupName);
-  const { data, isSuccess, dataUpdatedAt, isLoading, error, refetch, isFetching } = useRead('listPlatforms', readArgs, {
+  const read = useCollectionQuery('listPlatforms', readArgs, {
     enabled,
     // A route switching back from a tag filter also changes its query key.
     staleTime: shellLive ? Infinity : 0,
     structuralSharing,
   });
-  const currentRead = useCurrentRead('listPlatforms', readArgs);
+  const { data, isLoading, error, refetch, isFetching } = read.query;
   const capabilities = data?.data.capabilities;
-  const snapshot = data?.data.platforms;
-  const reload = useCallback(async () => {
-    const result = await refetch();
-    return result.isSuccess ? result.data.data.platforms : undefined;
-  }, [refetch]);
   const {
     rows: platforms,
     onEvent: update,
@@ -49,8 +43,10 @@ const usePlatformCollection = (selectedTagNames: string[], enabled: boolean, she
     onJoinedGroup,
     onCollectionSnapshot,
     transformRows: setPlatforms,
-  } = useCollectionRows(snapshot, groupName, reload, isSuccess ? dataUpdatedAt : undefined, {
-    currentRead,
+  } = useCollectionQueryRows({
+    groupName,
+    field: 'platforms',
+    read,
     keepInitialRowsOnError: groupName === 'platforms',
     mergeSnapshot: mergePlatformStats,
     merge: mergePlatformStats,

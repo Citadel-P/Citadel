@@ -98,6 +98,30 @@ impl PlatformService for FixtureService {
         Ok(Response::new(platform_info()))
     }
 
+    type StreamHealthStream =
+        Pin<Box<dyn Stream<Item = Result<CheckHealthResponse, Status>> + Send>>;
+    async fn stream_health(
+        &self,
+        request: Request<tonic::Streaming<()>>,
+    ) -> Result<Response<Self::StreamHealthStream>, Status> {
+        assert!(request.metadata().get_bin("x-signature-bin").is_some());
+        self.nonces.lock().await.push(
+            request
+                .metadata()
+                .get_bin("x-nonce-bin")
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                .to_vec(),
+        );
+        let mut probes = request.into_inner();
+        Ok(Response::new(Box::pin(async_stream::try_stream! {
+            while probes.message().await?.is_some() {
+                yield CheckHealthResponse{healthy:true};
+            }
+        })))
+    }
+
     async fn check_health(
         &self,
         request: Request<()>,
@@ -163,7 +187,7 @@ async fn platform_prune_is_signed_and_never_replayed_after_ambiguous_failure() {
     let (address, attempts, _, stop) = start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[5; 32]),
+        AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -209,7 +233,9 @@ async fn start_fixture(
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    drop(listener);
+    let incoming = async_stream::stream! {
+        loop { yield listener.accept().await.map(|(stream, _)| stream); }
+    };
     let attempts = Arc::new(AtomicUsize::new(0));
     let nonces = Arc::new(Mutex::new(Vec::new()));
     let service = FixtureService {
@@ -222,28 +248,31 @@ async fn start_fixture(
     tokio::spawn(async move {
         tonic::transport::Server::builder()
             .add_service(PlatformServiceServer::new(service))
-            .serve_with_shutdown(address, server_cancellation.cancelled_owned())
+            .serve_with_incoming_shutdown(incoming, server_cancellation.cancelled_owned())
             .await
             .unwrap();
     });
-    tokio::time::sleep(Duration::from_millis(20)).await;
     (format!("http://{address}"), attempts, nonces, cancellation)
 }
 
 #[tokio::test]
 async fn health_uses_the_signed_health_rpc_without_inventory_handshakes() {
-    let (address, attempts, _, stop) = start_fixture(HandshakeBehavior::FailOnce).await;
+    let (address, attempts, openings, stop) = start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[5; 32]),
+        AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
     .await
     .unwrap();
     let token = CancellationToken::new();
+    for _ in 0..citadel_contracts::DIRECT_HEALTH_PROBES_PER_STREAM {
+        client.clone().probe(&token).await.unwrap();
+    }
+    assert_eq!(openings.lock().await.len(), 1);
     client.probe(&token).await.unwrap();
-    client.probe(&token).await.unwrap();
+    assert_eq!(openings.lock().await.len(), 2);
     assert_eq!(attempts.load(Ordering::Relaxed), 0);
     token.cancel();
     assert_eq!(
@@ -259,7 +288,7 @@ async fn retries_unavailable_with_a_fresh_signed_nonce() {
         start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[5; 32]),
+        AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -282,7 +311,7 @@ async fn permanent_platform_info_failure_is_single_attempt() {
     let (address, attempts, _, stop) = start_fixture(HandshakeBehavior::Permanent).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[5; 32]),
+        AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -303,7 +332,7 @@ async fn normalizes_a_unary_deadline_and_bounds_retries() {
     let (address, attempts, _, server_cancellation) = start_fixture(HandshakeBehavior::Delay).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[6; 32]),
+        AgentRequestSigner::from_bytes(&[6; 32]).unwrap(),
         Duration::from_millis(25),
         true,
     )
@@ -324,7 +353,7 @@ async fn persisted_agent_address_rebinds_without_sending_to_the_startup_endpoint
     let (new_address, new_attempts, _, new_stop) = start_fixture(HandshakeBehavior::FailOnce).await;
     let base = AgentClient::connect(
         &old_address,
-        AgentRequestSigner::from_bytes(&[6; 32]),
+        AgentRequestSigner::from_bytes(&[6; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -349,7 +378,7 @@ async fn cancellation_ends_an_open_agent_stream() {
     let (address, _, _, server_cancellation) = start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[8; 32]),
+        AgentRequestSigner::from_bytes(&[8; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -377,7 +406,7 @@ async fn signed_agent_daemon_events_are_normalized_for_reconciliation() {
     let (address, _, _, server_cancellation) = start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[9; 32]),
+        AgentRequestSigner::from_bytes(&[9; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -400,7 +429,7 @@ async fn cancelled_task_inspection_does_not_issue_an_agent_request() {
     let (address, _, _, server_cancellation) = start_fixture(HandshakeBehavior::FailOnce).await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[9; 32]),
+        AgentRequestSigner::from_bytes(&[9; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -421,6 +450,7 @@ async fn cancelled_task_inspection_does_not_issue_an_agent_request() {
 
 #[tokio::test]
 async fn private_ca_is_required_preserved_on_retarget_and_checks_the_hostname() {
+    citadel_tls::ensure_provider().unwrap();
     let root = std::env::temp_dir().join(format!("citadel-agent-tls-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir(&root).unwrap();
     let output = std::process::Command::new("openssl")
@@ -468,7 +498,7 @@ async fn private_ca_is_required_preserved_on_retarget_and_checks_the_hostname() 
     };
     let base = AgentClient::lazy(
         "https://unused.invalid",
-        AgentRequestSigner::from_bytes(&[5; 32]),
+        AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
         Duration::from_secs(2),
         false,
     )
@@ -491,7 +521,7 @@ async fn private_ca_is_required_preserved_on_retarget_and_checks_the_hostname() 
     let address = format!("https://localhost:{port}");
     let untrusted = AgentClient::lazy(
         &address,
-        AgentRequestSigner::from_bytes(&[5; 32]),
+        AgentRequestSigner::from_bytes(&[5; 32]).unwrap(),
         Duration::from_secs(2),
         false,
     )

@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 pub struct PostgresAlertRepository {
+    pub(super) protector: Option<Arc<dyn citadel_identity::SecretProtector>>,
     pub(super) pool: PgPool,
     pub(super) configuration: Arc<super::configuration::ConfigurationCache>,
     pub(super) on_change: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -16,12 +17,18 @@ impl PostgresAlertRepository {
             )),
             pool,
             on_change: None,
+            protector: None,
             configuration: Default::default(),
         }
     }
 }
 
 impl PostgresAlertRepository {
+    pub fn with_protector(mut self, protector: Arc<dyn citadel_identity::SecretProtector>) -> Self {
+        self.protector = Some(protector);
+        self
+    }
+
     pub fn with_entitlements(
         mut self,
         entitlements: Arc<dyn citadel_alerts::AlertEntitlements>,

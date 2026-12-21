@@ -6,9 +6,9 @@ import type { ContainerGroupHealth, ContainerHealthItem } from './group-health';
 import { ContainerGroupHealthCell } from './group-health-cell';
 import { currentHealth } from './health';
 import { ContainerTableHealth } from './container-info/container-health-card';
-import { backupColumn, ResourceBackupCell } from '@/features/backup-policies/table-coverage';
+import { backupColumn } from '@/features/backup-policies/table-coverage';
 import { DataTable } from '@/components/ui/data-table';
-import { StockFeatures, ColumnDef, Row, flexRender } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, Row, sortFn_basic, sortFn_alphanumeric } from '@tanstack/react-table';
 import {
   ContainerView,
   ContainerStateStatus,
@@ -22,7 +22,7 @@ import { cn, formatId } from '@/lib/utils';
 import SortableCell from '@/components/custom/sortable-cell';
 import { Link } from 'react-router';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
-import { PortsDisplay } from '@/components/custom/ports-display';
+import { getPublishedPorts, PortsDisplay } from '@/components/custom/ports-display';
 import { ImageName } from './container-info/image-name';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { useCallback, useMemo, useRef } from 'react';
@@ -41,7 +41,7 @@ import {
 import { usePlatformContext } from '@/lib/context/app-context';
 import { SystemContainerBadge } from './system-container-badge';
 import { isVisibleContainer, normalizeContainerSelection } from './selection';
-import { StackBackupCell } from '@/features/stacks/backup-cell';
+import { stackBackupTarget } from '@/features/stacks/backup-cell';
 import { groupBackupCoverage } from './group-backup-coverage';
 
 type ContainerTableRow =
@@ -130,6 +130,9 @@ const NUMERIC =
   'text-right tabular-nums [&_button]:[text-align:inherit] [&>div]:flex-row-reverse [&>div_svg]:mr-2 [&>div_svg]:ml-0';
 const NUMERIC_COLUMNS = { CPU: NUMERIC, memory: NUMERIC };
 
+const currentStats = (row: ContainerTableRow) =>
+  row.state === ContainerStateStatus.Running && !row.projectionStaleSince ? row.lastStats : undefined;
+
 const formatPublishedPorts = (count: number) => (count ? `${count} ${count === 1 ? 'port' : 'ports'}` : '-');
 
 const getSelectionSignature = (resource: ContainerActionResource): string => {
@@ -159,30 +162,21 @@ const columns = (
   platformType?: PlatformType,
   hostMemory?: number,
 ): ColumnDef<StockFeatures, ContainerTableRow>[] => {
-  const containerBackupColumn = backupColumn<ContainerTableRow>((row) =>
-    isContainerStackGroup(row)
-      ? undefined
-      : {
-          coverage: row.backupCoverage,
-          source: { $type: 'Container', containerId: row.containerId, platformId: row.platformId },
-          returnTo: `/platforms/${row.platformId}/containers/${row.id}`,
-        },
-  );
   const result: ColumnDef<StockFeatures, ContainerTableRow>[] = [
     selectionColumn<ContainerTableRow>('Select row'),
     {
-      accessorKey: 'name',
+      id: 'name',
+      accessorFn: getDisplayName,
+      sortFn: sortFn_alphanumeric,
       header: ({ column }) => <SortableCell cellName="Name" column={column} />,
       cell: ({ row }) => (
         <ContainerNameCell row={row.original} depth={row.depth} tableRow={row} platformType={platformType} />
       ),
-      sortFn: (rowA: any, rowB: any, _columnId: any): number => {
-        return getDisplayName(rowB.original).localeCompare(getDisplayName(rowA.original));
-      },
     },
     {
       id: 'image',
-      accessorFn: (row) => (isContainerStackGroup(row) ? '' : (row.imageView?.name ?? '')),
+      accessorFn: (row) => (isContainerStackGroup(row) ? undefined : row.imageView?.name),
+      sortUndefined: 'last',
       header: ({ column }) => <SortableCell cellName="Image" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) || !row.original.imageView ? (
@@ -204,7 +198,9 @@ const columns = (
         ),
     },
     {
-      accessorKey: 'containerId',
+      id: 'containerId',
+      accessorFn: (row) => (isContainerStackGroup(row) ? undefined : row.containerId),
+      sortUndefined: 'last',
       header: ({ column }) => <SortableCell cellName="ID" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) ? (
@@ -221,7 +217,13 @@ const columns = (
     ...(platformType === PlatformType.DockerSwarm
       ? [
           {
-            accessorKey: 'nodeHostname',
+            id: 'nodeHostname',
+            accessorFn: (row) =>
+              isContainerStackGroup(row)
+                ? 'Multiple nodes'
+                : row.dockerNodeId
+                  ? (row.nodeHostname ?? formatId(row.dockerNodeId))
+                  : 'Manager',
             header: ({ column }: any) => <SortableCell cellName="Node" column={column} />,
             cell: ({ row }: any) => {
               if (isContainerStackGroup(row.original))
@@ -242,65 +244,63 @@ const columns = (
         ]
       : []),
     {
-      accessorKey: 'CPU',
+      id: 'CPU',
+      accessorFn: (row) => currentStats(row)?.cpuUsage,
+      sortFn: sortFn_basic,
+      sortUndefined: 'last',
       header: ({ column }) => <SortableCell cellName="CPU" column={column} />,
-      cell: ({ row }) => (
-        <CPUCell
-          className="text-sm"
-          state={row.original.state}
-          stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
-        />
-      ),
-      sortFn: (rowA: any, rowB: any, _columnId: any): number => {
-        return toNumber(rowA.original.lastStats?.cpuUsage) < toNumber(rowB.original.lastStats?.cpuUsage) ? 1 : -1;
+      cell: ({ row }) => {
+        const stats = currentStats(row.original);
+        return stats ? <CPUCell className="text-sm" state={row.original.state} stats={stats} /> : <EmptyValue />;
       },
     },
     {
-      accessorKey: 'memory',
+      id: 'memory',
+      accessorFn: (row) => currentStats(row)?.memoryActive,
+      sortFn: sortFn_basic,
+      sortUndefined: 'last',
       header: ({ column }) => <SortableCell cellName="Memory" column={column} />,
-      cell: ({ row }) => (
-        <MemoryUsageCell
-          className="text-sm"
-          hostMemory={hostMemory}
-          state={row.original.state}
-          stats={row.original.projectionStaleSince ? undefined : row.original.lastStats}
-        />
-      ),
-      sortFn: (rowA: any, rowB: any, _columnId: any): number => {
-        const cA = rowA.original.lastStats as ContainerStatView;
-        const cB = rowB.original.lastStats as ContainerStatView;
-
-        return toNumber(cA?.memoryActive) < toNumber(cB?.memoryActive) ? 1 : -1;
+      cell: ({ row }) => {
+        const stats = currentStats(row.original);
+        return stats ? (
+          <MemoryUsageCell className="text-sm" hostMemory={hostMemory} state={row.original.state} stats={stats} />
+        ) : (
+          <EmptyValue />
+        );
       },
     },
     {
-      accessorKey: 'ports',
-      header: () => <span>Ports</span>,
+      id: 'ports',
+      accessorFn: publishedPorts,
+      sortFn: (a, b, id) => {
+        const left = a.getValue<number[]>(id);
+        const right = b.getValue<number[]>(id);
+        return left.length - right.length || (left[0] ?? 0) - (right[0] ?? 0);
+      },
+      header: ({ column }) => <SortableCell cellName="Ports" column={column} />,
       cell: ({ row }) =>
         isContainerStackGroup(row.original) ? (
           <span className="text-sm text-muted-foreground">
-            {formatPublishedPorts(countPublishedPorts(row.original))}
+            {formatPublishedPorts(row.getValue<number[]>('ports').length)}
           </span>
         ) : (
           <PortsDisplay ports={row.original.ports} compact maxVisible={1} className="text-sm" empty={<EmptyValue />} />
         ),
     },
-    {
-      ...containerBackupColumn,
-      cell: (props) => {
-        const row = props.row.original;
-        if (!isContainerStackGroup(row)) return flexRender(containerBackupColumn.cell, props);
-        return row.stackId ? (
-          <StackBackupCell stackId={row.stackId} coverage={row.stackBackupCoverage} />
-        ) : (
-          <ResourceBackupCell
-            coverage={groupBackupCoverage(row.containers)}
-            source={{ $type: 'ContainerGroup', platformId: row.platformId }}
-            returnTo={`/platforms/${row.platformId}/containers`}
-          />
-        );
-      },
-    },
+    backupColumn<ContainerTableRow>((row) => {
+      if (!isContainerStackGroup(row))
+        return {
+          coverage: row.backupCoverage,
+          source: { $type: 'Container', containerId: row.containerId, platformId: row.platformId },
+          returnTo: `/platforms/${row.platformId}/containers/${row.id}`,
+        };
+      if (row.stackId) return stackBackupTarget(row.stackId, row.stackBackupCoverage);
+      return {
+        coverage: groupBackupCoverage(row.containers),
+        source: { $type: 'ContainerGroup', platformId: row.platformId },
+        returnTo: `/platforms/${row.platformId}/containers`,
+      };
+    }),
     actionsColumn(actions),
   ];
 
@@ -520,8 +520,9 @@ const getStackState = (containers: ContainerView[]) => {
 const aggregateStats = (
   containers: ContainerHealthItem[],
   platformLimits: PlatformResourceLimits,
-): Omit<ContainerStatView, 'containerId' | 'created'> => {
+): ContainerStackGroupResource['lastStats'] => {
   containers = containers.filter((container) => !container.projectionStaleSince);
+  if (!containers.some((container) => container.lastStats)) return null;
   const memoryLimit = getAggregateMemoryLimit(containers, platformLimits.memoryTotal);
   const breakdowns = containers.map((container) =>
     container.lastStats ? memoryBreakdown(container.lastStats) : undefined,
@@ -576,5 +577,7 @@ const toNumber = (value: number | string | null | undefined) => {
 const getDisplayName = (row: ContainerTableRow) =>
   isContainerStackGroup(row) ? row.name : (row.name?.replace(/^\//, '') ?? '');
 
-const countPublishedPorts = (row: ContainerStackGroupResource) =>
-  row.containers.reduce((count, container) => count + Object.keys(container.ports ?? {}).length, 0);
+const publishedPorts = (row: ContainerTableRow) =>
+  (isContainerStackGroup(row) ? row.containers : [row])
+    .flatMap((container) => getPublishedPorts(container.ports).map((port) => Number(port.hostPort)))
+    .sort((a, b) => a - b);

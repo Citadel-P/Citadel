@@ -137,7 +137,7 @@ impl PostgresStackRepository {
                 .await
                 .map_err(storage)?
                 .into_iter()
-                .map(map_stack)
+                .map(|row| map_stack(self.protector.as_deref(), row))
                 .collect()
         })
     }
@@ -149,7 +149,16 @@ impl PostgresStackRepository {
         administrator: bool,
         id: Uuid,
     ) -> BoxFuture<'_, Result<AuthorizedResource<citadel_stacks::Stack>, StackError>> {
-        Box::pin(async move { get_authorized(&self.pool, actor, administrator, id).await })
+        Box::pin(async move {
+            get_authorized(
+                self.protector.as_deref(),
+                &self.pool,
+                actor,
+                administrator,
+                id,
+            )
+            .await
+        })
     }
 }
 impl PostgresStackRepository {
@@ -172,12 +181,15 @@ impl PostgresStackRepository {
             let rows=sqlx::query("WITH history AS (SELECT DISTINCT ON (r.version) r.* FROM stackreleases r JOIN stacks s ON s.id=r.stackid JOIN stackreleases current ON current.id=s.currentstackreleaseid WHERE r.stackid=$1 AND r.id<>current.id AND r.version<>current.version AND r.status='Healthy' ORDER BY r.version,r.createdat,r.id) SELECT r.*,p.status platform_status,p.name platform_name,a.type actor_type,COALESCE(u.name,sa.name,t.name,'Unknown') actor_name FROM history r JOIN platforms p ON p.id=r.platformid JOIN actors a ON a.id=r.createdbyactorid LEFT JOIN users u ON u.actorid=a.id LEFT JOIN serviceaccounts sa ON sa.actorid=a.id LEFT JOIN teams t ON t.actorid=a.id ORDER BY r.createdat DESC,r.id DESC")
                 .bind(id).fetch_all(&mut *tx).await.map_err(storage)?;
             tx.commit().await.map_err(storage)?;
-            rows.into_iter().map(map_release).collect()
+            rows.into_iter()
+                .map(|row| map_release(self.protector.as_deref(), row))
+                .collect()
         })
     }
 }
 
 pub(super) async fn get_authorized(
+    key: Protector<'_>,
     pool: &PgPool,
     actor: ActorId,
     administrator: bool,
@@ -193,7 +205,7 @@ pub(super) async fn get_authorized(
         .fetch_optional(pool)
         .await
         .map_err(storage)?
-        .map(map_stack)
+        .map(|row| map_stack(key, row))
         .transpose()?
         .ok_or(StackError::NotFound)
 }

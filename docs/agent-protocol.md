@@ -238,7 +238,7 @@ Read configuration once at startup. Docker can load the templates with
 | CITADEL_AGENT_SCRIPT_SLOTS | 4; integer 1–64, sharing the host heavy-work budget | Direct / ordinary Edge / Edge Build Pool |
 | CITADEL_AGENT_DATA_SLOTS | 2; integer 1–64, retained across data helper phases | Direct / Edge / Swarm-node Edge |
 | CITADEL_AGENT_HEAVY_SLOTS | 2; integer 1–64, shared build and data pressure | All Agent modes |
-| CITADEL_CORE_PUBLIC_KEY | required base64 raw Ed25519 public key | Direct |
+| CITADEL_CORE_PUBLIC_KEY | required base64 Ed25519 + ML-DSA-44 public key | Direct |
 | CITADEL_AGENT_ID | required nonzero Platform or Build Pool UUID from the generated setup command | Direct |
 | CITADEL_AGENT_TLS_MODE | Disabled; accepts Disabled or Direct after trimming, case-insensitive; reject numeric/unknown values | Direct |
 | CITADEL_AGENT_TLS_CERTIFICATE_PATH | required for Direct TLS; reject when TLS disabled | Direct |
@@ -246,7 +246,7 @@ Read configuration once at startup. Docker can load the templates with
 | CITADEL_CORE_URL | required absolute HTTP(S) origin; no credentials, nonroot path, query or fragment | Edge |
 | CITADEL_EDGE_ENROLLMENT_TOKEN | required to enroll; persisted identity permits reconnection | ordinary Edge / Edge Build Pool |
 | CITADEL_EDGE_AGENT_PROFILE | edge-agent; accepts edge-agent, edge-build-agent, swarm-node after trimming, case-insensitive | Edge |
-| CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH | optional PEM CA; HTTPS only; additive trust with hostname verification | Edge |
+| CITADEL_EDGE_CORE_CA_CERTIFICATE_PATH | optional public PEM CA bundle up to 1 MiB, HTTPS only, additive trust with hostname verification | Edge |
 | CITADEL_EDGE_AGENT_KEY_PATH | /app/data/edge-agent.key when unset | Edge |
 | CITADEL_EDGE_IDENTITY_PATH | /app/data/edge-agent.identity.json when unset | Edge |
 | CITADEL_EDGE_BOOTSTRAP_FILE | required bootstrap file | Swarm-node |
@@ -269,16 +269,43 @@ work. Unsupported transports fail configuration; there is no fallback to another
 daemon. The Linux Agent does not support Docker HTTPS endpoints or Windows named
 pipes. This is separate from HTTPS support for Core/Agent connections.
 
+## Agent signatures
+
+Core and Agent share [one v3 format](../src/infrastructure/agent-auth/src/signatures.rs).
+Both Ed25519 and ML-DSA-44 sign the same bytes. Both signatures must verify.
+The raw public key concatenates the Ed25519 key (32 bytes) and ML-DSA-44 key
+(1,312 bytes). The signature uses the same order (64 and 2,420 bytes).
+Shorter, longer and single-algorithm values are rejected.
+
+Each signer persists one random 32-byte root. HKDF-SHA-256 uses the salt
+`citadel-agent-signing-v3` and separate info strings `Ed25519` and `ML-DSA-44`
+to derive two 32-byte seeds. Recovery depends on those exact labels.
+[The signed messages](../src/infrastructure/agent-auth/src/transcripts.rs)
+use separate domain prefixes for Direct and Edge.
+
 ## Direct authentication
 
-Requests are signed with Ed25519. The signature covers the timestamp, nonce,
-method path and SHA-256 hash of the serialized request. Binary metadata has fixed
-lengths: timestamp 8 bytes, nonce 16, body hash 32 and signature 64.
+The Agent pins the standard Base64 encoding of the complete public key.
+Core sends binary gRPC metadata with an 8-byte timestamp, 16-byte nonce,
+32-byte audience hash, 32-byte body hash and 2,484-byte `x-signature-bin`.
 
 The Agent accepts a timestamp skew of ±60 seconds. Replay protection is atomic,
 retains nonces through the last accepted timestamp second, and is capped at
 65,536 entries. A full cache rejects new requests rather than evicting a nonce
 that could still be replayed.
+
+The Direct listener admits eight openings at once. Up to 16 more can wait
+for 500 ms before the Agent returns `ResourceExhausted`. Waiting counts
+toward both the opening limit of ten seconds and any shorter RPC deadline.
+The permit covers opening authentication only.
+
+For Direct Platform health, Core signs the opening of a bidirectional
+`StreamHealth` RPC. Each request triggers a fresh Docker health check.
+Core keeps one probe outstanding per registered client and discards the
+stream if a probe fails or is cancelled. The Agent ends a stream after
+60 probes or 15 seconds without a request. The next probe opens a fresh
+stream. Core retains its five-second cadence, two-second probe timeout,
+two successes for recovery and three failures for loss of health.
 
 For interactive Exec, the first signed message must be `Open` and arrive within
 10 seconds. Authentication completes before Docker execution. Preserve the
@@ -312,10 +339,46 @@ command.
 
 ## Edge lifecycle and limits
 
+Edge protocol 3 requires a challenge on both enrollment and reconnect. The
+Agent signs `citadel-edge-v3\0 || timestamp_le || nonce || SHA256(opening)`
+with both keys. The opening is the Prost encoding of the first `AgentEnvelope`
+including its envelope ID and either `EnrollmentRequest` or `AgentHello`.
+Both messages are map-free. Core checks the echoed 8-byte timestamp and fresh
+32-byte nonce, then verifies both signatures.
+
+- Enrollment requires a one-use token or node bootstrap. Core verifies the
+  proof against the submitted key before consuming the token or writing a
+  binding. The fingerprint is SHA-256 of all 1,344 public key bytes.
+- Reconnect requires the stored protocol, fingerprint, public key and target
+  identity to agree. Core verifies the proof against the enrolled key before
+  replacing any active session.
+
 Ordinary Edge and Edge Build Pool enroll once and persist a private key and
 identity file. Keep both files across restarts. Corrupt state fails startup and
-is left untouched. A changed enrollment-token fingerprint resets ordinary
-identity and key state; Swarm-node identity comes from its bootstrap credential.
+is left untouched. A rejected reconnect preserves ordinary identity and key
+state, even if the spent token is still configured. A changed enrollment-token
+fingerprint at startup resets that state. If the first acceptance is lost, the
+same key can finish the pending enrollment with a fresh proof and a valid
+token. For a pending ordinary binding, authorized issuance replaces the
+token hash and expiry on the original enrollment under a binding row lock.
+This serializes with the first heartbeat. Core matches the enrollment, target,
+daemon and profile and returns the original Agent ID. A Swarm node can also finish a
+pending enrollment using its original key, a live cluster bootstrap and
+the same node and daemon. Core checks the current task with the manager
+again. The first authenticated heartbeat or signed reconnect records
+enrollment completion in the same database write and ends the retry window.
+
+Core routes commands to a replacement session only after its connection
+transaction commits. Acceptance has a ten-second timeout. An ordinary
+reconnect locks its own Platform or Build Pool. A Platform daemon claim
+requires the registration lock and a fresh ownership check.
+
+A Swarm node with a changed bootstrap includes its SHA-256 digest in the signed
+Hello. Only a proven revoked identity with matching node, daemon, cluster and
+current installation, a valid replacement bootstrap and no active replacement
+can receive a repair response. Core echoes the digest in the typed rejection
+field. The Agent checks it against both the opening and the current mount
+before replacing its identity. Ordinary rejections leave the identity intact.
 
 HTTPS validates trusted roots and Core's hostname. An optional CA file adds
 trust without disabling verification. Core's URL must target its Edge gRPC
@@ -323,6 +386,7 @@ listener and be reachable from the Agent host.
 
 | Limit | Value |
 | --- | --- |
+| First two inbound gRPC messages | 64 KiB each, uncompressed, checked at the frame header before decoding |
 | Envelope payload | 16 MiB |
 | Active commands per session | 16 |
 | Input queue per command | 256 messages, with a separate byte bound |
@@ -460,9 +524,11 @@ permissions. These child mount paths are not allowed for bind-mount helpers.
 
 Bind-mount backups use separately validated helper mounts and exact shared shell
 templates for path probes, backup and restore. Host-root probes have no repository
-credentials, a read-only root filesystem and no network; they can only validate
-existing paths without symlink components. They cannot execute Restic. Data
-helpers mount only the selected validated host path with nested mounts disabled.
+credentials, a read-only root filesystem and no network. They can only validate
+existing paths without symlink components. They cannot execute Restic. Docker
+chooses propagation for the read-only `/` probe because it includes the daemon
+data directory. Agent data helpers use `rprivate` for the selected validated
+host path with nested mounts disabled.
 Arbitrary shell commands, script changes, unsafe paths, credential-environment
 injection and mismatched backup/restore mount directions are rejected.
 
@@ -525,8 +591,9 @@ The protobuf sources are authoritative:
 [src/infrastructure/contracts/proto/](../src/infrastructure/contracts/proto/).
 Direct handlers live in [src/agent/src/direct/](../src/agent/src/direct/).
 Runtime reference paths below are relative to `src/infrastructure/docker/src/`.
-References prefixed with `agent/` identify Agent-owned admission and replacement
-logic under `src/agent/src/`.
+References prefixed with `agent/` identify Agent handlers under `src/agent/src/`.
+Direct-only RPCs have no Edge command number or Swarm-node policy. Edge Agents
+use `PLATFORM_CHECK_HEALTH` for individual health checks.
 
 The final column identifies the behavior checks that apply. Every operation also
 requires G0 and G1; Swarm-node operations additionally require G8.
@@ -590,6 +657,7 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.platforms.v1.PlatformService/GetPlatformInfo | google.protobuf.Empty | citadel.shared_models.v1.PlatformInfoResponse | unary | PLATFORM_GET_INFO | 2 | allowed | client/finite.rs:info | G1 |
 | citadel.platforms.v1.PlatformService/RefreshHostUpdates | google.protobuf.Empty | google.protobuf.Empty | unary | PLATFORM_REFRESH_HOST_UPDATES | 123 | allowed | packagekit.rs:request_host_update_check | G1 |
 | citadel.platforms.v1.PlatformService/CheckHealth | google.protobuf.Empty | citadel.platforms.v1.CheckHealthResponse | unary | PLATFORM_CHECK_HEALTH | 1 | allowed | client/transport/mod.rs:ping | G1 |
+| citadel.platforms.v1.PlatformService/StreamHealth | google.protobuf.Empty | citadel.platforms.v1.CheckHealthResponse | bidi | Direct only | — | — | agent/direct/platforms/mod.rs:stream_health | G4 |
 | citadel.platforms.v1.PlatformService/Prune | citadel.platforms.v1.PruneRequest | citadel.platforms.v1.PruneResponse | unary | PLATFORM_PRUNE | 5 | denied | client/finite.rs:prune_resources | G1 |
 | citadel.platforms.v1.PlatformService/StreamPlatformStats | citadel.platforms.v1.PlatformStatsRequest | citadel.platforms.v1.PlatformStatsResponse | server | PLATFORM_STATS_STREAM | 3 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.platforms.v1.PlatformService/StreamDaemonEvent | google.protobuf.Empty | citadel.platforms.v1.DaemonEventResponse | server | PLATFORM_DAEMON_EVENTS_STREAM | 4 | allowed | client/transport/mod.rs:events | G4 |
@@ -699,9 +767,8 @@ Registration uses it as the Platform ID and authenticates the initial handshake
 with that ID. API clients can obtain an ID from the setup endpoint instead.
 Existing Platforms and saved Build Pools use their persisted IDs. Key rotation
 and address changes retain the resource ID. Distinct Agents must not share IDs.
-Edge enrollment and session identity are unchanged.
 
-The signed preimage is `citadel-direct-v2\0 || SHA256(audience) || timestamp_le ||
+The signed preimage is `citadel-direct-v3\0 || SHA256(audience) || timestamp_le ||
 nonce || method_path || SHA256(opening_protobuf)`. The audience hash travels in
 `x-audience-sha256-bin`. Missing or mismatched audiences are rejected. There is no
 fallback to messages without an audience.
@@ -766,3 +833,22 @@ and confirms cleanup only after the owned process has exited. An Agent restart
 changes authority, so retained work needs explicit administrator recovery after
 checking the original host. A progress viewer disconnect does not cancel the Core
 run; loss of the Core-to-Agent execution stream cancels the owned Agent process.
+
+## Agent TLS and proxy boundaries
+
+Core and Agent automatically prefer X25519MLKEM768 for TLS 1.3 and retain
+classical fallback. This does not enable TLS on HTTP endpoints or change
+Direct request signatures or Edge identity proofs.
+
+Core verifies the HTTPS origin of each Direct Agent or Build Pool. Edge verifies
+the configured Core HTTPS origin on enrollment and reconnect. A TLS-terminating
+proxy presents its own certificate and controls protection of the second hop.
+Both clients check the configured DNS name or IP and retain native trust when
+a private CA bundle is supplied. HTTP remains available on isolated networks
+when the selected transport policy permits it.
+
+In `ReverseProxy` mode the Edge gRPC listener requires a trusted socket peer,
+one valid `X-Forwarded-For` chain and one `X-Forwarded-Proto: https` header.
+These checks run before Edge authentication. They do not authenticate an Agent
+or encrypt the private upstream. See the [transport guide](content/docs/operations/tls-and-secure-agent-transport.md)
+for deployment details.

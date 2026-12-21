@@ -1,4 +1,7 @@
+use super::super::protected_fields::seal;
 use super::*;
+
+const CHANNEL_COLUMNS: &str = "id,name,alertdestination,isactive,createdbyactorid,createdat";
 
 impl PostgresAlertRepository {
     pub(super) fn list_channels_impl(
@@ -9,7 +12,7 @@ impl PostgresAlertRepository {
         Box::pin(async move {
             let query = format!(
                 r#"{AUTHORIZED_CTE}
-SELECT channel.* FROM alertchannels channel
+SELECT {CHANNEL_COLUMNS} FROM alertchannels channel
 WHERE $4 OR (SELECT allowed FROM global_access) OR EXISTS (
     SELECT 1 FROM actor_scope scope
     JOIN resourceaccesses access ON access.actorid=scope.actorid
@@ -37,18 +40,24 @@ impl PostgresAlertRepository {
         id: Uuid,
     ) -> BoxFuture<'_, Result<AlertChannel, AlertError>> {
         Box::pin(async move {
-            let row = sqlx::query("SELECT * FROM alertchannels WHERE id=$1")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(storage)?
-                .ok_or(AlertError::NotFound)?;
+            let row = sqlx::query(AssertSqlSafe(format!(
+                "SELECT {CHANNEL_COLUMNS} FROM alertchannels WHERE id=$1"
+            )))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?
+            .ok_or(AlertError::NotFound)?;
             map_channel(row)
         })
     }
 }
 
 impl PostgresAlertRepository {
+    fn seal_url(&self, url: &str) -> Result<String, AlertError> {
+        seal(self.protector.as_deref(), url).map_err(|e| AlertError::Storage(e.into()))
+    }
+
     pub(super) fn create_channel_impl<'a>(
         &'a self,
         actor: ActorId,
@@ -58,7 +67,7 @@ impl PostgresAlertRepository {
             let id = Uuid::now_v7();
             let mut tx = self.pool.begin().await.map_err(storage)?;
             sqlx::query("INSERT INTO alertchannels(id,name,alertdestination,url,isactive,createdbyactorid) VALUES($1,$2,$3,$4,$5,$6)")
-                .bind(id).bind(&input.name).bind(&input.alert_destination).bind(&input.url).bind(input.is_active).bind(actor.value())
+                .bind(id).bind(&input.name).bind(&input.alert_destination).bind(self.seal_url(&input.url)?).bind(input.is_active).bind(actor.value())
                 .execute(&mut *tx).await.map_err(storage)?;
             self.commit_configuration(tx).await?;
             self.get_channel(id).await
@@ -74,16 +83,23 @@ impl PostgresAlertRepository {
     ) -> BoxFuture<'a, Result<AlertChannel, AlertError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT * FROM alertchannels WHERE id=$1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?
-                .ok_or(AlertError::NotFound)?;
+            let row = sqlx::query(AssertSqlSafe(format!(
+                "SELECT {CHANNEL_COLUMNS} FROM alertchannels WHERE id=$1 FOR UPDATE"
+            )))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?
+            .ok_or(AlertError::NotFound)?;
             let input =
                 citadel_alerts::configuration_patch::apply_channel(&map_channel(row)?, patch)?;
-            let changed = sqlx::query("UPDATE alertchannels SET name=$2,alertdestination=$3,url=$4,isactive=$5 WHERE id=$1")
-                .bind(id).bind(&input.name).bind(&input.alert_destination).bind(&input.url).bind(input.is_active)
+            let replacement = input
+                .url
+                .as_deref()
+                .map(|url| self.seal_url(url))
+                .transpose()?;
+            let changed = sqlx::query("UPDATE alertchannels SET name=$2,alertdestination=$3,url=COALESCE($4,url),isactive=$5 WHERE id=$1")
+                .bind(id).bind(&input.name).bind(&input.alert_destination).bind(replacement).bind(input.is_active)
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed == 0 {
                 return Err(AlertError::NotFound);

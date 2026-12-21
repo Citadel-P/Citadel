@@ -99,13 +99,15 @@ impl MigrationRunner {
 
     pub async fn migrate(database_url: &str) -> Result<MigrationOutcome, MigrationError> {
         let manifest = validate_manifest()?;
-        let mut connection =
-            tokio::time::timeout(CONNECTION_TIMEOUT, PgConnection::connect(database_url))
-                .await
-                .map_err(|_| MigrationError::Timeout {
-                    operation: "connection",
-                    timeout: CONNECTION_TIMEOUT,
-                })??;
+        let mut connection = tokio::time::timeout(
+            CONNECTION_TIMEOUT,
+            PgConnection::connect_with(&crate::connection_options(database_url)?),
+        )
+        .await
+        .map_err(|_| MigrationError::Timeout {
+            operation: "connection",
+            timeout: CONNECTION_TIMEOUT,
+        })??;
         crate::server_version(&mut connection).await?;
         acquire_advisory_lock(&mut connection).await?;
         sqlx::raw_sql("SET lock_timeout = '30s'; SET statement_timeout = '15min';")
@@ -384,7 +386,8 @@ mod tests {
             [
                 "0001_initial.sql",
                 "0002_secret_credentials.sql",
-                "0003_viewer_binding_read.sql"
+                "0003_viewer_binding_read.sql",
+                "0004_mfa_recovery_key.sql"
             ]
         );
         for migration in MIGRATIONS {

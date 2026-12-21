@@ -339,7 +339,7 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
             let version = i64::try_from(service.version_index).map_err(storage)?;
             sqlx::query("INSERT INTO swarmservices(id,platformid,name,description,dockername,dockerserviceid,dockerversionindex,spec,desiredspechash,lastappliedruntimehash,health,synchronizationstate,controlstate,rowversion,createdbyactorid,createdat,updatedat,autoupdatestate_lastcheckedat,autoupdatestate_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'DesiredChangesPending','Idle',0,$12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'-infinity','Unknown')")
                 .bind(new_id).bind(platform).bind(&input.name).bind(&input.description).bind(&service.name).bind(id).bind(version)
-                .bind(input.spec.to_storage_value()?).bind(input.spec.desired_hash()).bind(&service.runtime_hash).bind(health.as_str()).bind(actor.value())
+                .bind(seal_spec(None, input.spec.to_storage_value()?).map_err(storage)?).bind(input.spec.desired_hash()).bind(&service.runtime_hash).bind(health.as_str()).bind(actor.value())
                 .execute(&mut *tx).await.map_err(database_error)?;
             insert_tags(&mut tx, new_id, actor, &input.tag_ids).await?;
             sqlx::query("UPDATE swarmserviceprojections SET swarmserviceid=$3,ownership='CitadelService',ownershipdiagnostic=NULL,runningtaskcount=$4,desiredtaskcount=$5,versionindex=$6,updatestate=$7,updatemessage=$8,liveruntimehash=$9 WHERE platformid=$1 AND dockerserviceid=$2")
@@ -367,7 +367,7 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor, admin, new_id).await
+            get_authorized(None, &self.pool, actor, admin, new_id).await
         })
     }
 }

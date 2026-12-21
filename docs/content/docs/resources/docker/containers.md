@@ -23,6 +23,16 @@ Hiding Health also hides and pauses its filter; showing the column restores your
 filter selection. Expand a stack row to see its containers. Expanded stacks are
 remembered in this browser separately for each Platform; selected rows are not.
 
+Select **CPU** or **Memory** to sort by CPU percentage or working-set bytes.
+Select the same heading again to reverse the order. Stack totals sort alongside
+standalone containers, and expanded containers sort within their stack.
+Rows without a current reading appear last in either direction.
+
+Select **Ports** to sort by the number of published ports. For equal counts,
+the lowest host port breaks the tie. Select **Backup** to see failed backups
+first, followed by warnings, unprotected workloads, protected workloads, and
+workloads with no eligible storage. Unavailable coverage stays last.
+
 ## Inspect a container
 
 Open the container's detail page and choose the information you need:

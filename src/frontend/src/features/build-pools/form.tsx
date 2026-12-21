@@ -1,3 +1,4 @@
+import { Activity, CheckCheck, Clipboard, Cloud, Server, ServerCog, Terminal, Timer } from 'lucide-react';
 import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { resourceDetails } from '@/components/custom/resource-details';
 import {
@@ -13,6 +14,7 @@ import {
   ResourceControlState,
   UpdateBuildAgentPoolInput,
 } from '@/api/generated/api.types';
+import { EdgeEnrollment } from '@/components/custom/edge-enrollment';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import { ResourceResponse } from '@/api/types';
 import {
@@ -35,7 +37,6 @@ import { MonacoEditor } from '@/lib/monaco';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { RealtimeConnection } from '@/lib/realtime-connection';
-import { CheckCheck, Clipboard, KeyRound, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { BuildPoolInfoActions, invalidateBuildPoolQueries } from './actions';
@@ -278,6 +279,7 @@ function BuildPoolForm({
             : []),
           defineGroupField<BuildPoolInput>({
             id: 'state',
+            navigation: { icon: Activity },
             label: 'State',
             items: [
               defineField({
@@ -301,6 +303,7 @@ function BuildPoolForm({
         items: [
           defineGroupField<BuildPoolInput>({
             id: 'provider',
+            navigation: { icon: Server },
             label: 'Provider',
             description: 'Choose the infrastructure type that supplies builders for this pool.',
             items: [
@@ -352,6 +355,7 @@ function BuildPoolForm({
             ? [
                 defineGroupField<BuildPoolInput>({
                   id: 'direct-agent-setup',
+                  navigation: { icon: Terminal },
                   label: 'Agent Setup',
                   description:
                     mode === 'add'
@@ -382,6 +386,7 @@ function BuildPoolForm({
         items: [
           defineGroupField<BuildPoolInput>({
             id: 'timeouts',
+            navigation: { icon: Timer },
             label: 'Capacity and Timeouts',
             items: [
               defineNumberField(
@@ -499,6 +504,7 @@ function awsEc2Fields(
 ) {
   return defineGroupField<BuildPoolInput>({
     id: 'aws',
+    navigation: { icon: Cloud },
     label: 'AWS EC2 Settings',
     description: 'AWS EC2 provisioning is not supported. Saved settings are shown read-only and are preserved.',
     items: [
@@ -682,6 +688,7 @@ function selfManagedVmFields(
 
   return defineGroupField<BuildPoolInput>({
     id: 'self-managed-vm',
+    navigation: { icon: ServerCog },
     label: 'Self-managed VM Settings',
     description: 'Settings for static builder hosts that are provisioned outside Citadel.',
     items: [
@@ -720,7 +727,7 @@ function selfManagedVmFields(
               description:
                 mode === 'add'
                   ? 'Save the build pool first, then generate the Edge Agent command from this pool.'
-                  : 'This pool uses its own outbound Edge Agent connection. Generate or rotate the agent command from the saved pool.',
+                  : 'This pool uses its own outbound Edge Agent connection. Manage enrollment from the saved pool.',
               render: () => (
                 <EdgeBuildPoolEnrollmentPanel
                   poolId={poolId}
@@ -839,10 +846,6 @@ function EdgeBuildPoolEnrollmentPanel({
 }) {
   const dockerCommand = enrollment?.instructions.dockerRunCommand ?? '';
   const isSaved = mode === 'edit' && Boolean(poolId);
-  const connectionStatus = edgeStatus?.connectionStatus;
-  const isRevoked = connectionStatus === 'Revoked';
-  const hasBinding = connectionStatus ? connectionStatus !== 'PendingEnrollment' : false;
-
   if (!isSaved) {
     return (
       <div className="rounded-md border border-dashed border-border bg-muted/20 p-4 text-sm text-muted-foreground">
@@ -853,45 +856,16 @@ function EdgeBuildPoolEnrollmentPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
-          <KeyRound className="mt-0.5 size-4 text-primary" />
-          <div className="grid gap-1 text-sm">
-            <div className="font-medium">
-              {edgeStatus?.connectionStatus ?? (isEdgeStatusLoading ? 'Loading status...' : 'Pending enrollment')}
-            </div>
-            <div className="text-xs text-muted-foreground">
-              {enrollment
-                ? `Token expires ${formatDate(enrollment.expiresAtUtc)}. It is shown once.`
-                : isRevoked
-                  ? 'This build pool Edge Agent binding was revoked. Create a new build pool to enroll a fresh agent.'
-                  : edgeStatus?.enrollmentExpiresAtUtc
-                    ? `Active token expires ${formatDate(edgeStatus.enrollmentExpiresAtUtc)}. Generate a new token to show a fresh value.`
-                    : hasBinding
-                      ? `Target address: edge-build-pool://${poolId}`
-                      : 'Generate a one-time token and run the Docker command on the builder host.'}
-            </div>
-          </div>
-        </div>
-
-        <Button
-          type="button"
-          className="w-fit"
-          variant={enrollment ? 'outline' : 'default'}
-          disabled={disabled || isPending || isEdgeStatusLoading || isRevoked}
-          onClick={onRegenerate}>
-          {(isPending || isEdgeStatusLoading) && <Loader2 className="size-4 animate-spin" />}
-          {isRevoked
-            ? 'Binding Revoked'
-            : hasBinding
-              ? 'Rotate Enrollment Token'
-              : enrollment
-                ? 'Generate New Token'
-                : 'Generate Enrollment Token'}
-        </Button>
-      </div>
-
-      {enrollment && (
+      <EdgeEnrollment
+        target="build pool"
+        edgeStatus={edgeStatus}
+        enrollment={enrollment}
+        isEdgeStatusLoading={isEdgeStatusLoading}
+        isPending={isPending}
+        disabled={disabled}
+        onRegenerate={onRegenerate}
+      />
+      {enrollment && edgeStatus?.connectionStatus === 'PendingEnrollment' && (
         <EdgeCoreAddress coreUrl={enrollment.instructions.coreUrl} dockerCommand={dockerCommand}>
           {(command) => <SetupCommandEditor value={command} filename="citadel-edge-build-agent.sh" />}
         </EdgeCoreAddress>
@@ -927,11 +901,6 @@ function SetupCommandEditor({ value, filename }: { value: string; filename: stri
       />
     </div>
   );
-}
-
-function formatDate(value: unknown) {
-  if (!value) return '-';
-  return new Date(value as string).toLocaleString();
 }
 
 function normalizePoolPayload(payload: BuildPoolInput, mode: 'add' | 'edit') {

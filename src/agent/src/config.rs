@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ed25519_dalek::VerifyingKey;
+use citadel_agent_auth::VerifyingKey;
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -149,22 +149,16 @@ impl AgentConfig {
 impl DirectConfig {
     fn parse(lookup: &mut impl FnMut(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let key = required(lookup, "CITADEL_CORE_PUBLIC_KEY")?;
-        let bytes = STANDARD
+        let hub_public_key = STANDARD
             .decode(key)
             .ok()
-            .and_then(|value| <[u8; 32]>::try_from(value).ok())
+            .and_then(|bytes| VerifyingKey::from_bytes(&bytes).ok())
             .ok_or_else(|| {
                 invalid(
                     "CITADEL_CORE_PUBLIC_KEY",
-                    "must be a base64 encoded 32-byte Ed25519 public key",
+                    "must be the base64 Ed25519 + ML-DSA-44 public key from Core setup",
                 )
             })?;
-        let hub_public_key = VerifyingKey::from_bytes(&bytes).map_err(|_| {
-            invalid(
-                "CITADEL_CORE_PUBLIC_KEY",
-                "must be a valid Ed25519 public key",
-            )
-        })?;
         let audience = required(lookup, "CITADEL_AGENT_ID")?
             .parse::<uuid::Uuid>()
             .ok()

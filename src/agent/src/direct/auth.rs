@@ -12,7 +12,7 @@ use axum::{
     response::Response,
 };
 use bytes::BytesMut;
-use ed25519_dalek::{Signature, VerifyingKey};
+use citadel_agent_auth::{SIGNATURE_LEN, VerifyingKey};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use sha2::{Digest, Sha256};
@@ -33,6 +33,7 @@ pub struct Verifier {
     key: VerifyingKey,
     audience: [u8; 32],
     openings: std::sync::Arc<tokio::sync::Semaphore>,
+    waiting: tokio::sync::Semaphore,
     shutdown: tokio_util::sync::CancellationToken,
     nonces: Mutex<HashMap<[u8; 16], i64>>,
 }
@@ -43,6 +44,7 @@ impl Verifier {
             key,
             audience: Sha256::digest(audience.as_bytes()).into(),
             openings: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
+            waiting: tokio::sync::Semaphore::new(16),
             shutdown: tokio_util::sync::CancellationToken::new(),
             nonces: Mutex::new(HashMap::new()),
         }
@@ -66,21 +68,14 @@ impl Verifier {
         let timestamp = binary::<8>(metadata, "x-timestamp-bin")?;
         let nonce = binary::<16>(metadata, "x-nonce-bin")?;
         let hash = binary::<32>(metadata, "x-content-sha256-bin")?;
-        let signature = binary::<64>(metadata, "x-signature-bin")?;
+        let signature = binary::<SIGNATURE_LEN>(metadata, "x-signature-bin")?;
         if i64::from_le_bytes(timestamp).abs_diff(now) > CLOCK_SKEW as u64 {
             return Err(Status::unauthenticated("Request expired"));
         }
-        let signed = [
-            b"citadel-direct-v2\0".as_slice(),
-            &audience,
-            &timestamp,
-            &nonce,
-            method.as_bytes(),
-            &hash,
-        ]
-        .concat();
+        let signed =
+            citadel_agent_auth::direct_request(&audience, &timestamp, &nonce, method, &hash);
         self.key
-            .verify_strict(&signed, &Signature::from_bytes(&signature))
+            .verify(&signed, &signature)
             .map_err(|_| Status::unauthenticated("Invalid signature"))?;
         Ok(VerifiedOpening {
             timestamp: i64::from_le_bytes(timestamp),
@@ -226,15 +221,25 @@ async fn authenticated(
     let metadata = MetadataMap::from_headers(parts.headers.clone());
     // Reject unauthenticated callers without polling their body. The permit also
     // bounds signature verification work and aggregate opening-frame memory.
-    let _permit = verifier
-        .openings
-        .clone()
-        .try_acquire_owned()
+    // One bounded queue per Agent across all connections. Do not read bodies
+    // while waiting. The outer RPC deadline and shutdown cover admission too.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let waiting = verifier
+        .waiting
+        .try_acquire()
         .map_err(|_| Status::resource_exhausted("Too many opening requests"))?;
+    let _permit = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        verifier.openings.acquire(),
+    )
+    .await
+    .map_err(|_| Status::resource_exhausted("Too many opening requests"))?
+    .map_err(|_| Status::unavailable("Agent shutting down"))?;
+    drop(waiting);
     let verified = verifier.verify_header(&metadata, parts.uri.path(), unix_time()?)?;
     let mut stream = body.into_data_stream();
     let mut opening = BytesMut::new();
-    let size = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    let size = tokio::time::timeout_at(deadline, async {
         loop {
             if opening.len() >= 5 {
                 if opening[0] != 0 {
@@ -282,16 +287,16 @@ fn unix_time() -> Result<i64, Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
+    use citadel_agent_auth::SigningKey;
     use tonic::metadata::MetadataValue;
 
     fn signed(body: &[u8], method: &str, timestamp: i64, nonce: [u8; 16]) -> MetadataMap {
-        let key = SigningKey::from_bytes(&[42; 32]);
+        let key = SigningKey::from_bytes(&[42; 32]).unwrap();
         let timestamp = timestamp.to_le_bytes();
         let hash = Sha256::digest(body);
         let audience = Sha256::digest(b"7fb4c244-485a-4b80-9611-b29e456adf65");
         let payload = [
-            b"citadel-direct-v2\0".as_slice(),
+            b"citadel-direct-v3\0".as_slice(),
             &audience,
             &timestamp[..],
             &nonce,
@@ -305,7 +310,7 @@ mod tests {
             ("x-timestamp-bin", &timestamp[..]),
             ("x-nonce-bin", &nonce),
             ("x-content-sha256-bin", &hash),
-            ("x-signature-bin", &key.sign(&payload).to_bytes()),
+            ("x-signature-bin", &key.sign(&payload).unwrap()),
         ] {
             metadata.insert_bin(name, MetadataValue::from_bytes(bytes));
         }
@@ -313,7 +318,7 @@ mod tests {
     }
     fn verifier() -> Verifier {
         Verifier::new(
-            SigningKey::from_bytes(&[42; 32]).verifying_key(),
+            SigningKey::from_bytes(&[42; 32]).unwrap().verifying_key(),
             "7fb4c244-485a-4b80-9611-b29e456adf65",
         )
     }
@@ -341,7 +346,7 @@ mod tests {
             tonic::Code::Unauthenticated
         );
         let other = Verifier::new(
-            SigningKey::from_bytes(&[43; 32]).verifying_key(),
+            SigningKey::from_bytes(&[43; 32]).unwrap().verifying_key(),
             "7fb4c244-485a-4b80-9611-b29e456adf65",
         );
         assert!(other.verify(&metadata, method, b"payload", 1000).is_err());
@@ -390,7 +395,7 @@ mod tests {
             ("x-timestamp-bin", 8),
             ("x-nonce-bin", 16),
             ("x-content-sha256-bin", 32),
-            ("x-signature-bin", 64),
+            ("x-signature-bin", SIGNATURE_LEN),
         ] {
             for bad in [length - 1, length + 1] {
                 let mut metadata = signed(b"", "/call", 1000, [1; 16]);
@@ -440,7 +445,7 @@ mod tests {
         let m = signed(b"payload", "/call", 1000, [7; 16]);
         assert!(verifier().verify(&m, "/call", b"payload", 1000).is_ok());
         let other = Verifier::new(
-            SigningKey::from_bytes(&[42; 32]).verifying_key(),
+            SigningKey::from_bytes(&[42; 32]).unwrap().verifying_key(),
             "155a8aba-dfbb-4e56-a70a-2ad16a084b92",
         );
         assert!(other.verify(&m, "/call", b"payload", 1000).is_err());
@@ -506,6 +511,35 @@ mod tests {
         assert!(authenticated(v.clone(), request).await.is_err());
         assert_eq!(v.openings.available_permits(), 8);
     }
+    #[tokio::test(start_paused = true)]
+    async fn busy_openings_queue_briefly_and_release_waiters_on_cancellation() {
+        let v = std::sync::Arc::new(verifier());
+        let held = v.openings.clone().acquire_many_owned(8).await.unwrap();
+        let request = || {
+            let body = Body::from(bytes::Bytes::from_static(b"\0\0\0\0\x02{}"));
+            let mut request = Request::builder().uri("/call").body(body).unwrap();
+            *request.headers_mut() =
+                signed(b"{}", "/call", unix_time().unwrap(), [9; 16]).into_headers();
+            authenticated(v.clone(), request)
+        };
+        let cancelled = tokio::spawn(request());
+        let queued = tokio::spawn(request());
+        tokio::task::yield_now().await;
+        assert_eq!(v.waiting.available_permits(), 14);
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+        let remaining = v.waiting.try_acquire_many(15).unwrap();
+        assert_eq!(
+            request().await.unwrap_err().code(),
+            tonic::Code::ResourceExhausted
+        );
+        drop(remaining);
+        drop(held);
+        queued.await.unwrap().unwrap();
+        assert_eq!(v.waiting.available_permits(), 16);
+        assert_eq!(v.openings.available_permits(), 8);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn opening_timeout_oversize_and_cancellation_release_capacity() {
         use std::sync::Arc;

@@ -1,6 +1,6 @@
 //! Application notification presentation shared by every delivery transport.
 use crate::api::resources::alerts::views::alert_resource_path;
-use citadel_alerts::{AlertChannel, AlertDelivery, AlertError, AlertEvent};
+use citadel_alerts::{AlertDelivery, AlertError, AlertEvent};
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -19,7 +19,7 @@ impl LinkedAlertDelivery {
 impl AlertDelivery for LinkedAlertDelivery {
     fn send<'a>(
         &'a self,
-        channel: &'a AlertChannel,
+        url: &'a str,
         event: &'a AlertEvent,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), AlertError>> {
@@ -32,7 +32,7 @@ impl AlertDelivery for LinkedAlertDelivery {
                     path
                 ));
             }
-            self.inner.send(channel, &notification, cancellation).await
+            self.inner.send(url, &notification, cancellation).await
         })
     }
 }

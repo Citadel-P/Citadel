@@ -1,5 +1,4 @@
 use crate::AlertChannel;
-use crate::AlertChannelConfiguration;
 use crate::AlertError;
 use crate::AlertRule;
 use crate::AlertRuleConfiguration;
@@ -39,20 +38,43 @@ pub fn apply_rule(
     Ok(input)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertChannelUpdate {
+    #[serde(deserialize_with = "crate::configuration::optional_name")]
+    pub name: String,
+    pub alert_destination: String,
+    pub is_active: bool,
+    pub url: Option<String>,
+}
+
 pub fn apply_channel(
     current: &AlertChannel,
     patch: &Value,
-) -> Result<AlertChannelConfiguration, AlertError> {
-    let mut value = serde_json::to_value(AlertChannelConfiguration::from(current))
-        .map_err(|e| AlertError::Storage(e.to_string()))?;
+) -> Result<AlertChannelUpdate, AlertError> {
+    let mut value = serde_json::json!({
+        "name": current.name, "alertDestination": current.alert_destination, "isActive": current.is_active,
+    });
     apply_fields(
         &mut value,
         patch,
         &["name", "alertDestination", "url", "isActive"],
     )?;
-    let mut input: AlertChannelConfiguration = serde_path_to_error::deserialize(value)
+    if value.get("url").is_some_and(Value::is_null) {
+        return Err(AlertError::Validation("Channel URL cannot be null.".into()));
+    }
+    let mut input: AlertChannelUpdate = serde_path_to_error::deserialize(value)
         .map_err(|error| AlertError::Validation(format!("Invalid Alert Channel patch: {error}")))?;
-    input.validate()?;
+    if input.alert_destination != current.alert_destination && input.url.is_none() {
+        return Err(AlertError::Validation(
+            "Provide a new channel URL when changing the destination.".into(),
+        ));
+    }
+    crate::channels::validate_channel(
+        &mut input.name,
+        &input.alert_destination,
+        input.url.as_mut(),
+    )?;
     Ok(input)
 }
 
@@ -203,7 +225,6 @@ mod tests {
             id: Uuid::now_v7(),
             name: "channel".into(),
             alert_destination: "Generic".into(),
-            url: "https://alerts.example.test/hook".into(),
             is_active: true,
             audit: citadel_primitives::AuditMetadata {
                 created_by_actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
@@ -212,11 +233,13 @@ mod tests {
         };
         let updated = apply_channel(&current, &json!({"isActive":false})).unwrap();
         assert!(!updated.is_active);
-        assert_eq!(updated.url, current.url);
+        assert!(updated.url.is_none());
         assert_eq!(updated.name, current.name);
         for patch in [
             json!(null),
             json!({"url":null}),
+            json!({"url":"generic://receiver.test/\0"}),
+            json!({"alertDestination":"Discord"}),
             json!({"isActive":null}),
             json!({"name":["invalid"]}),
         ] {

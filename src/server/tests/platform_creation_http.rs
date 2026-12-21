@@ -189,6 +189,7 @@ async fn create_platform_enforces_authorization_and_commits_metadata_before_inve
     let socket = std::env::temp_dir().join(format!("unused-{}.sock", Uuid::now_v7()));
     let public_key =
         citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&[71; 32])
+            .unwrap()
             .public_key_base64();
     let setup = Arc::new(
         citadel_server::api::resources::platforms::views::AgentSetupView::new(

@@ -21,7 +21,7 @@ repository, also prepare a read-only token or SSH deploy key.
 1. Open **Providers → Git Repositories**.
 2. Choose **Add Git Repository**.
 3. Enter its URL and default branch and select authentication.
-4. Select **Save** and wait for the initial sync to finish.
+4. Select **Create Git Repository** and wait for the initial sync to finish.
 5. Check that the repository files and branches are available before creating a Git Stack or Build Project.
 
 Optional [On Clone / On Pull hooks](#clone-and-pull-hooks) run on Core during

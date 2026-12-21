@@ -106,3 +106,47 @@ describe('ServicesTable', () => {
     expect(within(taskRow!).getByRole('button', { name: /128.*512/ })).toBeVisible();
   });
 });
+
+it('reorders services as streamed task metrics change without a new service list', async () => {
+  const items = ['one', 'two', 'three'].map(
+    (name) =>
+      ({
+        id: name,
+        name,
+        mode: 'Replicated',
+        image: 'nginx',
+        runningTaskCount: 1,
+        desiredTaskCount: 1,
+        updateState: 'Completed',
+        ownership: SwarmServiceOwnership.Unmanaged,
+        tasks: [{ ...createSwarmTask(), id: name, serviceId: name }],
+      }) as SwarmServiceListView,
+  );
+  const view = (cpu: number) => (
+    <ServicesTable
+      items={items}
+      actions={{}}
+      isLoading={false}
+      selectable={false}
+      showActions={false}
+      taskContainers={items.slice(0, 2).map(
+        ({ name }, index) =>
+          ({
+            id: name,
+            name: `/${name}.1.${name}`,
+            state: ContainerStateStatus.Running,
+            containerStat: { cpuUsage: index ? 10 : cpu, memoryActive: index ? 256 : 32, memoryLimit: 512 },
+          }) as ContainerRuntimeView,
+      )}
+    />
+  );
+  const { user, rerender } = renderCitadel(view(30));
+  const order = () => screen.getAllByRole('link').map((link) => link.textContent);
+  await user.click(screen.getByTitle('Sort by CPU'));
+  expect(order()).toEqual(['two', 'one', 'three']);
+  rerender(view(2));
+  expect(order()).toEqual(['one', 'two', 'three']);
+  await user.click(screen.getByTitle('Sort by Memory'));
+  await user.click(screen.getByTitle('Sort by Memory'));
+  expect(order()).toEqual(['two', 'one', 'three']);
+});

@@ -1,3 +1,4 @@
+import { SlidersHorizontal } from 'lucide-react';
 import type { SectionConfig } from '@/components/custom/form-builder';
 import { ResourceOverridesField } from './overrides/resource-overrides-field';
 import { useState, useMemo } from 'react';
@@ -82,6 +83,7 @@ export function accessOverridesSection(description: string) {
         kind: 'field',
         field: {
           key: 'resourceAccesses',
+          navigation: { icon: SlidersHorizontal },
           label: 'Overrides',
           description,
           render: (value: ResourceAccessInput[] | null, set: (patch: AccessFields) => void) => (

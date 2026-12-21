@@ -7,8 +7,8 @@ mod edge;
 
 use axum::{Json, Router, body::Body, response::IntoResponse};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::{containers::v1::*, images::v1::*};
-use ed25519_dalek::{Signer, SigningKey};
 use prost::Message;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -152,7 +152,12 @@ impl Process {
             .env("DOCKER_HOST", &f.docker)
             .env(
                 "CITADEL_CORE_PUBLIC_KEY",
-                STANDARD.encode(SigningKey::from_bytes(&[42; 32]).verifying_key().as_bytes()),
+                STANDARD.encode(
+                    SigningKey::from_bytes(&[42; 32])
+                        .unwrap()
+                        .verifying_key()
+                        .as_bytes(),
+                ),
             )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -223,9 +228,10 @@ fn signed<T: Message>(value: T, method: &str) -> Request<T> {
     let hash = Sha256::digest(value.encode_to_vec());
     let audience = Sha256::digest(b"7fb4c244-485a-4b80-9611-b29e456adf65");
     let signature = SigningKey::from_bytes(&[42; 32])
+        .unwrap()
         .sign(
             &[
-                b"citadel-direct-v2\0".as_slice(),
+                b"citadel-direct-v3\0".as_slice(),
                 &audience,
                 &time[..],
                 &nonce,
@@ -234,7 +240,7 @@ fn signed<T: Message>(value: T, method: &str) -> Request<T> {
             ]
             .concat(),
         )
-        .to_bytes();
+        .unwrap();
     let mut request = Request::new(value);
     for (key, value) in [
         ("x-audience-sha256-bin", &audience[..]),

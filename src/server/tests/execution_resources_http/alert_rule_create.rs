@@ -270,7 +270,7 @@ pub(super) async fn verify(
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["name"], "Slack");
     assert_eq!(saved["alertDestination"], "Slack");
-    assert_eq!(saved["url"], "https://hooks.slack.com/services/test");
+    assert!(saved.get("url").is_none());
     assert_eq!(saved["isActive"], true);
     assert_eq!(saved["createdByActorId"], json!(admin.actor_id.value()));
     chrono::DateTime::parse_from_rfc3339(saved["createdAt"].as_str().unwrap()).unwrap();
@@ -280,13 +280,53 @@ pub(super) async fn verify(
             .fetch_one(pool)
             .await
             .unwrap();
+    assert_eq!(stored.0, "Slack");
+    assert!(stored.2);
+    let protector = test_protector();
     assert_eq!(
-        stored,
-        (
-            "Slack".into(),
-            "https://hooks.slack.com/services/test".into(),
-            true
+        protector.unprotect(&stored.1).unwrap().as_slice(),
+        b"https://hooks.slack.com/services/test"
+    );
+    let path = format!(
+        "/api/v1/alertRules/channels/{}",
+        saved["id"].as_str().unwrap()
+    );
+    for (method, body) in [
+        (Method::PATCH, Some(json!({"name":"Renamed"}))),
+        (Method::GET, None),
+    ] {
+        let response = request(app, method, &path, Some(admin.clone()), body).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let value = response_json(response).await;
+        assert!(value.get("url").is_none());
+        assert_eq!(value["name"], "Renamed");
+    }
+    let catalog = response_json(
+        request(
+            app,
+            Method::GET,
+            "/api/v1/alertRules/channels",
+            Some(admin.clone()),
+            None,
         )
+        .await,
+    )
+    .await;
+    let item = catalog["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == saved["id"])
+        .unwrap();
+    assert!(item.get("url").is_none());
+    let envelope: String = sqlx::query_scalar("SELECT url FROM alertchannels WHERE id=$1")
+        .bind(Uuid::parse_str(saved["id"].as_str().unwrap()).unwrap())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        envelope, stored.1,
+        "renaming must preserve the encrypted URL"
     );
     assert_eq!(alert_assertions::rule_set(pool).await, before_rules);
     let before_channels: i64 = sqlx::query_scalar("SELECT count(*) FROM alertchannels")

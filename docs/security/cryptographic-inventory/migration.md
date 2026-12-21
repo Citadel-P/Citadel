@@ -1,0 +1,245 @@
+# Decisions for #210
+
+[Summary](README.md) · [Mechanisms](inventory.md) · [Boundaries](trust-boundaries.md) · [Keys](keys-and-recovery.md)
+
+## Current requirements
+
+All pre-release PQC work targets one current Citadel build across Core, Agents
+and the frontend. Breaking changes are allowed. Do not add fallback readers,
+compatibility migrations or mixed-version support for earlier Citadel builds.
+Preserve applied database migrations and verify recovery of current-format
+records, including retained revisions and backups.
+
+| Classification | Evidence and consequence |
+|---|---|
+| Recovery coverage | The original assessment found two missing Stack fields. [#223](https://github.com/Citadel-P/Citadel/issues/223) extends update acceptance and checkpoint recovery to both. See [K-03](keys-and-recovery.md#k-03) and [R-02](migration.md#r-02). Standalone `restore-system` checks the field key ID before import and verifies encrypted data after commit. Functional checks remain necessary. |
+| Agent transport | [#225](https://github.com/Citadel-P/Citadel/issues/225) validates private CA bundles and requires trusted HTTPS forwarding on the reverse-proxied Edge listener. Protect the [upstream hop](trust-boundaries.md#agent-transport-paths) separately. |
+| Operator prerequisite | Default loopback HTTP, private proxy upstreams, Docker access and optional Agent TLS require a deliberately bounded network. Signed Direct openings and Edge challenges cannot keep subsequent traffic confidential. See [F-01](trust-boundaries.md#f-01) to [F-04](trust-boundaries.md#f-04). |
+| Database transport | [#224](https://github.com/Citadel-P/Citadel/issues/224) enables `sslmode=verify-full` for [Core](inventory.md#c-15) and the [PG19 tools](trust-boundaries.md#database-connections). Verification is opt-in. Test trust and client identity in both environments before moving a database outside an isolated trust boundary. |
+| Recovery and enrollment | [Custom Direct signing roots](../../content/docs/operations/control-plane-recovery.md#custom-key-sources) require a separate copy and [public key comparison](../../content/docs/operations/control-plane-recovery.md#verify-the-direct-agent-identity). A revoked ordinary Edge binding requires a [new target](../../content/docs/operations/edge-agent.md#revoke-access). See [K-04](keys-and-recovery.md#k-04) and [K-08](keys-and-recovery.md#k-08). |
+| External dependency | Swarm PKI, SSH hosts, external identity, provider grants, repository keys, signing infrastructure and license issuance have separate owners. Citadel can constrain inputs and verify responses within its own boundary. See [K-07](keys-and-recovery.md#k-07) and [K-10](keys-and-recovery.md#k-10) through [K-15](keys-and-recovery.md#k-15). |
+| Unanswered question | Deployment-specific certificate chains, execution host hygiene, actual negotiated transports and archive ages require operator evidence. [Release verification](#release-and-license-signing) covers two published versions. Obtain redacted profile information and synthetic interoperability results. |
+
+## Security changes for release notes
+
+- Core and Agent require both Ed25519 and ML-DSA-44 for Direct request
+  authentication and Edge proofs. Offline licenses require both signatures.
+  Release builds trust only the production licensing pair.
+- Citadel TLS prefers X25519MLKEM768 where supported. Peers can still
+  negotiate a classical group. A proxy negotiates each hop independently.
+- PostgreSQL clients select their own TLS providers. Database connections
+  have no hybrid exchange guarantee. Release signing remains classical.
+
+## Post-quantum readiness by purpose
+
+Prioritize exposure duration and replacement lead time. A short-lived request can carry long-lived source code, a repository password or a private configuration. A license or release signature can need verification after a signer has changed. Follow the [NIST NCCoE migration guidance](https://pages.nist.gov/nccoe-migration-post-quantum-cryptography/FAQ/) for discovery and interoperability and [NIST CSWP 39 Update 1](https://csrc.nist.gov/pubs/cswp/39/upd1/considerations-for-achieving-crypto-agility/final) for maintaining operations through a change. External references in this document were consulted 2026-12-20 and 2026-12-21. They describe design considerations. [C-01](inventory.md#c-01) and [C-02](inventory.md#c-02) describe the actual build.
+
+**Provider evidence.** In the locked `rustls-0.23.46/src/crypto/` sources, `ring/mod.rs:177` lists conventional groups. The AWS-LC default list in `aws_lc_rs/mod.rs:254` includes a hybrid group (X25519MLKEM768). The [shared TLS crate](../../../src/infrastructure/tls/Cargo.toml) enables Rustls’s `prefer-post-quantum` feature, putting this group first in the AWS-LC defaults for Core and Agent builds. Provider availability, provider selection, a peer offer and a completed handshake are four separate facts. The [Reqwest 0.13.5 builder](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html) describes selectable TLS configuration. The inventory did not measure deployed connections. Key establishment says nothing about the certificate or application signature used on the same connection.
+
+| Purpose and records | Disposition | Decision boundary and lifetime |
+|---|---|---|
+| TLS key establishment within Core and Agent, [C-01](inventory.md#c-01), [C-02](inventory.md#c-02), [C-04](inventory.md#c-04), [C-12](inventory.md#c-12), [C-13](inventory.md#c-13), [C-29](inventory.md#c-29) | **preferred by default** | [R-08](#r-08) covers signed requests, Edge sessions, trust changes and proxy termination. Actual deployment result **unverified**. |
+| External TLS and SSH including browser, OIDC, Git, KV, registry, SDK, alerts and object storage, [C-09](inventory.md#c-09), [C-10](inventory.md#c-10), [C-16](inventory.md#c-16), [C-19](inventory.md#c-19), [C-21](inventory.md#c-21) to [C-24](inventory.md#c-24), [C-30](inventory.md#c-30), [C-31](inventory.md#c-31) | **external dependency** | Both endpoints and each terminating proxy participate. Trust-store distribution, server certificates, SSH host and user keys and CLI packaging change separately. Long-lived payloads cross some of these hops. |
+| SQLx connection and protected-hop policy, [C-15](inventory.md#c-15) | **ready for evaluation** | Verify the configured database hostname and CA before evaluating a new exchange on the direct client. DBA, PG libraries, proxies and backup tools must support the chosen profile. |
+| Docker and Swarm transport, certificates and native secret distribution, [C-18](inventory.md#c-18) | **external dependency** | Daemon and cluster own node trust transitions. A local socket has no negotiated key exchange. Host access remains the decisive control. |
+| Direct and Edge application authentication, [C-12](inventory.md#c-12), [C-13](inventory.md#c-13) | **implemented** | [Protocol 3](../../agent-protocol.md#agent-signatures) requires both signatures. Replace Direct pins and enroll new Edge identities when moving from single-key deployments. |
+| OIDC tokens, TLS certificates and SSH signatures, [C-01](inventory.md#c-01), [C-09](inventory.md#c-09), [C-19](inventory.md#c-19) | **external dependency** | Coordinate supported formats, issuer metadata, certificate paths, JWK caches and trust overlap. Core's fixed ID-token accept list may also require changes. |
+| Release and offline document signatures, [C-26](inventory.md#c-26), [C-27](inventory.md#c-27) | **external dependency** for publication, **implemented** for hybrid offline licenses | Preserve verification of retained images. Offline instances need trusted license keys for their full validity and grace periods. See [R-10](#r-10). |
+| Stored application secrets, [C-06](inventory.md#c-06), [C-14](inventory.md#c-14), [C-17](inventory.md#c-17), [C-25](inventory.md#c-25), [C-32](inventory.md#c-32) | **implemented** for offline field-key rotation | [R-09](#r-09) covers current and retained records and preserves MFA recovery verification. Earlier backups and checkpoints still require their matching keys. Rotation does not change TLS key establishment. |
+| Restic repository protection, [C-24](inventory.md#c-24) | **external dependency** | Match binary, repository version and access procedure. Archive decryption and S3 TLS have separate transition schedules. |
+| Random generation, local passwords, OTP, HMAC, opaque tokens, browser drafts, hook proofs and comparison hashes, [C-03](inventory.md#c-03), [C-05](inventory.md#c-05) to [C-08](inventory.md#c-08), [C-11](inventory.md#c-11), [C-20](inventory.md#c-20), [C-28](inventory.md#c-28) | **not applicable** to public-key replacement | Maintain independent lifetime, secrecy, verification, format and revocation tests. A bearer, plain URL, checksum or local file does not acquire authenticated transport through a signature migration. |
+
+## Runtime security visibility
+
+[#228](https://github.com/Citadel-P/Citadel/issues/228) separates administrator-only [Instance → Config → Control plane security](../../content/docs/operations/instance-settings.mdx#control-plane-security) from [Platform security](../../content/docs/resources/platforms/security.mdx#connection-security) for readers of the selected Platform. The common labels are **Configured** for running policy, **Observed** for local connection evidence, **Reported** for a peer's account and **Unknown** when evidence is unavailable.
+
+| Location | Runtime evidence | Limits |
+|---|---|---|
+| Instance · API | Core's listener captures version, cipher and negotiated group once per TLS socket. The snapshot describes its own request. | Forwarded headers cannot establish a public TLS handshake. |
+| Instance · PostgreSQL | Pool TLS mode and a bounded read of the current backend's `pg_stat_ssl` row, including whether a client certificate was presented. | A database proxy may use a different upstream. No claim about dump or restore tools. |
+| Instance · Key sources | Source of the active field encryption and JWT keys. | No key contents, paths, rotation history or backup verification. |
+| Platform · Direct Agent | Configured scheme and request signing. | Tonic does not expose the negotiated group through this client. No extra probe. |
+| Platform · Edge Agent | The current authenticated session carries the listener's transport evidence and connection time. Closed or replaced sessions cannot supply a new snapshot. | No public proxy, node or Build Pool inference. The UI reads the session on mount, return to online and WebSocket reconnect. A replacement without a status transition may remain unseen until the next read. |
+
+## Recommended order
+
+These are decisions and remaining checks under [#210](https://github.com/Citadel-P/Citadel/issues/210). Scope each prerequisite to the feature that introduces the exposure. No algorithm suite, new setting or additional service is assumed.
+
+### Before a dependent feature ships
+
+| Action and affected profile | Owner, constraints and completion check |
+|---|---|
+| <a id="r-01"></a>**R-01** Extend [C-16](inventory.md#c-16) and [C-17](inventory.md#c-17) for [#167](https://github.com/Citadel-P/Citadel/issues/167). Keep provider login in Core. Bind access to the precise service, resource scope and grant. Require a verified provider connection and a protected delivery path for remote secrets. | Credentials, Bindings and connector owners. Preserve revision fences, grouped lookup, bounded cancellation and redaction. Measure requests per apply. Prove with synthetic providers that wrong scope, changed grants, redirects, refusal, timeout and missing fields stop dispatch. Check previews, activity, errors and release rows for fixture values. |
+| <a id="r-02"></a>**R-02** Cover every retained envelope before adding durable protected Stack snapshots or SOPS-derived records. The [K-03](keys-and-recovery.md#k-03) Stack gap is covered by the [update acceptance](../../../src/infrastructure/adapters/tests/instance_updates/acceptance.rs) and [checkpoint recovery](../../../src/infrastructure/adapters/src/external/updates/checkpoint/recovery_tests.rs) regression tests. | Persistence and recovery owners. Include both Stack fields with optional-value semantics and bounded scans. Check the cost of reading many retained revisions. Verify current-format fixtures with present, missing, mismatched and malformed material. Distinguish offline key checks from completed recovery. |
+| <a id="r-03"></a>**R-03** Decide which host may decrypt, edit and retain files before SOPS or [#213](https://github.com/Citadel-P/Citadel/issues/213). Define source, working copy, release and rollback semantics separately. [F-04](trust-boundaries.md#f-04) and [F-09](trust-boundaries.md#f-09). | Stacks, Agent and operator. Preserve relative paths, restrict authority to approved roots, recheck source identity before changes and bound storage. Exercise external edits, cancellation, crash cleanup, reveal, release diff, rollback and unmanage. Verify original files and running services survive detachment. No new plaintext in previews or release metadata. |
+
+### <a id="r-08"></a>R-08 · Core and Agent TLS evaluation
+
+**Decision for [#229](https://github.com/Citadel-P/Citadel/issues/229).** [Hybrid TLS key exchange](../../content/docs/operations/tls-and-secure-agent-transport.md#hybrid-tls-key-exchange) is automatic. Both services install the AWS-LC provider at startup. Core selects it before PostgreSQL admission. Classical groups remain available for interoperability. Changing key exchange leaves certificate signatures, signed Direct requests and Edge identity proofs unchanged. [C-01](inventory.md#c-01), [K-04](keys-and-recovery.md#k-04), [K-08](keys-and-recovery.md#k-08).
+
+**Service startup check, 2026-12-21.** In an isolated Linux x86-64 trial, the Instance security API and authenticated Edge Platform view reported X25519MLKEM768 with both peers preferring hybrid. Mixed peers reported X25519. With Nginx terminating TLS and opening a verified X25519 upstream, both views reported that upstream group. With a cleartext upstream in `ReverseProxy` mode, neither view attributed the public handshake to Core. A separate verified client observed hybrid and classical negotiation on the Direct Agent listener. PostgreSQL 19 used `verify-full` and a client certificate in the hybrid and classical comparisons. The reverse proxy fixture also exercised startup with `verify-ca`. The database view confirmed TLS and certificate presentation without identifying a key exchange group.
+
+**Provider selection.** At `e3b9c1c7`, an in-memory Rustls 0.23.46 comparison used fresh TLS 1.3 connections, HTTP/2 ALPN and a private CA. With that revision’s build features, even two explicitly selected AWS-LC peers negotiated X25519. Enabling `prefer-post-quantum` on that pair selected X25519MLKEM768. Both builds selected X25519 whenever either peer used ring. All eight configurations rejected an incorrect hostname and an untrusted issuer.
+
+**Agent paths.** The [Direct and Edge tests](../../../test/README.md#hybrid-tls-evaluation) passed with both the automatic preference and a test provider restricted to X25519MLKEM768 on Linux x86-64 and on Linux ARM64 under QEMU. A verified client also observed X25519MLKEM768 and X25519 on the emulated ARM64 Direct listener. Direct checked a signed inventory read, certificate errors and unsigned RPC rejection. Edge used the real intake with a disposable PostgreSQL database for Platform and Build Pool enrollment, reconnect, restart, streaming, cancellation and revocation.
+
+A separate x86-64 fixture used Core's Direct client, Edge router and listener with the Agent runtime. It compared ring with an AWS-LC process default installed before composition, hybrid first and classical groups still available. A loopback relay recorded the selected TLS 1.3 group from ServerHello. Each successful path carried signed Direct calls or Edge enrollment and authenticated reconnects with the retained identity.
+
+| Connection | Client to first TLS endpoint | Proxy to destination |
+|---|---|---|
+| Direct or Edge, ring on both sides | X25519 | No proxy |
+| Direct or Edge, ring on one side and AWS-LC on the other | X25519 | No proxy |
+| Direct or Edge, both peers using the current hybrid preference | X25519MLKEM768 | No proxy |
+| Nginx TCP passthrough with both endpoints preferring hybrid | X25519MLKEM768 | Same TLS connection |
+| Nginx with hybrid enabled and verified TLS upstream | X25519MLKEM768 | X25519MLKEM768 |
+| Nginx restricted to X25519 on ingress | X25519 | X25519MLKEM768 |
+| Nginx to Core in ReverseProxy mode | X25519MLKEM768 | Cleartext HTTP/2 |
+
+Nginx 1.31.11 used OpenSSL 3.5.10. Eight Edge Agents with distinct daemon identities enrolled concurrently through TCP passthrough and reconnected together after restart. Core's Direct TLS listener rejected forwarded headers. The private ReverseProxy listener required trusted HTTPS forwarding. After proxy certificate rotation, Edge rejected the new issuer with the old CA alone, then reconnected with overlapping trust and again with only the new CA. [Agent proxy boundaries](trust-boundaries.md#agent-transport-paths).
+
+**Local cost.** The x86-64 fixture used release-profile libraries, a loopback relay and a mock Docker endpoint. Medians below cover 40 fresh Direct channels and 20 Edge process restarts per pairing. Direct time includes channel setup and the first signed inventory response. A second request reused each channel. Edge time runs from launch to session acceptance with the saved identity. CPU is main-thread time and memory is process peak RSS sampled at acceptance. These figures include startup, scheduling and application work.
+
+| Client / server | Negotiated group | Direct | Edge restart | Edge CPU | Edge peak RSS |
+|---|---|---:|---:|---:|---:|
+| ring / ring | X25519 | 53 ms | 64 ms | 15 ms | 14.7 MiB |
+| ring / AWS-LC | X25519 | 54 ms | 64 ms | 14 ms | 14.9 MiB |
+| AWS-LC / ring | X25519 | 54 ms | 103 ms | 55 ms | 15.3 MiB |
+| AWS-LC / AWS-LC | X25519MLKEM768 | 54 ms | 104 ms | 55 ms | 15.2 MiB |
+
+The initial ClientHello and ServerHello TLS records together grew from 372 to 2,690 bytes with hybrid negotiation. The higher Edge restart cost also occurred when an AWS-LC client negotiated X25519. The comparison cannot attribute that cost to ML-KEM alone.
+
+**Remaining validation.** Profile client initialization and in-process reconnects on native hardware, including ARM64. Check external HTTPS integrations with the chosen process provider. The [PostgreSQL fixtures](README.md#open-evidence-and-review-triggers) verify CA, hostname and client certificate behavior independently of hybrid key exchange. Use [runtime security visibility](#runtime-security-visibility) to verify each observable hop separately.
+
+### Agent authentication under [#230](https://github.com/Citadel-P/Citadel/issues/230)
+
+Core and Agent use [dual signatures](https://csrc.nist.gov/Projects/post-quantum-cryptography/faqs)
+for Direct requests, Edge enrollment and reconnects. Citadel pairs Ed25519 with
+[ML-DSA-44](https://csrc.nist.gov/pubs/fips/204/final) in a fixed order.
+The 2,484-byte signature fits in one 3,312-character Base64 gRPC value.
+An isolated Linux x86-64 smoke test through Nginx with TLS and HTTP/2
+passed signed reads, stats streaming and cancellation against a Docker API fixture.
+Check total header limits on each deployed proxy. The TLS timings above
+predate this signature change.
+
+A local release-profile comparison on an Intel i7-9750H timed 2,000 pairs of
+sign and verify calls after 100 warmups on the same Direct platform-info
+message with keys already loaded. Median signing times were 35 µs for
+Ed25519 alone and 168 µs for both signatures. Median verification was about
+2.6 ms in both cases. This excludes transport, key loading and contention
+from concurrent requests. ARM64 and sustained fleet load remain unmeasured.
+
+**Direct RPC comparison.** A Linux x86-64 loopback trial compared the
+classical pair at `8e418b90` with the dual-signature pair before opening queueing was introduced. Each used the release
+Core client library and Agent in separate processes, a mock Docker endpoint
+and the same one-container inventory response. Both processes and the relay
+shared four logical CPUs on the i7-9750H. After one warmup, the relay counted
+TLS bytes in both directions. CPU seconds cover the timed calls. Peak RSS
+includes startup. CPU and RSS columns list the client first, then the Agent.
+
+| Pair and workload | Calls | p95 / p99 ms | TLS bytes | CPU s | Peak RSS KiB | Failed calls |
+|---|---:|---:|---:|---:|---:|---:|
+| Classical, pooled | 512 | 8.8 / 11.5 | 171,634 | 0.23 / 1.97 | 10,868 / 13,160 | 0 |
+| Current, pooled | 512 | 9.3 / 14.6 | 1,509,402 | 0.39 / 2.05 | 10,680 / 13,284 | 0 |
+| Classical, batches of 16 | 1,024 | 116.2 / 122.2 | 310,981 | 0.20 / 3.48 | 11,364 / 14,384 | 54 |
+| Current, batches of 16 | 1,024 | 117.8 / 143.9 | 2,988,556 | 0.50 / 3.48 | 11,800 / 14,400 | 107 |
+| Classical, fresh channels | 100 | 66.8 / 74.8 | 269,962 | 0.81 / 0.63 | 11,688 / 12,984 | 0 |
+| Current, fresh channels | 100 | 91.9 / 112.4 | 762,673 | 0.86 / 0.62 | 11,624 / 13,272 | 0 |
+
+Latency includes failed calls. In a separate current-pair run, 75 of 1,024
+calls at concurrency 16 hit the Agent's eight-opening limit. All 1,024 calls
+at concurrency eight succeeded. Scheduling and competing builds varied across
+runs. Pooled bytes grew about 8.8 times in both comparisons, while the
+relative latency and rejection rates varied. Native ARM64 remains unmeasured.
+
+The Agent now briefly queues excess openings. Core reuses the registered
+Platform channel for Direct backup items and signs each new health stream.
+Each probe on that stream still checks Docker. See [Direct authentication](../../agent-protocol.md#direct-authentication)
+for the current limits. The table above measures inventory calls before these changes.
+
+Recovery preserves the signing root. [Provisioning](../../content/docs/operations/tls-and-secure-agent-transport.md#agent-authentication)
+changes for both paths. Enrollment requires a bearer or node bootstrap in addition to the signed challenge.
+TLS certificates, license signatures and release signatures have separate owners.
+
+### Independent hardening under #210
+
+[#227](https://github.com/Citadel-P/Citadel/issues/227) adds [offline field-key rotation](../../content/docs/operations/control-plane-recovery.md#rotate-the-field-encryption-key). Core uses one active key and authenticates its identifier in each envelope. Rotation holds the Core lease and validates the rewritten database before commit. Earlier exports and checkpoints still require their matching keys. The command accepts current-format records only.
+
+| Action and affected profile | Owner, constraints and completion check |
+|---|---|
+| <a id="r-04"></a>**R-04** Verify [backup key sources](../../content/docs/operations/control-plane-recovery.md#custom-key-sources) and [Direct identity](../../content/docs/operations/control-plane-recovery.md#verify-the-direct-agent-identity) on a clean host. [K-02](keys-and-recovery.md#k-02) through [K-04](keys-and-recovery.md#k-04), [F-08](trust-boundaries.md#f-08). | Backups check the default root against the live signer. Custom signers stay external and the manifest names the required setting. With disposable 32-byte roots, `agent-public-key` distinguished the active root from a different backup copy, reproduced the pin after restoration and rejected missing or malformed files. A complete installation drill is still outstanding. |
+| <a id="r-05"></a>**R-05** Distinguish [reconnect](../../content/docs/operations/edge-agent.md#reconnects) from [replacement after revocation](../../content/docs/operations/edge-agent.md#revoke-access). [K-08](keys-and-recovery.md#k-08), [F-03](trust-boundaries.md#f-03). | Reuse the identity volume on reconnect. Revoking an enrolled identity requires a new ordinary Platform or Build Pool. Revoking only unused tokens does not. The [PostgreSQL 19 test](../../../src/infrastructure/adapters/tests/edge_transport.rs#L1081) verifies both cases and the [daemon registration check](../../../src/infrastructure/adapters/src/persistence/postgres/platforms/edge/store.rs#L1170). Measure downtime separately on the deployment. Keep Swarm node enrollment separate. |
+| <a id="r-06"></a>**R-06** Define transport guarantees per hop, starting with remote databases and remote executors. [C-04](inventory.md#c-04), [C-12](inventory.md#c-12), [C-13](inventory.md#c-13), [C-15](inventory.md#c-15). | Core, DBA and operators. Review [SQLx 0.9.0 TLS features](https://docs.rs/sqlx/0.9.0/sqlx/) and libpq independently. Preserve deliberate local profiles. Repeat the [PostgreSQL TLS test](../../../test/README.md#test-fixture-settings) for changes to SQLx, PG tools or certificate handling. Exercise both Agent directions across [each proxy path](trust-boundaries.md#agent-transport-paths), including script callbacks. Measure cold start, pool reconnect and stream overhead. |
+| <a id="r-07"></a>**R-07** Protect webhook secrets and notification channels in [C-20](inventory.md#c-20) and [C-23](inventory.md#c-23). | #226 encrypts stored fields under [K-03](keys-and-recovery.md#k-03), including retained workload snapshots. Plaintext values are unsupported. Channel responses omit the URL. PATCH preserves an omitted URL for the same destination. Delivery uses the child environment and stdin. Restrict host process access and protect earlier database exports and [F-09](trust-boundaries.md#f-09) backups. |
+| <a id="r-12"></a>**R-12** Maintain [runtime security visibility](#runtime-security-visibility) for Instance administrators and authorized Platform readers. [C-04](inventory.md#c-04), [C-12](inventory.md#c-12) to [C-15](inventory.md#c-15), [C-25](inventory.md#c-25). | Core, Agent and frontend owners. Reuse existing observations first. Add peer reporting only where needed, tied to the current session. Avoid per-render probes. Test direct TLS, passthrough, termination, re-encryption and stale sessions using fixtures. Verify roles, secret redaction, bounded refresh cost and unknown status for unseen hops. |
+
+### Stored keys and signatures
+
+| Action and affected profile | Owner, constraints and completion check |
+|---|---|
+| <a id="r-09"></a>**R-09** Rotate [K-03](keys-and-recovery.md#k-03) offline. [K-13](keys-and-recovery.md#k-13) stays under repository-owner control. | Core verifies the new key against the full database in one transaction. Allow downtime and WAL space. Rehearse restoring each retained backup with the matching key. Tests cover a late failure, retry after commit and continued MFA recovery-code verification. |
+| <a id="r-10"></a>**R-10** Prepare [release and license signing](#release-and-license-signing) independently under [#231](https://github.com/Citadel-P/Citadel/issues/231). | Release maintainers verify retained and new images against [K-14](keys-and-recovery.md#k-14). Licensing maintainers coordinate the issuer, portal and Core under [K-15](keys-and-recovery.md#k-15). |
+
+### Release and license signing
+
+**Offline licenses.** Core accepts only schema 2 with explicit capabilities.
+The private issuer and Core use the Citadel-specific protected algorithm
+`Citadel-Ed25519-ML-DSA-44-v1` with `typ=citadel-license+jws`. No installed
+licenses required conversion. There is no single-signature fallback.
+
+- The protected `kid` selects a pinned public pair. Release Core trusts the production
+  pair only. Debug builds also accept the development pair. Fixture keys are excluded from
+  Core's default trust. The public file is unpadded Base64url over the
+  32-byte Ed25519 key followed by the 1,312-byte ML-DSA-44 key.
+- Both keys sign the exact ASCII `encodedHeader.encodedPayload`. The third
+  Base64url segment contains the 64-byte Ed25519 signature followed by the
+  2,420-byte ML-DSA-44 signature. Core requires [both signatures](https://csrc.nist.gov/projects/post-quantum-cryptography/faqs)
+  before processing claims. Tests cover missing and mixed signatures, modified
+  content, unsupported algorithms, unknown IDs and incorrect lengths. A
+  [disposable issuer fixture](../../../src/infrastructure/adapters/tests/license_issuer.rs)
+  checks the real issuer format and rejection by the default trust set.
+- The verifier shares the fixed signature encoding with [Agent authentication](../../../src/infrastructure/agent-auth/src/signatures.rs).
+  License issuance uses separate roots and derivation labels. A change to either
+  format must keep the other protocol's fixtures passing.
+- For rotation, distribute each new public pair to Core and the portal before
+  issuance. Retain the prior pair through its last valid grace period. Back up
+  the encrypted issuer root separately from its password, archive and registry.
+
+An isolated Rust fixture with disposable keys produced a 3,904-byte Team
+document including a 3,312-character signature segment. Core limits documents
+to 65,536 bytes. The fixture rejected each signature alone, mutations to either
+signature and a changed message. Median verification took about 2.2 ms across
+1,000 optimized runs after 100 warmups on an Intel i7-9750H with loaded keys.
+This measurement excludes parsing, issuer execution and storage.
+
+**Release images.** Keep keyless [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/)
+with the current public Sigstore service. Release signing remains classical.
+[Sigstore’s roadmap](https://blog.sigstore.dev/pqc-sigstore/) targets a separate
+production PQC service and trust root for mid-2027. Revisit this decision when
+both clients support that service. Follow the [release checks](../../release-publication.md#image-signature-checks)
+before changing signing policy.
+
+On 2026-12-21, the [CI installer](../../../.github/workflows/ci.yml) default
+(Cosign 2.5.2) and the [distribution package](../../../src/tools/container/install-server-deps.sh)
+in a local Core build (3.0.6) verified the Core and Agent digests on GHCR and
+Docker Hub for [v0.2.0](https://github.com/Citadel-P/Citadel/releases/tag/v0.2.0)
+and [v0.1.11](https://github.com/Citadel-P/Citadel/releases/tag/v0.1.11).
+All 16 checks passed. Both clients rejected the wrong workflow tag, wrong
+issuer and an unsigned digest for v0.2.0 Core on GHCR. Candidate tests used
+fixtures. A newly signed candidate still needs verification in the release workflow.
+
+### Monitor or clarify
+
+| Action and affected profile | Owner, constraints and completion check |
+|---|---|
+| <a id="r-11"></a>**R-11** Track external peer support and installation provenance across [F-05](trust-boundaries.md#f-05) to [F-11](trust-boundaries.md#f-11). | Operators and release owners. Record versions and trust behavior for proxies, Docker, provider clients, restic, Shoutrrr, helper images and Cosign. Compare manual install with [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/). Confirm actual packaging, network/offline requirements and startup cost using disposable builds before claiming parity. |
+
+## Implications for upcoming features
+
+No shipped provider entry, decryption integration or matching settings for these three products were found in tracked `src` or `deploy`. The provider path today is [src/secret\_providers.rs](../../../src/features/bindings/src/secret_providers.rs) and [connectors/vault.rs](../../../src/infrastructure/adapters/src/connectors/vault.rs). Current [service/adoption.rs](../../../src/features/stacks/src/service/adoption.rs) and [stacks/web-editor.md](../../../docs/content/docs/resources/stacks/web-editor.md) cover import or managed files. In-place ownership of externally edited projects is proposed separately. The decisions below concern future designs.
+
+| Proposal | Reuse | New sensitive inputs and boundary | Required decision |
+|---|---|---|---|
+| Infisical | [C-16](inventory.md#c-16), [C-17](inventory.md#c-17), [F-04](trust-boundaries.md#f-04) | Service identity, project, environment, path and key scope at provider | [R-01](migration.md#r-01). Confirm authentication lifetime, scope and version semantics. Resolve on apply without persisting fetched values. |
+| Doppler | [C-16](inventory.md#c-16), [C-17](inventory.md#c-17), [F-04](trust-boundaries.md#f-04) | Service credential, project/config selection and key at provider | [R-01](migration.md#r-01). Bind credential to intended config, verify requested key and define rotation on next apply. No automatic redeploy assumed. |
+| SOPS | [F-04](trust-boundaries.md#f-04), [K-03](keys-and-recovery.md#k-03) where local storage is needed | Encrypted source, recipient metadata, private identity or key-service permission and transient decrypted files | [R-03](migration.md#r-03). Decide Core versus executor custody, access to prior recipients and plaintext lifetime through failure. Apply [R-02](migration.md#r-02) if introducing durable protected records. |
+| Host filesystem Stacks | [F-04](trust-boundaries.md#f-04), [F-09](trust-boundaries.md#f-09), [K-11](keys-and-recovery.md#k-11) | Host files and private env, remote edit authority, execution copies and retained release snapshots | [R-03](migration.md#r-03). Define conflict and restore policy, decide whether rollback changes the source, and apply [R-02](migration.md#r-02) for protected snapshots. |

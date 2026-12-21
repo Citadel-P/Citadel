@@ -11,7 +11,7 @@ Search by name, destination, resource type, method or ID. Combine **Tag**, **Res
 
 1. Select **Add Credential** and give the login a name that describes its purpose, such as `acme-pull` or `acme-publisher`. The optional description supports Markdown.
 2. Under **Destination and access**, set **Resource type** to **Git Repository** or **Container Registry**, then choose a **Method**. Enter the destination unless Citadel supplies a fixed host.
-3. Enter the login details and select **Save**. You can also select **Create credential** from a Git repository or container registry form. Cancelling that form leaves the saved credential available.
+3. Enter the login details and select **Create Credential**. You can also select **Create credential** from a Git repository or container registry form. Cancelling that form leaves the saved credential available.
 4. Select the credential on each compatible resource. Grant the upstream identity only the rights that resource needs.
 
 | Method | What to provide |

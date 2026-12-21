@@ -3,13 +3,33 @@ import { resourceQueryKey } from '@/api/dispatch';
 import { hashKey, replaceEqualDeep, useQueryClient, type Query } from '@tanstack/react-query';
 import { useCallback, useContext } from 'react';
 import { RealtimeContext } from '@/lib/context/realtime-context';
-import type { KnownResourceName, ResourceArgs } from '@/api/types';
+import type { KnownResourceName, ResourceResponse, UseReadArgs } from '@/api/types';
+import { useRead } from '@/lib/hooks';
 
-// Another observer can start or supersede the shared request between renders.
-export function useCurrentRead<K extends KnownResourceName>(operation: K, args?: Partial<ResourceArgs<K>>) {
+// React Query updates its cache before notifying observers. An event in that
+// gap must apply to the completed read, even after its promise has been released.
+export function useCollectionQuery<K extends KnownResourceName>(
+  operation: K,
+  args?: NoInfer<UseReadArgs<K>>,
+  options: {
+    enabled?: boolean;
+    staleTime?: number;
+    structuralSharing?: ReturnType<typeof useCollectionStructuralSharing>;
+  } = {},
+) {
+  const query = useRead(operation, args, options);
   const client = useQueryClient();
   const key = hashKey(resourceQueryKey(operation, args));
-  return useCallback(() => client.getQueryCache().get(key)?.promise, [client, key]);
+  const currentRead = useCallback(() => {
+    const cached = client.getQueryCache().get<ResourceResponse<K>>(key);
+    const state = cached?.state;
+    return {
+      promise: cached?.promise,
+      data: state?.data,
+      successfulRead: state?.status === 'success' && state.fetchStatus === 'idle' ? state.dataUpdatedAt : undefined,
+    };
+  }, [client, key]);
+  return { query, currentRead, enabled: options.enabled };
 }
 
 // These lists keep live rows separately. A fallback GET must replace them even

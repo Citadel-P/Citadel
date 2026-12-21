@@ -443,3 +443,21 @@ describe('network list', () => {
     expect(networkUsageLabel(network({ isStale: true }))).toBe('Unknown');
   });
 });
+
+it('sorts network usage numerically and keeps unknown usage last', async () => {
+  const attachment = { endpointId: null, ipV4Address: null, ipv6Address: null, macAddress: null, name: null };
+  const items = [10, 0, 2].map((n) =>
+    network({
+      id: String(n),
+      name: `net-${n}`,
+      containers: Object.fromEntries(Array.from({ length: n }, (_, i) => [i, attachment])),
+    }),
+  );
+  renderTable([network({ name: 'stale', isStale: true }), ...items]);
+  const user = userEvent.setup();
+  const names = () => screen.getAllByRole('button', { name: /Show network details for/ }).map((button) => button.title);
+  await user.click(screen.getByTitle('Sort by Used by'));
+  expect(names()).toEqual(['net-0', 'net-2', 'net-10', 'stale']);
+  await user.click(screen.getByTitle('Sort by Used by'));
+  expect(names()).toEqual(['net-10', 'net-2', 'net-0', 'stale']);
+});

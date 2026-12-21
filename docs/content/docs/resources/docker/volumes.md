@@ -10,12 +10,15 @@ they are not available in the volume browser.
 A shield beside the name identifies Citadel system storage. Use the **Backup** filter
 to find volumes by backup status.
 
+Select **Size** to sort by bytes. Volumes with an unknown size stay last in
+both directions. Select **Backup** to see failures and warnings first.
+
 ## Create and attach a volume
 
 1. On an online Platform, select **Add Volume**.
 2. Enter a name such as `app-data`. Keep the **local** driver unless your storage
    setup requires another installed Docker volume driver.
-3. Select **Save** and check that the volume appears in the list.
+3. Select **Create Volume** and check that the volume appears in the list.
 4. Add a mount to your Deployment, such as `app-data:/data`, then save and deploy
    or redeploy it. Use the data path required by your application.
 

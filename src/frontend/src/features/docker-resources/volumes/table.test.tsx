@@ -268,3 +268,29 @@ it.each([
     data.swarm = false;
   }
 });
+
+it('orders volumes by the selected column and keeps unknown sizes last', async () => {
+  const items = [
+    { ...volume('a', BackupCoverageStatus.Protected), driver: 'zfs', usageData: { size: 10, refCount: 0 } },
+    {
+      ...volume('b', BackupCoverageStatus.Failed),
+      scope: 'global',
+      createdAt: '2026-10-12T00:00:00Z',
+      usageData: { size: 2, refCount: 0 },
+    },
+    { ...volume('c'), driver: 'btrfs', createdAt: '2026-10-13T00:00:00Z', usageData: { size: -1, refCount: 0 } },
+  ];
+  const { user } = renderCitadel(<VolumesTable items={items} actions={{}} isLoading={false} />);
+  const order = () => screen.getAllByRole('button', { name: 'Show volume details' }).map((button) => button.title);
+  for (const [column, expected] of [
+    ['Driver', ['c', 'b', 'a']],
+    ['Scope', ['b', 'a', 'c']],
+    ['Created', ['b', 'c', 'a']],
+    ['Backup', ['b', 'a', 'c']],
+    ['Size', ['b', 'a', 'c']],
+    ['Size', ['a', 'b', 'c']],
+  ] as const) {
+    await user.click(screen.getByTitle(`Sort by ${column}`));
+    expect(order(), column).toEqual(expected);
+  }
+});

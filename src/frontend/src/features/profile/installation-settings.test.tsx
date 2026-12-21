@@ -5,7 +5,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { createQueryClient } from '@/query-client-wrapper';
 import { InstanceSettingsForm } from '../instance/settings';
-import { instanceSettings } from '@/test/factories/instance';
+import { instanceSecurity, instanceSettings } from '@/test/factories/instance';
 import { UpdateCheckSettings } from '../updates/config';
 import { useRead } from '@/lib/hooks';
 
@@ -30,6 +30,7 @@ const defaults = instanceSettings();
 
 beforeEach(() => {
   server.use(
+    http.get('http://localhost/api/v1/instance/security', () => HttpResponse.json(instanceSecurity)),
     http.get('http://localhost/api/v1/instance/database-connections', () =>
       HttpResponse.json({ maximum: 3, open: 2, borrowed: 1, idle: 1, sharedBuffersBytes: 67108864 }),
     ),

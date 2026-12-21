@@ -1,12 +1,12 @@
 import { selectionColumn } from '@/components/custom/resource-columns';
 import { ByteSize } from '@/features/tags/components';
 import { ImageReferenceDialog, type ImageReferenceAction } from './reference-actions';
-import { ImageUpdateStatus } from './update-status';
+import { ImageUpdateStatus, imageUpdateSummary } from './update-status';
 import { ImageUsedBy } from './used-by';
 import { DataTable } from '@/components/ui/data-table';
 import { ImageView, PlatformType, ResourceControlState } from '@/api/generated/api.types';
 import SortableCell from '@/components/custom/sortable-cell';
-import { StockFeatures, ColumnDef, type CellContext } from '@tanstack/react-table';
+import { StockFeatures, ColumnDef, sortFn_basic, type CellContext } from '@tanstack/react-table';
 import { truncate } from '@/lib/truncate';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -18,7 +18,7 @@ import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { RowActionMenu } from '@/components/custom/dropdown-with-dialog';
 import { Timestamp } from '@/components/custom/timestamp';
-import type { DateTimeFormatter } from '@/lib/date-time';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { usePlatformContext } from '@/lib/context/app-context';
 import { createNodeResourceColumn } from '@/components/custom/node-resource-column';
@@ -93,10 +93,10 @@ const columns = (
 ): ColumnDef<StockFeatures, ImageView>[] => [
   selectionColumn<ImageView>('Select image'),
   {
-    accessorKey: 'name',
+    id: 'name',
+    accessorFn: (image) => imageTags(image)[0] ?? (image.name || '<none>'),
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,
     cell: ({ row }) => <ImageNameRow image={row.original} />,
-    sortFn: (rowA: any, rowB: any): number => rowA.original?.name?.localeCompare(rowB.original?.name),
   },
   ...(showNode ? [createNodeResourceColumn<ImageView>()] : []),
   {
@@ -114,33 +114,41 @@ const columns = (
   },
   {
     id: 'updateStatus',
-    header: () => <span>Update status</span>,
+    accessorFn: (image) => imageUpdateSummary(image.updates).label,
+    header: ({ column }) => <SortableCell cellName="Update status" column={column} />,
     cell: ImageUpdateStatusCell,
   },
   {
     id: 'usedBy',
-    header: () => <span>Used by</span>,
+    accessorFn: ({ usedBy }) =>
+      usedBy ? usedBy.containers + usedBy.stacks + usedBy.deployments + usedBy.swarmServices : undefined,
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
+    header: ({ column }) => <SortableCell cellName="Used by" column={column} />,
     cell: ({ row }) => <ImageUsedBy image={row.original} />,
   },
   {
     id: 'registry',
-    accessorKey: 'registry',
+    accessorFn: (image) => image.registry?.name,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Container Registry" column={column} />,
     cell: ({ row }) => <RegistryDisplay registry={row.original.registry ?? undefined} />,
-    sortFn: (rowA: any, rowB: any): number => rowA.original.registry?.name?.localeCompare(rowB.original.registry?.name),
   },
   {
     id: 'created',
-    accessorKey: 'createdAt',
+    accessorFn: (image) => parseCitadelDate(image.createdAt)?.getTime(),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Created" column={column} />,
     cell: ({ row }) => <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />,
-    sortFn: (rowA, rowB) => (rowA.original.createdAt < rowB.original.createdAt ? 1 : -1),
   },
   {
-    accessorKey: 'size',
+    id: 'size',
+    accessorFn: (image) => (image.size >= 0 ? image.size : undefined),
+    sortFn: sortFn_basic,
+    sortUndefined: 'last',
     header: ({ column }) => <SortableCell cellName="Size" column={column} />,
     cell: ({ row }) => <ByteSize value={row.original.size} />,
-    sortFn: (rowA, rowB) => (rowA.original.size < rowB.original.size ? 1 : -1),
   },
   {
     id: 'actions',
@@ -157,9 +165,11 @@ const columns = (
   },
 ];
 
+const imageTags = (image: ImageView) => [...new Set(image.tags.filter((tag) => tag && !tag.includes('<')))];
+
 const ImageNameRow = ({ image }: { image: ImageView }) => {
   const { platformId } = useParams<{ platformId: string }>();
-  const tags = [...new Set(image.tags.filter((tag) => tag && !tag.includes('<')))];
+  const tags = imageTags(image);
   const reference = tags[0];
   const tagSeparator = reference && !reference.includes('@') ? reference.lastIndexOf(':') : -1;
   const hasTag = !!reference && tagSeparator > reference.lastIndexOf('/');

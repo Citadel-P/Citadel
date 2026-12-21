@@ -13,3 +13,25 @@ test('sidebar navigation reaches resource pages and nested configuration', async
   await expect(page).toHaveURL(/\/tags$/);
   await expect(page.getByRole('button', { name: 'Add Tag' })).toBeVisible();
 });
+
+test('form actions follow the sections and the sidebar stays put at the end of the page', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/deployments/add');
+  const sections = page.getByRole('navigation', { name: 'Form sections' });
+  const last = sections.getByRole('link').last();
+  await expect(last).toBeVisible();
+
+  const root = page.locator('#main-scroll-container');
+  await root.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 100; });
+  const before = await sections.evaluate((el) => el.getBoundingClientRect().top);
+  await root.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(last).toHaveAttribute('aria-current', 'location');
+  expect(await sections.evaluate((el) => el.getBoundingClientRect().top)).toBeCloseTo(before, 0);
+
+  const create = page.getByRole('button', { name: 'Create Deployment', exact: true });
+  await expect(create).toBeInViewport();
+  const gap = await create.evaluate((el) => el.getBoundingClientRect().top)
+    - await last.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThan(40);
+});

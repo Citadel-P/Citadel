@@ -1,3 +1,4 @@
+import { HelpCircle, Settings2, SlidersHorizontal, Tags, Type } from 'lucide-react';
 import { useState } from 'react';
 import { usePlatformContext } from '@/lib/context/app-context';
 import { useMutate } from '@/lib/hooks';
@@ -8,7 +9,6 @@ import { FieldInput } from '@/components/custom/form-builder';
 import { CreateVolumeInput, PlatformType } from '@/api/generated/api.types';
 import { Constants } from '@/lib/constants';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { HelpCircle } from 'lucide-react';
 import { KeyValuePairInput, type KVPair } from '@/components/custom/key-value-pair-input';
 
 type VolumeFormInput = Omit<CreateVolumeInput, 'labels' | 'options'> & { labels?: KVPair[]; options?: KVPair[] };
@@ -48,6 +48,7 @@ export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
       items: [
         defineField({
           key: 'name',
+          navigation: { icon: Type },
           label: 'Name',
           description: `The new volume's name. If not specified, Docker generates a name.`,
           validate: (v) =>
@@ -67,6 +68,7 @@ export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
 
         defineField({
           key: 'driver',
+          navigation: { icon: Settings2 },
           label: 'Driver',
           description: isSwarmPlatform
             ? 'Use local for node-local storage, or enter an installed shared-storage volume plugin. Docker does not provide a volume driver named swarm.'
@@ -89,6 +91,7 @@ export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
       items: [
         defineField({
           key: 'labels',
+          navigation: { icon: Tags },
           label: 'Labels',
           description: 'User-defined key/value metadata.',
           render: (value, set) => (
@@ -104,6 +107,7 @@ export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
 
         defineField({
           key: 'options',
+          navigation: { icon: SlidersHorizontal },
           label: 'Driver Options',
           description: (
             <div className="flex flex-row gap-1 items-center text-sm text-muted-foreground">

@@ -72,13 +72,16 @@ fn validate_operations(inventory: &str) -> Result<(), String> {
         if (request.as_str(), response.as_str(), stream) != (cells[1], cells[2], cells[3]) {
             return Err(format!("RPC shape changed: {}", cells[0]));
         }
-        if commands.remove(cells[4]).as_deref() != Some(cells[5]) {
+        if cells[0] == "citadel.platforms.v1.PlatformService/StreamHealth" {
+            if cells[4..7] != ["Direct only", "—", "—"] {
+                return Err("StreamHealth must remain Direct only".into());
+            }
+        } else if commands.remove(cells[4]).as_deref() != Some(cells[5]) {
             return Err(format!(
                 "unknown, duplicate or renumbered command: {}",
                 cells[4]
             ));
-        }
-        if !matches!(
+        } else if !matches!(
             cells[6],
             "allowed" | "denied" | "helper-only" | "restore-only"
         ) {
@@ -127,6 +130,10 @@ fn inventory_gate_rejects_missing_duplicate_and_changed_operations() {
     assert!(validate_operations(&INVENTORY.replacen("| unary |", "| server |", 1)).is_err());
     assert!(validate_operations(&INVENTORY.replacen("| 10 |", "| 999 |", 1)).is_err());
     assert!(
+        validate_operations(&INVENTORY.replace("| Direct only |", "| PLATFORM_CHECK_HEALTH |"))
+            .is_err()
+    );
+    assert!(
         validate_operations(&INVENTORY.replacen("| CONTAINER_LIST |", "| UNKNOWN |", 1)).is_err()
     );
 }
@@ -147,7 +154,7 @@ fn edge_connection_remains_bidirectional_and_separate_from_commands() {
     assert_eq!(connect.input_type(), ".citadel.edge.v1.AgentEnvelope");
     assert_eq!(connect.output_type(), ".citadel.edge.v1.CoreEnvelope");
     assert!(connect.client_streaming() && connect.server_streaming());
-    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 3);
 }
 
 fn assignments(template: &str) -> BTreeMap<&str, &str> {

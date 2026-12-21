@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ChevronDown, LoaderCircle, Plug, RefreshCw, Tags } from 'lucide-react';
+import { ChevronDown, ClipboardList, Link2, LoaderCircle, LogIn, Plug, RefreshCw, Shield, Tags } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -29,6 +29,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { CitadelIcons } from '@/lib/icons';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { useMutate } from '@/lib/hooks';
@@ -234,13 +235,16 @@ export function CredentialForm(props: Props) {
       {vault && (
         <div className="grid gap-2">
           <Label htmlFor="vault-mount">Mount path</Label>
-          <FieldInput
+          <Input
             id="vault-mount"
             value={current.mountPath}
             placeholder="secret"
-            onChange={(mountPath) => set({ mountPath, redirect: false })}
+            aria-describedby="vault-mount-help"
+            onChange={(event) => set({ mountPath: event.target.value, redirect: false })}
           />
-          <p className="text-xs text-muted-foreground">KV v2 mount only. Leave out /v1 and /data.</p>
+          <p id="vault-mount-help" className="text-xs text-muted-foreground">
+            KV v2 mount only. Leave out /v1 and /data.
+          </p>
         </div>
       )}
       {http && <HttpConfirmation checked={current.confirmed} onChange={(confirmed) => set({ confirmed })} />}
@@ -444,6 +448,7 @@ export function CredentialForm(props: Props) {
     items.push(
       defineGroupField<FormValues>({
         id: 'details',
+        navigation: { icon: ClipboardList },
         label: 'Credential details',
         items: [
           defineField({
@@ -478,6 +483,7 @@ export function CredentialForm(props: Props) {
       }),
       defineGroupField<FormValues>({
         id: 'access',
+        navigation: { icon: Shield },
         label: 'Destination and access',
         items: [
           defineRowField({
@@ -543,6 +549,7 @@ export function CredentialForm(props: Props) {
       defineField({
         key: 'loginReady',
         id: 'login',
+        navigation: { icon: LogIn },
         label: 'Login',
         required: true,
         persistDraft: false,
@@ -555,6 +562,7 @@ export function CredentialForm(props: Props) {
     items.push(
       defineField({
         id: 'authentication',
+        navigation: { icon: CitadelIcons.Credential },
         key: 'method',
         label: 'Authentication',
         labelSuffix: (
@@ -586,6 +594,7 @@ export function CredentialForm(props: Props) {
       }),
       defineField({
         id: 'linked-resources',
+        navigation: { icon: Link2 },
         key: 'visibleUses',
         label: 'Linked resources',
         labelSuffix: <Badge variant="secondary">{resource.visibleUses} visible</Badge>,

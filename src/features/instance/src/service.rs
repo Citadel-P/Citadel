@@ -349,6 +349,16 @@ impl InstanceService {
         self.installation_settings().await
     }
 
+    pub async fn database_security(
+        &self,
+        principal: &ActorPrincipal,
+    ) -> Result<crate::DatabaseSecurity, InstanceError> {
+        if !principal.is_administrator() {
+            return Err(InstanceError::Forbidden);
+        }
+        Ok(self.repository.database_security().await)
+    }
+
     pub async fn database_connections(
         &self,
         principal: &ActorPrincipal,

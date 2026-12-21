@@ -1,48 +1,26 @@
 use std::collections::{BTreeMap, BTreeSet};
-
 use std::sync::Arc;
 
-use base64::Engine;
-
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
-
-use citadel_licensing::LicenseVerifier;
-
-use citadel_licensing::LicenseError;
-
+// Only the verifier is shared. License keys and signed messages are independent.
+use citadel_agent_auth::VerifyingKey;
 use citadel_licensing::{
-    CURRENT_LICENSE_SCHEMA, CitadelInstanceIdentity, LEGACY_BUSINESS_EDITION,
-    LEGACY_LICENSE_SCHEMA, LICENSE_AUDIENCE, LICENSE_ISSUER, LICENSE_PRODUCT, LicenseCapability,
-    LicensePayload, LicenseStatus, LicenseVerificationResult, VerifiedLicense,
+    CURRENT_LICENSE_SCHEMA, CitadelInstanceIdentity, LICENSE_AUDIENCE, LICENSE_ISSUER,
+    LICENSE_PRODUCT, LicenseCapability, LicenseError, LicensePayload, LicenseStatus,
+    LicenseVerificationResult, LicenseVerifier, TEAM_EDITION, VerifiedLicense,
 };
-
-use ed25519_dalek::pkcs8::DecodePublicKey;
-
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-
 use serde::Deserialize;
-
 use sha2::{Digest, Sha256};
-
 use uuid::Uuid;
 
 const MAX_LICENSE_BYTES: usize = 64 * 1024;
-
 const MAX_JSON_DEPTH: usize = 16;
-
 const LICENSE_TYPE: &str = "citadel-license+jws";
-
-const LICENSE_ALGORITHM: &str = "Ed25519";
-
-const PRODUCTION_KEY: &str = r#"-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEA1lCChB1fwbhdK3a844AtpzUfCeGwn+o8+Al+OOHrCGQ=
------END PUBLIC KEY-----"#;
-
-const DEVELOPMENT_KEY: &str = r#"-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEA0soUgSf8Bu4xvD4/BgKfxUyqreZRuYnYi8n/HqejyfE=
------END PUBLIC KEY-----"#;
+const LICENSE_ALGORITHM: &str = "Citadel-Ed25519-ML-DSA-44-v1";
+const PRODUCTION_KEY: &str = include_str!("production.pub");
+#[cfg(any(debug_assertions, test))]
+const DEVELOPMENT_KEY: &str = include_str!("development.pub");
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,39 +31,45 @@ struct ProtectedHeader {
 }
 
 #[derive(Clone)]
-pub struct Ed25519LicenseVerifier {
+pub struct HybridLicenseVerifier {
     keys: Arc<BTreeMap<String, VerifyingKey>>,
 }
 
-impl Default for Ed25519LicenseVerifier {
+impl Default for HybridLicenseVerifier {
     fn default() -> Self {
-        Self::from_public_key_pems([
+        Self::from_public_keys([
             ("citadel-license-2026-01", PRODUCTION_KEY),
+            #[cfg(debug_assertions)]
             ("citadel-license-dev-2026-02", DEVELOPMENT_KEY),
         ])
         .expect("embedded Citadel license public keys are valid")
     }
 }
 
-impl Ed25519LicenseVerifier {
-    pub fn from_public_key_pems<'a>(
+impl HybridLicenseVerifier {
+    pub fn from_public_keys<'a>(
         keys: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<Self, LicenseError> {
-        let keys = keys
-            .into_iter()
-            .map(|(id, pem)| {
-                VerifyingKey::from_public_key_pem(pem)
-                    .map(|key| (id.to_owned(), key))
-                    .map_err(|_| LicenseError::InvalidKey)
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        let mut trusted = BTreeMap::new();
+        for (id, encoded) in keys {
+            if id.trim().is_empty() || id.len() > 128 {
+                return Err(LicenseError::InvalidKey);
+            }
+            let bytes = URL_SAFE_NO_PAD
+                .decode(encoded.trim())
+                .map_err(|_| LicenseError::InvalidKey)?;
+            let key = VerifyingKey::from_bytes(&bytes).map_err(|_| LicenseError::InvalidKey)?;
+            if trusted.insert(id.to_owned(), key).is_some() {
+                return Err(LicenseError::InvalidKey);
+            }
+        }
         Ok(Self {
-            keys: Arc::new(keys),
+            keys: Arc::new(trusted),
         })
     }
 }
 
-impl LicenseVerifier for Ed25519LicenseVerifier {
+impl LicenseVerifier for HybridLicenseVerifier {
     fn verify(
         &self,
         raw_license: &str,
@@ -102,10 +86,12 @@ fn verify_license(
     now: DateTime<Utc>,
     keys: &BTreeMap<String, VerifyingKey>,
 ) -> LicenseVerificationResult {
+    if raw_license.len() > MAX_LICENSE_BYTES {
+        return invalid("LICENSE_INVALID", "The license format is invalid.");
+    }
     let normalized = raw_license
         .trim_matches(|character| matches!(character, ' ' | '\t' | '\r' | '\n' | '\x0c'));
     if normalized.is_empty()
-        || normalized.len() > MAX_LICENSE_BYTES
         || !normalized.is_ascii()
         || normalized.chars().any(char::is_whitespace)
     {
@@ -142,7 +128,7 @@ fn verify_license(
             "The license protected type is not supported.",
         );
     }
-    if header.kid.is_empty() || header.kid.len() > 128 {
+    if header.kid.trim().is_empty() || header.kid.len() > 128 {
         return invalid("LICENSE_INVALID", "The license signing key ID is invalid.");
     }
     let Some(verifying_key) = keys.get(&header.kid) else {
@@ -158,16 +144,10 @@ fn verify_license(
             "The license signature is invalid.",
         );
     };
-    let Ok(signature) = Signature::from_slice(&signature_bytes) else {
-        return invalid(
-            "LICENSE_INVALID_SIGNATURE",
-            "The license signature is invalid.",
-        );
-    };
     if verifying_key
         .verify(
             format!("{header_segment}.{payload_segment}").as_bytes(),
-            &signature,
+            &signature_bytes,
         )
         .is_err()
     {
@@ -188,10 +168,7 @@ fn verify_license(
     let Ok(payload) = serde_json::from_slice::<LicensePayload>(&payload_bytes) else {
         return invalid("LICENSE_INVALID", "The license payload is invalid.");
     };
-    if !matches!(
-        payload.schema,
-        LEGACY_LICENSE_SCHEMA | CURRENT_LICENSE_SCHEMA
-    ) {
+    if payload.schema != CURRENT_LICENSE_SCHEMA {
         return failure(
             LicenseStatus::UnsupportedSchema,
             "LICENSE_UNSUPPORTED_SCHEMA",
@@ -226,15 +203,10 @@ fn verify_license(
 }
 
 fn validate_payload(payload: &LicensePayload) -> Result<(), &'static str> {
-    let supported_edition = match payload.schema {
-        LEGACY_LICENSE_SCHEMA => payload.edition == LEGACY_BUSINESS_EDITION,
-        CURRENT_LICENSE_SCHEMA => matches!(payload.edition.as_str(), "Team" | "Enterprise"),
-        _ => false,
-    };
     if payload.product != LICENSE_PRODUCT
         || payload.issuer != LICENSE_ISSUER
         || payload.audience != LICENSE_AUDIENCE
-        || !supported_edition
+        || !matches!(payload.edition.as_str(), TEAM_EDITION | "Enterprise")
         || payload.license_id.trim().is_empty()
         || payload.license_id.len() > 128
         || payload
@@ -264,9 +236,6 @@ fn validate_payload(payload: &LicensePayload) -> Result<(), &'static str> {
     }) {
         return Err("The license capabilities are invalid.");
     }
-    if payload.schema == LEGACY_LICENSE_SCHEMA && payload.limits.values().any(|limit| *limit < 0) {
-        return Err("The legacy license limits are invalid.");
-    }
     Ok(())
 }
 
@@ -283,15 +252,6 @@ pub(crate) fn temporal_status(payload: &LicensePayload, now: DateTime<Utc>) -> L
 }
 
 fn effective_capabilities(payload: &LicensePayload) -> (BTreeSet<LicenseCapability>, Vec<String>) {
-    if payload.schema == LEGACY_LICENSE_SCHEMA {
-        return (
-            LicenseCapability::ALL.iter().copied().collect(),
-            vec![
-                "This license uses the legacy Business schema and should be replaced at renewal."
-                    .to_owned(),
-            ],
-        );
-    }
     let mut known = BTreeSet::new();
     let mut warnings = Vec::new();
     for key in &payload.capabilities {
@@ -362,17 +322,53 @@ fn hex_digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
+    use citadel_agent_auth::SigningKey;
 
     #[test]
-    fn embedded_trust_contains_only_the_production_and_current_development_keys() {
-        let verifier = Ed25519LicenseVerifier::default();
+    fn embedded_trust_limits_the_development_issuer_to_debug_builds() {
+        let verifier = HybridLicenseVerifier::default();
         assert!(verifier.keys.contains_key("citadel-license-2026-01"));
         assert!(!verifier.keys.contains_key("citadel-license-dev-2026-01"));
-        assert_eq!(verifier.keys.len(), 2);
-        assert!(verifier.keys.contains_key("citadel-license-dev-2026-02"));
+        assert_eq!(
+            verifier.keys.len(),
+            if cfg!(debug_assertions) { 2 } else { 1 }
+        );
+        assert_eq!(
+            verifier.keys.contains_key("citadel-license-dev-2026-02"),
+            cfg!(debug_assertions)
+        );
+        assert_ne!(PRODUCTION_KEY.trim(), DEVELOPMENT_KEY.trim());
         assert!(!verifier.keys.contains_key("citadel-web-fixture"));
         assert!(!verifier.keys.contains_key("citadel-web-key-check"));
+    }
+
+    #[test]
+    fn rejects_incomplete_keys_and_ambiguous_key_ids() {
+        let single = URL_SAFE_NO_PAD.encode([7; 32]);
+        assert!(HybridLicenseVerifier::from_public_keys([("old", single.as_str())]).is_err());
+        assert!(HybridLicenseVerifier::from_public_keys([(" ", DEVELOPMENT_KEY)]).is_err());
+        assert!(
+            HybridLicenseVerifier::from_public_keys([
+                ("same", PRODUCTION_KEY),
+                ("same", DEVELOPMENT_KEY),
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn size_limit_includes_surrounding_whitespace() {
+        let now = Utc::now();
+        let id = Uuid::now_v7();
+        let (license, keys) = signed_license(license_json(id, now), LICENSE_ALGORITHM, "test-key");
+        let mut padded = license;
+        padded.push_str(&" ".repeat(MAX_LICENSE_BYTES - padded.len()));
+        assert!(verify_license(&padded, id, now, &keys).is_accepted());
+        padded.push(' ');
+        assert_eq!(
+            verify_license(&padded, id, now, &keys).status,
+            LicenseStatus::Invalid
+        );
     }
 
     #[test]
@@ -410,23 +406,41 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_capabilities_and_negative_legacy_limits_are_rejected() {
+    fn duplicate_capabilities_are_rejected() {
         let now = Utc::now();
         let mut payload = payload(now);
         payload.capabilities = vec!["custom-access-control".to_owned(); 2];
         assert!(validate_payload(&payload).is_err());
-        payload.schema = LEGACY_LICENSE_SCHEMA;
-        payload.edition = LEGACY_BUSINESS_EDITION.to_owned();
-        payload.capabilities.clear();
-        payload.limits.insert("users".to_owned(), -1);
-        assert!(validate_payload(&payload).is_err());
+    }
+
+    #[test]
+    fn signed_business_licenses_never_grant_capabilities() {
+        let now = Utc::now();
+        let instance_id = Uuid::now_v7();
+        for (schema, status) in [
+            (1, LicenseStatus::UnsupportedSchema),
+            (2, LicenseStatus::Invalid),
+        ] {
+            let mut payload = license_json(instance_id, now);
+            payload["schema"] = schema.into();
+            payload["edition"] = "Business".into();
+            let (license, keys) = signed_license(payload, LICENSE_ALGORITHM, "test-key");
+
+            let result = verify_license(&license, instance_id, now, &keys);
+            assert_eq!(result.status, status);
+            assert!(result.license.is_none());
+        }
     }
 
     #[test]
     fn verifier_accepts_a_valid_schema_two_license_and_rejects_tampering() {
         let now = Utc::now();
         let instance_id = Uuid::now_v7();
-        let (license, keys) = signed_license(instance_id, now, "Ed25519", "test-key");
+        let (license, keys) = signed_license(
+            license_json(instance_id, now),
+            LICENSE_ALGORITHM,
+            "test-key",
+        );
 
         let verified = verify_license(&license, instance_id, now, &keys);
 
@@ -455,16 +469,47 @@ mod tests {
     }
 
     #[test]
+    fn rejects_missing_mixed_and_modified_signatures() {
+        let now = Utc::now();
+        let id = Uuid::now_v7();
+        let (license, keys) = signed_license(license_json(id, now), LICENSE_ALGORITHM, "test-key");
+        let (input, encoded) = license.rsplit_once('.').unwrap();
+        let signature = URL_SAFE_NO_PAD.decode(encoded).unwrap();
+        let other = SigningKey::from_bytes(&[8; 32])
+            .unwrap()
+            .sign(input.as_bytes())
+            .unwrap();
+        let (ed, ml) = signature.split_at(64);
+        for bad in [
+            ed.to_vec(),
+            ml.to_vec(),
+            [ed, &other[64..]].concat(),
+            [&other[..64], ml].concat(),
+            [signature.as_slice(), &[0]].concat(),
+        ] {
+            let value = format!("{input}.{}", URL_SAFE_NO_PAD.encode(bad));
+            let result = verify_license(&value, id, now, &keys);
+            assert_eq!(result.error_code, Some("LICENSE_INVALID_SIGNATURE"));
+            assert!(result.license.is_none());
+        }
+    }
+
+    #[test]
     fn verifier_distinguishes_unknown_keys_algorithms_and_instances() {
         let now = Utc::now();
         let instance_id = Uuid::now_v7();
-        let (unknown, keys) = signed_license(instance_id, now, "Ed25519", "unknown-key");
+        let (unknown, keys) = signed_license(
+            license_json(instance_id, now),
+            LICENSE_ALGORITHM,
+            "unknown-key",
+        );
         assert_eq!(
             verify_license(&unknown, instance_id, now, &keys).status,
             LicenseStatus::UnknownSigningKey
         );
 
-        let (unsupported, keys) = signed_license(instance_id, now, "EdDSA", "test-key");
+        let (unsupported, keys) =
+            signed_license(license_json(instance_id, now), "Ed25519", "test-key");
         let unsupported = verify_license(&unsupported, instance_id, now, &keys);
         assert_eq!(unsupported.status, LicenseStatus::Invalid);
         assert_eq!(
@@ -472,26 +517,19 @@ mod tests {
             Some("LICENSE_UNSUPPORTED_ALGORITHM")
         );
 
-        let (license, keys) = signed_license(instance_id, now, "Ed25519", "test-key");
+        let (license, keys) = signed_license(
+            license_json(instance_id, now),
+            LICENSE_ALGORITHM,
+            "test-key",
+        );
         assert_eq!(
             verify_license(&license, Uuid::now_v7(), now, &keys).status,
             LicenseStatus::InstanceMismatch
         );
     }
 
-    fn signed_license(
-        instance_id: Uuid,
-        now: DateTime<Utc>,
-        algorithm: &str,
-        key_id: &str,
-    ) -> (String, BTreeMap<String, VerifyingKey>) {
-        let signing_key = SigningKey::from_bytes(&[7_u8; 32]);
-        let header = serde_json::json!({
-            "alg": algorithm,
-            "typ": LICENSE_TYPE,
-            "kid": key_id,
-        });
-        let payload = serde_json::json!({
+    fn license_json(instance_id: Uuid, now: DateTime<Utc>) -> serde_json::Value {
+        serde_json::json!({
             "schema": 2,
             "product": "citadel",
             "issuer": "citadel-p",
@@ -505,15 +543,25 @@ mod tests {
             "expiresAt": (now + chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             "graceUntil": (now + chrono::Duration::days(2)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             "capabilities": ["custom-access-control"]
+        })
+    }
+
+    fn signed_license(
+        payload: serde_json::Value,
+        algorithm: &str,
+        key_id: &str,
+    ) -> (String, BTreeMap<String, VerifyingKey>) {
+        let signing_key = SigningKey::from_bytes(&[7_u8; 32]).unwrap();
+        let header = serde_json::json!({
+            "alg": algorithm,
+            "typ": LICENSE_TYPE,
+            "kid": key_id,
         });
         let header = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
         let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
         let signing_input = format!("{header}.{payload}");
-        let signature = signing_key.sign(signing_input.as_bytes());
-        let license = format!(
-            "{signing_input}.{}",
-            URL_SAFE_NO_PAD.encode(signature.to_bytes())
-        );
+        let signature = signing_key.sign(signing_input.as_bytes()).unwrap();
+        let license = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature));
         let keys = BTreeMap::from([("test-key".to_owned(), signing_key.verifying_key())]);
         (license, keys)
     }

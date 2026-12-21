@@ -154,6 +154,11 @@ between lists. Open **Config** for the cluster summary and node-agent coverage.
   read-only editor and keeps labels editable. Citadel can create Configs, edit
   their labels, and delete unused Configs.
 
+Select **Runtime** to sort Nodes or Services by running Task count, then by
+desired count. Columns that only show values on expanded Tasks sort those Tasks
+within each parent. On **Secrets** and **Configs**, select **Used by** to sort by
+the number of referencing Services, then by their names.
+
 In **Docker Resources**, the **Networks** list shows Swarm-scoped Network metadata
 and attached Services. Images, Volumes, and local Networks are Node-local rather than cluster
 inventory. Their tables show the owning Node and can contain multiple entries

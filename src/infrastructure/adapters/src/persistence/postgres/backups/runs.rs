@@ -1,6 +1,7 @@
 use super::activity::record_run_activity;
 use super::*;
 use crate::persistence::postgres::authorization::authorized_run_history_query;
+use crate::persistence::postgres::protected_fields::open_webhook;
 
 impl PostgresBackupPersistence {
     pub(super) fn enqueue_run<'a>(
@@ -24,6 +25,7 @@ impl PostgresBackupPersistence {
             }
             if let Some(expected) = expected_webhook {
                 let current = p.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>("webhook").map_err(storage)?.and_then(|v| v.0);
+                let current = open_webhook(self.protector.as_deref(), current).map_err(storage)?;
                 if current.as_ref() != Some(expected) {
                     return Err(BackupError::Conflict(
                         "Webhook configuration changed.".into(),

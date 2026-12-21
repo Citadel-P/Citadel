@@ -1,5 +1,7 @@
+import { Network } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { renderCitadel as renderApp } from '@/test/render-citadel';
+import { ResourceFormActionContext } from '@/lib/context/resource-form';
 import { scopedDraftKey } from '@/lib/form-drafts';
 import type { ReactElement } from 'react';
 const token = `header.${btoa(JSON.stringify({ sub: 'draft-test-user' }))}.signature`;
@@ -218,12 +220,16 @@ function FormHarness({
   onSave,
   draftKey,
   formSchema = schema,
+  saveLabel,
+  mode = 'edit',
   showValidationLink,
   confirmSave,
 }: {
   onSave: (payload: TestConfiguration) => Promise<void>;
   draftKey?: string;
   formSchema?: FormSchema<TestConfiguration>;
+  saveLabel?: string;
+  mode?: 'add' | 'edit';
   showValidationLink?: boolean;
   confirmSave?: (payload: TestConfiguration) => Promise<boolean>;
 }) {
@@ -231,8 +237,10 @@ function FormHarness({
 
   return (
     <FormShell
+      saveLabel={saveLabel}
       showValidationLink={showValidationLink}
       title="Configuration"
+      mode={mode}
       schema={formSchema}
       original={original}
       update={update}
@@ -369,13 +377,15 @@ describe('FormShell', () => {
     expect(enabledSaveButton()).toBeDefined();
   });
 
-  it('smoothly scrolls to a field selected from the form navigation', async () => {
+  it('smoothly scrolls to the selected section and briefly highlights it', async () => {
     const { user } = renderCitadel(<FormHarness onSave={vi.fn().mockResolvedValue(undefined)} />);
-    const fieldset = document.getElementById('name');
+    const fieldset = document.getElementById('name')!;
+    fieldset.animate = vi.fn();
 
     await user.click(screen.getByRole('link', { name: 'Name' }));
 
-    expect(fieldset?.scrollIntoView).toHaveBeenCalledWith({
+    expect(fieldset.animate).toHaveBeenCalledOnce();
+    expect(fieldset.scrollIntoView).toHaveBeenCalledWith({
       block: 'start',
       behavior: 'smooth',
     });
@@ -384,19 +394,153 @@ describe('FormShell', () => {
     expect(screen.getByRole('link', { name: 'Description' })).not.toHaveAttribute('aria-current');
   });
 
+  it('waits for a long jump to end and only highlights the latest selection', async () => {
+    const { user } = renderCitadel(
+      <div id="main-scroll-container">
+        <FormHarness onSave={vi.fn()} />
+      </div>,
+    );
+    const root = document.getElementById('main-scroll-container')!;
+    Object.defineProperty(root, 'onscrollend', { value: null, configurable: true });
+    const first = document.getElementById('name')!;
+    const last = document.getElementById('description')!;
+    for (const section of [first, last]) {
+      section.animate = vi.fn();
+      section.getBoundingClientRect = () => new DOMRect(0, window.innerHeight * 3, 400, 200);
+    }
+    await user.click(screen.getByRole('link', { name: 'Name' }));
+    await user.click(screen.getByRole('link', { name: 'Description' }));
+    expect(last.animate).not.toHaveBeenCalled();
+    root.dispatchEvent(new Event('scrollend'));
+    root.dispatchEvent(new Event('scrollend'));
+    expect(first.animate).not.toHaveBeenCalled();
+    expect(last.animate).toHaveBeenCalledOnce();
+  });
+
   it('supports keyboard navigation with reduced motion and preserves router history state', async () => {
     vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
     window.history.replaceState({ key: 'config-page', idx: 3 }, '', '/deployments/edit/test#config');
     const { user } = renderCitadel(<FormHarness onSave={vi.fn().mockResolvedValue(undefined)} />);
     const link = screen.getByRole('link', { name: 'Description' });
+    const target = document.getElementById('description')!;
+    target.animate = vi.fn();
     link.focus();
     await user.keyboard('{Enter}');
-    expect(document.getElementById('description')?.scrollIntoView).toHaveBeenCalledWith({
+    expect(target.animate).not.toHaveBeenCalled();
+    expect(target.scrollIntoView).toHaveBeenCalledWith({
       block: 'start',
       behavior: 'auto',
     });
     expect(link).toHaveAttribute('aria-current', 'location');
+    expect(link).toHaveClass('after:right-0');
+    expect(link).not.toHaveClass('text-primary', 'bg-primary/7');
+    expect(target).not.toHaveClass('border-primary/30');
     expect(window.history.state).toEqual({ key: 'config-page', idx: 3 });
+  });
+
+  it('focuses an invalid field after the mobile section picker closes', async () => {
+    const { user } = renderCitadel(<FormHarness onSave={vi.fn()} />);
+    const name = screen.getByRole('textbox', { name: 'Name input' });
+    await user.clear(name);
+    const target = document.getElementById('description')!;
+    target.animate = vi.fn();
+    const picker = screen.getByRole('combobox', { name: 'Jump to section' });
+    picker.focus();
+    await user.keyboard('d');
+    expect(picker).toHaveTextContent('Description');
+    expect(target.animate).toHaveBeenCalledOnce();
+    expect(window.location.hash).toBe('#description');
+    await user.click(picker);
+    await user.click(screen.getByRole('option', { name: /Name.*Needs attention/ }));
+    await waitFor(() => expect(name).toHaveFocus());
+    expect(window.location.hash).toBe('#name');
+  });
+
+  it('shows the create action immediately and keeps it disabled until the form changes', async () => {
+    const { user } = renderCitadel(<FormHarness mode="add" onSave={vi.fn()} />);
+    const actions = within(document.querySelector<HTMLElement>('[data-slot="form-sidebar-actions"]')!);
+    expect(actions.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'Name input' }), '-2');
+    expect(actions.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(actions.queryByRole('button', { name: 'Reset' })).toBeNull();
+    expect(actions.queryByText(/modified/)).toBeNull();
+  });
+
+  it('keeps resource actions consistent on desktop and mobile and prioritizes custom labels', async () => {
+    const { user, rerender } = renderCitadel(
+      <ResourceFormActionContext.Provider value={{ mode: 'edit', label: 'Save Changes' }}>
+        <FormHarness onSave={vi.fn()} />
+      </ResourceFormActionContext.Provider>,
+    );
+    const sidebar = within(screen.getByRole('complementary'));
+    expect(sidebar.queryByRole('button', { name: 'Save Changes' })).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: 'Description input' }), '!');
+    expect(sidebar.queryByText(/Unsaved changes|sections? modified/)).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Save Changes' })).toHaveLength(2);
+    const actions = within(document.querySelector<HTMLElement>('[data-slot="form-sidebar-actions"]')!);
+    expect(actions.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Save Changes',
+      'Preview',
+      'Reset',
+    ]);
+    await user.click(actions.getByRole('button', { name: 'Preview Changes' }));
+    expect(screen.getByRole('dialog', { name: 'Configuration changes' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    await user.click(actions.getByRole('button', { name: 'Reset' }));
+    expect(sidebar.queryByRole('button', { name: 'Save Changes' })).toBeNull();
+    rerender(
+      <ResourceFormActionContext.Provider value={{ mode: 'add', label: 'Create Stack' }}>
+        <FormHarness mode="add" saveLabel="Import Stack" onSave={vi.fn()} />
+      </ResourceFormActionContext.Provider>,
+    );
+    expect(screen.getAllByRole('button', { name: 'Import Stack' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Create Stack' })).toBeNull();
+  });
+
+  it('opens Advanced for a validation error and focuses its first invalid input', async () => {
+    const formSchema = {
+      general: { items: [schema.general.items[1]] },
+      Advanced: {
+        items: [
+          defineGroupField<TestConfiguration>({
+            id: 'connections',
+            label: 'Networks',
+            navigation: { icon: Network, count: 2 },
+            items: [
+              defineField<TestConfiguration>({
+                key: 'name',
+                label: 'Network name',
+                required: true,
+                render: (value, set) => (
+                  <Input
+                    aria-label="Network name"
+                    value={value}
+                    onChange={(event) => set({ name: event.target.value })}
+                  />
+                ),
+              }),
+            ],
+          }),
+        ],
+      },
+    };
+    const { user } = renderCitadel(<FormHarness formSchema={formSchema} onSave={vi.fn()} />);
+    const nav = within(screen.getByRole('navigation', { name: 'Configuration sections' }));
+    const heading = nav.getByText('Advanced');
+    expect(nav.getByRole('link', { name: 'Networks' })).toHaveTextContent('2');
+    await user.click(heading);
+    expect(heading.closest('details')).not.toHaveAttribute('open');
+    const input = screen.getByRole('textbox', { name: 'Network name' });
+    await user.clear(input);
+    expect(heading.closest('details')).toHaveAttribute('open');
+    await user.click(nav.getByRole('link', { name: 'Networks, Needs attention' }));
+    expect(input).toHaveFocus();
+    await user.type(screen.getByRole('textbox', { name: 'Description input' }), '!');
+    expect(nav.getByRole('link', { name: 'Description, Edited' })).toBeVisible();
+    expect(screen.queryByText(/sections? modified/)).toBeNull();
+    await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
+    expect(nav.getByRole('link', { name: 'Networks' })).toBeVisible();
+    expect(nav.getByRole('link', { name: 'Description' })).toBeVisible();
   });
 
   it('distinguishes edited sections from validation errors and clears status on reset', async () => {
@@ -426,10 +570,13 @@ describe('FormShell', () => {
     });
     const first = screen.getByRole('link', { name: 'Name' });
     const last = screen.getByRole('link', { name: 'Description' });
+    const target = document.getElementById('description')!;
+    target.animate = vi.fn();
     expect(first).toHaveAttribute('aria-current', 'location');
     root.scrollTop = 300;
     root.dispatchEvent(new Event('scroll'));
     await waitFor(() => expect(last).toHaveAttribute('aria-current', 'location'));
+    expect(target.animate).not.toHaveBeenCalled();
     expect(first).not.toHaveAttribute('aria-current');
     root.scrollTop = 100;
     root.dispatchEvent(new Event('scroll'));
@@ -437,7 +584,7 @@ describe('FormShell', () => {
     expect(last).not.toHaveAttribute('aria-current');
   });
 
-  it('keeps desktop actions outside the scrollable section navigation', async () => {
+  it('places desktop actions immediately below the section list without filling unused height', async () => {
     const { user } = renderCitadel(<FormHarness onSave={vi.fn().mockResolvedValue(undefined)} />);
 
     await user.type(screen.getByRole('textbox', { name: 'Description input' }), ' updated');
@@ -445,7 +592,11 @@ describe('FormShell', () => {
     const navigation = screen.getByRole('navigation', { name: 'Configuration sections' });
     const actions = document.querySelector('[data-slot="form-sidebar-actions"]');
 
-    expect(navigation).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto');
+    expect(navigation).toHaveClass('min-h-0', 'overflow-y-auto');
+    expect(navigation).not.toHaveClass('flex-1');
+    expect(navigation.parentElement).toHaveClass('sticky');
+    expect(navigation.parentElement).not.toHaveClass('h-full');
+    expect(navigation.nextElementSibling).toBe(actions);
     expect(actions).toHaveClass('shrink-0');
     expect(actions?.parentElement).toBe(navigation.parentElement);
   });

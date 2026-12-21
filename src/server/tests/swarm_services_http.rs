@@ -154,7 +154,9 @@ async fn managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle() {
                     citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
                 ),
             ),
-            Arc::new(PostgresSwarmServiceRepository::new(pool.clone())),
+            Arc::new(
+                PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector()),
+            ),
             Arc::new(CompletingRuntime),
             Arc::new(citadel_swarm_services::EmptySwarmServiceBindingResolver),
             CancellationToken::new(),
@@ -374,4 +376,11 @@ async fn request(
 async fn response_json(response: axum::response::Response) -> Value {
     let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     serde_json::from_slice(&body).unwrap()
+}
+
+fn test_protector() -> Arc<citadel_adapters::security::identity::crypto::AesGcmSecretProtector> {
+    Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    )
 }

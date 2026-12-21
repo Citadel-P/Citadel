@@ -1,6 +1,13 @@
-import type { DockerPlatformDescriptor, PlatformView } from '@/api/generated/api.types';
+import { PlatformStatus, type DockerPlatformDescriptor, type PlatformView } from '@/api/generated/api.types';
 import type { PlatformStatsBatchView } from '@/api/types';
+import { toFixedNumber } from '@/lib/utils';
 import { mergePlatformIoSample } from './platform-io';
+
+export function platformUsage(platform: PlatformView, metric: 'cpuUsage' | 'memoryUsage') {
+  const value = platform.stats?.[0]?.[metric];
+  if (platform.status !== PlatformStatus.Online || value == null || !Number.isFinite(value) || value < 0) return null;
+  return Number(toFixedNumber(value));
+}
 
 export function applyPlatformStats(platform: PlatformView, batch: PlatformStatsBatchView): PlatformView {
   if (platform.id !== batch.platformId) return platform;

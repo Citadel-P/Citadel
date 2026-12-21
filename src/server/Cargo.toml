@@ -13,6 +13,7 @@ citadel-docker = { path = "../infrastructure/docker" }
 citadel-resource-copies = { path = "../features/resource-copies" }
 getrandom.workspace = true
 citadel-runtime = { path = "../infrastructure/runtime" }
+citadel-tls = { path = "../infrastructure/tls" }
 citadel-processes = { path = "../infrastructure/processes" }
 citadel-discovery = { path = "../features/discovery" }
 citadel-bindings = { path = "../features/bindings" }
@@ -61,6 +62,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tonic = { workspace = true, features = ["router"] }
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -71,11 +73,11 @@ zeroize.workspace = true
 utoipa-swagger-ui.workspace = true
 
 [dev-dependencies]
+citadel-database = { path = "../infrastructure/database", features = ["test-support"] }
 syn = { version = "3.0.9", features = ["full", "visit"] }
 prost.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
-tower.workspace = true
 
 [build-dependencies]
 serde_json.workspace = true

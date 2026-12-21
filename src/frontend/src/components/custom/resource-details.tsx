@@ -1,3 +1,4 @@
+import { ClipboardList } from 'lucide-react';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { type GroupFieldConfig, FieldInput, FieldTextArea } from './form-builder';
 
@@ -26,6 +27,7 @@ export function resourceDetails({
     kind: 'group',
     direction: 'vertical',
     id: 'details',
+    navigation: { icon: ClipboardList },
     label: 'Details',
     items: [
       {

@@ -14,7 +14,6 @@ use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_adapters::security::identity::crypto::Argon2PasswordHasher;
 use citadel_adapters::security::identity::crypto::JwtSessionTokenCodec;
 use citadel_adapters::security::identity::crypto::OpaqueServiceAccountTokenCodec;
-use citadel_adapters::security::identity::mfa::HmacRecoveryCodeService;
 use citadel_adapters::security::identity::mfa::Sha1TotpService;
 use citadel_identity::{
     IdentityService, MfaConfiguration, MfaService, OidcService, ProfileService,
@@ -41,7 +40,7 @@ pub(super) struct IdentityComponents {
     pub last_used_worker: citadel_adapters::persistence::postgres::identity::service_accounts::usage::ServiceAccountLastUsedWorker,
 }
 
-pub(super) fn build(
+pub(super) async fn build(
     config: &Config,
     pool: &PgPool,
     entitlements: &Arc<PostgresLicenseEntitlementService>,
@@ -85,14 +84,21 @@ pub(super) fn build(
     let secret_protector = Arc::new(AesGcmSecretProtector::new(
         config.identity.secret_encryption_key.expose(),
     )?);
+    let mfa_store = PostgresMfaStore::new(pool.clone());
+    let recovery_codes = mfa_store.recovery_codes(&secret_protector).await.map_err(|error| {
+        let detail = match error {
+            citadel_identity::IdentityError::Credential =>
+                "Check that the configured field encryption key matches this database and its MFA recovery seed.",
+            _ => "Cannot read or initialize the MFA recovery seed in PostgreSQL.",
+        };
+        crate::startup::phase_error("MFA recovery initialization", detail)
+    })?;
     let mfa = Arc::new(MfaService::new(
-        Arc::new(PostgresMfaStore::new(pool.clone())),
+        Arc::new(mfa_store),
         Arc::clone(&identity),
         Arc::new(Sha1TotpService),
         secret_protector.clone(),
-        Arc::new(HmacRecoveryCodeService::new(
-            config.identity.secret_encryption_key.expose(),
-        )?),
+        Arc::new(recovery_codes),
         clock.clone(),
         MfaConfiguration {
             policy: config.identity.mfa.policy,
