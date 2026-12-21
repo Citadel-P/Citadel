@@ -214,7 +214,7 @@ impl ServerComponents {
             runtime_targets,
             build_pool_targets,
             container_runtime,
-        } = connectors::build(config, &pool, &docker)?;
+        } = connectors::build(config, &pool, &docker).await?;
         let runtime = RuntimeContext {
             secret_protector: secret_protector.clone(),
             credentials: credentials.clone(),

@@ -405,6 +405,14 @@ for the snapshot and the `CITADEL_CORE_PUBLIC_KEY` pinned by each regular
 Platform and Build Pool Agent. If a pin changed after the snapshot, resolve
 the difference before reconnecting. Never copy the private root to an Agent.
 
+For [connection-bound Direct sessions](/operations/tls-and-secure-agent-transport#connection-bound-direct-sessions),
+restore any operator-managed enrollment file and its mount before starting
+Core. Keep recovered Core isolated from Agent endpoints until you have
+reconciled each Platform and Build Pool with current key fingerprints and
+revocations. A database snapshot can predate a key replacement or access
+revocation. The Agent's own private seed stays on its host. Use
+`citadel-agent direct-public-key PATH` on that host to check its identity.
+
 ### Start the recovered installation
 
 Before starting Core, confirm the recovery project uses the recorded source

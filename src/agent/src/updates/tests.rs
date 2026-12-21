@@ -90,6 +90,23 @@ fn generated_profiles_and_effective_identity_paths_are_checked() {
 }
 
 #[test]
+fn direct_identity_requires_a_durable_read_only_mount() {
+    let mut direct = source();
+    direct["Config"]["Env"] =
+        json!(["CITADEL_DIRECT_IDENTITY_FILE=/etc/citadel/identity/direct.key"]);
+    assert!(replacement_config(&direct, &image(), "op").is_err());
+    direct["Mounts"][1] =
+        json!({"Type":"bind","Source":"/secret","Destination":"/etc/citadel/identity","RW":false});
+    let next = replacement_config(&direct, &image(), "op").unwrap();
+    assert_eq!(
+        next["HostConfig"]["Binds"][1],
+        "/secret:/etc/citadel/identity:ro,rprivate"
+    );
+    direct["Mounts"][1]["RW"] = json!(true);
+    assert!(replacement_config(&direct, &image(), "op").is_err());
+}
+
+#[test]
 fn standalone_settlement_requires_the_exact_exited_helper_and_replacement() {
     let mut current = source();
     current["Id"] = json!("replacement");

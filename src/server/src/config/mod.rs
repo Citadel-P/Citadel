@@ -71,6 +71,7 @@ pub struct Config {
     pub event_queue_capacity: usize,
     pub shutdown_timeout: Duration,
     pub agent: Option<AgentConfig>,
+    pub direct_enrollments_file: Option<PathBuf>,
     pub realtime: Option<RealtimeConfig>,
     pub transport: TransportConfig,
     pub identity: IdentityConfig,
@@ -340,6 +341,8 @@ impl Config {
             event_queue_capacity,
             shutdown_timeout: Duration::from_secs(shutdown_timeout_seconds),
             agent,
+            direct_enrollments_file: env::var_os("CITADEL_DIRECT_ENROLLMENTS_FILE")
+                .map(PathBuf::from),
             realtime,
             transport,
             identity,

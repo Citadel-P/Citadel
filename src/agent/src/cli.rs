@@ -34,3 +34,39 @@ pub async fn healthcheck() -> Result<(), AgentError> {
     }
     Ok(())
 }
+
+pub fn direct_key(path: &std::path::Path) -> std::io::Result<citadel_agent_auth::SigningKey> {
+    use std::io::{Error, Read};
+    let mut file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(Error::other("Direct key must be owner-only"));
+        }
+    }
+    if !meta.is_file() || meta.len() != 32 {
+        return Err(Error::other("Expected 32-byte Direct identity"));
+    }
+    let mut root = zeroize::Zeroizing::new([0; 32]);
+    file.read_exact(root.as_mut())?;
+    citadel_agent_auth::SigningKey::from_bytes(&root).map_err(Error::other)
+}
+
+/// Generate a fresh identity without replacing an installed key.
+pub fn init_direct_key(path: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut seed = zeroize::Zeroizing::new([0; 32]);
+    getrandom::fill(seed.as_mut())
+        .map_err(|_| std::io::Error::other("Direct key generation failed"))?;
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.write(true).create_new(true).open(path)?;
+    file.write_all(seed.as_ref())?;
+    file.sync_all()
+}

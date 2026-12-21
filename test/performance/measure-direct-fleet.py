@@ -27,9 +27,12 @@ def snapshot(pid):
     }
 
 
-def measure(binary, size, accelerated):
+def measure(binary, size, accelerated, bound):
     env = dict(os.environ, CITADEL_TEST_HYBRID_TLS="1", CITADEL_TEST_FLEET_SIZE=str(size))
     env.pop("CITADEL_TEST_ACCELERATED", None)
+    env.pop("CITADEL_TEST_BOUND_FLEET", None)
+    if bound:
+        env["CITADEL_TEST_BOUND_FLEET"] = "1"
     if accelerated:
         env["CITADEL_TEST_ACCELERATED"] = "1"
     command = [binary, "--ignored", "--exact", "direct::fleet_test::signed_health", "--nocapture"]
@@ -57,6 +60,10 @@ def measure(binary, size, accelerated):
     summary = next((s for s in output.splitlines() if s.startswith(f"targets={size} ")), None)
     if process.returncode or not summary or not samples:
         raise RuntimeError(output)
+    # Older binaries ignore the bound flag and still emit a signed result.
+    mode = re.search(r"\bbound=(true|false)\b", summary)
+    if (mode is None and bound) or (mode and mode[1] != str(bound).lower()):
+        raise RuntimeError(f"Fixture did not run the requested authentication mode: {summary}")
     result = {"fixture": summary, "sampled_peak_rss_kib": max(r["rss_kib"] for r in samples)}
     if not accelerated:
         # Exclude startup and shutdown. Retain the first stream renewal.
@@ -78,6 +85,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--accelerated", action="store_true")
     parser.add_argument("--size", type=int, choices=[1, 10, 100])
+    parser.add_argument("--bound", action="store_true")
     args = parser.parse_args()
     for size in ([args.size] if args.size else [1, 10, 100]):
-        print(json.dumps(measure(args.binary.resolve(), size, args.accelerated)), flush=True)
+        print(json.dumps(measure(args.binary.resolve(), size, args.accelerated, args.bound)), flush=True)

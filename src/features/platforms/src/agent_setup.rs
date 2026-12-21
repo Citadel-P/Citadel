@@ -29,6 +29,26 @@ impl AgentSetupInstructions {
         requires_tls: bool,
         agent_id: uuid::Uuid,
     ) -> Self {
+        Self::for_target(
+            hub_public_key,
+            agent_image,
+            requires_tls,
+            crate::management::DirectTarget {
+                id: agent_id,
+                pool: false,
+            },
+            false,
+        )
+    }
+    pub fn for_target(
+        hub_public_key: String,
+        agent_image: String,
+        requires_tls: bool,
+        target: crate::management::DirectTarget,
+        bound: bool,
+    ) -> Self {
+        let agent_id = target.id;
+        let requires_tls = requires_tls || bound;
         let mut environment =
             BTreeMap::from([("CITADEL_CORE_PUBLIC_KEY".into(), hub_public_key.clone())]);
         environment.insert("CITADEL_AGENT_ID".into(), agent_id.to_string());
@@ -57,6 +77,14 @@ impl AgentSetupInstructions {
         ];
         if requires_tls {
             lines.push("  -v /path/to/agent-tls:/etc/citadel/tls:ro".into());
+        }
+        if bound {
+            environment.insert(
+                "CITADEL_DIRECT_IDENTITY_FILE".into(),
+                "/etc/citadel/identity/direct.key".into(),
+            );
+            environment.insert("CITADEL_DIRECT_TARGET_KIND".into(), target.kind().into());
+            lines.push("  -v /path/to/agent-identity:/etc/citadel/identity:ro".into());
         }
         for (key, value) in &environment {
             lines.push(format!("  -e {key}=\"{}\"", quote(value)));

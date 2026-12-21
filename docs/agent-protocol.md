@@ -30,7 +30,7 @@ establishes absence.
 
 | Transport | Connection | Authentication |
 | --- | --- | --- |
-| Direct | Core calls the Agent's gRPC listener | Signed requests verified with `CITADEL_CORE_PUBLIC_KEY` and a configured target audience |
+| Direct | Core calls the Agent's gRPC listener | Signed requests or mutually authenticated TLS sessions, both scoped to the configured target audience |
 | Edge | Agent connects to Core's Edge gRPC listener | Enrollment and persisted session identity |
 
 Both transports expose the same 70 operations. Edge carries commands through
@@ -243,6 +243,8 @@ Read configuration once at startup. Docker can load the templates with
 | CITADEL_AGENT_TLS_MODE | Disabled; accepts Disabled or Direct after trimming, case-insensitive; reject numeric/unknown values | Direct |
 | CITADEL_AGENT_TLS_CERTIFICATE_PATH | required for Direct TLS; reject when TLS disabled | Direct |
 | CITADEL_AGENT_TLS_PRIVATE_KEY_PATH | required for Direct TLS; reject when TLS disabled | Direct |
+| CITADEL_DIRECT_IDENTITY_FILE | owner-only 32-byte signing seed, requires Direct TLS and enables bound sessions | Direct |
+| CITADEL_DIRECT_TARGET_KIND | Platform (default) or BuildAgentPool, scopes the session proof | Direct bound |
 | CITADEL_CORE_URL | required absolute HTTP(S) origin; no credentials, nonroot path, query or fragment | Edge |
 | CITADEL_EDGE_ENROLLMENT_TOKEN | required to enroll; persisted identity permits reconnection | ordinary Edge / Edge Build Pool |
 | CITADEL_EDGE_AGENT_PROFILE | edge-agent; accepts edge-agent, edge-build-agent, swarm-node after trimming, case-insensitive | Edge |
@@ -285,6 +287,75 @@ use separate domain prefixes for Direct and Edge.
 
 ## Direct authentication
 
+### Connection-bound policy
+
+Core opts individual Direct Platforms or inbound Build Pools into this policy
+in Agent Setup or through `CITADEL_DIRECT_ENROLLMENTS_FILE`. Policies use
+a target kind and UUID. PostgreSQL stores the public pin and revision.
+Each setup change requires resource Write access and the current revision.
+A removed file entry remains revoked after restart. The Direct Agent opts in with
+`CITADEL_DIRECT_IDENTITY_FILE` and Direct TLS. See the
+[operations guide](content/docs/operations/tls-and-secure-agent-transport.md#connection-bound-direct-sessions)
+for setup, rotation and recovery. Each side enforces its policy independently.
+There is no automatic negotiation or fallback.
+
+1. Core verifies the certificate chain and hostname or IP. Both ends require a
+   full TLS 1.3 handshake with HTTP/2 and X25519MLKEM768. Each derives 32 bytes
+   with the TLS exporter label `EXPORTER-Channel-Binding` and empty context.
+2. On this socket, Core sends an empty HTTP/2 POST to `/challenge`. The Agent
+   issues a single random 32-byte nonce valid for five seconds. Eligible
+   sockets have ten seconds after TLS to authenticate. The audience is the
+   Platform UUID or `BuildAgentPool/<uuid>` for a pool. Core signs
+   [the session transcript](../src/infrastructure/agent-auth/src/transcripts.rs)
+   over the audience hash, nonce and local exporter. POST `/proof` carries
+   the raw dual signature. These two Direct-only HTTP endpoints have no
+   protobuf method or Edge command.
+3. The Agent consumes the attempt before reading the proof, verifies it with
+   the configured Core public key and signs a separate acceptance covering
+   the transcript hash and proof hash. Core checks that signature against
+   the independently enrolled Agent key before publishing the sender.
+4. Operational RPCs carry the audience hash. The shared gate checks the active
+   socket and rejects mixed signature metadata. Opening limits, deadlines,
+   update admission, Exec validation and gRPC trailers still apply.
+5. The Agent stops admitting work after ten minutes. Core renews on demand
+   after 570 seconds and lets existing streams drain. A disconnected sender
+   cannot reconnect itself. The next call creates a new connection and proof.
+   The transport never resubmits an in-flight call. Key replacement cancels
+   affected connections, including those draining. A new Core public key must
+   also be installed on each Agent before new proofs can succeed.
+
+Core shares one dial per target client. Each client admits up to 60 ordinary
+openings and reserves four slots for health, build host checks and build or
+data reconciliation. The control calls have 64 KiB reserved within the 32 MiB
+encoded opening budget. Core accounts for queued calls through response
+headers and for opening bytes until HTTP/2 consumes or discards them.
+An established response stream does not occupy an opening slot.
+
+Each authenticated connection tracks the peer's HTTP/2 stream limit.
+Calls waiting for capacity remain in Core's admission queue. Cancelling a
+waiter immediately returns its slot and opening budget. A separate limit of
+60 ordinary and four control entries per connection bounds requests already
+handed to Hyper. These entries cannot exhaust a replacement connection's
+slots. Core releases response capacity when the body ends, even if the
+caller keeps the response handle. When the peer's stream limit is reached,
+Core closes an idle cached health stream on that connection to make room.
+Active probes and other live streams keep their capacity until they finish
+or are cancelled.
+
+For calls with a deadline, Core deducts handshake and stream-capacity wait
+time before handing the request to Hyper and enforces the local deadline
+through response trailers. A request that expires while waiting is never
+submitted. Network delay and scheduling after handoff can still affect
+when the Agent starts its relative timeout. Read retries share the same
+deadline. Long-lived streams with opening-only timeouts can continue after
+opening. A short jittered delay shares failed dials across waiters.
+HTTP 429 during authentication reports capacity exhaustion, and server
+errors report unavailability. Proof rejection remains an authentication
+error. Health streams stay tied to the physical connection and are
+discarded on renewal, cancellation or credential changes.
+
+### Signed requests (default)
+
 The Agent pins the standard Base64 encoding of the complete public key.
 Core sends binary gRPC metadata with an 8-byte timestamp, 16-byte nonce,
 32-byte audience hash, 32-byte body hash and 2,484-byte `x-signature-bin`.
@@ -307,7 +378,7 @@ for 500 ms before the Agent returns `ResourceExhausted`. Waiting counts
 toward both the opening limit of ten seconds and any shorter RPC deadline.
 The permit covers opening authentication only.
 
-For Direct Platform health, Core signs the opening of a bidirectional
+For signed Direct Platform health, Core signs the opening of a bidirectional
 `StreamHealth` RPC. Each request triggers a fresh Docker health check.
 Core keeps one probe outstanding per registered client and discards the
 stream if a probe fails or is cancelled. A successful signing key replacement
@@ -773,7 +844,9 @@ Direct Agents require `CITADEL_AGENT_ID`, the nonzero Platform or dedicated Buil
 Pool UUID from Citadel's generated install command. Core binds requests to the ID
 of the authorized resource, independently of its network address. Agent startup
 parses and canonicalizes its configured UUID; request headers cannot select the
-recipient's identity. The audience is the canonical lowercase hyphenated UUID.
+recipient's identity. Signed requests use the canonical lowercase hyphenated UUID.
+[Bound sessions](#connection-bound-policy) use that UUID for Platforms and
+`BuildAgentPool/<uuid>` for Build Pools.
 
 For new Direct Platforms, the form generates a UUID once and keeps it in the form
 draft, includes it in setup requests, and submits it as `agentId` on creation.
@@ -787,10 +860,12 @@ nonce || method_path || SHA256(opening_protobuf)`. The audience hash travels in
 `x-audience-sha256-bin`. Missing or mismatched audiences are rejected. There is no
 fallback to messages without an audience.
 
-The Agent verifies the audience, timestamp and signature before polling a request
-body. At most eight opening requests share admission, each bounded to 16 MiB plus
+For signed requests the Agent verifies the audience, timestamp and signature
+before polling a request body. For bound sessions it checks the authenticated
+socket and scoped audience. At most eight opening requests share admission,
+each bounded to 16 MiB plus
 the framing header and ten seconds. Cancellation and timeout release admission.
-Body integrity is then checked and the nonce consumed atomically before dispatch.
+For signed requests the Agent checks body integrity and consumes the nonce atomically before dispatch.
 The update-admission permit remains held until the response body finishes or is
 dropped. Its wrapper forwards complete HTTP body frames, including gRPC status
 trailers, so normal replies and streamed failures retain their protocol status.

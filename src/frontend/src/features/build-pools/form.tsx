@@ -1,3 +1,5 @@
+import { ResourceReadError } from '@/components/custom/resource-read-error';
+import { DirectAgentPolicy } from '@/components/custom/direct-agent-policy';
 import { Activity, CheckCheck, Clipboard, Cloud, Server, ServerCog, Terminal, Timer } from 'lucide-react';
 import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { resourceDetails } from '@/components/custom/resource-details';
@@ -228,10 +230,17 @@ function BuildPoolForm({
     },
   );
   const edgeStatus = edgeStatusData?.data;
-  const { data: directSetup } = useRead(
+  const {
+    data: setupData,
+    error: setupError,
+    isFetching: checkingSetup,
+    refetch: retrySetup,
+    isFetchedAfterMount,
+  } = useRead(
     'getBuildAgentPoolAgentSetup',
     { id: resource?.id ?? '' },
     {
+      refetchOnMount: 'always',
       enabled:
         mode === 'edit' &&
         Boolean(resource?.id) &&
@@ -240,6 +249,7 @@ function BuildPoolForm({
         !disabled,
     },
   );
+  const directSetup = isFetchedAfterMount && !setupError && !disabled ? setupData : undefined;
   const regenerateEnrollment = useCallback(async () => {
     if (!id) return;
     const result = await createEdgeEnrollment.mutateAsync({ id });
@@ -361,21 +371,40 @@ function BuildPoolForm({
                     mode === 'add'
                       ? 'Save this pool, then open its configuration to copy the Agent install command.'
                       : 'Run this command on the builder. Its unique Agent ID is already configured. Adjust the published port and TLS paths for this host.',
-                  items: directSetup?.data
-                    ? [
-                        defineField({
-                          id: 'direct-agent-command',
-                          key: 'providerSpec',
-                          label: 'Docker Command',
-                          render: () => (
-                            <SetupCommandEditor
-                              value={directSetup.data.dockerRunCommand}
-                              filename="citadel-build-agent.sh"
-                            />
-                          ),
-                        }),
-                      ]
-                    : [],
+                  items:
+                    mode === 'edit' && resource?.id && !disabled
+                      ? [
+                          defineField({
+                            id: 'direct-agent-command',
+                            key: 'providerSpec',
+                            label: 'Docker Command',
+                            render: () =>
+                              setupError ? (
+                                <ResourceReadError error={setupError} refetch={retrySetup} isFetching={checkingSetup} />
+                              ) : directSetup?.data ? (
+                                <>
+                                  {directSetup.data.direct && (
+                                    <DirectAgentPolicy
+                                      key={`${directSetup.data.agentId}-${directSetup.data.direct.revision}`}
+                                      agentId={directSetup.data.agentId}
+                                      status={directSetup.data.direct}
+                                      disabled={disabled}
+                                      buildPool
+                                    />
+                                  )}
+                                  {directSetup.data?.direct?.policy !== 'Revoked' && (
+                                    <SetupCommandEditor
+                                      value={directSetup.data.dockerRunCommand}
+                                      filename="citadel-build-agent.sh"
+                                    />
+                                  )}
+                                </>
+                              ) : (
+                                <p role="status">Loading Agent setup…</p>
+                              ),
+                          }),
+                        ]
+                      : [],
                 }),
               ]
             : []),
@@ -433,6 +462,9 @@ function BuildPoolForm({
     [
       awsSpec,
       directSetup,
+      checkingSetup,
+      setupError,
+      retrySetup,
       isEdgePool,
       createEdgeEnrollment.isPending,
       disabled,

@@ -1,4 +1,8 @@
 use super::*;
+use crate::api::resources::platforms::views::{
+    AgentSetupView, DirectAgentPolicyInput, DirectAgentStatusView,
+};
+use citadel_platforms::management::{DirectPolicy, DirectTarget};
 
 use crate::api::resources::platforms::requests::AgentSetupQuery;
 
@@ -8,7 +12,7 @@ use crate::api::resources::platforms::requests::AgentSetupQuery;
     operation_id = "getAgentSetup",
     tag = "Platforms",
     summary = "Get regular Agent setup instructions",
-    params(("agentId" = Option<Uuid>, Query, description = "Stable Platform or Build Pool ID; generated when omitted")),
+    params(("agentId" = Option<Uuid>, Query, description = "Stable Platform ID; generated when omitted")),
     responses(
         (status = 200, description = "Success", body = crate::api::resources::platforms::views::AgentSetupView, content_type = "application/json"),
         crate::openapi::errors::AccessErrors
@@ -67,7 +71,16 @@ pub(super) async fn get_agent_setup(
             &headers,
         ));
     }
-    let template = live.map_or_else(|| setup.as_ref().clone(), |Extension(live)| live.view());
+    if let Some(Extension(live)) = live {
+        return Ok(no_store(
+            Json(live.direct_view(DirectTarget {
+                id: agent_id,
+                pool: false,
+            }))
+            .into_response(),
+        ));
+    }
+    let template = setup.as_ref().clone();
     let instructions = citadel_platforms::agent_setup::AgentSetupInstructions::for_agent(
         template.hub_public_key,
         template.agent_image,
@@ -856,6 +869,49 @@ pub struct AgentSetupContext {
 }
 
 impl AgentSetupContext {
+    pub(crate) fn direct_view(&self, target: DirectTarget) -> AgentSetupView {
+        use base64::Engine;
+        use sha2::{Digest, Sha256};
+        let status = self.signer.direct_status(target);
+        let mode = status.policy.mode();
+        let fingerprint = status
+            .policy
+            .public_key
+            .as_ref()
+            .and_then(|encoded| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .ok()
+            })
+            .map(|bytes| {
+                Sha256::digest(bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            });
+        let mut view = AgentSetupView::from(
+            citadel_platforms::agent_setup::AgentSetupInstructions::for_target(
+                self.signer.public_key_base64(),
+                self.image.clone(),
+                self.requires_tls,
+                target,
+                mode != "Signed",
+            ),
+        );
+        view.direct = Some(DirectAgentStatusView {
+            policy: mode.into(),
+            revision: status.policy.revision,
+            managed_by_file: status.policy.file,
+            fingerprint,
+            active: status.active,
+            negotiated_group: status.active.then(|| "X25519MLKEM768".into()),
+            authenticated_at: status.authenticated_at,
+            proofs: status.proofs,
+            failures: status.failures,
+        });
+        view
+    }
+
     pub fn view(&self) -> crate::api::resources::platforms::views::AgentSetupView {
         crate::api::resources::platforms::views::AgentSetupView::new(
             self.signer.public_key_base64(),
@@ -1042,4 +1098,91 @@ pub(super) async fn update(
     updated.capabilities = Some(capabilities);
     publish_runtime_change(&state, id, "platform", "update", &id.to_string());
     Ok(no_store(Json(updated).into_response()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/platforms/agent/setup/policy",
+    operation_id = "setDirectAgentPolicy",
+    tag = "Platforms",
+    summary = "Enroll, replace or revoke a Direct Agent identity",
+    request_body = DirectAgentPolicyInput,
+    responses(
+        (status = 200, description = "Updated installation instructions", body = AgentSetupView),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+pub(super) async fn set_direct_agent_policy(
+    State(state): State<PlatformsHttpState>,
+    AuthenticatedActor(principal): AuthenticatedActor,
+    setup: Option<Extension<AgentSetupContext>>,
+    headers: HeaderMap,
+    input: Result<Json<DirectAgentPolicyInput>, JsonRejection>,
+) -> HttpResult {
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let target = DirectTarget {
+        id: input.agent_id,
+        pool: input.build_pool,
+    };
+    let resource = if target.pool {
+        ResourceType::BuildAgentPool
+    } else {
+        ResourceType::Platform
+    };
+    api_result(
+        state
+            .identity
+            .authorize_resource(
+                &principal,
+                resource,
+                target.id,
+                PermissionLevel::Write,
+                None,
+            )
+            .await,
+        &headers,
+    )?;
+    let Extension(setup) = api_result(
+        setup.ok_or_else(|| ApiError::Storage("Agent setup unavailable".into())),
+        &headers,
+    )?;
+    let public_key = input.public_key.map(|s| s.trim().to_owned());
+    let policy = DirectPolicy {
+        public_key,
+        revoked: input.policy == "Revoked",
+        file: false,
+        revision: input.revision,
+    };
+    if policy.mode() != input.policy || input.revision < 0 {
+        return Err(crate::api::error::HttpError::from_parts(
+            ApiError::Validation("Choose Signed, Bound with a public key, or Revoked.".into()),
+            &headers,
+        ));
+    }
+    // Finish publishing a committed policy even if the HTTP caller disconnects.
+    let signer = setup.signer.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    if !state.tasks.spawn("direct-agent-policy", async move {
+        let _ = send.send(signer.set_direct_policy(target, policy).await);
+        Ok::<(), std::convert::Infallible>(())
+    }) {
+        return api_result(
+            Err(ApiError::Storage("Core is shutting down.".into())),
+            &headers,
+        );
+    }
+    let result = api_result(receive.await.map_err(ApiError::internal), &headers)?;
+    api_result(
+        result.map_err(|error| match error.kind {
+            citadel_platforms::RuntimeErrorKind::Conflict => ApiError::Conflict(error.message),
+            citadel_platforms::RuntimeErrorKind::InvalidRequest => {
+                ApiError::Validation(error.message)
+            }
+            _ => ApiError::Storage(error.message),
+        }),
+        &headers,
+    )?;
+    Ok(no_store(Json(setup.direct_view(target)).into_response()))
 }

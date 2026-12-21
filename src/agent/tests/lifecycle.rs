@@ -186,9 +186,39 @@ impl Certificates {
 #[tokio::test]
 async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
     tls::install_provider();
+    exercise_direct_tls(false).await;
+    exercise_direct_tls(true).await;
+}
+async fn exercise_direct_tls(bound: bool) {
     let fixture = Certificates::new();
     let mut values = fixture.tls_settings();
-    let id = values["CITADEL_AGENT_ID"].parse().unwrap();
+    let id: uuid::Uuid = values["CITADEL_AGENT_ID"].parse().unwrap();
+    let mut signer = AgentRequestSigner::from_bytes(&[7; 32]).unwrap();
+    if bound {
+        let path = fixture.0.join("identity");
+        let init = || {
+            let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_citadel-agent"));
+            command.arg("direct-init-key").arg(&path);
+            command
+        };
+        let output = init().output().await.unwrap();
+        assert!(output.status.success());
+        assert!(!init().output().await.unwrap().status.success());
+        let public_key = String::from_utf8(output.stdout).unwrap();
+        // Loading the generated seed checks its length and owner-only permissions.
+        let key = citadel_agent::cli::direct_key(&path).unwrap();
+        assert_eq!(
+            public_key.trim(),
+            STANDARD.encode(key.verifying_key().as_bytes())
+        );
+        values.insert(
+            "CITADEL_DIRECT_IDENTITY_FILE".into(),
+            path.display().to_string(),
+        );
+        signer = signer
+            .with_enrollments(&format!("{id}={}", public_key.trim()))
+            .unwrap();
+    }
     let daemon = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     values.insert(
         "DOCKER_HOST".into(),
@@ -198,6 +228,10 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
     let port = agent.local_addr().unwrap().port();
     let stop = CancellationToken::new();
     let _guard = stop.clone().drop_guard();
+    let events_closed = CancellationToken::new();
+    let closed = events_closed.clone();
+    let next_event = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = next_event.clone();
     let daemon_stop = stop.clone();
     let docker = tokio::spawn(async move {
         use axum::{Json, Router, routing::get};
@@ -209,12 +243,25 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
         ]));
         let mock = Router::new()
             .route("/version", get(version))
-            .route("/{version}/containers/json", get(containers));
+            .route("/{version}/containers/json", get(containers))
+            .route("/{version}/events", get(move || async move {
+                axum::body::Body::from_stream(async_stream::stream! {
+                    let _guard = closed.drop_guard();
+                    loop {
+                        yield Ok::<_, std::io::Error>(concat!(
+                            r#"{"Type":"service","Action":"update","scope":"swarm","Actor":{"ID":"fixture"}}"#,
+                            "\n"
+                        ));
+                        signal.notified().await;
+                    }
+                })
+            }));
         axum::serve(daemon, mock)
             .with_graceful_shutdown(daemon_stop.cancelled_owned())
             .await
     });
-    let server = tokio::spawn(agent.serve(stop.clone()));
+    let agent_stop = stop.child_token();
+    let mut server = tokio::spawn(agent.serve(agent_stop.clone()));
     let url = format!("https://localhost:{port}/health");
     let certificate =
         reqwest::Certificate::from_pem(&std::fs::read(fixture.0.join("cert.pem")).unwrap())
@@ -242,13 +289,8 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
         "hostname verification remains enabled"
     );
     // Exercise Core's actual platform and build-pool channel selection.
-    let core = AgentClient::lazy(
-        "https://localhost",
-        AgentRequestSigner::from_bytes(&[7; 32]).unwrap(),
-        Duration::from_secs(3),
-        false,
-    )
-    .unwrap();
+    let core =
+        AgentClient::lazy("https://localhost", signer, Duration::from_secs(3), false).unwrap();
     let address = format!("https://localhost:{port}");
     assert!(core.for_address(&address, id, &stop).await.is_err());
     assert!(
@@ -320,6 +362,108 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
             .code(),
         tonic::Code::Unauthenticated
     );
+    if bound {
+        let path = fixture.0.join("identity");
+        let enrollments = fixture.0.join("enrollments");
+        use futures_util::StreamExt;
+        let mut events = client.stream_daemon_events(&stop).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), events.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        // An admitted stream must drain on its original connection, even after
+        // a new call has to renew an expired session.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(601)).await;
+        tokio::time::resume();
+        client.list_containers(&stop).await.unwrap();
+        next_event.notify_one();
+        tokio::time::timeout(Duration::from_secs(3), events.next())
+            .await
+            .expect("renewal must preserve the admitted stream")
+            .unwrap()
+            .unwrap();
+        assert!(!events_closed.is_cancelled());
+        let monitor_stop = stop.child_token();
+        std::fs::write(&enrollments, format!("{id}=revoked")).unwrap();
+        let monitor = tokio::spawn(
+            core.clone()
+                .monitor_direct_enrollments(enrollments.clone(), monitor_stop.clone()),
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while client.list_containers(&stop).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("a revoked pin must retire the live connection");
+        tokio::time::timeout(Duration::from_secs(3), events_closed.cancelled())
+            .await
+            .expect("revocation must close an already active Docker event stream");
+        let end = tokio::time::timeout(Duration::from_secs(3), events.next())
+            .await
+            .expect("the revoked stream must terminate on Core too");
+        assert!(!matches!(end, Some(Ok(_))));
+        agent_stop.cancel();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let previous = citadel_agent::cli::direct_key(&path).unwrap();
+        std::fs::write(&path, [27; 32]).unwrap();
+        let mut next = config(&values);
+        next.port = port;
+        let agent = Agent::bind(next).await.unwrap();
+        server = tokio::spawn(agent.serve(stop.clone()));
+        let old = format!(
+            "{id}={}",
+            STANDARD.encode(previous.verifying_key().as_bytes())
+        );
+        // Exercise the new server with a stale pin independently of the watcher.
+        let stale = AgentClient::lazy(
+            &address,
+            AgentRequestSigner::from_bytes(&[7; 32])
+                .unwrap()
+                .with_enrollments(&old)
+                .unwrap()
+                .for_agent(id),
+            Duration::from_secs(3),
+            false,
+        )
+        .unwrap()
+        .with_ca_certificate(Some(
+            std::fs::read(fixture.0.join("cert.pem")).unwrap().into(),
+        ))
+        .unwrap();
+        assert!(stale.list_containers(&stop).await.is_err());
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_citadel-agent"))
+            .arg("direct-public-key")
+            .arg(&path)
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        std::fs::write(
+            &enrollments,
+            format!("{id}={}", String::from_utf8(output.stdout).unwrap().trim()),
+        )
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                if let Ok(rows) = client.list_containers(&stop).await {
+                    assert_eq!(rows[0].id, "tls-fixture");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the same Core client must authenticate the enrolled replacement");
+        monitor_stop.cancel();
+        monitor.await.unwrap().unwrap();
+    }
     stop.cancel();
     tokio::time::timeout(Duration::from_secs(3), docker)
         .await

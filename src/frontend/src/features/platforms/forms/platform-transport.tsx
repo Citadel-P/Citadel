@@ -35,13 +35,13 @@ export function PlatformTransport({ platform }: { platform: PlatformView }) {
     <DetailSection title="Direct Agent connection" icon={Cable}>
       <dl className="divide-y">
         <SecurityFact label="Endpoint" value={scheme} warning={scheme === 'HTTP'} />
-        <SecurityFact label="Request signing" value="Ed25519 + ML-DSA-44" />
+        <SecurityFact label="Authentication algorithms" value="Ed25519 + ML-DSA-44" />
         {scheme === 'HTTPS' && <SecurityFact label="Key exchange" />}
       </dl>
       <p className="text-xs text-muted-foreground">
         {scheme === 'HTTP'
           ? 'Signed requests do not encrypt HTTP traffic.'
-          : 'Core does not report the negotiated key exchange or how a proxy connects to the Agent.'}
+          : 'Agent Setup shows the negotiated key exchange for active bound sessions.'}
       </p>
     </DetailSection>
   );

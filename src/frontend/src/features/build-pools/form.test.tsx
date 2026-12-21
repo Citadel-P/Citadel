@@ -85,3 +85,40 @@ it('loads the install command for the saved inbound pool identity', async () => 
   expect(screen.getByRole('heading', { name: 'Agent Setup' })).toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: /Agent ID/ })).not.toBeInTheDocument();
 });
+
+it('hides cached authentication evidence when refreshing a Build Pool fails and supports retry', async () => {
+  const id = '7fb4c244-485a-4b80-9611-b29e456adf65';
+  let failed = false;
+  const direct = {
+    policy: 'Bound',
+    revision: 1,
+    active: true,
+    negotiatedGroup: 'X25519MLKEM768',
+    proofs: 1,
+    failures: 0,
+  };
+  server.use(
+    http.get(`http://localhost/api/v1/buildAgentPools/${id}/agent/setup`, () => {
+      if (failed) return HttpResponse.json({ title: 'Unable to refresh setup' }, { status: 403 });
+      return HttpResponse.json({ agentId: id, dockerRunCommand: 'docker run agent', direct });
+    }),
+  );
+  const resource = {
+    id,
+    name: 'builder',
+    enabled: true,
+    providerSpec: { $type: 'SelfManagedVm', connectionMode: 'InboundAgent', endpoint: 'https://localhost:9001' },
+    capabilities: { canRead: true, canWrite: true },
+  } as unknown as AuthorizedPool;
+  const Content = BuildPoolFormComponents.EditForm!.Tabs[0].Content;
+  const { user } = renderCitadel(<Content resource={resource as any} />);
+  expect(await screen.findByText(/Verified TLS 1.3/)).toBeVisible();
+  failed = true;
+  await user.click(screen.getByRole('button', { name: 'Refresh Direct status' }));
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.queryByText(/Verified TLS 1.3/)).toBeNull();
+  expect(screen.queryByText('Manage Direct identity')).toBeNull();
+  failed = false;
+  await user.click(retry);
+  expect(await screen.findByText(/Verified TLS 1.3/)).toBeVisible();
+});

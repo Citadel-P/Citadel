@@ -1,7 +1,5 @@
 //! Direct transport and protobuf boundaries over the shared local runtime.
 mod auth;
-#[cfg(test)]
-mod binding_test;
 mod build_admission;
 mod container_config;
 mod container_mapping;
@@ -16,6 +14,7 @@ mod networks;
 mod platforms;
 mod sampling;
 mod scripts;
+pub(crate) mod session;
 mod stack_source;
 mod stacks;
 mod swarm;

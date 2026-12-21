@@ -4975,3 +4975,17 @@ AFTER UPDATE OF spec, id ON stackreleases FOR EACH ROW
 WHEN (OLD.id IS DISTINCT FROM NEW.id OR
       (OLD.spec #- '{Webhook,Secret}') IS DISTINCT FROM (NEW.spec #- '{Webhook,Secret}'))
 EXECUTE FUNCTION record_build_spec_ids();
+
+-- Only public identity material. Keep revoked entries across process restarts.
+CREATE TABLE directagentenrollments (
+    targetkind text NOT NULL CHECK (targetkind IN ('Platform','BuildAgentPool')),
+    targetid uuid NOT NULL,
+    policy text NOT NULL CHECK (policy IN ('Signed','Bound','Revoked')),
+    publickey text,
+    managedbyfile boolean NOT NULL DEFAULT false,
+    revision bigint NOT NULL CHECK (revision > 0),
+    changedat timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (targetkind, targetid),
+    CHECK ((policy = 'Bound') = (publickey IS NOT NULL)),
+    CHECK (NOT managedbyfile OR policy <> 'Signed')
+);

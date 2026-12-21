@@ -63,6 +63,29 @@ pub(crate) fn replacement_config(
                 .map(|(_, value)| value)
         })
     };
+    if let Some(identity) = value("CITADEL_DIRECT_IDENTITY_FILE") {
+        let path = std::path::Path::new(identity);
+        let mount = mounts
+            .iter()
+            .filter_map(|m| {
+                let dest = std::path::Path::new(m["Destination"].as_str()?);
+                path.starts_with(dest)
+                    .then_some((dest.components().count(), m))
+            })
+            .max_by_key(|(depth, _)| *depth);
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            || !mount.is_some_and(|(_, m)| {
+                matches!(m["Type"].as_str(), Some("bind" | "volume")) && m["RW"] == false
+            })
+        {
+            return Err(
+                "Manual update required: mount the Direct identity on persistent read-only storage.",
+            );
+        }
+    }
     if value("CITADEL_AGENT_MODE").is_some_and(|mode| mode.eq_ignore_ascii_case("edge")) {
         if !mounts.iter().any(|m| {
             m["Destination"] == "/app/data"

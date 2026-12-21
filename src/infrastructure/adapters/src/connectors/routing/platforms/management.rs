@@ -64,6 +64,19 @@ impl PlatformManagementRuntime for PlatformManagementRuntimeAdapter {
 impl citadel_platforms::management::AgentSigningPort
     for crate::connectors::agent::client::AgentRequestSigner
 {
+    fn direct_status(
+        &self,
+        target: citadel_platforms::management::DirectTarget,
+    ) -> citadel_platforms::management::DirectStatus {
+        self.status(target)
+    }
+    fn set_direct_policy(
+        &self,
+        target: citadel_platforms::management::DirectTarget,
+        policy: citadel_platforms::management::DirectPolicy,
+    ) -> BoxFuture<'_, citadel_platforms::management::DirectResult<()>> {
+        Box::pin(self.change(target, policy))
+    }
     fn public_key_base64(&self) -> String {
         self.public_key_base64()
     }

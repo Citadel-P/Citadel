@@ -224,7 +224,18 @@ async fn platform_header_config_and_key_rotation_preserve_authorization_and_stat
     refresh_runtime(&mut state, &f, docker);
     let dir = std::env::temp_dir().join(format!("agent-rotation-{}", Uuid::now_v7()));
     let key = dir.join("signing-key");
-    let signer = AgentRequestSigner::load_or_create(&key).unwrap();
+    let signer = AgentRequestSigner::load_or_create(&key)
+        .unwrap()
+        .with_policy_store(
+            Arc::new(
+                citadel_adapters::persistence::postgres::platforms::direct::PostgresDirectPolicies(
+                    f.pool.clone(),
+                ),
+            ),
+            None,
+        )
+        .await
+        .unwrap();
     let clone = signer.clone();
     let old = signer.public_key_base64();
     let context = AgentSetupContext {
@@ -318,6 +329,97 @@ async fn platform_header_config_and_key_rotation_preserve_authorization_and_stat
         .status(),
         StatusCode::FORBIDDEN
     );
+    let path = "/api/v1/platforms/agent/setup/policy";
+    let target = Uuid::now_v7();
+    let enroll =
+        json!({"agentId":target,"buildPool":false,"policy":"Bound","revision":0,"publicKey":old});
+    let reader = super::lookup::subject(&f).await;
+    assert_eq!(
+        send_json(&f, Method::POST, path, reader, enroll.clone())
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = send_json(
+        &f,
+        Method::POST,
+        path,
+        f.administrator.clone(),
+        enroll.clone(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let enrolled = json_body(response).await;
+    assert_eq!(enrolled["direct"]["revision"], 1);
+    assert_eq!(enrolled["direct"]["policy"], "Bound");
+    assert_eq!(enrolled["direct"]["active"], false);
+    assert_eq!(
+        enrolled["direct"]["fingerprint"].as_str().unwrap().len(),
+        64
+    );
+    assert!(
+        enrolled["dockerRunCommand"]
+            .as_str()
+            .unwrap()
+            .contains("CITADEL_DIRECT_IDENTITY_FILE")
+    );
+    assert_eq!(
+        send_json(&f, Method::POST, path, f.administrator.clone(), enroll)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let revoked = json_body(
+        send_json(
+            &f,
+            Method::POST,
+            path,
+            f.administrator.clone(),
+            json!({"agentId":target,"buildPool":false,"revision":1,"policy":"Revoked"}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(revoked["direct"]["policy"], "Revoked");
+    assert_eq!(revoked["direct"]["revision"], 2);
+    // A pool with the same UUID must have a separate policy and proof audience.
+    let pool_input =
+        json!({"agentId":target,"buildPool":true,"policy":"Bound","revision":0,"publicKey":old});
+    sqlx::query("INSERT INTO buildagentpools(id,name,normalizedname,createdbyactorid,provider,providerspec) VALUES($1,$1::text,$1::text,$2,'SelfManagedVm',$3)")
+        .bind(target).bind(f.administrator.actor_id.value())
+        .bind(json!({"$type":"SelfManagedVm","connectionMode":"EdgeAgent"}))
+        .execute(&f.pool).await.unwrap();
+    let edge = send_json(
+        &f,
+        Method::POST,
+        path,
+        f.administrator.clone(),
+        pool_input.clone(),
+    )
+    .await;
+    assert_eq!(edge.status(), StatusCode::BAD_REQUEST);
+    sqlx::query("UPDATE buildagentpools SET providerspec=$2 WHERE id=$1")
+        .bind(target).bind(json!({"$type":"SelfManagedVm","connectionMode":"InboundAgent","endpoint":"https://localhost:9001"}))
+        .execute(&f.pool).await.unwrap();
+    let builder =
+        json_body(send_json(&f, Method::POST, path, f.administrator.clone(), pool_input).await)
+            .await;
+    assert_eq!(builder["direct"]["revision"], 1);
+    assert_eq!(
+        builder["environment"]["CITADEL_DIRECT_TARGET_KIND"],
+        "BuildAgentPool"
+    );
+    assert_eq!(builder["requiresTls"], true);
+    let unchanged = json_body(
+        send(
+            &f,
+            &format!("/api/v1/platforms/agent/setup?agentId={target}"),
+            Some(f.administrator.clone()),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(unchanged["direct"]["policy"], "Revoked");
     let rotated = json_body(
         send_json(
             &f,

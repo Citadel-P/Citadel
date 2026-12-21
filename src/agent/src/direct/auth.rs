@@ -239,6 +239,22 @@ async fn authenticated(
 ) -> Result<Request, Status> {
     let (mut parts, body) = request.into_parts();
     let metadata = MetadataMap::from_headers(std::mem::take(&mut parts.headers));
+    // A request sent on a pending socket must never inherit authentication
+    // while it waits for an opening permit.
+    let bound = super::session::bound(&parts.extensions)?;
+    if bound
+        && (binary::<32>(&metadata, "x-audience-sha256-bin")? != verifier.audience
+            || [
+                "x-signature-bin",
+                "x-timestamp-bin",
+                "x-nonce-bin",
+                "x-content-sha256-bin",
+            ]
+            .iter()
+            .any(|k| metadata.contains_key(*k)))
+    {
+        return Err(Status::unauthenticated("Invalid session metadata"));
+    }
     // Reject unauthenticated callers without polling their body. The permit also
     // bounds signature verification work and aggregate opening-frame memory.
     // One bounded queue per Agent across all connections. Do not read bodies
@@ -256,7 +272,12 @@ async fn authenticated(
     .map_err(|_| Status::resource_exhausted("Too many opening requests"))?
     .map_err(|_| Status::unavailable("Agent shutting down"))?;
     drop(waiting);
-    let verified = verifier.verify_header(&metadata, parts.uri.path(), unix_time()?)?;
+    let verified = if bound {
+        super::session::bound(&parts.extensions)?;
+        None
+    } else {
+        Some(verifier.verify_header(&metadata, parts.uri.path(), unix_time()?)?)
+    };
     parts.headers = metadata.into_headers();
     let mut stream = http_body_util::BodyStream::new(body);
     let mut remainder = None;
@@ -309,8 +330,11 @@ async fn authenticated(
     })
     .await
     .map_err(|_| Status::deadline_exceeded("Opening message timed out"))??;
-    let now = unix_time()?;
-    verifier.verify_body(verified, &opening[5..5 + size], now)?;
+    if let Some(verified) = verified {
+        verifier.verify_body(verified, &opening[5..5 + size], unix_time()?)?;
+    } else {
+        super::session::bound(&parts.extensions)?;
+    }
     let prefix = std::iter::once(opening)
         .chain(remainder)
         .map(|data| Ok::<_, axum::Error>(http_body::Frame::data(data)));
@@ -365,6 +389,30 @@ mod tests {
             SigningKey::from_bytes(&[42; 32]).unwrap().verifying_key(),
             "7fb4c244-485a-4b80-9611-b29e456adf65",
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_socket_cannot_queue_behind_authenticated_openings() {
+        use tower::ServiceExt;
+        let v = std::sync::Arc::new(verifier());
+        let _busy = v.openings.clone().acquire_many_owned(8).await.unwrap();
+        let router = axum::Router::new()
+            .route("/call", axum::routing::post(|| async { "unexpected" }))
+            .layer(axum::middleware::from_fn_with_state(v, authenticate));
+        let agent = std::sync::Arc::new(SigningKey::from_bytes(&[17; 32]).unwrap());
+        let router = crate::direct::session::routes(
+            router,
+            "fixture",
+            SigningKey::from_bytes(&[42; 32]).unwrap().verifying_key(),
+            agent,
+        );
+        let start = tokio::time::Instant::now();
+        let response = router
+            .oneshot(Request::post("/call").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["grpc-status"], "16");
+        assert_eq!(start.elapsed(), std::time::Duration::ZERO);
     }
 
     #[test]

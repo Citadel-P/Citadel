@@ -58,7 +58,7 @@ Prioritize exposure duration and replacement lead time. A short-lived request ca
 | Instance · API | Core's listener captures version, cipher and negotiated group once per TLS socket. The snapshot describes its own request. | Forwarded headers cannot establish a public TLS handshake. |
 | Instance · PostgreSQL | Pool TLS mode and a bounded read of the current backend's `pg_stat_ssl` row, including whether a client certificate was presented. | A database proxy may use a different upstream. No claim about dump or restore tools. |
 | Instance · Key sources | Source of the active field encryption and JWT keys. | No key contents, paths, rotation history or backup verification. |
-| Platform · Direct Agent | Configured scheme and request signing. | Tonic does not expose the negotiated group through this client. No extra probe. |
+| Platform · Direct Agent | Configured scheme and signing algorithms. Agent Setup reports the active bound session’s negotiated group, authentication time and process-local handshake counts. | Setup requires Write. The signed client does not report the negotiated group. No extra probe. |
 | Platform · Edge Agent | The current authenticated session carries the listener's transport evidence and connection time. Closed or replaced sessions cannot supply a new snapshot. | No public proxy, node or Build Pool inference. The UI reads the session on mount, return to online and WebSocket reconnect. A replacement without a status transition may remain unseen until the next read. |
 
 ## Recommended order
@@ -191,7 +191,75 @@ release runs after warmup, signed requests reached 347 calls/s with a
 48.68 ms p95. The test-only mutual handshake reached 7,865 calls/s with a
 2.67 ms p95. Both paths completed all calls. These figures compare the
 complete fixture paths, including different HTTP/2 clients. They cannot
-predict gains for production workloads.
+predict gains for production workloads. These measurements predate the
+[opt-in production transport](../../agent-protocol.md#connection-bound-policy)
+and its shared opening gate, renewal and revocation checks.
+
+#### Connection-bound Direct transport
+
+The integrated transport ran the same loopback inventory fixture with a
+warm signed channel and a fresh bound connection. Each trial alternated
+the earlier and integrated release binaries for five runs after warmup
+(SHA-256 prefixes `12731650d8ed` and `f1ba0ef29108`). All requests succeeded.
+The bound connection used two dual signatures across 1,024 requests,
+one Core proof and one Agent acceptance. Signed mode used 1,024.
+
+| Scheduling | Earlier signed p95 | Integrated signed p95 | Bound p95 | Integrated signed calls/s | Bound calls/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 49.89 ms | 54.16 ms | 3.78 ms | 326 | 6,776 |
+| CPUs 2–5 | 53.36 ms | 50.70 ms | 2.66 ms | 341 | 7,685 |
+
+Other builds competed for CPU. Signed p95 regressed in the first trial and
+improved in the second. These trials cannot establish a consistent change
+in signed performance. The bound results include connection setup and
+measure the complete transport. They do not measure wire bytes or separate
+Core and Agent CPU costs.
+
+In five alternating [fleet runs](../../../test/README.md#direct-fleet-health)
+per mode with 100 targets, four concurrent probes and 121 accelerated rounds,
+the median cold round took **960 ms bound versus 558 ms signed**. Median
+warm rounds took 14.30 ms bound and 13.12 ms signed. The median of each run's
+slowest warm round was 29.63 ms bound and 347.12 ms signed. Both paths reuse
+health streams. Inventory throughput gains do not predict typical probe
+latency or performance on a production network.
+
+#### Admission and revocation follow-up
+
+The [inventory comparison](../../../test/README.md#hybrid-tls-evaluation)
+ran on Linux x86-64, Intel Core i7-9750H, CPUs 2–5, with TLS restricted to
+X25519MLKEM768. The three release builds used the same process CPU sampler.
+The runner warmed each build and rotated their order over five rounds.
+No compiler or linker activity was observed during sampling. Each series
+issued 1,024 small inventory calls in batches of 16. Signed used a warm
+channel and bound included a new connection. All 30,720 measured calls
+succeeded. Values are medians of the five runs per build and policy.
+
+| Build | Policy | Calls/s | p95 ms | p99 ms | Process CPU µs/success |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `4bfdf23f` | Signed | 391 | 43.111 | 45.927 | 2,568 |
+| `4bfdf23f` | Bound | 8,800 | 1.887 | 8.645 | 117 |
+| `ffda29c5` | Signed | 394 | 40.994 | 42.339 | 2,539 |
+| `ffda29c5` | Bound | 8,682 | 1.849 | 8.495 | 117 |
+| Stream capacity and immediate file restrictions | Signed | 400 | 40.578 | 42.556 | 2,500 |
+| Stream capacity and immediate file restrictions | Bound | 8,646 | 1.892 | 8.636 | 117 |
+
+The release executables had SHA-256 prefixes `dbc12cbd480e`, `aab4b48e7718`
+and `f06759b3bcfe`, respectively. CPU includes Core's client, the Agent and
+the mock daemon. Linux process ticks give about 10 µs per call of resolution
+in this fixture. Run ranges overlap. The results do not establish an
+incremental speedup from the queue changes.
+
+The separate [slow-reader test](../../../test/README.md#direct-slow-reader)
+used the debug test build on the same CPUs. It ran 120 rounds in 31.63 s
+with one available HTTP/2 stream, an 8 KiB stream window and two forced
+renewals. Each stalled sample charged 33,488,960 bytes across three ordinary
+and two control openings. Cancelling the queued uploads left only the
+256 KiB active upload in the ordinary budget. All slots and bytes returned
+after each drain. Health and data reconciliation p95 were 262.77 ms and
+262.12 ms including the deliberate 250 ms pause. Combined process RSS under
+load ranged from 73,644 to 74,292 KiB and ended at 74,292 KiB after drain.
+RSS remained elevated after permits returned. These samples cover
+short-term backpressure and recovery, with no long-term idle measurement.
 
 #### Signed Direct fleet setup
 

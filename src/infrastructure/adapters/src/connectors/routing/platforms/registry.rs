@@ -79,7 +79,7 @@ impl PlatformRuntimeRegistry {
             crate::persistence::postgres::platforms::connection::registered_targets(&self.pool)
                 .await?;
         let previous = self.snapshot().await;
-        let by_id: std::collections::HashMap<_, _> =
+        let mut by_id: std::collections::HashMap<_, _> =
             previous.iter().map(|target| (target.id, target)).collect();
         let select = self.base.as_ref().map(AgentClient::address_batch);
         let mut next = Vec::with_capacity(rows.len());
@@ -94,6 +94,7 @@ impl PlatformRuntimeRegistry {
                         target.address == address && target.connector_type == connector_type
                     })
                     .and_then(|target| target.agent.clone())
+                    .filter(|agent| !agent.retired())
                     .or_else(|| {
                         select
                             .as_ref()
@@ -108,6 +109,14 @@ impl PlatformRuntimeRegistry {
             } else {
                 None
             };
+            if let Some(new) = &agent
+                && by_id
+                    .get(&id)
+                    .and_then(|old| old.agent.as_ref())
+                    .is_some_and(|old| Arc::ptr_eq(old, new))
+            {
+                by_id.remove(&id);
+            }
             next.push(PlatformTarget {
                 id,
                 address,
@@ -119,13 +128,20 @@ impl PlatformRuntimeRegistry {
         }
         let changed = previous.len() != next.len()
             || previous.iter().zip(&next).any(|(old, new)| {
-                old.id != new.id
+                old.agent.is_some() != new.agent.is_some()
+                    || old.agent.as_ref().is_some_and(|a| a.retired())
+                    || old.id != new.id
                     || old.name != new.name
                     || old.address != new.address
                     || old.connector_type != new.connector_type
                     || old.platform_type != new.platform_type
             });
-        *self.targets.write().await = Arc::new(next);
+        let mut targets = self.targets.write().await;
+        for agent in by_id.values().filter_map(|old| old.agent.as_ref()) {
+            agent.retire_direct_session()
+        }
+        *targets = Arc::new(next);
+        drop(targets);
         if changed {
             self.changed
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -138,7 +154,9 @@ impl PlatformRuntimeRegistry {
             .await
             .iter()
             .find(|target| target.id == platform)
-            .and_then(|target| target.agent.as_ref().map(|agent| agent.as_ref().clone()))
+            .and_then(|target| target.agent.as_deref())
+            .filter(|agent| !agent.retired())
+            .cloned()
     }
 
     pub async fn reconfigured(&self, id: uuid::Uuid, address: &str) {
@@ -160,6 +178,7 @@ impl PlatformRuntimeRegistry {
         cancellation: CancellationToken,
         mut updates: watch::Receiver<()>,
     ) -> Result<(), std::convert::Infallible> {
+        let mut policies = self.base.as_ref().map(AgentClient::policy_changes);
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -170,6 +189,12 @@ impl PlatformRuntimeRegistry {
             tokio::select! {
                 () = cancellation.cancelled() => return Ok(()),
                 _ = tick.tick() => {},
+                _ = async {
+                    match &mut policies {
+                        Some(rx) => { let _ = rx.changed().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {},
                 result = updates.changed() => if result.is_err() {
                     tokio::select! { ()=cancellation.cancelled()=>return Ok(()), _=tokio::time::sleep(Duration::from_secs(60))=>{} }
                 }
@@ -216,6 +241,7 @@ impl crate::connectors::routing::platforms::runtime::PlatformAgentResolver
                             && t.address.trim_end_matches('/') == address.trim_end_matches('/')
                     })
                     .and_then(|t| t.agent.clone())
+                    .filter(|agent| !agent.retired())
                 {
                     return Ok(client);
                 }
@@ -241,9 +267,11 @@ mod tests {
             .await
             .unwrap();
         let pool = PgPool::connect(&url).await.unwrap();
+        let signer =
+            crate::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32]).unwrap();
         let base = AgentClient::lazy(
             "http://localhost",
-            crate::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
+            signer.clone(),
             Duration::from_secs(1),
             true,
         )
@@ -315,7 +343,39 @@ mod tests {
             .clone()
             .unwrap();
         assert!(!Arc::ptr_eq(&first, &changed));
+        assert!(first.retired());
+        assert!(!changed.retired());
         assert_eq!(changed.address(), "http://127.0.0.1:49152");
+        // The persisted address stays the same while policy changes. HTTP cannot
+        // supply a bound client. Restoring signed mode must wake subscribers too.
+        use citadel_platforms::management::{DirectPolicy, DirectTarget};
+        let target = DirectTarget { id, pool: false };
+        signer
+            .change(
+                target,
+                DirectPolicy {
+                    revoked: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(registry.agent(id).await.is_none());
+        registry.refresh().await.unwrap();
+        let wake = registry.changes();
+        signer
+            .change(
+                target,
+                DirectPolicy {
+                    revision: 1,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        registry.refresh().await.unwrap();
+        assert!(wake.has_changed().unwrap());
+        let restored = registry.agent(id).await.unwrap();
         sqlx::query("DELETE FROM platforms WHERE id=$1")
             .bind(id)
             .execute(&pool)
@@ -332,6 +392,8 @@ mod tests {
         // No notification: the exact same authoritative refresh used by the timer recovers it.
         registry.refresh().await.unwrap();
         assert!(registry.agent(id).await.is_none());
+        assert!(changed.retired());
+        assert!(restored.retired());
         assert!(
             !registry
                 .snapshot()

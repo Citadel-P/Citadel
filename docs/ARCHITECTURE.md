@@ -16,7 +16,7 @@ Core owns authorization, scheduling, target selection and persistence. Docker an
 Agents execute operations. Agents have no database.
 
 Core accesses local Docker through `citadel-docker`, Direct Agents through
-signed requests, and Edge Agents through authenticated outbound sessions.
+signed requests or [connection-bound Direct sessions](agent-protocol.md#connection-bound-policy), and Edge Agents through authenticated outbound sessions.
 Build Pools use the same Agent executable; Swarm-node Agents expose a restricted
 profile. Core, Agents and frontend target one current build.
 

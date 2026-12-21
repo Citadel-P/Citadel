@@ -4,7 +4,7 @@ use crate::{
     connectors::agent::client::AgentClient, persistence::postgres::builds::execution_target,
 };
 use citadel_builds::{BuildError, BuildPoolConnections, BuildPoolTarget, pool_target};
-use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind};
+use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind, management::DirectTarget};
 use futures_util::future::BoxFuture;
 use sqlx::PgPool;
 use std::{collections::HashMap, sync::Arc};
@@ -27,6 +27,19 @@ impl BuildPoolRuntimeRegistry {
         })
     }
 
+    /// Archived pools can finish retained attempts but are never cached again.
+    pub(crate) fn archived_cleanup_client(
+        &self,
+        id: Uuid,
+        address: &str,
+    ) -> Result<Arc<AgentClient>, RuntimeCapabilityError> {
+        self.base
+            .as_ref()
+            .ok_or_else(unavailable)?
+            .at_target(address, DirectTarget { id, pool: true })
+            .map(Arc::new)
+    }
+
     pub async fn resolve(
         &self,
         id: Uuid,
@@ -35,6 +48,7 @@ impl BuildPoolRuntimeRegistry {
     ) -> Result<Arc<AgentClient>, RuntimeCapabilityError> {
         let operation = async {
             let base = self.base.as_ref().ok_or_else(unavailable)?;
+            let observed = self.clients.lock().await.get(&id).cloned();
             // Always consult registration; a retained channel is never permission
             // to use a deleted/reconfigured target or an arbitrary supplied URL.
             let spec = execution_target::registered_pool(&self.pool, id)
@@ -52,25 +66,40 @@ impl BuildPoolRuntimeRegistry {
                 });
             let expected = base.normalize_address(expected_address)?;
             let mut clients = self.clients.lock().await;
+            // A newer registration may have replaced this client while SQL was
+            // in flight. Share a matching winner, never retire it on a stale read.
+            if let Some(client) = clients.get(&id) {
+                if current.as_deref() == Some(client.address()) && !client.retired() {
+                    return if client.address() == expected {
+                        Ok(client.clone())
+                    } else {
+                        Err(unavailable())
+                    };
+                }
+                if !observed
+                    .as_ref()
+                    .is_some_and(|old| Arc::ptr_eq(old, client))
+                {
+                    return Err(unavailable());
+                }
+            } else if observed.is_some() {
+                return Err(unavailable());
+            }
             let Some(address) = current else {
-                clients.remove(&id);
+                if let Some(old) = clients.remove(&id) {
+                    old.retire_direct_session()
+                }
                 return Err(unavailable());
             };
-            if clients
-                .get(&id)
-                .is_some_and(|client| client.address() != address)
-            {
-                clients.remove(&id);
+            if let Some(old) = clients.remove(&id) {
+                old.release_pool_address();
             }
             if address != expected {
                 return Err(unavailable());
             }
-            if let Some(client) = clients.get(&id) {
-                return Ok(client.clone());
-            }
             // Lazy construction is synchronous: no connect or RPC under this lock.
             // Concurrent first use shares the same channel's connection establishment.
-            let client = Arc::new(base.at_address(&address, id)?);
+            let client = Arc::new(base.at_target(&address, DirectTarget { id, pool: true })?);
             clients.insert(id, client.clone());
             Ok(client)
         };
@@ -85,7 +114,8 @@ impl BuildPoolRuntimeRegistry {
 impl BuildPoolConnections for BuildPoolRuntimeRegistry {
     fn expire_connections(&self) -> BoxFuture<'_, Result<(), BuildError>> {
         Box::pin(async move {
-            if self.clients.lock().await.is_empty() {
+            let observed = self.clients.lock().await.clone();
+            if observed.is_empty() {
                 return Ok(());
             }
             let rows = execution_target::registered_pools(&self.pool)
@@ -101,11 +131,21 @@ impl BuildPoolConnections for BuildPoolRuntimeRegistry {
                 })
                 .collect();
             self.clients.lock().await.retain(|id, client| {
-                current
+                if !observed.get(id).is_some_and(|old| Arc::ptr_eq(old, client)) {
+                    return true;
+                }
+                let keep = current
                     .get(id)
-                    .is_some_and(|address| address == client.address())
+                    .is_some_and(|address| address == client.address() && !client.retired());
+                if !keep {
+                    if current.contains_key(id) {
+                        client.release_pool_address();
+                    } else {
+                        client.retire_direct_session();
+                    }
+                }
+                keep
             });
-            // Dropping the registry's reference does not cancel work holding a clone.
             Ok(())
         })
     }

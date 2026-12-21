@@ -14,6 +14,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgPool, Row};
 use std::collections::BTreeMap;
 use uuid::Uuid;
+pub mod direct;
 mod reader;
 pub use reader::PostgresPlatformReader;
 mod rows;

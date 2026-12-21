@@ -65,6 +65,15 @@ pub async fn spawn_all(
     } = services;
     let license_changes = license_realtime_hub.changes();
     let mut supervisor = TaskSupervisor::new(cancellation.clone()).with_jobs(state.jobs.clone());
+    if let (Some(client), Some(path)) = (&agent, &config.direct_enrollments_file) {
+        supervisor.spawn(
+            "direct-agent-enrollments",
+            citadel_primitives::JobCategory::Platform,
+            client
+                .clone()
+                .monitor_direct_enrollments(path.clone(), cancellation.child_token()),
+        );
+    }
     if let Some(address) = docker.packagekit_address() {
         supervisor.spawn(
             "host-package-updates",

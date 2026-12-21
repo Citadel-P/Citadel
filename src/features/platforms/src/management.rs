@@ -158,7 +158,83 @@ impl PlatformManagementService {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DirectTarget {
+    pub id: Uuid,
+    pub pool: bool,
+}
+impl DirectTarget {
+    pub fn kind(self) -> &'static str {
+        if self.pool {
+            "BuildAgentPool"
+        } else {
+            "Platform"
+        }
+    }
+    pub fn audience(self) -> String {
+        if self.pool {
+            format!("BuildAgentPool/{}", self.id)
+        } else {
+            self.id.to_string()
+        }
+    }
+}
+#[derive(Clone, Default)]
+pub struct DirectPolicy {
+    pub public_key: Option<String>,
+    pub revoked: bool,
+    pub file: bool,
+    pub revision: i64,
+}
+impl DirectPolicy {
+    pub fn mode(&self) -> &'static str {
+        if self.revoked {
+            "Revoked"
+        } else if self.public_key.is_some() {
+            "Bound"
+        } else {
+            "Signed"
+        }
+    }
+}
+pub type DirectResult<T> = Result<T, crate::RuntimeCapabilityError>;
+pub type DirectPolicies = std::collections::HashMap<DirectTarget, DirectPolicy>;
+pub trait DirectPolicyStore: Send + Sync {
+    fn load(&self) -> futures_util::future::BoxFuture<'_, DirectResult<DirectPolicies>>;
+    fn save(
+        &self,
+        target: DirectTarget,
+        policy: DirectPolicy,
+    ) -> futures_util::future::BoxFuture<'_, DirectResult<i64>> {
+        Box::pin(async move {
+            let committed = self
+                .save_batch(DirectPolicies::from([(target, policy)]))
+                .await?;
+            Ok(committed[&target].revision)
+        })
+    }
+    /// Compare all revisions and ownership and return the committed policies atomically.
+    fn save_batch(
+        &self,
+        changes: DirectPolicies,
+    ) -> futures_util::future::BoxFuture<'_, DirectResult<DirectPolicies>>;
+}
+#[derive(Default)]
+pub struct DirectStatus {
+    pub policy: DirectPolicy,
+    pub active: bool,
+    pub authenticated_at: Option<i64>,
+    pub proofs: u64,
+    pub failures: u64,
+}
 pub trait AgentSigningPort: Send + Sync {
+    fn direct_status(&self, target: DirectTarget) -> DirectStatus;
+    fn set_direct_policy(
+        &self,
+        target: DirectTarget,
+        policy: DirectPolicy,
+    ) -> futures_util::future::BoxFuture<'_, DirectResult<()>>;
+
     fn public_key_base64(&self) -> String;
     fn rotate(
         &self,

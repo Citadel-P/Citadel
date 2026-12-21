@@ -28,6 +28,7 @@ pub struct DirectConfig {
     pub audience: String,
     pub hub_public_key: VerifyingKey,
     pub tls: Option<DirectTls>,
+    pub session_key: Option<std::sync::Arc<citadel_agent_auth::SigningKey>>,
 }
 
 pub struct DirectTls {
@@ -206,7 +207,37 @@ impl DirectConfig {
                 "must be Direct or Disabled",
             ));
         };
+        let session_key = lookup("CITADEL_DIRECT_IDENTITY_FILE")
+            .map(|path| {
+                if tls.is_none() {
+                    return Err(invalid(
+                        "CITADEL_DIRECT_IDENTITY_FILE",
+                        "requires Direct TLS",
+                    ));
+                }
+                crate::cli::direct_key(std::path::Path::new(&path))
+                    .map(std::sync::Arc::new)
+                    .map_err(|_| {
+                        invalid(
+                            "CITADEL_DIRECT_IDENTITY_FILE",
+                            "expected private 32-byte identity file",
+                        )
+                    })
+            })
+            .transpose()?;
+        let audience = match lookup("CITADEL_DIRECT_TARGET_KIND").as_deref() {
+            None => audience,
+            Some("Platform") if session_key.is_some() => audience,
+            Some("BuildAgentPool") if session_key.is_some() => format!("BuildAgentPool/{audience}"),
+            _ => {
+                return Err(invalid(
+                    "CITADEL_DIRECT_TARGET_KIND",
+                    "requires a Direct identity and Platform or BuildAgentPool",
+                ));
+            }
+        };
         Ok(Self {
+            session_key,
             audience,
             hub_public_key,
             tls,
