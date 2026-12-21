@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-image="${1:?Usage: test-agent-image.sh IMAGE [EXPECTED_VERSION]}"
+image="${1:?Usage: test-agent-image.sh AGENT_IMAGE CORE_IMAGE [EXPECTED_VERSION]}"
+core="${2:?Core image is required to generate the Agent public key}"
+expected_version="${3:-}"
 bash "$(dirname "${BASH_SOURCE[0]}")/test-script-sdk-image.sh" "$image"
-expected_version="${2:-}"
 fixture="citadel-agent-image-test-$$-$RANDOM"
 socket="${CITADEL_AGENT_TEST_DOCKER_SOCKET:-/var/run/docker.sock}"
 tls_dir=$(mktemp -d)
@@ -34,8 +35,8 @@ fi
 printf '%s\n' "$version"
 
 # Generate a public key and TLS certificate for these disposable listeners only.
-openssl genpkey -algorithm ED25519 -out "$tls_dir/hub.key" 2>/dev/null
-hub_key=$(openssl pkey -in "$tls_dir/hub.key" -pubout -outform DER | tail -c 32 | base64 -w0)
+hub_key=$(openssl rand 32 | docker run --rm -i --network none --entrypoint /app/citadel-server "$core" \
+  agent-public-key --private-key-path /dev/stdin)
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=agent.example.test \
   -addext subjectAltName=DNS:agent.example.test \
   -addext basicConstraints=critical,CA:FALSE \

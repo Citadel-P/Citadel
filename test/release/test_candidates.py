@@ -36,7 +36,7 @@ class CandidateIdentityTests(unittest.TestCase):
         expected = {
             'runtime': [
                 ['bash', 'test/scripts/test-runtime-image.sh', 'core'],
-                ['bash', 'test/scripts/test-agent-image.sh', 'agent', 'version'],
+                ['bash', 'test/scripts/test-agent-image.sh', 'agent', 'core', 'version'],
                 ['bash', 'test/scripts/test-agent-compatibility.sh', 'agent'],
                 [python, 'test/scripts/test-update-registration.py', 'core'],
                 [python, 'test/scripts/test-update-registration.py', 'core', '--automatic'],
@@ -92,7 +92,7 @@ class CandidateIdentityTests(unittest.TestCase):
         metadata=dict(productVersion='1.2.3',displayVersion='1.2.3-dev.5.g0123456789ab',
                       informationalVersion='1.2.3-dev.5.g0123456789ab+height.5.sha.'+'a'*40,
                       sourceRevision='a'*40)
-        binary=dict(version=metadata['displayVersion'],informationalVersion=metadata['informationalVersion'],protocolVersion=2)
+        binary=dict(version=metadata['displayVersion'],informationalVersion=metadata['informationalVersion'],protocolVersion=3)
         image=dict(Architecture='amd64',Id='sha256:'+'b'*64,Config={'Labels':{
             'org.opencontainers.image.version':metadata['productVersion'],
             'org.opencontainers.image.revision':metadata['sourceRevision'],
@@ -107,7 +107,7 @@ class CandidateIdentityTests(unittest.TestCase):
                 if failure=='revision': inspected['Config']['Labels']['org.opencontainers.image.revision']+='-dirty'
                 if failure=='archive': inspected['Id']='sha256:'+'c'*64
                 if failure=='architecture': inspected['Architecture']='arm64'
-                if failure=='protocol': actual['protocolVersion']=1
+                if failure=='protocol': actual['protocolVersion']=2
                 if failure=='qualification': actual['qualificationBuild']=True
                 with patch.object(candidates.release.version,'run',side_effect=[json.dumps(actual),json.dumps([inspected]), ValueError('Unverified export')]):
                     with self.assertRaises(ValueError): candidates.check_image('candidate',metadata,'amd64',image['Id'])
@@ -115,7 +115,7 @@ class CandidateIdentityTests(unittest.TestCase):
     def test_manifest_image_id_requires_matching_exported_config_bytes(self):
         metadata = dict(productVersion='1.2.3', displayVersion='1.2.3',
                         informationalVersion='1.2.3+fixture', sourceRevision='a'*40)
-        binary = dict(version='1.2.3', informationalVersion='1.2.3+fixture', protocolVersion=2)
+        binary = dict(version='1.2.3', informationalVersion='1.2.3+fixture', protocolVersion=3)
         config = b'{"architecture":"amd64","config":{"Labels":{}},"rootfs":{"diff_ids":["original"]}}'
         digest = candidates.release.digest(config)
         image = dict(Architecture='amd64', Id='sha256:'+'b'*64, Config={'Labels':{

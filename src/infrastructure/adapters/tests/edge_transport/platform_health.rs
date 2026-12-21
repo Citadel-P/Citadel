@@ -25,7 +25,7 @@ async fn platform_activity_tracks_confirmed_health_across_edge_session_reconnect
     let binding = store
         .enroll(&enrollment(
             token,
-            &SigningKey::from_bytes(&[47; 32]),
+            &SigningKey::from_bytes(&[47; 32]).unwrap(),
             Uuid::now_v7().to_string(),
         ))
         .await

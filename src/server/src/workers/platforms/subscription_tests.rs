@@ -131,7 +131,7 @@ async fn all_direct_agents_subscribe_and_permanent_rejections_do_not_exit_core_w
     }
     let base = AgentClient::connect(
         &addresses[0],
-        AgentRequestSigner::from_bytes(&[42; 32]),
+        AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -268,7 +268,7 @@ async fn health_probe_times_out_an_unresponsive_agent() {
     });
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[42; 32]),
+        AgentRequestSigner::from_bytes(&[42; 32]).unwrap(),
         Duration::from_secs(5),
         true,
     )

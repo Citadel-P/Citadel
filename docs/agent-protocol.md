@@ -238,7 +238,7 @@ Read configuration once at startup. Docker can load the templates with
 | CITADEL_AGENT_SCRIPT_SLOTS | 4; integer 1–64, sharing the host heavy-work budget | Direct / ordinary Edge / Edge Build Pool |
 | CITADEL_AGENT_DATA_SLOTS | 2; integer 1–64, retained across data helper phases | Direct / Edge / Swarm-node Edge |
 | CITADEL_AGENT_HEAVY_SLOTS | 2; integer 1–64, shared build and data pressure | All Agent modes |
-| CITADEL_CORE_PUBLIC_KEY | required base64 raw Ed25519 public key | Direct |
+| CITADEL_CORE_PUBLIC_KEY | required base64 Ed25519 + ML-DSA-44 public key | Direct |
 | CITADEL_AGENT_ID | required nonzero Platform or Build Pool UUID from the generated setup command | Direct |
 | CITADEL_AGENT_TLS_MODE | Disabled; accepts Disabled or Direct after trimming, case-insensitive; reject numeric/unknown values | Direct |
 | CITADEL_AGENT_TLS_CERTIFICATE_PATH | required for Direct TLS; reject when TLS disabled | Direct |
@@ -269,11 +269,25 @@ work. Unsupported transports fail configuration; there is no fallback to another
 daemon. The Linux Agent does not support Docker HTTPS endpoints or Windows named
 pipes. This is separate from HTTPS support for Core/Agent connections.
 
+## Agent signatures
+
+Core and Agent share [one v3 format](../src/infrastructure/agent-auth/src/signatures.rs).
+Both Ed25519 and ML-DSA-44 sign the same bytes. Both signatures must verify.
+The raw public key concatenates the Ed25519 key (32 bytes) and ML-DSA-44 key
+(1,312 bytes). The signature uses the same order (64 and 2,420 bytes).
+Shorter, longer and single-algorithm values are rejected.
+
+Each signer persists one random 32-byte root. HKDF-SHA-256 uses the salt
+`citadel-agent-signing-v3` and separate info strings `Ed25519` and `ML-DSA-44`
+to derive two 32-byte seeds. Recovery depends on those exact labels.
+[The signed messages](../src/infrastructure/agent-auth/src/transcripts.rs)
+use separate domain prefixes for Direct and Edge.
+
 ## Direct authentication
 
-Requests are signed with Ed25519. The signature covers the timestamp, nonce,
-method path and SHA-256 hash of the serialized request. Binary metadata has fixed
-lengths: timestamp 8 bytes, nonce 16, body hash 32 and signature 64.
+The Agent pins the standard Base64 encoding of the complete public key.
+Core sends binary gRPC metadata with an 8-byte timestamp, 16-byte nonce,
+32-byte audience hash, 32-byte body hash and 2,484-byte `x-signature-bin`.
 
 The Agent accepts a timestamp skew of ±60 seconds. Replay protection is atomic,
 retains nonces through the last accepted timestamp second, and is capped at
@@ -312,10 +326,25 @@ command.
 
 ## Edge lifecycle and limits
 
+Edge protocol 3 requires a challenge on both enrollment and reconnect. The
+Agent signs `citadel-edge-v3\0 || timestamp_le || nonce || SHA256(opening)`
+with both keys. The opening is the Prost encoding of the first `AgentEnvelope`
+including its envelope ID and either `EnrollmentRequest` or `AgentHello`.
+Both messages are map-free. Core checks the echoed 8-byte timestamp and fresh
+32-byte nonce, then verifies both signatures.
+
+- Enrollment requires a one-use token or node bootstrap. Core verifies the
+  proof against the submitted key before consuming the token or writing a
+  binding. The fingerprint is SHA-256 of all 1,344 public key bytes.
+- Reconnect requires the stored protocol, fingerprint, public key and target
+  identity to agree. Core verifies the proof against the enrolled key before
+  replacing any active session.
+
 Ordinary Edge and Edge Build Pool enroll once and persist a private key and
 identity file. Keep both files across restarts. Corrupt state fails startup and
-is left untouched. A changed enrollment-token fingerprint resets ordinary
-identity and key state; Swarm-node identity comes from its bootstrap credential.
+is left untouched. A rejected reconnect preserves ordinary identity and key
+state, even if the spent token is still configured. A changed enrollment-token
+fingerprint at startup resets that state. Swarm nodes use their bootstrap credential.
 
 HTTPS validates trusted roots and Core's hostname. An optional CA file adds
 trust without disabling verification. Core's URL must target its Edge gRPC
@@ -323,6 +352,7 @@ listener and be reachable from the Agent host.
 
 | Limit | Value |
 | --- | --- |
+| Handshake message received by Core | 64 KiB |
 | Envelope payload | 16 MiB |
 | Active commands per session | 16 |
 | Input queue per command | 256 messages, with a separate byte bound |
@@ -699,9 +729,8 @@ Registration uses it as the Platform ID and authenticates the initial handshake
 with that ID. API clients can obtain an ID from the setup endpoint instead.
 Existing Platforms and saved Build Pools use their persisted IDs. Key rotation
 and address changes retain the resource ID. Distinct Agents must not share IDs.
-Edge enrollment and session identity are unchanged.
 
-The signed preimage is `citadel-direct-v2\0 || SHA256(audience) || timestamp_le ||
+The signed preimage is `citadel-direct-v3\0 || SHA256(audience) || timestamp_le ||
 nonce || method_path || SHA256(opening_protobuf)`. The audience hash travels in
 `x-audience-sha256-bin`. Missing or mismatched audiences are rejected. There is no
 fallback to messages without an audience.

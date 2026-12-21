@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 // Protocol version shared by Core and Agents.
-pub const EDGE_AGENT_PROTOCOL_VERSION: i32 = 2;
+pub const EDGE_AGENT_PROTOCOL_VERSION: i32 = 3;
 
 /// Agent-authored retry classification on runtime gRPC failures.
 pub const RUNTIME_RETRYABLE: &str = "citadel-runtime-retryable";

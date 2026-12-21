@@ -5,8 +5,9 @@ use citadel_contracts::citadel::edge::v1::{
     AgentEnvelope, AuthChallenge, CoreEnvelope, SessionAccepted, SessionRejected, agent_envelope,
     core_envelope, edge_agent_service_server::EdgeAgentService,
 };
-use ed25519_dalek::Signature;
 use futures_util::Stream;
+use prost::Message;
+use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
@@ -54,37 +55,29 @@ impl EdgeAgentService for EdgeIntake {
         let stream = async_stream::try_stream! {
             let _permit = permit;
             let first = read_handshake(&mut inbound).await?;
-            let authentication = match first.body {
-                Some(agent_envelope::Body::EnrollmentRequest(request)) => {
-                    tokio::time::timeout(Duration::from_secs(15), store.enroll(&request)).await
-                        .map_err(|_| Status::deadline_exceeded("Enrollment timed out."))?
-                }
-                Some(agent_envelope::Body::Hello(hello)) => {
-                    match tokio::time::timeout(Duration::from_secs(15), store.reconnect(&hello)).await
-                        .map_err(|_| Status::deadline_exceeded("Authentication timed out."))? {
-                        Ok(binding) => {
-                            let mut nonce = [0u8; 32];
-                            getrandom::fill(&mut nonce).map_err(|_| Status::internal("Challenge generation failed."))?;
-                            let timestamp = Utc::now().timestamp();
-                            yield envelope(core_envelope::Body::AuthChallenge(AuthChallenge { nonce: nonce.to_vec(), timestamp_unix_seconds: timestamp }));
-                            let response = read_handshake(&mut inbound).await?;
-                            let verified = match response.body {
-                                Some(agent_envelope::Body::AuthChallengeResponse(response)) => {
-                                    let mut payload = [0u8; 40];
-                                    payload[..8].copy_from_slice(&timestamp.to_le_bytes());
-                                    payload[8..].copy_from_slice(&nonce);
-                                    response.nonce == nonce && response.timestamp_unix_seconds == timestamp
-                                        && Signature::from_slice(&response.signature).is_ok_and(|signature| binding.public_key.verify_strict(&payload, &signature).is_ok())
-                                }
-                                _ => false,
-                            };
-                            if verified { Ok(binding) } else { Err(EdgeStoreError::Unauthorized) }
-                        }
-                        Err(error) => Err(error),
+            let protocol = match &first.body {
+                Some(agent_envelope::Body::EnrollmentRequest(request)) => request.protocol_version,
+                Some(agent_envelope::Body::Hello(hello)) => hello.protocol_version,
+                _ => Err(Status::unauthenticated("Expected an Edge opening message."))?,
+            };
+            if protocol != citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION {
+                yield envelope(core_envelope::Body::SessionRejected(SessionRejected { reason: "Incompatible Edge Agent protocol.".into() }));
+                return;
+            }
+            let mut nonce = [0u8; 32];
+            getrandom::fill(&mut nonce).map_err(|_| Status::internal("Challenge generation failed."))?;
+            let timestamp = Utc::now().timestamp();
+            yield envelope(core_envelope::Body::AuthChallenge(AuthChallenge { nonce: nonce.to_vec(), timestamp_unix_seconds: timestamp }));
+            let response = read_handshake(&mut inbound).await?;
+            let authentication = match response.body {
+                Some(agent_envelope::Body::AuthChallengeResponse(proof))
+                    if proof.nonce == nonce && proof.timestamp_unix_seconds == timestamp => {
+                        tokio::time::timeout(Duration::from_secs(15), authenticate(&store, &first, timestamp, &nonce, &proof.signature)).await
+                            .map_err(|_| Status::deadline_exceeded("Edge authentication timed out."))?
                     }
-                }
                 _ => Err(EdgeStoreError::Unauthorized),
             };
+            drop(first);
             let binding = match authentication {
                 Ok(binding) => binding,
                 Err(EdgeStoreError::Storage(source)) => {
@@ -171,11 +164,52 @@ fn envelope(body: core_envelope::Body) -> CoreEnvelope {
     }
 }
 async fn read_handshake(stream: &mut Streaming<AgentEnvelope>) -> Result<AgentEnvelope, Status> {
-    tokio::time::timeout(Duration::from_secs(15), stream.message())
+    let message = tokio::time::timeout(Duration::from_secs(15), stream.message())
         .await
         .map_err(|_| Status::deadline_exceeded("Edge authentication timed out."))??
-        .ok_or_else(|| Status::unauthenticated("Edge authentication ended early."))
+        .ok_or_else(|| Status::unauthenticated("Edge authentication ended early."))?;
+    // The opening is retained until the proof arrives. Keep the much larger
+    // command payload allowance out of the unauthenticated handshake.
+    if message.encoded_len() > 64 * 1024 {
+        return Err(Status::resource_exhausted(
+            "Edge handshake message exceeds 64 KiB.",
+        ));
+    }
+    Ok(message)
 }
+
+async fn authenticate(
+    store: &PostgresEdgeStore,
+    first: &AgentEnvelope,
+    timestamp: i64,
+    nonce: &[u8; 32],
+    signature: &[u8],
+) -> Result<EdgeBinding, EdgeStoreError> {
+    // Hello and EnrollmentRequest contain no maps. Both peers hash the same
+    // prost encoding, including the opening kind and the claimed Docker identity.
+    let hash = Sha256::digest(zeroize::Zeroizing::new(first.encode_to_vec()));
+    let payload = citadel_agent_auth::edge_challenge(timestamp, nonce, hash.as_ref());
+    let verify = |key: &citadel_agent_auth::VerifyingKey| {
+        key.verify(&payload, signature)
+            .map_err(|_| EdgeStoreError::Unauthorized)
+    };
+    match &first.body {
+        Some(agent_envelope::Body::EnrollmentRequest(request)) => {
+            let key = citadel_agent_auth::VerifyingKey::from_bytes(&request.public_key)
+                .map_err(|_| EdgeStoreError::Unauthorized)?;
+            // Prove possession before consuming the token or changing a node binding.
+            verify(&key)?;
+            store.enroll(request).await
+        }
+        Some(agent_envelope::Body::Hello(hello)) => {
+            let binding = store.reconnect(hello).await?;
+            verify(&binding.public_key)?;
+            Ok(binding)
+        }
+        _ => Err(EdgeStoreError::Unauthorized),
+    }
+}
+
 fn heartbeat_identity_matches(
     binding: &EdgeBinding,
     heartbeat: &citadel_contracts::citadel::edge::v1::AgentHeartbeat,

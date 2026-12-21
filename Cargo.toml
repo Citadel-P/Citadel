@@ -27,6 +27,7 @@ members = [
     "src/features/tags",
     "src/features/dashboards",
     "src/infrastructure/adapters",
+    "src/infrastructure/agent-auth",
     "src/infrastructure/scripts",
     "src/infrastructure/contracts",
     "src/infrastructure/database",
@@ -51,6 +52,7 @@ utoipa-swagger-ui = { version = "=10.0.2", features = ["axum", "vendored"] }
 aes-gcm = { version = "=0.11.1", features = ["zeroize"] }
 async-stream = "=0.3.6"
 async-trait = "=0.1.92"
+aws-lc-rs = { version = "=1.18.2", default-features = false, features = ["aws-lc-sys"] }
 argon2 = { version = "=0.6.0", features = ["zeroize"] }
 axum = { version = "=0.8.9", features = ["ws"] }
 axum-server = { version = "=0.8.0", features = ["tls-rustls-no-provider"] }

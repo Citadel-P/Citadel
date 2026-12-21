@@ -1,8 +1,8 @@
 use super::*;
+use citadel_agent_auth::VerifyingKey;
 use citadel_contracts::citadel::edge::v1::edge_agent_service_server::{
     EdgeAgentService, EdgeAgentServiceServer,
 };
-use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::stream::BoxStream;
 use std::{
     path::PathBuf,
@@ -92,7 +92,7 @@ fn state_survives_restart_is_private_and_preserves_existing_file_format() {
         let files = Files::new();
         let mut config = files.config(profile);
         let mut state = State::load(&config).unwrap();
-        let key = state.key.to_bytes();
+        let key = state.key.verifying_key();
         let accepted = accepted(matches!(config.profile, EdgeProfile::BuildPool));
         state.accept(&config, &accepted).unwrap();
         let persisted: serde_json::Value =
@@ -120,7 +120,7 @@ fn state_survives_restart_is_private_and_preserves_existing_file_format() {
         }
         config.enrollment_token = None;
         let state = State::load(&config).unwrap();
-        assert_eq!(state.key.to_bytes(), key);
+        assert_eq!(state.key.verifying_key().as_bytes(), key.as_bytes());
         assert_eq!(
             state.identity.unwrap().agent_id.to_string(),
             accepted.agent_id
@@ -134,24 +134,26 @@ fn concurrent_key_creation_uses_one_key_and_corruption_never_replaces_it() {
     let config = files.config(EdgeProfile::Ordinary);
     let keys = std::thread::scope(|s| {
         (0..8)
-            .map(|_| s.spawn(|| State::load(&config).unwrap().key.to_bytes()))
+            .map(|_| s.spawn(|| State::load(&config).unwrap().key.verifying_key()))
             .collect::<Vec<_>>()
             .into_iter()
             .map(|v| v.join().unwrap())
             .collect::<Vec<_>>()
     });
-    assert!(keys.iter().all(|v| v == &keys[0]));
+    assert!(keys.iter().all(|v| v.as_bytes() == keys[0].as_bytes()));
+    let seed = std::fs::read(&config.key_path).unwrap();
+    assert_eq!(seed.len(), 32);
     std::fs::write(&config.key_path, b"broken-key").unwrap();
     assert!(State::load(&config).is_err());
     assert_eq!(std::fs::read(&config.key_path).unwrap(), b"broken-key");
-    std::fs::write(&config.key_path, keys[0]).unwrap();
+    std::fs::write(&config.key_path, &seed).unwrap();
     std::fs::write(&config.identity_path, b"broken-json").unwrap();
     assert!(State::load(&config).is_err());
     assert_eq!(
         std::fs::read(&config.identity_path).unwrap(),
         b"broken-json"
     );
-    assert_eq!(std::fs::read(&config.key_path).unwrap(), keys[0]);
+    assert_eq!(std::fs::read(&config.key_path).unwrap(), seed);
 }
 #[test]
 fn token_changes_and_rejections_reset_only_the_intended_profiles() {
@@ -159,14 +161,16 @@ fn token_changes_and_rejections_reset_only_the_intended_profiles() {
     let mut config = files.config(EdgeProfile::Ordinary);
     let mut state = State::load(&config).unwrap();
     state.accept(&config, &accepted(false)).unwrap();
-    let key = state.key.to_bytes();
+    let key = state.key.verifying_key();
     config.enrollment_token = Some(zeroize::Zeroizing::new("replacement".into()));
     let mut next = State::load(&config).unwrap();
     assert!(next.identity.is_none());
-    assert_ne!(next.key.to_bytes(), key);
+    assert_ne!(next.key.verifying_key().as_bytes(), key.as_bytes());
     next.accept(&config, &accepted(false)).unwrap();
     next.rejected(&config, "not active").unwrap();
-    assert!(next.identity.is_none());
+    assert!(next.identity.is_some());
+    let files = Files::new();
+    let mut config = files.config(EdgeProfile::Ordinary);
     let target = accepted(false);
     let bootstrap = files.0.join("bootstrap");
     std::fs::write(&bootstrap, "first-bootstrap").unwrap();
@@ -185,15 +189,15 @@ fn token_changes_and_rejections_reset_only_the_intended_profiles() {
     };
     let mut state = State::load(&config).unwrap();
     state.accept(&config, &target).unwrap();
-    let key = state.key.to_bytes();
+    let key = state.key.verifying_key();
     std::fs::write(&bootstrap, "rotated-bootstrap").unwrap();
     let mut state = State::load(&config).unwrap();
-    assert_eq!(state.key.to_bytes(), key);
+    assert_eq!(state.key.verifying_key().as_bytes(), key.as_bytes());
     state.rejected(&config, "temporary rejection").unwrap();
     assert!(state.identity.is_some());
     state.rejected(&config, "credentials revoked").unwrap();
     assert!(state.identity.is_none());
-    assert_ne!(state.key.to_bytes(), key);
+    assert_ne!(state.key.verifying_key().as_bytes(), key.as_bytes());
 }
 #[test]
 fn invalid_acceptance_and_missing_key_preserve_persisted_identity() {
@@ -240,7 +244,7 @@ struct Core {
     target: SessionAccepted,
     seen: mpsc::Sender<AgentEnvelope>,
     connections: Arc<AtomicUsize>,
-    key: Arc<Mutex<Option<[u8; 32]>>>,
+    key: Arc<Mutex<Option<VerifyingKey>>>,
     reject_first_hello: bool,
 }
 #[tonic::async_trait]
@@ -256,23 +260,24 @@ impl EdgeAgentService for Core {
         Ok(Response::new(Box::pin(async_stream::try_stream! {
             let first=incoming.message().await?.unwrap();
             this.seen.send(first.clone()).await.unwrap();
+            let hash=Sha256::digest(first.encode_to_vec());
             match first.body.unwrap() {
-                AgentBody::EnrollmentRequest(r)=>{ *this.key.lock().unwrap()=Some(r.public_key.try_into().unwrap()); },
+                AgentBody::EnrollmentRequest(r)=>{ *this.key.lock().unwrap()=Some(VerifyingKey::from_bytes(&r.public_key).unwrap()); },
                 AgentBody::Hello(_)=>{
                     if this.reject_first_hello && attempt==1 {
-                        yield core_message("",CoreBody::SessionRejected(SessionRejected{reason:"revoked".into()})); return;
+                        yield core_message("",CoreBody::SessionRejected(SessionRejected{reason:"authentication rejected".into()})); return;
                     }
-                    let nonce=vec![42;32]; let time=chrono::Utc::now().timestamp();
-                    yield core_message("",CoreBody::AuthChallenge(AuthChallenge{nonce:nonce.clone(),timestamp_unix_seconds:time}));
-                    let response=incoming.message().await?.unwrap();
-                    let Some(AgentBody::AuthChallengeResponse(r))=&response.body else {panic!("challenge response required")};
-                    assert_eq!(r.nonce,nonce); assert_eq!(r.timestamp_unix_seconds,time);
-                    let key=VerifyingKey::from_bytes(&this.key.lock().unwrap().unwrap()).unwrap();
-                    key.verify_strict(&[&time.to_le_bytes()[..],&nonce].concat(),&Signature::from_slice(&r.signature).unwrap()).unwrap();
-                    this.seen.send(response).await.unwrap();
                 }
                 other=>panic!("unexpected opening: {other:?}"),
             }
+            let nonce=vec![42;32]; let time=chrono::Utc::now().timestamp();
+            yield core_message("",CoreBody::AuthChallenge(AuthChallenge{nonce:nonce.clone(),timestamp_unix_seconds:time}));
+            let response=incoming.message().await?.unwrap();
+            let Some(AgentBody::AuthChallengeResponse(r))=&response.body else {panic!("challenge response required")};
+            assert_eq!(r.nonce,nonce); assert_eq!(r.timestamp_unix_seconds,time);
+            let key=this.key.lock().unwrap().clone().unwrap();
+            key.verify(&[b"citadel-edge-v3\0".as_slice(), &time.to_le_bytes(), &nonce, &hash].concat(),&r.signature).unwrap();
+            this.seen.send(response).await.unwrap();
             let target=SessionAccepted{session_id:Uuid::now_v7().to_string(),..this.target.clone()};
             yield core_message(&target.session_id,CoreBody::SessionAccepted(target.clone()));
             let Some(heartbeat)=incoming.message().await? else {return;}; assert_eq!(heartbeat.session_id,target.session_id);
@@ -427,10 +432,14 @@ async fn enrollment_heartbeat_command_failure_and_challenged_reconnect_preserve_
             panic!("enrollment")
         };
         assert_eq!(enrollment.enrollment_token, "fixture-token");
-        assert_eq!(enrollment.protocol_version, 2);
+        assert_eq!(enrollment.protocol_version, 3);
         assert_eq!(enrollment.agent_version, crate::VERSION);
         assert_eq!(enrollment.daemon_id, "daemon");
         assert_eq!(enrollment.hostname, "fixture-host");
+        assert!(matches!(
+            h.next().await.body,
+            Some(AgentBody::AuthChallengeResponse(_))
+        ));
         let Some(AgentBody::Heartbeat(heartbeat)) = h.next().await.body else {
             panic!("heartbeat")
         };
@@ -465,7 +474,7 @@ async fn enrollment_heartbeat_command_failure_and_challenged_reconnect_preserve_
         config.enrollment_token = None;
         let restored = State::load(&config).unwrap();
         assert_eq!(
-            restored.key.verifying_key().as_bytes().as_slice(),
+            restored.key.verifying_key().as_bytes(),
             enrollment.public_key
         );
     }
@@ -494,7 +503,7 @@ async fn identity_write_failure_stops_without_retrying_enrollment_or_replacing_k
 }
 
 #[tokio::test]
-async fn rejected_hello_reenrolls_with_a_new_key_but_transport_disconnect_does_not() {
+async fn rejected_hello_does_not_discard_identity_or_reuse_a_spent_token() {
     let files = Files::new();
     let mut h = Harness::start(false, true).await;
     let mut config = files.config(EdgeProfile::Ordinary);
@@ -505,14 +514,30 @@ async fn rejected_hello_reenrolls_with_a_new_key_but_transport_disconnect_does_n
     let Some(AgentBody::EnrollmentRequest(first)) = h.next().await.body else {
         panic!("enrollment")
     };
-    h.next().await;
-    h.next().await;
-    assert!(matches!(h.next().await.body, Some(AgentBody::Hello(_))));
-    let Some(AgentBody::EnrollmentRequest(next)) = h.next().await.body else {
-        panic!("reenrollment")
-    };
-    assert_ne!(first.public_key, next.public_key);
-    h.next().await;
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::AuthChallengeResponse(_))
+    ));
+    assert!(matches!(h.next().await.body, Some(AgentBody::Heartbeat(_))));
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::CommandFailed(_))
+    ));
+    for _ in 0..2 {
+        let Some(AgentBody::Hello(hello)) = h.next().await.body else {
+            panic!("expected persisted identity")
+        };
+        assert_eq!(
+            hello.agent_fingerprint,
+            identity::fingerprint(&first.public_key)
+        );
+        assert_eq!(hello.agent_id, h.core.target.agent_id);
+    }
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::AuthChallengeResponse(_))
+    ));
+    assert!(matches!(h.next().await.body, Some(AgentBody::Heartbeat(_))));
     stop.cancel();
     task.await.unwrap().unwrap();
 }
@@ -590,6 +615,10 @@ async fn custom_ca_allows_core_tls_without_disabling_hostname_or_default_trust()
         h.next().await.body,
         Some(AgentBody::EnrollmentRequest(_))
     ));
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::AuthChallengeResponse(_))
+    ));
     // Reconnect over the same verified endpoint using the persisted identity.
     let stop = CancellationToken::new();
     let task = tokio::spawn(trusted.run(stop.clone()));
@@ -622,16 +651,12 @@ async fn heartbeats_probe_docker_again_and_shutdown_interrupts_a_stalled_probe()
     agent.heartbeat_interval = Duration::from_millis(100);
     let stop = CancellationToken::new();
     let task = tokio::spawn(agent.run(stop.clone()));
-    let mut challenged = false;
-    loop {
-        let message = h.next().await;
-        if matches!(message.body, Some(AgentBody::AuthChallengeResponse(_))) {
-            challenged = true;
-        }
-        if challenged && matches!(message.body, Some(AgentBody::Heartbeat(_))) {
-            break;
-        }
-    }
+    while !matches!(h.next().await.body, Some(AgentBody::Hello(_))) {}
+    assert!(matches!(
+        h.next().await.body,
+        Some(AgentBody::AuthChallengeResponse(_))
+    ));
+    assert!(matches!(h.next().await.body, Some(AgentBody::Heartbeat(_))));
     h.docker_mode.store(1, Ordering::SeqCst);
     loop {
         if let Some(AgentBody::Heartbeat(v)) = h.next().await.body

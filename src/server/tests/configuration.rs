@@ -616,7 +616,7 @@ fn deployment_http_agent_cannot_construct_https_only_connector() {
     saved.validate().unwrap();
     let client = AgentClient::lazy(
         "http://deployment-agent.test:9000",
-        AgentRequestSigner::from_bytes(&[17; 32]),
+        AgentRequestSigner::from_bytes(&[17; 32]).unwrap(),
         std::time::Duration::from_secs(30),
         !saved.require_direct_agent_https,
     );

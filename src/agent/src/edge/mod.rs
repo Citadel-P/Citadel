@@ -17,10 +17,11 @@ use citadel_contracts::citadel::edge::v1::{
 };
 use citadel_docker::client::DockerClient;
 use commands::Commands;
-use ed25519_dalek::Signer;
 use identity::{State, invalid};
 use observation::Observation;
 use outgoing::Outgoing;
+use prost::Message;
+use sha2::{Digest, Sha256};
 use std::{error::Error as _, io, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -133,6 +134,7 @@ impl EdgeAgent {
             .max_decoding_message_size(MAX_ENVELOPE)
             .max_encoding_message_size(MAX_ENVELOPE);
         let (outgoing, receiver) = Outgoing::channel();
+        let opening_hash = Sha256::digest(zeroize::Zeroizing::new(first.encode_to_vec()));
         outgoing.send(first).await?;
         let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
             receiver.recv().await.map(|value| (value.message, receiver))
@@ -203,20 +205,20 @@ impl EdgeAgent {
                     }
                     match message.body {
                         Some(CoreBody::AuthChallenge(challenge))
-                            if session.is_empty()
-                                && self.state.identity.is_some()
-                                && !challenged =>
+                            if session.is_empty() && !challenged =>
                         {
-                            if challenge.nonce.len() != 32 {
-                                return Err(invalid("Invalid Edge authentication challenge"));
-                            }
+                            let nonce =
+                                challenge.nonce.as_slice().try_into().map_err(|_| {
+                                    invalid("Invalid Edge authentication challenge")
+                                })?;
                             challenged = true;
-                            let payload = [
-                                &challenge.timestamp_unix_seconds.to_le_bytes()[..],
-                                &challenge.nonce,
-                            ]
-                            .concat();
-                            let signature = self.state.key.sign(&payload).to_bytes().to_vec();
+                            let payload = citadel_agent_auth::edge_challenge(
+                                challenge.timestamp_unix_seconds,
+                                nonce,
+                                opening_hash.as_ref(),
+                            );
+                            let signature =
+                                self.state.key.sign(&payload).map_err(io::Error::other)?;
                             send(
                                 &outgoing,
                                 envelope(
@@ -232,9 +234,9 @@ impl EdgeAgent {
                             .await?;
                         }
                         Some(CoreBody::SessionAccepted(accepted)) if session.is_empty() => {
-                            if self.state.identity.is_some() && !challenged {
+                            if !challenged {
                                 return Err(invalid(
-                                    "Core accepted reconnect without an authentication challenge",
+                                    "Core accepted an Edge session without an authentication challenge",
                                 ));
                             }
                             if message.session_id != accepted.session_id {

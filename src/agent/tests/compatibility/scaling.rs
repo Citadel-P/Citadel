@@ -179,7 +179,9 @@ async fn six_real_remote_builds_overlap_with_two_preparation_permits() {
             ("DOCKER_HOST", host.to_string()),
             (
                 "CITADEL_CORE_PUBLIC_KEY",
-                AgentRequestSigner::from_bytes(&[42; 32]).public_key_base64(),
+                AgentRequestSigner::from_bytes(&[42; 32])
+                    .unwrap()
+                    .public_key_base64(),
             ),
         ]);
         if index > 0 {
@@ -220,6 +222,7 @@ async fn six_real_remote_builds_overlap_with_two_preparation_permits() {
             let client = AgentClient::connect(
                 &address,
                 AgentRequestSigner::from_bytes(&[42; 32])
+                    .unwrap()
                     .for_agent("7fb4c244-485a-4b80-9611-b29e456adf65".parse().unwrap()),
                 Duration::from_secs(30),
                 true,

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+citadel-agent-auth = { path = "../agent-auth" }
 citadel-credentials = { path = "../../features/credentials" }
 citadel-database = { path = "../database" }
 citadel-updates = { path = "../../features/updates" }
@@ -72,6 +73,7 @@ zeroize.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+citadel-tls = { path = "../tls" }
 citadel-database = { path = "../database", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 axum.workspace = true

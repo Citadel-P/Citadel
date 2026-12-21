@@ -12,7 +12,7 @@ use axum::{
     response::Response,
 };
 use bytes::BytesMut;
-use ed25519_dalek::{Signature, VerifyingKey};
+use citadel_agent_auth::{SIGNATURE_LEN, VerifyingKey};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use sha2::{Digest, Sha256};
@@ -66,21 +66,14 @@ impl Verifier {
         let timestamp = binary::<8>(metadata, "x-timestamp-bin")?;
         let nonce = binary::<16>(metadata, "x-nonce-bin")?;
         let hash = binary::<32>(metadata, "x-content-sha256-bin")?;
-        let signature = binary::<64>(metadata, "x-signature-bin")?;
+        let signature = binary::<SIGNATURE_LEN>(metadata, "x-signature-bin")?;
         if i64::from_le_bytes(timestamp).abs_diff(now) > CLOCK_SKEW as u64 {
             return Err(Status::unauthenticated("Request expired"));
         }
-        let signed = [
-            b"citadel-direct-v2\0".as_slice(),
-            &audience,
-            &timestamp,
-            &nonce,
-            method.as_bytes(),
-            &hash,
-        ]
-        .concat();
+        let signed =
+            citadel_agent_auth::direct_request(&audience, &timestamp, &nonce, method, &hash);
         self.key
-            .verify_strict(&signed, &Signature::from_bytes(&signature))
+            .verify(&signed, &signature)
             .map_err(|_| Status::unauthenticated("Invalid signature"))?;
         Ok(VerifiedOpening {
             timestamp: i64::from_le_bytes(timestamp),
@@ -282,16 +275,16 @@ fn unix_time() -> Result<i64, Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
+    use citadel_agent_auth::SigningKey;
     use tonic::metadata::MetadataValue;
 
     fn signed(body: &[u8], method: &str, timestamp: i64, nonce: [u8; 16]) -> MetadataMap {
-        let key = SigningKey::from_bytes(&[42; 32]);
+        let key = SigningKey::from_bytes(&[42; 32]).unwrap();
         let timestamp = timestamp.to_le_bytes();
         let hash = Sha256::digest(body);
         let audience = Sha256::digest(b"7fb4c244-485a-4b80-9611-b29e456adf65");
         let payload = [
-            b"citadel-direct-v2\0".as_slice(),
+            b"citadel-direct-v3\0".as_slice(),
             &audience,
             &timestamp[..],
             &nonce,
@@ -305,7 +298,7 @@ mod tests {
             ("x-timestamp-bin", &timestamp[..]),
             ("x-nonce-bin", &nonce),
             ("x-content-sha256-bin", &hash),
-            ("x-signature-bin", &key.sign(&payload).to_bytes()),
+            ("x-signature-bin", &key.sign(&payload).unwrap()),
         ] {
             metadata.insert_bin(name, MetadataValue::from_bytes(bytes));
         }
@@ -313,7 +306,7 @@ mod tests {
     }
     fn verifier() -> Verifier {
         Verifier::new(
-            SigningKey::from_bytes(&[42; 32]).verifying_key(),
+            SigningKey::from_bytes(&[42; 32]).unwrap().verifying_key(),
             "7fb4c244-485a-4b80-9611-b29e456adf65",
         )
     }
@@ -341,7 +334,7 @@ mod tests {
             tonic::Code::Unauthenticated
         );
         let other = Verifier::new(
-            SigningKey::from_bytes(&[43; 32]).verifying_key(),
+            SigningKey::from_bytes(&[43; 32]).unwrap().verifying_key(),
             "7fb4c244-485a-4b80-9611-b29e456adf65",
         );
         assert!(other.verify(&metadata, method, b"payload", 1000).is_err());
@@ -390,7 +383,7 @@ mod tests {
             ("x-timestamp-bin", 8),
             ("x-nonce-bin", 16),
             ("x-content-sha256-bin", 32),
-            ("x-signature-bin", 64),
+            ("x-signature-bin", SIGNATURE_LEN),
         ] {
             for bad in [length - 1, length + 1] {
                 let mut metadata = signed(b"", "/call", 1000, [1; 16]);
@@ -440,7 +433,7 @@ mod tests {
         let m = signed(b"payload", "/call", 1000, [7; 16]);
         assert!(verifier().verify(&m, "/call", b"payload", 1000).is_ok());
         let other = Verifier::new(
-            SigningKey::from_bytes(&[42; 32]).verifying_key(),
+            SigningKey::from_bytes(&[42; 32]).unwrap().verifying_key(),
             "155a8aba-dfbb-4e56-a70a-2ad16a084b92",
         );
         assert!(other.verify(&m, "/call", b"payload", 1000).is_err());

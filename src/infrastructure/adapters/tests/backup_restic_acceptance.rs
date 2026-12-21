@@ -232,7 +232,7 @@ use citadel_adapters::connectors::agent::client::AgentRequestSigner;
             let image=std::env::var("CITADEL_TEST_AGENT_IMAGE").unwrap();
             let network=std::env::var("CITADEL_TEST_AGENT_NETWORK").unwrap();
             let mut key=[0;32];getrandom::fill(&mut key).unwrap();
-            let signer=AgentRequestSigner::from_bytes(&key).for_agent(platform);key.fill(0);
+            let signer=AgentRequestSigner::from_bytes(&key).unwrap().for_agent(platform);key.fill(0);
             docker(&["run","--detach","--name",&agent_name,"--network",&network,"--mount","type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock","--env",&format!("CITADEL_CORE_PUBLIC_KEY={}",signer.public_key_base64()),"--env",&format!("CITADEL_AGENT_ID={platform}"),"--env","CITADEL_AGENT_TLS_MODE=Disabled",&image],None).await;
             let address=format!("http://{agent_name}:9000");
             let deadline=tokio::time::Instant::now()+Duration::from_secs(30);

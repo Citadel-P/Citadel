@@ -256,7 +256,7 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
         realtime: None,
     })))
     .layer(axum::Extension(citadel_server::api::routes::platforms::AgentSetupContext {
-        signer: Arc::new(citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32])),
+        signer: Arc::new(citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&[42; 32]).unwrap()),
         image: "citadel-agent:test".into(),
         requires_tls: false,
     }))

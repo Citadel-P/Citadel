@@ -1078,6 +1078,7 @@ it('shows the local socket under Host & daemon and keeps the Direct connection s
 it('shows only the configured Direct scheme and keeps the negotiated key exchange unknown', () => {
   const platform = { connectorType: 'Agent', address: 'https://user:token@private.example:9000' } as PlatformView;
   const { rerender } = renderCitadel(<PlatformTransport platform={platform} />);
+  expect(screen.getByText('Ed25519 + ML-DSA-44')).toBeVisible();
   expect(screen.getByText('HTTPS')).toBeVisible();
   expect(screen.getByText('Unknown')).toBeVisible();
   expect(screen.queryByText(/private\.example/)).not.toBeInTheDocument();

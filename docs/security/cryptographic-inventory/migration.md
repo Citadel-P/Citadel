@@ -26,7 +26,7 @@ Prioritize exposure duration and replacement lead time. A short-lived request ca
 | External TLS and SSH including browser, OIDC, Git, KV, registry, SDK, alerts and object storage, [C-09](inventory.md#c-09), [C-10](inventory.md#c-10), [C-16](inventory.md#c-16), [C-19](inventory.md#c-19), [C-21](inventory.md#c-21) to [C-24](inventory.md#c-24), [C-30](inventory.md#c-30), [C-31](inventory.md#c-31) | **external dependency** | Both endpoints and each terminating proxy participate. Trust-store distribution, server certificates, SSH host and user keys and CLI packaging change separately. Long-lived payloads cross some of these hops. |
 | SQLx connection and protected-hop policy, [C-15](inventory.md#c-15) | **ready for evaluation** | Verify the configured database hostname and CA before evaluating a new exchange on the direct client. DBA, PG libraries, proxies and backup tools must support the chosen profile. |
 | Docker and Swarm transport, certificates and native secret distribution, [C-18](inventory.md#c-18) | **external dependency** | Daemon and cluster own node trust transitions. A local socket has no negotiated key exchange. Host access remains the decisive control. |
-| Direct and Edge application authentication, [C-12](inventory.md#c-12), [C-13](inventory.md#c-13) | **requires Citadel changes** | Request proofs are short lived. Pinned public keys, Edge volumes and database bindings last across upgrades. Wire lengths, validation, audience checks, provisioning and recovery need coordinated changes. |
+| Direct and Edge application authentication, [C-12](inventory.md#c-12), [C-13](inventory.md#c-13) | **implemented** | [Protocol 3](../../agent-protocol.md#agent-signatures) requires both signatures. Replace Direct pins and enroll new Edge identities when moving from single-key deployments. |
 | OIDC tokens, TLS certificates and SSH signatures, [C-01](inventory.md#c-01), [C-09](inventory.md#c-09), [C-19](inventory.md#c-19) | **external dependency** | Coordinate supported formats, issuer metadata, certificate paths, JWK caches and trust overlap. Core's fixed ID-token accept list may also require changes. |
 | Release and offline document signatures, [C-26](inventory.md#c-26), [C-27](inventory.md#c-27) | **external dependency** for publication, **requires Citadel changes** for the embedded license verifier | Signer/service and verifier must agree before new output. Preserve trusted verification of retained images and still-valid documents. Offline instances cannot rely on prompt trust refresh. |
 | Stored application secrets, [C-06](inventory.md#c-06), [C-14](inventory.md#c-14), [C-17](inventory.md#c-17), [C-25](inventory.md#c-25), [C-32](inventory.md#c-32) | **requires Citadel changes** for key lifecycle | Versioned symmetric envelope is distinct from channel key establishment. Retained releases, MFA recovery verification and archives outlive deployments. Account for re-protection, rollback and old readers before key retirement. |
@@ -93,6 +93,28 @@ Nginx 1.31.11 used OpenSSL 3.5.10. Eight Edge Agents with distinct daemon identi
 The initial ClientHello and ServerHello TLS records together grew from 372 to 2,690 bytes with hybrid negotiation. The higher Edge restart cost also occurred when an AWS-LC client negotiated X25519. The comparison cannot attribute that cost to ML-KEM alone.
 
 **Remaining validation.** Profile client initialization and in-process reconnects on native hardware, including ARM64. Check external HTTPS integrations with the chosen process provider. Evaluate PostgreSQL tools independently against [#224](https://github.com/Citadel-P/Citadel/issues/224). Use [runtime security visibility](#runtime-security-visibility) to verify each observable hop separately.
+
+### Agent authentication under [#230](https://github.com/Citadel-P/Citadel/issues/230)
+
+Core and Agent use [dual signatures](https://csrc.nist.gov/Projects/post-quantum-cryptography/faqs)
+for Direct requests, Edge enrollment and reconnects. Citadel pairs Ed25519 with
+[ML-DSA-44](https://csrc.nist.gov/pubs/fips/204/final) in a fixed order.
+The 2,484-byte signature fits in one 3,312-character Base64 gRPC value.
+An isolated Linux x86-64 smoke test through Nginx with TLS and HTTP/2
+passed signed reads, stats streaming and cancellation against a Docker API fixture.
+Check total header limits on each deployed proxy. The TLS timings above
+predate this signature change.
+
+A local release-profile comparison on an Intel i7-9750H timed 2,000 pairs of
+sign and verify calls after 100 warmups on the same Direct platform-info
+message with keys already loaded. Median signing times were 35 µs for
+Ed25519 alone and 168 µs for both signatures. Median verification was about
+2.6 ms in both cases. This excludes transport, key loading and contention
+from concurrent requests. ARM64 and sustained fleet load remain unmeasured.
+
+Recovery preserves the signing root. [Provisioning](../../content/docs/operations/tls-and-secure-agent-transport.md#agent-authentication)
+changes for both paths. Enrollment requires a bearer or node bootstrap in addition to the signed challenge.
+TLS certificates, license signatures and release signatures have separate owners.
 
 ### Independent hardening under #210
 

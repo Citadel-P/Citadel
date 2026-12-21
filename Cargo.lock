@@ -500,6 +500,7 @@ dependencies = [
  "bytes",
  "chrono",
  "citadel-activities",
+ "citadel-agent-auth",
  "citadel-alerts",
  "citadel-backups",
  "citadel-bindings",
@@ -528,6 +529,7 @@ dependencies = [
  "citadel-stacks",
  "citadel-swarm-services",
  "citadel-tags",
+ "citadel-tls",
  "citadel-updates",
  "ed25519-dalek",
  "futures-util",
@@ -568,6 +570,7 @@ dependencies = [
  "bytes",
  "chrono",
  "citadel-adapters",
+ "citadel-agent-auth",
  "citadel-builds",
  "citadel-contracts",
  "citadel-database",
@@ -582,7 +585,6 @@ dependencies = [
  "citadel-scripts-runtime",
  "citadel-stacks",
  "citadel-tls",
- "ed25519-dalek",
  "futures-util",
  "getrandom 0.4.3",
  "http-body",
@@ -605,6 +607,15 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "citadel-agent-auth"
+version = "0.0.0"
+dependencies = [
+ "aws-lc-rs",
+ "ed25519-dalek",
  "zeroize",
 ]
 

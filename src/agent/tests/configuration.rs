@@ -3,13 +3,18 @@ use std::path::Path;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_agent::config::{AgentConfig, AgentMode, DockerEndpoint, EdgeProfile};
-use ed25519_dalek::SigningKey;
+use citadel_agent_auth::SigningKey;
 
 fn direct() -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "CITADEL_CORE_PUBLIC_KEY".into(),
-            STANDARD.encode(SigningKey::from_bytes(&[7; 32]).verifying_key().as_bytes()),
+            STANDARD.encode(
+                SigningKey::from_bytes(&[7; 32])
+                    .unwrap()
+                    .verifying_key()
+                    .as_bytes(),
+            ),
         ),
         (
             "CITADEL_AGENT_ID".into(),

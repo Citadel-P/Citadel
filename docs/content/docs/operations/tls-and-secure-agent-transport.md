@@ -466,12 +466,31 @@ OIDC providers must register Citadel's HTTPS callback:
 https://citadel.example.com/api/v1/authentication/oidc/<provider-id>/callback
 ```
 
+## Agent authentication
+
+Use the same build of Core and Agent. Citadel requires both Ed25519 and
+ML-DSA-44 signatures on Direct requests and on Edge challenges during
+enrollment and reconnect.
+This applies independently of TLS key exchange. Keep TLS enabled to protect
+the contents of requests, replies and streams.
+
+- **Direct Agents and inbound Build Pools** use the complete
+  `CITADEL_CORE_PUBLIC_KEY` from Core setup. When replacing an Ed25519-only
+  deployment, copy the new value and keep the existing `CITADEL_AGENT_ID`.
+  The same backed-up 32-byte signing root produces the same pair of keys.
+  A gRPC proxy must pass the full `x-signature-bin` value (3,312 Base64
+  characters) along with the other request headers.
+- **Edge Agents and Edge Build Pools** register their public key at enrollment.
+  Keep the Agent volume and matching Core binding for subsequent restarts.
+  An older single-key binding requires [fresh enrollment](/operations/edge-agent#enrollment).
+  Changing the TLS certificate does not update that binding.
+
 ## Hybrid TLS key exchange
 
 Core and Agents automatically prefer `X25519MLKEM768` on TLS 1.3 connections.
 This combines classical and post-quantum key exchange. A peer can still
-negotiate a classical group such as `X25519`. No additional setting,
-certificate change or Agent re-enrollment is needed.
+negotiate a classical group such as `X25519`. The TLS preference itself
+requires no additional setting, certificate change or Agent re-enrollment.
 
 This preference also applies to outbound HTTPS clients that use the process
 default. It leaves HTTP connections, PostgreSQL transport, certificate

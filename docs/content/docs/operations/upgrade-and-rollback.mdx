@@ -39,6 +39,11 @@ separately verified data import. See [development database changes](/reference/r
 Preserve the original database and recovery keys until recovery is verified.
 Never rewrite applied migration history or checksums to force an upgrade.
 
+With registered Agents, the managed Core updater blocks a change of Agent
+protocol. Moving from single-key builds to protocol 3 requires a coordinated
+deployment. Review [Agent authentication](/operations/tls-and-secure-agent-transport#agent-authentication)
+before replacing Direct public keys or enrolling fresh Edge identities.
+
 ## Check for updates
 
 An amber dot beside **Administration → Updates** means an update is available.

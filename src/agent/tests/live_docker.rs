@@ -2,11 +2,11 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
 use citadel_agent::{app::Agent, config::AgentConfig};
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::{
     containers::v1::*, deployments::v1::*, images::v1::*, networks::v1::*, volumes::v1::*,
 };
 use citadel_platforms::{ContainerInventoryPort, PlatformInfoPort, PlatformStatsPort};
-use ed25519_dalek::{Signer, SigningKey};
 use futures_util::StreamExt;
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -43,9 +43,10 @@ fn sign<T: Message>(audience: &str, v: T, path: &str) -> Request<T> {
     let hash = Sha256::digest(v.encode_to_vec());
     let audience = Sha256::digest(audience.as_bytes());
     let signature = SigningKey::from_bytes(&[42; 32])
+        .unwrap()
         .sign(
             &[
-                b"citadel-direct-v2\0".as_slice(),
+                b"citadel-direct-v3\0".as_slice(),
                 &audience,
                 &time[..],
                 &nonce,
@@ -54,7 +55,7 @@ fn sign<T: Message>(audience: &str, v: T, path: &str) -> Request<T> {
             ]
             .concat(),
         )
-        .to_bytes();
+        .unwrap();
     let mut r = Request::new(v);
     for (k, v) in [
         ("x-audience-sha256-bin", &audience[..]),
@@ -81,9 +82,14 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
     drop(listener);
     let mut config = AgentConfig::from_lookup(|key| match key {
         "CITADEL_AGENT_ID" => Some("7fb4c244-485a-4b80-9611-b29e456adf65".into()),
-        "CITADEL_CORE_PUBLIC_KEY" => {
-            Some(STANDARD.encode(SigningKey::from_bytes(&[42; 32]).verifying_key().as_bytes()))
-        }
+        "CITADEL_CORE_PUBLIC_KEY" => Some(
+            STANDARD.encode(
+                SigningKey::from_bytes(&[42; 32])
+                    .unwrap()
+                    .verifying_key()
+                    .as_bytes(),
+            ),
+        ),
         "DOCKER_HOST" => std::env::var("DOCKER_HOST").ok(),
         _ => None,
     })
@@ -95,6 +101,7 @@ async fn core_and_direct_clients_manage_disposable_resources_on_docker() {
     let core = AgentClient::connect(
         &address,
         AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
             .for_agent("7fb4c244-485a-4b80-9611-b29e456adf65".parse().unwrap()),
         Duration::from_secs(30),
         true,

@@ -147,7 +147,7 @@ fn edge_connection_remains_bidirectional_and_separate_from_commands() {
     assert_eq!(connect.input_type(), ".citadel.edge.v1.AgentEnvelope");
     assert_eq!(connect.output_type(), ".citadel.edge.v1.CoreEnvelope");
     assert!(connect.client_streaming() && connect.server_streaming());
-    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 3);
 }
 
 fn assignments(template: &str) -> BTreeMap<&str, &str> {

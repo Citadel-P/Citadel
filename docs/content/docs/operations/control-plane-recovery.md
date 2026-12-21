@@ -9,13 +9,13 @@ operations. A complete Citadel control-plane backup contains:
 - a PostgreSQL logical dump created with `pg_dump --format=custom`;
 - the JWT signing key;
 - the local secret-encryption key;
-- the Core-to-Agent Ed25519 private signing key (the public key is derived from it);
+- the 32-byte Core-to-Agent signing root (derives the Ed25519 and ML-DSA-44 keys);
 - a manifest listing any keys that must instead be recovered from external
   configuration.
 
 The database alone is not a usable control-plane backup. Losing the
 secret-encryption key makes stored local secrets and provider credentials
-undecryptable. Losing the Core Ed25519 private key prevents existing regular Agents
+undecryptable. Losing the Core signing root prevents existing regular Agents
 from trusting Core requests.
 
 For an upgrade, create and export a bundle before replacing Core. For a lost or

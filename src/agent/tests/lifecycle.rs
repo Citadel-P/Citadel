@@ -9,15 +9,20 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
 use citadel_agent::{app::Agent, config::AgentConfig};
+use citadel_agent_auth::SigningKey;
 use citadel_platforms::ContainerInventoryPort;
-use ed25519_dalek::SigningKey;
 use tls::Certificates;
 use tokio_util::sync::CancellationToken;
 
 fn settings(edge: bool) -> BTreeMap<String, String> {
     let mut values = BTreeMap::from([(
         "CITADEL_CORE_PUBLIC_KEY".into(),
-        STANDARD.encode(SigningKey::from_bytes(&[7; 32]).verifying_key().as_bytes()),
+        STANDARD.encode(
+            SigningKey::from_bytes(&[7; 32])
+                .unwrap()
+                .verifying_key()
+                .as_bytes(),
+        ),
     )]);
     values.insert(
         "CITADEL_AGENT_ID".into(),
@@ -239,7 +244,7 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
     // Exercise Core's actual platform and build-pool channel selection.
     let core = AgentClient::lazy(
         "https://localhost",
-        AgentRequestSigner::from_bytes(&[7; 32]),
+        AgentRequestSigner::from_bytes(&[7; 32]).unwrap(),
         Duration::from_secs(3),
         false,
     )

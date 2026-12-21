@@ -86,7 +86,7 @@ impl Agent {
                     self.config.heavy_slots,
                 )
                 .with_scripts(self.config.script_slots, terminal_tasks.clone()),
-                direct.hub_public_key,
+                direct.hub_public_key.clone(),
                 &direct.audience,
             )),
             AgentMode::Edge(_) => health_router(),

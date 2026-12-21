@@ -50,11 +50,11 @@ Each linked record includes implementation evidence. The dispositions describe t
 
 ## Workspace reconciliation
 
-All 36 members of [Cargo.toml:3](../../../Cargo.toml#L3) are grouped by their role. Package names below omit the `citadel-` prefix except for `xtask`, which uses its literal name.
+All 37 members of [Cargo.toml:3](../../../Cargo.toml#L3) are grouped by their role. Package names below omit the `citadel-` prefix except for `xtask`, which uses its literal name.
 
 | Members | Implementation or inherited controls |
 |---|---|
-| `server`, `agent`, `tls` | Composition, TLS provider selection, listeners, authentication, process and worker boundaries in [F-01](trust-boundaries.md#f-01) to [F-03](trust-boundaries.md#f-03) and [F-08](trust-boundaries.md#f-08) to [F-11](trust-boundaries.md#f-11). |
+| `server`, `agent`, `agent-auth`, `tls` | Composition, TLS provider selection, listeners, authentication, process and worker boundaries in [F-01](trust-boundaries.md#f-01) to [F-03](trust-boundaries.md#f-03) and [F-08](trust-boundaries.md#f-08) to [F-11](trust-boundaries.md#f-11). |
 | `identity`, `instance`, `licensing` | [C-05](inventory.md#c-05) to [C-09](inventory.md#c-09) and [C-27](inventory.md#c-27). Policy, sessions, deployment defaults and offline entitlements. |
 | `primitives`, `execution`, `activities` | [C-03](inventory.md#c-03), [C-20](inventory.md#c-20), [C-28](inventory.md#c-28), [F-09](trust-boundaries.md#f-09). Shared helpers, redaction, claims and event retention. |
 | `credentials`, `bindings` | [C-14](inventory.md#c-14), [C-16](inventory.md#c-16), [C-17](inventory.md#c-17) and [K-10](keys-and-recovery.md#k-10). Scope, grants and provider interfaces. |

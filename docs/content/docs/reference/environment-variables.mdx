@@ -339,7 +339,7 @@ and [TLS configuration](/operations/tls-and-secure-agent-transport).
 | --- | --- | --- |
 | `CITADEL_AGENT_MODE` | Unset selects Direct mode | Set `edge` only for an Edge Agent |
 | `CITADEL_AGENT_ID` | Required | Platform or dedicated Build Pool UUID from setup; remains stable when the address changes |
-| `CITADEL_CORE_PUBLIC_KEY` | Required | Base64 Ed25519 public key emitted by Core setup |
+| `CITADEL_CORE_PUBLIC_KEY` | Required | Base64 Ed25519 + ML-DSA-44 public key emitted by Core setup |
 | `CITADEL_AGENT_PORT` | `9000` | Agent listener port inside the container |
 | `CITADEL_AGENT_BUILD_SLOTS` | `2` | Complete build attempts on this Agent, including pushes; accepts 1–64 |
 | `CITADEL_AGENT_DATA_SLOTS` | `2` | Data operations including helper cleanup; accepts 1–64 |

@@ -6,12 +6,12 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_adapters::connectors::agent::client::{AgentClient, AgentRequestSigner};
 use citadel_agent::{app::Agent, config::AgentConfig};
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::volumes::v1::{
     CreateVolumeRequest, volume_service_client::VolumeServiceClient,
 };
 use citadel_platforms::CreateRuntimeVolume;
 use citadel_platforms::VolumeMutationPort;
-use ed25519_dalek::{Signer, SigningKey};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use std::{
@@ -66,9 +66,14 @@ impl Harness {
         });
         let mut config = AgentConfig::from_lookup(|name| match name {
             "CITADEL_AGENT_ID" => Some(id.clone()),
-            "CITADEL_CORE_PUBLIC_KEY" => {
-                Some(STANDARD.encode(SigningKey::from_bytes(&[42; 32]).verifying_key().as_bytes()))
-            }
+            "CITADEL_CORE_PUBLIC_KEY" => Some(
+                STANDARD.encode(
+                    SigningKey::from_bytes(&[42; 32])
+                        .unwrap()
+                        .verifying_key()
+                        .as_bytes(),
+                ),
+            ),
             "DOCKER_HOST" => Some(format!("tcp://{daemon_address}")),
             _ => None,
         })
@@ -189,7 +194,7 @@ fn signed<T: Message>(
     let hash = Sha256::digest(message.encode_to_vec());
     let audience = Sha256::digest(audience.as_bytes());
     let payload = [
-        b"citadel-direct-v2\0".as_slice(),
+        b"citadel-direct-v3\0".as_slice(),
         &audience,
         &timestamp[..],
         &nonce,
@@ -197,7 +202,10 @@ fn signed<T: Message>(
         &hash,
     ]
     .concat();
-    let signature = SigningKey::from_bytes(&[42; 32]).sign(&payload).to_bytes();
+    let signature = SigningKey::from_bytes(&[42; 32])
+        .unwrap()
+        .sign(&payload)
+        .unwrap();
     let mut request = tonic::Request::new(message);
     for (name, bytes) in [
         ("x-audience-sha256-bin", &audience[..]),
@@ -218,7 +226,9 @@ async fn core_client_can_create_a_volume_with_maps_without_reserialization_failu
     let host = Harness::start().await;
     let client = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )
@@ -1145,7 +1155,9 @@ async fn core_volume_inspection_keeps_cluster_metadata_and_attached_container_po
     let host = Harness::start().await;
     let client = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )
@@ -1184,7 +1196,9 @@ async fn core_image_inspection_keeps_launch_fields_with_one_inspection() {
     let host = Harness::start().await;
     let client = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )
@@ -1228,7 +1242,9 @@ async fn container_processes_use_signed_read_only_request() {
     );
     let core = AgentClient::connect(
         &host.address,
-        AgentRequestSigner::from_bytes(&[42; 32]).for_agent(host.id.parse().unwrap()),
+        AgentRequestSigner::from_bytes(&[42; 32])
+            .unwrap()
+            .for_agent(host.id.parse().unwrap()),
         Duration::from_secs(5),
         true,
     )

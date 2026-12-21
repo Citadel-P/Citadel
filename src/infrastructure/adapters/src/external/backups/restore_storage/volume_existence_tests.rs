@@ -89,7 +89,7 @@ async fn direct_volume_existence_is_one_metadata_read_and_restore_preserves_unkn
     );
     let client = AgentClient::connect(
         &format!("http://{address}"),
-        AgentRequestSigner::from_bytes(&[31; 32]),
+        AgentRequestSigner::from_bytes(&[31; 32]).unwrap(),
         Duration::from_secs(2),
         true,
     )

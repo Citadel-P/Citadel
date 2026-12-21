@@ -35,7 +35,7 @@ export function PlatformTransport({ platform }: { platform: PlatformView }) {
     <DetailSection title="Direct Agent connection" icon={Cable}>
       <dl className="divide-y">
         <SecurityFact label="Endpoint" value={scheme} warning={scheme === 'HTTP'} />
-        <SecurityFact label="Request signing" value="Ed25519" />
+        <SecurityFact label="Request signing" value="Ed25519 + ML-DSA-44" />
         {scheme === 'HTTPS' && <SecurityFact label="Key exchange" />}
       </dl>
       <p className="text-xs text-muted-foreground">

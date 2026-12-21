@@ -4,9 +4,9 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use chrono::{DateTime, Utc};
+use citadel_agent_auth::VerifyingKey;
 use citadel_contracts::citadel::edge::v1::{AgentHello, EnrollmentRequest};
 use citadel_platforms::jobs::{ProjectionKind, ProjectionWrite, SnapshotGeneration};
-use ed25519_dalek::VerifyingKey;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -147,17 +147,9 @@ impl PostgresEdgeStore {
             request.profile,
             false,
         )?;
-        let key: [u8; 32] = request
-            .public_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| EdgeStoreError::Unauthorized)?;
-        let public_key =
-            VerifyingKey::from_bytes(&key).map_err(|_| EdgeStoreError::Unauthorized)?;
-        if public_key.is_weak()
-            || request.enrollment_token.len() > 512
-            || request.daemon_id.trim().is_empty()
-        {
+        let key = request.public_key.as_slice();
+        let public_key = VerifyingKey::from_bytes(key).map_err(|_| EdgeStoreError::Unauthorized)?;
+        if request.enrollment_token.len() > 512 || request.daemon_id.trim().is_empty() {
             return Err(EdgeStoreError::Unauthorized);
         }
         let mut transaction = self.pool.begin().await?;
@@ -209,7 +201,7 @@ impl PostgresEdgeStore {
         let agent_id = Uuid::now_v7();
         let inserted = sqlx::query("INSERT INTO edgeagentbindings(id,platformid,resourceid,resourcetype,agentid,agentpublickey,agentfingerprint,connectionstatus,protocolversion,profile,dockernodeid,dockerdaemonid,clusterid,lastseenhostname,lastseenversion,capabilitiesjson,firstenrolledatutc,dockerhostname,swarmrole,lastobservedserviceid,lastobservedtaskid) VALUES($1,$2,$3,$4,$5,$6,$7,'Offline',$19,$8,$9,$10,$11,$12,$13,$14,now(),$15,$16,$17,$18) ON CONFLICT DO NOTHING")
             .bind(Uuid::now_v7()).bind(target.platform_id).bind(target.resource_id).bind(resource_type(&target))
-            .bind(agent_id).bind(STANDARD.encode(key)).bind(fingerprint(&key))
+            .bind(agent_id).bind(STANDARD.encode(key)).bind(fingerprint(key))
             .bind(if target.node_id.is_some() { "SwarmNode" } else { "Ordinary" })
             .bind(&target.node_id).bind(&request.daemon_id).bind(nonempty(&request.cluster_id))
             .bind(&request.hostname).bind(&request.agent_version).bind(serde_json::from_str::<Value>(&request.capabilities_json).map_err(|_| EdgeStoreError::Unauthorized)?)
@@ -257,8 +249,8 @@ impl PostgresEdgeStore {
             _ => return Err(EdgeStoreError::Unauthorized),
         };
         let mut transaction = self.pool.begin().await?;
-        let row = sqlx::query("SELECT agentpublickey,agentfingerprint,dockerdaemonid,clusterid,dockernodeid,profile FROM edgeagentbindings WHERE resourceid=$1 AND resourcetype=$2 AND agentid=$3 AND revokedatutc IS NULL")
-            .bind(resource_id).bind(resource_type(&target)).bind(agent_id)
+        let row = sqlx::query("SELECT agentpublickey,agentfingerprint,dockerdaemonid,clusterid,dockernodeid,profile FROM edgeagentbindings WHERE resourceid=$1 AND resourcetype=$2 AND agentid=$3 AND protocolversion=$4 AND revokedatutc IS NULL")
+            .bind(resource_id).bind(resource_type(&target)).bind(agent_id).bind(hello.protocol_version)
             .fetch_optional(&mut *transaction).await?.ok_or(EdgeStoreError::Unauthorized)?;
         let previous_node: Option<String> = row.try_get("dockernodeid")?;
         if previous_node.is_some() != target.node_id.is_some()
@@ -316,9 +308,11 @@ impl PostgresEdgeStore {
         let bytes = STANDARD
             .decode(row.try_get::<String, _>("agentpublickey")?)
             .map_err(|_| EdgeStoreError::Unauthorized)?;
-        let key = bytes.try_into().map_err(|_| EdgeStoreError::Unauthorized)?;
+        if fingerprint(&bytes) != hello.agent_fingerprint {
+            return Err(EdgeStoreError::Unauthorized);
+        }
         let public_key =
-            VerifyingKey::from_bytes(&key).map_err(|_| EdgeStoreError::Unauthorized)?;
+            VerifyingKey::from_bytes(&bytes).map_err(|_| EdgeStoreError::Unauthorized)?;
         transaction.commit().await?;
         Ok(EdgeBinding {
             target,
@@ -1326,22 +1320,23 @@ mod tests {
     fn capabilities_require_the_protocol_and_profile_specific_commands() {
         let ordinary =
             r#"{"commands":["platform.checkHealth","containers.list","containers.logs"]}"#;
-        assert!(validate_capabilities(2, ordinary, 0, false).is_ok());
-        assert!(validate_capabilities(1, ordinary, 0, false).is_err());
-        assert!(validate_capabilities(3, ordinary, 0, false).is_err());
-        assert!(validate_capabilities(2, ordinary, 2, false).is_err());
-        assert!(validate_capabilities(2, ordinary, 1, false).is_err());
-        assert!(validate_capabilities(2, ordinary, 0, true).is_err());
+        let current = citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION;
+        assert!(validate_capabilities(current, ordinary, 0, false).is_ok());
+        assert!(validate_capabilities(current - 1, ordinary, 0, false).is_err());
+        assert!(validate_capabilities(current + 1, ordinary, 0, false).is_err());
+        assert!(validate_capabilities(current, ordinary, 2, false).is_err());
+        assert!(validate_capabilities(current, ordinary, 1, false).is_err());
+        assert!(validate_capabilities(current, ordinary, 0, true).is_err());
         assert!(
             validate_capabilities(
-                2,
+                current,
                 r#"{"commands":["containers.list","containers.logs"]}"#,
                 0,
                 false
             )
             .is_err()
         );
-        assert!(validate_capabilities(2, "not-json", 0, false).is_err());
-        assert!(validate_capabilities(2, &" ".repeat(16 * 1024 + 1), 0, false).is_err());
+        assert!(validate_capabilities(current, "not-json", 0, false).is_err());
+        assert!(validate_capabilities(current, &" ".repeat(16 * 1024 + 1), 0, false).is_err());
     }
 }

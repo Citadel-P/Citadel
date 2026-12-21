@@ -6,6 +6,7 @@ use citadel_adapters::connectors::edge::EdgeIntake;
 use citadel_adapters::connectors::edge::EdgeRegistry;
 use citadel_adapters::connectors::edge::EdgeTarget;
 use citadel_adapters::persistence::postgres::platforms::edge::store::PostgresEdgeStore;
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::edge::v1::{
     AgentEnvelope, AgentHello, AuthChallengeResponse, CommandCompleted, EdgeCommandKind,
     EnrollmentRequest, agent_envelope, core_envelope,
@@ -14,7 +15,6 @@ use citadel_contracts::citadel::edge::v1::{
 };
 use citadel_database::MigrationRunner;
 use citadel_identity::SYSTEM_ACTOR_ID;
-use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{sync::Arc, time::Duration};
@@ -42,8 +42,8 @@ async fn setup() -> (PgPool, PostgresEdgeStore, EdgeTarget) {
 fn enrollment(token: String, key: &SigningKey, daemon: String) -> EnrollmentRequest {
     EnrollmentRequest {
         enrollment_token: token,
-        public_key: key.verifying_key().to_bytes().to_vec(),
-        protocol_version: 2,
+        public_key: key.verifying_key().as_bytes().to_vec(),
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: CAPABILITIES.into(),
         daemon_id: daemon,
         ..Default::default()
@@ -74,7 +74,7 @@ async fn manager_inventory_pins_cluster_and_rejects_identity_changes() {
         .create_enrollment(&target, SYSTEM_ACTOR_ID)
         .await
         .unwrap();
-    let key = SigningKey::from_bytes(&[29; 32]);
+    let key = SigningKey::from_bytes(&[29; 32]).unwrap();
     let binding = store
         .enroll(&enrollment(token, &key, Uuid::now_v7().to_string()))
         .await
@@ -177,7 +177,7 @@ async fn platform_and_build_pool_can_share_a_daemon_in_either_enrollment_order()
                 .unwrap();
             let mut bytes = [0; 32];
             getrandom::fill(&mut bytes).unwrap();
-            let key = SigningKey::from_bytes(&bytes);
+            let key = SigningKey::from_bytes(&bytes).unwrap();
             let mut request = enrollment(token, &key, daemon.clone());
             request.capabilities_json = serde_json::json!({"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}).to_string();
             let binding = store.enroll(&request).await.unwrap();
@@ -218,7 +218,7 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         .unwrap();
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).unwrap();
-    let key = SigningKey::from_bytes(&bytes);
+    let key = SigningKey::from_bytes(&bytes).unwrap();
     let mut request = enrollment(token, &key, Uuid::now_v7().to_string());
     assert!(
         store.enroll(&request).await.is_err(),
@@ -245,7 +245,7 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         resource_id: target.resource_id.to_string(),
         resource_type: 1,
         daemon_id: request.daemon_id,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: request.capabilities_json,
         ..Default::default()
     };
@@ -256,6 +256,26 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         "a builder cannot reconnect as another Pool"
     );
     hello.resource_id = target.resource_id.to_string();
+    sqlx::query(
+        "UPDATE edgeagentbindings SET protocolversion = protocolversion - 1 WHERE agentid = $1",
+    )
+    .bind(binding.agent_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(store.reconnect(&hello).await.is_err());
+    sqlx::query("UPDATE edgeagentbindings SET protocolversion = $2, agentfingerprint = $3 WHERE agentid = $1")
+        .bind(binding.agent_id).bind(hello.protocol_version).bind("inconsistent").execute(&pool).await.unwrap();
+    let fingerprint = std::mem::replace(&mut hello.agent_fingerprint, "inconsistent".into());
+    assert!(store.reconnect(&hello).await.is_err());
+    hello.agent_fingerprint = fingerprint;
+    sqlx::query("UPDATE edgeagentbindings SET agentfingerprint = $2 WHERE agentid = $1")
+        .bind(binding.agent_id)
+        .bind(&hello.agent_fingerprint)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.reconnect(&hello).await.is_ok());
     store.revoke(&target).await.unwrap();
     assert!(store.reconnect(&hello).await.is_err());
 }
@@ -283,7 +303,7 @@ async fn node_enrollment_requires_manager_verified_installation_and_exact_task_i
         .bind(platform).bind(&service_id).execute(&pool).await.unwrap();
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).unwrap();
-    let key = SigningKey::from_bytes(&bytes);
+    let key = SigningKey::from_bytes(&bytes).unwrap();
     let mut request = enrollment(token, &key, Uuid::now_v7().to_string());
     request.profile = 1;
     request.cluster_id = cluster;
@@ -361,7 +381,7 @@ async fn verify_same_node_task_replacement(
         platform_id: binding.target.platform_id.to_string(),
         resource_id: binding.target.resource_id.to_string(),
         profile: 1,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: request.capabilities_json.clone(),
         daemon_id: request.daemon_id.clone(),
         cluster_id: request.cluster_id.clone(),
@@ -463,7 +483,7 @@ async fn verify_node_rebind(
         resource_id: platform.to_string(),
         resource_type: 0,
         profile: 1,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: request.capabilities_json.clone(),
         daemon_id: request.daemon_id.clone(),
         cluster_id: request.cluster_id.clone(),
@@ -1058,10 +1078,13 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
         hash,
         URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
     );
-    let key = SigningKey::from_bytes(&[29; 32]);
+    let key = SigningKey::from_bytes(&[29; 32]).unwrap();
     let request = enrollment(token, &key, Uuid::now_v7().to_string());
     let mut incompatible = request.clone();
-    incompatible.protocol_version = 1;
+    incompatible.protocol_version = 2;
+    assert!(store.enroll(&incompatible).await.is_err());
+    incompatible.protocol_version = citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION;
+    incompatible.public_key.truncate(32);
     assert!(store.enroll(&incompatible).await.is_err());
     let unused: bool =
         sqlx::query_scalar("SELECT usedatutc IS NULL FROM edgeagentenrollments WHERE id=$1")
@@ -1078,7 +1101,7 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(persisted_version, 2);
+    assert_eq!(persisted_version, 3);
     store.revoke(&target).await.unwrap();
     assert!(store.enroll(&request).await.is_err());
     assert!(
@@ -1109,8 +1132,48 @@ async fn enrollment_is_hashed_atomic_expiring_and_revocable() {
     other_pool.close().await;
 }
 
-// Exercise a real HTTP/2 bidirectional RPC with a protocol client,
-// including Ed25519's little-endian timestamp + nonce challenge payload.
+// Build the signed transcript independently of the production helper.
+async fn answer_challenge(
+    client: &mut EdgeAgentServiceClient<tonic::transport::Channel>,
+    opening: AgentEnvelope,
+    sign: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> (
+    mpsc::Sender<AgentEnvelope>,
+    tonic::Streaming<citadel_contracts::citadel::edge::v1::CoreEnvelope>,
+) {
+    use prost::Message;
+    let hash = Sha256::digest(opening.encode_to_vec());
+    let (send, mut receive) = mpsc::channel(8);
+    send.send(opening).await.unwrap();
+    let mut response = client
+        .connect(
+            async_stream::stream! { while let Some(item) = receive.recv().await { yield item; } },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(core_envelope::Body::AuthChallenge(challenge)) =
+        response.message().await.unwrap().unwrap().body
+    else {
+        panic!("expected an Edge authentication challenge");
+    };
+    assert_eq!(challenge.nonce.len(), 32);
+    let mut payload = b"citadel-edge-v3\0".to_vec();
+    payload.extend(challenge.timestamp_unix_seconds.to_le_bytes());
+    payload.extend(&challenge.nonce);
+    payload.extend(hash);
+    send.send(envelope(agent_envelope::Body::AuthChallengeResponse(
+        AuthChallengeResponse {
+            nonce: challenge.nonce,
+            timestamp_unix_seconds: challenge.timestamp_unix_seconds,
+            signature: sign(&payload),
+        },
+    )))
+    .await
+    .unwrap();
+    (send, response)
+}
+
 #[tokio::test]
 #[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
 async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
@@ -1156,21 +1219,27 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         .unwrap();
     let mut key_bytes = [0u8; 32];
     getrandom::fill(&mut key_bytes).unwrap();
-    let key = SigningKey::from_bytes(&key_bytes);
+    let key = SigningKey::from_bytes(&key_bytes).unwrap();
     let daemon = Uuid::now_v7().to_string();
-    let (send, mut receive) = mpsc::channel(8);
-    send.send(envelope(agent_envelope::Body::EnrollmentRequest(
-        enrollment(token.clone(), &key, daemon.clone()),
-    )))
-    .await
-    .unwrap();
-    let mut response = client
-        .connect(
-            async_stream::stream! { while let Some(item) = receive.recv().await { yield item; } },
-        )
-        .await
-        .unwrap()
-        .into_inner();
+    let opening = envelope(agent_envelope::Body::EnrollmentRequest(enrollment(
+        token,
+        &key,
+        daemon.clone(),
+    )));
+    // A proof for a different opening must not consume the one-time token.
+    let (_failed, mut rejected) = answer_challenge(&mut client, opening.clone(), |payload| {
+        let mut changed = payload.to_vec();
+        *changed.last_mut().unwrap() ^= 1;
+        key.sign(&changed).unwrap()
+    })
+    .await;
+    assert!(matches!(
+        rejected.message().await.unwrap().unwrap().body,
+        Some(core_envelope::Body::SessionRejected(_))
+    ));
+    assert!(registry.get(&target).is_err());
+    let (send, mut response) =
+        answer_challenge(&mut client, opening, |payload| key.sign(payload).unwrap()).await;
     let accepted = match response.message().await.unwrap().unwrap().body.unwrap() {
         core_envelope::Body::SessionAccepted(value) => value,
         _ => panic!("expected acceptance"),
@@ -1200,72 +1269,25 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
         agent_id: accepted.agent_id.clone(),
         agent_fingerprint: format!("SHA256:{hex}"),
         daemon_id: daemon,
-        protocol_version: 2,
+        protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         capabilities_json: CAPABILITIES.into(),
         ..Default::default()
     };
     // A reconnect cannot replace a live session until it proves key ownership.
-    let (bad_send, mut bad_receive) = mpsc::channel(2);
-    bad_send
-        .send(envelope(agent_envelope::Body::Hello(hello.clone())))
-        .await
-        .unwrap();
-    let mut bad_response = client
-        .connect(async_stream::stream! {
-            while let Some(message) = bad_receive.recv().await { yield message; }
-        })
-        .await
-        .unwrap()
-        .into_inner();
-    let challenge = match bad_response.message().await.unwrap().unwrap().body.unwrap() {
-        core_envelope::Body::AuthChallenge(value) => value,
-        _ => panic!("expected challenge"),
-    };
-    bad_send
-        .send(envelope(agent_envelope::Body::AuthChallengeResponse(
-            AuthChallengeResponse {
-                nonce: challenge.nonce,
-                timestamp_unix_seconds: challenge.timestamp_unix_seconds,
-                signature: vec![0; 64],
-            },
-        )))
-        .await
-        .unwrap();
+    let opening = envelope(agent_envelope::Body::Hello(hello));
+    let (_bad_send, mut bad_response) = answer_challenge(&mut client, opening.clone(), |payload| {
+        let mut invalid = key.sign(payload).unwrap();
+        invalid[64] ^= 1;
+        invalid
+    })
+    .await;
     assert!(matches!(
         bad_response.message().await.unwrap().unwrap().body,
         Some(core_envelope::Body::SessionRejected(_))
     ));
     assert!(Arc::ptr_eq(&registry.get(&target).unwrap(), &previous));
-    drop(bad_response);
-    drop(bad_send);
-    let (send2, mut receive2) = mpsc::channel(8);
-    send2
-        .send(envelope(agent_envelope::Body::Hello(hello)))
-        .await
-        .unwrap();
-    let mut response2 = client
-        .connect(
-            async_stream::stream! { while let Some(item) = receive2.recv().await { yield item; } },
-        )
-        .await
-        .unwrap()
-        .into_inner();
-    let challenge = match response2.message().await.unwrap().unwrap().body.unwrap() {
-        core_envelope::Body::AuthChallenge(value) => value,
-        _ => panic!("expected challenge"),
-    };
-    let mut payload = challenge.timestamp_unix_seconds.to_le_bytes().to_vec();
-    payload.extend(&challenge.nonce);
-    send2
-        .send(envelope(agent_envelope::Body::AuthChallengeResponse(
-            AuthChallengeResponse {
-                nonce: challenge.nonce,
-                timestamp_unix_seconds: challenge.timestamp_unix_seconds,
-                signature: key.sign(&payload).to_bytes().to_vec(),
-            },
-        )))
-        .await
-        .unwrap();
+    let (send2, mut response2) =
+        answer_challenge(&mut client, opening, |payload| key.sign(payload).unwrap()).await;
     let accepted2 = match response2.message().await.unwrap().unwrap().body.unwrap() {
         core_envelope::Body::SessionAccepted(value) => value,
         _ => panic!("expected reconnect acceptance"),
@@ -1467,7 +1489,7 @@ async fn edge_container_replay_is_a_committed_noop_and_remains_session_fenced() 
         .create_enrollment(&target, SYSTEM_ACTOR_ID)
         .await
         .unwrap();
-    let key = SigningKey::from_bytes(&[39; 32]);
+    let key = SigningKey::from_bytes(&[39; 32]).unwrap();
     let binding = store
         .enroll(&enrollment(token, &key, Uuid::now_v7().to_string()))
         .await

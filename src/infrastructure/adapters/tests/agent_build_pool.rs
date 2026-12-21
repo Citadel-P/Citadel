@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use citadel_adapters::connectors::agent::client::AgentClient;
 use citadel_adapters::connectors::agent::client::AgentRequestSigner;
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::images::v1::image_service_server::{
     ImageService, ImageServiceServer,
 };
 use citadel_contracts::citadel::images::v1::*;
 use citadel_contracts::citadel::shared_models::v1::{ImageReply, ListImageResponse};
-use ed25519_dalek::{Signature, SigningKey, Verifier};
 use futures_util::Stream;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -59,18 +59,16 @@ impl ImageService for BuildHost {
                 .to_bytes()
                 .unwrap()
         };
-        let mut signed = b"citadel-direct-v2\0".to_vec();
+        let mut signed = b"citadel-direct-v3\0".to_vec();
         signed.extend_from_slice(&bytes("x-audience-sha256-bin"));
         signed.extend_from_slice(&bytes("x-timestamp-bin"));
         signed.extend_from_slice(&bytes("x-nonce-bin"));
         signed.extend_from_slice(b"/citadel.images.v1.ImageService/CheckBuildHost");
         signed.extend_from_slice(&Sha256::digest([]));
         SigningKey::from_bytes(&[31; 32])
+            .unwrap()
             .verifying_key()
-            .verify(
-                &signed,
-                &Signature::from_slice(&bytes("x-signature-bin")).unwrap(),
-            )
+            .verify(&signed, &bytes("x-signature-bin"))
             .map_err(|_| Status::unauthenticated("wrong identity"))?;
         assert!(request.metadata().get("grpc-timeout").is_some());
         Ok(Response::new(CheckBuildHostResponse {
@@ -189,7 +187,7 @@ async fn image_pull_stream_preserves_progress_and_cancels_without_retrying() {
     let (address, calls, stop, task) = host("28.0.0").await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[31; 32]),
+        AgentRequestSigner::from_bytes(&[31; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -227,7 +225,7 @@ async fn deployment_pull_consumes_progress_and_errors_without_build_receipts_or_
     let (address, calls, stop, task) = host("28.0.0").await;
     let client = AgentClient::connect(
         &address,
-        AgentRequestSigner::from_bytes(&[31; 32]),
+        AgentRequestSigner::from_bytes(&[31; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -294,7 +292,7 @@ async fn signed_pool_check_uses_selected_endpoint_and_never_replays_authenticati
     let cancellation = CancellationToken::new();
     let client = AgentClient::connect(
         &first,
-        AgentRequestSigner::from_bytes(&[31; 32]),
+        AgentRequestSigner::from_bytes(&[31; 32]).unwrap(),
         Duration::from_secs(2),
         true,
     )
@@ -324,7 +322,7 @@ async fn signed_pool_check_uses_selected_endpoint_and_never_replays_authenticati
     assert_eq!(second_calls.load(Ordering::SeqCst), 1);
     let unauthorized = AgentClient::connect(
         &second,
-        AgentRequestSigner::from_bytes(&[32; 32]),
+        AgentRequestSigner::from_bytes(&[32; 32]).unwrap(),
         Duration::from_secs(2),
         true,
     )

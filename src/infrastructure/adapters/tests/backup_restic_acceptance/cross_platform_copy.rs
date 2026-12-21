@@ -42,7 +42,7 @@ pub(super) async fn verify(
         docker(&["exec",&daemon,"docker","load","-i","/root/helper.tar"],None).await;
         let target=Uuid::now_v7();
         let mut key=[0;32];getrandom::fill(&mut key).unwrap();
-        let signer=AgentRequestSigner::from_bytes(&key).for_agent(target);key.fill(0);
+        let signer=AgentRequestSigner::from_bytes(&key).unwrap().for_agent(target);key.fill(0);
         docker(&["run","-d","--name",&agent_name,"--network",&network,"-v",&format!("{socket}:/var/run"),"-e",&format!("CITADEL_CORE_PUBLIC_KEY={}",signer.public_key_base64()),"-e",&format!("CITADEL_AGENT_ID={target}"),"-e","CITADEL_AGENT_TLS_MODE=Disabled",&image],None).await;
         let address=format!("http://{agent_name}:9000");
         let deadline=tokio::time::Instant::now()+Duration::from_secs(30);

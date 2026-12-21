@@ -262,16 +262,17 @@ impl ContainerService for MutationFixture {
                 .map_err(|_| Status::unauthenticated("invalid header"))
         };
         assert_eq!(header("x-content-sha256-bin")?.as_ref(), hash.as_slice());
-        let mut payload = b"citadel-direct-v2\0".to_vec();
+        let mut payload = b"citadel-direct-v3\0".to_vec();
         payload.extend_from_slice(&header("x-audience-sha256-bin")?);
         payload.extend_from_slice(&header("x-timestamp-bin")?);
         payload.extend_from_slice(&header("x-nonce-bin")?);
         payload.extend_from_slice(b"/citadel.containers.v1.ContainerService/Exec");
         payload.extend_from_slice(&hash);
-        let signature = ed25519_dalek::Signature::from_slice(&header("x-signature-bin")?).unwrap();
-        ed25519_dalek::SigningKey::from_bytes(&[31; 32])
+        let signature = header("x-signature-bin")?;
+        citadel_agent_auth::SigningKey::from_bytes(&[31; 32])
+            .unwrap()
             .verifying_key()
-            .verify_strict(&payload, &signature)
+            .verify(&payload, &signature)
             .unwrap();
         let Some(citadel_contracts::citadel::containers::v1::exec_client_message::Msg::Open(open)) =
             open.msg
@@ -1025,7 +1026,7 @@ async fn container_shutdown_allows_grace_beyond_transport_timeout_and_remains_ca
 async fn connect(address: &str) -> AgentClient {
     AgentClient::connect(
         address,
-        AgentRequestSigner::from_bytes(&[31_u8; 32]),
+        AgentRequestSigner::from_bytes(&[31_u8; 32]).unwrap(),
         Duration::from_secs(1),
         true,
     )
@@ -1036,7 +1037,9 @@ async fn connect(address: &str) -> AgentClient {
 async fn start_fixture(fixture: MutationFixture) -> (String, CancellationToken) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    drop(listener);
+    let incoming = async_stream::stream! {
+        loop { yield listener.accept().await.map(|(stream, _)| stream); }
+    };
     let cancellation = CancellationToken::new();
     let shutdown = cancellation.clone();
     tokio::spawn(async move {
@@ -1046,11 +1049,10 @@ async fn start_fixture(fixture: MutationFixture) -> (String, CancellationToken) 
             .add_service(StackServiceServer::new(fixture.clone()))
             .add_service(NetworkServiceServer::new(fixture.clone()))
             .add_service(VolumeServiceServer::new(fixture))
-            .serve_with_shutdown(address, shutdown.cancelled_owned())
+            .serve_with_incoming_shutdown(incoming, shutdown.cancelled_owned())
             .await
             .unwrap();
     });
-    tokio::time::sleep(Duration::from_millis(20)).await;
     (format!("http://{address}"), cancellation)
 }
 

@@ -258,9 +258,9 @@ Core/Agent pair, then increase scope as needed:
 
 ```bash
 docker build -t citadel-agent:local -f Dockerfile.agent .
-bash test/scripts/test-agent-image.sh citadel-agent:local
-bash test/scripts/test-agent-compatibility.sh citadel-agent:local
 docker build -t citadel-core:acceptance -f Dockerfile .
+bash test/scripts/test-agent-image.sh citadel-agent:local citadel-core:acceptance
+bash test/scripts/test-agent-compatibility.sh citadel-agent:local
 bash test/scripts/test-agent-acceptance.sh citadel-core:acceptance citadel-agent:local
 ```
 

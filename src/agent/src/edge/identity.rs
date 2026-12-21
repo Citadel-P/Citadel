@@ -1,7 +1,7 @@
 //! Durable Edge enrollment state. Invalid files fail closed and remain untouched.
 use crate::config::{EdgeConfig, EdgeProfile};
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::edge::v1::SessionAccepted;
-use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -173,16 +173,17 @@ impl State {
     }
 
     pub fn rejected(&mut self, config: &EdgeConfig, reason: &str) -> io::Result<()> {
-        let token = credential(config)?;
+        // A retained ordinary token has already been consumed. Only an explicit
+        // replacement token at startup can authorize a new ordinary identity.
         if self.identity.is_some()
-            && token.is_some()
-            && (!matches!(config.profile, EdgeProfile::SwarmNode(_))
-                || reason.to_ascii_lowercase().contains("revoked"))
+            && matches!(config.profile, EdgeProfile::SwarmNode(_))
+            && reason.to_ascii_lowercase().contains("revoked")
+            && let Some(token) = credential(config)?
         {
             clear(config)?;
             self.key = create_key(&config.key_path)?;
             self.identity = None;
-            self.token_fingerprint = token.as_ref().map(|v| fingerprint(v.as_bytes()));
+            self.token_fingerprint = Some(fingerprint(token.as_bytes()));
             tracing::info!("Core rejected persisted Edge identity; retrying enrollment");
         }
         Ok(())
@@ -261,13 +262,15 @@ fn load_key(path: &Path) -> io::Result<Option<SigningKey>> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
-    Ok(Some(SigningKey::from_bytes(seed)))
+    Ok(Some(
+        SigningKey::from_bytes(seed).map_err(io::Error::other)?,
+    ))
 }
 fn create_key(path: &Path) -> io::Result<SigningKey> {
     let mut seed = Zeroizing::new([0; 32]);
     getrandom::fill(seed.as_mut()).map_err(|_| io::Error::other("Edge key generation failed"))?;
     match atomic_write(path, seed.as_ref(), true) {
-        Ok(()) => Ok(SigningKey::from_bytes(&seed)),
+        Ok(()) => SigningKey::from_bytes(&seed).map_err(io::Error::other),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             load_key(path)?.ok_or_else(|| invalid("Edge key disappeared during creation"))
         }

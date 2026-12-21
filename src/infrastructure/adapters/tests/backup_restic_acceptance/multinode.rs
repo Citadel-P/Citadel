@@ -201,7 +201,9 @@ impl Cluster {
         }
         let mut key = [0; 32];
         getrandom::fill(&mut key).unwrap();
-        let signer = AgentRequestSigner::from_bytes(&key).for_agent(platform);
+        let signer = AgentRequestSigner::from_bytes(&key)
+            .unwrap()
+            .for_agent(platform);
         key.fill(0);
         docker(
             &[

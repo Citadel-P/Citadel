@@ -91,7 +91,8 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
             "protocol source changed: {name}; review wire compatibility before updating the baseline"
         );
     }
-    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 2);
+    // Protocol 3 changes the contents of public_key and signature while retaining their wire tags.
+    assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 3);
 }
 
 #[test]

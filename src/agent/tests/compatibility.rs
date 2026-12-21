@@ -11,6 +11,7 @@ use citadel_adapters::{
     },
     persistence::postgres::platforms::edge::store::PostgresEdgeStore,
 };
+use citadel_agent_auth::SigningKey;
 use citadel_contracts::citadel::{
     edge::v1::{EdgeCommandKind as Kind, edge_agent_service_server::EdgeAgentServiceServer},
     images::v1::*,
@@ -18,7 +19,6 @@ use citadel_contracts::citadel::{
     swarm::v1::*,
 };
 use citadel_platforms::security::PolicyMode;
-use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{StreamExt, stream::BoxStream};
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -36,9 +36,10 @@ fn sign<T: Message>(audience: &str, value: T, path: &'static str) -> Request<T> 
     let hash = Sha256::digest(value.encode_to_vec());
     let audience = Sha256::digest(audience.as_bytes());
     let signature = SigningKey::from_bytes(&[42; 32])
+        .unwrap()
         .sign(
             &[
-                b"citadel-direct-v2\0".as_slice(),
+                b"citadel-direct-v3\0".as_slice(),
                 &audience,
                 &time[..],
                 &nonce,
@@ -47,7 +48,7 @@ fn sign<T: Message>(audience: &str, value: T, path: &'static str) -> Request<T> 
             ]
             .concat(),
         )
-        .to_bytes();
+        .unwrap();
     let mut request = Request::new(value);
     for (key, value) in [
         ("x-audience-sha256-bin", &audience[..]),
@@ -395,7 +396,9 @@ async fn check_profiles(files_only: bool) {
             ("DOCKER_HOST", docker_host.clone()),
             (
                 "CITADEL_CORE_PUBLIC_KEY",
-                AgentRequestSigner::from_bytes(&[42; 32]).public_key_base64(),
+                AgentRequestSigner::from_bytes(&[42; 32])
+                    .unwrap()
+                    .public_key_base64(),
             ),
         ]);
         if let Some(token) = token {
@@ -427,6 +430,7 @@ async fn check_profiles(files_only: bool) {
             let client = AgentClient::connect(
                 &address,
                 AgentRequestSigner::from_bytes(&[42; 32])
+                    .unwrap()
                     .for_agent("7fb4c244-485a-4b80-9611-b29e456adf65".parse().unwrap()),
                 Duration::from_secs(30),
                 true,

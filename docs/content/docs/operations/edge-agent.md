@@ -145,11 +145,21 @@ On first start, the Agent enrolls using the generated token and saves its key an
 identity in the data volume. The token is no longer needed after enrollment.
 If it expires before use, generate a replacement and recreate the Agent with it.
 
+Core checks both Ed25519 and ML-DSA-44 signatures before it consumes the
+token and records the public keys. A failed proof leaves the token unused.
+Core checks both signatures again on every reconnect. An older single-key identity
+cannot reconnect to protocol 3. Preserve the old volume separately and
+use a fresh enrollment target, token and Agent volume. Swarm node Agents
+use the manager's node installation flow.
+
 ## Reconnects
 
 The Agent reconnects automatically using its saved identity after a short network
-interruption. Preserve its data volume: losing the key or identity requires
-re-enrollment.
+interruption. A rejected reconnect leaves the saved identity in place, even
+if the original token is still configured. Keep the data volume and remove
+spent tokens from the deployment. Replacing the token at startup resets the
+ordinary Agent's local identity. Losing the key or identity requires fresh
+enrollment.
 
 ## Platform status
 
@@ -218,7 +228,9 @@ Revoking:
 - disconnects the active session
 - prevents reconnect with the stored identity
 
-After revocation, start over with a new enrollment if the host should be connected again.
+Revocation prevents issuing another enrollment token for the same ordinary
+Platform or Build Pool. Use a new target for a replacement. Preserve any
+existing configuration and data before retiring the old target.
 
 ## Troubleshooting
 

@@ -64,7 +64,7 @@ async fn enroll(
     key[..16].copy_from_slice(id.as_bytes());
     store.enroll(&EnrollmentRequest {
         enrollment_token: token,
-        public_key: ed25519_dalek::SigningKey::from_bytes(&key).verifying_key().to_bytes().to_vec(),
+        public_key: citadel_agent_auth::SigningKey::from_bytes(&key).unwrap().verifying_key().as_bytes().to_vec(),
         protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
         daemon_id: Uuid::now_v7().to_string(),
         capabilities_json: json!({"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}).to_string(),
