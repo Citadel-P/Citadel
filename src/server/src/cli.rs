@@ -26,6 +26,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Re-encrypt database fields offline. Stop Core first and retain both keys until verified.
+    RotateEncryptionKey {
+        /// Private file containing a new Base64-encoded 32-byte key. Install separately after success.
+        #[arg(long)]
+        new_key_file: std::path::PathBuf,
+    },
     /// Print embedded display and informational versions without starting Core.
     VersionJson,
     /// Print this build's upgrade descriptor without starting Core or accessing a database.
@@ -424,6 +430,7 @@ async fn dispatch(command: Command) -> Result<(), Box<dyn std::error::Error>> {
                 })?;
             crate::app::serve(Config::from_env_for_startup()?).await
         }
+        Command::RotateEncryptionKey { new_key_file } => rotate_encryption_key(&new_key_file).await,
         Command::Migrate => migrate(DatabaseConfig::from_env()?).await,
         Command::RestoreSystem {
             bundle,
@@ -508,6 +515,31 @@ async fn dispatch(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
     }
+}
+
+async fn rotate_encryption_key(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let database = DatabaseConfig::from_env()?;
+    let current = citadel_server::config::recovery_encryption_key_from_env()?;
+    let next = citadel_server::config::replacement_encryption_key(path)?;
+    let cancellation = CancellationToken::new();
+    let rotation = citadel_adapters::persistence::postgres::updates::rotate_encryption_key(
+        &database.database_url,
+        current.expose(),
+        next.expose(),
+        &cancellation,
+    );
+    tokio::pin!(rotation);
+    let id = tokio::select! {
+        result = &mut rotation => result?,
+        _ = tokio::signal::ctrl_c() => {
+            cancellation.cancel();
+            rotation.await?
+        }
+    };
+    println!(
+        "Verified database encryption key {id}. Install the new key before restarting Core. Retain the prior key for earlier backups."
+    );
+    Ok(())
 }
 
 async fn restore_system(

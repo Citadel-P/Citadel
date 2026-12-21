@@ -124,7 +124,7 @@ TLS certificates, license signatures and release signatures have separate owners
 
 ### Independent hardening under #210
 
-Credential handling ([#226](https://github.com/Citadel-P/Citadel/issues/226)) and stored key rotation ([#227](https://github.com/Citadel-P/Citadel/issues/227)) can proceed independently of TLS evaluation.
+[#227](https://github.com/Citadel-P/Citadel/issues/227) adds [offline field-key rotation](../../content/docs/operations/control-plane-recovery.md#rotate-the-field-encryption-key). Core uses one active key and authenticates its identifier in each envelope. Rotation holds the Core lease and validates the rewritten database before commit. Earlier exports and checkpoints still require their matching keys. The command accepts current-format records only.
 
 | Action and affected profile | Owner, constraints and completion check |
 |---|---|
@@ -138,7 +138,7 @@ Credential handling ([#226](https://github.com/Citadel-P/Citadel/issues/226)) an
 
 | Action and affected profile | Owner, constraints and completion check |
 |---|---|
-| <a id="r-09"></a>**R-09** Plan durable key identification, replacement and retirement around [K-03](keys-and-recovery.md#k-03) and [K-13](keys-and-recovery.md#k-13). | Identity, storage and backup owners. Inventory all readers first. Budget temporary space and bounded background work. Demonstrate interruptible conversion, old archive restore and MFA recovery continuity before retiring any key. Keep repository migration with its owner. |
+| <a id="r-09"></a>**R-09** Rotate [K-03](keys-and-recovery.md#k-03) offline. [K-13](keys-and-recovery.md#k-13) stays under repository-owner control. | Core verifies the new key against the full database in one transaction. Allow downtime and WAL space. Rehearse restoring each retained backup with the matching key. Tests cover a late failure, retry after commit and continued MFA recovery-code verification. |
 | <a id="r-10"></a>**R-10** Prepare [release and license signing](#release-and-license-signing) independently under [#231](https://github.com/Citadel-P/Citadel/issues/231). | Release maintainers verify retained and new images against [K-14](keys-and-recovery.md#k-14). Licensing maintainers coordinate the issuer, portal and Core under [K-15](keys-and-recovery.md#k-15). |
 
 ### Release and license signing

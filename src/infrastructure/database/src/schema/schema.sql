@@ -4954,3 +4954,7 @@ VALUES ('4c64f607-ab83-478b-b740-2ab141ebad26', 1, 11, '30000000-0000-0000-0000-
 
 INSERT INTO permissions (id, permissionlevel, resourcetype, roleid, specificpermissions)
 VALUES ('b92f9d9b-a4eb-44e3-9f04-cfdfe33a3ea2', 1, 11, '30000000-0000-0000-0000-000000000003', 0);
+
+-- Initialized under the Core lease before serving MFA requests. The random
+-- recovery seed is encrypted with the active field key and survives rotation.
+ALTER TABLE instancesetupstates ADD COLUMN protectedrecoveryseed text;

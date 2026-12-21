@@ -76,6 +76,10 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
     sqlx::query("UPDATE instancesetupstates SET initializedat=now(),initialadministratoractorid=$1 WHERE id=1").bind(actor).execute(&source).await.unwrap();
     sqlx::query("INSERT INTO instanceupdates(id,instanceid,actorid,idempotencykey,revision,operation) VALUES($1,$2,$3,$4,1,$5)")
         .bind(draining.id).bind(instance).bind(actor).bind(draining.idempotency_key).bind(sqlx::types::Json(&draining)).execute(&source).await.unwrap();
+    crate::persistence::postgres::identity::mfa::store::PostgresMfaStore::new(source.clone())
+        .recovery_codes(&AesGcmSecretProtector::new(&[7; 32]).unwrap())
+        .await
+        .unwrap();
     let envelope = AesGcmSecretProtector::new(&[7; 32])
         .unwrap()
         .protect(b"retained credential")

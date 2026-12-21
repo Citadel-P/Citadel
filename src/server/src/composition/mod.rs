@@ -181,7 +181,7 @@ impl ServerComponents {
             role_mutations,
             secret_protector,
             last_used_worker,
-        } = identity::build(config, &pool, &entitlements)?;
+        } = identity::build(config, &pool, &entitlements).await?;
         let git_repositories: Arc<dyn citadel_git::GitRepositoryPersistence> = Arc::new(
             PostgresGitRepositoryPersistence::new(pool.clone())
                 .with_protector(secret_protector.clone()),

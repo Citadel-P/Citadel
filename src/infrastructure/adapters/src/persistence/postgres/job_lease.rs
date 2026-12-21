@@ -3,6 +3,14 @@ pub struct CoreJobLease(sqlx::PgConnection);
 const JOB_LEASE_KEY: i64 = 4848495441444547;
 
 impl CoreJobLease {
+    /// Offline maintenance must roll back automatically if this session loses its lease.
+    pub(super) async fn begin(
+        &mut self,
+    ) -> Result<sqlx::Transaction<'_, sqlx::Postgres>, sqlx::Error> {
+        use sqlx::Connection;
+        self.0.begin().await
+    }
+
     /// Immediate abandoned-run recovery assumes one Core dispatching against a DB.
     /// Keep an advisory lease for the entire lifecycle so another Core cannot
     /// classify live executions as abandoned during its startup.

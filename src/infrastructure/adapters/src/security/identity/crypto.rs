@@ -1,4 +1,4 @@
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::password_hash::{PasswordHasher as _, PasswordVerifier as _, phc::PasswordHash};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
 const PASSWORD_PREFIX: &str = "cit_pwd_v1$";
-const SECRET_PREFIX: &str = "cit_secret_v1.";
+const SECRET_PREFIX: &str = "cit_secret_v2.";
 const SESSION_VERSION: &str = "cit_session_v1";
 const SERVICE_ACCOUNT_PREFIX: &str = "cit_sa_";
 const SERVICE_ACCOUNT_SECRET_BYTES: usize = 32;
@@ -280,34 +280,86 @@ impl ServiceAccountTokenCodec for OpaqueServiceAccountTokenCodec {
 
 pub struct AesGcmSecretProtector {
     cipher: Aes256Gcm,
+    header: String,
 }
 
 impl AesGcmSecretProtector {
     pub fn new(key: &[u8]) -> Result<Self, IdentityError> {
         let key: &[u8; 32] = key.try_into().map_err(|_| IdentityError::Credential)?;
+        use sha2::Digest;
+        let digest = Sha256::new()
+            .chain_update(b"citadel.field-key-id.v1")
+            .chain_update(key)
+            .finalize();
+        let id = URL_SAFE_NO_PAD.encode(&digest[..16]);
         Ok(Self {
+            header: format!("{SECRET_PREFIX}{id}."),
             cipher: Aes256Gcm::new(key.into()),
         })
     }
 
+    /// Public identifier of this random field key, independent of the envelope version.
+    pub fn key_id(&self) -> &str {
+        &self.header[SECRET_PREFIX.len()..self.header.len() - 1]
+    }
+
     pub fn protect(&self, plaintext: &[u8]) -> Result<String, IdentityError> {
+        self.seal(plaintext, self.header.as_bytes())
+    }
+
+    // The instance seed must never be interchangeable with ordinary fields,
+    // including user-supplied values that happen to be exactly 32 bytes long.
+    fn recovery_aad(&self) -> String {
+        format!("{}mfa-recovery-seed", self.header)
+    }
+
+    pub(crate) fn protect_recovery_seed(&self, seed: &[u8]) -> Result<String, IdentityError> {
+        if seed.len() != 32 {
+            return Err(IdentityError::Credential);
+        }
+        self.seal(seed, self.recovery_aad().as_bytes())
+    }
+
+    pub(crate) fn open_recovery_seed(
+        &self,
+        envelope: &str,
+    ) -> Result<Zeroizing<Vec<u8>>, IdentityError> {
+        let seed = self.open(envelope, self.recovery_aad().as_bytes())?;
+        if seed.len() != 32 {
+            return Err(IdentityError::Credential);
+        }
+        Ok(seed)
+    }
+
+    fn seal(&self, plaintext: &[u8], aad: &[u8]) -> Result<String, IdentityError> {
         let mut nonce = [0_u8; 12];
         fill(&mut nonce).map_err(|_| IdentityError::Credential)?;
         let nonce_value = Nonce::from(nonce);
         let encrypted = self
             .cipher
-            .encrypt(&nonce_value, plaintext)
+            .encrypt(
+                &nonce_value,
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
             .map_err(|_| IdentityError::Credential)?;
         Ok(format!(
-            "{SECRET_PREFIX}{}.{}",
+            "{}{}.{}",
+            self.header,
             URL_SAFE_NO_PAD.encode(nonce),
             URL_SAFE_NO_PAD.encode(encrypted)
         ))
     }
 
     pub fn unprotect(&self, envelope: &str) -> Result<Zeroizing<Vec<u8>>, IdentityError> {
+        self.open(envelope, self.header.as_bytes())
+    }
+
+    fn open(&self, envelope: &str, aad: &[u8]) -> Result<Zeroizing<Vec<u8>>, IdentityError> {
         let body = envelope
-            .strip_prefix(SECRET_PREFIX)
+            .strip_prefix(&self.header)
             .ok_or(IdentityError::Credential)?;
         let (nonce, ciphertext) = body.split_once('.').ok_or(IdentityError::Credential)?;
         let mut nonce_bytes = URL_SAFE_NO_PAD
@@ -328,7 +380,13 @@ impl AesGcmSecretProtector {
             .map_err(|_| IdentityError::Credential)?;
         let plaintext = self
             .cipher
-            .decrypt(&nonce, ciphertext.as_ref())
+            .decrypt(
+                &nonce,
+                Payload {
+                    msg: &ciphertext,
+                    aad,
+                },
+            )
             .map_err(|_| IdentityError::Credential)?;
         Ok(Zeroizing::new(plaintext))
     }
@@ -390,14 +448,11 @@ mod tests {
     }
 
     #[test]
-    fn stored_secret_envelopes_from_aes_gcm_0_10_remain_compatible() {
+    fn unkeyed_envelopes_are_rejected() {
         // Produced with AES-GCM 0.10.3 using only fixture key/nonce/plaintext.
         let legacy = "cit_secret_v1.AwMDAwMDAwMDAwMD.vfGMEzbFRt--wd0QmDcWYacFtJ5uoo8eSxalZcQ";
         let protector = AesGcmSecretProtector::new(&[9; 32]).unwrap();
-        assert_eq!(
-            protector.unprotect(legacy).unwrap().as_slice(),
-            b"legacy-secret"
-        );
+        assert!(protector.unprotect(legacy).is_err());
         let different_key = AesGcmSecretProtector::new(&[8; 32]).unwrap();
         assert!(different_key.unprotect(legacy).is_err());
     }
@@ -508,6 +563,18 @@ mod tests {
     }
 
     #[test]
+    fn recovery_seed_and_ordinary_fields_have_distinct_purposes() {
+        let protector = AesGcmSecretProtector::new(&[8; 32]).unwrap();
+        let seed = [7; 32];
+        let field = protector.protect(&seed).unwrap();
+        let protected = protector.protect_recovery_seed(&seed).unwrap();
+        assert_eq!(&*protector.open_recovery_seed(&protected).unwrap(), &seed);
+        assert!(protector.open_recovery_seed(&field).is_err());
+        assert!(protector.unprotect(&protected).is_err());
+        assert!(protector.protect_recovery_seed(&[0; 31]).is_err());
+    }
+
+    #[test]
     fn secret_envelopes_are_versioned_and_authenticated() {
         let protector = AesGcmSecretProtector::new(&[9_u8; 32]).unwrap();
         let protected = protector.protect(b"sensitive").unwrap();
@@ -516,12 +583,19 @@ mod tests {
             protector.unprotect(&protected).unwrap().as_slice(),
             b"sensitive"
         );
-        let body = protected.strip_prefix(SECRET_PREFIX).unwrap();
+        let other = AesGcmSecretProtector::new(&[8; 32]).unwrap();
+        assert_ne!(other.key_id(), protector.key_id());
+        assert!(other.unprotect(&protected).is_err());
+        let relabeled = protected.replace(protector.key_id(), other.key_id());
+        assert!(protector.unprotect(&relabeled).is_err());
+        assert!(other.unprotect(&relabeled).is_err());
+        let body = protected.strip_prefix(&protector.header).unwrap();
         let (nonce, ciphertext) = body.split_once('.').unwrap();
         let mut corrupted = URL_SAFE_NO_PAD.decode(ciphertext).unwrap();
         corrupted[0] ^= 1;
         let corrupted = format!(
-            "{SECRET_PREFIX}{nonce}.{}",
+            "{}{nonce}.{}",
+            protector.header,
             URL_SAFE_NO_PAD.encode(corrupted)
         );
         assert!(protector.unprotect(&corrupted).is_err());

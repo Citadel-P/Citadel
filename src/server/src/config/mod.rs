@@ -770,6 +770,21 @@ pub fn recovery_encryption_key_from_env() -> Result<SecretBytes, ConfigError> {
     decode_encryption_key(&encoded)
 }
 
+/// Operator-supplied replacement. Never generate a key during offline maintenance.
+pub fn replacement_encryption_key(path: &std::path::Path) -> Result<SecretBytes, ConfigError> {
+    let encoded =
+        Zeroizing::new(
+            std::fs::read_to_string(path).map_err(|_| ConfigError::Invalid {
+                name: "--new-key-file",
+                message: "cannot read the replacement key".into(),
+            })?,
+        );
+    decode_encryption_key(&encoded).map_err(|_| ConfigError::Invalid {
+        name: "--new-key-file",
+        message: "expected a Base64-encoded 32-byte key".into(),
+    })
+}
+
 fn decode_encryption_key(encoded: &str) -> Result<SecretBytes, ConfigError> {
     let bytes =
         Zeroizing::new(

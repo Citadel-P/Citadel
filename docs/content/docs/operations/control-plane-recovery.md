@@ -180,6 +180,70 @@ Keep the export private: it can contain keys that decrypt stored secrets and
 authenticate Core to Agents. The offline command below verifies every checksum
 before modifying PostgreSQL.
 
+## Rotate the field encryption key
+
+Use this offline procedure for a planned change of the 32-byte key that protects
+database fields. It requires the current `cit_secret_v2` format. It cannot convert
+plaintext or earlier envelopes. Keep the current key. Rotation requires it and cannot recover
+data if it is lost. After a compromise, also revoke exposed provider credentials
+and replace affected secrets and MFA factors.
+
+1. Export a fresh recovery bundle and securely retain the matching key. Keep
+   each older backup or checkpoint paired with its own key.
+2. Finish any managed update. Stop Core and all other database writers. Leave
+   PostgreSQL running. Allow space for a transaction that rewrites all protected
+   fields, including retained Stack revisions, and the resulting PostgreSQL WAL.
+3. Generate a new random key in a private directory outside the installation.
+   Preserve both keys until you have tested the result. For the standard Compose
+   installation, run the following from the directory containing the Compose file.
+
+```bash
+docker compose stop server
+umask 077
+keydir=$(mktemp -d "$HOME/citadel-rotation.XXXXXXXX")
+openssl rand -base64 32 > "$keydir/new-key"
+docker compose run --rm --no-deps --user 0 \
+  --entrypoint /app/citadel-server \
+  --volume "$keydir/new-key:/run/citadel-new-key:ro" server \
+  rotate-encryption-key --new-key-file /run/citadel-new-key
+```
+
+The command reads the current key from `CITADEL_SECRETS_ENCRYPTION_KEY` or
+`secret-encryption-key` in the data root. It takes the Core lease and locks
+the affected tables against writes. If a writer already holds a conflicting
+lock, stop that writer and retry. Core checks the migration journal and
+verifies the re-encrypted fields before committing. The key identifier in the success message is public.
+The command leaves the configured key source unchanged. MFA recovery codes
+remain valid because Core re-encrypts the same recovery seed. Reopen any
+Deployment or Swarm Service adoption previews made before the change.
+
+**Wait for successful verification before replacing the configured key.**
+If the command loses its connection during commit, leave Core stopped and
+repeat the command with the same two keys. It verifies an already completed
+rotation without rewriting it. If verification fails, preserve both keys and
+the database for diagnosis.
+
+4. Install the new key in the same source, then recreate the server container.
+   For an environment override, update the deployment secret that supplies
+   `CITADEL_SECRETS_ENCRYPTION_KEY`. For the default file-backed setup only,
+   replace the file atomically in the data volume.
+
+```bash
+docker compose run --rm --no-deps --user 0 --entrypoint sh \
+  --volume "$keydir/new-key:/run/citadel-new-key:ro" server -ec '
+    umask 077
+    tmp=$(mktemp /app/data/.secret-encryption-key.XXXXXXXX)
+    cat /run/citadel-new-key > "$tmp"
+    chown 65532:0 "$tmp"
+    mv "$tmp" /app/data/secret-encryption-key
+  '
+```
+
+5. Run `docker compose up -d --no-deps --force-recreate --wait server`.
+   Confirm sign-in and access to a protected resource. Export and rehearse a
+   fresh backup with the new key. Keep keys in secure storage outside the host
+   and remove the temporary copy once it is safely backed up.
+
 ## Restore into a clean environment
 
 Use an empty PostgreSQL database and an empty Citadel data volume. The restore

@@ -16,6 +16,33 @@ pub(super) async fn verify_credentials(
     // Bound memory even for maximum-sized internal secrets. No Docker/JSON
     // transport is involved: the target owns this database connection.
     let protector = AesGcmSecretProtector::new(encryption_key).map_err(|_| failed())?;
+    process_credentials(tx, &protector, None, cancellation).await
+}
+
+/// Rotation and recovery must visit exactly the same fields, including retained revisions.
+pub(super) async fn process_credentials(
+    tx: &mut Transaction<'_, Postgres>,
+    protector: &AesGcmSecretProtector,
+    replacement: Option<&AesGcmSecretProtector>,
+    cancellation: &CancellationToken,
+) -> Result<(), UpdateError> {
+    if cancellation.is_cancelled() {
+        return Err(UpdateError::Cancelled);
+    }
+    let seed: String = sqlx::query_scalar(
+        "SELECT protectedrecoveryseed FROM public.instancesetupstates WHERE id=1",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|_| failed())?;
+    let seed = protector.open_recovery_seed(&seed).map_err(|_| failed())?;
+    if let Some(next) = replacement {
+        sqlx::query("UPDATE public.instancesetupstates SET protectedrecoveryseed=$1 WHERE id=1")
+            .bind(next.protect_recovery_seed(&seed).map_err(|_| failed())?)
+            .execute(&mut **tx)
+            .await
+            .map_err(|_| failed())?;
+    }
     let mut cursor = (0_i32, Uuid::nil());
     loop {
         if cancellation.is_cancelled() {
@@ -32,7 +59,11 @@ pub(super) async fn verify_credentials(
         for (kind, id, envelope, context) in &page {
             let envelope = envelope.as_deref().ok_or_else(failed)?;
             // The existing protector zeroizes plaintext when it is dropped.
-            if *kind == 3 {
+            if let Some(next) = replacement {
+                let plaintext = protector.unprotect(envelope).map_err(|_| failed())?;
+                let sealed = next.protect(&plaintext).map_err(|_| failed())?;
+                super::rotation::replace(tx, *kind, *id, sealed).await?;
+            } else if *kind == 3 {
                 let (method, destination, mount_path, revision) =
                     serde_json::from_value(context.clone().ok_or_else(failed)?)
                         .map_err(|_| failed())?;
@@ -45,25 +76,24 @@ pub(super) async fn verify_credentials(
                     revision,
                     envelope: envelope.to_owned(),
                 };
-                sealed.open(*id, &protector).map_err(|_| failed())?;
+                sealed.open(*id, protector).map_err(|_| failed())?;
             } else {
                 let plaintext = protector.unprotect(envelope).map_err(|_| failed())?;
-                // Channel URLs and webhook secrets are read as UTF-8 by protected_fields.
-                if *kind >= 7 {
-                    std::str::from_utf8(&plaintext).map_err(|_| failed())?;
-                }
+                // Internal secrets, OIDC, TOTP, URLs and webhooks all have text readers.
+                std::str::from_utf8(&plaintext).map_err(|_| failed())?;
             }
             cursor = (*kind, *id);
         }
         if page.len() < PAGE_SIZE as usize {
-            return verify_stack_revisions(tx, &protector, cancellation).await;
+            return process_stack_revisions(tx, protector, replacement, cancellation).await;
         }
     }
 }
 
-async fn verify_stack_revisions(
+async fn process_stack_revisions(
     tx: &mut Transaction<'_, Postgres>,
     protector: &AesGcmSecretProtector,
+    replacement: Option<&AesGcmSecretProtector>,
     cancellation: &CancellationToken,
 ) -> Result<(), UpdateError> {
     // Revision IDs are scoped to a Stack. Include history even when no current
@@ -93,9 +123,27 @@ async fn verify_stack_revisions(
             // Match the Stack reader's text and binding formats without resolving secrets.
             let text = protector.unprotect(content).map_err(|_| failed())?;
             std::str::from_utf8(&text).map_err(|_| failed())?;
-            if let Some(bindings) = bindings {
-                let bytes = protector.unprotect(bindings).map_err(|_| failed())?;
-                serde_json::from_slice::<Vec<FileBinding>>(&bytes).map_err(|_| failed())?;
+            let bindings = bindings
+                .as_deref()
+                .map(|value| protector.unprotect(value))
+                .transpose()
+                .map_err(|_| failed())?;
+            if let Some(bytes) = &bindings {
+                serde_json::from_slice::<Vec<FileBinding>>(bytes).map_err(|_| failed())?;
+            }
+            if let Some(next) = replacement {
+                let encrypted = next.protect(&text).map_err(|_| failed())?;
+                let bindings = bindings
+                    .as_deref()
+                    .map(|bytes| next.protect(bytes))
+                    .transpose()
+                    .map_err(|_| failed())?;
+                let changed = sqlx::query("UPDATE public.stackfilerevisions SET encryptedcontent=$3, encryptedbindings=$4 WHERE stackid=$1 AND id=$2")
+                    .bind(stack).bind(id).bind(encrypted).bind(bindings)
+                    .execute(&mut **tx).await.map_err(|_| failed())?;
+                if changed.rows_affected() != 1 {
+                    return Err(failed());
+                }
             }
             cursor = Some((*stack, *id));
         }
@@ -106,8 +154,5 @@ async fn verify_stack_revisions(
 }
 
 fn failed() -> UpdateError {
-    UpdateError::Unavailable(
-        "Stored credentials or Stack files could not be verified. Maintenance remains active."
-            .into(),
-    )
+    UpdateError::Unavailable("Stored credentials or Stack files could not be verified.".into())
 }

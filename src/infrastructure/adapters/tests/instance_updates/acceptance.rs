@@ -12,6 +12,12 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     let key = [7; 32];
     let cancellation = CancellationToken::new();
     let protector = AesGcmSecretProtector::new(&key).unwrap();
+    citadel_adapters::persistence::postgres::identity::mfa::store::PostgresMfaStore::new(
+        pool.clone(),
+    )
+    .recovery_codes(&protector)
+    .await
+    .unwrap();
     verify_stack_revisions(pool, journal, &key).await;
     let envelope = protector.protect(b"fixture-mfa-material").unwrap();
     // Multiple pages prove the last page is checked, not just the first row.

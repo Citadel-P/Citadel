@@ -22,37 +22,7 @@ pub async fn read_update_database_state(
         let instance_id = instance
             .filter(|id| !id.is_nil())
             .ok_or_else(|| unavailable("identity"))?;
-        let owned: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM public.instanceupdates WHERE ownsinstallation)",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(unavailable)?;
-        if owned {
-            return Err(UpdateError::Conflict(
-                "An update retains installation ownership; recovery verification is required."
-                    .into(),
-            ));
-        }
-        let rows = sqlx::query("SELECT id, checksum, completed_at IS NOT NULL AS completed, failure IS NOT NULL AS failed FROM public.citadel_schema_migrations ORDER BY id LIMIT 1025")
-            .fetch_all(&mut *tx).await.map_err(unavailable)?;
-        if rows.len() > 1024 {
-            return Err(unavailable("journal limit"));
-        }
-        let entries = rows
-            .into_iter()
-            .map(|row| {
-                Ok(AppliedMigration {
-                    id: row.try_get("id")?,
-                    checksum: row.try_get("checksum")?,
-                    completed: row.try_get("completed")?,
-                    failed: row.try_get("failed")?,
-                })
-            })
-            .collect::<Result<Vec<_>, sqlx::Error>>()
-            .map_err(unavailable)?;
-        let catalog_sha256 = MigrationRunner::validate_applied_catalog(&entries)
-            .map_err(|_| UpdateError::Unavailable("The live migration journal does not exactly match this Core build. Preserve the database and journal.".into()))?;
+        let catalog_sha256 = check_idle_catalog(&mut tx).await?;
         let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
             .fetch_one(&mut *tx)
             .await
@@ -77,4 +47,40 @@ pub async fn read_update_database_state(
 
 fn unavailable(_: impl std::fmt::Display) -> UpdateError {
     UpdateError::Unavailable("Cannot read initialized instance identity, update ownership and migration history from the existing database.".into())
+}
+
+pub(super) async fn check_idle_catalog(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<String, UpdateError> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM public.instanceupdates WHERE ownsinstallation)",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(unavailable)?;
+    if owned {
+        return Err(UpdateError::Conflict(
+            "An update retains installation ownership; recovery verification is required.".into(),
+        ));
+    }
+    let rows = sqlx::query("SELECT id, checksum, completed_at IS NOT NULL AS completed, failure IS NOT NULL AS failed FROM public.citadel_schema_migrations ORDER BY id LIMIT 1025")
+            .fetch_all(&mut **tx).await.map_err(unavailable)?;
+    if rows.len() > 1024 {
+        return Err(unavailable("journal limit"));
+    }
+    let entries = rows
+        .into_iter()
+        .map(|row| {
+            Ok(AppliedMigration {
+                id: row.try_get("id")?,
+                checksum: row.try_get("checksum")?,
+                completed: row.try_get("completed")?,
+                failed: row.try_get("failed")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(unavailable)?;
+    let catalog_sha256 = MigrationRunner::validate_applied_catalog(&entries)
+            .map_err(|_| UpdateError::Unavailable("The live migration journal does not exactly match this Core build. Preserve the database and journal.".into()))?;
+    Ok(catalog_sha256)
 }
