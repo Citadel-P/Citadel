@@ -1,3 +1,4 @@
+import { Network, Globe, Lock, Plug, Settings2, SlidersHorizontal, Tags, Type } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -77,6 +78,7 @@ function ipConfiguration(version: 'IPv4' | 'IPv6', enabled?: boolean | null) {
   }
   return defineGroupField<CreateNetworkFormInput>({
     id: version.toLowerCase(),
+    navigation: { icon: Network },
     label: `${version} Configuration`,
     items: [
       defineField({
@@ -167,6 +169,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
       items: [
         defineField({
           key: 'name',
+          navigation: { icon: Type },
           label: 'Name',
           description: "The network's name.",
           required: true,
@@ -183,6 +186,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           ? [
               defineField<CreateNetworkFormInput>({
                 key: 'scope',
+                navigation: { icon: Globe },
                 label: 'Scope',
                 description: 'Swarm networks span the cluster; local networks exist only on the connected manager.',
                 required: true,
@@ -204,6 +208,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           : []),
         defineField({
           key: 'driver',
+          navigation: { icon: Settings2 },
           label: 'Driver',
           description: 'Name of the network driver plugin to use.',
           required: true,
@@ -225,6 +230,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
         ipConfiguration('IPv6', merged.enableIPv6),
         defineField({
           key: 'labels',
+          navigation: { icon: Tags },
           label: 'Labels',
           description: 'User-defined key/value metadata.',
           render: (value, set) => (
@@ -239,6 +245,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
         }),
         defineField({
           key: 'options',
+          navigation: { icon: SlidersHorizontal },
           label: 'Driver Options',
           description: 'Network specific options to be used by the drivers.',
           render: (value, set) => (
@@ -251,6 +258,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
         }),
         defineField({
           key: 'internal',
+          navigation: { icon: Lock },
           label: 'Internal',
           description: 'Restrict external access to and from this network.',
           render: (value, set) => (
@@ -259,6 +267,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
         }),
         defineField({
           key: 'attachable',
+          navigation: { icon: Plug },
           label: 'Attachable',
           description: 'Controls which types of containers can connect to an overlay network.',
           render: (value, set) => (

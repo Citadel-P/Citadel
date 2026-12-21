@@ -1,3 +1,4 @@
+import { ResourceFormActionContext } from '@/lib/context/resource-form';
 import { SaveNoticeContext, type SaveNotice } from '@/lib/context/save-notice';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { InlineTitleLabel } from '@/components/custom/inline-title-label';
@@ -42,7 +43,13 @@ export const ResourceFormView = ({ type, mode, Components }: ResourceFormViewPro
     {mode === 'add' ? (
       <AddFormPage type={type} Components={Components} />
     ) : (
-      <EditFormPage type={type} Components={Components} skipMetadataUpdate={Components.EditForm?.skipMetadataUpdate} />
+      <ResourceFormActionContext.Provider value={{ mode, label: 'Save Changes' }}>
+        <EditFormPage
+          type={type}
+          Components={Components}
+          skipMetadataUpdate={Components.EditForm?.skipMetadataUpdate}
+        />
+      </ResourceFormActionContext.Provider>
     )}
   </PageShell>
 );
@@ -51,12 +58,15 @@ const AddFormPage = ({ type, Components: form }: Omit<ResourceFormViewProps, 'mo
   const Components = form.AddForm;
 
   if (!Components?.Content) return <NotFound />;
+  const label = Components.Header?.title ?? humanizeResourceLabel(type);
 
   return (
     <>
       {Components.Navigation && <Components.Navigation />}
-      <AddHeader type={type} title={Components.Header?.title} />
-      <Components.Content />
+      <AddHeader type={type} label={label} />
+      <ResourceFormActionContext.Provider value={{ mode: 'add', label: `Create ${label}` }}>
+        <Components.Content />
+      </ResourceFormActionContext.Provider>
     </>
   );
 };
@@ -236,9 +246,8 @@ const PageShell = ({ children }: { mode: 'add' | 'edit'; children: React.ReactNo
   </AppContent>
 );
 
-const AddHeader = ({ type, title }: { type: ResourceType; title?: string }) => {
+const AddHeader = ({ type, label }: { type: ResourceType; label: string }) => {
   const Icon = CitadelIcons[type] ?? Plus;
-  const label = title ?? humanizeResourceLabel(type);
   return (
     <PageHeader
       title={`Add ${label}`}

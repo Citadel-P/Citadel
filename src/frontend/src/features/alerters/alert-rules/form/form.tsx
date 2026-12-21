@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Activity, ClipboardList, Moon, Pencil, Plus, Scan, Trash2 } from 'lucide-react';
 import { formatActivityEvent } from '@/lib/utils';
 import {
   AlertResourceType,
@@ -40,7 +42,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useQueryClient } from '@tanstack/react-query';
@@ -147,6 +148,7 @@ export const AlertRuleForm = ({
         items: [
           defineGroupField<AlertRuleFormInput>({
             id: 'type',
+            navigation: { icon: CitadelIcons.Alert },
             label: 'Alert Type',
             items: [
               defineField({
@@ -197,6 +199,7 @@ export const AlertRuleForm = ({
           defineField({
             label: 'Status',
             key: 'status',
+            navigation: { icon: Activity },
             description: 'Choose the current state of this rule.',
             render: (value, set) => (
               <ItemSelector
@@ -209,6 +212,7 @@ export const AlertRuleForm = ({
           }),
           defineGroupField<AlertRuleFormInput>({
             id: 'details',
+            navigation: { icon: ClipboardList },
             label: 'Details',
             items: [
               defineField({
@@ -316,6 +320,7 @@ export const AlertRuleForm = ({
             ? [
                 defineGroupField<AlertRuleFormInput>({
                   id: 'scope',
+                  navigation: { icon: Scan },
                   label: 'Scope',
                   items: [
                     defineField({
@@ -352,6 +357,7 @@ export const AlertRuleForm = ({
             : []),
           defineGroupField<AlertRuleFormInput>({
             id: 'channels',
+            navigation: { icon: CitadelIcons.AlertChannel },
             label: 'Channels',
             items: [
               defineField({
@@ -378,6 +384,7 @@ export const AlertRuleForm = ({
           }),
           defineGroupField<AlertRuleFormInput>({
             id: 'quietHours',
+            navigation: { icon: Moon },
             label: 'Quiet Hours',
             items: [
               defineField({

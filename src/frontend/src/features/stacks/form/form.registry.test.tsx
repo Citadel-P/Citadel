@@ -81,7 +81,7 @@ describe('Stack Registry requirements', () => {
     };
   });
 
-  it.each([StackSource.Git, StackSource.WebEditor])('puts Files before image settings for %s', (source) => {
+  it.each([StackSource.Git, StackSource.WebEditor])('shows the ordered Stack sections with icons for %s', (source) => {
     if (source === StackSource.WebEditor) {
       fixture.config.stackSource = source;
       fixture.config.spec = {
@@ -92,11 +92,20 @@ describe('Stack Registry requirements', () => {
     }
     renderForm();
     const navigation = screen.getByRole('navigation', { name: 'Form sections' });
-    const sections = within(navigation)
-      .getAllByRole('link')
-      .map((link) => link.textContent);
+    const menu = within(navigation);
+    const links = menu.getAllByRole('link');
+    const sections = links.map((link) => link.textContent);
     const files = sections.indexOf('Files');
     expect(sections.slice(files, files + 4)).toEqual(['Files', 'Container Registry', 'Build Images', 'Auto Update']);
+    expect(sections).toEqual(expect.arrayContaining(['Drift Management', 'Pre Deploy', 'Post Deploy', 'Destroy']));
+    expect(menu.getByRole('link', { name: 'Container Registry' }).querySelector('svg')).toHaveClass('lucide-cable');
+    for (const link of links) expect(link.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+  });
+
+  it('uses the same registry icon in the mobile section picker', async () => {
+    const { user } = renderForm();
+    await user.click(screen.getByRole('combobox', { name: 'Jump to section' }));
+    expect(screen.getByRole('option', { name: 'Container Registry' }).querySelector('svg.lucide-cable')).toBeVisible();
   });
 
   it('saves Git update behavior without a Registry', async () => {

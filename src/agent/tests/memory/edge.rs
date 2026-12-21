@@ -6,7 +6,7 @@ use citadel_contracts::citadel::edge::v1::{
     edge_agent_service_server::{EdgeAgentService, EdgeAgentServiceServer},
     *,
 };
-use futures_util::stream::BoxStream;
+use futures_util::{future::Either, stream::BoxStream};
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 use tonic::{Response, Status, Streaming};
@@ -63,15 +63,17 @@ impl EdgeAgentService for Service {
             let (received,inbox)=mpsc::channel(4);
             this.sessions.send(Session{sender,incoming:inbox,target}).await.unwrap();
             loop {
-                enum Event { Outgoing(Option<CoreEnvelope>), Incoming(Result<Option<AgentEnvelope>,Status>) }
-                let event=tokio::select! {
-                    value=outgoing.recv()=>Event::Outgoing(value),
-                    value=incoming.message()=>Event::Incoming(value),
+                let event = tokio::select! {
+                    value = outgoing.recv() => Either::Right(value),
+                    value = incoming.message() => Either::Left(value),
                 };
                 match event {
-                    Event::Outgoing(Some(value))=>yield value,
-                    Event::Outgoing(None)=>break,
-                    Event::Incoming(value)=>match value? {Some(value)=>{if received.send(value).await.is_err(){break;}},None=>break},
+                    Either::Right(Some(value)) => yield value,
+                    Either::Right(None) => break,
+                    Either::Left(value) => {
+                        let Some(value) = value? else { break };
+                        if received.send(value).await.is_err() { break; }
+                    }
                 }
             }
         })))

@@ -1,3 +1,6 @@
+import type { ComponentType } from 'react';
+import { Activity, Database } from 'lucide-react';
+import { CitadelIcons } from '@/lib/icons';
 import type { InstanceConfigurationView } from '@/api/generated/api.types';
 
 export type InstanceField = {
@@ -9,9 +12,15 @@ export type InstanceField = {
   maximum?: number;
   choices?: string[];
 };
-export const instanceSections: { label: string; description: string; fields: InstanceField[] }[] = [
+export const instanceSections: {
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  description: string;
+  fields: InstanceField[];
+}[] = [
   {
     label: 'Access policies',
+    icon: CitadelIcons.Access,
     description: 'Sign-in policies, session duration and service-account access.',
     fields: [
       {
@@ -66,6 +75,7 @@ export const instanceSections: { label: string; description: string; fields: Ins
   },
   {
     label: 'Monitoring',
+    icon: Activity,
     description: 'Balance statistics detail with collection and storage load.',
     fields: [
       {
@@ -88,6 +98,7 @@ export const instanceSections: { label: string; description: string; fields: Ins
   },
   {
     label: 'Scripts',
+    icon: CitadelIcons.Script,
     description: 'Execution capacity and timeout defaults for scripts.',
     fields: [
       {
@@ -132,6 +143,7 @@ export const instanceSections: { label: string; description: string; fields: Ins
   },
   {
     label: 'Builds',
+    icon: CitadelIcons.Build,
     description: 'Build preparation, tracking capacity and history retention.',
     fields: [
       {
@@ -168,6 +180,7 @@ export const instanceSections: { label: string; description: string; fields: Ins
   },
   {
     label: 'Backups',
+    icon: CitadelIcons.BackupPolicy,
     description: 'Worker availability, operation capacity and timeouts.',
     fields: [
       {
@@ -196,6 +209,7 @@ export const instanceSections: { label: string; description: string; fields: Ins
   },
   {
     label: 'Runtime',
+    icon: CitadelIcons.Instance,
     description: 'API documentation, Agent connections and Core logging.',
     fields: [
       {
@@ -234,6 +248,7 @@ export const instanceSections: { label: string; description: string; fields: Ins
   },
   {
     label: 'Database connections',
+    icon: Database,
     description: 'Balance query concurrency and database memory usage.',
     fields: [
       {

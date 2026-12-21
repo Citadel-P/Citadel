@@ -1,4 +1,5 @@
 use citadel_backups::BackupError;
+use citadel_execution::ProcessOutput;
 use std::{ffi::OsString, path::Path};
 use url::Url;
 type ProcessEnvironment = Vec<(OsString, OsString)>;
@@ -150,6 +151,19 @@ fn postgres_url(database_url: &str) -> Result<Url, BackupError> {
     Ok(url)
 }
 
-pub(super) fn bounded_error(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).chars().take(4096).collect()
+pub(super) fn check_postgres_output(
+    tool: &'static str,
+    output: ProcessOutput,
+) -> Result<(), BackupError> {
+    if output.succeeded() {
+        return Ok(());
+    }
+    // PostgreSQL diagnostics can include SQL, COPY rows and connection details.
+    let status = match output.exit_code {
+        Some(code) => format!("exit code {code}"),
+        None => "process terminated".into(),
+    };
+    Err(BackupError::External(format!(
+        "{tool} failed ({status}). Check database connectivity, permissions and PostgreSQL server logs."
+    )))
 }

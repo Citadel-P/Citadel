@@ -120,12 +120,7 @@ async fn restore_database(
     let output = run(request, cancellation)
         .await
         .map_err(|error| BackupError::External(error.to_string()))?;
-    if !output.succeeded() {
-        return Err(BackupError::External(format!(
-            "pg_restore failed: {}",
-            bounded_error(&output.stderr)
-        )));
-    }
+    check_postgres_output("pg_restore", output)?;
     if let Some(mut lease) = lease {
         verify_restored_credentials(&mut lease, key, cancellation).await.map_err(|_| BackupError::External(
             "PostgreSQL import committed, but encrypted data verification failed or was interrupted. Keep Core stopped and restore into a fresh database.".into(),

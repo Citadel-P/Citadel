@@ -33,7 +33,7 @@ You need a connected Platform and a repository that has synced successfully in
    [simple repository](#simple-repository) example below shows the minimum setup.
 5. Review missing variables and secrets on **Bindings** and fix reported errors.
    Keep update behavior **Disabled** or **Notify Only** while validating the first deployment.
-6. Select **Save**, then **Deploy**. Wait for the operation to finish and check
+6. Select **Create Stack**, then **Deploy**. Wait for the operation to finish and check
    the **Services** tab, application logs, and application endpoint.
 7. Record the deployed commit from **Config → Source files** or the release's
    source details. This is the revision to use if you need to return to this deployment.

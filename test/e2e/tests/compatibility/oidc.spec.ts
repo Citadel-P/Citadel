@@ -18,7 +18,7 @@ test('Keycloak login creates a Citadel session that survives reload and is clear
     provider = await createOidcProvider(request, uniqueProviderName('login'));
 
     await page.goto('/profile');
-    await expect(page.getByRole('heading', { name: 'Sign in to your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
     await page.getByRole('button', { name: `Continue with ${provider.displayName}` }).click();
 
     await expect(page).toHaveURL(/keycloak:18080\/realms\/citadel-e2e\/protocol\/openid-connect\/auth/);
@@ -47,10 +47,10 @@ test('Keycloak login creates a Citadel session that survives reload and is clear
     await page.getByRole('menuitem', { name: 'Log out' }).click();
     expect((await logoutResponse).ok()).toBe(true);
 
-    await expect(page.getByRole('heading', { name: 'Sign in to your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Sign in to your account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
   } finally {
     if (provider) {
       await deleteOidcProvider(request, provider);

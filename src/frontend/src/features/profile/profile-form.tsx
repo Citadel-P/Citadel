@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { PasswordFeedback } from '@/components/custom/password-feedback';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useSetupContext } from '@/features/setup/setup-context';
@@ -29,7 +30,7 @@ import { Constants } from '@/lib/constants';
 import { AppearanceCustomizer } from '@/components/custom/appearance-customizer';
 import { useMutate, useRead } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Clock, KeyRound, Laptop, MapPin, RefreshCw } from 'lucide-react';
+import { ChevronDown, Clock, KeyRound, Laptop, MapPin, RefreshCw, Settings2, Shield } from 'lucide-react';
 import { FormEvent, ReactNode, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ProfileDateFormatter } from './utils';
@@ -126,6 +127,7 @@ export function ProfileForm({
         items: [
           defineGroupField<ProfileFormValue>({
             id: 'profile',
+            navigation: { icon: CitadelIcons.User },
             label: 'Profile',
             title: 'Profile',
             description: 'Your name and sign-in email.',
@@ -156,6 +158,7 @@ export function ProfileForm({
           }),
           defineGroupField<ProfileFormValue>({
             id: 'preferences',
+            navigation: { icon: Settings2 },
             label: 'Preferences',
             title: 'Preferences',
             description: 'How Citadel displays information for you.',
@@ -217,6 +220,7 @@ export function ProfileForm({
           }),
           defineGroupField<ProfileFormValue>({
             id: 'security',
+            navigation: { icon: Shield },
             label: 'Security',
             title: 'Security',
             description: profile.authentication.isSharedAccount

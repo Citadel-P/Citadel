@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Activity, Cpu, RefreshCw, Tags, Terminal, Timer } from 'lucide-react';
 import {
   RestartCondition,
   SwarmServiceResources,
@@ -150,6 +152,7 @@ export function advancedSection({
     items: [
       defineGroupField<FormValue>({
         id: 'resources',
+        navigation: { icon: Cpu },
         label: 'Resources and Placement',
         title: 'Resources and Placement',
         description: 'Set task resource limits and control which nodes can run the Service.',
@@ -209,6 +212,7 @@ export function advancedSection({
         ? [
             defineGroupField<FormValue>({
               id: 'webhook',
+              navigation: { icon: CitadelIcons.Webhook },
               label: 'Webhook',
               title: 'Webhook',
               description: 'Trigger an image update check from a Git provider, CI system, or external caller.',
@@ -247,6 +251,7 @@ export function advancedSection({
         : []),
       defineGroupField<FormValue>({
         id: 'process',
+        navigation: { icon: Terminal },
         label: 'Process',
         title: 'Process',
         description: 'Override the image process and task execution context.',
@@ -326,6 +331,7 @@ export function advancedSection({
       }),
       defineGroupField<FormValue>({
         id: 'health-check',
+        navigation: { icon: Activity },
         label: 'Health Check',
         title: 'Health Check',
         description: 'Override the image health check for every Service task.',
@@ -427,6 +433,7 @@ export function advancedSection({
       }),
       defineGroupField<FormValue>({
         id: 'lifecycle',
+        navigation: { icon: Timer },
         label: 'Lifecycle',
         title: 'Lifecycle',
         description: 'Configure graceful shutdown and task restart behavior.',
@@ -523,6 +530,7 @@ export function advancedSection({
       }),
       defineGroupField<FormValue>({
         id: 'update-policy',
+        navigation: { icon: RefreshCw },
         label: 'Rolling Update',
         title: 'Rolling Update',
         description: 'Control how Swarm replaces tasks when the Service changes.',
@@ -628,6 +636,7 @@ export function advancedSection({
       }),
       defineField<FormValue, 'spec.labels'>({
         key: 'spec.labels',
+        navigation: { icon: Tags },
         label: 'Labels',
         description: 'User-defined key/value metadata applied to the Docker Service.',
         render: (value, set) => (

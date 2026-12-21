@@ -185,12 +185,7 @@ impl PgDumpSystemBackupBuilder {
         let output = run(request, cancellation)
             .await
             .map_err(|error| BackupError::External(error.to_string()))?;
-        if !output.succeeded() {
-            return Err(BackupError::External(format!(
-                "pg_dump failed: {}",
-                bounded_error(&output.stderr)
-            )));
-        }
+        check_postgres_output("pg_dump", output)?;
         validate_dump(&dump).await?;
         set_private_file(&dump)?;
         super::versions::verify_archive(

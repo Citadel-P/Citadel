@@ -161,7 +161,7 @@ Save and apply the Stack. The API gets four assignments. It gets no extra `POSTG
 - Citadel matches Binding names without regard to case. A workload Binding takes precedence over a global one. If names in the same scope differ only by case, Citadel selects the most recently created Binding. If the workload loses access to that secret, the editor shows **Review source** and Apply stops. Citadel never switches to a global Binding automatically.
 - Link simple names in unquoted or double-quoted assignments. Comments, single-quoted values, `$HOST`, `$${HOST}` and defaults such as `${HOST:-localhost}` stay outside Binding lookup. Native handling depends on the target parser. Use static paths and standard `env_file` syntax. Linked files cannot use `format: raw`. Linked values must fit on one line. Swarm service env files work best with plain `KEY=value` assignments without trailing comments.
 - In managed configs, linking a spelling replaces all its eligible occurrences, including in strings and comments. To keep one occurrence literal when the same name is linked elsewhere, write `$${NAME}`. Citadel inserts text once. Escape values for the target language yourself. For example, link `${BACKEND_HOST}` in an Nginx config and leave `$host` untouched.
-- **Save** records the template and its source choices. A full Apply reads current values, including rotated secrets. A Stack rollback uses the selected revision's choices with current Binding values. A literal password in that revision would instead restore the old password. New Bindings never take over unlinked expressions automatically.
+- Saving records the template and its source choices. A full Apply reads current values, including rotated secrets. A Stack rollback uses the selected revision's choices with current Binding values. A literal password in that revision would instead restore the old password. New Bindings never take over unlinked expressions automatically.
 - If a source disappears, changes kind, loses access, is recreated or is shadowed, Apply stops. Open the file, review the source, then choose **Confirm source** for the replacement or **Unlink**. Save and apply again.
 
 Opening or downloading a private file returns the saved template with its placeholders intact. Committed Git files, external Docker Configs, arbitrary mounts and the generated Bindings file are outside this editor's substitution rules. For Deployments and independent Swarm Services, see [Load an environment file](#load-an-environment-file).
@@ -365,7 +365,7 @@ APP_VERSION=1.0.0
 LOG_LEVEL=${LOG_LEVEL}
 ```
 
-Only `LOG_LEVEL` appears under **Variable references**. The first three values go directly to the application. **Save** records the text in the workload configuration and leaves your bindings unchanged.
+Only `LOG_LEVEL` appears under **Variable references**. The first three values go directly to the application. Saving records the text in the workload configuration and leaves your bindings unchanged.
 
 If `LOG_LEVEL` is **Missing**, you can still save. Open **Bindings**, add a variable named `LOG_LEVEL` with the value `debug`, then deploy or apply. The application receives `LOG_LEVEL=debug`. An unresolved reference stops the operation before Citadel replaces the container or updates the Service.
 

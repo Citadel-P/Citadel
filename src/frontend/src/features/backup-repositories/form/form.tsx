@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { ClipboardList, Cloud, FolderLock } from 'lucide-react';
 import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { statusTextClass } from '@/components/custom/status-tone';
 import { useBackupRepositoryDraft } from '../hooks/useBackupRepositoryDraft';
@@ -34,7 +36,6 @@ import {
 } from '@/components/custom/form-builder';
 import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
-import { Cloud, FolderLock } from 'lucide-react';
 import { useMemo } from 'react';
 import { useParams } from 'react-router';
 
@@ -121,6 +122,7 @@ export function BackupRepositoryForm({
         items: [
           defineGroupField<BackupRepositoryFormInput>({
             id: 'details',
+            navigation: { icon: ClipboardList },
             label: 'Details',
             items: [
               defineField<BackupRepositoryFormInput, 'name'>({
@@ -141,6 +143,7 @@ export function BackupRepositoryForm({
           }),
           defineGroupField<BackupRepositoryFormInput>({
             id: 'destination',
+            navigation: { icon: CitadelIcons.BackupRepository },
             label: 'Destination',
             description: ready
               ? 'Ready repository destinations are locked. Create a new repository to change the destination.'
@@ -259,6 +262,7 @@ export function BackupRepositoryForm({
             ? [
                 defineGroupField<BackupRepositoryFormInput>({
                   id: 's3',
+                  navigation: { icon: Cloud },
                   label: 'S3',
                   items: [
                     defineField<BackupRepositoryFormInput, 'spec'>({

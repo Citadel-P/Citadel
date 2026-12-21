@@ -5,6 +5,24 @@ use citadel_backups::BackupError;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
+#[test]
+fn postgres_failures_do_not_echo_data_or_connection_details() {
+    for tool in ["pg_dump", "pg_restore"] {
+        let output = citadel_execution::ProcessOutput {
+            exit_code: Some(1),
+            stdout: b"private output".to_vec(),
+            stderr:
+                b"ERROR: COPY failed on private-db\nDETAIL: Failing row contains (private value)."
+                    .to_vec(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+        };
+        let error = check_postgres_output(tool, output).unwrap_err().to_string();
+        assert!(error.contains(tool) && error.contains("exit code 1"));
+        assert!(!error.contains("private"));
+    }
+}
+
 #[tokio::test]
 async fn oversized_recovery_manifest_is_rejected_before_parsing() {
     let root = std::env::temp_dir().join(format!("citadel-recovery-limit-{}", Uuid::now_v7()));

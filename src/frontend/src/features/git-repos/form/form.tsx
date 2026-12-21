@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Terminal, ClipboardList, RefreshCw } from 'lucide-react';
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
 import { containsCredential } from '@/lib/form-drafts';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -38,6 +40,7 @@ function commandGroup(
 ) {
   return defineGroupField<GitRepositoryInput>({
     id: key === 'onPull' ? 'on_pull' : 'on_clone',
+    navigation: { icon: Terminal },
     label,
     title: label,
     description,
@@ -162,6 +165,7 @@ export const GitRepoForm = ({
             ? [
                 defineGroupField<GitRepositoryInput>({
                   id: 'details',
+                  navigation: { icon: ClipboardList },
                   label: 'Details',
                   items: [
                     defineField({
@@ -202,6 +206,7 @@ export const GitRepoForm = ({
 
           defineGroupField<GitRepositoryInput>({
             id: 'repository',
+            navigation: { icon: CitadelIcons.GitRepository },
             label: 'Git Repository',
             items: [
               defineField({
@@ -240,6 +245,7 @@ export const GitRepoForm = ({
 
           defineField({
             key: 'authentication',
+            navigation: { icon: CitadelIcons.Credential },
             label: 'Authentication',
             required: requiresChoice,
             validate: (v) => (!v && requiresChoice ? 'Choose how to authenticate' : null),
@@ -257,6 +263,7 @@ export const GitRepoForm = ({
 
           defineGroupField<GitRepositoryInput>({
             id: 'sync',
+            navigation: { icon: RefreshCw },
             label: 'Sync',
             description: 'Choose how Citadel refreshes the local repository cache.',
             items: [
@@ -328,6 +335,7 @@ export const GitRepoForm = ({
         items: [
           defineGroupField<GitRepositoryInput>({
             id: 'webhook',
+            navigation: { icon: CitadelIcons.Webhook },
             label: 'Webhook',
             title: 'Webhook',
             description: 'Trigger a repository pull from your Git provider.',

@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { AlertTriangle, ClipboardList, KeyRound, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { TeamField } from '../../access-fields';
 import { selectionColumn } from '@/components/custom/resource-columns';
 import { TableSelectionScope } from '@/components/ui/table-selection';
@@ -49,7 +51,6 @@ import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useQueryClient } from '@tanstack/react-query';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { AlertTriangle, KeyRound, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { getTokenExpirationPresets, isValidTokenExpiration } from './token-expiration';
@@ -221,6 +222,7 @@ export const ServiceAccountForm = ({
         items: [
           defineGroupField<ServiceAccountInput>({
             id: 'details',
+            navigation: { icon: ClipboardList },
             label: 'Details',
             title: 'Details',
             description: 'Identity and account state for this non-human principal.',
@@ -265,6 +267,7 @@ export const ServiceAccountForm = ({
           }),
           defineGroupField<ServiceAccountInput>({
             id: 'access',
+            navigation: { icon: CitadelIcons.Access },
             label: 'Access',
             description: 'Assign only the permissions required by the integration.',
             items: [
@@ -311,6 +314,7 @@ export const ServiceAccountForm = ({
         items: [
           defineField<ServiceAccountInput, 'resourceAccesses'>({
             key: 'resourceAccesses',
+            navigation: { icon: SlidersHorizontal },
             label: 'Resource overrides',
             render: (value, set) => (
               <ResourceOverridesField

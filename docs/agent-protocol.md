@@ -524,9 +524,11 @@ permissions. These child mount paths are not allowed for bind-mount helpers.
 
 Bind-mount backups use separately validated helper mounts and exact shared shell
 templates for path probes, backup and restore. Host-root probes have no repository
-credentials, a read-only root filesystem and no network; they can only validate
-existing paths without symlink components. They cannot execute Restic. Data
-helpers mount only the selected validated host path with nested mounts disabled.
+credentials, a read-only root filesystem and no network. They can only validate
+existing paths without symlink components. They cannot execute Restic. Docker
+chooses propagation for the read-only `/` probe because it includes the daemon
+data directory. Agent data helpers use `rprivate` for the selected validated
+host path with nested mounts disabled.
 Arbitrary shell commands, script changes, unsafe paths, credential-environment
 injection and mismatched backup/restore mount directions are rejected.
 
@@ -589,8 +591,9 @@ The protobuf sources are authoritative:
 [src/infrastructure/contracts/proto/](../src/infrastructure/contracts/proto/).
 Direct handlers live in [src/agent/src/direct/](../src/agent/src/direct/).
 Runtime reference paths below are relative to `src/infrastructure/docker/src/`.
-References prefixed with `agent/` identify Agent-owned admission and replacement
-logic under `src/agent/src/`.
+References prefixed with `agent/` identify Agent handlers under `src/agent/src/`.
+Direct-only RPCs have no Edge command number or Swarm-node policy. Edge Agents
+use `PLATFORM_CHECK_HEALTH` for individual health checks.
 
 The final column identifies the behavior checks that apply. Every operation also
 requires G0 and G1; Swarm-node operations additionally require G8.
@@ -654,6 +657,7 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.platforms.v1.PlatformService/GetPlatformInfo | google.protobuf.Empty | citadel.shared_models.v1.PlatformInfoResponse | unary | PLATFORM_GET_INFO | 2 | allowed | client/finite.rs:info | G1 |
 | citadel.platforms.v1.PlatformService/RefreshHostUpdates | google.protobuf.Empty | google.protobuf.Empty | unary | PLATFORM_REFRESH_HOST_UPDATES | 123 | allowed | packagekit.rs:request_host_update_check | G1 |
 | citadel.platforms.v1.PlatformService/CheckHealth | google.protobuf.Empty | citadel.platforms.v1.CheckHealthResponse | unary | PLATFORM_CHECK_HEALTH | 1 | allowed | client/transport/mod.rs:ping | G1 |
+| citadel.platforms.v1.PlatformService/StreamHealth | google.protobuf.Empty | citadel.platforms.v1.CheckHealthResponse | bidi | Direct only | — | — | agent/direct/platforms/mod.rs:stream_health | G4 |
 | citadel.platforms.v1.PlatformService/Prune | citadel.platforms.v1.PruneRequest | citadel.platforms.v1.PruneResponse | unary | PLATFORM_PRUNE | 5 | denied | client/finite.rs:prune_resources | G1 |
 | citadel.platforms.v1.PlatformService/StreamPlatformStats | citadel.platforms.v1.PlatformStatsRequest | citadel.platforms.v1.PlatformStatsResponse | server | PLATFORM_STATS_STREAM | 3 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.platforms.v1.PlatformService/StreamDaemonEvent | google.protobuf.Empty | citadel.platforms.v1.DaemonEventResponse | server | PLATFORM_DAEMON_EVENTS_STREAM | 4 | allowed | client/transport/mod.rs:events | G4 |

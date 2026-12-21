@@ -144,14 +144,14 @@ test('completed stack task sheet', async ({ page, request }) => {
     const sheet = page.getByRole('dialog', { name: 'Stack' });
     await expect(sheet.getByText('Stack applied successfully.', { exact: true })).toBeVisible();
     await expect(page.locator('[data-sonner-toast]')).toBeHidden({ timeout: 10_000 });
-    const elapsed = sheet.getByText(/ seconds$/).locator('..');
-    await elapsed.evaluate((element) => {
-      element.style.width = '6rem';
-      element.style.flex = '0 0 6rem';
+    // Keep the duration deterministic without forcing the mobile header to wrap.
+    await sheet.getByText(/^\d+,\d seconds$/).evaluate((element) => {
+      element.textContent = '0,1 seconds';
     });
-    await locatorScreenshot(page, sheet, 'stack-task-sheet.png', [
-      elapsed,
-    ]);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await expect(sheet).toHaveScreenshot('stack-task-sheet.png');
   } finally {
     if (fixture) {
       if (!page.isClosed()) {
@@ -177,8 +177,7 @@ async function seedVisualTags(request: APIRequestContext) {
   }
 }
 
-const tagUpdatedAtValues = (page: Page) =>
-  page.locator('tbody tr td:nth-child(5) span');
+const tagUpdatedAtValues = (page: Page) => page.locator('tbody time');
 
 async function screenshot(page: Page, name: string, masks: Locator[] = []) {
   await page.evaluate(async () => {
@@ -190,22 +189,6 @@ async function screenshot(page: Page, name: string, masks: Locator[] = []) {
       page.locator('[data-slot="sidebar-footer"] a[href*="github.com"]'),
       ...masks,
     ],
-    maskColor: '#94A3B8',
-  });
-}
-
-async function locatorScreenshot(
-  page: Page,
-  locator: Locator,
-  name: string,
-  masks: Locator[] = [],
-) {
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-  });
-
-  await expect(locator).toHaveScreenshot(name, {
-    mask: masks,
     maskColor: '#94A3B8',
   });
 }

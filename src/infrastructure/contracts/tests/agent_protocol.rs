@@ -72,13 +72,16 @@ fn validate_operations(inventory: &str) -> Result<(), String> {
         if (request.as_str(), response.as_str(), stream) != (cells[1], cells[2], cells[3]) {
             return Err(format!("RPC shape changed: {}", cells[0]));
         }
-        if commands.remove(cells[4]).as_deref() != Some(cells[5]) {
+        if cells[0] == "citadel.platforms.v1.PlatformService/StreamHealth" {
+            if cells[4..7] != ["Direct only", "—", "—"] {
+                return Err("StreamHealth must remain Direct only".into());
+            }
+        } else if commands.remove(cells[4]).as_deref() != Some(cells[5]) {
             return Err(format!(
                 "unknown, duplicate or renumbered command: {}",
                 cells[4]
             ));
-        }
-        if !matches!(
+        } else if !matches!(
             cells[6],
             "allowed" | "denied" | "helper-only" | "restore-only"
         ) {
@@ -126,6 +129,10 @@ fn inventory_gate_rejects_missing_duplicate_and_changed_operations() {
     assert!(validate_operations(&INVENTORY.replacen(row, &format!("{row}\n{row}"), 1)).is_err());
     assert!(validate_operations(&INVENTORY.replacen("| unary |", "| server |", 1)).is_err());
     assert!(validate_operations(&INVENTORY.replacen("| 10 |", "| 999 |", 1)).is_err());
+    assert!(
+        validate_operations(&INVENTORY.replace("| Direct only |", "| PLATFORM_CHECK_HEALTH |"))
+            .is_err()
+    );
     assert!(
         validate_operations(&INVENTORY.replacen("| CONTAINER_LIST |", "| UNKNOWN |", 1)).is_err()
     );

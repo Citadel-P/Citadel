@@ -1,3 +1,4 @@
+import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { BuildArgSpec, BuildSecretSpec, SecretDefinitionView } from '@/api/generated/api.types';
 import {
@@ -12,7 +13,6 @@ import {
 import { MonacoEditor, type MonacoDiagnostic } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { BuildInput } from './form';
 
@@ -255,6 +255,7 @@ export function buildOptionsSection({
     items: [
       defineGroupField<BuildInput>({
         id: 'options',
+        navigation: { icon: SlidersHorizontal },
         label: 'Options',
         items: [
           defineField({

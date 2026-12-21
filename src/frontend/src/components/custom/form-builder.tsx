@@ -1,10 +1,18 @@
+import { ResourceFormActionContext } from '@/lib/context/resource-form';
 import { toast } from 'sonner';
 import { maskFormSecrets, sanitizeDraft, useFormDraftKey, useDraftUnloadWarning } from '@/lib/form-drafts';
 import { notifyRequestError } from '@/lib/request-error';
 import React, { useMemo, useState, useCallback, useRef, memo, Ref, useEffect } from 'react';
+import {
+  FormNavigationIcon,
+  FormSidebar,
+  type FormNavigationItem,
+  type FormNavigationSection,
+  type FormNavigationHint,
+} from './form-navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, Eye, History, Save, X, CircleAlert } from 'lucide-react';
+import { Loader2, Eye, RotateCcw, Save, X, CircleAlert } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MonacoDiff } from '@/lib/monaco';
 import { fromNow } from '@/lib/dayjs.helper';
@@ -38,6 +46,7 @@ export type Path<T> = T extends Primitive
     }[keyof T & string];
 
 export interface FieldConfig<T> {
+  navigation?: FormNavigationHint;
   id?: string;
   dirtyKey?: string;
   key: Path<T>;
@@ -70,6 +79,7 @@ export interface RowFieldConfig<T> {
 }
 
 export interface GroupFieldConfig<T> {
+  navigation?: FormNavigationHint;
   kind: 'group';
   id: string;
   label: string;
@@ -142,23 +152,10 @@ export function defineRowField<T>(config: {
   };
 }
 
-export function defineGroupField<T>(config: {
-  id: string;
-  label: string;
-  title?: React.ReactNode;
-  description?: React.ReactElement | string;
-  requiredLicense?: LicenseEdition;
-  items: Array<FieldItemConfig<T> | RowFieldConfig<T>>;
-  direction?: 'vertical' | 'horizontal';
-}): GroupFieldConfig<T> {
+export function defineGroupField<T>(config: Omit<GroupFieldConfig<T>, 'kind'>): GroupFieldConfig<T> {
   return {
+    ...config,
     kind: 'group',
-    id: config.id,
-    label: config.label,
-    title: config.title,
-    description: config.description,
-    requiredLicense: config.requiredLicense,
-    items: config.items,
     direction: config.direction ?? 'vertical',
   };
 }
@@ -713,19 +710,6 @@ function computeValidationState<T>(
   return { errors, dirty };
 }
 
-type FormNavigationItem = {
-  id: string;
-  label: string;
-  dirty: boolean;
-  error: boolean;
-};
-
-type FormNavigationSection = {
-  key: string;
-  title?: string;
-  items: FormNavigationItem[];
-};
-
 const soleField = <T,>({ items, label, title, description }: GroupFieldConfig<T>) => {
   const [only] = items;
   if (items.length !== 1 || only.kind !== 'field' || title || description) return undefined;
@@ -785,6 +769,7 @@ function buildNavigationSections<T>(
         return {
           id: identity,
           label: item.field.label,
+          navigation: item.field.navigation,
           ...fieldState(item.field),
         };
       }
@@ -804,61 +789,21 @@ function buildNavigationSections<T>(
       return {
         id: item.id,
         label: item.label,
+        navigation: item.navigation,
         ...groupState(item),
       };
     }),
   }));
 }
 
-const FormNavigationLink = ({
-  item,
-  active,
-  nested,
-  onSelect,
-}: {
-  item: FormNavigationItem;
-  active: boolean;
-  nested: boolean;
-  onSelect: (id: string) => void;
-}) => (
-  <a
-    href={`#${item.id}`}
-    aria-label={`${item.label}${item.error ? ', Needs attention' : item.dirty ? ', Edited' : ''}`}
-    aria-current={active ? 'location' : undefined}
-    className={cn(
-      'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-[calc(var(--surface-padding)/4)] pr-4 text-sm text-sidebar-foreground/80 transition-colors duration-100 *:relative before:pointer-events-none before:absolute before:inset-y-0.5 before:left-0 before:right-2 before:rounded-md before:transition-colors hover:text-sidebar-foreground hover:before:bg-sidebar-accent after:pointer-events-none after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:before:transition-none motion-reduce:after:transition-none',
-      nested ? 'pl-5' : 'pl-2',
-      active && 'font-medium text-sidebar-foreground after:bg-primary',
-    )}
-    onClick={(event) => {
-      event.preventDefault();
-      onSelect(item.id);
-    }}>
-    <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">{item.label}</span>
-    {item.error ? (
-      <span title="Needs attention" className="shrink-0 text-destructive">
-        <CircleAlert aria-hidden="true" className="size-3.5" />
-        <span className="sr-only">Needs attention</span>
-      </span>
-    ) : item.dirty ? (
-      <span className="shrink-0 rounded-sm border border-primary/20 bg-primary/5 px-1.5 py-0.5 text-3xs font-medium text-foreground">
-        Edited
-      </span>
-    ) : null}
-  </a>
-);
-
 const FormNavigationSelectItem = ({ item }: { item: FormNavigationItem }) => (
   <SelectItem
     value={item.id}
     className={cn('text-xs font-normal text-foreground/90', item.error && 'text-destructive focus:text-destructive')}>
-    <span
-      className={cn(
-        'size-1.5 shrink-0 rounded-full bg-transparent',
-        item.dirty && 'bg-primary',
-        item.error && 'bg-destructive',
-      )}
-    />
+    <FormNavigationIcon item={item} />
+    {(item.dirty || item.error) && (
+      <span className={cn('size-1.5 shrink-0 rounded-full', item.error ? 'bg-destructive' : 'bg-primary')} />
+    )}
     <span className="min-w-0 flex-1 truncate font-normal">{item.label}</span>
     {item.error ? (
       <span className="text-3xs text-destructive">Needs attention</span>
@@ -929,6 +874,28 @@ function clearDraft(key: string, storage?: DraftStorage) {
 export const formSectionItemClass =
   'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20';
 
+function highlightSection(target: HTMLElement) {
+  target.animate?.(
+    [
+      {
+        offset: 0.2,
+        borderColor: 'var(--primary)',
+        boxShadow: '0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent)',
+      },
+    ],
+    { duration: 1100 },
+  );
+}
+
+function focusError(field: HTMLElement) {
+  field.scrollIntoView?.({ block: 'center' });
+  field
+    .querySelector<HTMLElement>(
+      'input:enabled:not([type="hidden"]), textarea:enabled, select:enabled, [role="combobox"]:enabled, [role="switch"]:enabled',
+    )
+    ?.focus({ preventScroll: true });
+}
+
 export function FormShell<T>({
   title,
   schema,
@@ -946,7 +913,7 @@ export function FormShell<T>({
   pendingChanges = false,
   normalizeUpdate,
   preparePreview,
-  saveLabel = 'Save',
+  saveLabel,
   saveDisabled = false,
   showValidationLink = false,
   confirmSave,
@@ -977,6 +944,8 @@ export function FormShell<T>({
   confirmSave?: (payload: T) => Promise<boolean>;
   groupHeaderDivider?: boolean;
 }) {
+  const resourceAction = React.useContext(ResourceFormActionContext);
+  const actionLabel = saveLabel ?? (resourceAction?.mode === mode ? resourceAction.label : 'Save');
   const draftKey = useFormDraftKey(unscopedDraftKey);
   const disabled = readOnly || pending;
 
@@ -1015,6 +984,9 @@ export function FormShell<T>({
     [schema, dirty, errors, touched, mode],
   );
   const formRef = useRef<HTMLDivElement>(null);
+  const [sectionPickerOpen, setSectionPickerOpen] = useState(false);
+  const pendingMobileSection = useRef<string | null>(null);
+  const pendingHighlight = useRef<HTMLElement | null>(null);
   const [selectedNavigationId, setSelectedNavigationId] = useState<string | undefined>(
     () => new URLSearchParams(window.location.search).get('section') || window.location.hash.slice(1) || undefined,
   );
@@ -1073,10 +1045,17 @@ export function FormShell<T>({
       },
       { root: scrollRoot, rootMargin: '-112px 0px 0px 0px', threshold: 0 },
     );
+    const onScrollEnd = () => {
+      if (pendingHighlight.current) highlightSection(pendingHighlight.current);
+      pendingHighlight.current = null;
+    };
     targets.forEach((target) => observer.observe(target));
+    scrollTarget.addEventListener('scrollend', onScrollEnd);
     scrollTarget.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       observer.disconnect();
+      pendingHighlight.current = null;
+      scrollTarget.removeEventListener('scrollend', onScrollEnd);
       scrollTarget.removeEventListener('scroll', onScroll);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
@@ -1216,17 +1195,34 @@ export function FormShell<T>({
     }
   }, [onReset, setUpdate, draftKey, draftStorage]);
 
-  const handleNavigationSelect = useCallback((id: string) => {
+  const handleNavigationSelect = useCallback((id: string, error = false) => {
+    const target = document.getElementById(id);
+    if (!target || !formRef.current?.contains(target)) return;
     setSelectedNavigationId(id);
-
-    if (typeof window === 'undefined') return;
-
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${id}`);
-    document.getElementById(id)?.scrollIntoView({
-      block: 'start',
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    });
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const field = error ? target.querySelector<HTMLElement>('[data-field-error]') : null;
+    pendingHighlight.current = null;
+    if (!reduced) {
+      // A long smooth scroll can outlast the highlight. Wait for arrival only
+      // when the heading is off screen, since an in-place jump has no scrollend.
+      const root = target.closest('#main-scroll-container') ?? window;
+      const top = target.getBoundingClientRect().top;
+      if (!field && 'onscrollend' in root && (top < 0 || top >= window.innerHeight)) {
+        pendingHighlight.current = target;
+      } else {
+        highlightSection(target);
+      }
+    }
+    if (field) focusError(field);
+    else target.scrollIntoView?.({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+    return field?.contains(document.activeElement);
   }, []);
+
+  function selectMobileSection(id: string) {
+    const error = navigationSections.some((section) => section.items.some((item) => item.id === id && item.error));
+    return handleNavigationSelect(id, error);
+  }
 
   const validateAll = useCallback(
     (value: T) => {
@@ -1287,10 +1283,7 @@ export function FormShell<T>({
       onClick={() => {
         validateAll(merged);
         const field = formRef.current?.querySelector<HTMLElement>('[data-field-error]');
-        field?.scrollIntoView?.({ block: 'center' });
-        field
-          ?.querySelector<HTMLElement>('input:enabled, textarea:enabled, [role="combobox"]:enabled')
-          ?.focus({ preventScroll: true });
+        if (field) focusError(field);
       }}>
       <CircleAlert className="size-3.5" /> Review errors
     </button>
@@ -1367,11 +1360,25 @@ export function FormShell<T>({
 
       <div className={cn('xl:hidden', !groupedSections && 'sticky top-0 z-20 rounded-lg border bg-sidebar p-3')}>
         <div className="flex items-center justify-end">
-          <Select value={selectedNavigationValue} onValueChange={handleNavigationSelect}>
+          <Select
+            value={selectedNavigationValue}
+            onOpenChange={setSectionPickerOpen}
+            onValueChange={(id) => {
+              // Keyboard typeahead can change the section without opening the picker.
+              if (sectionPickerOpen) pendingMobileSection.current = id;
+              else selectMobileSection(id);
+            }}>
             <SelectTrigger aria-label="Jump to section" className="min-h-(--control-height) w-full text-sm shadow-none">
               <SelectValue placeholder="Jump to section" />
             </SelectTrigger>
-            <SelectContent className="max-h-80">
+            <SelectContent
+              className="max-h-80"
+              onCloseAutoFocus={(event) => {
+                // Wait for the picker's focus trap to release before focusing an invalid field.
+                const id = pendingMobileSection.current;
+                pendingMobileSection.current = null;
+                if (id && selectMobileSection(id)) event.preventDefault();
+              }}>
               {navigationSections.map((section, sectionIndex) => (
                 <React.Fragment key={section.key}>
                   {sectionIndex > 0 && <SelectSeparator />}
@@ -1394,72 +1401,41 @@ export function FormShell<T>({
       </div>
 
       <div className="flex min-w-0 items-start gap-(--section-gap) xl:grow">
-        {/* Sidebar (xl and up) */}
-        <aside
-          className={cn(
-            'scrollbar-transparent-track hidden shrink-0 self-stretch rounded-tr-lg border-t border-r bg-sidebar xl:block',
-            groupedSections ? 'w-52' : 'w-60',
-          )}>
-          <div className="sticky top-17 -mr-px flex max-h-[calc(100dvh-11rem)] min-h-0 flex-col overflow-hidden">
-            <nav
-              aria-label={`${title ?? 'Form'} sections`}
-              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain py-[calc(var(--surface-padding)/2)] pl-[calc(var(--surface-padding)/2)]">
-              {navigationSections.map((section) => {
-                return (
-                  <div key={section.key} className="flex flex-col gap-0.5">
-                    {section.title && (
-                      <p className="flex h-7 items-center px-2 text-xs font-medium text-sidebar-foreground/70">
-                        {section.title}
-                      </p>
-                    )}
-
-                    {section.items.map((item) => {
-                      return (
-                        <FormNavigationLink
-                          key={`${section.key}:${item.id}`}
-                          item={item}
-                          active={selectedNavigationValue === item.id}
-                          nested={!!section.title}
-                          onSelect={handleNavigationSelect}
-                        />
-                      );
-                    })}
-                  </div>
-                );
-              })}
-            </nav>
-
-            {onSave && hasChanges && (
-              <div
-                data-slot="form-sidebar-actions"
-                className="flex shrink-0 flex-col items-center gap-2 border-t bg-muted/10 p-[calc(var(--surface-padding)/2)]">
-                {mode === 'edit' && (
-                  <>
-                    <Button
-                      className="w-full text-xs"
-                      variant="outline"
-                      onClick={reset}
-                      disabled={disabled || !hasChanges}>
-                      <History className="w-3 h-3" /> Reset
-                    </Button>
-
-                    <Button
-                      className="w-full text-xs"
-                      variant="outline"
-                      disabled={!hasChanges}
-                      onClick={() => setPreviewOpen(true)}>
-                      <Eye className="w-3 h-3" /> Preview Changes
-                    </Button>
-                  </>
+        <FormSidebar
+          title={title}
+          sections={navigationSections}
+          current={selectedNavigationValue}
+          onSelect={handleNavigationSelect}
+          edit={groupedSections}>
+          {onSave && (mode === 'add' || hasChanges) && (
+            <>
+              {reviewErrors}
+              <Button
+                className="h-auto min-h-(--control-height) w-full gap-1.5 px-2 py-1.5 leading-tight whitespace-normal"
+                disabled={!canSave}
+                onClick={confirm}>
+                {pending ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  mode === 'edit' && <Save className="size-3.5" />
                 )}
-                {reviewErrors}
-                <Button className="w-full text-xs" disabled={!canSave} onClick={confirm}>
-                  {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-3 h-3" />} {saveLabel}
-                </Button>
-              </div>
-            )}
-          </div>
-        </aside>
+                {actionLabel}
+              </Button>
+              {mode === 'edit' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Button size="sm" variant="outline" aria-label="Preview Changes" onClick={() => setPreviewOpen(true)}>
+                    <Eye className="size-3.5 text-muted-foreground" />
+                    Preview
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={reset} disabled={disabled}>
+                    <RotateCcw className="size-3.5 text-muted-foreground" />
+                    Reset
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </FormSidebar>
 
         {/* Main */}
         <main
@@ -1591,7 +1567,7 @@ export function FormShell<T>({
             {mode === 'edit' && (
               <>
                 <Button variant="outline" size="sm" onClick={reset} disabled={disabled || !hasChanges}>
-                  <History className="size-4" />
+                  <RotateCcw className="size-4" />
                   <span className="max-sm:sr-only">Reset</span>
                 </Button>
 
@@ -1602,8 +1578,8 @@ export function FormShell<T>({
             )}
             {reviewErrors}
             <Button size="sm" onClick={confirm} disabled={!canSave}>
-              {pending ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Save className="w-3 h-3 mr-1" />}{' '}
-              {saveLabel}
+              {pending ? <Loader2 className="size-4 animate-spin" /> : mode === 'edit' && <Save className="size-3.5" />}
+              {actionLabel}
             </Button>
           </div>
         </div>

@@ -31,12 +31,12 @@ test('administrator Access screens use the Rust identity and license contracts',
       (response) =>
         response.request().method() === 'POST' && response.url().endsWith('/api/v1/users'),
     );
-    await page.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Create User', exact: true }).click();
     expect((await createUserResponse).ok()).toBe(true);
     await expect(page).toHaveURL(/\/access\/users\/edit\/[^/]+$/);
     userId = page.url().split('/').at(-1);
     expect(userId).toBeTruthy();
-    await expect(page.getByText(userName, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: userName, exact: true })).toBeVisible();
     await expect(page.getByLabel('Email')).toHaveValue(userEmail);
 
     await page.goto('/access/users');
@@ -51,12 +51,12 @@ test('administrator Access screens use the Rust identity and license contracts',
       (response) =>
         response.request().method() === 'POST' && response.url().endsWith('/api/v1/teams'),
     );
-    await page.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Create Team', exact: true }).click();
     expect((await createTeamResponse).ok()).toBe(true);
     await expect(page).toHaveURL(/\/access\/teams\/edit\/[^/]+$/);
     teamId = page.url().split('/').at(-1);
     expect(teamId).toBeTruthy();
-    await expect(page.getByText(teamName, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: teamName, exact: true })).toBeVisible();
 
     await page.goto('/access/teams');
     await expect(page.getByRole('link', { name: teamName })).toBeVisible();

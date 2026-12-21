@@ -97,7 +97,7 @@ location where you expect to find backups.
    `app_uploads`. Keep **Consistency** set to **Live**.
 3. Under **Destination**, choose **Backblaze uploads**. Leave **Retention** at
    `14` to keep the last 14 successful snapshots for this policy.
-4. Leave the schedule and webhook disabled for this first run. Select **Save**.
+4. Leave the schedule and webhook disabled for this first run. Select **Create Backup Policy**.
 
 ![Docker volume app_uploads on Production Docker with Backblaze uploads as the repository and retention set to 14](../../../public/screenshots/backblaze-policy.png)
 ![Docker volume app_uploads on Production Docker with Backblaze uploads as the repository and retention set to 14](../../../public/screenshots/backblaze-policy-dark.png)

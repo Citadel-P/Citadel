@@ -82,7 +82,9 @@ test('a stack can deploy a second release and roll back to the running first rel
     await confirmDialog.getByRole('button', { name: 'Rollback' }).click();
     const response = await rollbackResponse;
     expect(response.status()).toBe(200);
-    await response.finished();
+    await expect(
+      page.getByRole('dialog').getByText('Stack rolled back successfully.', { exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
 
     await expect
       .poll(async () => getRuntimeStack(request, fixture!.stackId), {

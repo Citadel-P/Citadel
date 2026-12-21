@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Shield } from 'lucide-react';
 import { accessOverridesSection, RoleField, TeamField } from '../../access-fields';
 import { PasswordFeedback } from '@/components/custom/password-feedback';
 import { useSetupContext } from '@/features/setup/setup-context';
@@ -108,6 +110,7 @@ export const UserForm = ({
         items: [
           defineGroupField<UserInput>({
             id: 'general',
+            navigation: { icon: CitadelIcons.User },
             label: 'General',
             title: 'General',
             description: 'Basic identity and account state.',
@@ -157,6 +160,7 @@ export const UserForm = ({
           }),
           defineGroupField<UserInput>({
             id: 'security',
+            navigation: { icon: Shield },
             label: 'Security',
             items: [
               defineField<UserInput, 'password'>({
@@ -227,6 +231,7 @@ export const UserForm = ({
           }),
           defineGroupField<UserInput>({
             id: 'teams',
+            navigation: { icon: CitadelIcons.Team },
             label: 'Teams',
             items: [
               defineField<UserInput, 'teamIds'>({
@@ -241,6 +246,7 @@ export const UserForm = ({
           }),
           defineGroupField<UserInput>({
             id: 'roles',
+            navigation: { icon: CitadelIcons.Role },
             label: 'Roles',
             items: [
               defineField<UserInput, 'roleIds'>({

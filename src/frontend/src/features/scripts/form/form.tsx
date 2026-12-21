@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { CalendarClock, ClipboardList, Terminal, TestTube2 } from 'lucide-react';
 import { useReconcileScript } from '../cache';
 import {
   ScriptInput,
@@ -27,7 +29,6 @@ import { ResourceTagSelector } from '@/features/tags/components';
 import { configureScriptEditor, MonacoEditor } from '@/lib/monaco';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useTaskSheet } from '@/lib/atoms';
-import { TestTube2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
@@ -188,6 +189,7 @@ export function ScriptForm({
         items: [
           defineGroupField<ScriptFormValue>({
             id: 'identity',
+            navigation: { icon: ClipboardList },
             label: 'Identity',
             items:
               mode === 'add'
@@ -245,6 +247,7 @@ export function ScriptForm({
           }),
           defineGroupField<ScriptFormValue>({
             id: 'script',
+            navigation: { icon: CitadelIcons.Script },
             label: 'Script',
             description: 'TypeScript executed by Deno with Citadel helpers available as globals.',
             items: [
@@ -317,6 +320,7 @@ export function ScriptForm({
         items: [
           defineGroupField<ScriptFormValue>({
             id: 'runtime',
+            navigation: { icon: Terminal },
             label: 'Runtime',
             items: [
               defineField({
@@ -431,6 +435,7 @@ export function ScriptForm({
         items: [
           defineGroupField<ScriptFormValue>({
             id: 'schedule',
+            navigation: { icon: CalendarClock },
             label: 'Schedule',
             description: 'Run this script automatically from a cron expression.',
             requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
@@ -522,7 +527,7 @@ export function ScriptForm({
         pending={isPending}
         disabled={disabled}
         saveDisabled={!!duplicateFrom && (duplicateLoading || !duplicate)}
-        saveLabel={duplicateFrom ? 'Review & create' : 'Save'}
+        saveLabel={duplicateFrom ? 'Review & create' : undefined}
         confirmSave={duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : `script:${id ?? 'new'}`}
         draftVersion={metadataChanged ? 2 : 1}

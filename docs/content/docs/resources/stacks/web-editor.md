@@ -20,7 +20,7 @@ again during onboarding, see [Adopt existing workloads](/guides/adopting-existin
 2. Choose a name, an online Platform, **Web Editor** as the source, and a Registry such as **Docker Hub**.
 3. Paste the application's Compose file and fix any reported errors.
 4. Add referenced variables and secrets on the **Bindings** tab.
-5. Select **Save**, then **Deploy**. Check the result on the **Services** tab.
+5. Select **Create Stack**, then **Deploy**. Check the result on the **Services** tab.
 
 Unsaved settings and Compose content are restored after a reload in the same
 browser and account. Use secret bindings such as
@@ -97,7 +97,7 @@ services:
 2. In **Files**, choose **Add file → Environment file**. Create `.env` with `TAG=2-alpine` and turn on **Compose interpolation**.
 3. Add `env/web.env` with `APP_MODE=development`. Leave **Compose interpolation** off. The service reads this file through `env_file`, but its explicit `environment` setting takes precedence.
 4. Choose **Add file → Configuration file** and add `Caddyfile` with your server configuration. You can also use **Upload files** for existing files.
-5. Return to `compose.yml` and check **Variable references**. Choose **Save**, then deploy.
+5. Return to `compose.yml` and check **Variable references**. Save the Stack, then deploy.
 
 ![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](../../../../public/screenshots/compose-references.png)
 ![Compose editor showing TAG from .env on line 3 and APP_MODE from a Citadel variable on line 6](../../../../public/screenshots/compose-references-dark.png)
@@ -112,11 +112,11 @@ If you see **Missing** or **Checked on deploy**, [check the source of each name]
 
 Select an attached file and use **File actions** to change its position, rename it or remove it. Update any affected Compose references before saving. Citadel leaves ordinary data directory mounts alone.
 
-The editor stays read-only while Citadel loads the initial Stack files. A dot beside a filename indicates unsaved changes. When editing a Stack, choose **Preview Changes** to compare files and Stack settings together. If another editor saves while you work, Citadel keeps your edits open and blocks Save. Copy your edits before choosing **Reset**, then reapply them to the latest version.
+The editor stays read-only while Citadel loads the initial Stack files. A dot beside a filename indicates unsaved changes. When editing a Stack, choose **Preview** to compare files and Stack settings together. If another editor saves while you work, Citadel keeps your edits open and disables **Save Changes**. Copy your edits before choosing **Reset**, then reapply them to the latest version.
 
-Reloading the same tab while signed in restores your draft, including edits to `.env` files. Once you edit a private file, Citadel keeps the Stack draft in that tab so edits in another tab cannot replace it. Private file contents are encrypted and omitted from **Preview Changes**.
+Reloading the same tab while signed in restores your draft, including edits to `.env` files. Once you edit a private file, Citadel keeps the Stack draft in that tab so edits in another tab cannot replace it. Private file contents are encrypted and omitted from **Preview**.
 
-Wait for the encrypted draft confirmation before reloading. Citadel keeps the draft while **Save** is in progress. If saving fails, you can retry without re-entering the files. Wait for a successful save before closing the tab or signing out. If the editor reports that edits are only in memory, save or download the files before leaving. Encrypted drafts require HTTPS or localhost and available browser storage.
+Wait for the encrypted draft confirmation before reloading. Citadel keeps the draft while saving. If saving fails, you can retry without re-entering the files. Wait for a successful save before closing the tab or signing out. If the editor reports that edits are only in memory, save or download the files before leaving. Encrypted drafts require HTTPS or localhost and available browser storage.
 
 If **File contents needed** appears, open the affected file. Choose **Restore saved version** to use the last saved file at that path and keep your other edits. For a new file, paste the contents again or remove the file. **Discard draft** removes all unsaved changes to this Stack.
 

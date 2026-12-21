@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { ClipboardList } from 'lucide-react';
 import { accessOverridesSection, RoleField } from '../../access-fields';
 import { TeamView, CreateTeamRequest, PatchTeamRequest } from '@/api/generated/api.types';
 import {
@@ -96,6 +98,7 @@ export const TeamForm = ({
         items: [
           defineGroupField<TeamInput>({
             id: 'general',
+            navigation: { icon: ClipboardList },
             label: 'General',
             title: 'General',
             description: 'Core team identity and activation state.',
@@ -132,6 +135,7 @@ export const TeamForm = ({
           }),
           defineGroupField<TeamInput>({
             id: 'roles',
+            navigation: { icon: CitadelIcons.Role },
             label: 'Roles',
             items: [
               defineField<TeamInput, 'roleIds'>({
@@ -146,6 +150,7 @@ export const TeamForm = ({
           }),
           defineGroupField<TeamInput>({
             id: 'users',
+            navigation: { icon: CitadelIcons.User },
             label: 'Users',
             items: [
               defineField<TeamInput, 'userIds'>({

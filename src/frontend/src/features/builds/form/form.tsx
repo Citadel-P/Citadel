@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { GitBranch } from 'lucide-react';
 import { buildOptionsSection } from './build-options';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { useReconcileBuildProject } from '../cache';
@@ -27,7 +29,6 @@ import {
 } from '@/components/custom/form-builder';
 import { Constants } from '@/lib/constants';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
-import { GitBranch } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
@@ -424,6 +425,7 @@ export const BuildForm = ({
             : []),
           defineGroupField<BuildInput>({
             id: 'source',
+            navigation: { icon: CitadelIcons.GitRepository },
             label: 'Git Source',
             items: [
               defineField({
@@ -509,6 +511,7 @@ export const BuildForm = ({
         items: [
           defineGroupField<BuildInput>({
             id: 'runner',
+            navigation: { icon: CitadelIcons.Build },
             label: 'Runner and image output',
             items: [
               defineField({
@@ -720,7 +723,7 @@ export const BuildForm = ({
         pending={isPending}
         mode={mode}
         saveDisabled={!!duplicateFrom && (duplicateLoading || !duplicate)}
-        saveLabel={duplicateFrom ? 'Review & create' : 'Save'}
+        saveLabel={duplicateFrom ? 'Review & create' : undefined}
         confirmSave={duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : `Build:${id ?? 'new'}`}
         draftVersion={resource?.rowVersion ?? 'new'}

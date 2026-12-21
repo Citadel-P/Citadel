@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Braces, Files, PackagePlus } from 'lucide-react';
 import { advancedSection, validateNonNegativeRequired } from './advanced';
 export { getSwarmResourceProfile, getSwarmResourcesForProfile } from './advanced';
 import { resourceDetails } from '@/components/custom/resource-details';
@@ -39,7 +41,6 @@ import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { ServiceMountsField, ServicePortsField, ServiceReferencesField } from './service-fields';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
-import { PackagePlus } from 'lucide-react';
 
 export type FormValue = CreateSwarmServiceInput & { rowVersion?: number };
 
@@ -306,6 +307,7 @@ export const SwarmServiceForm = ({
             : []),
           defineGroupField<FormValue>({
             id: 'scheduling',
+            navigation: { icon: CitadelIcons.Platform },
             label: 'Platform and Scheduling',
             title: 'Platform and Scheduling',
             description: 'Choose where and how Swarm runs the Service tasks.',
@@ -381,6 +383,7 @@ export const SwarmServiceForm = ({
           }),
           defineGroupField<FormValue>({
             id: 'image',
+            navigation: { icon: CitadelIcons.Image },
             label: 'Image',
             items: [
               defineField<FormValue, 'spec.image.$type'>({
@@ -512,6 +515,7 @@ export const SwarmServiceForm = ({
           }),
           defineGroupField<FormValue>({
             id: 'networks',
+            navigation: { icon: CitadelIcons.Network, count: currentSpec.networkIds?.length },
             label: 'Networks',
             items: [
               defineField<FormValue, 'spec.networkIds'>({
@@ -558,6 +562,7 @@ export const SwarmServiceForm = ({
           }),
           defineGroupField<FormValue>({
             id: 'storage',
+            navigation: { icon: CitadelIcons.Volume },
             label: 'Storage',
             title: 'Storage',
             description: 'Configure task mounts and Docker Swarm Secrets.',
@@ -597,6 +602,7 @@ export const SwarmServiceForm = ({
           }),
           defineField<FormValue, 'spec.environment'>({
             key: 'spec.environment',
+            navigation: { icon: Braces, count: currentSpec.environment?.length },
             label: 'Environment',
             description: 'Set the environment variables passed to each Service task when it starts.',
             render: (value, set) => (
@@ -614,6 +620,10 @@ export const SwarmServiceForm = ({
           }),
           defineGroupField<FormValue>({
             id: 'files',
+            navigation: {
+              icon: Files,
+              count: (currentSpec.configFiles?.length ?? 0) + (currentSpec.configs?.length ?? 0),
+            },
             label: 'Configuration Files',
             title: 'Configuration Files',
             items: [
@@ -653,6 +663,12 @@ export const SwarmServiceForm = ({
           }),
           defineField<FormValue, 'spec.updateBehavior'>({
             key: 'spec.updateBehavior',
+            navigation: {
+              icon: CitadelIcons.Updates,
+              enabled:
+                currentSpec.updateBehavior === UpdateBehavior.Notify ||
+                currentSpec.updateBehavior === UpdateBehavior.AutoDeploy,
+            },
             label: 'Auto Update',
             description: 'Define how Citadel handles a new image digest.',
             render: (value, set) => (
@@ -706,6 +722,11 @@ export const SwarmServiceForm = ({
       healthCheck,
       restartPolicy,
       currentSpec.schedulingMode,
+      currentSpec.networkIds?.length,
+      currentSpec.environment?.length,
+      currentSpec.configFiles?.length,
+      currentSpec.configs?.length,
+      currentSpec.updateBehavior,
       updatePolicy,
       disabled,
       imageType,
@@ -778,7 +799,7 @@ export const SwarmServiceForm = ({
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (!!adoptFrom && (isAdoptionDraftLoading || !adoptionDraft))
         }
-        saveLabel={adoptFrom ? 'Adopt Service' : duplicateFrom ? 'Review & create' : 'Save'}
+        saveLabel={adoptFrom ? 'Adopt Service' : duplicateFrom ? 'Review & create' : undefined}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : formDraftKey}
         draftVersion={original.rowVersion}

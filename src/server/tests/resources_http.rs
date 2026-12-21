@@ -9,7 +9,9 @@ use chrono::{Duration, Utc};
 use citadel_adapters::{
     persistence::postgres::{
         bindings::PostgresBindingRepository,
-        git::repositories::PostgresGitRepositoryExecutionPersistence,
+        git::repositories::{
+            PostgresGitRepositoryExecutionPersistence, PostgresGitRepositoryPersistence,
+        },
         identity::authentication::store::{PostgresIdentityStore, StaticEntitlementService},
         scripts::PostgresScriptRepository,
     },
@@ -101,8 +103,15 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         secret_protector.clone(),
     ));
     let git_cache = std::env::temp_dir().join(format!("citadel-execution-{}", Uuid::now_v7()));
+    let git_repositories = Arc::new(
+        PostgresGitRepositoryPersistence::new(pool.clone())
+            .with_protector(secret_protector.clone()),
+    );
     let git_execution = Arc::new(GitRepositoryExecutionService::new(
-        Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
+        Arc::new(
+            PostgresGitRepositoryExecutionPersistence::new(pool.clone())
+                .with_protector(secret_protector.clone()),
+        ),
         Arc::clone(&credentials),
         Arc::new(GitCli::new(
             std::sync::Arc::new(citadel_processes::SystemProcess),
@@ -145,14 +154,24 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     let tag_hub = citadel_server::realtime::RealtimeHub::new(32, Arc::default());
     let app = tags::router(tags::TagsHttpState {
         identity: Arc::clone(&identity),
-        tags: Arc::new(citadel_adapters::persistence::postgres::tags::PostgresTagRepository::new(pool.clone())),
+        tags: Arc::new(
+            citadel_adapters::persistence::postgres::tags::PostgresTagRepository::new(pool.clone()),
+        ),
         realtime: Some(tag_hub.clone()),
     })
     .merge(registries::router(registries::RegistriesHttpState {
-        registry_connections: Arc::new(citadel_adapters::connectors::registries::browser::RegistryBrowser::with_endpoints("http://127.0.0.1:1", "http://127.0.0.1:1").unwrap()),
+        registry_connections: Arc::new(
+            citadel_adapters::connectors::registries::browser::RegistryBrowser::with_endpoints(
+                "http://127.0.0.1:1",
+                "http://127.0.0.1:1",
+            )
+            .unwrap(),
+        ),
         identity: Arc::clone(&identity),
         registries: Arc::new(
-            citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone()),
+            citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(
+                pool.clone(),
+            ),
         ),
         realtime: None,
     }))
@@ -163,25 +182,32 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     }))
     .merge(git_repositories_http::catalog_router(GitCatalogHttpState {
         identity: Arc::clone(&identity),
-        git_repositories: Arc::new(
-            citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryPersistence::new(
+        git_repositories: git_repositories.clone(),
+        realtime: None,
+    }))
+    .merge(credentials_http::router(CredentialsHttpState {
+        git: git_execution.clone(),
+        registries: Arc::new(
+            citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(
                 pool.clone(),
             ),
         ),
-        realtime: None,
-    }))
-    .merge(credentials_http::router(CredentialsHttpState {git:git_execution.clone(),registries:Arc::new(citadel_adapters::persistence::postgres::registries::PostgresRegistryRepository::new(pool.clone())),checker:Arc::new(citadel_adapters::connectors::registries::browser::RegistryBrowser::with_endpoints("http://127.0.0.1:1","http://127.0.0.1:1").unwrap().with_credentials(credentials.clone())),cancellation:cancellation.clone(),
+        checker: Arc::new(
+            citadel_adapters::connectors::registries::browser::RegistryBrowser::with_endpoints(
+                "http://127.0.0.1:1",
+                "http://127.0.0.1:1",
+            )
+            .unwrap()
+            .with_credentials(credentials.clone()),
+        ),
+        cancellation: cancellation.clone(),
         identity: Arc::clone(&identity),
         credentials,
         realtime: None,
     }))
     .merge(git_repositories_http::router(GitRepositoriesHttpState {
         identity: Arc::clone(&identity),
-        repository: Arc::new(
-            citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryPersistence::new(
-                pool.clone(),
-            ),
-        ),
+        repository: git_repositories,
         execution: Arc::clone(&git_execution),
         cancellation,
     }))
@@ -196,7 +222,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         alerts: None,
     }))
     .merge(script_http::router(ScriptHttpState {
-        identity:identity.clone(),
+        identity: identity.clone(),
         scripts,
     }));
     assert_eq!(

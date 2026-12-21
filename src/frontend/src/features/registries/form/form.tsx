@@ -1,3 +1,4 @@
+import { Activity, Folder, Globe, Users } from 'lucide-react';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
 import { containsCredential } from '@/lib/form-drafts';
@@ -24,8 +25,7 @@ import { useSaveResource } from '@/lib/hooks';
 import { DescribedSelect } from '@/components/custom/described-select';
 import { CredentialPicker } from '@/features/credentials/picker';
 import { useParams } from 'react-router';
-import { Globe } from 'lucide-react';
-import { DockerIcon, GitHubIcon } from '@/lib/icons';
+import { CitadelIcons, DockerIcon, GitHubIcon } from '@/lib/icons';
 import { useCreateRegistry, useUpdateRegistry } from '../queries';
 import { registrySettings, registryUpdate } from './values';
 
@@ -164,6 +164,7 @@ export const RegistryForm = ({
         items: [
           defineField({
             key: 'configuration.$type',
+            navigation: { icon: CitadelIcons.Registry },
             label: 'Provider',
             description: mode === 'add' ? 'Choose where your container images are hosted.' : undefined,
             required: true,
@@ -196,6 +197,7 @@ export const RegistryForm = ({
           defineField({
             label: 'Status',
             key: 'status',
+            navigation: { icon: Activity },
             required: true,
             description: 'Control whether this registry is available for selection.',
             render: (val, set) => (
@@ -216,6 +218,7 @@ export const RegistryForm = ({
             ? [
                 defineField<RegistryInput, 'registryHost'>({
                   key: 'registryHost',
+                  navigation: { icon: Globe },
                   label: 'Registry host',
                   description: 'Enter the hostname and optional port. Leave out the scheme and repository path.',
                   required: true,
@@ -237,6 +240,7 @@ export const RegistryForm = ({
             : []),
           defineField({
             key: 'configuration.nameSpace',
+            navigation: { icon: Folder },
             label: 'Namespace',
             description: namespaceHints[provider].description,
             required: provider !== RegistryKind.Custom,
@@ -265,6 +269,7 @@ export const RegistryForm = ({
             ? [
                 defineField<RegistryInput, 'configuration'>({
                   key: 'configuration',
+                  navigation: { icon: Users },
                   label: 'Owner type',
                   description: 'Choose User for a personal account or Organization for a GitHub organization.',
                   render: (_, set) => (
@@ -285,6 +290,7 @@ export const RegistryForm = ({
             : []),
           defineField({
             key: 'authentication',
+            navigation: { icon: CitadelIcons.Credential },
             label: 'Authentication',
             required: mode === 'add' || changed,
             validate: (v) => (!v && (mode === 'add' || changed) ? 'Choose how to authenticate' : null),

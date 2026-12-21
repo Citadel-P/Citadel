@@ -9,7 +9,7 @@ import {
   FieldSwitch,
   FormShell,
 } from '@/components/custom/form-builder';
-import { MoveUpRight } from 'lucide-react';
+import { MoveUpRight, Shield } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,6 +41,7 @@ export function InstanceSettingsForm() {
             defineGroupField<InstanceFormValue>({
               id: section.label.toLowerCase().replaceAll(' ', '-'),
               label: section.label,
+              navigation: { icon: section.icon },
               description: section.description,
               items: [
                 ...(section.label === 'Access policies'
@@ -203,6 +204,7 @@ export function InstanceSettingsForm() {
           ),
           defineGroupField<InstanceFormValue>({
             id: 'control-plane-security',
+            navigation: { icon: Shield },
             label: 'Control plane security',
             description: (
               <div className="space-y-3">

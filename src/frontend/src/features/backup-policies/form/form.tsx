@@ -1,3 +1,4 @@
+import { FolderOpen, Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { executionSection, scheduleSection } from './execution';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { CitadelIcons } from '@/lib/icons';
@@ -36,7 +37,6 @@ import { useLicenseEntitlements } from '@/features/license/use-license-entitleme
 import { byteTransform } from '@/lib/bytes.helper';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
-import { FolderOpen, Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { backupReturnPath, backupSourceFromSearch } from '../navigation';
@@ -285,6 +285,7 @@ export function BackupPolicyForm({
 
           defineGroupField<BackupPolicyFormValue>({
             id: 'source',
+            navigation: { icon: sourceTypes[currentSourceType].icon },
             label: 'Source',
             description:
               mode === 'edit' && resource?.firstSuccessfulRunAt
@@ -520,6 +521,7 @@ export function BackupPolicyForm({
           }),
           defineGroupField<BackupPolicyFormValue>({
             id: 'destination',
+            navigation: { icon: CitadelIcons.BackupRepository },
             label: 'Destination',
             items: [
               defineField<BackupPolicyFormValue, 'backupRepositoryId'>({

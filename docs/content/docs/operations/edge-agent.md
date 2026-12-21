@@ -72,7 +72,7 @@ If the proxy does not support gRPC over HTTP/2, the agent may connect and then f
 1. Open **Platforms** and select **Add Platform**.
 2. Choose **Docker Standalone** or **Docker Swarm** for the host you are connecting.
 3. Select **Edge Agent** under **Connector** and enter a clear name.
-4. Select **Save**. Citadel creates the Platform and generates enrollment instructions.
+4. Select **Create Platform**. Citadel creates the Platform and generates enrollment instructions.
 5. Copy the **Docker Command** from the **Enrollment** section and run it on the target host.
 6. Wait for the Platform to come online, then open it to check its resources.
 

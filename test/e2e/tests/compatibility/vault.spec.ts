@@ -29,14 +29,14 @@ test('Vault provider can be tested, saved, and edited without replacing its toke
     await page.getByRole('button', { name: 'Test connection' }).click();
     await expect(page.getByText('Token verified.', { exact: true })).toBeVisible();
     const saved = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Create Credential', exact: true }).click();
     const result = await saved;
     expect(result.ok()).toBeTruthy();
     const body = await result.json();
     id = body.id;
     expect(id).toBeTruthy();
     expect(JSON.stringify(body).includes(vaultToken)).toBe(false);
-    await page.getByRole('button', { name: 'Edit name' }).click();
+    await page.getByRole('button', { name: providerName, exact: true }).click();
     const title = page.getByPlaceholder('Name', { exact: true });
     await title.fill(`${providerName}-edited`);
     await title.press('Enter');

@@ -1,3 +1,4 @@
+import { Cpu, Shield, Tags, Terminal, Timer } from 'lucide-react';
 import { ResourceLimitWarning } from '@/features/platforms/forms/platform-security';
 import {
   type LifeCycleSpec,
@@ -117,6 +118,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
     items: [
       defineField({
         key: 'spec.resourceSpec',
+        navigation: { icon: Cpu },
         label: 'Resources',
         description: 'Choose how much CPU and memory to allocate to this deployment.',
         render: (value, set) => {
@@ -153,6 +155,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
       }),
       defineGroupField({
         id: 'lifecycle',
+        navigation: { icon: Timer },
         label: 'Lifecycle',
         title: 'Lifecycle',
         description: 'Manage container reliability and shutdown behavior.',
@@ -224,6 +227,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
       }),
       defineGroupField({
         id: 'security',
+        navigation: { icon: Shield },
         label: 'Security',
         title: 'Security',
         items: [
@@ -248,6 +252,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
       defineField({
         label: 'Command',
         key: 'spec.command',
+        navigation: { icon: Terminal },
         description: 'Overrides the image default command.',
         required: false,
         render: (value, set) => (
@@ -269,6 +274,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
 
       defineField({
         key: 'spec.labels',
+        navigation: { icon: Tags },
         label: 'Labels',
         description: 'User-defined key/value metadata.',
         render: (value, set) => (

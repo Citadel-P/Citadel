@@ -1,3 +1,14 @@
+import {
+  CheckCheck,
+  Clipboard,
+  KeyRound,
+  PlugZap,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Terminal,
+  Wrench,
+} from 'lucide-react';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { AgentSetupView, PlatformConnectorType, PlatformType, PlatformView } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -18,7 +29,6 @@ import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useMutate, useRead } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCheck, Clipboard, PlugZap, RefreshCw, Server, ShieldCheck } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -151,6 +161,7 @@ export const PlatformForm = ({
             : []),
           defineGroupField<PlatformFormInput>({
             id: 'runtime',
+            navigation: { icon: Server },
             label: 'Runtime',
             items: [
               defineField({
@@ -176,6 +187,7 @@ export const PlatformForm = ({
             ? [
                 defineGroupField<PlatformFormInput>({
                   id: 'maintenance',
+                  navigation: { icon: Wrench },
                   label: 'Maintenance',
                   items: [
                     defineField({
@@ -198,6 +210,7 @@ export const PlatformForm = ({
             : []),
           defineGroupField<PlatformFormInput>({
             id: 'connector',
+            navigation: { icon: PlugZap },
             label: 'Connector',
             items: [
               defineField({
@@ -262,6 +275,7 @@ export const PlatformForm = ({
             ? [
                 defineGroupField<PlatformFormInput>({
                   id: 'agent-setup',
+                  navigation: { icon: Terminal },
                   label: 'Agent Setup',
                   title: 'Agent Setup',
                   description:
@@ -308,6 +322,7 @@ export const PlatformForm = ({
             ? [
                 defineGroupField<PlatformFormInput>({
                   id: 'enrollment',
+                  navigation: { icon: KeyRound },
                   label: 'Enrollment',
                   title: 'Enrollment',
                   items: [

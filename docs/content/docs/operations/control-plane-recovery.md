@@ -151,6 +151,10 @@ The official Citadel Core image includes the PostgreSQL client. Native
 installations and custom images require PG19 `pg_dump` and `pg_restore`. Set
 `CITADEL_PG_DUMP_PATH` and `CITADEL_PG_RESTORE_PATH` to select their executables.
 
+If either tool fails, Citadel reports its exit status and omits raw diagnostics
+because they can contain SQL or row values. Check the PostgreSQL server logs
+at the time of the failure and keep those logs private.
+
 With all three keys in the data volume, the recovery bundle contains these files.
 
 ```text

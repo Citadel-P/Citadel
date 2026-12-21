@@ -37,7 +37,7 @@ You need an online Docker Standalone Platform and an image name.
 1. Open **Deployments**, select **Add Deployment**, and choose a name and Platform. Start the name with a letter or digit.
 2. Choose **External** and a **Container Registry**, then enter the image and tag.
 3. Select at least one existing **Network**, then add the application's required ports and persistent storage.
-4. Select **Save**, then **Deploy**. Wait for the operation to finish.
+4. Select **Create Deployment**, then **Deploy**. Wait for the operation to finish.
 5. Open the Deployment to check its container and logs.
 
 For a complete example, follow [your first Deployment](/getting-started/first-deployment).

@@ -328,11 +328,8 @@ mod tests {
         probe["HostConfig"]["ReadonlyRootfs"] = true.into();
         probe["HostConfig"]["NetworkMode"] = "none".into();
         probe["HostConfig"]["Mounts"][0]["Source"] = "/".into();
-        // Docker omits false-valued options in inspection responses.
-        probe["HostConfig"]["Mounts"][0]["BindOptions"]
-            .as_object_mut()
-            .unwrap()
-            .remove("NonRecursive");
+        // The probe leaves propagation unset and Docker omits false-valued options.
+        probe["HostConfig"]["Mounts"][0]["BindOptions"] = serde_json::json!({});
         assert!(policy::backup_helper(
             &helper_configuration(&probe).unwrap(),
             platform

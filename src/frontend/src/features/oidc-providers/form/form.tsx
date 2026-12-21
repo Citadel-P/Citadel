@@ -1,3 +1,4 @@
+import { ClipboardList, KeyRound, RefreshCw, Settings2, Shield } from 'lucide-react';
 import { CreateOidcProviderRequest, OidcProviderView, PatchOidcProviderRequest } from '@/api/generated/api.types';
 import {
   defineField,
@@ -12,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { MultiSelect } from '@/components/ui/multi-select';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
 import { toast } from 'sonner';
@@ -91,6 +91,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
         items: [
           defineGroupField<OidcProviderFormValue>({
             id: 'identity',
+            navigation: { icon: ClipboardList },
             label: 'Identity',
             items: [
               ...(mode === 'add'
@@ -167,6 +168,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
           }),
           defineGroupField<OidcProviderFormValue>({
             id: 'client',
+            navigation: { icon: KeyRound },
             label: 'Client',
             items: [
               defineField({
@@ -211,6 +213,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
         items: [
           defineGroupField<OidcProviderFormValue>({
             id: 'access-settings',
+            navigation: { icon: Settings2 },
             label: 'Settings',
             items: [
               defineField({
@@ -284,6 +287,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
         items: [
           defineGroupField<OidcProviderFormValue>({
             id: 'claim-restrictions',
+            navigation: { icon: Shield },
             label: 'Claims',
             items: [
               defineField({

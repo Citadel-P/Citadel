@@ -1,3 +1,4 @@
+import { Activity, CheckCheck, Clipboard, Cloud, Server, ServerCog, Terminal, Timer } from 'lucide-react';
 import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { resourceDetails } from '@/components/custom/resource-details';
 import {
@@ -36,7 +37,6 @@ import { MonacoEditor } from '@/lib/monaco';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { RealtimeConnection } from '@/lib/realtime-connection';
-import { CheckCheck, Clipboard } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { BuildPoolInfoActions, invalidateBuildPoolQueries } from './actions';
@@ -279,6 +279,7 @@ function BuildPoolForm({
             : []),
           defineGroupField<BuildPoolInput>({
             id: 'state',
+            navigation: { icon: Activity },
             label: 'State',
             items: [
               defineField({
@@ -302,6 +303,7 @@ function BuildPoolForm({
         items: [
           defineGroupField<BuildPoolInput>({
             id: 'provider',
+            navigation: { icon: Server },
             label: 'Provider',
             description: 'Choose the infrastructure type that supplies builders for this pool.',
             items: [
@@ -353,6 +355,7 @@ function BuildPoolForm({
             ? [
                 defineGroupField<BuildPoolInput>({
                   id: 'direct-agent-setup',
+                  navigation: { icon: Terminal },
                   label: 'Agent Setup',
                   description:
                     mode === 'add'
@@ -383,6 +386,7 @@ function BuildPoolForm({
         items: [
           defineGroupField<BuildPoolInput>({
             id: 'timeouts',
+            navigation: { icon: Timer },
             label: 'Capacity and Timeouts',
             items: [
               defineNumberField(
@@ -500,6 +504,7 @@ function awsEc2Fields(
 ) {
   return defineGroupField<BuildPoolInput>({
     id: 'aws',
+    navigation: { icon: Cloud },
     label: 'AWS EC2 Settings',
     description: 'AWS EC2 provisioning is not supported. Saved settings are shown read-only and are preserved.',
     items: [
@@ -683,6 +688,7 @@ function selfManagedVmFields(
 
   return defineGroupField<BuildPoolInput>({
     id: 'self-managed-vm',
+    navigation: { icon: ServerCog },
     label: 'Self-managed VM Settings',
     description: 'Settings for static builder hosts that are provisioned outside Citadel.',
     items: [

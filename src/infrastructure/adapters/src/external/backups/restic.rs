@@ -2329,7 +2329,11 @@ impl ResticOperation<'_> {
                         read_only: Some(read_only),
                         consistency: None,
                         bind_options: bind.then_some(citadel_contracts::citadel::shared_models::v1::BindOptions {
-                            propagation: Some("rprivate".into()), non_recursive: Some(name != "/"), create_mountpoint: Some(false), ..Default::default()
+                            // As in the local probe, let Docker choose propagation for /, which contains its data root.
+                            propagation: (name != "/").then(|| "rprivate".into()),
+                            non_recursive: Some(name != "/"),
+                            create_mountpoint: Some(false),
+                            ..Default::default()
                         }),
                         volume_options: None,
                     }).chain(repository_mount).collect(),

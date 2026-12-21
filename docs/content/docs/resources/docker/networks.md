@@ -65,7 +65,7 @@ You need an online Platform and permission to create networks.
 2. For Docker Standalone, keep **Bridge** for a typical application network.
 3. Leave address allocation at its defaults unless you need a particular subnet
    or gateway. If you specify a subnet, avoid overlap with existing networks.
-4. Select **Save** and check that the network appears in the list.
+4. Select **Create Network** and check that the network appears in the list.
 
 On Swarm, choose **Swarm** scope and **Overlay** for a cluster network. **Local manager**
 scope creates a network only on the connected manager. Enable **Attachable**

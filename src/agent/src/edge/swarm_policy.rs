@@ -106,7 +106,7 @@ fn bind_mount(value: &Mount, target: &str, read_only: bool, probe: bool) -> bool
         && value.volume_options.is_none()
         && value.consistency.as_deref().is_none_or(str::is_empty)
         && value.bind_options.as_ref().is_some_and(|options| {
-            options.propagation.as_deref() == Some("rprivate")
+            options.propagation.as_deref() == (!probe).then_some("rprivate")
                 && options.non_recursive.unwrap_or(false) != probe
                 && options.create_mountpoint != Some(true)
                 && options.read_only_non_recursive != Some(true)
@@ -365,6 +365,13 @@ mod tests {
         let mut count = 0;
         for row in source.lines().filter(|v| v.starts_with("| citadel.")) {
             let columns: Vec<_> = row.split('|').map(str::trim).collect();
+            if columns[5] == "Direct only" {
+                assert_eq!(
+                    columns[1],
+                    "citadel.platforms.v1.PlatformService/StreamHealth"
+                );
+                continue;
+            }
             let kind = EdgeCommandKind::try_from(columns[6].parse::<i32>().unwrap()).unwrap();
             assert_eq!(allowed(kind), columns[7] != "denied", "{kind:?}");
             count += 1;
@@ -727,7 +734,7 @@ mod bind_tests {
             target: Some(if restore { "/target" } else { "/source" }.into()),
             read_only: Some(!restore),
             bind_options: Some(BindOptions {
-                propagation: Some("rprivate".into()),
+                propagation: (!probe).then(|| "rprivate".into()),
                 non_recursive: Some(!probe),
                 create_mountpoint: Some(false),
                 ..Default::default()
@@ -792,6 +799,9 @@ mod bind_tests {
         let probe = command(BIND_PATH_PROBE.into(), &["/srv/data"], false);
         assert!(backup_helper(&helper, platform));
         assert!(backup_operation(&probe, &helper, platform));
+        let mut bad = helper.clone();
+        bad.mounts[0].bind_options.as_mut().unwrap().propagation = Some("rshared".into());
+        assert!(!backup_helper(&bad, platform));
         let backup = command(
             BIND_BACKUP_SCRIPT.replace("/data", "/source"),
             &["backup", "--json", "/source"],
@@ -836,6 +846,9 @@ mod bind_tests {
         for path in ["/", "/proc", "/srv/../etc"] {
             assert!(!backup_helper(&helper(platform, path, true), platform));
         }
+        let mut bad = target.clone();
+        bad.mounts[0].bind_options.as_mut().unwrap().propagation = None;
+        assert!(!backup_helper(&bad, platform));
         let mut bad = target.clone();
         bad.mounts[0].bind_options.as_mut().unwrap().non_recursive = Some(false);
         assert!(!backup_helper(&bad, platform));

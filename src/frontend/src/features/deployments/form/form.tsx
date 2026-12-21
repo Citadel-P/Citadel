@@ -1,3 +1,5 @@
+import { CitadelIcons } from '@/lib/icons';
+import { Braces, Files, KeyRound, PackagePlus } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { advancedSection } from './advanced';
 import { resourceDetails } from '@/components/custom/resource-details';
@@ -47,7 +49,6 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { BuildImageProvenanceStatus } from '@/features/builds/build-image-provenance-status';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
-import { KeyRound, PackagePlus } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { getDeploymentConfigurationNames } from './adoption-configuration-names';
 import { portsAfterImageSourceChange, shouldApplyLocalImagePortDefaults } from './image-port-defaults';
@@ -394,6 +395,7 @@ export const DeploymentForm = ({
             : []),
           defineField({
             key: 'platformId',
+            navigation: { icon: CitadelIcons.Platform },
             label: 'Platform',
             required: true,
             disabled: !!id || !!adoptFrom,
@@ -415,6 +417,7 @@ export const DeploymentForm = ({
           }),
           defineGroupField<DeploymentInput>({
             id: 'image',
+            navigation: { icon: CitadelIcons.Image },
             label: 'Image',
             items: [
               defineField({
@@ -651,6 +654,7 @@ export const DeploymentForm = ({
           }),
           defineGroupField<DeploymentInput>({
             id: 'networks',
+            navigation: { icon: CitadelIcons.Network, count: currentSpec.networks?.length },
             label: 'Networks',
             items: [
               defineField({
@@ -725,6 +729,7 @@ export const DeploymentForm = ({
           }),
           defineField({
             key: 'spec.volumes',
+            navigation: { icon: CitadelIcons.Volume, count: currentSpec.volumes?.length },
             label: 'Volumes',
             description: 'Configure bind mounts or named volumes.',
             required: false,
@@ -746,6 +751,7 @@ export const DeploymentForm = ({
           }),
           defineField({
             key: 'spec.environmentVariables',
+            navigation: { icon: Braces, count: currentSpec.environmentVariables?.length },
             label: 'Environment',
             description: 'Set the environment variables passed to the container when it starts.',
             render: (value, set) => (
@@ -765,6 +771,7 @@ export const DeploymentForm = ({
           }),
           defineField({
             key: 'spec.configFiles',
+            navigation: { icon: Files, count: currentSpec.configFiles?.length },
             ignoreFormDisabled: true,
             label: 'Configuration Files',
             render: (value, set) => (
@@ -779,6 +786,12 @@ export const DeploymentForm = ({
           }),
           defineField({
             key: 'spec.updateBehavior',
+            navigation: {
+              icon: CitadelIcons.Updates,
+              enabled:
+                currentSpec.updateBehavior === UpdateBehavior.Notify ||
+                currentSpec.updateBehavior === UpdateBehavior.AutoDeploy,
+            },
             label: 'Auto Update',
             description: 'Define how the platform handles new image versions.',
             render: (value, set) => {
@@ -832,6 +845,11 @@ export const DeploymentForm = ({
       policy,
       currentImage,
       currentSpec.image,
+      currentSpec.networks?.length,
+      currentSpec.volumes?.length,
+      currentSpec.environmentVariables?.length,
+      currentSpec.configFiles?.length,
+      currentSpec.updateBehavior,
       availableImageSources,
       mode,
       id,
@@ -934,7 +952,7 @@ export const DeploymentForm = ({
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (!!adoptFrom && (isAdoptionDraftLoading || !adoptionDraft || hasAdoptionBlocker))
         }
-        saveLabel={adoptFrom ? 'Adopt Container' : duplicateFrom ? 'Review & create' : 'Save'}
+        saveLabel={adoptFrom ? 'Adopt Container' : duplicateFrom ? 'Review & create' : undefined}
         confirmSave={adoptFrom ? confirmAdoption : duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
         draftVersion={original.rowVersion ?? 1}
