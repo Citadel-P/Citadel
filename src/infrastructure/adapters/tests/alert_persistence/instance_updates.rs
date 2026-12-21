@@ -57,6 +57,10 @@ async fn instance_availability_uses_seeded_community_rules_and_existing_outbox()
         .unwrap();
     let updates = PostgresUpdateRepository::new(pool.clone());
     let alerts = PostgresAlertRepository::new(pool.clone())
+        .with_protector(std::sync::Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap(),
+        ))
         .with_entitlements(Arc::new(StaticEntitlementService::new(false)));
     // A successful no-update check also establishes the instance identity.
     updates.record_check(Ok(None), Utc::now()).await.unwrap();

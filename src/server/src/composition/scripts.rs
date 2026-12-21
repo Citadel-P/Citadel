@@ -38,7 +38,10 @@ pub(super) fn build(
                 dynamic_tasks.clone(),
             )),
             cancellation.clone(),
-            Arc::new(PostgresScriptRepository::new(pool.clone())),
+            Arc::new(
+                PostgresScriptRepository::new(pool.clone())
+                    .with_protector(runtime.secret_protector.clone()),
+            ),
             Arc::new(IdentityScriptRunTokenIssuer::new(Arc::clone(identity))),
             ScriptRuntimeConfig {
                 deno_path: config.execution.scripts.deno.clone(),

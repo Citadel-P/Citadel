@@ -10,7 +10,7 @@ struct Capture(Mutex<Vec<AlertEvent>>);
 impl AlertDelivery for Capture {
     fn send<'a>(
         &'a self,
-        _: &'a AlertChannel,
+        _: &'a str,
         event: &'a AlertEvent,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), AlertError>> {
@@ -25,17 +25,6 @@ impl AlertDelivery for Capture {
 async fn notifications_and_api_share_resource_links_without_modifying_stored_messages() {
     let capture = Arc::new(Capture::default());
     let delivery = LinkedAlertDelivery::new(capture.clone(), "https://citadel.example/".into());
-    let channel = AlertChannel {
-        id: Uuid::now_v7(),
-        name: "Test".into(),
-        alert_destination: "Generic".into(),
-        url: "unused".into(),
-        is_active: true,
-        audit: citadel_primitives::AuditMetadata {
-            created_at: Utc::now(),
-            created_by_actor_id: citadel_primitives::ActorId::new(Uuid::from_u128(1)),
-        },
-    };
     let resource = Uuid::now_v7();
     let run = Uuid::now_v7();
     for (kind, alert_type, info, path) in [
@@ -94,7 +83,7 @@ async fn notifications_and_api_share_resource_links_without_modifying_stored_mes
             path
         );
         delivery
-            .send(&channel, &event, &CancellationToken::new())
+            .send("unused", &event, &CancellationToken::new())
             .await
             .unwrap();
         let events = capture.0.lock().unwrap();

@@ -23,6 +23,7 @@ pub(super) fn build(
     } = runtime;
     let alert_store = Arc::new(
         PostgresAlertRepository::new(pool.clone())
+            .with_protector(runtime.secret_protector.clone())
             .with_entitlements(entitlements.clone())
             .with_change_notifier(citadel_server::realtime::change_callback(
                 realtime_hub.clone(),

@@ -35,7 +35,8 @@ pub fn service(pool: sqlx::PgPool) -> (Arc<StackService>, Arc<Entitlement>) {
         Arc::new(
             citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(
                 pool.clone(),
-            ),
+            )
+            .with_protector(test_protector()),
         ),
         Arc::new(
             citadel_adapters::connectors::routing::stacks::StackRuntimeRouter::new(

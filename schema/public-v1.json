@@ -649,9 +649,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "url": {
-            "type": "string"
           }
         },
         "required": [
@@ -659,7 +656,6 @@
           "id",
           "name",
           "alertDestination",
-          "url",
           "isActive",
           "createdByActorId",
           "createdAt"

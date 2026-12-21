@@ -45,3 +45,4 @@ pub mod resource_copies;
 pub mod updates;
 
 pub mod instance;
+mod protected_fields;

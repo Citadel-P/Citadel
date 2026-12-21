@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::open_webhook;
 use citadel_primitives::WebhookConfig;
 
 impl PostgresGitRepositoryExecutionPersistence {
@@ -31,6 +32,7 @@ impl PostgresGitRepositoryExecutionPersistence {
             }
             if let Some(expected) = expected {
                 let value = row.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>("webhook").map_err(storage)?.and_then(|v| v.0);
+                let value = open_webhook(self.protector.as_deref(), value).map_err(storage)?;
                 if value.as_ref() != Some(expected) {
                     return Err(GitRepositoryExecutionError::Conflict);
                 }
@@ -206,7 +208,7 @@ impl PostgresGitRepositoryExecutionPersistence {
             .await
             .map_err(storage)?
             .ok_or(GitRepositoryExecutionError::NotFound)?;
-            Ok(value.and_then(|v| v.0))
+            open_webhook(self.protector.as_deref(), value.and_then(|v| v.0)).map_err(storage)
         })
     }
 }

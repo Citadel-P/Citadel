@@ -34,6 +34,10 @@ impl Fixture {
         let notifications = Arc::new(AtomicUsize::new(0));
         let counter = notifications.clone();
         let alerts = PostgresAlertRepository::new(pool.clone())
+            .with_protector(std::sync::Arc::new(
+                citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                    .unwrap(),
+            ))
             .with_entitlements(Arc::new(StaticEntitlementService::new(true)))
             .with_change_notifier(Arc::new(move || {
                 counter.fetch_add(1, Ordering::SeqCst);

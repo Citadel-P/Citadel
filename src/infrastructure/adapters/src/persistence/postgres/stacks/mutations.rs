@@ -104,9 +104,17 @@ impl PostgresStackRepository {
             let mut input = input.clone();
             self.save_files(&mut tx, actor, administrator, id, None, &mut input.spec)
                 .await?;
-            create_in_transaction(&mut tx, actor, administrator, id, &input).await?;
+            create_in_transaction(
+                self.protector.as_deref(),
+                &mut tx,
+                actor,
+                administrator,
+                id,
+                &input,
+            )
+            .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor, administrator, id).await
+            self.get_authorized_impl(actor, administrator, id).await
         })
     }
 }
@@ -203,7 +211,7 @@ impl PostgresStackRepository {
                 .clone()
                 .unwrap_or_else(|| old_description.clone());
             let old_spec_value: Value = row.try_get("release_spec").map_err(storage)?;
-            let old_spec = StackSpec::from_storage_value(old_spec_value)?;
+            let old_spec = read_spec(self.protector.as_deref(), old_spec_value)?;
             let mut next = spec.clone();
             self.save_files(
                 &mut tx,
@@ -287,7 +295,8 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
             }
-            let next_spec = spec.to_storage_value()?;
+            let next_spec =
+                seal_spec(self.protector.as_deref(), spec.to_storage_value()?).map_err(storage)?;
             sqlx::query("UPDATE stackreleases SET platformid=$2,spec=$3 WHERE id=$1")
                 .bind(release_id)
                 .bind(new_platform)
@@ -341,7 +350,7 @@ impl PostgresStackRepository {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor, administrator, id).await
+            self.get_authorized_impl(actor, administrator, id).await
         })
     }
 }
@@ -415,7 +424,7 @@ impl PostgresStackRepository {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor, administrator, id).await
+            self.get_authorized_impl(actor, administrator, id).await
         })
     }
 }
@@ -470,7 +479,7 @@ impl PostgresStackRepository {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor, administrator, id).await
+            self.get_authorized_impl(actor, administrator, id).await
         })
     }
 }
@@ -565,7 +574,7 @@ impl PostgresStackRepository {
                 .bind(drift_policy.to_storage_value()?).bind(now).bind(actor.value())
                 .execute(&mut *tx).await.map_err(database_error)?;
             sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Created','1',$4,$5,$6)")
-                .bind(release_id).bind(id).bind(input.platform_id).bind(input.spec.to_storage_value()?)
+                .bind(release_id).bind(id).bind(input.platform_id).bind(seal_spec(self.protector.as_deref(), input.spec.to_storage_value()?).map_err(storage)?)
                 .bind(now).bind(actor.value()).execute(&mut *tx).await.map_err(database_error)?;
             insert_tags(&mut tx, id, actor, &input.tag_ids).await?;
             if claim.import_kind == citadel_stacks::StackImportKind::SwarmStack {
@@ -614,7 +623,7 @@ impl PostgresStackRepository {
             )
             .await?;
             tx.commit().await.map_err(storage)?;
-            get_authorized(&self.pool, actor, administrator, id).await
+            self.get_authorized_impl(actor, administrator, id).await
         })
     }
 }
@@ -811,6 +820,7 @@ pub(super) async fn copy_duplicate(
 
 /// Shared atomic creation used by ordinary creates and copy finalization.
 pub(crate) async fn create_in_transaction(
+    key: Protector<'_>,
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
     administrator: bool,
@@ -826,7 +836,7 @@ pub(crate) async fn create_in_transaction(
     validate_tags(tx, &input.tag_ids).await?;
     let release_id = Uuid::now_v7();
     let now = Utc::now();
-    let spec = input.spec.to_storage_value()?;
+    let spec = seal_spec(key, input.spec.to_storage_value()?).map_err(storage)?;
     let drift = input
         .drift_policy
         .clone()

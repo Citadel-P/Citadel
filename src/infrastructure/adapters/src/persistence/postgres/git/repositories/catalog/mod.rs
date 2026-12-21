@@ -1,3 +1,4 @@
+use crate::persistence::postgres::protected_fields::seal_webhook;
 use citadel_primitives::PatchField;
 mod queries;
 
@@ -69,7 +70,7 @@ impl GitRepositoryPersistence for PostgresGitRepositoryPersistence {
                 .await
                 .map_err(storage)?
                 .into_iter()
-                .map(map_git_repository)
+                .map(|row| map_git_repository(self.webhook_protector.as_deref(), row))
                 .collect()
         })
     }
@@ -77,7 +78,9 @@ impl GitRepositoryPersistence for PostgresGitRepositoryPersistence {
         &'a self,
         id: Uuid,
     ) -> BoxFuture<'a, Result<GitRepository, GitRepositoryError>> {
-        Box::pin(async move { get_git_repository(&self.pool, id).await })
+        Box::pin(async move {
+            get_git_repository(self.webhook_protector.as_deref(), &self.pool, id).await
+        })
     }
     fn create_git_repository<'a>(
         &'a self,
@@ -127,7 +130,13 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             .bind(actor_id.value())
             .bind(repository.sync_mode.as_database_str())
             .bind(repository.sync_interval_minutes)
-            .bind(repository.webhook.as_ref().map(sqlx::types::Json))
+            .bind(
+                seal_webhook(
+                    self.webhook_protector.as_deref(),
+                    repository.webhook.as_ref(),
+                )
+                .map_err(storage)?,
+            )
             .bind(serialize_optional(&repository.on_clone)?)
             .bind(serialize_optional(&repository.on_pull)?)
             .execute(&mut *transaction)
@@ -152,7 +161,13 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             )
             .await?;
             association_event(&mut transaction, actor_id, None, repository.credential_id).await?;
-            let created = get_git_repository_tx(&mut transaction, id, false).await?;
+            let created = get_git_repository_tx(
+                self.webhook_protector.as_deref(),
+                &mut transaction,
+                id,
+                false,
+            )
+            .await?;
             insert_git_activity(
                 &mut transaction,
                 actor_id,
@@ -162,7 +177,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             )
             .await?;
             transaction.commit().await.map_err(storage)?;
-            get_git_repository(&self.pool, id).await
+            get_git_repository(self.webhook_protector.as_deref(), &self.pool, id).await
         })
     }
     fn update_git_repository<'a>(
@@ -175,7 +190,13 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
         Box::pin(async move {
             let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
-            let old = get_git_repository_tx(&mut transaction, id, true).await?;
+            let old = get_git_repository_tx(
+                self.webhook_protector.as_deref(),
+                &mut transaction,
+                id,
+                true,
+            )
+            .await?;
             let mut updated = CreateGitRepository {
                 name: patch.name.clone().unwrap_or_else(|| old.name.clone()),
                 description: patch.description.merge_optional(old.description.as_ref()),
@@ -272,7 +293,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             )
             .bind(id).bind(&updated.name).bind(updated.description.as_deref()).bind(&updated.url).bind(&updated.default_branch).bind(updated.credential_id)
             .bind(updated.sync_mode.as_database_str()).bind(updated.sync_interval_minutes)
-            .bind(updated.webhook.as_ref().map(sqlx::types::Json)).bind(serialize_optional(&updated.on_clone)?).bind(serialize_optional(&updated.on_pull)?).bind(source_changed).bind(actor_id.value())
+            .bind(seal_webhook(self.webhook_protector.as_deref(), updated.webhook.as_ref()).map_err(storage)?).bind(serialize_optional(&updated.on_clone)?).bind(serialize_optional(&updated.on_pull)?).bind(source_changed).bind(actor_id.value())
             .execute(&mut *transaction).await.map_err(database_error)?.rows_affected();
             exactly_one(affected)?;
             if source_changed {
@@ -289,7 +310,13 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
                 .await?;
             }
             if kind != GitRepositoryMutationKind::Metadata {
-                let updated_view = get_git_repository_tx(&mut transaction, id, false).await?;
+                let updated_view = get_git_repository_tx(
+                    self.webhook_protector.as_deref(),
+                    &mut transaction,
+                    id,
+                    false,
+                )
+                .await?;
                 let info = if kind == GitRepositoryMutationKind::Rename {
                     ActivityEventInfo::git_repo_renamed(old.name.clone(), updated.name.clone())
                 } else {
@@ -301,7 +328,7 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
                 insert_git_activity(&mut transaction, actor_id, id, &updated.name, info).await?;
             }
             transaction.commit().await.map_err(storage)?;
-            get_git_repository(&self.pool, id).await
+            get_git_repository(self.webhook_protector.as_deref(), &self.pool, id).await
         })
     }
     fn delete_git_repositories<'a>(
@@ -318,7 +345,9 @@ VALUES ($1,$2,$3,$4,$5,$6,'Pending',$7,$8,0,'Queued',$8,$9,$10,$11,$12,$13)
             }
             let _guard=crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
-            let rows = load_git_repositories_tx(&mut transaction, &ids).await?;
+            let rows =
+                load_git_repositories_tx(self.webhook_protector.as_deref(), &mut transaction, &ids)
+                    .await?;
             if rows.len() != ids.len() {
                 return Err(GitRepositoryError::NotFound);
             }
@@ -366,6 +395,7 @@ const LATEST_GIT_ACTIVITY: &str = r#"
 
 #[derive(Clone)]
 pub struct PostgresGitRepositoryPersistence {
+    webhook_protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
     protector: Option<std::sync::Arc<dyn citadel_credentials::CredentialProtector>>,
     pool: PgPool,
 }
@@ -374,13 +404,15 @@ impl PostgresGitRepositoryPersistence {
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
+            webhook_protector: None,
             protector: None,
         }
     }
-    pub fn with_protector(
-        mut self,
-        protector: std::sync::Arc<dyn citadel_credentials::CredentialProtector>,
-    ) -> Self {
+    pub fn with_protector<P>(mut self, protector: std::sync::Arc<P>) -> Self
+    where
+        P: citadel_credentials::CredentialProtector + citadel_identity::SecretProtector + 'static,
+    {
+        self.webhook_protector = Some(protector.clone());
         self.protector = Some(protector);
         self
     }

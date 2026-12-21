@@ -183,6 +183,7 @@ impl PostgresBuildRepository {
             sqlx::query("UPDATE buildprojects SET controlstate='Processing',controlstartedat=EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::bigint,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2").bind(project_id).bind(run_id).execute(&mut *tx).await.map_err(storage)?;
             record_run_activity(&mut tx, run_id).await?;
             let mut project = map_project(
+                self.protector.as_deref(),
                 sqlx::query("SELECT * FROM buildprojects WHERE id=$1")
                     .bind(project_id)
                     .fetch_one(&mut *tx)

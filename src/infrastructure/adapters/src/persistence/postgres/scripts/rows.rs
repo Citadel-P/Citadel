@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::{Protector, open_webhook};
 
 pub(super) async fn start_run(
     tx: &mut Transaction<'_, Postgres>,
@@ -23,6 +24,7 @@ pub(super) async fn start_run(
 }
 
 pub(super) async fn lock_action(
+    key: Protector<'_>,
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<Script, ScriptError> {
@@ -32,10 +34,11 @@ pub(super) async fn lock_action(
         .await
         .map_err(storage)?
         .ok_or(ScriptError::NotFound)
-        .and_then(map_action)
+        .and_then(|row| map_action(key, row))
 }
 
 pub(super) async fn get_action_tx(
+    key: Protector<'_>,
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<Script, ScriptError> {
@@ -45,7 +48,7 @@ pub(super) async fn get_action_tx(
         .await
         .map_err(storage)?
         .ok_or(ScriptError::NotFound)
-        .and_then(map_action)?;
+        .and_then(|row| map_action(key, row))?;
     enrich_actions(
         &mut *tx,
         vec![(id, &mut script.tags, &mut script.latest_run)],
@@ -133,7 +136,10 @@ pub(super) fn parse_args(value: &str) -> Result<serde_json::Value, ScriptError> 
         .map_err(|_| ScriptError::Validation("Default arguments must be valid JSON.".to_owned()))
 }
 
-pub(super) fn map_action(row: sqlx::postgres::PgRow) -> Result<Script, ScriptError> {
+pub(super) fn map_action(
+    key: Protector<'_>,
+    row: sqlx::postgres::PgRow,
+) -> Result<Script, ScriptError> {
     Ok(Script {
         executor: row
             .try_get::<sqlx::types::Json<citadel_scripts::ScriptExecutor>, _>("executor")
@@ -151,10 +157,13 @@ pub(super) fn map_action(row: sqlx::postgres::PgRow) -> Result<Script, ScriptErr
         schedule_enabled: row.try_get("scheduleenabled").map_err(storage)?,
         schedule_cron: row.try_get("schedulecron").map_err(storage)?,
         schedule_time_zone: row.try_get("scheduletimezone").map_err(storage)?,
-        webhook: row
-            .try_get::<Option<sqlx::types::Json<Option<WebhookConfig>>>, _>("webhook")
-            .map_err(storage)?
-            .and_then(|sqlx::types::Json(value)| value),
+        webhook: open_webhook(
+            key,
+            row.try_get::<Option<sqlx::types::Json<Option<WebhookConfig>>>, _>("webhook")
+                .map_err(storage)?
+                .and_then(|sqlx::types::Json(value)| value),
+        )
+        .map_err(storage)?,
         timeout_seconds: row.try_get("timeoutseconds").map_err(storage)?,
         alert_on_failure: row.try_get("alertonfailure").map_err(storage)?,
         run_as_actor_id: row.try_get("runasactorid").map_err(storage)?,

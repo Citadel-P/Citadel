@@ -64,7 +64,10 @@ pub(super) fn build(
     let data_root = &config.execution.paths.data_root;
     let git_execution = Arc::new(
         GitRepositoryExecutionService::new(
-            Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone())),
+            Arc::new(
+                PostgresGitRepositoryExecutionPersistence::new(pool.clone())
+                    .with_protector(secret_protector.clone()),
+            ),
             Arc::clone(&credentials),
             Arc::new(
                 GitCli::new(

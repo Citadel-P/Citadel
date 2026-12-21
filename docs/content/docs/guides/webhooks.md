@@ -83,6 +83,11 @@ Supported authentication formats:
 
 Every enabled webhook requires a nonempty secret. Citadel validates the provider signature or token before dispatching the webhook.
 
+Citadel encrypts saved webhook secrets with the instance secrets encryption key,
+including secrets in retained Stack releases. The API reports `hasSecret` so you
+can check whether a secret is configured. Keep the original value with the sender.
+If you roll back to an older Stack release, check that its secret still matches the sender.
+
 Unsigned deliveries are rejected for every provider, including previously saved empty-secret configurations. This credential is scoped to the configured webhook and is not a Citadel user access token.
 
 It is also not a Citadel Service Account token. A webhook shared secret only

@@ -3,9 +3,12 @@ use citadel_primitives::AuthorizedResource;
 use citadel_tags::TagSummary;
 
 pub(super) fn map_service(
+    key: Protector<'_>,
     row: PgRow,
 ) -> Result<AuthorizedResource<citadel_swarm_services::SwarmService>, SwarmServiceError> {
-    let spec = SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
+    let spec = SwarmServiceSpec::from_storage_value(
+        open_spec(key, row.try_get("spec").map_err(storage)?).map_err(storage)?,
+    )?;
     let desired: String = row.try_get("desiredspechash").map_err(storage)?;
     let applied: Option<String> = row.try_get("lastapplieddesiredspechash").map_err(storage)?;
     let live: Option<String> = row.try_get("liveruntimehash").map_err(storage)?;

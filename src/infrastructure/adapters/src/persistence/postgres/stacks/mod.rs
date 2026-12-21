@@ -1,3 +1,4 @@
+use super::protected_fields::{Protector, open_spec, seal_spec};
 use chrono::Utc;
 use citadel_activities::{
     ActivityEvent, ActivityEventInfo, ActivityResourceType, ActivitySourceResource, ActivityStatus,

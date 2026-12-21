@@ -256,7 +256,6 @@ fn channel_creation_attribution_remains_flat_on_the_wire() {
         id: Uuid::now_v7(),
         name: "ops".into(),
         alert_destination: "Generic".into(),
-        url: "https://alerts.example.test/hook".into(),
         is_active: true,
         audit: citadel_primitives::AuditMetadata {
             created_by_actor_id: citadel_primitives::ActorId::new(actor),
@@ -268,4 +267,5 @@ fn channel_creation_attribution_remains_flat_on_the_wire() {
     assert_eq!(wire["createdByActorId"], json!(actor));
     assert_eq!(wire["createdAt"], json!(created_at));
     assert!(wire.get("audit").is_none());
+    assert!(wire.get("url").is_none());
 }

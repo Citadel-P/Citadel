@@ -73,6 +73,7 @@ pub(super) async fn verify(
     admin: &ActorPrincipal,
     id: Uuid,
 ) {
+    let protector = test_protector();
     let entitlements = Arc::new(Entitlements::default());
     let digests = Arc::new(Digests::default());
     let services = Arc::new(
@@ -82,7 +83,9 @@ pub(super) async fn verify(
                     citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
                 ),
             ),
-            Arc::new(PostgresSwarmServiceRepository::new(pool.clone())),
+            Arc::new(
+                PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector()),
+            ),
             Arc::new(CompletingRuntime),
             Arc::new(citadel_swarm_services::EmptySwarmServiceBindingResolver),
             CancellationToken::new(),
@@ -121,6 +124,16 @@ pub(super) async fn verify(
         )
         .await
         .unwrap();
+    let stored: String =
+        sqlx::query_scalar("SELECT spec#>>'{Webhook,Secret}' FROM swarmservices WHERE id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        protector.unprotect(&stored).unwrap().as_slice(),
+        b"disposable-service-webhook"
+    );
     let operation = services
         .get(admin.actor_id, true, id)
         .await
@@ -258,6 +271,7 @@ pub(super) async fn verify(
     use citadel_swarm_services::SwarmServiceRepository;
     assert!(matches!(
         PostgresSwarmServiceRepository::new(pool.clone())
+            .with_protector(test_protector())
             .claim_operation(
                 admin.actor_id,
                 true,
@@ -312,7 +326,7 @@ pub(super) async fn verify(
         )
         .await
         .unwrap();
-    let store = PostgresSwarmServiceRepository::new(pool.clone());
+    let store = PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector());
     assert_eq!(
         store.update_check_candidates(None, 1).await.unwrap(),
         vec![id]

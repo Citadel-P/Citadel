@@ -21,7 +21,7 @@ use citadel_adapters::{
         Argon2PasswordHasher, JwtSessionTokenCodec, OpaqueServiceAccountTokenCodec,
     },
 };
-use citadel_alerts::{AlertChannel, AlertDelivery, AlertError, AlertEvent};
+use citadel_alerts::{AlertDelivery, AlertError, AlertEvent};
 use citadel_backups::{
     BackupClaim, BackupError, BackupExecutionResult, BackupExecutor, BackupLog, BackupRepository,
     BackupRunAuthorizer, BackupService, BackupSourcePlan, BackupSourcePlanner, RestoreClaim,
@@ -127,14 +127,19 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
         Duration::minutes(15),
         Duration::days(30),
     ));
-    let build_store = Arc::new(PostgresBuildRepository::new(pool.clone()));
+    let protector = test_protector();
+    let build_store =
+        Arc::new(PostgresBuildRepository::new(pool.clone()).with_protector(protector.clone()));
     let build_entitlement = Arc::new(build_webhooks::Entitlement::default());
-    let backup_store = Arc::new(PostgresBackupPersistence::new(pool.clone()));
+    let backup_store =
+        Arc::new(PostgresBackupPersistence::new(pool.clone()).with_protector(protector.clone()));
     let backup_entitlement = Arc::new(backup_webhooks::Entitlement::default());
     let backup_planner = Arc::new(FakeBackupPlanner::default());
     let alert_entitlement = Arc::new(alert_rule_create::Entitlement::default());
     let alert_store = Arc::new(
-        PostgresAlertRepository::new(pool.clone()).with_entitlements(alert_entitlement.clone()),
+        PostgresAlertRepository::new(pool.clone())
+            .with_protector(protector.clone())
+            .with_entitlements(alert_entitlement.clone()),
     );
     let hub = RealtimeHub::new(128, Arc::new(Metrics::default()));
     let _subscriber = hub.subscribe();
@@ -251,7 +256,7 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
         git_repositories: Arc::new(
             citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryPersistence::new(
                 pool.clone(),
-            ),
+            ).with_protector(protector.clone()),
         ),
         realtime: None,
     })))
@@ -1662,7 +1667,7 @@ struct FakeAlertDelivery;
 impl AlertDelivery for FakeAlertDelivery {
     fn send<'a>(
         &'a self,
-        _: &'a AlertChannel,
+        _: &'a str,
         _: &'a AlertEvent,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), AlertError>> {
@@ -1730,4 +1735,21 @@ async fn build_run_api_preserves_queued_resource_snapshots() {
         );
     }
     pool.close().await;
+}
+
+fn test_protector() -> Arc<citadel_adapters::security::identity::crypto::AesGcmSecretProtector> {
+    Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    )
+}
+
+fn encrypted_webhook(config: &Value) -> Value {
+    let mut stored = config.clone();
+    stored["secret"] = json!(
+        test_protector()
+            .protect(config["secret"].as_str().unwrap().as_bytes())
+            .unwrap()
+    );
+    stored
 }

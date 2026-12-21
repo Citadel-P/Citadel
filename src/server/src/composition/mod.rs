@@ -50,6 +50,7 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct RuntimeContext {
+    pub secret_protector: Arc<dyn citadel_identity::SecretProtector>,
     pub credentials: Arc<citadel_credentials::CredentialService>,
     pub secret_values: PostgresSecretValueResolver,
     pub local_execution_authority: uuid::Uuid,
@@ -218,6 +219,7 @@ impl ServerComponents {
             container_runtime,
         } = connectors::build(config, &pool, &docker)?;
         let runtime = RuntimeContext {
+            secret_protector: secret_protector.clone(),
             credentials: credentials.clone(),
             secret_values,
             local_execution_authority: uuid::Uuid::now_v7(),

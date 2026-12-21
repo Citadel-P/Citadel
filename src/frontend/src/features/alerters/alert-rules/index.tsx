@@ -77,7 +77,7 @@ const getInitialInput = (c?: AlertChannelView): AlertChannelInput =>
     ? {
         name: c.name,
         alertDestination: c.alertDestination,
-        url: c.url,
+        url: '',
         isActive: c.isActive,
       }
     : { ...EMPTY_CHANNEL };
@@ -107,10 +107,12 @@ function useAlertChannels() {
 
   const save = async (editing: AlertChannelView | null, input: AlertChannelInput) => {
     if (!input.name) throw new Error('Channel name is required.');
-    if (!input.url) throw new Error('Channel URL is required.');
+    if (!input.url && editing?.alertDestination !== input.alertDestination) {
+      throw new Error('Channel URL is required.');
+    }
 
     if (editing) {
-      await update({ id: editing.id, data: input });
+      await update({ id: editing.id, data: { ...input, url: input.url || undefined } });
     } else {
       await create({ data: input });
     }
@@ -201,6 +203,11 @@ function AlertNotificationChannels() {
   const [editing, setEditing] = useState<AlertChannelView | null>(null);
   const [input, setInput] = useState<AlertChannelInput>(EMPTY_CHANNEL);
 
+  const closeDialog = () => {
+    setOpen(false);
+    setInput(EMPTY_CHANNEL);
+  };
+
   const openAdd = () => {
     setEditing(null);
     setInput(getInitialInput());
@@ -217,7 +224,7 @@ function AlertNotificationChannels() {
     try {
       await save(editing, input);
       toast.success(`Channel ${editing ? 'updated' : 'created'} successfully!`);
-      setOpen(false);
+      closeDialog();
     } catch (e: any) {
       toast.error(e.message ?? 'Operation failed.');
     }
@@ -268,7 +275,11 @@ function AlertNotificationChannels() {
         )}
       </div>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(value) => {
+          if (!value) closeDialog();
+        }}>
         <DialogContent className="sm:max-w-137.5" onInteractOutside={(e) => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>{editing ? 'Edit' : 'Add'} Notification Channel</DialogTitle>
@@ -301,9 +312,14 @@ function AlertNotificationChannels() {
 
               <FieldInput
                 id="channelURL"
+                type="password"
                 className="max-w-full"
                 value={input.url}
-                placeholder={`${urlFormatHelper[input.alertDestination]?.split('://')[0] ?? 'https'}://...`}
+                placeholder={
+                  editing?.alertDestination === input.alertDestination
+                    ? 'Leave blank to keep the saved URL'
+                    : `${urlFormatHelper[input.alertDestination]?.split('://')[0] ?? 'https'}://...`
+                }
                 onChange={(v) => setInput({ ...input, url: v })}
               />
               <div className="text-xs text-muted-foreground mt-1">
@@ -332,11 +348,11 @@ function AlertNotificationChannels() {
           </div>
 
           <DialogFooter className="flex w-full justify-between items-center sm:justify-between">
-            <Button variant="outline" onClick={handleVerify} disabled={verifying || saving}>
+            <Button variant="outline" onClick={handleVerify} disabled={verifying || saving || !input.url}>
               Send Test Notification {verifying && <LoaderCircle className="ml-1 h-3.5 w-3.5 animate-spin" />}
             </Button>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setOpen(false)} disabled={saving || verifying}>
+              <Button variant="outline" onClick={closeDialog} disabled={saving || verifying}>
                 Cancel
               </Button>
               <Button onClick={handleSave} disabled={saving || verifying}>

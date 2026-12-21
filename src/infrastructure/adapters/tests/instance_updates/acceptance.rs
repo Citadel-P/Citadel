@@ -110,6 +110,7 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
     check_target_update_database(pool, journal, None, &key, &cancellation)
         .await
         .unwrap();
+    verify_delivery_credentials(pool, journal, &key).await;
     // A valid envelope from another row and a valid envelope with the wrong
     // revision must be rejected even beyond the first page.
     let last = *credentials.last().unwrap();
@@ -332,4 +333,59 @@ async fn cancel_during_revision_scan(pool: &PgPool, journal: &UpdateJournal, key
     cancellation.cancel();
     lock.rollback().await.unwrap();
     assert!(matches!(check.await, Err(UpdateError::Cancelled)));
+}
+
+async fn verify_delivery_credentials(pool: &PgPool, journal: &UpdateJournal, key: &[u8]) {
+    let cancellation = CancellationToken::new();
+    let id = Uuid::now_v7();
+    let actor = citadel_identity::SYSTEM_ACTOR_ID;
+    let protector = AesGcmSecretProtector::new(key).unwrap();
+    let url = protector
+        .protect(b"generic://receiver.test/sentinel")
+        .unwrap();
+    let secret = protector.protect(b"stack-hook").unwrap();
+    sqlx::query("INSERT INTO alertchannels(id,alertdestination,name,url,isactive,createdbyactorid) VALUES($1,'Generic','Recovery',$2,true,$3)")
+        .bind(id).bind(url).bind(actor).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,lastappliedspec) VALUES($1,'retained hook',$2,'Git','{}','{}',$3)")
+        .bind(id).bind(actor).bind(serde_json::json!({"Webhook":{"Secret":secret}})).execute(pool).await.unwrap();
+    check_target_update_database(pool, journal, None, key, &cancellation)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stacks SET lastappliedspec=$2 WHERE id=$1")
+        .bind(id)
+        .bind(serde_json::json!({"Webhook":{"Secret":"plaintext-hook"}}))
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        check_target_update_database(pool, journal, None, key, &cancellation)
+            .await
+            .is_err()
+    );
+    sqlx::query("DELETE FROM stacks WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    for invalid in [
+        "generic://receiver.test/plaintext".to_owned(),
+        protector.protect(&[0xff]).unwrap(),
+    ] {
+        sqlx::query("UPDATE alertchannels SET url=$2 WHERE id=$1")
+            .bind(id)
+            .bind(invalid)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert!(
+            check_target_update_database(pool, journal, None, key, &cancellation)
+                .await
+                .is_err()
+        );
+    }
+    sqlx::query("DELETE FROM alertchannels WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
 }

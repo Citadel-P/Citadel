@@ -4,7 +4,12 @@ use citadel_server::tasks::stacks::TrackedStackTasks;
 use citadel_stacks::StackRepository;
 
 pub(super) async fn verify(pool: &sqlx::PgPool, actor: ActorId, platform: Uuid) {
-    let repository = Arc::new(PostgresStackRepository::new(pool.clone()));
+    let repository = Arc::new(
+        PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap(),
+        )),
+    );
     let before = query_counts::count(pool).await;
     let listed = repository
         .list_authorized(actor, true, &Default::default())
@@ -326,7 +331,12 @@ async fn webhook_worker_fixture() -> (
         .connect(&url)
         .await
         .unwrap();
-    let repository = Arc::new(PostgresStackRepository::new(pool.clone()));
+    let repository = Arc::new(
+        PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap(),
+        )),
+    );
     let actor = ActorId::new(citadel_identity::SYSTEM_ACTOR_ID);
     let git = Uuid::now_v7();
     sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/repository.git','Idle')")
@@ -806,21 +816,13 @@ async fn sha_less_lookup_makes_progress_with_deliveries_and_skips_offline_platfo
     service.queue_webhook(&latest, None, false).await.unwrap();
     let before_disabled = branch.syncs.load(Ordering::SeqCst);
     let release = latest.current_stack_release_id;
-    let mut definition = latest.resource.spec.unwrap();
-    let citadel_stacks::StackSpec::Git {
-        webhook: Some(webhook),
-        ..
-    } = &mut definition
-    else {
-        panic!("expected Git Stack");
-    };
-    webhook.config.enabled = false;
-    sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
-        .bind(release)
-        .bind(definition.to_storage_value().unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE stackreleases SET spec=jsonb_set(spec,'{Webhook,Enabled}','false') WHERE id=$1",
+    )
+    .bind(release)
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(service.process_webhooks().await.unwrap(), 1);
     assert_eq!(branch.syncs.load(Ordering::SeqCst), before_disabled);
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), before + 1);

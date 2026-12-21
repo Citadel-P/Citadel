@@ -61,3 +61,38 @@ it('tests an Email channel without saving, then persists it with SMTP settings',
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(await screen.findByText('Operations email')).toBeVisible();
 });
+
+it('keeps the saved URL out of the editor and omits it from a name-only patch', async () => {
+  const capabilities = { canRead: true, canWrite: true, canExecute: true };
+  const id = '00000000-0000-0000-0000-000000000001';
+  const channel: AlertChannelView = {
+    id,
+    name: 'Team chat',
+    alertDestination: AlertDestination.Slack,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00Z',
+    createdByActorId: '00000000-0000-0000-0000-000000000002',
+    capabilities,
+  };
+  const patches: unknown[] = [];
+  server.use(
+    http.get('http://localhost/api/v1/alertRules/channels', () =>
+      HttpResponse.json({ channels: [channel], capabilities }),
+    ),
+    http.patch(`http://localhost/api/v1/alertRules/channels/${id}`, async ({ request }) => {
+      patches.push(await request.json());
+      return HttpResponse.json(channel);
+    }),
+  );
+  const Content = AlertRuleComponents.Content!;
+  const { user } = renderCitadel(<Content items={[]} actions={{}} isLoading={false} />);
+  await user.click(await screen.findByText('Team chat'));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByLabelText('Channel URL')).toHaveValue('');
+  expect(dialog.getByRole('button', { name: 'Send Test Notification' })).toBeDisabled();
+  await user.type(dialog.getByDisplayValue('Team chat'), ' alerts');
+  await user.click(dialog.getByRole('button', { name: 'Save' }));
+  await waitFor(() =>
+    expect(patches).toEqual([{ name: 'Team chat alerts', alertDestination: 'Slack', isActive: true }]),
+  );
+});

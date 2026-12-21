@@ -243,10 +243,15 @@ pub(crate) async fn resolve(
     }
     sqlx::query("UPDATE scripts SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2")
         .bind(script).bind(r.run).execute(&mut *tx).await.map_err(storage)?;
-    let script = get_action_tx(&mut tx, script).await?;
+    let name = sqlx::query_scalar("SELECT name FROM scripts WHERE id=$1")
+        .bind(script)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(storage)?;
     add_activity(
         &mut tx,
-        &script,
+        script,
+        name,
         actor,
         ActivityEventInfo::ScriptRunCleanupResolved {
             run_id: r.run,

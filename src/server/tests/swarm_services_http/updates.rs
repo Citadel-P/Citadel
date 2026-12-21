@@ -169,7 +169,7 @@ pub(super) async fn exercise_update_checks(
             checked_at: checked.auto_update_state.last_checked_at,
         }),
     };
-    let store = PostgresSwarmServiceRepository::new(pool.clone());
+    let store = PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector());
     let request_apply = citadel_swarm_services::ServiceOperationRequest {
         id,
         kind: citadel_swarm_services::ServiceOperationKind::Apply,
@@ -242,7 +242,7 @@ pub(super) async fn exercise_update_checks(
     .await
     .unwrap();
 
-    let store = PostgresSwarmServiceRepository::new(pool.clone());
+    let store = PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector());
     let expected = services.get(admin.actor_id, true, id).await.unwrap();
     let first = store
         .begin_update_check(admin.actor_id, true, &expected)

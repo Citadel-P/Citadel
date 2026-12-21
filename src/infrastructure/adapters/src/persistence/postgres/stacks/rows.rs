@@ -1,7 +1,12 @@
 use super::*;
 use citadel_primitives::AuthorizedResource;
 
+pub(super) fn read_spec(key: Protector<'_>, value: Value) -> Result<StackSpec, StackError> {
+    StackSpec::from_storage_value(open_spec(key, value).map_err(storage)?)
+}
+
 pub(super) fn map_stack(
+    key: Protector<'_>,
     row: PgRow,
 ) -> Result<AuthorizedResource<citadel_stacks::Stack>, StackError> {
     let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
@@ -100,7 +105,7 @@ pub(super) fn map_stack(
             spec: row
                 .try_get::<Option<Value>, _>("spec")
                 .map_err(storage)?
-                .map(StackSpec::from_storage_value)
+                .map(|value| read_spec(key, value))
                 .transpose()?,
             source: row
                 .try_get::<Option<Value>, _>("source")
@@ -134,7 +139,7 @@ pub(super) fn map_stack(
     })
 }
 
-pub(super) fn map_release(row: PgRow) -> Result<StackRelease, StackError> {
+pub(super) fn map_release(key: Protector<'_>, row: PgRow) -> Result<StackRelease, StackError> {
     Ok(citadel_stacks::StackRelease {
         id: row.try_get("id").map_err(storage)?,
         stack_id: row.try_get("stackid").map_err(storage)?,
@@ -145,7 +150,7 @@ pub(super) fn map_release(row: PgRow) -> Result<StackRelease, StackError> {
             .parse::<StackReleaseStatus>()
             .map_err(storage)?,
         version: row.try_get("version").map_err(storage)?,
-        spec: StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?,
+        spec: read_spec(key, row.try_get("spec").map_err(storage)?)?,
         source: row
             .try_get::<Option<Value>, _>("source")
             .map_err(storage)?

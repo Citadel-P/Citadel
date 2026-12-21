@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::seal_webhook;
 
 impl PostgresBackupPersistence {
     pub(super) fn create_policy_impl<'a>(
@@ -9,7 +10,7 @@ impl PostgresBackupPersistence {
         Box::pin(async move {
             let id = Uuid::now_v7();
             let mut transaction = self.pool.begin().await.map_err(storage)?;
-            sqlx::query("INSERT INTO backuppolicies(id,name,normalizedname,description,source,backuprepositoryid,enabled,cron,timezone,webhook,keeplastsuccessful,timeoutseconds,alertonfailure,runasactorid,createdbyactorid) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)").bind(id).bind(&input.name).bind(input.name.to_uppercase()).bind(&input.description).bind(sqlx::types::Json(&input.source)).bind(input.backup_repository_id).bind(input.enabled).bind(&input.cron).bind(&input.time_zone).bind(input.webhook.as_ref().map(sqlx::types::Json)).bind(input.keep_last_successful.unwrap_or(14)).bind(input.timeout_seconds.unwrap_or(14400)).bind(input.alert_on_failure).bind(input.run_as_actor_id.unwrap_or(actor.value())).bind(actor.value()).execute(&mut *transaction).await.map_err(storage)?;
+            sqlx::query("INSERT INTO backuppolicies(id,name,normalizedname,description,source,backuprepositoryid,enabled,cron,timezone,webhook,keeplastsuccessful,timeoutseconds,alertonfailure,runasactorid,createdbyactorid) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)").bind(id).bind(&input.name).bind(input.name.to_uppercase()).bind(&input.description).bind(sqlx::types::Json(&input.source)).bind(input.backup_repository_id).bind(input.enabled).bind(&input.cron).bind(&input.time_zone).bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?).bind(input.keep_last_successful.unwrap_or(14)).bind(input.timeout_seconds.unwrap_or(14400)).bind(input.alert_on_failure).bind(input.run_as_actor_id.unwrap_or(actor.value())).bind(actor.value()).execute(&mut *transaction).await.map_err(storage)?;
             resource_tags::insert(
                 &mut transaction,
                 "BackupPolicy",
@@ -24,7 +25,7 @@ impl PostgresBackupPersistence {
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(storage)
-                .and_then(map_policy)?;
+                .and_then(|row| map_policy(self.protector.as_deref(), row))?;
             let activity = citadel_activities::ActivityEvent::new_backup_policy_event(
                 policy.id,
                 policy.name.clone(),
@@ -87,7 +88,7 @@ ORDER BY policy.name,policy.id"#
                 .await
                 .map_err(storage)?
                 .into_iter()
-                .map(map_policy)
+                .map(|row| map_policy(self.protector.as_deref(), row))
                 .collect::<Result<Vec<_>, _>>()?;
             self.attach_policy_summaries(policies).await
         })
@@ -125,7 +126,7 @@ impl PostgresBackupPersistence {
             .await
             .map_err(storage)?
             .ok_or(BackupError::NotFound)
-            .and_then(map_policy)?;
+            .and_then(|row| map_policy(self.protector.as_deref(), row))?;
             let row = sqlx::query("UPDATE backuppolicies SET name=$2,normalizedname=$3,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1 RETURNING *")
                 .bind(input.id).bind(&input.name).bind(input.name.to_uppercase())
                 .fetch_one(&mut *tx).await.map_err(|error| {
@@ -133,7 +134,7 @@ impl PostgresBackupPersistence {
                         BackupError::Conflict("Backup Policy name already exists.".into())
                     } else { storage(error) }
                 })?;
-            let policy = map_policy(row)?;
+            let policy = map_policy(self.protector.as_deref(), row)?;
             let activity = citadel_activities::ActivityEvent::new_backup_policy_event(
                 policy.id,
                 policy.name.clone(),
@@ -176,7 +177,7 @@ impl PostgresBackupPersistence {
             .await
             .map_err(storage)?
             .ok_or(BackupError::NotFound)
-            .and_then(map_policy)?;
+            .and_then(|row| map_policy(self.protector.as_deref(), row))?;
             if old.row_version != row_version {
                 return Err(BackupError::Conflict(
                     "Backup Policy changed; reload before saving.".into(),
@@ -185,9 +186,9 @@ impl PostgresBackupPersistence {
             citadel_backups::policies::patch::guard(&old, input)?;
             coverage::changes::publish(&mut tx, Some(id), None).await?;
             let row = sqlx::query("UPDATE backuppolicies SET description=$2,source=$3,backuprepositoryid=$4,enabled=$5,cron=$6,timezone=$7,webhook=$8,keeplastsuccessful=$9,timeoutseconds=$10,alertonfailure=$11,runasactorid=$12,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1 RETURNING *")
-                .bind(id).bind(&input.description).bind(sqlx::types::Json(&input.source)).bind(input.backup_repository_id).bind(input.enabled).bind(&input.cron).bind(&input.time_zone).bind(input.webhook.as_ref().map(sqlx::types::Json)).bind(input.keep_last_successful).bind(input.timeout_seconds).bind(input.alert_on_failure).bind(input.run_as_actor_id)
+                .bind(id).bind(&input.description).bind(sqlx::types::Json(&input.source)).bind(input.backup_repository_id).bind(input.enabled).bind(&input.cron).bind(&input.time_zone).bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?).bind(input.keep_last_successful).bind(input.timeout_seconds).bind(input.alert_on_failure).bind(input.run_as_actor_id)
                 .fetch_one(&mut *tx).await.map_err(storage)?;
-            let policy = map_policy(row)?;
+            let policy = map_policy(self.protector.as_deref(), row)?;
             let activity = citadel_activities::ActivityEvent::new_backup_policy_event(
                 policy.id,
                 policy.name.clone(),
@@ -229,11 +230,11 @@ impl PostgresBackupPersistence {
             .await
             .map_err(storage)?
             .ok_or(BackupError::NotFound)
-            .and_then(map_policy)?;
+            .and_then(|row| map_policy(self.protector.as_deref(), row))?;
             let old_policy = policy_metadata::activity_snapshot(&old);
             let row = sqlx::query("UPDATE backuppolicies SET description=$2,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1 RETURNING *")
                 .bind(id).bind(description).fetch_one(&mut *tx).await.map_err(storage)?;
-            let policy = map_policy(row)?;
+            let policy = map_policy(self.protector.as_deref(), row)?;
             let activity = citadel_activities::ActivityEvent::new_backup_policy_event(
                 policy.id,
                 policy.name.clone(),
@@ -319,7 +320,7 @@ impl PostgresBackupPersistence {
             .await
             .map_err(storage)?
             .ok_or(BackupError::NotFound)
-            .and_then(map_policy)?;
+            .and_then(|row| map_policy(self.protector.as_deref(), row))?;
         Ok(policy)
     }
 }

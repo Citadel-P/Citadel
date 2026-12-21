@@ -72,7 +72,12 @@ async fn script_http_streams_executes_cancels_and_persists_real_process_results(
         chrono::Duration::days(30),
     ));
     let root = std::env::temp_dir().join(format!("citadel-scripts-http-{}", Uuid::now_v7()));
-    let store = Arc::new(PostgresScriptRepository::new(db.clone()));
+    let store = Arc::new(
+        PostgresScriptRepository::new(db.clone()).with_protector(std::sync::Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap(),
+        )),
+    );
     let webhook_license = Arc::new(webhooks::Entitlement::default());
     let script_shutdown = tokio_util::sync::CancellationToken::new();
     let script_tasks = citadel_runtime::DynamicTasks::new(script_shutdown.clone());

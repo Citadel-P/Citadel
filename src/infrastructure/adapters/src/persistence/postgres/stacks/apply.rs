@@ -95,7 +95,10 @@ impl PostgresStackRepository {
                 update_checks::lock_git_inputs(&mut tx, current_release, inputs).await?;
             }
             let mut release_id = current_release;
-            let mut spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
+            let mut spec = read_spec(
+                self.protector.as_deref(),
+                row.try_get("spec").map_err(storage)?,
+            )?;
             if let Some(job_id) = webhook_job_id {
                 if rollback_release_id.is_some() {
                     return Err(StackError::NotFound);
@@ -103,6 +106,7 @@ impl PostgresStackRepository {
                 let applied_commit: Option<String> =
                     row.try_get("lastappliedgitcommitsha").map_err(storage)?;
                 let applied_matches = webhooks::matches_applied(
+                    self.protector.as_deref(),
                     &row,
                     &citadel_stacks::stack_webhook_fingerprint(&spec)?,
                 )?;
@@ -131,8 +135,10 @@ impl PostgresStackRepository {
                         "The rollback Platform changed before Apply. Retry the operation.".into(),
                     ));
                 }
-                let mut restored =
-                    StackSpec::from_storage_value(rollback.try_get("spec").map_err(storage)?)?;
+                let mut restored = read_spec(
+                    self.protector.as_deref(),
+                    rollback.try_get("spec").map_err(storage)?,
+                )?;
                 if restored.common().project_name.is_none() {
                     // Implicit historical releases belong to the deployed project, even after Rename.
                     restored.common_mut().project_name = sqlx::query_scalar(
@@ -170,7 +176,7 @@ impl PostgresStackRepository {
                 let next = next_version(row.try_get("version").map_err(storage)?);
                 release_id = Uuid::now_v7();
                 sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Applying',$4,$5,$6,$7)")
-                    .bind(release_id).bind(id).bind(platform_id).bind(next).bind(spec.to_storage_value()?).bind(Utc::now()).bind(actor.value())
+                    .bind(release_id).bind(id).bind(platform_id).bind(next).bind(seal_spec(self.protector.as_deref(),spec.to_storage_value()?).map_err(storage)?).bind(Utc::now()).bind(actor.value())
                     .execute(&mut *tx).await.map_err(storage)?;
                 sqlx::query("UPDATE stacks SET currentstackreleaseid=$2,stackupdatestate=COALESCE($3::json,stackupdatestate) WHERE id=$1")
                     .bind(id)
@@ -368,12 +374,19 @@ impl PostgresStackRepository {
             let Some(row) = row else {
                 // A committed completion can be retried after its acknowledgement
                 // is lost. Accept only the same version and persisted outcome.
-                let completed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Idle' AND r.status=$4 AND r.spec=$5::jsonb AND r.resourcebindings::jsonb=$6::jsonb AND ($7::jsonb IS NULL OR r.source::jsonb=$7::jsonb))")
+                let stored: Option<Value> = sqlx::query_scalar("SELECT r.spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Idle' AND r.status=$4 AND r.resourcebindings::jsonb=$5::jsonb AND ($6::jsonb IS NULL OR r.source::jsonb=$6::jsonb)")
                     .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version + 1)
-                    .bind(result.status.as_str()).bind(claim.spec.to_storage_value()?)
+                    .bind(result.status.as_str())
                     .bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?)
                     .bind(source.map(StackReleaseSource::to_storage_value).transpose()?)
-                    .fetch_one(&mut *tx).await.map_err(storage)?;
+                    .fetch_optional(&mut *tx).await.map_err(storage)?;
+                let completed = match stored {
+                    Some(value) => {
+                        open_spec(self.protector.as_deref(), value).map_err(storage)?
+                            == claim.spec.to_storage_value()?
+                    }
+                    None => false,
+                };
                 return if completed {
                     Ok(())
                 } else {
@@ -412,8 +425,10 @@ impl PostgresStackRepository {
             let source = source
                 .map(StackReleaseSource::to_storage_value)
                 .transpose()?;
+            let stored_spec = seal_spec(self.protector.as_deref(), claim.spec.to_storage_value()?)
+                .map_err(storage)?;
             let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=$6 WHERE id=$1 AND stackid=$2 AND status='Applying'")
-                .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(source).bind(claim.spec.to_storage_value()?)
+                .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(source).bind(&stored_spec)
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
                 return Err(StackError::Conflict(
@@ -438,7 +453,7 @@ impl PostgresStackRepository {
                     "UPDATE stacks SET healthappliedspec=$2,lastappliedspec=$2,lastappliedbindings=applyingbindings,applyingbindings=NULL,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6,lastappliedfilesetid=$7,mixedfiles=false WHERE id=$1",
                 )
                 .bind(claim.stack_id)
-                .bind(claim.spec.to_storage_value()?)
+                .bind(&stored_spec)
                 .bind(claim.platform_id)
                 .bind(container_ids.map(|c| c.applied.as_slice()))
                 .bind(container_ids.map(|c| sqlx::types::Json(&c.service_mounts)))
@@ -647,7 +662,7 @@ impl PostgresStackRepository {
             sqlx::query("SELECT s.id,s.name,s.rowversion,s.applyservices,s.controltriggeredby,s.currentstackreleaseid,r.platformid,r.spec,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.controlstate='Processing' AND s.containeroperationid IS NULL AND s.controlstartedat <= $1 AND r.status='Applying' AND s.controltriggeredby IS NOT NULL ORDER BY s.controlstartedat,s.id LIMIT $2")
                 .bind(started_before).bind(limit).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| {
                     let id:Uuid=row.try_get("id").map_err(storage)?;
-                    let spec=StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
+                    let spec=read_spec(self.protector.as_deref(), row.try_get("spec").map_err(storage)?)?;
                     let descriptor:Value=row.try_get("platformdescriptor").map_err(storage)?;
                     let platform_type=crate::persistence::postgres::platforms::classification::platform_kind(descriptor.get("$type").and_then(Value::as_str).unwrap_or("Docker")).map_err(storage)?;
                     let name:String=row.try_get("name").map_err(storage)?;

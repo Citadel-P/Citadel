@@ -199,7 +199,11 @@ async fn synchronization_claims_recover_and_real_git_results_are_persisted() {
         .execute(&pool)
         .await
         .unwrap();
-    let store = Arc::new(PostgresGitRepositoryExecutionPersistence::new(pool.clone()));
+    let protector = Arc::new(AesGcmSecretProtector::new(&[91; 32]).unwrap());
+    let store = Arc::new(
+        PostgresGitRepositoryExecutionPersistence::new(pool.clone())
+            .with_protector(protector.clone()),
+    );
 
     let race_id = Uuid::now_v7();
     insert_repository(&pool, actor, race_id, "file:///unused", "race").await;
@@ -244,7 +248,7 @@ async fn synchronization_claims_recover_and_real_git_results_are_persisted() {
         .unwrap()
         .unwrap();
     store.fail(&repeated, "fixture completed").await.unwrap();
-    let webhook = serde_json::json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"old-key"});
+    let webhook = serde_json::json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":protector.protect(b"old-key").unwrap()});
     sqlx::query("UPDATE gitrepositories SET webhook=$2 WHERE id=$1")
         .bind(race_id)
         .bind(webhook)
@@ -639,7 +643,9 @@ async fn poll_activity_scope_and_webhook_failure_snapshot_match_job_policy() {
         .execute(&pool)
         .await
         .unwrap();
-    let store = PostgresGitRepositoryExecutionPersistence::new(pool.clone());
+    let protector = Arc::new(AesGcmSecretProtector::new(&[91; 32]).unwrap());
+    let store = PostgresGitRepositoryExecutionPersistence::new(pool.clone())
+        .with_protector(protector.clone());
     let claim = store
         .claim_next(Utc::now() - chrono::Duration::minutes(10))
         .await
@@ -913,7 +919,7 @@ async fn poll_activity_scope_and_webhook_failure_snapshot_match_job_policy() {
         "the streamed summary belongs to the default branch, not the last branch checked"
     );
 
-    let webhook = serde_json::json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"test"});
+    let webhook = serde_json::json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":protector.protect(b"test").unwrap()});
     sqlx::query("UPDATE gitrepositories SET webhook=$2 WHERE id=$1")
         .bind(id)
         .bind(webhook)

@@ -41,7 +41,7 @@ pub async fn verify(
     let config = json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"build-hook-test"});
     sqlx::query("UPDATE buildprojects SET webhook=$2 WHERE id=$1")
         .bind(id)
-        .bind(&config)
+        .bind(encrypted_webhook(&config))
         .execute(pool)
         .await
         .unwrap();

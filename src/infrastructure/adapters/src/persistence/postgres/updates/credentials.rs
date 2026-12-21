@@ -47,7 +47,11 @@ pub(super) async fn verify_credentials(
                 };
                 sealed.open(*id, &protector).map_err(|_| failed())?;
             } else {
-                drop(protector.unprotect(envelope).map_err(|_| failed())?);
+                let plaintext = protector.unprotect(envelope).map_err(|_| failed())?;
+                // Channel URLs and webhook secrets are read as UTF-8 by protected_fields.
+                if *kind >= 7 {
+                    std::str::from_utf8(&plaintext).map_err(|_| failed())?;
+                }
             }
             cursor = (*kind, *id);
         }

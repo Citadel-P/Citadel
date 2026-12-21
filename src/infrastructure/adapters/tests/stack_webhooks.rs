@@ -18,7 +18,10 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .connect(&url)
         .await
         .unwrap();
-    let store = PostgresStackRepository::new(pool.clone());
+    let store = PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
     let platform = Uuid::now_v7();
     let repository = Uuid::now_v7();
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
@@ -89,13 +92,22 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     let id = jobs[0].id;
     assert_ne!(id, replaced);
     // A configuration edit after reception must prevent execution at the claim boundary.
-    let mut changed = input.spec.clone();
-    if let StackSpec::Git { branch, .. } = &mut changed {
-        *branch = "other".into();
-    }
+    let stored: serde_json::Value =
+        sqlx::query_scalar("SELECT spec FROM stackreleases WHERE id=$1")
+            .bind(stack.current_stack_release_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        !stored
+            .to_string()
+            .contains("disposable-stack-webhook-secret")
+    );
+    let mut changed = stored.clone();
+    changed["Branch"] = json!("other");
     sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
         .bind(stack.current_stack_release_id)
-        .bind(changed.to_storage_value().unwrap())
+        .bind(changed)
         .execute(&pool)
         .await
         .unwrap();
@@ -119,7 +131,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
     assert_eq!(state, "Idle");
     sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
         .bind(stack.current_stack_release_id)
-        .bind(input.spec.to_storage_value().unwrap())
+        .bind(stored)
         .execute(&pool)
         .await
         .unwrap();

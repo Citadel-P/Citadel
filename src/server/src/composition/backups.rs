@@ -34,10 +34,12 @@ pub(super) fn build(
     let backups = Arc::new(
         BackupService::new(
             Arc::new(
-                PostgresBackupPersistence::new(pool.clone()).with_lease_options(
-                    options.repository_lease_seconds,
-                    options.source_lease_seconds,
-                ),
+                PostgresBackupPersistence::new(pool.clone())
+                    .with_protector(runtime.secret_protector.clone())
+                    .with_lease_options(
+                        options.repository_lease_seconds,
+                        options.source_lease_seconds,
+                    ),
             ),
             Arc::new(
                 DockerResticBackupExecutor::new(

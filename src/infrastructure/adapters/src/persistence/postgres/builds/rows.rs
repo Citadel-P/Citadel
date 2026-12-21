@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::{Protector, open_webhook};
 
 // Display reads exclude execution-only snapshots; claims still load those explicitly.
 pub(super) const RUN_COLUMNS: &str =
@@ -92,7 +93,10 @@ pub(super) async fn enrich_projects(
         .collect())
 }
 
-pub(super) fn map_project(row: sqlx::postgres::PgRow) -> Result<BuildProject, BuildError> {
+pub(super) fn map_project(
+    key: Protector<'_>,
+    row: sqlx::postgres::PgRow,
+) -> Result<BuildProject, BuildError> {
     Ok(BuildProject {
         tags: Vec::new(),
         latest_run: None,
@@ -118,12 +122,15 @@ pub(super) fn map_project(row: sqlx::postgres::PgRow) -> Result<BuildProject, Bu
         image_repository: row.try_get("imagerepository").map_err(storage)?,
         tag_templates: serde_json::from_value(row.try_get("tagtemplates").map_err(storage)?)
             .map_err(storage)?,
-        webhook: row
-            .try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>(
+        webhook: open_webhook(
+            key,
+            row.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>(
                 "webhook",
             )
             .map_err(storage)?
             .and_then(|v| v.0),
+        )
+        .map_err(storage)?,
         timeout_seconds: row.try_get("timeoutseconds").map_err(storage)?,
         retention_run_count: row.try_get("retentionruncount").map_err(storage)?,
         current_run_id: row.try_get("currentrunid").map_err(storage)?,

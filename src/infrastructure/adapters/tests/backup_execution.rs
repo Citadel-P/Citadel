@@ -83,7 +83,9 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
         .await
         .unwrap();
 
-    let store = PostgresBackupPersistence::new(pool.clone()).with_lease_options(90, 90);
+    let store = PostgresBackupPersistence::new(pool.clone())
+        .with_protector(Arc::new(AesGcmSecretProtector::new(&[92; 32]).unwrap()))
+        .with_lease_options(90, 90);
     let mut repository_input = BackupRepositoryConfiguration {
         name: format!("backup-repository-{}", Uuid::now_v7().simple()),
         spec: serde_json::from_value(json!({"$type":"FileSystem","location":"Core","platformId":null,"path":"/tmp/citadel-backups"})).unwrap(),
@@ -897,7 +899,8 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
         .execute(&pool)
         .await
         .unwrap();
-    let restarted = PostgresBackupPersistence::new(pool.clone());
+    let restarted = PostgresBackupPersistence::new(pool.clone())
+        .with_protector(Arc::new(AesGcmSecretProtector::new(&[92; 32]).unwrap()));
     assert!(
         !restarted
             .enqueue_scheduled_backup(policies[0].id, scheduled_minute)
@@ -1004,7 +1007,16 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
     let webhook = json!({"enabled": true, "provider":"Generic", "authScheme":"BearerToken", "secret":"fixture-key"});
     sqlx::query("UPDATE backuppolicies SET webhook=$2 WHERE id=$1")
         .bind(policies[0].id)
-        .bind(&webhook)
+        .bind({
+            let mut stored = webhook.clone();
+            stored["secret"] = json!(
+                AesGcmSecretProtector::new(&[92; 32])
+                    .unwrap()
+                    .protect(b"fixture-key")
+                    .unwrap()
+            );
+            stored
+        })
         .execute(&pool)
         .await
         .unwrap();

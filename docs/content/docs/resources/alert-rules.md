@@ -99,7 +99,15 @@ are not a per-channel delivery receipt.
 
 ## Before You Start
 
-Channel URLs often contain webhook IDs, tokens, or bot credentials. Treat them as secrets.
+Channel URLs often contain webhook IDs, tokens, or bot credentials. Citadel encrypts
+each saved URL with the instance secrets encryption key. The API omits the URL from
+channel responses. Keep your own copy in a password manager.
+
+When editing a channel, leave **Channel URL** blank to keep the current destination.
+Enter a URL to replace it, change the channel type, or send a test notification.
+Testing uses the value you entered. Select **Save** to use it for future deliveries.
+If Citadel cannot decrypt a saved URL, you can still edit the channel and replace
+the URL. Pending retries use the replacement.
 
 Use a separate webhook or bot token for Citadel when the destination service supports it. If the URL is exposed later, you can revoke only the Citadel webhook or token without breaking other integrations.
 

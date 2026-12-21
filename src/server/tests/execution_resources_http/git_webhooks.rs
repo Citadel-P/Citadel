@@ -3,7 +3,7 @@ use super::*;
 pub async fn verify(app: &Router, pool: &sqlx::PgPool, fixture: &FixtureIds) {
     let id = fixture.git_repository;
     sqlx::query("UPDATE gitrepositories SET webhook=$2 WHERE id=$1")
-        .bind(id).bind(json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"git-hook-fixture"}))
+        .bind(id).bind(encrypted_webhook(&json!({"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"git-hook-fixture"})))
         .execute(pool).await.unwrap();
     let response = app
         .clone()

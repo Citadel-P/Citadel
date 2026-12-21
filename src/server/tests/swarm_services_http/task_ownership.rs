@@ -8,7 +8,9 @@ use citadel_server::tasks::swarm_services::TrackedSwarmServiceTasks;
 pub(super) async fn verify(pool: &sqlx::PgPool, actor: ActorId, id: Uuid) {
     let shutdown = CancellationToken::new();
     let owner = DynamicTasks::new(shutdown.clone());
-    let repository = Arc::new(PostgresSwarmServiceRepository::new(pool.clone()));
+    let repository = Arc::new(
+        PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector()),
+    );
     let before = query_counts::count(pool).await;
     let listed = repository
         .list_authorized(actor, true, &Default::default())

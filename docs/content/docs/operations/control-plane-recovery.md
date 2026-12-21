@@ -14,8 +14,8 @@ operations. A complete Citadel control-plane backup contains:
   configuration.
 
 The database alone is not a usable control-plane backup. Losing the
-secret-encryption key makes stored local secrets and provider credentials
-undecryptable. Losing the Core signing root prevents existing regular Agents
+secret-encryption key makes stored local secrets, provider credentials, webhook
+secrets and alert channel URLs unreadable. Losing the Core signing root prevents existing regular Agents
 from trusting Core requests.
 
 For an upgrade, create and export a bundle before replacing Core. For a lost or

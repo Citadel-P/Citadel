@@ -349,6 +349,13 @@ pub async fn verify(
 }
 
 async fn set_config(db: &PgPool, id: Uuid, config: &Value) {
+    let mut config = config.clone();
+    if let Some(Value::String(secret)) = config.get_mut("secret") {
+        let protector =
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap();
+        *secret = protector.protect(secret.as_bytes()).unwrap();
+    }
     sqlx::query("UPDATE scripts SET webhook=$2 WHERE id=$1")
         .bind(id)
         .bind(config)

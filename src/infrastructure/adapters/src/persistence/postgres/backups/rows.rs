@@ -1,4 +1,5 @@
 use super::*;
+use crate::persistence::postgres::protected_fields::{Protector, open_webhook};
 
 pub(super) async fn release(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -152,7 +153,10 @@ pub(super) fn map_repository(r: sqlx::postgres::PgRow) -> Result<BackupRepositor
     })
 }
 
-pub(super) fn map_policy(r: sqlx::postgres::PgRow) -> Result<BackupPolicy, BackupError> {
+pub(super) fn map_policy(
+    key: Protector<'_>,
+    r: sqlx::postgres::PgRow,
+) -> Result<BackupPolicy, BackupError> {
     Ok(BackupPolicy {
         tags: Vec::new(),
         latest_run: None,
@@ -168,12 +172,15 @@ pub(super) fn map_policy(r: sqlx::postgres::PgRow) -> Result<BackupPolicy, Backu
         enabled: r.try_get("enabled").map_err(storage)?,
         cron: r.try_get("cron").map_err(storage)?,
         time_zone: r.try_get("timezone").map_err(storage)?,
-        webhook: r
-            .try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>(
+        webhook: open_webhook(
+            key,
+            r.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>(
                 "webhook",
             )
             .map_err(storage)?
             .and_then(|v| v.0),
+        )
+        .map_err(storage)?,
         keep_last_successful: r.try_get("keeplastsuccessful").map_err(storage)?,
         timeout_seconds: r.try_get("timeoutseconds").map_err(storage)?,
         alert_on_failure: r.try_get("alertonfailure").map_err(storage)?,

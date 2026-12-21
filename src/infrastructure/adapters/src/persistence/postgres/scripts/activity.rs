@@ -2,13 +2,13 @@ use super::*;
 
 pub(super) async fn add_activity(
     tx: &mut Transaction<'_, Postgres>,
-    script: &Script,
+    id: Uuid,
+    name: String,
     actor: ActorId,
     info: ActivityEventInfo,
 ) -> Result<(), ScriptError> {
     let event =
-        ActivityEvent::new_script_event(script.id, script.name.clone(), actor, info, Utc::now())
-            .map_err(storage)?;
+        ActivityEvent::new_script_event(id, name, actor, info, Utc::now()).map_err(storage)?;
     crate::persistence::postgres::activities::store::insert_activity(tx, &event)
         .await
         .map_err(storage)

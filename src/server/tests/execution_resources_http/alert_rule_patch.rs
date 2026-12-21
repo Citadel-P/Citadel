@@ -210,7 +210,12 @@ pub(super) async fn verify(
             .fetch_one(pool)
             .await
             .unwrap();
-    assert_eq!(saved, ("https://alerts.example.test/patched".into(), false));
+    assert!(updated.get("url").is_none());
+    assert!(!saved.1);
+    assert_eq!(
+        test_protector().unprotect(&saved.0).unwrap().as_slice(),
+        b"https://alerts.example.test/patched"
+    );
     assert_eq!(alert_assertions::rule_set(pool).await, before_rules);
     let current_rule =
         response_json(request(app, Method::GET, &path, Some(admin.clone()), None).await).await;

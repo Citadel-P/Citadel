@@ -1,15 +1,25 @@
 use citadel_primitives::WebhookConfig;
 #[derive(Clone)]
 pub struct PostgresGitRepositoryExecutionPersistence {
+    pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
     pub(super) pool: PgPool,
     pub(super) last_recovery: std::sync::Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
 }
 
 impl PostgresGitRepositoryExecutionPersistence {
+    pub fn with_protector(
+        mut self,
+        protector: std::sync::Arc<dyn citadel_identity::SecretProtector>,
+    ) -> Self {
+        self.protector = Some(protector);
+        self
+    }
+
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self {
             pool,
+            protector: None,
             last_recovery: Default::default(),
         }
     }
