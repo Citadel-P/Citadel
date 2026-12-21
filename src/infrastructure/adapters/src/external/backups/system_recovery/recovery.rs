@@ -1,10 +1,11 @@
-use super::builder::RECOVERY_FILES;
 use super::files::*;
+use super::keys::{AGENT_KEY, ENCRYPTION_KEY, JWT_KEY, identity_key_digest};
 use super::postgres::*;
 use citadel_backups::BackupError;
 use citadel_execution::{OutputLimitPolicy, ProcessLimits, ProcessRequest};
 use citadel_processes::run;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -29,16 +30,23 @@ pub async fn restore_citadel_system(
     options: &CitadelSystemRestoreOptions,
     cancellation: &CancellationToken,
 ) -> Result<(), BackupError> {
-    if options
+    let Some(key) = options
         .secret_encryption_key
         .as_ref()
-        .is_none_or(|key| key.len() != 32)
-    {
+        .filter(|key| key.len() == 32)
+    else {
         return Err(BackupError::Validation(
             "Restore requires the original CITADEL_SECRETS_ENCRYPTION_KEY (32 decoded bytes) before modifying PostgreSQL.".into(),
         ));
-    }
+    };
     let bundle = inspect_recovery_bundle(&options.bundle).await?;
+    if let Some(expected) = bundle.encryption_key_digest
+        && Sha256::digest(key.as_slice()).as_slice() != expected
+    {
+        return Err(BackupError::Validation(
+            "The supplied field-encryption key does not match the recovery bundle.".into(),
+        ));
+    }
     super::versions::tool_version(&options.pg_restore, "pg_restore", cancellation).await?;
     super::versions::verify_archive(
         &options.pg_restore,
@@ -100,6 +108,7 @@ pub(super) struct DatabaseManifest<'a> {
 }
 
 pub(crate) struct CheckedRecoveryBundle {
+    encryption_key_digest: Option<[u8; 32]>,
     pub server_version_num: u32,
     pub dump_tool_version_num: u32,
     pub dump: PathBuf,
@@ -156,17 +165,13 @@ pub(crate) async fn inspect_recovery_bundle(
         &read_recovery_file(&checksums_path, MAX_RECOVERY_METADATA_BYTES).await?,
     )
     .map_err(|error| BackupError::Validation(format!("Recovery checksums are invalid: {error}")))?;
-    if manifest
-        .recovery_files
-        .iter()
-        .any(|name| !RECOVERY_FILES.contains(&name.as_str()))
-        || manifest
-            .recovery_files
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            != manifest.recovery_files.len()
-        || checksums.len() != 2 + manifest.recovery_files.len()
+    validate_key_sources(
+        &root,
+        &manifest.recovery_files,
+        &manifest.required_external_configuration,
+    )
+    .await?;
+    if checksums.len() != 2 + manifest.recovery_files.len()
         || manifest
             .recovery_files
             .iter()
@@ -178,6 +183,7 @@ pub(crate) async fn inspect_recovery_bundle(
             "Recovery checksum inventory is incomplete or contains unexpected files.".into(),
         ));
     }
+    let mut encryption_key_digest = None;
     for (relative, expected) in &checksums {
         if expected.len() != 64 || !expected.bytes().all(|value| value.is_ascii_hexdigit()) {
             return Err(BackupError::Validation(format!(
@@ -185,7 +191,19 @@ pub(crate) async fn inspect_recovery_bundle(
             )));
         }
         let path = checked_bundle_file(&root, relative).await?;
-        let actual = sha256_file(&path).await?;
+        let actual = if let Some(name) = relative.strip_prefix("recovery/") {
+            // Validate and checksum the same bounded, zeroized read.
+            let bytes = read_recovery_file(&path, MAX_RECOVERY_KEY_BYTES).await?;
+            if name != AGENT_KEY.0 {
+                let digest = identity_key_digest(name, &bytes)?;
+                if name == ENCRYPTION_KEY.0 {
+                    encryption_key_digest = Some(digest);
+                }
+            }
+            sha256_bytes(&bytes)
+        } else {
+            sha256_file(&path).await?
+        };
         if !actual.eq_ignore_ascii_case(expected) {
             return Err(BackupError::Validation(format!(
                 "Recovery checksum for '{relative}' does not match."
@@ -204,6 +222,7 @@ pub(crate) async fn inspect_recovery_bundle(
     let dump = checked_bundle_file(&root, manifest.database.path).await?;
     validate_dump(&dump).await?;
     Ok(CheckedRecoveryBundle {
+        encryption_key_digest,
         server_version_num: manifest.database.server_version_num,
         dump_tool_version_num: manifest.database.dump_tool_version_num,
         dump,
@@ -220,4 +239,45 @@ pub(crate) async fn inspect_recovery_bundle(
             .collect(),
         checksums_sha256: sha256_file(&checksums_path).await?,
     })
+}
+
+pub(super) async fn validate_key_sources(
+    root: &Path,
+    files: &[String],
+    external: &[&str],
+) -> Result<(), BackupError> {
+    let keys = [JWT_KEY, ENCRYPTION_KEY, AGENT_KEY];
+    let invalid = || {
+        BackupError::Validation(
+            "Recovery manifest must specify exactly one source for each key.".into(),
+        )
+    };
+    // Together with the count, exclusive membership rejects unknown and duplicate entries.
+    if files.len() + external.len() != keys.len() {
+        return Err(invalid());
+    }
+    for (name, setting) in keys {
+        let path = format!("recovery/{name}");
+        let bundled = files.contains(&path);
+        if bundled == external.contains(&setting) {
+            return Err(invalid());
+        }
+        match tokio::fs::symlink_metadata(root.join(path)).await {
+            Err(error) if !bundled && error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(storage(error)),
+            // A reused export directory may still hold a key from a different snapshot.
+            Ok(_) if !bundled => {
+                return Err(BackupError::Validation(format!(
+                    "Recovery bundle contains a file for external setting {setting}."
+                )));
+            }
+            Ok(file) if name == AGENT_KEY.0 && file.len() != 32 => {
+                return Err(BackupError::Validation(
+                    "The Agent signing root must contain exactly 32 bytes.".into(),
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(())
 }

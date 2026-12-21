@@ -303,7 +303,7 @@ generates replacement keys.
 
 | Setting | Default / units |
 | --- | --- |
-| `CITADEL_CORE_AGENT_ADDRESS` / `CITADEL_CORE_AGENT_PRIVATE_KEY_PATH` | Optional pair; configure both together |
+| `CITADEL_CORE_AGENT_ADDRESS` / `CITADEL_CORE_AGENT_PRIVATE_KEY_PATH` | Configure both together or omit both. [Preserve the custom signing root separately](/operations/control-plane-recovery#custom-key-sources). |
 | `CITADEL_CORE_AGENT_TIMEOUT_SECONDS` | Required positive seconds when that pair is set |
 | <code id="citadel-core-agent-allow-insecure" className="scroll-mt-24">CITADEL_CORE_AGENT_ALLOW_INSECURE</code> | `true`; set `false` to require HTTPS |
 | `CITADEL_CORE_AGENT_CA_CERTIFICATE_PATH` | Optional public PEM bundle for Direct Agents, up to 1 MiB |

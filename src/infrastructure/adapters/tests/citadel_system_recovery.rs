@@ -1,8 +1,12 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use citadel_adapters::connectors::agent::client::AgentRequestSigner;
 
 use citadel_adapters::external::backups::system_recovery::CitadelSystemRestoreOptions;
-use citadel_adapters::external::backups::system_recovery::PgDumpSystemBackupBuilder;
 use citadel_adapters::external::backups::system_recovery::restore_citadel_system;
+use citadel_adapters::external::backups::system_recovery::{
+    PgDumpSystemBackupBuilder, RecoveryAssets,
+};
 use citadel_adapters::persistence::postgres::connection::connect_pool;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_backups::CitadelSystemBackupBuilder;
@@ -91,11 +95,69 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         256 * 1024,
         "0.1.1".into(),
     );
+    // A divergent backup mount must not leave the dump or staged keys behind.
+    let data = tempfile::tempdir().unwrap();
+    let signer =
+        AgentRequestSigner::load_or_create(&data.path().join("agent/signing-key")).unwrap();
+    tokio::fs::write(data.path().join("agent/signing-key"), [7; 32])
+        .await
+        .unwrap();
+    let attempt = Uuid::now_v7();
+    let failed = builder
+        .clone()
+        .with_recovery_assets(RecoveryAssets::for_core(
+            data.path().to_owned(),
+            None,
+            None,
+            Some(Arc::new(signer)),
+        ))
+        .build(attempt, &cancellation)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(failed, citadel_backups::BackupError::Validation(message) if message.contains("signing root"))
+    );
+    assert!(!staging.join(attempt.simple().to_string()).exists());
+
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    tokio::fs::write(
+        data.path().join("secret-encryption-key"),
+        STANDARD.encode([7; 32]),
+    )
+    .await
+    .unwrap();
+    let file_bundle = builder
+        .clone()
+        .with_recovery_assets(RecoveryAssets::for_core(
+            data.path().into(),
+            None,
+            Some(&[7; 32]),
+            None,
+        ))
+        .build(Uuid::now_v7(), &cancellation)
+        .await
+        .unwrap();
+    let builder = builder.with_recovery_assets(RecoveryAssets::for_core(
+        staging.join("absent-data-root"),
+        None,
+        None,
+        None,
+    ));
     let bundle = builder.build(Uuid::now_v7(), &cancellation).await.unwrap();
     let manifest: serde_json::Value =
         serde_json::from_slice(&tokio::fs::read(bundle.join("manifest.json")).await.unwrap())
             .unwrap();
     assert_eq!(manifest["formatVersion"], 2);
+    assert_eq!(
+        manifest["requiredExternalConfiguration"],
+        serde_json::json!([
+            "CITADEL_JWT_KEY",
+            "CITADEL_SECRETS_ENCRYPTION_KEY",
+            "CITADEL_CORE_AGENT_PRIVATE_KEY_PATH"
+        ])
+    );
+    assert_eq!(manifest["recoveryFiles"], serde_json::json!([]));
+    assert!(!bundle.join("recovery").exists());
     for key in ["serverVersionNum", "dumpToolVersionNum"] {
         assert_eq!(manifest["database"][key].as_u64().unwrap() / 10000, 19);
     }
@@ -128,6 +190,23 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     .execute(&sentinel)
     .await
     .unwrap();
+    let wrong_key = restore_citadel_system(
+        &CitadelSystemRestoreOptions {
+            bundle: file_bundle,
+            database_url: target_url.clone(),
+            pg_restore: "pg_restore".into(),
+            maximum_output: 256 * 1024,
+            secret_encryption_key: Some(zeroize::Zeroizing::new(vec![8; 32])),
+        },
+        &cancellation,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        wrong_key
+            .to_string()
+            .contains("does not match the recovery bundle")
+    );
     for key in [None, Some(zeroize::Zeroizing::new(vec![7; 31]))] {
         let error = restore_citadel_system(
             &CitadelSystemRestoreOptions {

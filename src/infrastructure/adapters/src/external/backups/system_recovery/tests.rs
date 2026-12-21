@@ -1,6 +1,8 @@
-use super::{builder::*, files::*, postgres::*, recovery::*};
+use super::{files::*, keys::*, postgres::*, recovery::*};
+use crate::connectors::agent::client::AgentRequestSigner;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use citadel_backups::BackupError;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -44,16 +46,23 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
     let root = std::env::temp_dir().join(format!("citadel-recovery-{}", Uuid::now_v7()));
     let data = root.join("custom-data");
     tokio::fs::create_dir_all(data.join("agent")).await.unwrap();
-    for file in ["jwtsecret", "secret-encryption-key", "agent/signing-key"] {
-        tokio::fs::write(data.join(file), b"original-key")
-            .await
-            .unwrap();
-    }
-    let assets = RecoveryAssets {
-        core_data_path: data.clone(),
-        jwt_key_is_external: false,
-        encryption_key_is_external: false,
-    };
+    let jwt = [b'j'; 32];
+    let encryption = [7; 32];
+    tokio::fs::write(data.join("jwtsecret"), jwt).await.unwrap();
+    tokio::fs::write(
+        data.join("secret-encryption-key"),
+        format!("{}\n", STANDARD.encode(encryption)),
+    )
+    .await
+    .unwrap();
+    let signer =
+        Arc::new(AgentRequestSigner::load_or_create(&data.join("agent/signing-key")).unwrap());
+    let assets = RecoveryAssets::for_core(
+        data.clone(),
+        Some(&jwt),
+        Some(&encryption),
+        Some(signer.clone()),
+    );
     let bundle = root.join("bundle");
     let mut checksums = BTreeMap::new();
     let (files, external) = copy_recovery_assets(&assets, &bundle, &mut checksums)
@@ -64,7 +73,9 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
     for file in files {
         assert_eq!(
             tokio::fs::read(bundle.join(&file)).await.unwrap(),
-            b"original-key"
+            tokio::fs::read(data.join(file.strip_prefix("recovery/").unwrap()))
+                .await
+                .unwrap()
         );
         assert_eq!(
             checksums[&file],
@@ -85,11 +96,7 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
     }
     let external_bundle = root.join("external");
     let (files, external) = copy_recovery_assets(
-        &RecoveryAssets {
-            jwt_key_is_external: true,
-            encryption_key_is_external: true,
-            ..assets.clone()
-        },
+        &RecoveryAssets::for_core(data.clone(), None, None, Some(signer)),
         &external_bundle,
         &mut BTreeMap::new(),
     )
@@ -110,6 +117,96 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
             .is_err()
     );
     tokio::fs::remove_dir_all(root).await.unwrap();
+}
+
+#[tokio::test]
+async fn backup_rejects_stale_or_malformed_identity_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let bundle = data.join("bundle");
+    let jwt = [b'j'; 32];
+    let encryption = [7; 32];
+    let assets = RecoveryAssets::for_core(data.into(), Some(&jwt), Some(&encryption), None);
+    for (name, contents) in [
+        ("jwtsecret", vec![b'k'; 32]),
+        ("jwtsecret", vec![b'j'; 31]),
+        (
+            "secret-encryption-key",
+            STANDARD.encode([8; 32]).into_bytes(),
+        ),
+        ("secret-encryption-key", b"malformed".to_vec()),
+    ] {
+        tokio::fs::write(data.join("jwtsecret"), jwt).await.unwrap();
+        tokio::fs::write(data.join(name), contents).await.unwrap();
+        assert!(matches!(
+            copy_recovery_assets(&assets, &bundle, &mut BTreeMap::new()).await,
+            Err(BackupError::Validation(_))
+        ));
+        assert!(!bundle.join("recovery").join(name).exists());
+    }
+}
+
+#[tokio::test]
+async fn backup_rejects_missing_malformed_or_stale_roots_and_follows_live_rotation() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let path = data.join("agent/signing-key");
+    let signer = Arc::new(AgentRequestSigner::load_or_create(&path).unwrap());
+    let assets = RecoveryAssets::for_core(data, None, None, Some(signer.clone()));
+    let bundle = root.path().join("bundle");
+    let mut checksums = BTreeMap::new();
+    tokio::fs::remove_file(&path).await.unwrap();
+    assert!(
+        copy_recovery_assets(&assets, &bundle, &mut checksums)
+            .await
+            .is_err()
+    );
+    assert!(!path.exists());
+    for bytes in [vec![1; 31], vec![2; 32]] {
+        tokio::fs::write(&path, bytes).await.unwrap();
+        assert!(matches!(
+            copy_recovery_assets(&assets, &bundle, &mut checksums).await,
+            Err(BackupError::Validation(_))
+        ));
+        assert!(!bundle.join("recovery/agent/signing-key").exists());
+        assert!(checksums.is_empty());
+    }
+    let rotated = signer.rotate().unwrap();
+    copy_recovery_assets(&assets, &bundle, &mut checksums)
+        .await
+        .unwrap();
+    let restored =
+        AgentRequestSigner::from_file(&bundle.join("recovery/agent/signing-key")).unwrap();
+    assert_eq!(restored.public_key_base64(), rotated);
+}
+
+#[tokio::test]
+async fn external_signer_skips_even_a_stale_default_file() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let bundle = root.path().join("bundle");
+    tokio::fs::create_dir_all(data.join("agent")).await.unwrap();
+    tokio::fs::write(data.join("agent/signing-key"), [7; 32])
+        .await
+        .unwrap();
+    tokio::fs::write(data.join("jwtsecret"), [8; 32])
+        .await
+        .unwrap();
+    let assets = RecoveryAssets::for_core(data, Some(&[8; 32]), None, None);
+    let mut checksums = BTreeMap::new();
+    let (files, external) = copy_recovery_assets(&assets, &bundle, &mut checksums)
+        .await
+        .unwrap();
+    assert_eq!(files, ["recovery/jwtsecret"]);
+    assert_eq!(
+        external,
+        [
+            "CITADEL_SECRETS_ENCRYPTION_KEY",
+            "CITADEL_CORE_AGENT_PRIVATE_KEY_PATH"
+        ]
+    );
+    assert_eq!(checksums.len(), 1);
+    assert!(!bundle.join("recovery/agent").exists());
 }
 
 #[test]
@@ -171,6 +268,66 @@ async fn recovery_bundle_rejects_parent_path() {
 }
 
 #[tokio::test]
+async fn key_inventory_rejects_missing_conflicting_duplicate_or_unknown_sources() {
+    let root = tempfile::tempdir().unwrap();
+    tokio::fs::create_dir(root.path().join("recovery"))
+        .await
+        .unwrap();
+    tokio::fs::write(root.path().join("recovery/jwtsecret"), [0; 32])
+        .await
+        .unwrap();
+    let files = ["recovery/jwtsecret".to_owned()];
+    for external in [
+        vec![ENCRYPTION_KEY.1],
+        vec![ENCRYPTION_KEY.1, JWT_KEY.1],
+        vec![ENCRYPTION_KEY.1, AGENT_KEY.1, AGENT_KEY.1],
+        vec![ENCRYPTION_KEY.1, "UNKNOWN"],
+    ] {
+        assert!(matches!(
+            validate_key_sources(root.path(), &files, &external).await,
+            Err(BackupError::Validation(_))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn restore_rejects_a_malformed_bundled_signing_root() {
+    let root = tempfile::tempdir().unwrap();
+    let signer = "recovery/agent/signing-key";
+    tokio::fs::create_dir_all(root.path().join("recovery/agent"))
+        .await
+        .unwrap();
+    tokio::fs::write(root.path().join(signer), [0; 31])
+        .await
+        .unwrap();
+    let error = validate_key_sources(
+        root.path(),
+        &[signer.into()],
+        &[JWT_KEY.1, ENCRYPTION_KEY.1],
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("32 bytes"));
+}
+
+#[tokio::test]
+async fn checkpoint_rejects_malformed_signing_root_during_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    tokio::fs::create_dir_all(data.join("agent")).await.unwrap();
+    tokio::fs::write(data.join("agent/signing-key"), [7; 31])
+        .await
+        .unwrap();
+    let assets = RecoveryAssets::for_checkpoint(data, true, true);
+    let bundle = root.path().join("bundle");
+    assert!(matches!(
+        copy_recovery_assets(&assets, &bundle, &mut BTreeMap::new()).await,
+        Err(BackupError::Validation(_))
+    ));
+    assert!(!bundle.join("recovery/agent/signing-key").exists());
+}
+
+#[tokio::test]
 async fn recovery_bundle_detects_database_tampering_before_restore() {
     let root = std::env::temp_dir().join(format!("citadel-recovery-{}", Uuid::now_v7()));
     let database = root.join("database");
@@ -180,7 +337,7 @@ async fn recovery_bundle_detects_database_tampering_before_restore() {
     let dump_hash = sha256_file(&dump).await.unwrap();
     tokio::fs::create_dir(root.join("recovery")).await.unwrap();
     let key = root.join("recovery/jwtsecret");
-    tokio::fs::write(&key, b"original-key").await.unwrap();
+    tokio::fs::write(&key, [b'j'; 32]).await.unwrap();
     let manifest = RecoveryManifest {
         format_version: 2,
         product: "citadel",
@@ -194,7 +351,10 @@ async fn recovery_bundle_detects_database_tampering_before_restore() {
             path: "database/citadel.dump",
             sha256: dump_hash.clone(),
         },
-        required_external_configuration: vec!["CITADEL_JWT_KEY", "CITADEL_SECRETS_ENCRYPTION_KEY"],
+        required_external_configuration: vec![
+            "CITADEL_SECRETS_ENCRYPTION_KEY",
+            "CITADEL_CORE_AGENT_PRIVATE_KEY_PATH",
+        ],
         recovery_files: vec!["recovery/jwtsecret".into()],
     };
     write_json(&root.join("manifest.json"), &manifest)
@@ -219,7 +379,21 @@ async fn recovery_bundle_detects_database_tampering_before_restore() {
         dump.canonicalize().unwrap()
     );
 
-    tokio::fs::write(&key, b"tampered-key").await.unwrap();
+    let stale = root.join("recovery/agent/signing-key");
+    tokio::fs::create_dir(root.join("recovery/agent"))
+        .await
+        .unwrap();
+    tokio::fs::write(&stale, [4; 32]).await.unwrap();
+    assert!(
+        validate_recovery_bundle(&root)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("CITADEL_CORE_AGENT_PRIVATE_KEY_PATH")
+    );
+    tokio::fs::remove_file(stale).await.unwrap();
+
+    tokio::fs::write(&key, [b'k'; 32]).await.unwrap();
     assert!(
         validate_recovery_bundle(&root)
             .await
@@ -227,7 +401,7 @@ async fn recovery_bundle_detects_database_tampering_before_restore() {
             .to_string()
             .contains("does not match")
     );
-    tokio::fs::write(&key, b"original-key").await.unwrap();
+    tokio::fs::write(&key, [b'j'; 32]).await.unwrap();
     tokio::fs::write(&dump, b"PGDMPtampered").await.unwrap();
     let error = validate_recovery_bundle(&root).await.unwrap_err();
     assert!(error.to_string().contains("does not match"));

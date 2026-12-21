@@ -166,6 +166,10 @@ For port **465** with implicit TLS, use:
 smtp://<username>:<password>@<smtp-host>:465/?from=alerts@example.com&to=ops@example.com&encryption=ImplicitTLS
 ```
 
+The packaged Shoutrrr 0.22.1 client can continue without encryption if
+the server does not offer STARTTLS. Keep `requirestarttls=yes` on port 587
+to stop delivery in that case. Keep certificate verification enabled.
+
 Use the port and authentication method specified by your provider. Add
 `&auth=Login` if it requires LOGIN authentication. Separate multiple recipients
 with commas: `to=ops@example.com,oncall@example.com`.
@@ -173,7 +177,7 @@ with commas: `to=ops@example.com,oncall@example.com`.
 URL-encode credentials before inserting them: a username of `alerts@example.com`
 becomes `alerts%40example.com`, and a password containing `#` uses `%23`.
 
-See the [SMTP reference](https://github.com/nicholas-fedor/shoutrrr/blob/v0.19.0/docs/services/email/smtp/index.md)
+See the [SMTP reference](https://github.com/nicholas-fedor/shoutrrr/blob/v0.22.1/docs/services/email/smtp/index.md)
 for additional authentication and sender options.
 
 ![Citadel notification channel dialog with Email selected and an example SMTP URL](../../../public/screenshots/notification-channel-email.png)
@@ -232,7 +236,7 @@ parameters would be interpreted as notification options.
 
 The bundled sender uses workflow webhooks. Replace existing legacy
 `teams://group@tenant/...` configurations with this format. See the
-[Teams reference](https://github.com/nicholas-fedor/shoutrrr/blob/v0.19.0/docs/services/chat/teams/index.md)
+[Teams reference](https://github.com/nicholas-fedor/shoutrrr/blob/v0.22.1/docs/services/chat/teams/index.md)
 for a complete conversion example.
 
 Test the channel, confirm the workflow posts the message, then save and assign it.
@@ -281,7 +285,7 @@ In Telegram:
    public channel. An invite link is not a chat ID.
 
 For help finding IDs, follow the
-[Telegram setup reference](https://github.com/nicholas-fedor/shoutrrr/blob/v0.19.0/docs/services/chat/telegram/index.md).
+[Telegram setup reference](https://github.com/nicholas-fedor/shoutrrr/blob/v0.22.1/docs/services/chat/telegram/index.md).
 Give the bot permission to post in the destination.
 
 In Citadel:
@@ -358,7 +362,7 @@ generic://hooks.example.com/citadel/alerts?template=json
 
 The JSON template sends `title` and `message` fields. Confirm the receiver accepts
 this payload; an arbitrary webhook may require different fields or headers. See
-[Generic webhook options](https://github.com/nicholas-fedor/shoutrrr/blob/v0.19.0/docs/services/specialized/generic/index.md)
+[Generic webhook options](https://github.com/nicholas-fedor/shoutrrr/blob/v0.22.1/docs/services/specialized/generic/index.md)
 for customization.
 
 ## Supported Channel Types

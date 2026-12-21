@@ -210,27 +210,39 @@ operations and permissions.
 
 ## Rotate enrollment
 
-Generate a new enrollment token when:
+For a Platform or Build Pool that has never enrolled, generate a fresh token
+if the previous one expired or you lost the command. Ordinary enrollment
+tokens are single-use and expire after 24 hours. **Generating a token does
+not invalidate earlier unused tokens.** If one was exposed, [revoke access](#revoke-access)
+before issuing a replacement.
 
-- the first token expired before use
-- the token was copied to the wrong place
-- the platform was created but the agent was never enrolled
-
-Creating a new token does not rotate an already enrolled agent identity. For an enrolled agent, keep the persistent data volume.
+For an enrolled Agent, keep the persistent data volume. Starting it with a
+different token can reset its local identity. See [Reconnects](#reconnects).
 
 ## Revoke access
 
-Use revoke when the agent identity should no longer connect.
+Revocation invalidates outstanding enrollment tokens for the target. If an
+ordinary Agent is already bound, it also revokes that identity, disconnects
+the active session and blocks reconnects.
 
-Revoking:
+| Target | API operation | Required permission |
+| --- | --- | --- |
+| Platform | `POST /api/v1/platforms/{id}/edge/revoke` | Write |
+| Build Pool | `POST /api/v1/buildAgentPools/{id}/edge/revoke` | Execute |
 
-- marks the Edge Agent binding as revoked
-- disconnects the active session
-- prevents reconnect with the stored identity
+Check the target after revocation. If it never enrolled, you can issue a
+new token on the same target. If the binding shows **Revoked**, create a new
+Platform or Build Pool and use a fresh Agent volume.
 
-Revocation prevents issuing another enrollment token for the same ordinary
-Platform or Build Pool. Use a new target for a replacement. Preserve any
-existing configuration and data before retiring the old target.
+**Reusing the same Docker daemon on a replacement Platform** requires an
+extra step. The old Platform still owns the daemon registration after
+revocation. Preserve its configuration and data, review dependent workloads
+and backups, and retire the old Platform before enrolling the replacement.
+Deleting a Platform removes its inventory and can be blocked by dependencies.
+If you cannot retire it safely, stop and resolve those dependencies first.
+
+A replacement Build Pool can enroll on the same daemon once the old pool's
+binding is revoked. Leave any separate Platform registration in place.
 
 ## Troubleshooting
 
@@ -240,7 +252,11 @@ Check that the agent container is running and can reach `CITADEL_CORE_URL`. Comm
 
 `Enrollment token is rejected`
 
-The token may be expired, already used, copied incorrectly, or revoked. Generate a new token and restart the agent with the new value.
+For a first enrollment, check the target and token. If the token expired,
+[generate a replacement](#rotate-enrollment) and recreate the Agent with it.
+For an enrolled Agent, [check its saved identity](#reconnects)
+before changing the token. A [revoked binding](#revoke-access) requires a new
+Platform or Build Pool.
 
 `Agent reconnects as a new install`
 

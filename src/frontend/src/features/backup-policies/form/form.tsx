@@ -311,9 +311,9 @@ export function BackupPolicyForm({
                         <div className="min-w-0">
                           <div className="text-sm font-medium">Offline recovery</div>
                           <p className="text-xs text-muted-foreground">
-                            The backup includes a PostgreSQL logical dump and file-backed recovery keys. Keys supplied
-                            through external configuration are recorded in the manifest and must be preserved
-                            separately. Restore while Citadel Core is stopped.
+                            The backup includes a PostgreSQL dump and keys managed in the data volume. The manifest
+                            lists external settings by name only. Save external keys, including any custom Direct Agent
+                            signing key, separately. Stop Citadel Core before restoring.
                           </p>
                         </div>
                       </div>

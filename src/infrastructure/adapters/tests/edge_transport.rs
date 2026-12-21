@@ -25,6 +25,8 @@ use uuid::Uuid;
 const CAPABILITIES: &str =
     r#"{"commands":["platform.checkHealth","containers.list","containers.logs"]}"#;
 
+const BUILD_CAPABILITIES: &str = r#"{"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}"#;
+
 async fn setup() -> (PgPool, PostgresEdgeStore, EdgeTarget) {
     let url =
         std::env::var("CITADEL_EXECUTION_DATABASE_URL").expect("CITADEL_EXECUTION_DATABASE_URL");
@@ -34,11 +36,24 @@ async fn setup() -> (PgPool, PostgresEdgeStore, EdgeTarget) {
         .connect(&url)
         .await
         .unwrap();
-    let target = EdgeTarget::platform(Uuid::now_v7());
-    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'EdgeAgent',0,0,0,$2,0,'{\"$type\":\"DockerStandalone\"}','Offline',0)")
-        .bind(target.resource_id).bind(format!("edge-{}", target.resource_id)).execute(&pool).await.unwrap();
+    let target = platform_target(&pool).await;
     (pool.clone(), PostgresEdgeStore::new(pool), target)
 }
+
+async fn platform_target(pool: &PgPool) -> EdgeTarget {
+    let target = EdgeTarget::platform(Uuid::now_v7());
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'EdgeAgent',0,0,0,$2,0,'{\"$type\":\"DockerStandalone\"}','Offline',0)")
+        .bind(target.resource_id).bind(format!("edge-{}", target.resource_id)).execute(pool).await.unwrap();
+    target
+}
+
+async fn build_pool_target(pool: &PgPool) -> EdgeTarget {
+    let builder = EdgeTarget::build_pool(Uuid::now_v7());
+    sqlx::query("INSERT INTO buildagentpools(id,name,normalizedname,createdbyactorid,provider,providerspec) VALUES($1,$2,$2,$3,'SelfManagedVm','{\"$type\":\"SelfManagedVm\",\"connectionMode\":\"EdgeAgent\"}')")
+        .bind(builder.resource_id).bind(builder.resource_id.to_string()).bind(SYSTEM_ACTOR_ID).execute(pool).await.unwrap();
+    builder
+}
+
 fn enrollment(token: String, key: &SigningKey, daemon: String) -> EnrollmentRequest {
     EnrollmentRequest {
         enrollment_token: token,
@@ -49,6 +64,15 @@ fn enrollment(token: String, key: &SigningKey, daemon: String) -> EnrollmentRequ
         ..Default::default()
     }
 }
+
+fn build_capable_enrollment(token: String, daemon: String) -> EnrollmentRequest {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    let mut request = enrollment(token, &SigningKey::from_bytes(&bytes).unwrap(), daemon);
+    request.capabilities_json = BUILD_CAPABILITIES.into();
+    request
+}
+
 fn envelope(body: agent_envelope::Body) -> AgentEnvelope {
     AgentEnvelope {
         body: Some(body),
@@ -160,9 +184,7 @@ async fn manager_inventory_pins_cluster_and_rejects_identity_changes() {
 async fn platform_and_build_pool_can_share_a_daemon_in_either_enrollment_order() {
     for builder_first in [false, true] {
         let (pool, store, platform) = setup().await;
-        let builder = EdgeTarget::build_pool(Uuid::now_v7());
-        sqlx::query("INSERT INTO buildagentpools(id,name,normalizedname,createdbyactorid,provider,providerspec) VALUES($1,$2,$2,$3,'SelfManagedVm','{\"$type\":\"SelfManagedVm\",\"connectionMode\":\"EdgeAgent\"}')")
-            .bind(builder.resource_id).bind(builder.resource_id.to_string()).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
+        let builder = build_pool_target(&pool).await;
         let daemon = Uuid::now_v7().to_string();
         let targets = if builder_first {
             [&builder, &platform]
@@ -175,11 +197,7 @@ async fn platform_and_build_pool_can_share_a_daemon_in_either_enrollment_order()
                 .create_enrollment(target, SYSTEM_ACTOR_ID)
                 .await
                 .unwrap();
-            let mut bytes = [0; 32];
-            getrandom::fill(&mut bytes).unwrap();
-            let key = SigningKey::from_bytes(&bytes).unwrap();
-            let mut request = enrollment(token, &key, daemon.clone());
-            request.capabilities_json = serde_json::json!({"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}).to_string();
+            let request = build_capable_enrollment(token, daemon.clone());
             let binding = store.enroll(&request).await.unwrap();
             assert_eq!(&binding.target, target);
             let (session, _receiver) = registry.register(target.clone(), binding.agent_id).unwrap();
@@ -224,7 +242,7 @@ async fn build_pool_enrollment_requires_build_capabilities_and_preserves_pool_id
         store.enroll(&request).await.is_err(),
         "ordinary capabilities are insufficient for a builder"
     );
-    request.capabilities_json = serde_json::json!({"commands":["platform.checkHealth","containers.list","containers.logs","images.build","images.push","images.checkBuildHost"]}).to_string();
+    request.capabilities_json = BUILD_CAPABILITIES.into();
     let binding = store.enroll(&request).await.unwrap();
     assert_eq!(binding.target, target);
     assert!(binding.target.platform_id.is_nil());
@@ -1055,6 +1073,60 @@ async fn persisted_edge_platform_routes_deployment_apply_without_using_local_doc
             .await
             .is_err()
     );
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn revoking_pending_tokens_allows_retry_but_revoking_a_binding_requires_a_new_target() {
+    use citadel_adapters::persistence::postgres::platforms::deletion::PostgresPlatformDeletionRepository;
+    use citadel_adapters::persistence::postgres::platforms::edge::store::EdgeStoreError;
+    use citadel_platforms::deletion::PlatformDeletionRepository;
+    use citadel_primitives::ActorId;
+
+    let (pool, store, platform) = setup().await;
+    for (target, replacement) in [
+        (platform.clone(), platform_target(&pool).await),
+        (
+            build_pool_target(&pool).await,
+            build_pool_target(&pool).await,
+        ),
+    ] {
+        let issue = |target| store.create_enrollment(target, SYSTEM_ACTOR_ID);
+        let (_, pending, _) = issue(&target).await.unwrap();
+        store.revoke(&target).await.unwrap();
+        let daemon = Uuid::now_v7().to_string();
+        let mut request = build_capable_enrollment(pending, daemon.clone());
+        assert!(matches!(
+            store.enroll(&request).await,
+            Err(EdgeStoreError::Unauthorized)
+        ));
+
+        request.enrollment_token = issue(&target).await.unwrap().1;
+        let original = store.enroll(&request).await.unwrap();
+        store.revoke(&target).await.unwrap();
+        assert!(matches!(
+            issue(&target).await,
+            Err(EdgeStoreError::Unauthorized)
+        ));
+
+        let (_, fresh, _) = issue(&replacement).await.unwrap();
+        let replacement_request = build_capable_enrollment(fresh, daemon);
+        if target == platform {
+            // Revocation keeps the daemon registered to the original Platform.
+            assert!(matches!(
+                store.enroll(&replacement_request).await,
+                Err(EdgeStoreError::Unauthorized)
+            ));
+            PostgresPlatformDeletionRepository::new(pool.clone())
+                .delete(ActorId::new(SYSTEM_ACTOR_ID), &[platform.platform_id])
+                .await
+                .unwrap();
+        }
+        let enrolled = store.enroll(&replacement_request).await.unwrap();
+        assert_eq!(enrolled.target, replacement);
+        assert_ne!(enrolled.agent_id, original.agent_id);
+    }
     pool.close().await;
 }
 

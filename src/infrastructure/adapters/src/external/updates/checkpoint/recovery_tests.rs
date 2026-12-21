@@ -43,12 +43,6 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         .unwrap();
     let instance = Uuid::now_v7();
     let mut f = Fixture::new(instance);
-    use base64::Engine;
-    std::fs::write(
-        f.root.path().join("keys/secret-encryption-key"),
-        base64::engine::general_purpose::STANDARD.encode([7; 32]),
-    )
-    .unwrap();
     f.operation.plan.source.catalog_sha256 =
         citadel_database::MigrationRunner::catalog_sha256().unwrap();
     f.operation.plan.target.catalog_sha256 = f.operation.plan.source.catalog_sha256.clone();

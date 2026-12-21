@@ -245,7 +245,14 @@ impl ServerComponents {
             alert_deliveries,
         } = alerts::build(config, &runtime, &entitlements);
         let scripts = scripts::build(config, &runtime, &identity, &entitlements, &alert_store)?;
-        let backups = backups::build(config, &runtime, &identity, &git_execution, &entitlements)?;
+        let backups = backups::build(
+            config,
+            &runtime,
+            &identity,
+            agent_setup_context.signer.clone(),
+            &git_execution,
+            &entitlements,
+        )?;
         let copy_hub = realtime_hub.clone();
         let copies = Arc::new(citadel_resource_copies::CopyService::new(
             Arc::new(citadel_adapters::persistence::postgres::resource_copies::PostgresCopyRepository::new(pool.clone())),

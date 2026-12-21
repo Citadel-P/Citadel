@@ -1,4 +1,5 @@
 use super::files::*;
+use super::keys::{RecoveryAssets, copy_recovery_assets};
 use super::postgres::*;
 use super::recovery::{DatabaseManifest, RecoveryManifest};
 use crate::persistence::postgres::backups::instance_identity::{existing_instance_id, instance_id};
@@ -27,14 +28,6 @@ pub struct PgDumpSystemBackupBuilder {
     recovery_assets: Option<RecoveryAssets>,
     source_core_version: String,
     expected_instance: Option<Uuid>,
-}
-
-/// File-backed keys are archived; explicitly configured keys stay external.
-#[derive(Clone)]
-pub struct RecoveryAssets {
-    pub core_data_path: PathBuf,
-    pub jwt_key_is_external: bool,
-    pub encryption_key_is_external: bool,
 }
 
 impl PgDumpSystemBackupBuilder {
@@ -147,6 +140,14 @@ impl PgDumpSystemBackupBuilder {
         };
         let dump_tool_version_num =
             super::verify_backup_tools(&self.pg_dump, &self.pg_restore, cancellation).await?;
+        let assets = self.recovery_assets.as_ref().ok_or_else(|| {
+            BackupError::Validation("System backup key sources are not configured.".into())
+        })?;
+        if assets.is_checkpoint() != self.expected_instance.is_some() {
+            return Err(BackupError::Validation(
+                "Agent signing key source does not match the backup operation.".into(),
+            ));
+        }
         let instance_id = match self.expected_instance {
             Some(expected) => {
                 let read = existing_instance_id(&self.pool);
@@ -206,13 +207,8 @@ impl PgDumpSystemBackupBuilder {
             "database/citadel.dump".to_owned(),
             sha256_file(&dump).await?,
         );
-        let (recovery_files, required_external_configuration) = match &self.recovery_assets {
-            Some(assets) => copy_recovery_assets(assets, directory, &mut checksums).await?,
-            None => (
-                vec![],
-                vec!["CITADEL_JWT_KEY", "CITADEL_SECRETS_ENCRYPTION_KEY"],
-            ),
-        };
+        let (recovery_files, required_external_configuration) =
+            copy_recovery_assets(assets, directory, &mut checksums).await?;
         let manifest = RecoveryManifest {
             format_version: 2,
             product: "citadel",
@@ -237,48 +233,6 @@ impl PgDumpSystemBackupBuilder {
         write_json(&directory.join("checksums.json"), &checksums).await?;
         Ok(())
     }
-}
-
-pub(super) const RECOVERY_FILES: &[&str] = &[
-    "recovery/jwtsecret",
-    "recovery/secret-encryption-key",
-    "recovery/agent/signing-key",
-];
-
-pub(super) async fn copy_recovery_assets(
-    assets: &RecoveryAssets,
-    directory: &Path,
-    checksums: &mut BTreeMap<String, String>,
-) -> Result<(Vec<String>, Vec<&'static str>), BackupError> {
-    let mut files = Vec::new();
-    let mut external = Vec::new();
-    for (name, setting, configured) in [
-        ("jwtsecret", "CITADEL_JWT_KEY", assets.jwt_key_is_external),
-        (
-            "secret-encryption-key",
-            "CITADEL_SECRETS_ENCRYPTION_KEY",
-            assets.encryption_key_is_external,
-        ),
-        ("agent/signing-key", "", false),
-    ] {
-        if configured {
-            external.push(setting);
-            continue;
-        }
-        let root = assets.core_data_path.canonicalize().map_err(storage)?;
-        let source = checked_bundle_file(&root, name).await?;
-        let relative = format!("recovery/{name}");
-        let target = directory.join(&relative);
-        ensure_private_root(target.parent().expect("recovery subdirectory")).await?;
-        let bytes = read_recovery_file(&source, MAX_RECOVERY_KEY_BYTES).await?;
-        tokio::fs::write(&target, bytes.as_slice())
-            .await
-            .map_err(storage)?;
-        set_private_file(&target)?;
-        checksums.insert(relative.clone(), sha256_file(&target).await?);
-        files.push(relative);
-    }
-    Ok((files, external))
 }
 
 impl CitadelSystemBackupBuilder for PgDumpSystemBackupBuilder {

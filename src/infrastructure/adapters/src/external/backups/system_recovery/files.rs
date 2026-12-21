@@ -86,11 +86,19 @@ pub(super) async fn sha256_file(path: &Path) -> Result<String, BackupError> {
         }
         hash.update(&buffer[..read]);
     }
+    Ok(hex_digest(hash))
+}
+
+pub(super) fn sha256_bytes(bytes: &[u8]) -> String {
+    hex_digest(Sha256::new().chain_update(bytes))
+}
+
+fn hex_digest(hash: Sha256) -> String {
     let mut result = String::with_capacity(64);
     for byte in hash.finalize() {
         write!(&mut result, "{byte:02x}").expect("writing to a String cannot fail");
     }
-    Ok(result)
+    result
 }
 
 pub(super) async fn write_json(path: &Path, value: &impl Serialize) -> Result<(), BackupError> {
