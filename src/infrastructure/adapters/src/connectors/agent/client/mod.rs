@@ -231,7 +231,7 @@ pub struct AgentBinaryExecOutput {
 #[derive(Clone)]
 pub struct AgentRequestSigner {
     audience: [u8; 32],
-    key: std::sync::Arc<std::sync::RwLock<SigningKey>>,
+    key: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SigningKey>>>,
     path: Option<std::sync::Arc<std::path::PathBuf>>,
 }
 
@@ -316,9 +316,20 @@ impl AgentRequestSigner {
         })?;
         Ok(Self {
             audience: [0; 32],
-            key: std::sync::Arc::new(std::sync::RwLock::new(key)),
+            key: std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(key))),
             path: None,
         })
+    }
+
+    // Allocation identity changes at key publication. Weak references prevent
+    // address reuse without extending the lifetime of retired key material.
+    fn generation(&self) -> std::sync::Weak<SigningKey> {
+        std::sync::Arc::downgrade(
+            &self
+                .key
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     #[must_use]
@@ -364,7 +375,7 @@ impl AgentRequestSigner {
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             fs::rename(&temporary, path.as_ref())?;
-            *key = next;
+            *key = std::sync::Arc::new(next);
             Ok::<_, std::io::Error>(
                 base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
             )
@@ -617,6 +628,24 @@ impl AgentClient {
         address: &str,
         agent_id: uuid::Uuid,
     ) -> Result<Self, RuntimeCapabilityError> {
+        self.select_address(address, agent_id, None)
+    }
+
+    /// Construct clients for one registration snapshot. Lazily read native roots
+    /// once, without retaining them across refreshes or sharing TLS connections.
+    pub fn address_batch(
+        &self,
+    ) -> impl Fn(&str, uuid::Uuid) -> Result<Self, RuntimeCapabilityError> + '_ {
+        let roots = std::sync::OnceLock::new();
+        move |address, id| self.select_address(address, id, Some(&roots))
+    }
+
+    fn select_address(
+        &self,
+        address: &str,
+        agent_id: uuid::Uuid,
+        roots: Option<&std::sync::OnceLock<ClientTlsConfig>>,
+    ) -> Result<Self, RuntimeCapabilityError> {
         let _iteration = citadel_runtime::runtime_metrics::RuntimeWork::AgentConnect.start();
         let address = validate_address(address, self.allow_insecure)?;
         if self.address == address
@@ -624,10 +653,11 @@ impl AgentClient {
         {
             return Ok(self.clone());
         }
-        let endpoint = agent_endpoint(
+        let endpoint = agent_endpoint_with_roots(
             &address,
             self.operation_timeout,
             self.ca_certificate.as_deref(),
+            roots,
         )?;
         citadel_runtime::runtime_metrics::RuntimeWork::AgentChannelCreated.units(1);
         Ok(Self {
@@ -2694,11 +2724,41 @@ fn agent_endpoint(
     timeout: Duration,
     ca: Option<&[u8]>,
 ) -> Result<Endpoint, RuntimeCapabilityError> {
+    agent_endpoint_with_roots(address, timeout, ca, None)
+}
+
+fn native_trust() -> ClientTlsConfig {
+    // Match Tonic's native-root path. Let Tonic handle an empty store
+    // (including its fail-closed error), even when a private CA is present.
+    let native = rustls_native_certs::load_native_certs();
+    if !native.errors.is_empty() {
+        tracing::debug!(
+            errors = native.errors.len(),
+            "Some native TLS certificates could not be read"
+        );
+    }
+    if native.certs.is_empty() {
+        return ClientTlsConfig::new().with_native_roots();
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(native.certs);
+    ClientTlsConfig::new().trust_anchors(roots.roots)
+}
+
+fn agent_endpoint_with_roots(
+    address: &str,
+    timeout: Duration,
+    ca: Option<&[u8]>,
+    roots: Option<&std::sync::OnceLock<ClientTlsConfig>>,
+) -> Result<Endpoint, RuntimeCapabilityError> {
     let mut endpoint = Endpoint::from_shared(address.to_owned())
         .map_err(|error| invalid_address(error.to_string()))?
         .connect_timeout(timeout);
     if address.starts_with("https://") {
-        let mut tls = ClientTlsConfig::new().with_native_roots();
+        let mut tls = match roots {
+            Some(batch) => batch.get_or_init(native_trust).clone(),
+            None => ClientTlsConfig::new().with_native_roots(),
+        };
         // The URI includes brackets for IPv6. Rustls verifies the bare IP.
         if let Some(host) = endpoint.uri().host().filter(|h| h.starts_with('[')) {
             tls = tls.domain_name(host.trim_matches(['[', ']']));

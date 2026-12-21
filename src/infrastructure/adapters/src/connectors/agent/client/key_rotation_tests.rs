@@ -23,9 +23,11 @@ fn rotation_persists_restricted_key_and_updates_every_signer_clone() {
     let signer = AgentRequestSigner::load_or_create(&path).unwrap();
     let clone = signer.clone().for_agent(uuid::Uuid::now_v7());
     let previous = signer.public_key_base64();
+    let generation = signer.generation();
     let public = signer.rotate().unwrap();
     assert_ne!(public, previous);
     assert_eq!(clone.public_key_base64(), public);
+    assert!(!generation.ptr_eq(&signer.generation()));
     assert_eq!(
         AgentRequestSigner::from_file(&path)
             .unwrap()
@@ -68,8 +70,10 @@ fn rotation_persists_restricted_key_and_updates_every_signer_clone() {
 fn rotation_without_durable_storage_does_not_change_the_active_key() {
     let signer = AgentRequestSigner::from_bytes(&[11; 32]).unwrap();
     let before = signer.public_key_base64();
+    let generation = signer.generation();
     assert!(signer.rotate().is_err());
     assert_eq!(before, signer.public_key_base64());
+    assert!(generation.ptr_eq(&signer.generation()));
 }
 
 #[test]
@@ -79,9 +83,11 @@ fn rotation_write_failure_preserves_the_active_and_persisted_key() {
     let signer = AgentRequestSigner::load_or_create(&root.join("signing-key")).unwrap();
     let clone = signer.clone();
     let before = signer.public_key_base64();
+    let generation = signer.generation();
     fs::rename(&root, &moved).unwrap();
     assert!(signer.rotate().is_err());
     assert_eq!(clone.public_key_base64(), before);
+    assert!(generation.ptr_eq(&signer.generation()));
     assert_eq!(
         AgentRequestSigner::from_file(&moved.join("signing-key"))
             .unwrap()

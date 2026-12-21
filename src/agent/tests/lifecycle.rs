@@ -251,6 +251,13 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
     .unwrap();
     let address = format!("https://localhost:{port}");
     assert!(core.for_address(&address, id, &stop).await.is_err());
+    assert!(
+        core.address_batch()(&address, id)
+            .unwrap()
+            .list_containers(&stop)
+            .await
+            .is_err()
+    );
     let ca = std::fs::read(fixture.0.join("cert.pem")).unwrap();
     let core = core.with_ca_certificate(Some(ca.into())).unwrap();
     assert!(
@@ -260,6 +267,29 @@ async fn direct_tls_serves_health_and_rejects_untrusted_clients() {
     assert!(core.at_address("https://[::1]:9000", id).is_ok());
     assert!(
         core.for_address(&format!("https://127.0.0.1:{port}"), id, &stop)
+            .await
+            .is_err()
+    );
+    // A registration refresh can share native trust, never the peer name,
+    // target audience or insecure transport policy.
+    let resolve = core.address_batch();
+    assert!(resolve(&format!("http://localhost:{port}"), id).is_err());
+    let client = resolve(&address, id).unwrap();
+    assert_eq!(
+        client.list_containers(&stop).await.unwrap()[0].id,
+        "tls-fixture"
+    );
+    assert!(
+        resolve(&format!("https://127.0.0.1:{port}"), id)
+            .unwrap()
+            .list_containers(&stop)
+            .await
+            .is_err()
+    );
+    assert!(
+        resolve(&address, uuid::Uuid::now_v7())
+            .unwrap()
+            .list_containers(&stop)
             .await
             .is_err()
     );

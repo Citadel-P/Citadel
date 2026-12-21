@@ -292,7 +292,15 @@ Core sends binary gRPC metadata with an 8-byte timestamp, 16-byte nonce,
 The Agent accepts a timestamp skew of ±60 seconds. Replay protection is atomic,
 retains nonces through the last accepted timestamp second, and is capped at
 65,536 entries. A full cache rejects new requests rather than evicting a nonce
-that could still be replayed.
+that could still be replayed. Expiry buckets use the signed timestamp, so an
+out-of-order request cannot shorten another nonce’s lifetime. A lookup removes
+only expired buckets.
+
+When a Platform registry refresh builds multiple Direct HTTPS clients, Core
+loads the native trust roots once for that batch. Each new channel applies
+its own endpoint name and the configured private CA. Existing channels keep
+their original trust configuration. Restart Core to pick up changed roots on
+all connections. No verification result is shared across targets.
 
 The Direct listener admits eight openings at once. Up to 16 more can wait
 for 500 ms before the Agent returns `ResourceExhausted`. Waiting counts
@@ -302,8 +310,11 @@ The permit covers opening authentication only.
 For Direct Platform health, Core signs the opening of a bidirectional
 `StreamHealth` RPC. Each request triggers a fresh Docker health check.
 Core keeps one probe outstanding per registered client and discards the
-stream if a probe fails or is cancelled. The Agent ends a stream after
-60 probes or 15 seconds without a request. The next probe opens a fresh
+stream if a probe fails or is cancelled. A successful signing key replacement
+changes the in-memory identity shared by client clones. Core discards late
+health replies from the previous identity and signs a new stream opening.
+A failed replacement leaves the current identity intact. The Agent ends a
+stream after 60 probes or 15 seconds without a request. The next probe opens a fresh
 stream. Core retains its five-second cadence, two-second probe timeout,
 two successes for recovery and three failures for loss of health.
 
@@ -351,7 +362,10 @@ Both messages are map-free. Core checks the echoed 8-byte timestamp and fresh
   binding. The fingerprint is SHA-256 of all 1,344 public key bytes.
 - Reconnect requires the stored protocol, fingerprint, public key and target
   identity to agree. Core verifies the proof against the enrolled key before
-  replacing any active session.
+  replacing any active session. The Agent reuses the fingerprint verified
+  against its private key at startup. A reconnect skips replacing an unchanged
+  identity file when the stored bytes still match and Unix permissions are
+  private. Missing files and relaxed permissions trigger atomic replacement.
 
 Ordinary Edge and Edge Build Pool enroll once and persist a private key and
 identity file. Keep both files across restarts. Corrupt state fails startup and

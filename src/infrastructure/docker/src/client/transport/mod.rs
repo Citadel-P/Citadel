@@ -365,9 +365,9 @@ impl DockerClient {
         let _iteration = citadel_runtime::runtime_metrics::RuntimeWork::DockerPing.start();
         let response = self.send_unversioned("/_ping").await?;
         let body = bounded_body(response, 64).await?;
-        let ping = String::from_utf8_lossy(&body).trim().to_owned();
-        if ping != "OK" {
-            return Err(DockerError::InvalidPing(ping));
+        let ping = String::from_utf8_lossy(&body);
+        if ping.trim() != "OK" {
+            return Err(DockerError::InvalidPing(ping.trim().to_owned()));
         }
         Ok(())
     }

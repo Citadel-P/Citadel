@@ -251,6 +251,76 @@ commands with `CITADEL_TEST_HYBRID_TLS=1`. This test-only provider allows just
 `X25519MLKEM768` so a successful handshake proves that neither peer needed
 fallback. Keep the exact filters and run each in its own process.
 
+The isolated Direct socket test uses the OpenSSL CLI, disposable loopback
+listeners and a simulated Docker daemon. It exercises a single inventory RPC
+with a dedicated HTTP/2 sender. It checks concurrent startup, cross-socket
+rejection, TLS termination and reconnect. Run the signed comparison with
+
+```bash
+SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 CITADEL_COMPARE_SIGNED=1 cargo test --release --locked -p citadel-agent --lib direct::binding_test::physical_connection_binding -- --exact --nocapture
+```
+
+The signed sample uses the current Agent client after a warmup call.
+The experimental sample includes connection establishment, one Core
+proof and one independently signed Agent acceptance. The Agent identity
+is provisioned in the fixture. The test rejects a TLS endpoint that
+returns HTTP success and echoes Core’s signature.
+Both issue 1,024 volume-name requests in batches of 16. The experiment
+has a separate test listener and gate. Timings are diagnostic and cannot
+establish production latency, memory consumption or authorization coverage.
+
+For a baseline comparison, use a separate checkout of `e6ec2309` and build
+the same test there. Copy only the binding test module, its registration and
+the shared test TLS module declaration in
+`src/agent/src/direct/mod.rs`, the Agent dev dependencies and lockfile,
+and the new transcript function and export in `citadel-agent-auth`.
+Keep the baseline listener, verifier, health code and signing client unchanged.
+In the baseline fixture only, replace `crate::app::tls_acceptor` with
+`RustlsAcceptor::new`, use the default `RustlsAcceptor` type without the
+`NoDelayAcceptor` parameter and remove its unused import. This reproduces
+the baseline listener’s default TCP behavior.
+Use the separate executable paths printed by Cargo after `Running unittests`.
+
+```bash
+python3 test/performance/measure-direct-auth.py "$BASELINE_BINARY" "$CANDIDATE_BINARY"
+```
+
+The runner warms both executables, alternates build order across five runs
+and reports median elapsed time, throughput and per-run latency percentiles.
+Each binary runs its signed case first. Only the candidate contributes to
+the experimental series. A failed call fails the run.
+
+#### Direct fleet health
+
+Run the following loop with the OpenSSL CLI available. Each process runs
+121 rounds with four concurrent probes, using a distinct loopback TLS
+listener, audience, signed client and Docker client per target. The test
+checks three signed openings per target and one Docker ping per probe.
+
+```bash
+for size in 1 10 100; do
+  SQLX_OFFLINE=true CITADEL_TEST_HYBRID_TLS=1 CITADEL_TEST_FLEET_SIZE="$size" \
+    cargo test --release --locked -p citadel-agent --lib direct::fleet_test::signed_health -- --ignored --exact --nocapture
+done
+```
+
+The default five-second interval takes about ten minutes per size.
+Set `CITADEL_TEST_ACCELERATED=1` for back-to-back rounds. This measures
+stream renewal under load and cannot estimate idle CPU. All listeners
+share a mock Docker endpoint and run in the test process alongside the
+clients. Process memory therefore includes both sides and excludes the
+Core scheduler, database and real Docker daemons.
+
+On Linux, pass the release test executable from Cargo’s `Running unittests`
+line to the sampler. It records process RSS, file descriptors and CPU
+seconds per minute between seconds 30 and 590. Use `--size 100` to run a
+single size. The accelerated mode reports sampled peak RSS only.
+
+```bash
+python3 test/performance/measure-direct-fleet.py "$CANDIDATE_BINARY"
+python3 test/performance/measure-direct-fleet.py "$CANDIDATE_BINARY" --accelerated
+```
+
 The [proxy comparisons](../docs/security/cryptographic-inventory/migration.md#r-08)
 used a separate disposable harness. Record the negotiated group on each TLS
 hop and use distinct daemon identities for concurrent Edge enrollments.

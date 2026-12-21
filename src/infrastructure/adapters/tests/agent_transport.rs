@@ -283,6 +283,30 @@ async fn health_uses_the_signed_health_rpc_without_inventory_handshakes() {
 }
 
 #[tokio::test]
+async fn health_stream_reopens_only_after_successful_rotation() {
+    let (address, _, openings, stop) = start_fixture(HandshakeBehavior::FailOnce).await;
+    let _guard = stop.drop_guard();
+    let dir = tempfile::tempdir().unwrap();
+    let active = dir.path().join("active");
+    let moved = dir.path().join("moved");
+    let signer = AgentRequestSigner::load_or_create(&active.join("signing-key")).unwrap();
+    let client = AgentClient::connect(&address, signer.clone(), Duration::from_secs(2), true)
+        .await
+        .unwrap();
+    let token = CancellationToken::new();
+    client.probe(&token).await.unwrap();
+    std::fs::rename(&active, &moved).unwrap();
+    assert!(signer.rotate().is_err());
+    client.clone().probe(&token).await.unwrap();
+    assert_eq!(openings.lock().await.len(), 1);
+    std::fs::rename(&moved, &active).unwrap();
+    signer.rotate().unwrap();
+    client.probe(&token).await.unwrap();
+    client.clone().probe(&token).await.unwrap();
+    assert_eq!(openings.lock().await.len(), 2);
+}
+
+#[tokio::test]
 async fn retries_unavailable_with_a_fresh_signed_nonce() {
     let (address, attempts, nonces, server_cancellation) =
         start_fixture(HandshakeBehavior::FailOnce).await;

@@ -1,11 +1,15 @@
 //! Direct transport and protobuf boundaries over the shared local runtime.
 mod auth;
+#[cfg(test)]
+mod binding_test;
 mod build_admission;
 mod container_config;
 mod container_mapping;
 mod containers;
 mod data_admission;
 mod deployments;
+#[cfg(test)]
+mod fleet_test;
 mod image_builds;
 mod images;
 mod networks;
@@ -17,6 +21,9 @@ mod stacks;
 mod swarm;
 mod swarm_mapping;
 mod swarm_spec;
+#[cfg(test)]
+#[path = "../../tests/support/tls.rs"]
+mod test_tls;
 mod updates;
 mod volumes;
 

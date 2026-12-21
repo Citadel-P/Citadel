@@ -23,7 +23,7 @@ use axum::{
 };
 use axum_server::{
     Handle,
-    accept::Accept,
+    accept::{Accept, NoDelayAcceptor},
     tls_rustls::{RustlsAcceptor, RustlsConfig},
 };
 use citadel_platforms::edge_management::IngressTransport;
@@ -225,10 +225,10 @@ pub fn panic_response(_error: Box<dyn std::any::Any + Send + 'static>) -> Respon
 /// Capture the completed handshake once per socket, before HTTP/2 multiplexing.
 /// Forwarded headers cannot supply or override this evidence.
 #[derive(Clone)]
-struct ObservedTls(RustlsAcceptor);
+struct ObservedTls(RustlsAcceptor<NoDelayAcceptor>);
 
 impl<S: Send + 'static> Accept<TcpStream, S> for ObservedTls {
-    type Stream = <RustlsAcceptor as Accept<TcpStream, S>>::Stream;
+    type Stream = <RustlsAcceptor<NoDelayAcceptor> as Accept<TcpStream, S>>::Stream;
     type Service = <axum::Extension<IngressTransport> as Layer<S>>::Service;
     type Future =
         futures_util::future::BoxFuture<'static, std::io::Result<(Self::Stream, Self::Service)>>;
@@ -298,7 +298,9 @@ pub async fn serve_with_handle(
             .await?;
             let service = app.into_make_service_with_connect_info::<SocketAddr>();
             let server = axum_server::bind(address)
-                .acceptor(ObservedTls(RustlsAcceptor::new(tls)))
+                .acceptor(ObservedTls(
+                    RustlsAcceptor::new(tls).acceptor(NoDelayAcceptor),
+                ))
                 .handle(handle.clone())
                 .serve(service);
             tokio::pin!(server);

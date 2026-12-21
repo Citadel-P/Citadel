@@ -7,15 +7,15 @@ pub(super) struct Session {
     requests: tokio::sync::mpsc::Sender<()>,
     replies: tonic::Streaming<CheckHealthResponse>,
     remaining: usize,
-    signer: String,
+    signer: std::sync::Weak<SigningKey>,
 }
 
 impl AgentClient {
     async fn health_probe(&self) -> Result<(), RuntimeCapabilityError> {
         let mut slot = self.health.lock().await;
-        let signer = self.signer.public_key_base64();
+        let signer = self.signer.generation();
         let mut session = if let Some(session) = slot.take()
-            && session.signer == signer
+            && session.signer.ptr_eq(&signer)
             && !session.requests.is_closed()
         {
             session
@@ -60,6 +60,9 @@ impl AgentClient {
             .await
             .map_err(normalize_status)?
             .ok_or_else(disconnected)?;
+        if !session.signer.ptr_eq(&self.signer.generation()) {
+            return Err(disconnected());
+        }
         if !response.healthy {
             return Err(RuntimeCapabilityError::new(
                 RuntimeErrorKind::Unavailable,

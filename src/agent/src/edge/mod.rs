@@ -320,7 +320,8 @@ impl EdgeAgent {
                 resource_type: i32::from(identity.resource_type == "BuildAgentPool"),
                 resource_id: identity::target_id(identity).to_string(),
                 agent_id: identity.agent_id.to_string(),
-                agent_fingerprint: identity::fingerprint(self.state.key.verifying_key().as_bytes()),
+                // State::load verifies this pin and repair discards it with the key.
+                agent_fingerprint: identity.agent_fingerprint.clone(),
                 hostname: h.hostname,
                 agent_version: h.agent_version,
                 protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
