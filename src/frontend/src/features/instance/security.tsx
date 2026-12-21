@@ -16,7 +16,7 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { IngressFacts, SecurityFact } from '@/components/custom/transport-security';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { securityChecks, type OnlineAgents } from './security-checks';
+import { securityChecks } from './security-checks';
 import { Button } from '@/components/ui/button';
 import Loader from '@/components/ui/loader';
 import { useRead } from '@/lib/hooks';
@@ -55,21 +55,20 @@ export function InstanceSecurity() {
       </AlertMessage>
     );
   if (!snapshot) return <Loader label="Loading control plane security…" />;
-  const online =
-    inventory?.platformsLive && !inventory.isLoading
-      ? (inventory.platforms?.filter((platform) => platform.status === PlatformStatus.Online) ?? [])
-      : [];
+  const live = inventory?.platformsLive && !inventory.isLoading ? inventory.platforms : undefined;
+  const online = live ? live.filter((platform) => platform.status === PlatformStatus.Online) : [];
   const agents = {
     direct: online.filter((platform) => platform.connectorType === PlatformConnectorType.Agent),
     edge: online.filter((platform) => platform.connectorType === PlatformConnectorType.EdgeAgent),
   };
   const checks = securityChecks(snapshot, agents);
   const review = checks.filter((check) => check.status === 'Review').length;
-  const unknown = checks.filter((check) => check.status === 'Unknown').length;
+  const unknown = checks.filter((check) => check.status === 'Unknown').length + (live ? 0 : 1);
   return (
     <div className="@container">
       <p className="pb-3 text-sm text-muted-foreground" aria-live="polite">
         Running on this Core · {review} to review · {unknown} unknown
+        {!live && ' · Platform inventory unavailable'}
       </p>
       <div className="divide-y border-y">
         {checks.map(({ title, status, summary, guidance, guide, showRuntimeLink, platforms }) => (
@@ -103,7 +102,7 @@ export function InstanceSecurity() {
                   Go to Runtime settings
                 </a>
               )}
-              {platforms && (
+              {platforms && platforms.length > 0 && (
                 <div className="max-h-40 overflow-y-auto">
                   <p className="text-xs text-muted-foreground">Review individual connections in Platform → Security</p>
                   <ul className="flex flex-wrap gap-x-4 gap-y-1">
@@ -135,14 +134,14 @@ export function InstanceSecurity() {
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <TechnicalDetails snapshot={snapshot} agents={agents} />
+          <TechnicalDetails snapshot={snapshot} />
         </CollapsibleContent>
       </Collapsible>
     </div>
   );
 }
 
-function TechnicalDetails({ snapshot, agents }: { snapshot: InstanceSecurityView; agents: OnlineAgents }) {
+function TechnicalDetails({ snapshot }: { snapshot: InstanceSecurityView }) {
   const { configuration, databaseBackend: backend, ingress } = snapshot;
   return (
     <div className="grid gap-px border-t bg-border @min-[48rem]:grid-cols-2">
@@ -177,24 +176,18 @@ function TechnicalDetails({ snapshot, agents }: { snapshot: InstanceSecurityView
           </>
         )}
       </SecurityGroup>
-      {(agents.direct.length > 0 || agents.edge.length > 0) && (
-        <SecurityGroup title="Agent connections" icon={ShieldCheck}>
-          {agents.direct.length > 0 && (
-            <SecurityFact
-              label="Direct Agent"
-              value={snapshot.requireDirectAgentHttps ? 'HTTPS required' : 'HTTP permitted'}
-              warning={!snapshot.requireDirectAgentHttps}
-            />
-          )}
-          {agents.edge.length > 0 && (
-            <SecurityFact
-              label="Edge public URL"
-              value={configuration.edgeHttps ? 'HTTPS' : 'HTTP'}
-              warning={!configuration.edgeHttps}
-            />
-          )}
-        </SecurityGroup>
-      )}
+      <SecurityGroup title="Agent policy" icon={ShieldCheck}>
+        <SecurityFact
+          label="Direct Agent"
+          value={snapshot.requireDirectAgentHttps ? 'HTTPS required' : 'HTTP permitted'}
+          warning={!snapshot.requireDirectAgentHttps}
+        />
+        <SecurityFact
+          label="Edge public URL"
+          value={configuration.edgeHttps ? 'HTTPS' : 'HTTP'}
+          warning={!configuration.edgeHttps}
+        />
+      </SecurityGroup>
       <SecurityGroup title="Key sources" icon={KeyRound}>
         <SecurityFact
           label="Secret encryption"

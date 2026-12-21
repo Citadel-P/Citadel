@@ -1,5 +1,6 @@
 -- Single-ID envelopes. Stack revisions are paged separately by (stackid, id).
 -- Required envelopes must reach the validator even when malformed.
+DECLARE citadel_envelopes NO SCROLL CURSOR FOR
 WITH envelopes AS (
     SELECT 1 AS kind, secretid AS id, encryptedvalue AS envelope FROM public.internalsecretvalues
     UNION ALL
@@ -31,6 +32,4 @@ WITH envelopes AS (
     UNION ALL
     SELECT 16, id, lastappliedspec#>>'{Webhook,Secret}' FROM public.swarmservices WHERE lastappliedspec#>>'{Webhook,Secret}' IS NOT NULL
 )
-SELECT kind, id, envelope, (SELECT jsonb_build_array(method,destination,mountpath,materialrevision) FROM public.credentials c WHERE kind=3 AND c.id=envelopes.id) FROM envelopes
-WHERE (kind, id) > ($1, $2)
-ORDER BY kind, id LIMIT $3;
+SELECT kind, id, envelope, (SELECT jsonb_build_array(method,destination,mountpath,materialrevision) FROM public.credentials c WHERE kind=3 AND c.id=envelopes.id) FROM envelopes;

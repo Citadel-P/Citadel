@@ -1,3 +1,5 @@
+pub mod edge_handshake;
+
 use crate::{
     Readiness,
     config::{TransportConfig, TransportMode},

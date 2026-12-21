@@ -91,8 +91,11 @@ fn state_survives_restart_is_private_and_preserves_existing_file_format() {
     for profile in [EdgeProfile::Ordinary, EdgeProfile::BuildPool] {
         let files = Files::new();
         let mut config = files.config(profile);
+        // The Agent can restart with just its key if acceptance was lost.
+        let key = State::load(&config).unwrap().key.verifying_key();
         let mut state = State::load(&config).unwrap();
-        let key = state.key.verifying_key();
+        assert!(state.identity.is_none());
+        assert_eq!(state.key.verifying_key().as_bytes(), key.as_bytes());
         let accepted = accepted(matches!(config.profile, EdgeProfile::BuildPool));
         state.accept(&config, &accepted).unwrap();
         let persisted: serde_json::Value =
@@ -167,7 +170,7 @@ fn token_changes_and_rejections_reset_only_the_intended_profiles() {
     assert!(next.identity.is_none());
     assert_ne!(next.key.verifying_key().as_bytes(), key.as_bytes());
     next.accept(&config, &accepted(false)).unwrap();
-    next.rejected(&config, "not active").unwrap();
+    next.rejected(&config, &[1; 32]).unwrap();
     assert!(next.identity.is_some());
     let files = Files::new();
     let mut config = files.config(EdgeProfile::Ordinary);
@@ -193,9 +196,17 @@ fn token_changes_and_rejections_reset_only_the_intended_profiles() {
     std::fs::write(&bootstrap, "rotated-bootstrap").unwrap();
     let mut state = State::load(&config).unwrap();
     assert_eq!(state.key.verifying_key().as_bytes(), key.as_bytes());
-    state.rejected(&config, "temporary rejection").unwrap();
+    state.rejected(&config, &[]).unwrap();
     assert!(state.identity.is_some());
-    state.rejected(&config, "credentials revoked").unwrap();
+    state.rejected(&config, &[1; 32]).unwrap();
+    assert!(state.identity.is_some());
+    let repair = state.repair_bootstrap(&config).unwrap();
+    assert_eq!(repair.len(), 32);
+    std::fs::write(&bootstrap, "newer-bootstrap").unwrap();
+    state.rejected(&config, &repair).unwrap();
+    assert!(state.identity.is_some());
+    let current = state.repair_bootstrap(&config).unwrap();
+    state.rejected(&config, &current).unwrap();
     assert!(state.identity.is_none());
     assert_ne!(state.key.verifying_key().as_bytes(), key.as_bytes());
 }
@@ -265,7 +276,7 @@ impl EdgeAgentService for Core {
                 AgentBody::EnrollmentRequest(r)=>{ *this.key.lock().unwrap()=Some(VerifyingKey::from_bytes(&r.public_key).unwrap()); },
                 AgentBody::Hello(_)=>{
                     if this.reject_first_hello && attempt==1 {
-                        yield core_message("",CoreBody::SessionRejected(SessionRejected{reason:"authentication rejected".into()})); return;
+                        yield core_message("",CoreBody::SessionRejected(SessionRejected{reason:"authentication rejected".into(),..Default::default()})); return;
                     }
                 }
                 other=>panic!("unexpected opening: {other:?}"),

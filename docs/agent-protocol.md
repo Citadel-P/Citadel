@@ -344,7 +344,21 @@ Ordinary Edge and Edge Build Pool enroll once and persist a private key and
 identity file. Keep both files across restarts. Corrupt state fails startup and
 is left untouched. A rejected reconnect preserves ordinary identity and key
 state, even if the spent token is still configured. A changed enrollment-token
-fingerprint at startup resets that state. Swarm nodes use their bootstrap credential.
+fingerprint at startup resets that state. If the first acceptance is lost, the
+same key can finish the pending enrollment with a fresh proof and the original
+unexpired, unrevoked token. Core matches the enrollment, target, daemon and
+profile and returns the original Agent ID. A Swarm node can also finish a
+pending enrollment using its original key, a live cluster bootstrap and
+the same node and daemon. Core checks the current task with the manager
+again. The first authenticated heartbeat or signed reconnect records
+enrollment completion in the same database write and ends the retry window.
+
+A Swarm node with a changed bootstrap includes its SHA-256 digest in the signed
+Hello. Only a proven revoked identity with matching node, daemon, cluster and
+current installation, a valid replacement bootstrap and no active replacement
+can receive a repair response. Core echoes the digest in the typed rejection
+field. The Agent checks it against both the opening and the current mount
+before replacing its identity. Ordinary rejections leave the identity intact.
 
 HTTPS validates trusted roots and Core's hostname. An optional CA file adds
 trust without disabling verification. Core's URL must target its Edge gRPC
@@ -352,7 +366,7 @@ listener and be reachable from the Agent host.
 
 | Limit | Value |
 | --- | --- |
-| Handshake message received by Core | 64 KiB |
+| First two inbound gRPC messages | 64 KiB each, uncompressed, checked at the frame header before decoding |
 | Envelope payload | 16 MiB |
 | Active commands per session | 16 |
 | Input queue per command | 256 messages, with a separate byte bound |

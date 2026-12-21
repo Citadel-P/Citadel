@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 
 #[derive(Clone)]
 pub struct RecoveryAssets {
+    pub(super) field_key_id: Option<String>,
     core_data_path: PathBuf,
     jwt: KeySource,
     encryption: KeySource,
@@ -29,8 +30,9 @@ enum KeySource {
 }
 
 impl RecoveryAssets {
-    /// Pass only file-backed keys. Keep fingerprints in memory, never in the manifest.
+    /// Only the public field key ID goes in the manifest. File digests stay in memory.
     pub fn for_core(
+        field_key_id: &str,
         core_data_path: PathBuf,
         jwt: Option<&[u8]>,
         encryption: Option<&[u8]>,
@@ -39,6 +41,7 @@ impl RecoveryAssets {
         let loaded = |bytes: &[u8]| KeySource::Loaded(Sha256::digest(bytes).into());
         Self {
             core_data_path,
+            field_key_id: Some(field_key_id.into()),
             jwt: jwt.map_or(KeySource::External, loaded),
             encryption: encryption.map_or(KeySource::External, loaded),
             agent: agent.map_or(KeySource::External, KeySource::Signer),
@@ -60,6 +63,7 @@ impl RecoveryAssets {
         };
         Self {
             core_data_path,
+            field_key_id: None,
             jwt: source(jwt_external),
             encryption: source(encryption_external),
             agent: KeySource::Checkpoint,

@@ -423,6 +423,8 @@ license request from the current installation and request a rehosted license.
 ### The license reports Unknown Signing Key
 
 The signing key identified by the license is not in Core's trusted key set.
+Release builds trust only the production signing pair. Debug builds also
+accept the development pair.
 Ask the issuer to verify that the license was issued for your Core build and
 provide a license signed with a trusted key.
 

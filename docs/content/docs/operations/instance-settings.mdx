@@ -28,11 +28,10 @@ Expand a row for guidance or select its guide link to open the relevant steps
 in a new tab. **Review** flags a setting to check in your deployment.
 **Unknown** means Core lacks evidence for that connection.
 
-Direct and Edge checks appear independently when the live Platform inventory
-shows an online Platform using that connector. Expand a check and select a
-Platform name to open its Security tab in a new browser tab. Local and offline
-Platforms do not count. While inventory updates are disconnected, the page hides
-Agent checks and their technical details. These checks cover Platform Agents.
+Direct and Edge checks show the running Core policies even when there are no
+Platforms or only Build Pools. If the live Platform inventory is unavailable,
+its coverage counts as **Unknown**. Expand a check to open the Security tab
+for an online Platform using that connector. Links require live inventory.
 Build Pool and individual Swarm node sessions are tracked separately.
 
 - **PostgreSQL** compares Core's TLS policy with one backend session.

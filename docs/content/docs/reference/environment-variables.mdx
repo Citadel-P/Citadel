@@ -135,8 +135,9 @@ CITADEL_DATABASE_URL=postgresql://citadel:REPLACE_ME@db.example.org:5432/citadel
   an empty database before relying on the configuration.
 
 Set each TLS option once. A CA file requires `verify-full` or `verify-ca`.
-For `verify-ca`, supply `sslrootcert` so the PostgreSQL tools can locate the CA
-even on a clean recovery host. This mode skips the server name check.
+For `verify-ca`, Core requires an explicit CA file via `sslrootcert` or
+`PGSSLROOTCERT`. Mount it on the recovery host too. This mode skips the
+server name check.
 Core rejects `require` with a CA file because SQLx and the PostgreSQL tools
 would apply different certificate checks. A client certificate and key must
 be supplied together with `require`, `verify-ca` or `verify-full`. Use absolute

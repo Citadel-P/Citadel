@@ -143,11 +143,11 @@ impl State {
             resource_type: resource_type.into(),
             agent_id: uuid(&accepted.agent_id)?,
             agent_fingerprint: fingerprint(self.key.verifying_key().as_bytes()),
-            enrollment_token_fingerprint: self.token_fingerprint.clone().or_else(|| {
-                self.identity
-                    .as_ref()
-                    .and_then(|v| v.enrollment_token_fingerprint.clone())
-            }),
+            enrollment_token_fingerprint: self
+                .identity
+                .as_ref()
+                .and_then(|v| v.enrollment_token_fingerprint.clone())
+                .or_else(|| self.token_fingerprint.clone()),
         };
         validate_identity(&value, &config.profile)?;
         if let EdgeProfile::SwarmNode(node) = &config.profile
@@ -172,19 +172,25 @@ impl State {
         Ok(())
     }
 
-    pub fn rejected(&mut self, config: &EdgeConfig, reason: &str) -> io::Result<()> {
-        // A retained ordinary token has already been consumed. Only an explicit
-        // replacement token at startup can authorize a new ordinary identity.
-        if self.identity.is_some()
-            && matches!(config.profile, EdgeProfile::SwarmNode(_))
-            && reason.to_ascii_lowercase().contains("revoked")
+    pub fn repair_bootstrap(&self, config: &EdgeConfig) -> io::Result<Vec<u8>> {
+        if matches!(config.profile, EdgeProfile::SwarmNode(_))
+            && let Some(old) = &self.identity
             && let Some(token) = credential(config)?
+            && old.enrollment_token_fingerprint.as_ref() != Some(&fingerprint(token.as_bytes()))
         {
+            return Ok(Sha256::digest(token.as_bytes()).to_vec());
+        }
+        Ok(Vec::new())
+    }
+
+    pub fn rejected(&mut self, config: &EdgeConfig, repair: &[u8]) -> io::Result<()> {
+        // Re-read the mount: a second rotation can race an in-flight reply.
+        if !repair.is_empty() && self.repair_bootstrap(config)? == repair {
             clear(config)?;
             self.key = create_key(&config.key_path)?;
             self.identity = None;
-            self.token_fingerprint = Some(fingerprint(token.as_bytes()));
-            tracing::info!("Core rejected persisted Edge identity; retrying enrollment");
+            self.token_fingerprint = None;
+            tracing::info!("Core authorized Swarm node re-enrollment");
         }
         Ok(())
     }

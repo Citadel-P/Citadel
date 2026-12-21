@@ -19,11 +19,8 @@ use citadel_adapters::persistence::postgres::activities::store::PostgresActivity
 use citadel_adapters::persistence::postgres::alerts::PostgresAlertRepository;
 use citadel_adapters::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
 use citadel_adapters::persistence::postgres::connection as postgres_runtime;
-use citadel_adapters::persistence::postgres::deployments::PostgresDeploymentRepository;
 use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryPersistence;
 use citadel_adapters::persistence::postgres::licensing::store::PostgresLicenseEntitlementService;
-use citadel_adapters::persistence::postgres::stacks::PostgresStackRepository;
-use citadel_adapters::persistence::postgres::swarm_services::PostgresSwarmServiceRepository;
 use citadel_backups::BackupService;
 use citadel_bindings::SecretService;
 use citadel_builds::BuildService;
@@ -250,6 +247,7 @@ impl ServerComponents {
             &runtime,
             &identity,
             agent_setup_context.signer.clone(),
+            secret_protector.key_id(),
             &git_execution,
             &entitlements,
         )?;
@@ -268,6 +266,9 @@ impl ServerComponents {
             &alert_store,
         )?;
         let workloads::WorkloadComponents {
+            swarm_store,
+            stack_store,
+            deployment_store,
             deployments,
             swarm_services,
             stacks,
@@ -322,9 +323,9 @@ impl ServerComponents {
                     git_repositories: git_repositories.clone(),
                     identity: Arc::clone(&identity),
                     platforms: Arc::clone(&platform_reads),
-                    deployments: Arc::new(PostgresDeploymentRepository::new(pool.clone())),
-                    stacks: Arc::new(PostgresStackRepository::new(pool.clone())),
-                    services: Arc::new(PostgresSwarmServiceRepository::new(pool.clone())),
+                    deployments: deployment_store.clone(),
+                    stacks: stack_store.clone(),
+                    services: swarm_store.clone(),
                     scripts: Arc::clone(scripts.store()),
                     builds: Arc::clone(builds.store()),
                     backups: Arc::clone(backups.store()),

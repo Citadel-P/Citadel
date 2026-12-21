@@ -100,53 +100,65 @@ fn failed() -> UpdateError {
 pub(super) async fn replace(
     tx: &mut Transaction<'_, Postgres>,
     kind: i32,
-    id: Uuid,
-    envelope: String,
+    changes: Vec<(Uuid, String)>,
 ) -> Result<(), UpdateError> {
     // Match credentials.sql. Never deserialize and replace a whole workload spec.
     let sql = match kind {
-        1 => "UPDATE public.internalsecretvalues SET encryptedvalue=$2 WHERE secretid=$1",
-        3 => "UPDATE public.credentials SET protectedconfiguration=$2 WHERE id=$1",
-        4 => "UPDATE public.oidcproviders SET clientsecretciphertext=$2 WHERE id=$1",
-        5 => "UPDATE public.mfasetupsessions SET protectedtotpsecret=$2 WHERE id=$1",
-        6 => "UPDATE public.usermfasettings SET protectedtotpsecret=$2 WHERE userid=$1",
-        7 => "UPDATE public.alertchannels SET url=$2 WHERE id=$1",
+        1 => {
+            "UPDATE public.internalsecretvalues SET encryptedvalue=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE secretid=batch.row_id"
+        }
+        3 => {
+            "UPDATE public.credentials SET protectedconfiguration=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        4 => {
+            "UPDATE public.oidcproviders SET clientsecretciphertext=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        5 => {
+            "UPDATE public.mfasetupsessions SET protectedtotpsecret=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        6 => {
+            "UPDATE public.usermfasettings SET protectedtotpsecret=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE userid=batch.row_id"
+        }
+        7 => {
+            "UPDATE public.alertchannels SET url=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
         8 => {
-            "UPDATE public.scripts SET webhook=jsonb_set(webhook, '{secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.scripts SET webhook=jsonb_set(webhook, '{secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         9 => {
-            "UPDATE public.backuppolicies SET webhook=jsonb_set(webhook, '{secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.backuppolicies SET webhook=jsonb_set(webhook, '{secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         10 => {
-            "UPDATE public.buildprojects SET webhook=jsonb_set(webhook, '{secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.buildprojects SET webhook=jsonb_set(webhook, '{secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         11 => {
-            "UPDATE public.gitrepositories SET webhook=jsonb_set(webhook, '{secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.gitrepositories SET webhook=jsonb_set(webhook, '{secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         12 => {
-            "UPDATE public.stackreleases SET spec=jsonb_set(spec, '{Webhook,Secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.stackreleases SET spec=jsonb_set(spec, '{Webhook,Secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         13 => {
-            "UPDATE public.stacks SET lastappliedspec=jsonb_set(lastappliedspec, '{Webhook,Secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.stacks SET lastappliedspec=jsonb_set(lastappliedspec, '{Webhook,Secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         14 => {
-            "UPDATE public.stacks SET healthappliedspec=jsonb_set(healthappliedspec, '{Webhook,Secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.stacks SET healthappliedspec=jsonb_set(healthappliedspec, '{Webhook,Secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         15 => {
-            "UPDATE public.swarmservices SET spec=jsonb_set(spec, '{Webhook,Secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.swarmservices SET spec=jsonb_set(spec, '{Webhook,Secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         16 => {
-            "UPDATE public.swarmservices SET lastappliedspec=jsonb_set(lastappliedspec, '{Webhook,Secret}', to_jsonb($2::text), false) WHERE id=$1"
+            "UPDATE public.swarmservices SET lastappliedspec=jsonb_set(lastappliedspec, '{Webhook,Secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         _ => return Err(failed()),
     };
+    let (ids, values): (Vec<_>, Vec<_>) = changes.into_iter().unzip();
     let changed = sqlx::query(sql)
-        .bind(id)
-        .bind(envelope)
+        .bind(&ids)
+        .bind(values)
         .execute(&mut **tx)
         .await
         .map_err(|_| failed())?;
-    if changed.rows_affected() != 1 {
+    if changed.rows_affected() != ids.len() as u64 {
         return Err(failed());
     }
     Ok(())

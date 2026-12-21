@@ -2,6 +2,18 @@
 use super::{checkpoint::CHECKPOINT_PROBE_SQL, credentials::verify_credentials, *};
 use citadel_database::MigrationRunner;
 
+pub(crate) async fn verify_restored_credentials(
+    lease: &mut super::super::job_lease::CoreJobLease,
+    key: &[u8],
+    cancellation: &tokio_util::sync::CancellationToken,
+) -> Result<(), UpdateError> {
+    let mut tx = lease.begin().await.map_err(storage)?;
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout='30s';")
+        .execute(&mut *tx).await.map_err(storage)?;
+    verify_credentials(&mut tx, key, cancellation).await?;
+    tx.commit().await.map_err(storage)
+}
+
 pub(crate) async fn require_empty_restore_database(pool: &PgPool) -> Result<(), UpdateError> {
     let empty: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','S','f'))",

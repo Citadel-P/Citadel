@@ -19,6 +19,7 @@ const MAX_JSON_DEPTH: usize = 16;
 const LICENSE_TYPE: &str = "citadel-license+jws";
 const LICENSE_ALGORITHM: &str = "Citadel-Ed25519-ML-DSA-44-v1";
 const PRODUCTION_KEY: &str = include_str!("production.pub");
+#[cfg(any(debug_assertions, test))]
 const DEVELOPMENT_KEY: &str = include_str!("development.pub");
 
 #[derive(Debug, Clone, Deserialize)]
@@ -38,6 +39,7 @@ impl Default for HybridLicenseVerifier {
     fn default() -> Self {
         Self::from_public_keys([
             ("citadel-license-2026-01", PRODUCTION_KEY),
+            #[cfg(debug_assertions)]
             ("citadel-license-dev-2026-02", DEVELOPMENT_KEY),
         ])
         .expect("embedded Citadel license public keys are valid")
@@ -323,16 +325,19 @@ mod tests {
     use citadel_agent_auth::SigningKey;
 
     #[test]
-    fn embedded_trust_contains_only_the_production_and_current_development_keys() {
+    fn embedded_trust_limits_the_development_issuer_to_debug_builds() {
         let verifier = HybridLicenseVerifier::default();
         assert!(verifier.keys.contains_key("citadel-license-2026-01"));
         assert!(!verifier.keys.contains_key("citadel-license-dev-2026-01"));
-        assert_eq!(verifier.keys.len(), 2);
-        assert_ne!(
-            verifier.keys["citadel-license-2026-01"].as_bytes(),
-            verifier.keys["citadel-license-dev-2026-02"].as_bytes()
+        assert_eq!(
+            verifier.keys.len(),
+            if cfg!(debug_assertions) { 2 } else { 1 }
         );
-        assert!(verifier.keys.contains_key("citadel-license-dev-2026-02"));
+        assert_eq!(
+            verifier.keys.contains_key("citadel-license-dev-2026-02"),
+            cfg!(debug_assertions)
+        );
+        assert_ne!(PRODUCTION_KEY.trim(), DEVELOPMENT_KEY.trim());
         assert!(!verifier.keys.contains_key("citadel-web-fixture"));
         assert!(!verifier.keys.contains_key("citadel-web-key-check"));
     }

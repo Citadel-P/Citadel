@@ -72,7 +72,8 @@ manifest, checksums and any keys managed in the data volume. If you use custom p
 [check the key sources](#custom-key-sources) before relying on the backup.
 
 The Core executable includes an offline `restore-system` command. It validates
-the bundle inventory and checksums before restoring PostgreSQL in one transaction.
+the bundle inventory, checksums and field key ID before restoring PostgreSQL
+in one transaction. It then verifies encrypted records in the restored database.
 It requires the original secret-encryption key and explicit confirmation. It
 does not copy recovery keys into the data volume. The procedure below installs
 them after a successful import. Test recovery before relying on it in production.
@@ -161,7 +162,8 @@ recovery/secret-encryption-key
 recovery/agent/signing-key
 ```
 
-In `manifest.json`, check `recoveryFiles` for the files included and
+In `manifest.json`, use the public `fieldKeyId` to identify the key active
+when the backup was taken, including for external keys. Check `recoveryFiles` for the files included and
 `requiredExternalConfiguration` for settings you must restore separately.
 Only the setting names are recorded for external keys. If all three keys
 are external, `recoveryFiles` is empty and there is no `recovery/` directory.
@@ -364,12 +366,17 @@ docker compose -p "$recovery_project" run --rm --no-deps \
 
 The command uses `CITADEL_SECRETS_ENCRYPTION_KEY` when set. Otherwise it reads
 the key from `/bundle/recovery`. It never generates a replacement. Before import,
-it checks the encoding and length and rejects a mismatch with a bundled key.
+it checks the key encoding, length and public ID against the manifest and
+compares any bundled copy. A missing or different ID stops the import.
+After rotation, use the key that was active when the backup was made.
 
-For an external key, the bundle has no copy to compare. A different 32-byte
-key can pass validation and leave encrypted data unreadable. Unlike
-[update checkpoint recovery](/operations/upgrade-and-rollback#recover-an-in-app-update-checkpoint),
-`restore-system` does not test the key against restored records.
+After PostgreSQL commits the import, Core verifies the MFA recovery seed,
+encrypted settings and secrets, and every retained Stack file revision and
+its optional bindings. This uses the same checks as
+[update checkpoint recovery](/operations/upgrade-and-rollback#recover-an-in-app-update-checkpoint).
+If verification fails or is interrupted, the error says the import committed.
+Keep Core stopped and retry with a fresh target after checking the backup and
+key. The verification step cannot roll back a committed import.
 
 Wait for `Citadel system recovery bundle restored successfully.` and a zero
 exit status from the entire command. If key installation fails after the
@@ -459,8 +466,9 @@ Agents to remain disconnected in the drill; test those connections only during
 a controlled recovery or against separate test Agents.
 
 Record the snapshot, image versions, required external keys, and time taken to
-recover. An offline restore success validates the bundle and database import;
-sign-in and functional checks establish whether the recovered instance is usable.
+recover. A successful offline restore verifies the bundle, database import and
+encrypted records. Sign-in and functional checks establish whether the
+recovered instance is usable.
 
 ## Failure rules
 

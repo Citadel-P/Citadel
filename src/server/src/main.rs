@@ -4,6 +4,8 @@ mod cli;
 mod cli_updates;
 mod composition;
 mod logging;
+#[cfg(test)]
+mod realtime_tests;
 mod restart;
 mod router;
 mod startup;

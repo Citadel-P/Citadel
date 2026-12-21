@@ -211,6 +211,7 @@ impl PgDumpSystemBackupBuilder {
             copy_recovery_assets(assets, directory, &mut checksums).await?;
         let manifest = RecoveryManifest {
             format_version: 2,
+            field_key_id: assets.field_key_id.clone(),
             product: "citadel",
             core_version: &self.source_core_version,
             instance_id,

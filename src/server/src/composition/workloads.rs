@@ -27,6 +27,9 @@ use citadel_stacks::StackService;
 use citadel_swarm_services::SwarmServiceService;
 use std::sync::Arc;
 pub(super) struct WorkloadComponents {
+    pub deployment_store: Arc<PostgresDeploymentRepository>,
+    pub stack_store: Arc<PostgresStackRepository>,
+    pub swarm_store: Arc<PostgresSwarmServiceRepository>,
     pub deployments: Arc<DeploymentService>,
     pub swarm_services: Arc<SwarmServiceService>,
     pub stacks: Arc<StackService>,
@@ -76,6 +79,15 @@ pub(super) fn build(
         )
         .with_git(git_execution.clone()),
     );
+    let deployment_store = Arc::new(
+        PostgresDeploymentRepository::new(pool.clone()).with_protector(secret_protector.clone()),
+    );
+    let stack_store = Arc::new(
+        PostgresStackRepository::new(pool.clone()).with_protector(secret_protector.clone()),
+    );
+    let swarm_store = Arc::new(
+        PostgresSwarmServiceRepository::new(pool.clone()).with_protector(secret_protector.clone()),
+    );
     let deployments = Arc::new(
         DeploymentService::new(
             Arc::new(
@@ -83,10 +95,7 @@ pub(super) fn build(
                     dynamic_tasks.clone(),
                 ),
             ),
-            Arc::new(
-                PostgresDeploymentRepository::new(pool.clone())
-                    .with_protector(secret_protector.clone()),
-            ),
+            deployment_store.clone(),
             Arc::new(
                 DeploymentRuntimeRouter::new(pool.clone(), docker.clone(), agent.clone())
                     .with_credentials(runtime.credentials.clone())
@@ -122,7 +131,7 @@ pub(super) fn build(
                     dynamic_tasks.clone(),
                 ),
             ),
-            Arc::new(PostgresSwarmServiceRepository::new(pool.clone()).with_protector(secret_protector.clone())),
+            swarm_store.clone(),
             Arc::new(swarm_runtime.clone()),
             Arc::new(PostgresSwarmServiceBindingResolver::with_resolver(runtime.secret_values.clone())),
             cancellation.clone(),
@@ -147,9 +156,7 @@ pub(super) fn build(
             Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
                 dynamic_tasks.clone(),
             )),
-            Arc::new(
-                PostgresStackRepository::new(pool.clone()).with_protector(secret_protector.clone()),
-            ),
+            stack_store.clone(),
             Arc::new(stack_runtime.clone()),
             Arc::new(PostgresStackBindingResolver::with_resolver(
                 runtime.secret_values.clone(),
@@ -175,6 +182,9 @@ pub(super) fn build(
         .with_alerts(alert_store.clone()),
     );
     Ok(WorkloadComponents {
+        swarm_store,
+        stack_store,
+        deployment_store,
         deployments,
         swarm_services,
         stacks,

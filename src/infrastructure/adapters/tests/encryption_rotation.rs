@@ -39,6 +39,16 @@ async fn rotation_is_atomic_resume_safe_and_preserves_recovery_codes() {
         .unwrap();
     sqlx::query("INSERT INTO alertchannels(id,alertdestination,name,url,isactive,createdbyactorid) VALUES($1,'Generic','Rotation',$2,true,$3)")
         .bind(id).bind(&url_value).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
+    // Cross both a full batch and a page boundary in the envelope scan.
+    sqlx::query(
+        "INSERT INTO alertchannels(id,alertdestination,name,url,isactive,createdbyactorid)
+        SELECT uuidv7(),'Generic','Batch-' || n,$1,true,$2 FROM generate_series(1,32) n",
+    )
+    .bind(&url_value)
+    .bind(SYSTEM_ACTOR_ID)
+    .execute(&pool)
+    .await
+    .unwrap();
     let hook = current.protect(b"kept").unwrap();
     sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,lastappliedspec) VALUES($1,'Retained',$2,'WebEditor','{}','{}',$3)")
         .bind(id).bind(SYSTEM_ACTOR_ID).bind(serde_json::json!({"Webhook":{"Secret":hook},"Other":"keep"})).execute(&pool).await.unwrap();
@@ -146,6 +156,18 @@ async fn rotation_is_atomic_resume_safe_and_preserves_recovery_codes() {
         &*next.unprotect(&rotated.1).unwrap(),
         b"generic://receiver.test/sentinel"
     );
+    let channels: Vec<String> =
+        sqlx::query_scalar("SELECT url FROM alertchannels WHERE name LIKE 'Batch-%'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(channels.len(), 32);
+    for value in channels {
+        assert_eq!(
+            &*next.unprotect(&value).unwrap(),
+            b"generic://receiver.test/sentinel"
+        );
+    }
     assert!(mfa.recovery_codes(&current).await.is_err());
     assert!(
         mfa.recovery_codes(&next)

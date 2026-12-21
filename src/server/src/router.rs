@@ -326,7 +326,9 @@ pub fn router(
             },
         ));
     }
-    let edge_routes = tonic::service::Routes::new(edge_service).into_axum_router();
+    let edge_routes = tonic::service::Routes::new(edge_service)
+        .into_axum_router()
+        .layer(middleware::map_request(transport::edge_handshake::limit));
     app = app.layer(axum::Extension(edge_context));
     let mut edge_transport = config.transport.clone();
     edge_transport.static_root = None;

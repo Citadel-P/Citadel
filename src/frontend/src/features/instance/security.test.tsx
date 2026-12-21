@@ -119,14 +119,27 @@ it('keeps a classical handshake and file-backed keys informational when the data
       }),
     ),
   );
-  renderCitadel(<InstanceSecurity />);
+  renderCitadel(withInventory([]));
   expect(await screen.findByText(/1 to review · 0 unknown/)).toBeVisible();
   expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('without TLS');
   expect(screen.getByRole('button', { name: /API connection/ })).toHaveTextContent('TLS 1.3 · X25519');
   expect(screen.getByRole('button', { name: /Encryption and signing keys/ })).toHaveTextContent('Information');
 });
 
-it('shows only online Agent types from the live inventory, including counts and expanded details', async () => {
+it('keeps policy visible without Platform entries, including Build Pool-only deployments', async () => {
+  server.use(http.get(endpoint, () => HttpResponse.json(snapshot)));
+  const { user, rerender } = renderCitadel(withInventory([]));
+  expect(await screen.findByText(/1 to review · 0 unknown/)).toBeVisible();
+  expect(screen.getByText(/including Build Pool Agents/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Technical details' }));
+  expect(screen.getByText('HTTP permitted')).toBeVisible();
+  expect(screen.getByText('Edge public URL')).toBeVisible();
+  rerender(withInventory([local]));
+  expect(screen.getByText(/1 to review · 0 unknown/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: /View platform security/ })).not.toBeInTheDocument();
+});
+
+it('keeps review counts and reports unknown coverage until inventory reconnects', async () => {
   server.use(
     http.get(endpoint, () =>
       HttpResponse.json({
@@ -135,27 +148,12 @@ it('shows only online Agent types from the live inventory, including counts and 
       }),
     ),
   );
-  const { user, rerender } = renderCitadel(withInventory([local]));
-  await user.click(await screen.findByRole('button', { name: 'Technical details' }));
-  const expectAgents = (hasDirect: boolean, hasEdge: boolean) => {
-    expect(!!screen.queryByRole('link', { name: 'Direct Agents guide' })).toBe(hasDirect);
-    expect(!!screen.queryByRole('link', { name: 'Edge Agent endpoint guide' })).toBe(hasEdge);
-    expect(!!screen.queryByText('Direct Agent')).toBe(hasDirect);
-    expect(!!screen.queryByText('Edge public URL')).toBe(hasEdge);
-    expect(!!screen.queryByText('Agent connections')).toBe(hasDirect || hasEdge);
-    expect(screen.getByText(/to review/)).toHaveTextContent(Number(hasDirect) + Number(hasEdge) + ' to review');
-  };
-  expectAgents(false, false);
-  rerender(withInventory([direct, { ...edge, status: 'Offline' } as PlatformView]));
-  expectAgents(true, false);
-  rerender(withInventory([edge]));
-  expectAgents(false, true);
+  const { rerender } = renderCitadel(withInventory([direct, edge]));
+  expect(await screen.findByText(/2 to review · 0 unknown/)).toBeVisible();
   rerender(withInventory([direct, edge], false));
-  expectAgents(false, false);
-  rerender(withInventory([direct, edge]));
-  expectAgents(true, true);
+  expect(screen.getByText(/2 to review · 1 unknown · Platform inventory unavailable/)).toBeVisible();
   rerender(withInventory([]));
-  expectAgents(false, false);
+  expect(screen.getByText(/2 to review · 0 unknown/)).toBeVisible();
 });
 
 it('links each expanded Agent check to only its online Platforms and removes stale links', async () => {

@@ -135,6 +135,10 @@ impl EdgeAgent {
             .max_encoding_message_size(MAX_ENVELOPE);
         let (outgoing, receiver) = Outgoing::channel();
         let opening_hash = Sha256::digest(zeroize::Zeroizing::new(first.encode_to_vec()));
+        let proposed_repair = match &first.body {
+            Some(AgentBody::Hello(hello)) => hello.repair_bootstrap_sha256.clone(),
+            _ => Vec::new(),
+        };
         outgoing.send(first).await?;
         let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
             receiver.recv().await.map(|value| (value.message, receiver))
@@ -266,8 +270,11 @@ impl EdgeAgent {
                             tracing::info!(%session, "Edge session accepted");
                         }
                         Some(CoreBody::SessionRejected(rejected)) if session.is_empty() => {
+                            if !challenged || rejected.repair_bootstrap_sha256 != proposed_repair {
+                                return Ok(());
+                            }
                             self.state
-                                .rejected(&self.config, &rejected.reason)
+                                .rejected(&self.config, &rejected.repair_bootstrap_sha256)
                                 .map_err(|error| {
                                     io::Error::new(
                                         io::ErrorKind::InvalidData,
@@ -308,6 +315,7 @@ impl EdgeAgent {
         let profile = i32::from(matches!(self.config.profile, EdgeProfile::SwarmNode(_)));
         let body = if let Some(identity) = &self.state.identity {
             AgentBody::Hello(AgentHello {
+                repair_bootstrap_sha256: self.state.repair_bootstrap(&self.config)?,
                 platform_id: identity.platform_id.to_string(),
                 resource_type: i32::from(identity.resource_type == "BuildAgentPool"),
                 resource_id: identity::target_id(identity).to_string(),

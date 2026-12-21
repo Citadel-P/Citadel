@@ -58,6 +58,7 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
     let signer =
         Arc::new(AgentRequestSigner::load_or_create(&data.join("agent/signing-key")).unwrap());
     let assets = RecoveryAssets::for_core(
+        "test",
         data.clone(),
         Some(&jwt),
         Some(&encryption),
@@ -96,7 +97,7 @@ async fn file_backed_keys_are_archived_and_external_keys_are_never_copied() {
     }
     let external_bundle = root.join("external");
     let (files, external) = copy_recovery_assets(
-        &RecoveryAssets::for_core(data.clone(), None, None, Some(signer)),
+        &RecoveryAssets::for_core("test", data.clone(), None, None, Some(signer)),
         &external_bundle,
         &mut BTreeMap::new(),
     )
@@ -126,7 +127,7 @@ async fn backup_rejects_stale_or_malformed_identity_files() {
     let bundle = data.join("bundle");
     let jwt = [b'j'; 32];
     let encryption = [7; 32];
-    let assets = RecoveryAssets::for_core(data.into(), Some(&jwt), Some(&encryption), None);
+    let assets = RecoveryAssets::for_core("test", data.into(), Some(&jwt), Some(&encryption), None);
     for (name, contents) in [
         ("jwtsecret", vec![b'k'; 32]),
         ("jwtsecret", vec![b'j'; 31]),
@@ -152,7 +153,7 @@ async fn backup_rejects_missing_malformed_or_stale_roots_and_follows_live_rotati
     let data = root.path().join("data");
     let path = data.join("agent/signing-key");
     let signer = Arc::new(AgentRequestSigner::load_or_create(&path).unwrap());
-    let assets = RecoveryAssets::for_core(data, None, None, Some(signer.clone()));
+    let assets = RecoveryAssets::for_core("test", data, None, None, Some(signer.clone()));
     let bundle = root.path().join("bundle");
     let mut checksums = BTreeMap::new();
     tokio::fs::remove_file(&path).await.unwrap();
@@ -192,7 +193,7 @@ async fn external_signer_skips_even_a_stale_default_file() {
     tokio::fs::write(data.join("jwtsecret"), [8; 32])
         .await
         .unwrap();
-    let assets = RecoveryAssets::for_core(data, Some(&[8; 32]), None, None);
+    let assets = RecoveryAssets::for_core("test", data, Some(&[8; 32]), None, None);
     let mut checksums = BTreeMap::new();
     let (files, external) = copy_recovery_assets(&assets, &bundle, &mut checksums)
         .await
@@ -340,6 +341,7 @@ async fn recovery_bundle_detects_database_tampering_before_restore() {
     tokio::fs::write(&key, [b'j'; 32]).await.unwrap();
     let manifest = RecoveryManifest {
         format_version: 2,
+        field_key_id: Some("test".into()),
         product: "citadel",
         core_version: "test",
         instance_id: Uuid::now_v7(),

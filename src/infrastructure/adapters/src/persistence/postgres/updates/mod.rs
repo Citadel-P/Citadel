@@ -38,7 +38,9 @@ mod preflight;
 mod queries;
 mod recovery;
 mod restore;
-pub(crate) use restore::{finish_checkpoint_restore, require_empty_restore_database};
+pub(crate) use restore::{
+    finish_checkpoint_restore, require_empty_restore_database, verify_restored_credentials,
+};
 mod repository;
 mod reviews;
 mod startup;

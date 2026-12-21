@@ -346,9 +346,9 @@ async fn checkpoint_builds_real_bundle_and_preserves_failed_or_interrupted_attem
         .unwrap()
     );
     use crate::external::backups::system_recovery::{
-        CitadelSystemRestoreOptions, restore_citadel_system,
+        CitadelSystemRestoreOptions, restore_checkpoint_database,
     };
-    restore_citadel_system(
+    restore_checkpoint_database(
         &CitadelSystemRestoreOptions {
             bundle: result.bundle.clone(),
             database_url: target_url,

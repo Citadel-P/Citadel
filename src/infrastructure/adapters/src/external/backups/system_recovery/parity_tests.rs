@@ -116,6 +116,7 @@ fn postgres_tools_reject_ambiguous_tls_settings_before_spawning() {
         return;
     }
     for query in [
+        "sslmode=verify-ca",
         "sslmode=verify-full&ssl-mode=disable",
         "sslrootcert=/a&ssl-ca=/b",
         "sslmode=require&sslrootcert=/ca.pem",
@@ -275,6 +276,14 @@ async fn postgres_tls_verifies_server_and_client_for_core_and_tools() {
             candidate
                 .query_pairs_mut()
                 .append_pair("sslmode", "verify-ca");
+        }
+        if scenario == "untrusted-ca-only" {
+            // Missing CA is a configuration error. Supply the fixture's client
+            // leaf instead to exercise actual rejection of an untrusted server.
+            let (_, leaf) = url.query_pairs().find(|(k, _)| k == "sslcert").unwrap();
+            candidate
+                .query_pairs_mut()
+                .append_pair("sslrootcert", &leaf);
         }
         let expected = matches!(scenario, "valid" | "verify-ca");
         let uri = candidate.as_str();

@@ -32,7 +32,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "e0d622336f323e42cc7dbd2d05b34b305fe2b0e2f1f41963f8944ae4b8c145f8",
+            "6f38e5a0c73a6afc69f1a0139b3eb5561c1eb133fdfd06db396ba472fd5cc8da",
         ),
         (
             "shared_models.proto",

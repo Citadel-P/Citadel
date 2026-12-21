@@ -12,13 +12,23 @@ records, including retained revisions and backups.
 
 | Classification | Evidence and consequence |
 |---|---|
-| Recovery coverage | The original assessment found two missing Stack fields. [#223](https://github.com/Citadel-P/Citadel/issues/223) extends update acceptance and checkpoint recovery to both. See [K-03](keys-and-recovery.md#k-03) and [R-02](migration.md#r-02). Standalone `restore-system` still requires functional checks after import. |
+| Recovery coverage | The original assessment found two missing Stack fields. [#223](https://github.com/Citadel-P/Citadel/issues/223) extends update acceptance and checkpoint recovery to both. See [K-03](keys-and-recovery.md#k-03) and [R-02](migration.md#r-02). Standalone `restore-system` checks the field key ID before import and verifies encrypted data after commit. Functional checks remain necessary. |
 | Agent transport | [#225](https://github.com/Citadel-P/Citadel/issues/225) validates private CA bundles and requires trusted HTTPS forwarding on the reverse-proxied Edge listener. Protect the [upstream hop](trust-boundaries.md#agent-transport-paths) separately. |
 | Operator prerequisite | Default loopback HTTP, private proxy upstreams, Docker access and optional Agent TLS require a deliberately bounded network. Signed Direct openings and Edge challenges cannot keep subsequent traffic confidential. See [F-01](trust-boundaries.md#f-01) to [F-04](trust-boundaries.md#f-04). |
 | Database transport | [#224](https://github.com/Citadel-P/Citadel/issues/224) enables `sslmode=verify-full` for [Core](inventory.md#c-15) and the [PG19 tools](trust-boundaries.md#database-connections). Verification is opt-in. Test trust and client identity in both environments before moving a database outside an isolated trust boundary. |
 | Recovery and enrollment | [Custom Direct signing roots](../../content/docs/operations/control-plane-recovery.md#custom-key-sources) require a separate copy and [public key comparison](../../content/docs/operations/control-plane-recovery.md#verify-the-direct-agent-identity). A revoked ordinary Edge binding requires a [new target](../../content/docs/operations/edge-agent.md#revoke-access). See [K-04](keys-and-recovery.md#k-04) and [K-08](keys-and-recovery.md#k-08). |
 | External dependency | Swarm PKI, SSH hosts, external identity, provider grants, repository keys, signing infrastructure and license issuance have separate owners. Citadel can constrain inputs and verify responses within its own boundary. See [K-07](keys-and-recovery.md#k-07) and [K-10](keys-and-recovery.md#k-10) through [K-15](keys-and-recovery.md#k-15). |
 | Unanswered question | Deployment-specific certificate chains, execution host hygiene, actual negotiated transports and archive ages require operator evidence. [Release verification](#release-and-license-signing) covers two published versions. Obtain redacted profile information and synthetic interoperability results. |
+
+## Security changes for release notes
+
+- Core and Agent require both Ed25519 and ML-DSA-44 for Direct request
+  authentication and Edge proofs. Offline licenses require both signatures.
+  Release builds trust only the production licensing pair.
+- Citadel TLS prefers X25519MLKEM768 where supported. Peers can still
+  negotiate a classical group. A proxy negotiates each hop independently.
+- PostgreSQL clients select their own TLS providers. Database connections
+  have no hybrid exchange guarantee. Release signing remains classical.
 
 ## Post-quantum readiness by purpose
 
@@ -118,6 +128,29 @@ Ed25519 alone and 168 µs for both signatures. Median verification was about
 2.6 ms in both cases. This excludes transport, key loading and contention
 from concurrent requests. ARM64 and sustained fleet load remain unmeasured.
 
+**Direct RPC comparison.** A Linux x86-64 loopback trial compared the
+classical pair at `8e418b90` with the current pair. Each used the release
+Core client library and Agent in separate processes, a mock Docker endpoint
+and the same one-container inventory response. Both processes and the relay
+shared four logical CPUs on the i7-9750H. After one warmup, the relay counted
+TLS bytes in both directions. CPU seconds cover the timed calls. Peak RSS
+includes startup. CPU and RSS columns list the client first, then the Agent.
+
+| Pair and workload | Calls | p95 / p99 ms | TLS bytes | CPU s | Peak RSS KiB | Failed calls |
+|---|---:|---:|---:|---:|---:|---:|
+| Classical, pooled | 512 | 8.8 / 11.5 | 171,634 | 0.23 / 1.97 | 10,868 / 13,160 | 0 |
+| Current, pooled | 512 | 9.3 / 14.6 | 1,509,402 | 0.39 / 2.05 | 10,680 / 13,284 | 0 |
+| Classical, batches of 16 | 1,024 | 116.2 / 122.2 | 310,981 | 0.20 / 3.48 | 11,364 / 14,384 | 54 |
+| Current, batches of 16 | 1,024 | 117.8 / 143.9 | 2,988,556 | 0.50 / 3.48 | 11,800 / 14,400 | 107 |
+| Classical, fresh channels | 100 | 66.8 / 74.8 | 269,962 | 0.81 / 0.63 | 11,688 / 12,984 | 0 |
+| Current, fresh channels | 100 | 91.9 / 112.4 | 762,673 | 0.86 / 0.62 | 11,624 / 13,272 | 0 |
+
+Latency includes failed calls. In a separate current-pair run, 75 of 1,024
+calls at concurrency 16 hit the Agent's eight-opening limit. All 1,024 calls
+at concurrency eight succeeded. Scheduling and competing builds varied across
+runs. Pooled bytes grew about 8.8 times in both comparisons, while the
+relative latency and rejection rates varied. Native ARM64 remains unmeasured.
+
 Recovery preserves the signing root. [Provisioning](../../content/docs/operations/tls-and-secure-agent-transport.md#agent-authentication)
 changes for both paths. Enrollment requires a bearer or node bootstrap in addition to the signed challenge.
 TLS certificates, license signatures and release signatures have separate owners.
@@ -148,15 +181,17 @@ The private issuer and Core use the Citadel-specific protected algorithm
 `Citadel-Ed25519-ML-DSA-44-v1` with `typ=citadel-license+jws`. No installed
 licenses required conversion. There is no single-signature fallback.
 
-- The protected `kid` selects a pinned public pair. The portal and Core pin
-  the same development and production pairs. Fixture keys are excluded from
+- The protected `kid` selects a pinned public pair. Release Core trusts the production
+  pair only. Debug builds also accept the development pair. Fixture keys are excluded from
   Core's default trust. The public file is unpadded Base64url over the
   32-byte Ed25519 key followed by the 1,312-byte ML-DSA-44 key.
 - Both keys sign the exact ASCII `encodedHeader.encodedPayload`. The third
   Base64url segment contains the 64-byte Ed25519 signature followed by the
   2,420-byte ML-DSA-44 signature. Core requires [both signatures](https://csrc.nist.gov/projects/post-quantum-cryptography/faqs)
   before processing claims. Tests cover missing and mixed signatures, modified
-  content, unsupported algorithms, unknown IDs and incorrect lengths.
+  content, unsupported algorithms, unknown IDs and incorrect lengths. A
+  [disposable issuer fixture](../../../src/infrastructure/adapters/tests/license_issuer.rs)
+  checks the real issuer format and rejection by the default trust set.
 - The verifier shares the fixed signature encoding with [Agent authentication](../../../src/infrastructure/agent-auth/src/signatures.rs).
   License issuance uses separate roots and derivation labels. A change to either
   format must keep the other protocol's fixtures passing.

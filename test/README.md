@@ -111,7 +111,7 @@ The seven-day `job_history_persistence` audit requires a disposable PostgreSQL
 server started with `-c shared_preload_libraries=pg_stat_statements` and permission
 to create that extension. Run this fixture serially; it resets statement statistics.
 
-Platform HTTP, migration/bootstrap and statistics cases that create child
+System recovery, Platform HTTP, migration/bootstrap and statistics cases that create child
 databases need `CREATE DATABASE` permission on a disposable PostgreSQL server.
 Update/checkpoint database names must start with `citadel_update_test_` where
 required by their safety guards. Checkpoint creation uses
@@ -186,6 +186,14 @@ in the change review, rather than appending benchmark histories here.
 ## Docker and Agent tests
 
 ### Workload regression tests
+
+The encrypted webhook subscription test uses a fresh, empty
+`CITADEL_WORKLOAD_DATABASE_URL` and an isolated Core data directory. It starts
+only the WebSocket listener on loopback and needs no Docker daemon.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --bin citadel-server encrypted_webhooks -- --ignored
+```
 
 Use a disposable daemon and a fresh `CITADEL_WORKLOAD_DATABASE_URL` for each suite.
 Set `CITADEL_RUNTIME_DOCKER_SOCKET` to the daemon's Unix socket and `DOCKER_HOST`

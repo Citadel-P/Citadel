@@ -144,13 +144,21 @@ The browser's default host port is `18000`; it is not the Edge gRPC endpoint.
 On first start, the Agent enrolls using the generated token and saves its key and
 identity in the data volume. The token is no longer needed after enrollment.
 If it expires before use, generate a replacement and recreate the Agent with it.
+If the connection drops before the Agent saves its ID, keep the same volume
+and token. While the token is valid, the same Agent can complete its pending
+Platform or Build Pool enrollment and receive the original ID.
 
 Core checks both Ed25519 and ML-DSA-44 signatures before it consumes the
 token and records the public keys. A failed proof leaves the token unused.
 Core checks both signatures again on every reconnect. An older single-key identity
 cannot reconnect to protocol 3. Preserve the old volume separately and
 use a fresh enrollment target, token and Agent volume. Swarm node Agents
-use the manager's node installation flow.
+use the manager's node installation flow. For a revoked node with a new
+bootstrap, Core must confirm the replacement before the Agent resets its
+saved identity. A network or storage error leaves that identity in place.
+If the node loses the enrollment response, keep its volume. The node can
+retry with the same key and a valid bootstrap while the manager confirms
+the running task on that node.
 
 ## Reconnects
 

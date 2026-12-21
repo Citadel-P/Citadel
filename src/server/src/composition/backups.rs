@@ -20,6 +20,7 @@ pub(super) fn build(
     runtime: &RuntimeContext,
     identity: &Arc<IdentityService>,
     agent_signer: Arc<dyn citadel_platforms::management::AgentSigningPort>,
+    field_key_id: &str,
     git_execution: &Arc<GitRepositoryExecutionService>,
     entitlements: &Arc<PostgresLicenseEntitlementService>,
 ) -> Result<Arc<BackupService>, Box<dyn std::error::Error>> {
@@ -76,6 +77,7 @@ pub(super) fn build(
                         )
                         .with_local_budget(runtime.local_heavy_work.clone())
                         .with_recovery_assets(RecoveryAssets::for_core(
+                            field_key_id,
                             options.core_data_path.clone(),
                             (!config.identity.jwt_key_is_external)
                                 .then(|| config.identity.jwt_key.expose()),

@@ -47,6 +47,12 @@ async fn system_bundle_restores_state_into_a_clean_database() {
 
     let secret_id = Uuid::now_v7();
     let protector = AesGcmSecretProtector::new(&[7; 32]).unwrap();
+    citadel_adapters::persistence::postgres::identity::mfa::store::PostgresMfaStore::new(
+        source.clone(),
+    )
+    .recovery_codes(&protector)
+    .await
+    .unwrap();
     let protected = protector.protect(b"recovery-secret-value").unwrap();
     sqlx::query("INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,'RECOVERY_SECRET','InternalEncrypted')")
         .bind(secret_id).execute(&source).await.unwrap();
@@ -106,6 +112,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     let failed = builder
         .clone()
         .with_recovery_assets(RecoveryAssets::for_core(
+            protector.key_id(),
             data.path().to_owned(),
             None,
             None,
@@ -129,6 +136,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     let file_bundle = builder
         .clone()
         .with_recovery_assets(RecoveryAssets::for_core(
+            protector.key_id(),
             data.path().into(),
             None,
             Some(&[7; 32]),
@@ -138,6 +146,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         .await
         .unwrap();
     let builder = builder.with_recovery_assets(RecoveryAssets::for_core(
+        protector.key_id(),
         staging.join("absent-data-root"),
         None,
         None,
@@ -148,6 +157,7 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         serde_json::from_slice(&tokio::fs::read(bundle.join("manifest.json")).await.unwrap())
             .unwrap();
     assert_eq!(manifest["formatVersion"], 2);
+    assert_eq!(manifest["fieldKeyId"], protector.key_id());
     assert_eq!(
         manifest["requiredExternalConfiguration"],
         serde_json::json!([
@@ -169,6 +179,24 @@ async fn system_bundle_restores_state_into_a_clean_database() {
             .unwrap()
             .contains("recovery-secret-value")
     );
+    // A seed-only installation must still prove that its external key works.
+    sqlx::query("DELETE FROM internalsecretvalues WHERE secretid=$1")
+        .bind(secret_id)
+        .execute(&source)
+        .await
+        .unwrap();
+    let seed_only = builder.build(Uuid::now_v7(), &cancellation).await.unwrap();
+    let stack = Uuid::now_v7();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'Retained',$2,'WebEditor','{}','{}')")
+        .bind(stack).bind(SYSTEM_ACTOR_ID).execute(&source).await.unwrap();
+    sqlx::query("INSERT INTO stackfilerevisions(stackid,id,kind,encryptedcontent,createdbyactorid) VALUES($1,$2,'Environment','damaged',$3)")
+        .bind(stack).bind(Uuid::now_v7()).bind(SYSTEM_ACTOR_ID).execute(&source).await.unwrap();
+    let damaged = builder.build(Uuid::now_v7(), &cancellation).await.unwrap();
+    sqlx::query("DELETE FROM stacks WHERE id=$1")
+        .bind(stack)
+        .execute(&source)
+        .await
+        .unwrap();
     source.close().await;
 
     // ControlPlaneRecoveryTests.Restore_ShouldRejectDatabaseArchiveWithoutSecretEncryptionKey:
@@ -190,23 +218,25 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     .execute(&sentinel)
     .await
     .unwrap();
-    let wrong_key = restore_citadel_system(
-        &CitadelSystemRestoreOptions {
-            bundle: file_bundle,
-            database_url: target_url.clone(),
-            pg_restore: "pg_restore".into(),
-            maximum_output: 256 * 1024,
-            secret_encryption_key: Some(zeroize::Zeroizing::new(vec![8; 32])),
-        },
-        &cancellation,
-    )
-    .await
-    .unwrap_err();
-    assert!(
-        wrong_key
-            .to_string()
-            .contains("does not match the recovery bundle")
-    );
+    for candidate in [file_bundle, bundle.clone()] {
+        let wrong_key = restore_citadel_system(
+            &CitadelSystemRestoreOptions {
+                bundle: candidate,
+                database_url: target_url.clone(),
+                pg_restore: "pg_restore".into(),
+                maximum_output: 256 * 1024,
+                secret_encryption_key: Some(zeroize::Zeroizing::new(vec![8; 32])),
+            },
+            &cancellation,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            wrong_key
+                .to_string()
+                .contains("does not match the recovery bundle")
+        );
+    }
     for key in [None, Some(zeroize::Zeroizing::new(vec![7; 31]))] {
         let error = restore_citadel_system(
             &CitadelSystemRestoreOptions {
@@ -320,6 +350,50 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         .execute(&sentinel)
         .await
         .unwrap();
+    // Each import needs a clean target, including the case that commits a
+    // damaged revision and then fails verification.
+    for (bundle, corrupt) in [(seed_only, false), (damaged, true)] {
+        let name = format!("citadel_recovery_test_{}", Uuid::now_v7().simple());
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+            .execute(&sentinel)
+            .await
+            .unwrap();
+        let mut url = url::Url::parse(&target_url).unwrap();
+        url.set_path(&name);
+        let result = restore_citadel_system(
+            &CitadelSystemRestoreOptions {
+                bundle,
+                database_url: url.to_string(),
+                ..options.clone()
+            },
+            &cancellation,
+        )
+        .await;
+        if corrupt {
+            let failed = result.unwrap_err();
+            assert!(failed.to_string().contains("import committed"), "{failed}");
+            let imported = connect_pool(url.as_str(), 1, Duration::from_secs(30))
+                .await
+                .unwrap();
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM stackfilerevisions WHERE stackid=$1"
+                )
+                .bind(stack)
+                .fetch_one(&imported)
+                .await
+                .unwrap(),
+                1
+            );
+            imported.close().await;
+        } else {
+            result.unwrap();
+        }
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
+            .execute(&sentinel)
+            .await
+            .unwrap();
+    }
     restore_citadel_system(&options, &cancellation)
         .await
         .unwrap();

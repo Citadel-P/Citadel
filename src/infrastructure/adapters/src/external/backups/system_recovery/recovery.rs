@@ -1,6 +1,10 @@
 use super::files::*;
 use super::keys::{AGENT_KEY, ENCRYPTION_KEY, JWT_KEY, identity_key_digest};
 use super::postgres::*;
+use crate::{
+    persistence::postgres::{job_lease::CoreJobLease, updates::verify_restored_credentials},
+    security::identity::crypto::AesGcmSecretProtector,
+};
 use citadel_backups::BackupError;
 use citadel_execution::{OutputLimitPolicy, ProcessLimits, ProcessRequest};
 use citadel_processes::run;
@@ -22,13 +26,30 @@ pub struct CitadelSystemRestoreOptions {
     pub pg_restore: OsString,
     pub maximum_output: usize,
     // Recovery material is supplied out of band, never included in logs or the
-    // pg_restore environment. Presence/shape is checked before target writes.
+    // pg_restore environment. Check the backup key ID before target writes.
     pub secret_encryption_key: Option<Zeroizing<Vec<u8>>>,
 }
 
 pub async fn restore_citadel_system(
     options: &CitadelSystemRestoreOptions,
     cancellation: &CancellationToken,
+) -> Result<(), BackupError> {
+    restore_database(options, cancellation, false).await
+}
+
+/// Checkpoints hold their own lease and verify the imported rows inside the
+/// transaction that releases maintenance. Ordinary restores must verify here.
+pub(crate) async fn restore_checkpoint_database(
+    options: &CitadelSystemRestoreOptions,
+    cancellation: &CancellationToken,
+) -> Result<(), BackupError> {
+    restore_database(options, cancellation, true).await
+}
+
+async fn restore_database(
+    options: &CitadelSystemRestoreOptions,
+    cancellation: &CancellationToken,
+    checkpoint: bool,
 ) -> Result<(), BackupError> {
     let Some(key) = options
         .secret_encryption_key
@@ -40,6 +61,18 @@ pub async fn restore_citadel_system(
         ));
     };
     let bundle = inspect_recovery_bundle(&options.bundle).await?;
+    if checkpoint && bundle.field_key_id.is_some() {
+        return Err(BackupError::Validation(
+            "Expected an update checkpoint.".into(),
+        ));
+    }
+    if !checkpoint {
+        let protector = AesGcmSecretProtector::new(key)
+            .map_err(|_| BackupError::Validation("Invalid recovery key.".into()))?;
+        if bundle.field_key_id.as_deref() != Some(protector.key_id()) {
+            return Err(BackupError::Validation("The supplied field-encryption key does not match the recovery bundle. Check the key ID for this backup.".into()));
+        }
+    }
     if let Some(expected) = bundle.encryption_key_digest
         && Sha256::digest(key.as_slice()).as_slice() != expected
     {
@@ -71,6 +104,19 @@ pub async fn restore_citadel_system(
     for (key, value) in environment {
         request = request.env(key, value);
     }
+    let lease = if checkpoint {
+        None
+    } else {
+        let lease = CoreJobLease::acquire(&options.database_url)
+            .await
+            .map_err(|_| {
+                BackupError::Validation(
+                "Cannot acquire the recovery database lease. Stop Core and check the connection."
+                    .into(),
+            )
+            })?;
+        Some(lease)
+    };
     let output = run(request, cancellation)
         .await
         .map_err(|error| BackupError::External(error.to_string()))?;
@@ -80,6 +126,11 @@ pub async fn restore_citadel_system(
             bounded_error(&output.stderr)
         )));
     }
+    if let Some(mut lease) = lease {
+        verify_restored_credentials(&mut lease, key, cancellation).await.map_err(|_| BackupError::External(
+            "PostgreSQL import committed, but encrypted data verification failed or was interrupted. Keep Core stopped and restore into a fresh database.".into(),
+        ))?;
+    }
     Ok(())
 }
 
@@ -87,6 +138,8 @@ pub async fn restore_citadel_system(
 #[serde(rename_all = "camelCase")]
 pub(super) struct RecoveryManifest<'a> {
     pub(super) format_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) field_key_id: Option<String>,
     pub(super) product: &'a str,
     pub(super) core_version: &'a str,
     pub(super) instance_id: Uuid,
@@ -108,6 +161,7 @@ pub(super) struct DatabaseManifest<'a> {
 }
 
 pub(crate) struct CheckedRecoveryBundle {
+    field_key_id: Option<String>,
     encryption_key_digest: Option<[u8; 32]>,
     pub server_version_num: u32,
     pub dump_tool_version_num: u32,
@@ -222,6 +276,7 @@ pub(crate) async fn inspect_recovery_bundle(
     let dump = checked_bundle_file(&root, manifest.database.path).await?;
     validate_dump(&dump).await?;
     Ok(CheckedRecoveryBundle {
+        field_key_id: manifest.field_key_id,
         encryption_key_digest,
         server_version_num: manifest.database.server_version_num,
         dump_tool_version_num: manifest.database.dump_tool_version_num,

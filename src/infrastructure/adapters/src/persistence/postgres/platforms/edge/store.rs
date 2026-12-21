@@ -49,6 +49,7 @@ pub struct EdgeBinding {
     pub public_key: VerifyingKey,
     pub daemon_id: String,
     pub cluster_id: Option<String>,
+    enrollment: bool,
     node_reconnect: Option<NodeReconnect>,
 }
 
@@ -141,6 +142,22 @@ impl PostgresEdgeStore {
     }
 
     pub async fn enroll(&self, request: &EnrollmentRequest) -> Result<EdgeBinding, EdgeStoreError> {
+        self.enroll_inner(request, false).await
+    }
+
+    /// The intake has verified a fresh challenge over this exact opening.
+    pub(crate) async fn enroll_proven(
+        &self,
+        request: &EnrollmentRequest,
+    ) -> Result<EdgeBinding, EdgeStoreError> {
+        self.enroll_inner(request, true).await
+    }
+
+    async fn enroll_inner(
+        &self,
+        request: &EnrollmentRequest,
+        resume: bool,
+    ) -> Result<EdgeBinding, EdgeStoreError> {
         validate_capabilities(
             request.protocol_version,
             &request.capabilities_json,
@@ -158,8 +175,10 @@ impl PostgresEdgeStore {
         sqlx::query("SELECT pg_advisory_xact_lock(hashtext('citadel-platform-registration'))")
             .execute(&mut *transaction)
             .await?;
-        let target = if request.profile == 1 {
-            let bootstrap = sqlx::query("SELECT platformid,clusterid FROM swarmnodeagentbootstraps WHERE tokenhash=$1 AND revokedatutc IS NULL AND expiresatutc>now() FOR UPDATE")
+        // Ordinary bindings use the enrollment row ID for an exact, durable join.
+        // Agent IDs remain independently generated.
+        let (target, binding_id, spent) = if request.profile == 1 {
+            let bootstrap = sqlx::query("SELECT platformid,clusterid FROM swarmnodeagentbootstraps WHERE tokenhash=$1 AND revokedatutc IS NULL AND expiresatutc>clock_timestamp() FOR UPDATE")
                 .bind(token_hash(&request.enrollment_token)).fetch_optional(&mut *transaction).await?.ok_or(EdgeStoreError::Unauthorized)?;
             if bootstrap.try_get::<String, _>("clusterid")? != request.cluster_id {
                 return Err(EdgeStoreError::Unauthorized);
@@ -176,9 +195,9 @@ impl PostgresEdgeStore {
                 &request.task_id,
             )
             .await?;
-            target
+            (target, Uuid::now_v7(), false)
         } else {
-            let enrollment = sqlx::query("UPDATE edgeagentenrollments SET usedatutc=now() WHERE tokenhash=$1 AND usedatutc IS NULL AND revokedatutc IS NULL AND expiresatutc>now() RETURNING platformid,resourceid,resourcetype")
+            let enrollment = sqlx::query("SELECT id,resourceid,resourcetype,usedatutc IS NOT NULL AS spent FROM edgeagentenrollments WHERE tokenhash=$1 AND revokedatutc IS NULL AND expiresatutc>clock_timestamp() FOR UPDATE")
                 .bind(token_hash(&request.enrollment_token)).fetch_optional(&mut *transaction).await?.ok_or(EdgeStoreError::Unauthorized)?;
             let resource: String = enrollment.try_get("resourcetype")?;
             let target = match resource.as_str() {
@@ -193,14 +212,54 @@ impl PostgresEdgeStore {
                 request.profile,
                 target.resource_type == 1,
             )?;
-            if target.resource_type == 0 {
-                validate_daemon(&mut transaction, &target, &request.daemon_id).await?;
-            }
-            target
+            (
+                target,
+                enrollment.try_get("id")?,
+                enrollment.try_get::<bool, _>("spent")?,
+            )
         };
-        let agent_id = Uuid::now_v7();
-        let inserted = sqlx::query("INSERT INTO edgeagentbindings(id,platformid,resourceid,resourcetype,agentid,agentpublickey,agentfingerprint,connectionstatus,protocolversion,profile,dockernodeid,dockerdaemonid,clusterid,lastseenhostname,lastseenversion,capabilitiesjson,firstenrolledatutc,dockerhostname,swarmrole,lastobservedserviceid,lastobservedtaskid) VALUES($1,$2,$3,$4,$5,$6,$7,'Offline',$19,$8,$9,$10,$11,$12,$13,$14,now(),$15,$16,$17,$18) ON CONFLICT DO NOTHING")
-            .bind(Uuid::now_v7()).bind(target.platform_id).bind(target.resource_id).bind(resource_type(&target))
+        // A binding is pending until a signed Hello or heartbeat proves receipt
+        // of the assigned ID. A Swarm bootstrap is shared, so the live manager
+        // projection above and the exact node, daemon and key must all agree.
+        let pending = if resume && (spent || target.node_id.is_some()) {
+            sqlx::query_scalar(
+                "SELECT agentid FROM edgeagentbindings
+                 WHERE resourceid=$1 AND resourcetype=$2 AND revokedatutc IS NULL
+                   AND firstenrolledatutc IS NULL AND agentpublickey=$3 AND dockerdaemonid=$4
+                   AND protocolversion=$5 AND dockernodeid IS NOT DISTINCT FROM $6
+                   AND ((profile='Ordinary' AND $6 IS NULL AND id=$7)
+                     OR (profile='SwarmNode' AND $6 IS NOT NULL AND clusterid=$8))
+                 FOR UPDATE",
+            )
+            .bind(target.resource_id)
+            .bind(resource_type(&target))
+            .bind(STANDARD.encode(key))
+            .bind(&request.daemon_id)
+            .bind(request.protocol_version)
+            .bind(&target.node_id)
+            .bind(binding_id)
+            .bind(&request.cluster_id)
+            .fetch_optional(&mut *transaction)
+            .await?
+        } else {
+            None
+        };
+        let agent_id = pending.unwrap_or_else(Uuid::now_v7);
+        if pending.is_none() {
+            if spent {
+                return Err(EdgeStoreError::Unauthorized);
+            }
+            if target.node_id.is_none() {
+                sqlx::query("UPDATE edgeagentenrollments SET usedatutc=now() WHERE id=$1")
+                    .bind(binding_id)
+                    .execute(&mut *transaction)
+                    .await?;
+                if target.resource_type == 0 {
+                    claim_daemon(&mut transaction, &target, &request.daemon_id).await?;
+                }
+            }
+            let inserted = sqlx::query("INSERT INTO edgeagentbindings(id,platformid,resourceid,resourcetype,agentid,agentpublickey,agentfingerprint,connectionstatus,protocolversion,profile,dockernodeid,dockerdaemonid,clusterid,lastseenhostname,lastseenversion,capabilitiesjson,dockerhostname,swarmrole,lastobservedserviceid,lastobservedtaskid) VALUES($1,$2,$3,$4,$5,$6,$7,'Offline',$19,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT DO NOTHING")
+            .bind(binding_id).bind(target.platform_id).bind(target.resource_id).bind(resource_type(&target))
             .bind(agent_id).bind(STANDARD.encode(key)).bind(fingerprint(key))
             .bind(if target.node_id.is_some() { "SwarmNode" } else { "Ordinary" })
             .bind(&target.node_id).bind(&request.daemon_id).bind(nonempty(&request.cluster_id))
@@ -209,18 +268,81 @@ impl PostgresEdgeStore {
             .bind(nonempty(&request.service_id)).bind(nonempty(&request.task_id))
             .bind(request.protocol_version)
             .execute(&mut *transaction).await?.rows_affected();
-        if inserted != 1 {
-            return Err(EdgeStoreError::Unauthorized);
+            if inserted != 1 {
+                return Err(EdgeStoreError::Unauthorized);
+            }
         }
         transaction.commit().await?;
+        let node_reconnect = target
+            .node_id
+            .clone()
+            .map(|previous_node_id| NodeReconnect {
+                previous_node_id,
+                hostname: request.docker_hostname.clone(),
+                role: request.swarm_role.clone(),
+                service_id: request.service_id.clone(),
+                task_id: request.task_id.clone(),
+            });
         Ok(EdgeBinding {
             target,
             agent_id,
             public_key,
             daemon_id: request.daemon_id.clone(),
             cluster_id: nonempty(&request.cluster_id).map(str::to_owned),
-            node_reconnect: None,
+            enrollment: true,
+            node_reconnect,
         })
+    }
+
+    /// A revoked binding may authorize a repair response, never a session.
+    pub(crate) async fn repair_key(
+        &self,
+        hello: &AgentHello,
+    ) -> Result<VerifyingKey, EdgeStoreError> {
+        validate_capabilities(
+            hello.protocol_version,
+            &hello.capabilities_json,
+            hello.profile,
+            false,
+        )?;
+        if hello.profile != 1
+            || hello.resource_type != 0
+            || hello.repair_bootstrap_sha256.len() != 32
+            || hello.resource_id != hello.platform_id
+            || hello.node_id.is_empty()
+        {
+            return Err(EdgeStoreError::Unauthorized);
+        }
+        let platform =
+            Uuid::parse_str(&hello.platform_id).map_err(|_| EdgeStoreError::Unauthorized)?;
+        let agent = Uuid::parse_str(&hello.agent_id).map_err(|_| EdgeStoreError::Unauthorized)?;
+        let mut tx = self.pool.begin().await?;
+        let key: String = sqlx::query_scalar(
+            "SELECT b.agentpublickey FROM edgeagentbindings b
+             JOIN swarmnodeagentbootstraps s ON s.platformid=b.platformid AND s.clusterid=b.clusterid
+             WHERE b.platformid=$1 AND b.agentid=$2 AND b.profile='SwarmNode' AND b.revokedatutc IS NOT NULL
+               AND b.dockernodeid=$3 AND b.dockerdaemonid=$4 AND b.clusterid=$5 AND b.agentfingerprint=$6
+               AND b.protocolversion=$7 AND s.tokenhash=$8 AND s.revokedatutc IS NULL AND s.expiresatutc>now()
+               AND NOT EXISTS (SELECT 1 FROM edgeagentbindings active WHERE active.revokedatutc IS NULL
+                  AND active.resourcetype='Platform' AND (active.dockerdaemonid=$4 OR (active.platformid=$1 AND active.dockernodeid=$3)))")
+            .bind(platform).bind(agent).bind(&hello.node_id).bind(&hello.daemon_id).bind(&hello.cluster_id)
+            .bind(&hello.agent_fingerprint).bind(hello.protocol_version).bind(URL_SAFE_NO_PAD.encode(&hello.repair_bootstrap_sha256))
+            .fetch_optional(&mut *tx).await?.ok_or(EdgeStoreError::Unauthorized)?;
+        validate_node(
+            &mut tx,
+            &EdgeTarget::node(platform, hello.node_id.clone()),
+            &hello.cluster_id,
+            &hello.docker_hostname,
+            &hello.swarm_role,
+            &hello.service_id,
+            &hello.task_id,
+        )
+        .await?;
+        tx.commit().await?;
+        let bytes = STANDARD
+            .decode(key)
+            .map_err(|_| EdgeStoreError::Unauthorized)?;
+        VerifyingKey::from_bytes(&bytes).map_err(|_| EdgeStoreError::Unauthorized)
     }
 
     pub async fn reconnect(&self, hello: &AgentHello) -> Result<EdgeBinding, EdgeStoreError> {
@@ -320,6 +442,7 @@ impl PostgresEdgeStore {
             public_key,
             daemon_id: hello.daemon_id.clone(),
             cluster_id: nonempty(&hello.cluster_id).map(str::to_owned),
+            enrollment: false,
             node_reconnect,
         })
     }
@@ -330,6 +453,15 @@ impl PostgresEdgeStore {
         at: DateTime<Utc>,
     ) -> Result<(), EdgeStoreError> {
         let mut tx = self.pool.begin().await?;
+        if binding.target.node_id.is_none() {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('citadel-platform-registration'))")
+                .execute(&mut *tx)
+                .await?;
+            validate_target(&mut tx, &binding.target).await?;
+            if binding.target.resource_type == 0 {
+                claim_daemon(&mut tx, &binding.target, &binding.daemon_id).await?;
+            }
+        }
         // Record the current Task only after signature proof, including a rollout
         // on the same Node. Recheck membership under the binding row lock.
         if let Some(rebind) = &binding.node_reconnect {
@@ -380,8 +512,16 @@ impl PostgresEdgeStore {
         } else {
             None
         };
-        let updated = sqlx::query("UPDATE edgeagentbindings SET lastseenversion=NULL,connectionstatus='Connected',lastconnectedatutc=$2,lastauthenticatedatutc=$2,lastheartbeatatutc=$2,updatedatutc=now() WHERE agentid=$1 AND dockernodeid IS NOT DISTINCT FROM $3 AND revokedatutc IS NULL AND (lastconnectedatutc IS NULL OR lastconnectedatutc<=$2)")
-            .bind(binding.agent_id).bind(at).bind(&binding.target.node_id).execute(&mut *tx).await?.rows_affected();
+        // A signed reconnect knows the Agent ID. An enrollment may still lose
+        // SessionAccepted, and must never reopen a confirmed binding on a race.
+        let updated = sqlx::query(
+            "UPDATE edgeagentbindings SET lastseenversion=NULL,connectionstatus='Connected',
+             lastconnectedatutc=$2,lastauthenticatedatutc=$2,lastheartbeatatutc=$2,updatedatutc=now(),
+             firstenrolledatutc=CASE WHEN $4 THEN NULL ELSE COALESCE(firstenrolledatutc,now()) END
+             WHERE agentid=$1 AND dockernodeid IS NOT DISTINCT FROM $3 AND revokedatutc IS NULL
+               AND (NOT $4 OR firstenrolledatutc IS NULL) AND (lastconnectedatutc IS NULL OR lastconnectedatutc<=$2)")
+            .bind(binding.agent_id).bind(at).bind(&binding.target.node_id).bind(binding.enrollment)
+            .execute(&mut *tx).await?.rows_affected();
         if updated != 1 {
             return Err(EdgeStoreError::Unauthorized);
         }
@@ -997,8 +1137,12 @@ impl PostgresEdgeStore {
         if agent_version.len() > 128 {
             return Err(EdgeStoreError::Unauthorized);
         }
-        let updated = sqlx::query("UPDATE edgeagentbindings SET lastseenversion=NULLIF($3,''),lastheartbeatatutc=now(),updatedatutc=now() WHERE agentid=$1 AND lastconnectedatutc=$2 AND connectionstatus='Connected' AND revokedatutc IS NULL")
-            .bind(agent_id).bind(connected_at).bind(agent_version).execute(&self.pool).await?.rows_affected();
+        let updated = sqlx::query(
+            "UPDATE edgeagentbindings SET lastseenversion=NULLIF($3,''),lastheartbeatatutc=now(),
+             firstenrolledatutc=COALESCE(firstenrolledatutc,now()),updatedatutc=now()
+             WHERE agentid=$1 AND lastconnectedatutc=$2 AND connectionstatus='Connected' AND revokedatutc IS NULL")
+            .bind(agent_id).bind(connected_at).bind(agent_version)
+            .execute(&self.pool).await?.rows_affected();
         if updated != 1 {
             return Err(EdgeStoreError::Unauthorized);
         }
@@ -1177,7 +1321,16 @@ async fn validate_daemon(
     if !valid || daemon.is_empty() {
         return Err(EdgeStoreError::Unauthorized);
     }
-    sqlx::query("UPDATE platforms SET platformdescriptor=jsonb_set(platformdescriptor::jsonb,'{daemonId}',to_jsonb($2::text)) WHERE id=$1")
+    Ok(())
+}
+
+async fn claim_daemon(
+    tx: &mut Transaction<'_, Postgres>,
+    target: &EdgeTarget,
+    daemon: &str,
+) -> Result<(), EdgeStoreError> {
+    validate_daemon(tx, target, daemon).await?;
+    sqlx::query("UPDATE platforms SET platformdescriptor=jsonb_set(platformdescriptor::jsonb,'{daemonId}',to_jsonb($2::text)) WHERE id=$1 AND platformdescriptor::jsonb->>'daemonId' IS DISTINCT FROM $2")
         .bind(target.platform_id).bind(daemon).execute(&mut **tx).await?;
     Ok(())
 }

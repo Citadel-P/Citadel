@@ -97,6 +97,10 @@ impl PostgresTls {
         {
             return Err("PostgreSQL TLS requires a TCP host in the URL authority");
         }
+        // libpq's system trust store is only available with verify-full.
+        if tls.mode.as_deref() == Some("verify-ca") && tls.root_cert.is_none() {
+            return Err("PostgreSQL verify-ca requires an explicit sslrootcert CA file");
+        }
         // libpq may verify a CA with "require", whereas SQLx ignores it.
         if tls.root_cert.is_some()
             && !matches!(tls.mode.as_deref(), Some("verify-ca" | "verify-full"))
@@ -152,11 +156,38 @@ mod tests {
     }
 
     #[test]
+    fn verify_ca_requires_a_ca_even_when_selected_by_environment() {
+        let url = Url::parse("postgres://user:pass@db/data").unwrap();
+        if let Ok(case) = std::env::var("CITADEL_TEST_VERIFY_CA") {
+            assert_eq!(PostgresTls::from_url(&url).is_ok(), case == "explicit");
+            return;
+        }
+        for case in ["missing", "explicit"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "connection::tests::verify_ca_requires_a_ca_even_when_selected_by_environment",
+                ])
+                .env("CITADEL_TEST_VERIFY_CA", case)
+                .env("PGSSLMODE", "verify-ca")
+                .env_remove("PGSSLROOTCERT")
+                .env_remove("PGSSLCERT")
+                .env_remove("PGSSLKEY");
+            if case == "explicit" {
+                child.env("PGSSLROOTCERT", "/test/ca.pem");
+            }
+            assert!(child.status().unwrap().success());
+        }
+    }
+
+    #[test]
     fn sqlx_rejects_a_ca_without_certificate_verification() {
         if crate::test_support::rerun_without_pg_tls() {
             return;
         }
         for query in [
+            "sslmode=verify-ca",
             "sslrootcert=/ca",
             "ssl-mode=require&ssl-ca=/ca",
             "sslmode=prefer&sslrootcert=/ca",

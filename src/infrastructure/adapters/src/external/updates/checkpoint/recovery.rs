@@ -2,7 +2,7 @@
 use super::{integrity::verify_checkpoint_artifacts, storage::cancelled};
 use crate::{
     external::{
-        backups::system_recovery::{CitadelSystemRestoreOptions, restore_citadel_system},
+        backups::system_recovery::{CitadelSystemRestoreOptions, restore_checkpoint_database},
         updates::{JournalDirectory, RegisteredComposeInstallation},
     },
     persistence::postgres::{
@@ -89,7 +89,7 @@ pub async fn restore_update_checkpoint(
     let token = cancellation.child_token();
     let recovery = async {
         require_empty_restore_database(&pool).await?;
-        restore_citadel_system(options, &token)
+        restore_checkpoint_database(options, &token)
             .await
             .map_err(|_| failed())?;
         cancelled(&token)?;

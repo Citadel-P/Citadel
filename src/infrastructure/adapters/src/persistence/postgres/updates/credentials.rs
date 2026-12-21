@@ -43,26 +43,29 @@ pub(super) async fn process_credentials(
             .await
             .map_err(|_| failed())?;
     }
-    let mut cursor = (0_i32, Uuid::nil());
+    // Keep one scan open on this transaction's snapshot. Re-sorting every
+    // branch for each page rescans retained releases even at the last page.
+    sqlx::query(include_str!("credentials.sql"))
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| failed())?;
     loop {
         if cancellation.is_cancelled() {
             return Err(UpdateError::Cancelled);
         }
         type Record = (i32, Uuid, Option<String>, Option<serde_json::Value>);
-        let page: Vec<Record> = sqlx::query_as(include_str!("credentials.sql"))
-            .bind(cursor.0)
-            .bind(cursor.1)
-            .bind(PAGE_SIZE)
+        let page: Vec<Record> = sqlx::query_as("FETCH FORWARD 16 FROM citadel_envelopes")
             .fetch_all(&mut **tx)
             .await
             .map_err(|_| failed())?;
+        let mut changes = std::collections::BTreeMap::<_, Vec<_>>::new();
         for (kind, id, envelope, context) in &page {
             let envelope = envelope.as_deref().ok_or_else(failed)?;
             // The existing protector zeroizes plaintext when it is dropped.
             if let Some(next) = replacement {
                 let plaintext = protector.unprotect(envelope).map_err(|_| failed())?;
                 let sealed = next.protect(&plaintext).map_err(|_| failed())?;
-                super::rotation::replace(tx, *kind, *id, sealed).await?;
+                changes.entry(*kind).or_default().push((*id, sealed));
             } else if *kind == 3 {
                 let (method, destination, mount_path, revision) =
                     serde_json::from_value(context.clone().ok_or_else(failed)?)
@@ -82,9 +85,18 @@ pub(super) async fn process_credentials(
                 // Internal secrets, OIDC, TOTP, URLs and webhooks all have text readers.
                 std::str::from_utf8(&plaintext).map_err(|_| failed())?;
             }
-            cursor = (*kind, *id);
         }
-        if page.len() < PAGE_SIZE as usize {
+        for (kind, batch) in changes {
+            if cancellation.is_cancelled() {
+                return Err(UpdateError::Cancelled);
+            }
+            super::rotation::replace(tx, kind, batch).await?;
+        }
+        if page.is_empty() {
+            sqlx::query("CLOSE citadel_envelopes")
+                .execute(&mut **tx)
+                .await
+                .map_err(|_| failed())?;
             return process_stack_revisions(tx, protector, replacement, cancellation).await;
         }
     }
@@ -119,6 +131,8 @@ async fn process_stack_revisions(
         .fetch_all(&mut **tx)
         .await
         .map_err(|_| failed())?;
+        let (mut stacks, mut ids, mut contents, mut links) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (stack, id, content, bindings) in &page {
             // Match the Stack reader's text and binding formats without resolving secrets.
             let text = protector.unprotect(content).map_err(|_| failed())?;
@@ -138,14 +152,26 @@ async fn process_stack_revisions(
                     .map(|bytes| next.protect(bytes))
                     .transpose()
                     .map_err(|_| failed())?;
-                let changed = sqlx::query("UPDATE public.stackfilerevisions SET encryptedcontent=$3, encryptedbindings=$4 WHERE stackid=$1 AND id=$2")
-                    .bind(stack).bind(id).bind(encrypted).bind(bindings)
-                    .execute(&mut **tx).await.map_err(|_| failed())?;
-                if changed.rows_affected() != 1 {
-                    return Err(failed());
-                }
+                stacks.push(*stack);
+                ids.push(*id);
+                contents.push(encrypted);
+                links.push(bindings);
             }
             cursor = Some((*stack, *id));
+        }
+        if !ids.is_empty() {
+            if cancellation.is_cancelled() {
+                return Err(UpdateError::Cancelled);
+            }
+            let changed = sqlx::query(
+                "UPDATE public.stackfilerevisions r SET encryptedcontent=b.content, encryptedbindings=b.links
+                 FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[]) AS b(stack, revision, content, links)
+                 WHERE r.stackid=b.stack AND r.id=b.revision")
+                .bind(stacks).bind(ids).bind(contents).bind(links)
+                .execute(&mut **tx).await.map_err(|_| failed())?;
+            if changed.rows_affected() != page.len() as u64 {
+                return Err(failed());
+            }
         }
         if page.len() < PAGE_SIZE as usize {
             return Ok(());
