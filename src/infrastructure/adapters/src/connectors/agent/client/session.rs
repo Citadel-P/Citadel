@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex, Semaphore},
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -70,7 +70,134 @@ struct Dial {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Deadline(pub(super) Instant);
+pub(super) struct Deadline(Instant);
+
+// Tonic constructs a fresh request on every attempt. Keep the outer read
+// deadline scoped to polling its future, including after retry backoff.
+tokio::task_local! {
+    pub(super) static RETRY_DEADLINE: Instant;
+}
+
+fn expired() -> tonic::Status {
+    tonic::Status::deadline_exceeded("Direct RPC deadline elapsed")
+}
+
+impl Deadline {
+    pub(super) fn set<T>(request: &mut tonic::Request<T>, timeout: Duration) {
+        let now = Instant::now();
+        if let Some(at) = now.checked_add(timeout) {
+            let at = RETRY_DEADLINE
+                .try_with(|outer| at.min(*outer))
+                .unwrap_or(at);
+            request.extensions_mut().insert(Self(at));
+        }
+    }
+
+    fn forward(self, req: &mut Request<Body>) -> Result<(), tonic::Status> {
+        let remaining = self
+            .0
+            .checked_duration_since(Instant::now())
+            .filter(|t| !t.is_zero())
+            .ok_or_else(expired)?;
+        let mut timeout = tonic::Request::new(());
+        timeout.set_timeout(remaining);
+        let headers = timeout.into_parts().0.into_headers();
+        req.headers_mut()
+            .insert("grpc-timeout", headers["grpc-timeout"].clone());
+        Ok(())
+    }
+}
+
+const CONTROL_BYTES: usize = 64 * 1024;
+const ORDINARY_BYTES: usize = 2 * super::MAX_GRPC_MESSAGE_BYTES - CONTROL_BYTES;
+
+struct Openings {
+    slots: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+}
+
+impl Openings {
+    fn new(slots: usize, bytes: usize) -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(slots)),
+            bytes: Arc::new(Semaphore::new(bytes)),
+        }
+    }
+
+    fn admit(&self, req: &mut Request<Body>) -> Result<Pending, tonic::Status> {
+        let busy = |_| tonic::Status::resource_exhausted("Direct session queue full");
+        let size = req
+            .extensions()
+            .get::<RequestSize>()
+            .ok_or_else(|| tonic::Status::internal("Missing Direct opening size"))?
+            .0;
+        let slot = self.slots.clone().try_acquire_owned().map_err(busy)?;
+        let bytes = self
+            .bytes
+            .clone()
+            .try_acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX))
+            .map_err(busy)?;
+        // A cancelled request can sit in Hyper's dispatcher until stream
+        // capacity returns. Retain one slot for that queue entry, but let the
+        // caller discard the entire unpolled body immediately.
+        let body = std::mem::take(req.body_mut());
+        let admission = Arc::new(Admission {
+            _slot: slot,
+            queued: std::sync::Mutex::new(Some((body, bytes))),
+        });
+        let pending = Pending(admission.clone());
+        let frames = async_stream::stream! {
+            let Some((mut body, bytes)) = admission.take() else {
+                yield Err(tonic::Status::cancelled("Direct opening cancelled"));
+                return;
+            };
+            // Tonic emits the complete opening protobuf in its first DATA
+            // frame. Charge its allocation through the last HTTP/2 slice.
+            let mut opening = Some((admission, bytes));
+            while let Some(frame) = body.frame().await {
+                yield frame.map(|frame| frame.map_data(|data| match opening.take() {
+                    Some(permits) => bytes::Bytes::from_owner(Opening { data, _permits: permits }),
+                    None => data,
+                }));
+            }
+        };
+        *req.body_mut() = Body::new(http_body_util::StreamBody::new(frames));
+        Ok(pending)
+    }
+}
+
+struct Admission {
+    _slot: OwnedSemaphorePermit,
+    queued: std::sync::Mutex<Option<(Body, OwnedSemaphorePermit)>>,
+}
+
+impl Admission {
+    fn take(&self) -> Option<(Body, OwnedSemaphorePermit)> {
+        self.queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+struct Pending(Arc<Admission>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.take();
+    }
+}
+
+struct Opening {
+    data: bytes::Bytes,
+    _permits: (Arc<Admission>, OwnedSemaphorePermit),
+}
+
+impl AsRef<[u8]> for Opening {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct SignedLease {
@@ -103,9 +230,8 @@ pub(super) struct Target {
     pin: super::enrollment::Pin,
     signer: AgentRequestSigner,
     current: Mutex<Dial>,
-    bytes: Semaphore,
-    control: Semaphore,
-    pending: Semaphore,
+    control: Openings,
+    pending: Openings,
     timeout: Duration,
 }
 // Hyper drives HTTP/2 socket I/O and streaming request bodies on its executor.
@@ -228,9 +354,8 @@ impl Channel {
             pin,
             signer: signer.clone(),
             current: Mutex::default(),
-            bytes: Semaphore::new(2 * super::MAX_GRPC_MESSAGE_BYTES),
-            control: Semaphore::new(4),
-            pending: Semaphore::new(60),
+            control: Openings::new(4, CONTROL_BYTES),
+            pending: Openings::new(60, ORDINARY_BYTES),
             timeout,
         })))
     }
@@ -306,23 +431,14 @@ impl Service<Request<Body>> for Channel {
                 let deadline = req.extensions().get::<Deadline>().copied();
                 Box::pin(async move {
                     let send = async move {
-                        let control = matches!(
-                            req.uri().path().rsplit('/').next(),
-                            Some("StreamHealth" | "CheckHealth" | "ReconcileBuild")
-                        );
-                        let size = req.extensions().get::<RequestSize>().map_or(0, |s| s.0);
-                        let busy =
-                            |_| tonic::Status::resource_exhausted("Direct session queue full");
-                        let queue = if control {
-                            &target.control
-                        } else {
-                            &target.pending
+                        let queue = match req.uri().path().rsplit('/').next() {
+                            Some(
+                                "StreamHealth" | "CheckHealth" | "ReconcileBuild" | "ReconcileData"
+                                | "CheckBuildHost",
+                            ) => &target.control,
+                            _ => &target.pending,
                         };
-                        let permit = queue.try_acquire().map_err(busy)?;
-                        let bytes = target
-                            .bytes
-                            .try_acquire_many(u32::try_from(size).unwrap_or(u32::MAX))
-                            .map_err(busy)?;
+                        let slot = queue.admit(&mut req)?;
                         let mut parts = req.uri().clone().into_parts();
                         parts.scheme = target.origin.scheme().cloned();
                         parts.authority = target.origin.authority().cloned();
@@ -330,8 +446,6 @@ impl Service<Request<Body>> for Channel {
                         let mut session =
                             tokio::time::timeout(target.timeout, target.sender()).await??;
                         session.sender.ready().await?;
-                        drop(bytes);
-                        drop(permit);
                         if target.retired.is_cancelled()
                             || target.pin.retired.is_cancelled()
                             || session.generation.stale()
@@ -343,23 +457,46 @@ impl Service<Request<Body>> for Channel {
                             )
                             .into());
                         }
+                        if let Some(deadline) = deadline {
+                            deadline.forward(&mut req)?;
+                        }
                         let mut response = session.sender.send_request(req).await?;
+                        drop(slot);
                         response.extensions_mut().insert(session.generation);
                         // A retired connection lives only while an admitted stream owns it.
                         let driver = session.driver;
                         Ok::<_, Failure>(response.map(|body| {
-                            Body::new(body.map_frame(move |frame| {
+                            let mut body = body.map_frame(move |frame| {
                                 let _keep_alive = &driver;
                                 frame
-                            }))
+                            });
+                            let Some(Deadline(at)) = deadline else {
+                                return Body::new(body);
+                            };
+                            let frames = async_stream::stream! {
+                                let timer = tokio::time::sleep_until(at);
+                                tokio::pin!(timer);
+                                loop {
+                                    tokio::select! {
+                                        biased;
+                                        _ = &mut timer => {
+                                            yield Err(expired());
+                                            break;
+                                        }
+                                        frame = body.frame() => match frame {
+                                            Some(frame) => yield frame.map_err(|e| tonic::Status::from_error(Box::new(e))),
+                                            None => break,
+                                        }
+                                    }
+                                }
+                            };
+                            Body::new(http_body_util::StreamBody::new(frames))
                         }))
                     };
                     match deadline {
-                        Some(Deadline(at)) => {
-                            tokio::time::timeout_at(at, send).await.map_err(|_| {
-                                tonic::Status::deadline_exceeded("Direct RPC deadline elapsed")
-                            })?
-                        }
+                        Some(Deadline(at)) => tokio::time::timeout_at(at, send)
+                            .await
+                            .map_err(|_| expired())?,
                         None => send.await,
                     }
                 })
@@ -553,6 +690,12 @@ impl Target {
         })
     }
 }
+// A local marker distinguishes pre-dispatch proof admission from overload
+// returned after a gRPC operation reached the Agent.
+#[derive(Debug, thiserror::Error)]
+#[error("Direct handshake capacity exhausted")]
+pub(super) struct HandshakeBusy;
+
 async fn post(
     sender: &mut Sender,
     origin: &Uri,
@@ -569,7 +712,18 @@ async fn post(
     sender.ready().await?;
     let reply = sender.send_request(request).await?;
     if !reply.status().is_success() {
-        return Err(tonic::Status::unauthenticated("Direct authentication rejected").into());
+        let status = match reply.status() {
+            hyper::StatusCode::TOO_MANY_REQUESTS => {
+                let mut status = tonic::Status::resource_exhausted(HandshakeBusy.to_string());
+                status.set_source(Arc::new(HandshakeBusy));
+                status
+            }
+            code if code.is_server_error() => {
+                tonic::Status::unavailable("Direct handshake unavailable")
+            }
+            _ => tonic::Status::unauthenticated("Direct authentication rejected"),
+        };
+        return Err(status.into());
     }
     Ok(
         http_body_util::Limited::new(reply.into_body(), SIGNATURE_LEN)
@@ -577,4 +731,40 @@ async fn post(
             .await?
             .to_bytes(),
     )
+}
+
+#[cfg(test)]
+impl Target {
+    pub(super) fn available(&self, control: bool) -> (usize, usize) {
+        let queue = if control {
+            &self.control
+        } else {
+            &self.pending
+        };
+        (
+            queue.slots.available_permits(),
+            queue.bytes.available_permits(),
+        )
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_budget_is_absolute_and_expiry_prevents_dispatch() {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    RETRY_DEADLINE
+        .scope(deadline, async {
+            tokio::time::advance(Duration::from_secs(2)).await;
+            let mut retry = tonic::Request::new(());
+            Deadline::set(&mut retry, Duration::from_secs(5));
+            let retry = *retry.extensions().get::<Deadline>().unwrap();
+            let mut req = Request::new(Body::empty());
+            retry.forward(&mut req).unwrap();
+            assert_eq!(req.headers()["grpc-timeout"], "3000000u");
+            tokio::time::advance(Duration::from_secs(3)).await;
+            assert_eq!(
+                retry.forward(&mut req).unwrap_err().code(),
+                tonic::Code::DeadlineExceeded
+            );
+        })
+        .await;
 }

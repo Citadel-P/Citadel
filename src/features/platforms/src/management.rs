@@ -205,7 +205,19 @@ pub trait DirectPolicyStore: Send + Sync {
         &self,
         target: DirectTarget,
         policy: DirectPolicy,
-    ) -> futures_util::future::BoxFuture<'_, DirectResult<i64>>;
+    ) -> futures_util::future::BoxFuture<'_, DirectResult<i64>> {
+        Box::pin(async move {
+            let committed = self
+                .save_batch(DirectPolicies::from([(target, policy)]))
+                .await?;
+            Ok(committed[&target].revision)
+        })
+    }
+    /// Compare all revisions and ownership and return the committed policies atomically.
+    fn save_batch(
+        &self,
+        changes: DirectPolicies,
+    ) -> futures_util::future::BoxFuture<'_, DirectResult<DirectPolicies>>;
 }
 #[derive(Default)]
 pub struct DirectStatus {

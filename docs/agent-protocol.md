@@ -324,11 +324,21 @@ There is no automatic negotiation or fallback.
    affected connections, including those draining. A new Core public key must
    also be installed on each Agent before new proofs can succeed.
 
-Core shares one dial per target client. Up to 60 ordinary calls and four
-health or build reconciliation calls can wait for admission. Their opening
-messages share a 32 MiB budget. A short jittered delay shares failed dials
-across waiters. Health streams remain tied to the physical connection and
-are discarded on renewal, cancellation or credential changes.
+Core shares one dial per target client. Each client admits up to 60 ordinary
+openings and reserves four slots for health, build host checks and build or
+data reconciliation. The control calls have 64 KiB reserved within the 32 MiB
+encoded opening budget. Core accounts for queued calls through response
+headers and for opening bytes until HTTP/2 consumes or discards them.
+An established response stream does not occupy an opening slot.
+
+For calls with a deadline, Core forwards the remaining budget after the
+handshake and enforces it through response trailers. Read retries share the
+same deadline. Long-lived streams with opening-only timeouts can continue
+after opening. A short jittered delay shares failed dials across waiters.
+HTTP 429 during authentication reports capacity exhaustion, and server
+errors report unavailability. Proof rejection remains an authentication
+error. Health streams stay tied to the physical connection and are
+discarded on renewal, cancellation or credential changes.
 
 ### Signed requests (default)
 

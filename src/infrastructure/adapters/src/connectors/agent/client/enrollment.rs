@@ -174,8 +174,7 @@ impl Registry {
             });
         }
         state.policies.insert(target, policy);
-        drop(state);
-        self.changes.send_replace(());
+
         Ok(())
     }
     fn status(&self, target: DirectTarget) -> DirectStatus {
@@ -212,10 +211,12 @@ impl Registry {
         } else {
             policy.revision += 1
         }
-        self.publish(target, policy)
+        self.publish(target, policy)?;
+        self.changes.send_replace(());
+        Ok(())
     }
-    fn file_updates(&self, text: &str) -> (DirectPolicies, DirectResult<()>) {
-        let parse = pins(text);
+    fn file_updates(&self, text: Option<&str>) -> (DirectPolicies, DirectResult<()>) {
+        let parse = text.map(pins).transpose().map(Option::unwrap_or_default);
         let mut next = parse.as_ref().cloned().unwrap_or_default();
         let state = self.state();
         for (target, current) in &state.policies {
@@ -241,20 +242,42 @@ impl Registry {
         }
         (next, parse.map(|_| ()))
     }
-    async fn sync_file(&self, text: &str) -> DirectResult<()> {
-        let (changes, parsed) = self.file_updates(text);
-        let mut result = parsed;
-        for (target, policy) in changes {
-            if let Err(error) = self.save(target, policy).await {
-                let state = self.state();
-                if state.policies.get(&target).is_some_and(|p| p.file)
-                    && let Some(pin) = state.pins.get(&target)
-                {
-                    pin.key.borrow().1.cancel()
+    async fn sync_file(&self, text: Option<&str>) -> DirectResult<()> {
+        let _guard = self.writes.lock().await;
+        let (mut changes, mut result) = self.file_updates(text);
+        // Fence the entire old generation before any I/O. Failed writes leave
+        // these tokens cancelled and file_updates will retry even a restored key.
+        {
+            let state = self.state();
+            changes.retain(|target, _| {
+                if state.policies.get(target).is_some_and(|p| !p.file) {
+                    result = Err(RuntimeCapabilityError::new(
+                        RuntimeErrorKind::Conflict,
+                        "Direct policy is managed through Agent Setup.",
+                        false,
+                    ));
+                    return false;
                 }
-                result = Err(error);
+                if let Some(pin) = state.pins.get(target) {
+                    pin.key.borrow().1.cancel();
+                }
+                true
+            });
+        }
+        if changes.is_empty() {
+            return result;
+        }
+        if let Some(store) = &self.store {
+            changes = store.save_batch(changes).await?;
+        } else {
+            for policy in changes.values_mut() {
+                policy.revision += 1;
             }
         }
+        for (target, policy) in changes {
+            self.publish(target, policy)?;
+        }
+        self.changes.send_replace(());
         result
     }
 }
@@ -279,34 +302,16 @@ impl AgentRequestSigner {
         for (target, policy) in policies {
             self.pins.publish(target, policy)?;
         }
-        if let Some(path) = enrollments_file {
-            let text = tokio::fs::read_to_string(path)
-                .await
-                .map_err(|_| invalid_address("Cannot read Direct enrollments file"))?;
-            self.pins.sync_file(&text).await?;
+        let text = if let Some(path) = enrollments_file {
+            Some(
+                tokio::fs::read_to_string(path)
+                    .await
+                    .map_err(|_| invalid_address("Cannot read Direct enrollments file"))?,
+            )
         } else {
-            let managed: Vec<_> = self
-                .pins
-                .state()
-                .policies
-                .iter()
-                .filter(|(_, p)| p.file && !p.revoked)
-                .map(|(t, p)| (*t, p.revision))
-                .collect();
-            for (target, revision) in managed {
-                self.pins
-                    .save(
-                        target,
-                        DirectPolicy {
-                            revision,
-                            file: true,
-                            revoked: true,
-                            public_key: None,
-                        },
-                    )
-                    .await?;
-            }
-        }
+            None
+        };
+        self.pins.sync_file(text.as_deref()).await?;
         Ok(self)
     }
     pub(crate) fn status(&self, target: DirectTarget) -> DirectStatus {
@@ -355,9 +360,12 @@ impl AgentClient {
         if self.signer.pins.store.is_some() {
             return Err(invalid_address("Use persisted Direct policies"));
         }
-        let (changes, parsed) = self.signer.pins.file_updates(text);
-        for (target, policy) in changes {
-            self.signer.pins.publish(target, policy)?;
+        let (changes, parsed) = self.signer.pins.file_updates(Some(text));
+        if !changes.is_empty() {
+            for (target, policy) in changes {
+                self.signer.pins.publish(target, policy)?;
+            }
+            self.signer.pins.changes.send_replace(());
         }
         parsed
     }
@@ -374,7 +382,7 @@ impl AgentClient {
             };
             let text = read.unwrap_or_default();
             if last.as_ref() != Some(&text) {
-                match self.signer.pins.sync_file(&text).await {
+                match self.signer.pins.sync_file(Some(&text)).await {
                     Ok(()) => last = Some(text),
                     Err(error) => {
                         last = None;
@@ -440,7 +448,7 @@ mod tests {
         assert!(
             signer
                 .pins
-                .sync_file(&format!("BuildAgentPool/{id}=revoked"))
+                .sync_file(Some(&format!("BuildAgentPool/{id}=revoked")))
                 .await
                 .is_err()
         );
@@ -472,7 +480,11 @@ mod tests {
             Err(error) if error.kind == RuntimeErrorKind::Authentication
         ));
         assert_eq!(signer.status(target).policy.revision, 0);
-        signer.pins.sync_file(&format!("{id}={key}")).await.unwrap();
+        signer
+            .pins
+            .sync_file(Some(&format!("{id}={key}")))
+            .await
+            .unwrap();
         assert!(platform.retired());
         let latest = base.at_address("https://localhost", id).unwrap();
         assert!(!latest.retired());

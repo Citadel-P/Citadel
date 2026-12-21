@@ -433,7 +433,10 @@ Core checks for changes every second. Replace the file atomically. Use
 `revoked` in place of a key to disconnect that target. Removing an entry
 also persists a revocation. Removing the variable revokes file-managed
 targets on restart. A missing, empty or malformed configured file blocks
-startup and disconnects file-managed targets on reload. Manage each target
+startup and disconnects file-managed targets on reload. Core disconnects
+all affected file-managed sessions before writing changes to PostgreSQL.
+If the write fails, those targets stay unavailable until a reload succeeds.
+Replacement keys take effect after the transaction commits. Manage each target
 through a single source. The UI cannot overwrite file-managed policies and
 the file cannot claim an existing UI policy.
 

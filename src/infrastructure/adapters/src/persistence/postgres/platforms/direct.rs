@@ -42,62 +42,73 @@ impl DirectPolicyStore for PostgresDirectPolicies {
                 .collect())
         })
     }
-    fn save(&self, target: DirectTarget, policy: DirectPolicy) -> BoxFuture<'_, DirectResult<i64>> {
+    fn save_batch(
+        &self,
+        mut changes: DirectPolicies,
+    ) -> BoxFuture<'_, DirectResult<DirectPolicies>> {
         Box::pin(async move {
-            if target.pool && !policy.file {
-                let spec = crate::persistence::postgres::builds::execution_target::registered_pool(
-                    &self.0, target.id,
+            for (target, policy) in &changes {
+                if target.pool && !policy.file {
+                    let spec =
+                        crate::persistence::postgres::builds::execution_target::registered_pool(
+                            &self.0, target.id,
+                        )
+                        .await
+                        .map_err(|_| {
+                            RuntimeCapabilityError::new(
+                                RuntimeErrorKind::Unavailable,
+                                "Could not read Build Pool.",
+                                false,
+                            )
+                        })?;
+                    if !matches!(
+                        spec.as_ref()
+                            .and_then(|spec| citadel_builds::pool_target(spec).ok()),
+                        Some(citadel_builds::BuildPoolTarget::Inbound(_))
+                    ) {
+                        return Err(RuntimeCapabilityError::new(
+                            RuntimeErrorKind::InvalidRequest,
+                            "Direct Agent setup requires an inbound Build Pool.",
+                            false,
+                        ));
+                    }
+                }
+            }
+            let mut tx = self.0.begin().await.map_err(storage)?;
+            for (target, policy) in &mut changes {
+                let revision = sqlx::query_scalar::<_, i64>(
+                    r#"
+                    WITH changed AS (
+                        UPDATE directagentenrollments
+                        SET policy=$3, publickey=$4, revision=revision+1, changedat=now()
+                        WHERE targetkind=$1 AND targetid=$2 AND revision=$6 AND managedbyfile=$5
+                        RETURNING revision
+                    ), created AS (
+                        INSERT INTO directagentenrollments (targetkind,targetid,policy,publickey,managedbyfile,revision)
+                        SELECT $1,$2,$3,$4,$5,1 WHERE $6=0
+                        ON CONFLICT DO NOTHING RETURNING revision
+                    )
+                    SELECT revision FROM changed UNION ALL SELECT revision FROM created"#,
                 )
+                .bind(target.kind())
+                .bind(target.id)
+                .bind(policy.mode())
+                .bind(&policy.public_key)
+                .bind(policy.file)
+                .bind(policy.revision)
+                .fetch_optional(&mut *tx)
                 .await
-                .map_err(|_| {
+                .map_err(storage)?;
+                policy.revision = revision.ok_or_else(|| {
                     RuntimeCapabilityError::new(
-                        RuntimeErrorKind::Unavailable,
-                        "Could not read Build Pool.",
+                        RuntimeErrorKind::Conflict,
+                        "Direct policy changed. Refresh the setup before retrying.",
                         false,
                     )
                 })?;
-                if !matches!(
-                    spec.as_ref()
-                        .and_then(|spec| citadel_builds::pool_target(spec).ok()),
-                    Some(citadel_builds::BuildPoolTarget::Inbound(_))
-                ) {
-                    return Err(RuntimeCapabilityError::new(
-                        RuntimeErrorKind::InvalidRequest,
-                        "Direct Agent setup requires an inbound Build Pool.",
-                        false,
-                    ));
-                }
             }
-            let revision = sqlx::query_scalar::<_, i64>(
-                r#"
-                WITH changed AS (
-                    UPDATE directagentenrollments
-                    SET policy=$3, publickey=$4, revision=revision+1, changedat=now()
-                    WHERE targetkind=$1 AND targetid=$2 AND revision=$6 AND managedbyfile=$5
-                    RETURNING revision
-                ), created AS (
-                    INSERT INTO directagentenrollments (targetkind,targetid,policy,publickey,managedbyfile,revision)
-                    SELECT $1,$2,$3,$4,$5,1 WHERE $6=0
-                    ON CONFLICT DO NOTHING RETURNING revision
-                )
-                SELECT revision FROM changed UNION ALL SELECT revision FROM created"#,
-            )
-            .bind(target.kind())
-            .bind(target.id)
-            .bind(policy.mode())
-            .bind(policy.public_key)
-            .bind(policy.file)
-            .bind(policy.revision)
-            .fetch_optional(&self.0)
-            .await
-            .map_err(storage)?;
-            revision.ok_or_else(|| {
-                RuntimeCapabilityError::new(
-                    RuntimeErrorKind::Conflict,
-                    "Direct policy changed. Refresh the setup before retrying.",
-                    false,
-                )
-            })
+            tx.commit().await.map_err(storage)?;
+            Ok(changes)
         })
     }
 }
@@ -146,6 +157,20 @@ mod tests {
             revision: 1,
             ..Default::default()
         };
+        let conflict = DirectPolicy {
+            file: true,
+            revision: 3,
+            ..revoke.clone()
+        };
+        assert!(
+            store
+                .save_batch([(target, revoke.clone()), (pool, conflict)].into())
+                .await
+                .is_err()
+        );
+        let unchanged = store.load().await.unwrap();
+        assert_eq!(unchanged[&target].revision, 1);
+        assert_eq!(unchanged[&pool].revision, 1);
         let (first, second) = tokio::join!(
             store.save(target, revoke.clone()),
             store.save(target, revoke.clone())

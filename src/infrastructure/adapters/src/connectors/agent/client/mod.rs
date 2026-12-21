@@ -14,6 +14,8 @@ mod scripts;
 pub(crate) use build_output::{BuildStreamSummary, consume_image_build_stream};
 #[cfg(test)]
 mod key_rotation_tests;
+#[cfg(test)]
+mod session_test;
 
 pub(crate) mod images;
 mod logs;
@@ -429,10 +431,7 @@ impl AgentRequestSigner {
             let mut request = Request::new(message);
             request.extensions_mut().insert(session::RequestSize(size));
             if let Some(timeout) = timeout {
-                request.set_timeout(timeout);
-                if let Some(deadline) = tokio::time::Instant::now().checked_add(timeout) {
-                    request.extensions_mut().insert(session::Deadline(deadline));
-                }
+                session::Deadline::set(&mut request, timeout);
             }
             insert_binary(
                 &mut request,
@@ -886,7 +885,7 @@ impl AgentClient {
             let result = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return Err(cancelled_error()),
-                result = tokio::time::timeout_at(watchdog, operation()) => {
+                result = tokio::time::timeout_at(watchdog, session::RETRY_DEADLINE.scope(deadline, operation())) => {
                     result.map_err(|_| timeout_error("calling the Agent"))?
                 }
             };
@@ -2921,7 +2920,10 @@ pub(crate) fn normalize_status(status: Status) -> RuntimeCapabilityError {
         }
         Code::NotFound => (RuntimeErrorKind::NotFound, false),
         Code::AlreadyExists | Code::Aborted => (RuntimeErrorKind::Conflict, false),
-        Code::ResourceExhausted => (RuntimeErrorKind::ResourceExhausted, false),
+        Code::ResourceExhausted => (
+            RuntimeErrorKind::ResourceExhausted,
+            std::error::Error::source(&status).is_some_and(|e| e.is::<session::HandshakeBusy>()),
+        ),
         _ => (RuntimeErrorKind::Remote, false),
     };
     let retryable = match status
