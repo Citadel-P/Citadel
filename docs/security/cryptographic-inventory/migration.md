@@ -223,6 +223,44 @@ slowest warm round was 29.63 ms bound and 347.12 ms signed. Both paths reuse
 health streams. Inventory throughput gains do not predict typical probe
 latency or performance on a production network.
 
+#### Admission and revocation follow-up
+
+The [inventory comparison](../../../test/README.md#hybrid-tls-evaluation)
+ran on Linux x86-64, Intel Core i7-9750H, CPUs 2–5, with TLS restricted to
+X25519MLKEM768. The three release builds used the same process CPU sampler.
+The runner warmed each build and rotated their order over five rounds.
+No compiler or linker activity was observed during sampling. Each series
+issued 1,024 small inventory calls in batches of 16. Signed used a warm
+channel and bound included a new connection. All 30,720 measured calls
+succeeded. Values are medians of the five runs per build and policy.
+
+| Build | Policy | Calls/s | p95 ms | p99 ms | Process CPU µs/success |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `4bfdf23f` | Signed | 391 | 43.111 | 45.927 | 2,568 |
+| `4bfdf23f` | Bound | 8,800 | 1.887 | 8.645 | 117 |
+| `ffda29c5` | Signed | 394 | 40.994 | 42.339 | 2,539 |
+| `ffda29c5` | Bound | 8,682 | 1.849 | 8.495 | 117 |
+| Stream capacity and immediate file restrictions | Signed | 400 | 40.578 | 42.556 | 2,500 |
+| Stream capacity and immediate file restrictions | Bound | 8,646 | 1.892 | 8.636 | 117 |
+
+The release executables had SHA-256 prefixes `dbc12cbd480e`, `aab4b48e7718`
+and `f06759b3bcfe`, respectively. CPU includes Core's client, the Agent and
+the mock daemon. Linux process ticks give about 10 µs per call of resolution
+in this fixture. Run ranges overlap. The results do not establish an
+incremental speedup from the queue changes.
+
+The separate [slow-reader test](../../../test/README.md#direct-slow-reader)
+used the debug test build on the same CPUs. It ran 120 rounds in 31.63 s
+with one available HTTP/2 stream, an 8 KiB stream window and two forced
+renewals. Each stalled sample charged 33,488,960 bytes across three ordinary
+and two control openings. Cancelling the queued uploads left only the
+256 KiB active upload in the ordinary budget. All slots and bytes returned
+after each drain. Health and data reconciliation p95 were 262.77 ms and
+262.12 ms including the deliberate 250 ms pause. Combined process RSS under
+load ranged from 73,644 to 74,292 KiB and ended at 74,292 KiB after drain.
+RSS remained elevated after permits returned. These samples cover
+short-term backpressure and recovery, with no long-term idle measurement.
+
 #### Signed Direct fleet setup
 
 The [fleet fixture](../../../test/README.md#direct-fleet-health) compared

@@ -331,10 +331,24 @@ encoded opening budget. Core accounts for queued calls through response
 headers and for opening bytes until HTTP/2 consumes or discards them.
 An established response stream does not occupy an opening slot.
 
-For calls with a deadline, Core forwards the remaining budget after the
-handshake and enforces it through response trailers. Read retries share the
-same deadline. Long-lived streams with opening-only timeouts can continue
-after opening. A short jittered delay shares failed dials across waiters.
+Each authenticated connection tracks the peer's HTTP/2 stream limit.
+Calls waiting for capacity remain in Core's admission queue. Cancelling a
+waiter immediately returns its slot and opening budget. A separate limit of
+60 ordinary and four control entries per connection bounds requests already
+handed to Hyper. These entries cannot exhaust a replacement connection's
+slots. Core releases response capacity when the body ends, even if the
+caller keeps the response handle. When the peer's stream limit is reached,
+Core closes an idle cached health stream on that connection to make room.
+Active probes and other live streams keep their capacity until they finish
+or are cancelled.
+
+For calls with a deadline, Core deducts handshake and stream-capacity wait
+time before handing the request to Hyper and enforces the local deadline
+through response trailers. A request that expires while waiting is never
+submitted. Network delay and scheduling after handoff can still affect
+when the Agent starts its relative timeout. Read retries share the same
+deadline. Long-lived streams with opening-only timeouts can continue after
+opening. A short jittered delay shares failed dials across waiters.
 HTTP 429 during authentication reports capacity exhaustion, and server
 errors report unavailability. Proof rejection remains an authentication
 error. Health streams stay tied to the physical connection and are

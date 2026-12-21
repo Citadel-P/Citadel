@@ -7,7 +7,7 @@ use futures_util::{
     future::{BoxFuture, WeakShared},
 };
 use http_body_util::BodyExt;
-use hyper::{Request, Response, Uri, client::conn::http2};
+use hyper::{Request, Response, Uri, body::Body as _, client::conn::http2};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
 use std::sync::atomic::Ordering;
@@ -51,10 +51,19 @@ pub(super) struct RequestSize(pub(super) usize);
 
 #[derive(Clone)]
 pub(super) struct Generation {
+    streams: std::sync::Weak<Streams>,
     renew: Instant,
     ended: CancellationToken,
 }
 impl Generation {
+    pub(super) fn health_cached(&self, cache: &Arc<super::health::Cache>) {
+        if let Some(streams) = self.streams.upgrade() {
+            streams.health.get_or_init(|| Arc::downgrade(cache));
+            // A waiter may have arrived while the probe still held the lock.
+            streams.available.notify_waiters();
+        }
+    }
+
     pub fn stale(&self) -> bool {
         self.ended.is_cancelled() || self.renew <= Instant::now()
     }
@@ -108,6 +117,8 @@ impl Deadline {
     }
 }
 
+const CONTROL_SLOTS: usize = 4;
+const ORDINARY_SLOTS: usize = 60;
 const CONTROL_BYTES: usize = 64 * 1024;
 const ORDINARY_BYTES: usize = 2 * super::MAX_GRPC_MESSAGE_BYTES - CONTROL_BYTES;
 
@@ -137,15 +148,18 @@ impl Openings {
             .clone()
             .try_acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX))
             .map_err(busy)?;
-        // A cancelled request can sit in Hyper's dispatcher until stream
-        // capacity returns. Retain one slot for that queue entry, but let the
-        // caller discard the entire unpolled body immediately.
+        // The caller owns its target slot. A dispatched wrapper owns a
+        // connection-local stream reservation until Hyper consumes or drops
+        // it, so cancellation cannot fill an unbounded dispatcher queue.
         let body = std::mem::take(req.body_mut());
         let admission = Arc::new(Admission {
-            _slot: slot,
+            stream: Default::default(),
             queued: std::sync::Mutex::new(Some((body, bytes))),
         });
-        let pending = Pending(admission.clone());
+        let pending = Pending {
+            admission: admission.clone(),
+            _slot: slot,
+        };
         let frames = async_stream::stream! {
             let Some((mut body, bytes)) = admission.take() else {
                 yield Err(tonic::Status::cancelled("Direct opening cancelled"));
@@ -167,7 +181,7 @@ impl Openings {
 }
 
 struct Admission {
-    _slot: OwnedSemaphorePermit,
+    stream: std::sync::OnceLock<(Arc<StreamLease>, OwnedSemaphorePermit)>,
     queued: std::sync::Mutex<Option<(Body, OwnedSemaphorePermit)>>,
 }
 
@@ -180,11 +194,14 @@ impl Admission {
     }
 }
 
-struct Pending(Arc<Admission>);
+struct Pending {
+    admission: Arc<Admission>,
+    _slot: OwnedSemaphorePermit,
+}
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        self.0.take();
+        self.admission.take();
     }
 }
 
@@ -263,6 +280,71 @@ where
     }
 }
 
+// Hyper's ready() only checks whether its sender is closed. Keep waiters
+// outside Hyper until the peer has stream capacity on this exact connection.
+struct Streams {
+    health: std::sync::OnceLock<std::sync::Weak<super::health::Cache>>,
+    // Limit dispatcher tombstones even if the peer advertises no stream limit.
+    dispatch: Arc<Semaphore>,
+    control: Arc<Semaphore>,
+    available: tokio::sync::Notify,
+    counts: std::sync::Mutex<StreamCounts>,
+}
+struct StreamCounts {
+    limit: usize,
+    active: usize,
+}
+struct StreamLease(Arc<Streams>);
+
+impl Streams {
+    fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            health: Default::default(),
+            dispatch: Arc::new(Semaphore::new(ORDINARY_SLOTS)),
+            control: Arc::new(Semaphore::new(CONTROL_SLOTS)),
+            available: Default::default(),
+            counts: std::sync::Mutex::new(StreamCounts { limit, active: 0 }),
+        })
+    }
+
+    fn counts(&self) -> std::sync::MutexGuard<'_, StreamCounts> {
+        self.counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn acquire(self: &Arc<Self>) -> Arc<StreamLease> {
+        loop {
+            let notified = self.available.notified();
+            {
+                let mut counts = self.counts();
+                if counts.active < counts.limit {
+                    counts.active += 1;
+                    return Arc::new(StreamLease(self.clone()));
+                }
+            }
+            // Only completed probes sit in the cache. Never interrupt a
+            // running probe or take a stream from a replacement connection.
+            if let Some(cache) = self.health.get().and_then(std::sync::Weak::upgrade)
+                && let Ok(mut idle) = cache.try_lock()
+                && let Some(generation) = idle.as_ref().and_then(|s| s.generation.as_ref())
+                && generation.streams.ptr_eq(&Arc::downgrade(self))
+            {
+                idle.take();
+                continue;
+            }
+            notified.await;
+        }
+    }
+}
+
+impl Drop for StreamLease {
+    fn drop(&mut self) {
+        self.0.counts().active -= 1;
+        self.0.available.notify_waiters();
+    }
+}
+
 struct Connection {
     _lifetime: tokio_util::sync::DropGuard,
     _driver: tokio_util::task::AbortOnDropHandle<()>,
@@ -270,6 +352,7 @@ struct Connection {
 
 #[derive(Clone)]
 struct Session {
+    streams: Arc<Streams>,
     driver: Arc<Connection>,
     enrollment: CancellationToken,
     sender: Sender,
@@ -354,8 +437,8 @@ impl Channel {
             pin,
             signer: signer.clone(),
             current: Mutex::default(),
-            control: Openings::new(4, CONTROL_BYTES),
-            pending: Openings::new(60, ORDINARY_BYTES),
+            control: Openings::new(CONTROL_SLOTS, CONTROL_BYTES),
+            pending: Openings::new(ORDINARY_SLOTS, ORDINARY_BYTES),
             timeout,
         })))
     }
@@ -431,12 +514,20 @@ impl Service<Request<Body>> for Channel {
                 let deadline = req.extensions().get::<Deadline>().copied();
                 Box::pin(async move {
                     let send = async move {
-                        let queue = match req.uri().path().rsplit('/').next() {
+                        let control = matches!(
+                            req.uri().path().rsplit('/').next(),
                             Some(
-                                "StreamHealth" | "CheckHealth" | "ReconcileBuild" | "ReconcileData"
-                                | "CheckBuildHost",
-                            ) => &target.control,
-                            _ => &target.pending,
+                                "StreamHealth"
+                                    | "CheckHealth"
+                                    | "ReconcileBuild"
+                                    | "ReconcileData"
+                                    | "CheckBuildHost"
+                            )
+                        );
+                        let queue = if control {
+                            &target.control
+                        } else {
+                            &target.pending
                         };
                         let slot = queue.admit(&mut req)?;
                         let mut parts = req.uri().clone().into_parts();
@@ -445,6 +536,12 @@ impl Service<Request<Body>> for Channel {
                         *req.uri_mut() = Uri::from_parts(parts)?;
                         let mut session =
                             tokio::time::timeout(target.timeout, target.sender()).await??;
+                        let stream = tokio::select! {
+                            biased;
+                            () = session.generation.ended.cancelled() => return Err(tonic::Status::unavailable("Direct connection closed").into()),
+                            () = tokio::time::sleep_until(session.generation.renew) => return Err(tonic::Status::unavailable("Direct session needs renewal").into()),
+                            permit = session.streams.acquire() => permit,
+                        };
                         session.sender.ready().await?;
                         if target.retired.is_cancelled()
                             || target.pin.retired.is_cancelled()
@@ -457,41 +554,27 @@ impl Service<Request<Body>> for Channel {
                             )
                             .into());
                         }
+                        let dispatch = if control {
+                            &session.streams.control
+                        } else {
+                            &session.streams.dispatch
+                        };
+                        let permit = dispatch.clone().try_acquire_owned().map_err(|_| {
+                            tonic::Status::resource_exhausted("Direct dispatcher full")
+                        })?;
+                        slot.admission
+                            .stream
+                            .get_or_init(|| (stream.clone(), permit));
                         if let Some(deadline) = deadline {
                             deadline.forward(&mut req)?;
                         }
                         let mut response = session.sender.send_request(req).await?;
                         drop(slot);
                         response.extensions_mut().insert(session.generation);
-                        // A retired connection lives only while an admitted stream owns it.
-                        let driver = session.driver;
-                        Ok::<_, Failure>(response.map(|body| {
-                            let mut body = body.map_frame(move |frame| {
-                                let _keep_alive = &driver;
-                                frame
-                            });
-                            let Some(Deadline(at)) = deadline else {
-                                return Body::new(body);
-                            };
-                            let frames = async_stream::stream! {
-                                let timer = tokio::time::sleep_until(at);
-                                tokio::pin!(timer);
-                                loop {
-                                    tokio::select! {
-                                        biased;
-                                        _ = &mut timer => {
-                                            yield Err(expired());
-                                            break;
-                                        }
-                                        frame = body.frame() => match frame {
-                                            Some(frame) => yield frame.map_err(|e| tonic::Status::from_error(Box::new(e))),
-                                            None => break,
-                                        }
-                                    }
-                                }
-                            };
-                            Body::new(http_body_util::StreamBody::new(frames))
-                        }))
+                        Ok::<_, Failure>(
+                            response
+                                .map(|body| response_body(body, session.driver, stream, deadline)),
+                        )
                     };
                     match deadline {
                         Some(Deadline(at)) => tokio::time::timeout_at(at, send)
@@ -504,6 +587,39 @@ impl Service<Request<Body>> for Channel {
         }
     }
 }
+// A caller may retain a completed body. Release the HTTP/2 reservation
+// and draining driver on the terminal frame, error, deadline or cancellation.
+fn response_body(
+    body: hyper::body::Incoming,
+    driver: Arc<Connection>,
+    stream: Arc<StreamLease>,
+    deadline: Option<Deadline>,
+) -> Body {
+    if body.is_end_stream() {
+        return Body::empty();
+    }
+    let mut active = Some((body, driver, stream));
+    let mut timer = deadline.map(|Deadline(at)| Box::pin(tokio::time::sleep_until(at)));
+    let frames = futures_util::stream::poll_fn(move |cx| {
+        let Some((body, _, _)) = active.as_mut() else {
+            return Poll::Ready(None);
+        };
+        if timer
+            .as_mut()
+            .is_some_and(|timer| timer.as_mut().poll(cx).is_ready())
+        {
+            active.take();
+            return Poll::Ready(Some(Err(expired())));
+        }
+        let frame = std::task::ready!(std::pin::Pin::new(&mut *body).poll_frame(cx));
+        if !matches!(frame, Some(Ok(_))) || body.is_end_stream() {
+            active.take();
+        }
+        Poll::Ready(frame.map(|item| item.map_err(|e| tonic::Status::from_error(Box::new(e)))))
+    });
+    Body::new(http_body_util::StreamBody::new(frames))
+}
+
 impl Target {
     async fn sender(self: &Arc<Self>) -> Result<Session, tonic::Status> {
         let mut current = self.current.lock().await;
@@ -658,7 +774,10 @@ impl Target {
             .into());
         }
         let retired = self.retired.clone();
+        let mut limit = driver.current_max_send_streams();
+        let streams = Streams::new(limit);
         let generation = Generation {
+            streams: Arc::downgrade(&streams),
             renew,
             ended: CancellationToken::new(),
         };
@@ -667,6 +786,17 @@ impl Target {
             [retired.clone(), removed.clone(), stop.clone()],
         );
         let ended = generation.ended.clone().drop_guard();
+        let capacity = streams.clone();
+        let driver = std::future::poll_fn(move |cx| {
+            let result = driver.as_mut().poll(cx);
+            let current = driver.current_max_send_streams();
+            if current != limit {
+                capacity.counts().limit = current;
+                limit = current;
+                capacity.available.notify_waiters();
+            }
+            result
+        });
         let driver = tokio::spawn(async move {
             let _ended = ended;
             let _active = active;
@@ -679,6 +809,7 @@ impl Target {
             }
         });
         Ok(Session {
+            streams,
             driver: Arc::new(Connection {
                 _lifetime: lifetime,
                 _driver: tokio_util::task::AbortOnDropHandle::new(driver),

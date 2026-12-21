@@ -515,7 +515,7 @@ fn insert_binary<T>(
 
 #[derive(Clone)]
 pub struct AgentClient {
-    health: std::sync::Arc<tokio::sync::Mutex<Option<health::Session>>>,
+    health: std::sync::Arc<health::Cache>,
     channel: Channel,
     signer: std::sync::Arc<AgentRequestSigner>,
     operation_timeout: Duration,

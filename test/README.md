@@ -283,10 +283,38 @@ and gate. Keep that distinction when interpreting timings.
 python3 test/performance/measure-direct-auth.py "$BASELINE_BINARY" "$CANDIDATE_BINARY"
 ```
 
-The runner warms both executables, alternates build order across five runs
+The runner warms each executable, rotates build order across five runs
 and reports median elapsed time, throughput and per-run latency percentiles.
-Each binary runs its signed case first. Only the candidate contributes to
-the experimental series. A failed call fails the run.
+Each binary runs its signed case first. A failed call fails the run.
+By default the baseline contributes only its signed series. For two or
+three builds that all use integrated sessions, include the baseline bound
+series with the following command. Omit the final option for two builds.
+
+```bash
+taskset -c 2-5 python3 test/performance/measure-direct-auth.py "$BASELINE_BINARY" "$CANDIDATE_BINARY" --integrated-baseline --follow-up "$FOLLOW_UP_BINARY"
+```
+
+On Linux the instrumented fixture samples user and system ticks from
+`/proc/self/stat` around each 1,024-call series. The runner reports process
+CPU time per successful call, including both endpoints and the mock Docker
+daemon. Use the same instrumentation on every build and keep other builds
+idle while collecting results.
+
+#### Direct slow reader
+
+Run this opt-in Linux fixture alone with OpenSSL available.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib connectors::agent::client::session_test::sustained_slow_reader -- --ignored --exact --nocapture
+```
+
+The loopback peer permits one HTTP/2 stream and pauses each upload for
+250 ms. Each of 120 rounds fills the ordinary opening budget, queues health
+and reconciliation calls, cancels the queued uploads and resumes the reader.
+The test records charged bytes, slots, control latency and process RSS before
+and after recovery. It advances Tokio time for two session renewals. Control
+latency includes the deliberate pause. This synthetic pressure test excludes
+Docker and uses the same process for the client and peer.
 
 #### Direct fleet health
 

@@ -3,11 +3,13 @@
 use super::*;
 use citadel_contracts::citadel::platforms::v1::CheckHealthResponse;
 
+pub(super) type Cache = tokio::sync::Mutex<Option<Session>>;
+
 pub(super) struct Session {
     requests: tokio::sync::mpsc::Sender<()>,
     replies: tonic::Streaming<CheckHealthResponse>,
     remaining: usize,
-    generation: Option<session::Generation>,
+    pub(super) generation: Option<session::Generation>,
     signer: std::sync::Weak<SigningKey>,
     enrollment: Option<CancellationToken>,
 }
@@ -97,7 +99,12 @@ impl AgentClient {
         }
         session.remaining -= 1;
         if session.remaining > 0 {
+            let generation = session.generation.clone();
             *slot = Some(session);
+            drop(slot);
+            if let Some(generation) = generation {
+                generation.health_cached(&self.health);
+            }
         }
         Ok(())
     }

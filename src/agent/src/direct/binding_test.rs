@@ -567,12 +567,23 @@ async fn signed_inventory(
     server.await.unwrap().unwrap();
 }
 
+// The fixture runs both endpoints and the mock daemon in one process.
+// Sample Linux user + kernel ticks only inside each measured workload.
+fn process_ticks() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let user = fields.next()?.parse::<u64>().ok()?;
+    let system = fields.next()?.parse::<u64>().ok()?;
+    Some(user + system)
+}
+
 async fn sample<F, T, E>(policy: &str, call: impl Fn() -> F)
 where
     F: std::future::Future<Output = Result<T, E>>,
     E: std::fmt::Debug,
 {
     let mut durations = Vec::with_capacity(1024);
+    let cpu = process_ticks();
     let start = std::time::Instant::now();
     for _ in 0..64 {
         let batch = futures_util::future::join_all((0..16).map(|_| async {
@@ -587,6 +598,12 @@ where
         }
     }
     let elapsed = start.elapsed();
+    if let (Some(first), Some(last)) = (cpu, process_ticks()) {
+        eprintln!(
+            "inventory {policy} process ticks {}",
+            last.saturating_sub(first)
+        );
+    }
     durations.sort_unstable();
     let percentile = |p: usize| durations[(p * durations.len()).div_ceil(100) - 1].as_micros();
     eprintln!(

@@ -77,6 +77,7 @@ pub(super) struct Pin {
 }
 #[derive(Default)]
 struct State {
+    file_epoch: u64,
     policies: DirectPolicies,
     pins: HashMap<DirectTarget, Pin>,
     signed: HashMap<DirectTarget, Weak<CancellationToken>>,
@@ -137,29 +138,32 @@ fn pins(text: &str) -> DirectResult<DirectPolicies> {
     Ok(result)
 }
 
-impl Registry {
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+struct FileUpdate {
+    epoch: u64,
+    changes: DirectPolicies,
+    parsed: DirectResult<()>,
+}
+
+impl State {
+    fn restrict(&mut self, target: DirectTarget) -> &Pin {
+        if let Some(token) = self.signed.remove(&target).and_then(|v| v.upgrade()) {
+            token.cancel()
+        }
+        self.pins.entry(target).or_insert_with(|| Pin {
+            key: tokio::sync::watch::channel((None, CancellationToken::new())).0,
+            evidence: Default::default(),
+            retired: CancellationToken::new(),
+        })
     }
-    fn publish(&self, target: DirectTarget, policy: DirectPolicy) -> DirectResult<()> {
+    fn publish(&mut self, target: DirectTarget, policy: DirectPolicy) -> DirectResult<()> {
         let key = validate(&policy)?;
-        let mut state = self.state();
         if policy.mode() == "Signed" {
-            if let Some(old) = state.pins.remove(&target) {
+            if let Some(old) = self.pins.remove(&target) {
                 old.retired.cancel();
                 old.key.borrow().1.cancel();
             }
         } else {
-            if let Some(token) = state.signed.remove(&target).and_then(|v| v.upgrade()) {
-                token.cancel()
-            }
-            let pin = state.pins.entry(target).or_insert_with(|| Pin {
-                key: tokio::sync::watch::channel((None, CancellationToken::new())).0,
-                evidence: Default::default(),
-                retired: CancellationToken::new(),
-            });
+            let pin = self.restrict(target);
             pin.key.send_if_modified(|(old, stop)| {
                 if !stop.is_cancelled()
                     && old.as_ref().map(VerifyingKey::as_bytes)
@@ -173,9 +177,25 @@ impl Registry {
                 true
             });
         }
-        state.policies.insert(target, policy);
+        self.policies.insert(target, policy);
 
         Ok(())
+    }
+}
+
+fn file_revocation() -> DirectPolicy {
+    DirectPolicy {
+        file: true,
+        revoked: true,
+        ..Default::default()
+    }
+}
+
+impl Registry {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     fn status(&self, target: DirectTarget) -> DirectStatus {
         let state = self.state();
@@ -197,9 +217,7 @@ impl Registry {
         let _guard = self.writes.lock().await;
         validate(&policy)?;
         let current = self.status(target).policy;
-        if current.revision != policy.revision
-            || (current.revision != 0 && current.file != policy.file)
-        {
+        if current.revision != policy.revision || current.file != policy.file {
             return Err(RuntimeCapabilityError::new(
                 RuntimeErrorKind::Conflict,
                 "Policy is externally managed or changed. Refresh Agent Setup.",
@@ -211,23 +229,31 @@ impl Registry {
         } else {
             policy.revision += 1
         }
-        self.publish(target, policy)?;
+        self.state().publish(target, policy)?;
         self.changes.send_replace(());
         Ok(())
     }
-    fn file_updates(&self, text: Option<&str>) -> (DirectPolicies, DirectResult<()>) {
-        let parse = text.map(pins).transpose().map(Option::unwrap_or_default);
-        let mut next = parse.as_ref().cloned().unwrap_or_default();
-        let state = self.state();
+    // Restrict access immediately, even when another writer owns the database
+    // transaction. A revision-zero tombstone also fences the first Signed lease.
+    fn stage_file(&self, text: Option<&str>) -> FileUpdate {
+        let (mut changes, mut parsed) = match text.map(pins).transpose() {
+            Ok(policies) => (policies.unwrap_or_default(), Ok(())),
+            Err(error) => (DirectPolicies::new(), Err(error)),
+        };
+        let mut state = self.state();
+        state.file_epoch = state.file_epoch.wrapping_add(1);
         for (target, current) in &state.policies {
             if !current.file {
+                if changes.remove(target).is_some() {
+                    parsed = Err(RuntimeCapabilityError::new(
+                        RuntimeErrorKind::Conflict,
+                        "Direct policy is managed through Agent Setup.",
+                        false,
+                    ));
+                }
                 continue;
             }
-            let entry = next.entry(*target).or_insert_with(|| DirectPolicy {
-                revoked: true,
-                file: true,
-                ..Default::default()
-            });
+            let entry = changes.entry(*target).or_insert_with(file_revocation);
             if current.public_key == entry.public_key
                 && current.revoked == entry.revoked
                 && !state
@@ -235,37 +261,50 @@ impl Registry {
                     .get(target)
                     .is_some_and(|pin| pin.key.borrow().1.is_cancelled())
             {
-                next.remove(target);
-            } else {
-                entry.revision = current.revision;
+                changes.remove(target);
             }
         }
-        (next, parse.map(|_| ()))
+        for &target in changes.keys() {
+            state.policies.entry(target).or_insert_with(file_revocation);
+            state.restrict(target).key.borrow().1.cancel();
+        }
+        FileUpdate {
+            epoch: state.file_epoch,
+            changes,
+            parsed,
+        }
     }
-    async fn sync_file(&self, text: Option<&str>) -> DirectResult<()> {
+
+    async fn persist_file(&self, update: FileUpdate) -> DirectResult<()> {
+        let FileUpdate {
+            epoch,
+            mut changes,
+            mut parsed,
+        } = update;
         let _guard = self.writes.lock().await;
-        let (mut changes, mut result) = self.file_updates(text);
-        // Fence the entire old generation before any I/O. Failed writes leave
-        // these tokens cancelled and file_updates will retry even a restored key.
         {
             let state = self.state();
-            changes.retain(|target, _| {
-                if state.policies.get(target).is_some_and(|p| !p.file) {
-                    result = Err(RuntimeCapabilityError::new(
+            if state.file_epoch != epoch {
+                return Ok(());
+            }
+            // A preceding transaction may have advanced the revision or
+            // committed the first explicit UI policy while this batch waited.
+            changes.retain(|target, policy| {
+                let current = &state.policies[target];
+                if !current.file {
+                    parsed = Err(RuntimeCapabilityError::new(
                         RuntimeErrorKind::Conflict,
                         "Direct policy is managed through Agent Setup.",
                         false,
                     ));
                     return false;
                 }
-                if let Some(pin) = state.pins.get(target) {
-                    pin.key.borrow().1.cancel();
-                }
+                policy.revision = current.revision;
                 true
             });
         }
         if changes.is_empty() {
-            return result;
+            return parsed;
         }
         if let Some(store) = &self.store {
             changes = store.save_batch(changes).await?;
@@ -274,18 +313,30 @@ impl Registry {
                 policy.revision += 1;
             }
         }
-        for (target, policy) in changes {
-            self.publish(target, policy)?;
+        let mut state = self.state();
+        if state.file_epoch != epoch {
+            // Keep the committed revisions for the next compare-and-swap.
+            // A later file has already fenced these pins. Never reactivate them.
+            state.policies.extend(changes);
+            return Ok(());
         }
+        for (target, policy) in changes {
+            state.publish(target, policy)?;
+        }
+        drop(state);
         self.changes.send_replace(());
-        result
+        parsed
+    }
+
+    async fn sync_file(&self, text: Option<&str>) -> DirectResult<()> {
+        self.persist_file(self.stage_file(text)).await
     }
 }
 impl AgentRequestSigner {
     pub fn with_enrollments(mut self, text: &str) -> DirectResult<Self> {
         self.pins = Default::default();
         for (target, policy) in pins(text)? {
-            self.pins.publish(target, policy)?;
+            self.pins.state().publish(target, policy)?;
         }
         Ok(self)
     }
@@ -300,7 +351,7 @@ impl AgentRequestSigner {
             ..Default::default()
         });
         for (target, policy) in policies {
-            self.pins.publish(target, policy)?;
+            self.pins.state().publish(target, policy)?;
         }
         let text = if let Some(path) = enrollments_file {
             Some(
@@ -360,11 +411,20 @@ impl AgentClient {
         if self.signer.pins.store.is_some() {
             return Err(invalid_address("Use persisted Direct policies"));
         }
-        let (changes, parsed) = self.signer.pins.file_updates(Some(text));
+        let FileUpdate {
+            changes,
+            parsed,
+            epoch,
+        } = self.signer.pins.stage_file(Some(text));
         if !changes.is_empty() {
-            for (target, policy) in changes {
-                self.signer.pins.publish(target, policy)?;
+            let mut state = self.signer.pins.state();
+            if state.file_epoch != epoch {
+                return Ok(());
             }
+            for (target, policy) in changes {
+                state.publish(target, policy)?;
+            }
+            drop(state);
             self.signer.pins.changes.send_replace(());
         }
         parsed
@@ -374,25 +434,41 @@ impl AgentClient {
         path: std::path::PathBuf,
         stop: CancellationToken,
     ) -> std::io::Result<()> {
+        let registry = &self.signer.pins;
         let mut last = None;
+        let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Keep polling during slow storage. At most one transaction and the
+        // latest replacement are retained, even through repeated file changes.
+        let mut writing = None;
+        let mut next = None;
         loop {
-            let read = tokio::select! {
-                () = stop.cancelled() => break,
-                result = tokio::fs::read_to_string(&path) => result,
-            };
-            let text = read.unwrap_or_default();
-            if last.as_ref() != Some(&text) {
-                match self.signer.pins.sync_file(Some(&text)).await {
-                    Ok(()) => last = Some(text),
-                    Err(error) => {
-                        last = None;
-                        tracing::error!(%error,"Direct Agent enrollment reload failed")
-                    }
-                }
+            if writing.is_none() {
+                writing = next
+                    .take()
+                    .map(|update| Box::pin(registry.persist_file(update)));
             }
             tokio::select! {
                 () = stop.cancelled() => break,
-                () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {},
+                result = async { writing.as_mut().unwrap().await }, if writing.is_some() => {
+                    writing = None;
+                    if let Err(error) = result {
+                        if next.is_none() {
+                            last = None;
+                        }
+                        tracing::error!(%error,"Direct Agent enrollment reload failed");
+                    }
+                }
+                _ = poll.tick() => {
+                    let text = tokio::select! {
+                        () = stop.cancelled() => break,
+                        result = tokio::fs::read_to_string(&path) => result.unwrap_or_default(),
+                    };
+                    if last.as_ref() != Some(&text) {
+                        next = Some(registry.stage_file(Some(&text)));
+                        last = Some(text);
+                    }
+                }
             }
         }
         for pin in self.signer.pins.state().pins.values() {
