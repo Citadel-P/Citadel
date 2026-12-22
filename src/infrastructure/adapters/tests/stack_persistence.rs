@@ -2244,8 +2244,16 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query(r#"UPDATE containers SET ports='{"80/tcp":[{"hostPort":"8080"}],"443/tcp":[]}' WHERE id=$1"#)
+        .bind(container).execute(&pool).await.unwrap();
     let read = store.get_authorized(actor, true, stack.id).await.unwrap();
     assert_eq!(read.probe_health.expected, Some(1));
+    assert_eq!(read.published_ports.bindings.len(), 1);
+    assert_eq!(read.published_ports.bindings[0].host_port, 8080);
+    assert_eq!(
+        read.published_ports.bindings[0].service.as_deref(),
+        Some("web")
+    );
     assert_eq!(read.probe_health.status, Health::Healthy);
     let second = store
         .claim_apply(actor, true, stack.id, None, None)
@@ -2443,6 +2451,8 @@ async fn stack_health_resolves_only_the_pinned_manager_daemon_scope() {
         .bind(stack.id).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO swarmserviceprojections(platformid,dockerserviceid,configids,desiredtaskcount,image,labels,mode,name,networkids,observedat,ports,runningtaskcount,secretids,stackid,updatestate,versionindex) VALUES($1,'service','[]',1,'nginx','{\"com.citadel.stack-service-count\":\"1\",\"com.citadel.release-id\":\"release\"}','replicated','web','[]',now(),'[]',1,'[]',$2,'',1)")
         .bind(platform).bind(stack.id).execute(&pool).await.unwrap();
+    sqlx::query(r#"UPDATE swarmserviceprojections SET ownership='CitadelStack', ports='["8080:80/tcp","443/tcp"]' WHERE platformid=$1 AND stackid=$2"#)
+        .bind(platform).bind(stack.id).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO swarmtaskprojections(platformid,dockertaskid,desiredstate,dockercontainerid,dockernodeid,dockerserviceid,image,name,nodehostname,observedat,ports,servicename,slot,state,versionindex,dockercreatedat) VALUES($1,'current','running','same-id','manager','service','nginx','','manager',now(),'[]','web',1,'running',2,now())")
         .bind(platform).execute(&pool).await.unwrap();
     let container = workload_health_fixture::container(
@@ -2479,6 +2489,12 @@ async fn stack_health_resolves_only_the_pinned_manager_daemon_scope() {
     })
     .await;
     let read = store.get_authorized(actor, true, stack.id).await.unwrap();
+    assert_eq!(read.published_ports.bindings.len(), 1);
+    assert_eq!(read.published_ports.bindings[0].host_port, 8080);
+    assert_eq!(
+        read.published_ports.bindings[0].service.as_deref(),
+        Some("web")
+    );
     assert_eq!(read.probe_health.status, Health::Healthy);
     assert_eq!(read.probe_health.members[0].container_id, Some(container));
     assert_eq!(read.probe_health.members[0].name, "same-id");

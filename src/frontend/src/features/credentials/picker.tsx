@@ -116,15 +116,11 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
                 Create credential
               </Button>
             </DialogTrigger>
-            <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0">
-              <DialogHeader className="px-(--surface-padding) py-4 pr-12">
-                <DialogTitle className="flex items-center gap-2">
-                  <CitadelIcons.Credential aria-hidden className="size-5 text-muted-foreground" />
-                  Create credential
-                </DialogTitle>
+            <DialogContent scrollBody>
+              <DialogHeader>
+                <DialogTitle icon={CitadelIcons.Credential}>Create credential</DialogTitle>
                 <DialogDescription>
-                  This credential is saved separately, even if you cancel the{' '}
-                  {usage === 'Git' ? 'Git repository' : 'container registry'} form.
+                  Canceling the {usage === 'Git' ? 'Git repository' : 'registry'} form won’t delete this credential.
                 </DialogDescription>
               </DialogHeader>
               <FormFieldAccessibilityContext.Provider value={undefined}>

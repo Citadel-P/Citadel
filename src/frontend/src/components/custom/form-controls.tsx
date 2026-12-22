@@ -164,6 +164,7 @@ export function FieldNumber({
 
   return (
     <div
+      data-slot="field-number"
       className={cn(
         'flex h-(--control-height) w-full min-w-0 items-center overflow-hidden rounded-md inset-ring inset-ring-input text-foreground focus-within:ring-1 focus-within:ring-ring has-[input:disabled]:opacity-50',
         stepper ? 'max-w-44' : 'max-w-lg',

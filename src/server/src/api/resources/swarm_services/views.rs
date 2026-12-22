@@ -70,6 +70,9 @@ impl TryFrom<citadel_swarm_services::SwarmServiceOperation> for SwarmServiceOper
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedSwarmServiceView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::api::resources::common::WorkloadPorts>)]
+    pub published_ports: Option<citadel_primitives::workload_ports::WorkloadPorts>,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +137,8 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
         let permission = value.effective_permission;
         let value = value.resource;
         Ok(Self {
+            published_ports: (!value.published_ports.bindings.is_empty())
+                .then_some(value.published_ports),
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,
@@ -317,6 +322,9 @@ pub(crate) async fn decorate_list(
     copies: Option<&citadel_resource_copies::CopyService>,
     hint_deadline: Option<tokio::time::Instant>,
 ) -> Vec<ManagedSwarmServiceView> {
+    for view in &mut views {
+        view.published_ports = None;
+    }
     if let Some(coverage) = coverage {
         views = coverage.enrich_services(principal, views).await;
     }

@@ -92,8 +92,10 @@ export function LoadEnvironmentFile({ value, onLoad }: { value: string[]; onLoad
           if (!open) setReplacement(undefined);
         }}>
         <DialogContent>
-          <DialogHeader className={flagged.length ? undefined : 'border-0 pb-0'}>
-            <DialogTitle>{hasEntries ? 'Replace environment entries?' : 'Load environment file?'}</DialogTitle>
+          <DialogHeader>
+            <DialogTitle icon={Upload}>
+              {hasEntries ? 'Replace environment entries?' : 'Load environment file?'}
+            </DialogTitle>
             <DialogDescription className="break-words">
               <bdi className="font-medium text-foreground [overflow-wrap:anywhere]">{replacement?.name}</bdi> contains{' '}
               {replacement?.count} {replacement?.count === 1 ? 'entry' : 'entries'}.{' '}

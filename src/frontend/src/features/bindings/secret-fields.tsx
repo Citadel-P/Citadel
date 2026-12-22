@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { methodIcons } from '@/features/credentials/methods';
 import { useMutate } from '@/lib/hooks';
 import { ownsErrorFeedback } from '@/lib/action-feedback';
@@ -88,7 +89,7 @@ export const EditExternalSecretDialog = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-137.5" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle>Edit shared reference</DialogTitle>
+          <DialogTitle icon={CitadelIcons.Secret}>Edit shared reference</DialogTitle>
           <DialogDescription>This changes the provider reference for every consumer of this secret.</DialogDescription>
         </DialogHeader>
         {stale && (

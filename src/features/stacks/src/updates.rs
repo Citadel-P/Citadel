@@ -685,6 +685,7 @@ mod tests {
             has_pending_desired_changes: false,
             binding_status: None,
             catalog_git: None,
+            published_ports: Default::default(),
             probe_health: Default::default(),
             id,
             name: "stack".to_owned(),

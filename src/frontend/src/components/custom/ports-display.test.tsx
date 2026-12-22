@@ -17,6 +17,7 @@ it('renders published ports from the Citadel contract and opens the port link', 
     />,
   );
   expect(screen.getAllByRole('button', { name: '8080' })).toHaveLength(1);
+  expect(screen.getByRole('button', { name: '8080' }).querySelector('svg.lucide-ethernet-port')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '8080' }));
   expect(open).toHaveBeenCalledWith('http://localhost:8080', '_blank', 'noopener,noreferrer');
   open.mockRestore();
@@ -47,4 +48,33 @@ it('ignores malformed bindings without hiding valid published ports', () => {
 it('shows the given placeholder when no port is published', () => {
   const { container } = render(<PortsDisplay ports={{}} empty={<span>none</span>} />);
   expect(container).toHaveTextContent('none');
+});
+
+it('shows workload mappings by service without assuming a browser-accessible host', async () => {
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+  try {
+    render(
+      <PortsDisplay
+        compact
+        published={{
+          bindings: [
+            { service: 'api', hostPort: 8080, containerPort: '80/tcp' },
+            { service: 'dns', hostPort: 5353, containerPort: '53/udp' },
+          ],
+          truncated: false,
+        }}
+      />,
+    );
+    expect(screen.getByText('+1')).toBeVisible();
+    const trigger = screen.getByRole('button', { name: /8080/ });
+    expect(trigger.querySelector('svg.lucide-ethernet-port')).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByText('8080 → 80/tcp')).toBeVisible();
+    expect(screen.getByText('api')).toBeVisible();
+    expect(screen.getByText('dns')).toBeVisible();
+    expect(screen.getByText('5353 → 53/udp')).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+  }
 });

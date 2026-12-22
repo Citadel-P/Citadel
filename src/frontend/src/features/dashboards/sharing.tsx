@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   DashboardSharingMode,
@@ -71,7 +72,7 @@ export function SharingDialog({ board, close }: { board: DashboardSummaryView; c
       }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle icon={CitadelIcons.Dashboard}>
             {restrict ? 'Restrict access' : 'Share with everyone'} · {board.name}
           </DialogTitle>
           <DialogDescription>

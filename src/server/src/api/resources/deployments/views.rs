@@ -35,6 +35,9 @@ pub struct DeploymentView {
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::api::resources::common::WorkloadPorts>)]
+    pub published_ports: Option<citadel_primitives::workload_ports::WorkloadPorts>,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,6 +178,8 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
             row_version: value.row_version,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
+            published_ports: (!value.published_ports.bindings.is_empty())
+                .then_some(value.published_ports),
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,
@@ -286,6 +291,9 @@ pub(crate) async fn decorate_list(
     copies: Option<&citadel_resource_copies::CopyService>,
     hint_deadline: Option<tokio::time::Instant>,
 ) -> Vec<DeploymentView> {
+    for view in &mut views {
+        view.published_ports = None;
+    }
     if let Some(coverage) = coverage {
         views = coverage.enrich_deployments(principal, views).await;
     }
@@ -349,6 +357,7 @@ mod tests {
             row_version: 1,
             has_pending_desired_changes: false,
             binding_status: None,
+            published_ports: Default::default(),
             probe_health: Default::default(),
             copy_eligibility: None,
             backup_coverage: None,

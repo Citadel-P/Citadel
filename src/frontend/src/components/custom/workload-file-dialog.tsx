@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -66,7 +67,7 @@ export function WorkloadFileDialog({
       }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle icon={CitadelIcons.Config}>
             {initial
               ? managed
                 ? 'Edit file location'
@@ -93,7 +94,7 @@ export function WorkloadFileDialog({
             setSubmitted(true);
             if (!error) onSave(location);
           }}>
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 gap-2">
             <Label htmlFor={id}>{managed ? 'Filename' : 'Relative file path'}</Label>
             <Input
               id={id}
@@ -104,7 +105,7 @@ export function WorkloadFileDialog({
             />
           </div>
           {managed && (
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2">
               <Label htmlFor={id + '-target'}>Container destination</Label>
               <Input id={id + '-target'} value={location.target} onChange={(event) => setTarget(event.target.value)} />
             </div>

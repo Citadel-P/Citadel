@@ -10,6 +10,7 @@ import {
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FieldNumber,
   type Path,
   defineField,
@@ -118,6 +119,7 @@ function durationField({
   return defineField<FormValue>({
     key,
     label,
+    inlineDescription: true,
     description,
     validate: validateNonNegativeOptional(validationLabel),
     render: (value, set) => (
@@ -170,6 +172,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.resources'>({
             key: 'spec.resources',
             label: 'Resources',
+            inlineDescription: true,
             description: 'Set CPU and memory limits per task.',
             validate: (resources) =>
               validateResourceLimits(
@@ -212,9 +215,11 @@ export function advancedSection({
           defineField<FormValue, 'spec.placementConstraints'>({
             key: 'spec.placementConstraints',
             label: 'Placement Constraints',
+            inlineDescription: true,
             description: 'One constraint per line.',
             render: (value, set) => (
               <MonacoToArrayEditor
+                className={formEditorClass}
                 value={value ?? []}
                 helperText="# node.labels.region==eu-west"
                 language="string_list"
@@ -238,6 +243,7 @@ export function advancedSection({
                 defineField<FormValue, 'spec.webhook'>({
                   key: 'spec.webhook',
                   label: 'Webhook',
+                  inlineDescription: true,
                   description: 'Trigger an image update check from Git or CI.',
                   requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
                   render: (value, set) => (
@@ -277,9 +283,11 @@ export function advancedSection({
           defineField<FormValue, 'spec.command'>({
             key: 'spec.command',
             label: 'Command',
+            inlineDescription: true,
             description: 'Override the image entrypoint, one argument per line.',
             render: (value, set) => (
               <MonacoToArrayEditor
+                className={formEditorClass}
                 value={value ?? []}
                 helperText="# /usr/bin/server"
                 language="string_list"
@@ -290,9 +298,11 @@ export function advancedSection({
           defineField<FormValue, 'spec.arguments'>({
             key: 'spec.arguments',
             label: 'Arguments',
+            inlineDescription: true,
             description: 'One argument per line.',
             render: (value, set) => (
               <MonacoToArrayEditor
+                className={formEditorClass}
                 value={value ?? []}
                 helperText="# --port=8080"
                 language="string_list"
@@ -307,6 +317,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.user'>({
             key: 'spec.user',
             label: 'User',
+            inlineDescription: true,
             description: 'Username or UID.',
             render: (value, set) => (
               <FieldInput
@@ -319,6 +330,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.workingDirectory'>({
             key: 'spec.workingDirectory',
             label: 'Working Directory',
+            inlineDescription: true,
             description: 'Directory inside the container.',
             render: (value, set) => (
               <FieldInput
@@ -335,6 +347,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.readOnlyRoot'>({
             key: 'spec.readOnlyRoot',
             label: 'Read-only root filesystem',
+            inlineDescription: true,
             description: 'Allow writes only to writable mounts.',
             render: (value, set) => (
               <FieldSwitch
@@ -354,6 +367,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.healthCheck'>({
             key: 'spec.healthCheck',
             label: 'Health Check',
+            inlineDescription: true,
             description: 'Override the image health check for each task.',
             render: (value, set) => (
               <FieldSwitch
@@ -379,6 +393,7 @@ export function advancedSection({
                     'After CMD, put each argument on its own line. After CMD-SHELL, use one line for the command.',
                   render: (value, set) => (
                     <MonacoToArrayEditor
+                      className={formEditorClass}
                       value={value ?? []}
                       language="string_list"
                       onChange={(test) =>
@@ -413,6 +428,7 @@ export function advancedSection({
                 defineField<FormValue, 'spec.healthCheck.retries'>({
                   key: 'spec.healthCheck.retries',
                   label: 'Retries',
+                  inlineDescription: true,
                   description: 'Consecutive failures required before the task is unhealthy.',
                   validate: validateCount('Health check retries'),
                   render: (value, set) => (
@@ -463,6 +479,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.restartPolicy'>({
             key: 'spec.restartPolicy',
             label: 'Restart Policy',
+            inlineDescription: true,
             description: 'Override the default restart behavior.',
             render: (value, set) => (
               <FieldSwitch
@@ -553,6 +570,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.updatePolicy'>({
             key: 'spec.updatePolicy',
             label: 'Rolling Update',
+            inlineDescription: true,
             description: 'Customize how Swarm replaces tasks during updates.',
             render: (value, set) => (
               <FieldSwitch
@@ -580,6 +598,7 @@ export function advancedSection({
                 defineField<FormValue, 'spec.updatePolicy.parallelism'>({
                   key: 'spec.updatePolicy.parallelism',
                   label: 'Parallelism',
+                  inlineDescription: true,
                   description: 'Maximum number of tasks updated simultaneously.',
                   validate: validateNonNegativeRequired('Parallelism'),
                   render: (value, set) => (
@@ -656,9 +675,11 @@ export function advancedSection({
         key: 'spec.labels',
         navigation: { icon: Tags },
         label: 'Labels',
+        inlineDescription: true,
         description: 'Key-value metadata for the service.',
         render: (value, set) => (
           <MonacoToDictionaryEditor
+            className={formEditorClass}
             value={value ?? {}}
             helperText="# KEY=value"
             language="key_value"

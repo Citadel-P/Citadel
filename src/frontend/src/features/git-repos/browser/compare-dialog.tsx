@@ -28,9 +28,9 @@ export function GitRepositoryCompareAction(props: ComparisonProps) {
         View changes
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex h-[90dvh] w-[calc(100vw-1rem)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]">
-          <DialogHeader className="border-b px-4 py-3 pr-12">
-            <DialogTitle>Git repository changes</DialogTitle>
+        <DialogContent scrollBody className="h-[90dvh] sm:max-w-[1200px]">
+          <DialogHeader>
+            <DialogTitle icon={GitCompareArrows}>Git repository changes</DialogTitle>
             <DialogDescription>
               {props.repositoryName ?? 'Git Repository'} · Deployed {props.baseCommitSha.slice(0, 12)} → Available{' '}
               {props.headCommitSha.slice(0, 12)}

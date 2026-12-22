@@ -149,6 +149,7 @@ export const UserForm = ({
               defineField({
                 key: 'isEnabled',
                 label: 'Enabled',
+                inlineDescription: true,
                 description: 'Whether this user account is active.',
                 render: (value, set) => (
                   <FieldSwitch checked={value ?? true} id="user-is-enabled" onChange={(v) => set({ isEnabled: v })} />
@@ -235,6 +236,7 @@ export const UserForm = ({
               defineField<UserInput, 'teamIds'>({
                 key: 'teamIds',
                 label: 'Teams',
+                inlineDescription: true,
                 description: 'Users inherit the roles assigned to their teams.',
                 render: (value, set) => (
                   <TeamField value={extractIds(value)} onChange={(ids) => set({ teamIds: ids })} />
@@ -250,6 +252,7 @@ export const UserForm = ({
               defineField<UserInput, 'roleIds'>({
                 key: 'roleIds',
                 label: 'Roles',
+                inlineDescription: true,
                 description: 'Grant roles directly to this user.',
                 render: (value, set) => (
                   <RoleField value={extractIds(value)} onChange={(roleIds) => set({ roleIds })} />

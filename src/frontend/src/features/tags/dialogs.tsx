@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { NewTag, TagPatch, TagView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -72,11 +73,11 @@ export function TagFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle icon={CitadelIcons.Tag}>{title}</DialogTitle>
         </DialogHeader>
-        <div className="grid gap-4 py-2">
+        <div className="grid gap-4">
           <div className="grid gap-1.5">
             <Label htmlFor="tag-name">Name</Label>
             <Input
@@ -117,7 +118,7 @@ function ColorField({ value, onChange }: { value: string; onChange: (color: stri
             variant="outline"
             role="combobox"
             aria-expanded={open}
-            className="h-10 w-full justify-between font-normal">
+            className="w-full justify-between font-normal">
             <ColorOptionLabel color={selected.value} label={selected.label} />
             <ChevronsUpDown className="size-4 opacity-50" />
           </Button>

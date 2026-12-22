@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -132,7 +133,7 @@ export function EditSharedSecret({ secret, stale, close }: EditProps) {
     <Dialog open onOpenChange={(open) => !open && !pending && close()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Replace value</DialogTitle>
+          <DialogTitle icon={CitadelIcons.Secret}>Replace value</DialogTitle>
           <DialogDescription>
             This replaces {secret.name} for every consumer, including resources you cannot see. Running workloads pick
             up the new value on their next deployment.

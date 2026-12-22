@@ -475,6 +475,59 @@
   }
 }
 
+@utility surface-form-controls {
+  & :is([data-slot='input'], [data-slot='textarea'], button[role='combobox']):not([data-slot='field-number'] > input) {
+    &:enabled:not([readonly], [aria-disabled='true']) {
+      @apply bg-white shadow-xs dark:bg-card;
+    }
+
+    &:is(:disabled, [readonly], [aria-disabled='true']) {
+      @apply bg-muted shadow-none;
+    }
+
+    &:focus-visible:not([aria-invalid='true']) {
+      @apply border-ring ring-2 ring-ring/30;
+    }
+  }
+
+  /* The input, unit and stepper share the wrapper's inset border. */
+  & [data-slot='field-number'] {
+    @apply bg-white shadow-xs dark:bg-card;
+
+    &:has(> input:disabled) {
+      @apply bg-muted shadow-none;
+    }
+
+    & > input {
+      @apply bg-transparent shadow-none;
+    }
+
+    &:has(> input:focus-visible:not([aria-invalid='true'])) {
+      @apply inset-ring-ring ring-2 ring-ring/30;
+    }
+  }
+
+  & [data-slot='markdown-description'] {
+    @apply max-w-3xl;
+  }
+
+  & [data-slot='segmented-control'] {
+    @apply bg-muted dark:bg-card;
+
+    & [role='radio'] {
+      @apply text-muted-foreground motion-safe:transition-[background-color,color,box-shadow] motion-safe:duration-150;
+
+      &:hover {
+        @apply text-foreground;
+      }
+
+      &[data-state='checked'] {
+        @apply bg-white text-foreground shadow-sm inset-ring inset-ring-border/70 dark:bg-secondary dark:inset-ring-foreground/10;
+      }
+    }
+  }
+}
+
 @utility scrollbar-transparent-track {
   scrollbar-color: color-mix(in oklab, var(--foreground) 30%, transparent) transparent;
 

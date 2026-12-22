@@ -346,7 +346,7 @@ function NavigationAndOverlays() {
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Rename example deployment</DialogTitle>
+                <DialogTitle icon={CitadelIcons.Deployment}>Rename example deployment</DialogTitle>
                 <DialogDescription>Changes apply only to this preview.</DialogDescription>
               </DialogHeader>
               <RenameExample id={nameInputId} name={name} onRename={setName} />

@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { statusTextClass } from '@/components/custom/status-tone';
 import { useBackupRepositoryDraft } from '../backup-repositories/hooks/useBackupRepositoryDraft';
 import { useS3Preset } from '../backup-repositories/form/provider';
@@ -28,6 +29,7 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -245,11 +247,12 @@ function RepositoryDialog({
         if (!next && !saving && !updatingCredentials) onClose();
       }}>
       <DialogContent
-        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-175"
+        scrollBody
+        className="sm:max-w-175"
         showCloseButton={!saving && !updatingCredentials}
         onInteractOutside={(e) => e.preventDefault()}>
-        <DialogHeader className="border-b px-6 py-5 pr-12 text-left">
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle icon={CitadelIcons.BackupRepository}>{title}</DialogTitle>
           <DialogDescription>
             {editing
               ? formDisabled
@@ -259,13 +262,13 @@ function RepositoryDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        <DialogBody className="flex-1 space-y-5 [&_.max-w-lg]:max-w-full">
           <section aria-label="Repository details" className="space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold">Details</h3>
+              <h3 className="text-section font-medium">Details</h3>
               {editing && <StateIndicator variant="badge" value={editing.status} />}
             </div>
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2">
               <Label htmlFor="repository-name">Name</Label>
               <FieldInput
                 id="repository-name"
@@ -282,9 +285,9 @@ function RepositoryDialog({
           ) : ready && editing ? (
             <ReadyRepositoryDetails repository={editing} />
           ) : (
-            <section aria-label="Repository storage" className="space-y-5 border-t pt-5">
-              <h3 className="text-sm font-semibold">Storage & encryption</h3>
-              <div className="space-y-2">
+            <section aria-label="Repository storage" className="space-y-4 border-t border-border/60 pt-5">
+              <h3 className="text-section font-medium">Storage & encryption</h3>
+              <div className="grid grid-cols-1 gap-2">
                 <Label>Type</Label>
                 <RepositoryTypeSelector
                   value={selectedType}
@@ -298,7 +301,7 @@ function RepositoryDialog({
                   }}
                 />
               </div>
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2">
                 <Label>Password Secret</Label>
                 <SecretSelector
                   value={input.passwordSecretId}
@@ -321,8 +324,8 @@ function RepositoryDialog({
               )}
 
               {!isS3 ? (
-                <div className="space-y-5">
-                  <div className="space-y-2">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-2">
                     <Label>Location</Label>
                     <ItemSelector
                       className="max-w-full"
@@ -340,7 +343,7 @@ function RepositoryDialog({
                   </div>
 
                   {fileSystemLocation === BackupExecutionLocation.Platform && (
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label>Platform</Label>
                       <FileSystemPlatformSelector
                         selected={fileSystemSpec.platformId ?? undefined}
@@ -353,7 +356,7 @@ function RepositoryDialog({
                     </div>
                   )}
 
-                  <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <Label>Repository Path</Label>
                     <FieldInput
                       className="max-w-full"
@@ -374,8 +377,8 @@ function RepositoryDialog({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-5">
-                  <div className="space-y-2">
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-2">
                     <Label>Storage provider</Label>
                     {editing ? (
                       <p className="text-sm">{storageProviderLabel(s3Spec.endpoint)}</p>
@@ -387,7 +390,7 @@ function RepositoryDialog({
                     )}
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor="repository-endpoint">Endpoint</Label>
                       <FieldInput
                         className="max-w-full"
@@ -403,7 +406,7 @@ function RepositoryDialog({
                         </p>
                       )}
                     </div>
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor="repository-bucket">Bucket</Label>
                       <FieldInput
                         id="repository-bucket"
@@ -417,7 +420,7 @@ function RepositoryDialog({
                   </div>
 
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor="repository-prefix">Prefix</Label>
                       <FieldInput
                         id="repository-prefix"
@@ -428,7 +431,7 @@ function RepositoryDialog({
                         onChange={(prefix) => setSpec({ prefix: prefix || null })}
                       />
                     </div>
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor="repository-region">Region</Label>
                       <FieldInput
                         id="repository-region"
@@ -452,7 +455,7 @@ function RepositoryDialog({
                   {setup.showHttp && (
                     <div className="grid gap-4 md:grid-cols-2">
                       {setup.showLookup && (
-                        <div className="space-y-2">
+                        <div className="grid grid-cols-1 gap-2">
                           <Label>Bucket Lookup</Label>
                           <ItemSelector
                             className="max-w-full"
@@ -463,7 +466,7 @@ function RepositoryDialog({
                           />
                         </div>
                       )}
-                      <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                      <div className="flex flex-col items-start gap-2">
                         <div className="space-y-0.5">
                           <Label htmlFor="allow-insecure-http">Allow Insecure HTTP</Label>
                           <p className="text-xs text-muted-foreground">
@@ -481,7 +484,7 @@ function RepositoryDialog({
                   )}
 
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label>Access Key Secret</Label>
                       <SecretSelector
                         value={s3Spec.accessKeySecretId}
@@ -490,7 +493,7 @@ function RepositoryDialog({
                         onChange={(accessKeySecretId) => setSpec({ accessKeySecretId: accessKeySecretId ?? '' })}
                       />
                     </div>
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label>Secret Key Secret</Label>
                       <SecretSelector
                         value={s3Spec.secretKeySecretId}
@@ -501,7 +504,7 @@ function RepositoryDialog({
                     </div>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <Label>Session Token Secret</Label>
                     <SecretSelector
                       value={s3Spec.sessionTokenSecretId}
@@ -530,12 +533,12 @@ function RepositoryDialog({
             <details
               open={maintenanceOpen}
               onToggle={(event) => setMaintenanceOpen(event.currentTarget.open)}
-              className="group rounded-lg border">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-medium [&::-webkit-details-marker]:hidden">
+              className="group border-t border-border/60">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 pt-4 text-section font-medium [&::-webkit-details-marker]:hidden">
                 Maintenance
                 <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none" />
               </summary>
-              <div className="space-y-3 border-t p-4">
+              <div className="mt-4 space-y-3">
                 {hasChanges && (
                   <p className="text-xs text-muted-foreground">Save your changes before running maintenance.</p>
                 )}
@@ -595,9 +598,9 @@ function RepositoryDialog({
               </div>
             </details>
           )}
-        </div>
+        </DialogBody>
 
-        <DialogFooter className="border-t bg-muted/20 px-6 py-4">
+        <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving || updatingCredentials}>
             {formDisabled ? 'Close' : 'Cancel'}
           </Button>
@@ -644,11 +647,11 @@ function ReadyRepositoryDetails({ repository }: { repository: BackupRepositoryVi
         ];
   fields.push(['Encryption password secret', secretName(repository.passwordSecretId)]);
   return (
-    <section aria-label="Repository storage" className="space-y-4 rounded-lg border bg-muted/20 p-4">
+    <section aria-label="Repository storage" className="space-y-4 border-t border-border/60 pt-5">
       <div className="flex items-start gap-3">
         <LockKeyhole aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold">Storage & encryption</h3>
+          <h3 className="text-section font-medium">Storage & encryption</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">
             This repository is ready. Its destination and selected secrets are locked to keep existing backups
             accessible. The name can still be updated with Write permission.

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { History, Copy } from 'lucide-react';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -42,14 +43,12 @@ export function JobHistoryDialog(props: HistoryProps) {
           History and work trends
         </Button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        <DialogHeader className="shrink-0 border-b px-4 py-4 pr-12 text-left sm:px-6 sm:pr-12">
-          <DialogTitle className="text-base">{describeJob(props.job).name}</DialogTitle>
-          <DialogDescription className="text-xs">
-            History and work trends · retained for up to seven days
-          </DialogDescription>
+      <DialogContent scrollBody className="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle icon={History}>{describeJob(props.job).name}</DialogTitle>
+          <DialogDescription>History and work trends · retained for up to seven days</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">{open && <JobsHistory {...props} />}</div>
+        <DialogBody className="flex-1">{open && <JobsHistory {...props} />}</DialogBody>
       </DialogContent>
     </Dialog>
   );

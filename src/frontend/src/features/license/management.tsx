@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { Check, Clipboard, Eye, KeyRound, LoaderCircle, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -120,7 +121,7 @@ function LicenseRequest({ query }: { query: RequestQuery }) {
           </DialogTrigger>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>License request</DialogTitle>
+              <DialogTitle icon={CitadelIcons.License}>License request</DialogTitle>
               <DialogDescription>
                 These details identify this Citadel installation to your license issuer.
               </DialogDescription>
@@ -187,7 +188,7 @@ function InstallLicense({
       </DialogTrigger>
       <DialogContent showCloseButton={!pending}>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle icon={CitadelIcons.License}>{title}</DialogTitle>
           <DialogDescription>
             Paste the complete contents of your .citadel-license file. Citadel verifies it locally.
             {installed && ' A successful installation replaces the current license.'}
@@ -199,7 +200,7 @@ function InstallLicense({
             event.preventDefault();
             void submit();
           }}>
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 gap-2">
             <label htmlFor="signed-license" className="text-sm">
               Signed license
             </label>

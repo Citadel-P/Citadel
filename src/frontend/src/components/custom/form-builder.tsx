@@ -55,10 +55,13 @@ export interface FieldConfig<T> {
   dirtyDefault?: Primitive;
   key: Path<T>;
   label: string;
+  ariaLabel?: string;
   labelSuffix?: React.ReactNode;
   required?: boolean;
   placeholder?: string;
   description?: React.ReactElement | string;
+  /** Show a short text hint beside the label when the form has room. */
+  inlineDescription?: boolean;
   requiredLicense?: LicenseEdition;
   disabled?: boolean;
   ignoreFormDisabled?: boolean;
@@ -109,12 +112,15 @@ export type FieldChange<T> = (partial: Partial<T> | ((prev: Partial<T>) => Parti
 
 interface FieldShellProps {
   label: string;
+  ariaLabel?: string;
   labelSuffix?: React.ReactNode;
-  sectionHeading?: boolean;
+  headingClassName?: string;
+  headingIcon?: FormNavigationHint['icon'];
   paired?: boolean;
   hideLabel?: boolean;
   required?: boolean;
   description?: React.ReactElement | string;
+  inlineDescription?: boolean;
   requiredLicense?: LicenseEdition;
   edited: boolean;
   error?: string | null;
@@ -170,8 +176,9 @@ export function defineSection<T>(config: SectionConfig<T>): SectionConfig<T> {
 /*                               Shell components                             */
 /* -------------------------------------------------------------------------- */
 
-const sectionHeadingClass = 'text-sm font-medium';
 const descriptionClass = 'text-xs leading-5 text-muted-foreground';
+const sectionIconClass =
+  '-ml-5 mr-1 size-4 shrink-0 text-muted-foreground group-data-[form-section-current=true]/form-section:text-primary motion-safe:transition-colors sm:-ml-6 sm:mr-2';
 
 function FormFieldRow({ columns = 'equal', gap, className, children }: React.PropsWithChildren<RowLayout>) {
   return (
@@ -196,12 +203,15 @@ function EditedLabel() {
 
 function FieldShell({
   label,
+  ariaLabel,
   labelSuffix,
-  sectionHeading = false,
+  headingClassName,
+  headingIcon: HeadingIcon,
   paired,
   hideLabel = false,
   required,
   description,
+  inlineDescription,
   requiredLicense,
   edited,
   error,
@@ -209,15 +219,25 @@ function FieldShell({
   touched,
   children,
 }: FieldShellProps) {
-  const FieldLabel = sectionHeading ? 'h3' : 'label';
+  const FieldLabel = headingClassName ? 'h3' : 'label';
   const showError = touched && error && !hideValidationMessage;
   const accessibilityId = React.useId();
   const descriptionId = description ? `${accessibilityId}-description` : undefined;
   const errorId = showError ? `${accessibilityId}-error` : undefined;
   const describedBy = [descriptionId, errorId].filter(Boolean).join(' ') || undefined;
+  const inline =
+    inlineDescription &&
+    typeof description === 'string' &&
+    !!description &&
+    !paired &&
+    !hideLabel &&
+    !labelSuffix &&
+    !requiredLicense;
   const descriptionNode =
     typeof description === 'string' ? (
-      <p id={descriptionId} className={descriptionClass}>
+      <p
+        id={descriptionId}
+        className={cn(descriptionClass, inline && 'order-last basis-full @2xl/form:order-none @2xl/form:basis-auto')}>
         {description}
       </p>
     ) : (
@@ -229,26 +249,43 @@ function FieldShell({
       {(!hideLabel || labelSuffix || description || requiredLicense) && (
         <div className="min-w-0">
           {(!hideLabel || labelSuffix || requiredLicense) && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div
+              className={cn(
+                'flex flex-wrap items-center gap-x-2 gap-y-1',
+                inline && 'items-baseline gap-y-0 @2xl/form:flex-nowrap',
+              )}>
               {!hideLabel && (
-                <FieldLabel className={sectionHeading ? sectionHeadingClass : 'text-sm font-normal'}>
+                <FieldLabel
+                  className={cn(
+                    headingClassName ?? 'text-sm font-normal',
+                    inline && 'items-baseline @2xl/form:shrink-0',
+                  )}>
+                  {HeadingIcon && <HeadingIcon aria-hidden="true" className={cn(sectionIconClass, 'self-center')} />}
                   {label}
                   {required && <span className="ml-1 text-destructive">*</span>}
                 </FieldLabel>
               )}
               {labelSuffix}
               {requiredLicense && <LicenseFeatureIndicator edition={requiredLicense} />}
+              {inline && (
+                <>
+                  <span aria-hidden="true" className="hidden text-xs text-muted-foreground/60 @2xl/form:inline">
+                    ·
+                  </span>
+                  {descriptionNode}
+                </>
+              )}
               {!hideLabel && edited && <EditedLabel />}
             </div>
           )}
-          {!paired && descriptionNode}
+          {!paired && !inline && descriptionNode}
         </div>
       )}
 
       <div className="relative">
         <FormFieldAccessibilityContext.Provider
           value={{
-            label,
+            label: ariaLabel ?? label,
             describedBy,
             invalid: Boolean(showError),
           }}>
@@ -900,20 +937,15 @@ function clearDraft(key: string, storage?: DraftStorage) {
 /*                                 FormShell                                  */
 /* -------------------------------------------------------------------------- */
 
-export const formSectionItemClass =
-  'relative min-w-0 scroll-mt-22 rounded-lg border bg-sidebar p-(--surface-padding) xl:scroll-mt-20';
+export const formEditorClass = 'my-0 overflow-hidden rounded-md border md:mx-0';
+
+const sectionHeadingClass = 'flex items-center text-md font-medium leading-5';
+const itemClass = 'group/form-section relative min-w-0 scroll-mt-22 pt-6 pb-4 first:pt-1 last:pb-0 xl:scroll-mt-20';
 
 function highlightSection(target: HTMLElement) {
-  target.animate?.(
-    [
-      {
-        offset: 0.2,
-        borderColor: 'var(--primary)',
-        boxShadow: '0 0 0 3px color-mix(in srgb, var(--primary) 12%, transparent)',
-      },
-    ],
-    { duration: 1100 },
-  );
+  target.animate?.([{ offset: 0.2, backgroundColor: 'color-mix(in srgb, var(--primary) 6%, transparent)' }], {
+    duration: 1100,
+  });
 }
 
 function focusError(field: HTMLElement) {
@@ -947,7 +979,6 @@ export function FormShell<T>({
   saveDisabled = false,
   showValidationLink = false,
   confirmSave,
-  groupHeaderDivider = false,
 }: {
   title?: string;
   schema: FormSchema<T>;
@@ -974,7 +1005,6 @@ export function FormShell<T>({
   saveDisabled?: boolean;
   showValidationLink?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
-  groupHeaderDivider?: boolean;
 }) {
   const resourceAction = React.useContext(ResourceFormActionContext);
   const actionLabel = saveLabel ?? (resourceAction?.mode === mode ? resourceAction.label : 'Save');
@@ -1048,8 +1078,7 @@ export function FormShell<T>({
     let atBottom = false;
     let frame: number | undefined;
     const updateCurrent = () => {
-      // The final section may never reach the top of the viewport. At the end
-      // of the scroll area it takes precedence over earlier visible sections.
+      // The final section may never reach the top of the viewport.
       atBottom =
         !!scrollElement &&
         scrollElement.scrollTop > 0 &&
@@ -1057,7 +1086,14 @@ export function FormShell<T>({
       // During a smooth jump the sidebar should move directly to the chosen
       // link, without selecting every section the viewport passes on the way.
       if (pendingJump.current) return;
-      const current = atBottom ? targets.at(-1) : targets.find((target) => visible.has(target));
+      // Reflow can reveal the end of the form while a control is still in use.
+      const focused = document.activeElement?.closest<HTMLElement>('[data-form-section-current]');
+      const current =
+        focused && visible.has(focused)
+          ? focused
+          : atBottom
+            ? targets.at(-1)
+            : targets.find((target) => visible.has(target));
       if (current) setSelectedNavigationId(current.id);
     };
     const onScroll = () => {
@@ -1342,7 +1378,13 @@ export function FormShell<T>({
   function renderField(
     field: FieldConfig<T>,
     className: string,
-    { standalone = false, hideLabel = false, paired = false, sectionHeading = false } = {},
+    {
+      standalone = false,
+      hideLabel = false,
+      paired = false,
+      sectionHeading = false,
+      headingIcon = field.navigation?.icon,
+    } = {},
   ) {
     const key = field.key as string;
     const identity = fieldIdentity(field);
@@ -1350,6 +1392,7 @@ export function FormShell<T>({
     return (
       <fieldset
         id={standalone ? identity : undefined}
+        data-form-section-current={standalone ? selectedNavigationValue === identity : undefined}
         key={identity}
         disabled={fieldDisabled}
         className={cn(className, fieldDisabled && 'pointer-events-none')}>
@@ -1358,12 +1401,15 @@ export function FormShell<T>({
           value={getValue(merged, key)}
           onChange={getFieldHandler(key)}
           label={field.label}
+          ariaLabel={field.ariaLabel}
           labelSuffix={field.labelSuffix}
           hideLabel={hideLabel}
-          sectionHeading={standalone || sectionHeading}
+          headingClassName={standalone || sectionHeading ? sectionHeadingClass : undefined}
+          headingIcon={standalone || sectionHeading ? headingIcon : undefined}
           paired={paired}
           required={field.required && !fieldDisabled}
           description={field.description}
+          inlineDescription={field.inlineDescription}
           requiredLicense={field.requiredLicense}
           edited={mode === 'edit' && !!dirty[identity]}
           error={errors[identity]}
@@ -1458,30 +1504,37 @@ export function FormShell<T>({
       </div>
 
       <div className="flex min-w-0 items-start gap-(--section-gap) xl:grow">
-        <main inert={pending} className="flat-form-controls @container/form flex min-w-0 flex-1 flex-col gap-4">
+        <main
+          inert={pending}
+          data-section-layout="divided"
+          onFocusCapture={(event) => {
+            const section = event.target.closest<HTMLElement>('[data-form-section-current]');
+            if (section?.id && event.currentTarget.contains(section)) setSelectedNavigationId(section.id);
+          }}
+          className="surface-form-controls @container/form flex min-w-0 flex-1 flex-col gap-8 pb-5 pl-5 sm:pr-2 sm:pl-6">
           {sections.map((sectionKey) => {
             const section = schema[sectionKey];
 
             return (
-              <div key={sectionKey} className="flex min-w-0 flex-col space-y-4">
+              <div key={sectionKey} className="flex min-w-0 flex-col divide-y divide-border/50">
                 {section.title && (
-                  <h2
-                    className={cn(
-                      'text-section font-medium leading-5',
-                      groupedSections && 'px-1 text-muted-foreground',
-                    )}>
+                  <h2 className="flex items-center gap-3 border-none text-xs font-medium uppercase tracking-wide text-muted-foreground after:h-px after:flex-1 after:bg-border">
                     {section.title}
                   </h2>
                 )}
 
                 {section.items.map((item) => {
                   if (item.kind === 'field') {
-                    return renderField(item.field, formSectionItemClass, { standalone: true });
+                    return renderField(item.field, itemClass, { standalone: true });
                   }
 
                   if (item.kind === 'row') {
                     return (
-                      <section id={item.id} key={item.id} className={formSectionItemClass}>
+                      <section
+                        id={item.id}
+                        key={item.id}
+                        className={itemClass}
+                        data-form-section-current={selectedNavigationValue === item.id}>
                         {renderRow(item)}
                       </section>
                     );
@@ -1489,6 +1542,7 @@ export function FormShell<T>({
 
                   // Group
                   const group = item;
+                  const GroupIcon = group.navigation?.icon;
                   const matching = matchingGroupField(group);
                   const sole = group.items.length === 1 ? matching : undefined;
                   const soleDisabled = sole && isDisabled(sole);
@@ -1498,22 +1552,17 @@ export function FormShell<T>({
                     <section
                       id={group.id}
                       key={group.id}
-                      className={cn(formSectionItemClass, group.direction === 'horizontal' ? 'flex-row' : 'flex-col')}>
-                      <div className={cn('flex w-full flex-col', sole ? 'gap-2' : 'gap-5')}>
+                      data-form-section-current={selectedNavigationValue === group.id}
+                      className={cn(itemClass, group.direction === 'horizontal' ? 'flex-row' : 'flex-col')}>
+                      <div className={cn('flex w-full flex-col', sole ? 'gap-2' : 'gap-4')}>
                         {!headingField &&
                           (group.title || group.label || group.description || group.requiredLicense) && (
-                            <div
-                              className={cn(
-                                'flex items-start justify-between gap-3',
-                                groupedSections &&
-                                  groupHeaderDivider &&
-                                  group.items.length > 0 &&
-                                  '-mx-(--surface-padding) -mb-2 border-b px-(--surface-padding) pb-3',
-                              )}>
+                            <div className="flex items-start justify-between gap-3">
                               <div className="flex min-w-0 flex-1 flex-col">
                                 {(group.title || group.label) && (
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                     <h3 className={sectionHeadingClass}>
+                                      {GroupIcon && <GroupIcon aria-hidden="true" className={sectionIconClass} />}
                                       {group.title || group.label}
                                       {sole?.required && !soleDisabled && (
                                         <span className="ml-1 text-destructive">*</span>
@@ -1541,6 +1590,7 @@ export function FormShell<T>({
                               {
                                 hideLabel: sub.field === sole && !headingField,
                                 sectionHeading: sub.field === headingField,
+                                headingIcon: group.navigation?.icon,
                               },
                             );
                           }
@@ -1637,7 +1687,7 @@ export function FormShell<T>({
           }}
           className="w-full max-w-275 sm:max-w-275">
           <DialogHeader>
-            <DialogTitle>Configuration changes</DialogTitle>
+            <DialogTitle icon={Eye}>Configuration changes</DialogTitle>
           </DialogHeader>
 
           <MonacoDiff

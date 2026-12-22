@@ -106,7 +106,9 @@ export function WorkloadOverridesSection({
         {dialog && (
           <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
             <DialogHeader>
-              <DialogTitle>{dialog.name ? 'Edit overrides · ' + dialog.name : 'Add workload override'}</DialogTitle>
+              <DialogTitle icon={CitadelIcons.Platform}>
+                {dialog.name ? 'Edit overrides · ' + dialog.name : 'Add workload override'}
+              </DialogTitle>
               <DialogDescription>Explicit settings apply to this workload on its current Platform.</DialogDescription>
             </DialogHeader>
             {!dialog.name && (

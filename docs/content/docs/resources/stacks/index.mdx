@@ -147,6 +147,16 @@ where Citadel gets the configuration; the Platform determines how it deploys it.
 
 ## Choose the deployment target
 
+The Stack header shows the Platform and its status, the configuration source,
+the release version, and **Published ports**. Hover over or select a port to
+see the mappings by service. The header also shows running
+containers on Standalone or running Tasks on Swarm. A dash means Citadel
+doesn't have a current count.
+
+Use **Config → Platform** to move an unapplied draft to another Platform of
+the same type. This selector is available only if the draft has no linked
+source or copied volumes. You can't change the source type after creation.
+
 On Docker Standalone, the source pages describe container lifecycle actions,
 drift checks, and deployment settings. For a cluster, also read
 [Swarm Stacks](/resources/stacks/swarm) for Compose compatibility, rollout

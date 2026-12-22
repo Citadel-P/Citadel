@@ -198,7 +198,7 @@ export function BindingEditor({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle icon={CitadelIcons.Binding}>
             {override ? 'Override' : edit ? 'Edit' : 'Add'} {variable ? 'variable' : 'secret'}
           </DialogTitle>
           <DialogDescription>
@@ -327,12 +327,9 @@ export function BindingEditor({
           </Button>
         </DialogFooter>
         <Dialog open={creating} onOpenChange={setCreating}>
-          <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0">
-            <DialogHeader className="px-(--surface-padding) py-4 pr-12">
-              <DialogTitle className="flex items-center gap-2">
-                <CitadelIcons.Secret aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-                <span>Connect secret provider</span>
-              </DialogTitle>
+          <DialogContent scrollBody>
+            <DialogHeader>
+              <DialogTitle icon={CitadelIcons.Secret}>Connect secret provider</DialogTitle>
               <DialogDescription>You can reuse this credential even if you cancel the binding.</DialogDescription>
             </DialogHeader>
             <CredentialForm

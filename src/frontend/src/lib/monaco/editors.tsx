@@ -667,6 +667,7 @@ export const MonacoToArrayEditor = ({
 };
 
 export interface MonacoToDictionaryEditorProps {
+  className?: string;
   value?: Record<string, string | null>;
   language?: SupportedLanguage;
   helperText?: string;
@@ -674,6 +675,7 @@ export interface MonacoToDictionaryEditorProps {
 }
 
 export const MonacoToDictionaryEditor = ({
+  className,
   value,
   language = 'ini',
   helperText,
@@ -767,6 +769,7 @@ export const MonacoToDictionaryEditor = ({
 
   return (
     <MonacoEditor
+      className={className}
       language={language}
       value={raw}
       onValueChange={(text) => {

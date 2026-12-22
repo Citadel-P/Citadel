@@ -282,23 +282,24 @@ function AlertNotificationChannels() {
         }}>
         <DialogContent className="sm:max-w-137.5" onInteractOutside={(e) => e.preventDefault()}>
           <DialogHeader>
-            <DialogTitle>{editing ? 'Edit' : 'Add'} Notification Channel</DialogTitle>
+            <DialogTitle icon={CitadelIcons.AlertChannel}>{editing ? 'Edit' : 'Add'} Notification Channel</DialogTitle>
             <DialogDescription>
               {editing ? 'Update your notification channel.' : 'Connect a new service to receive alerts.'}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-4">
-            <div>
-              <Label>Name</Label>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-2">
+              <Label htmlFor="channel-name">Name</Label>
               <FieldInput
+                id="channel-name"
                 className="max-w-full"
                 placeholder="e.g. Engineering Team Channel"
                 value={input.name ?? ''}
                 onChange={(v) => setInput({ ...input, name: v })}
               />
             </div>
-            <div>
+            <div className="grid grid-cols-1 gap-2">
               <Label>Type</Label>
               <ItemSelector
                 className="max-w-full"
@@ -307,7 +308,7 @@ function AlertNotificationChannels() {
                 onChange={(v) => setInput({ ...input, alertDestination: v })}
               />
             </div>
-            <div>
+            <div className="grid grid-cols-1 gap-2">
               <Label htmlFor="channelURL">Channel URL</Label>
 
               <FieldInput
@@ -322,7 +323,7 @@ function AlertNotificationChannels() {
                 }
                 onChange={(v) => setInput({ ...input, url: v })}
               />
-              <div className="text-xs text-muted-foreground mt-1">
+              <div className="text-xs text-muted-foreground">
                 Format:{' '}
                 <span className="font-mono bg-muted p-0.5 rounded break-all">
                   {urlFormatHelper[input.alertDestination] ?? 'url'}
@@ -330,7 +331,7 @@ function AlertNotificationChannels() {
               </div>
             </div>
 
-            <div className="flex flex-row items-center justify-between rounded-lg border p-3">
+            <div className="flex flex-col items-start gap-2">
               <div className="space-y-0.5">
                 <Label htmlFor="is-active">Is Active</Label>
                 <div className="text-xs text-muted-foreground">

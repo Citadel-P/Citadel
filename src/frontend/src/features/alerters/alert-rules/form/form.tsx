@@ -221,6 +221,7 @@ export const AlertRuleForm = ({
                 key: 'severity',
                 label: 'Severity',
                 disabled: advancedFieldsDisabled,
+                inlineDescription: true,
                 description: 'How critical this alert is.',
                 required: true,
                 render: (val, set) => (
@@ -239,6 +240,7 @@ export const AlertRuleForm = ({
                     defineField<AlertRuleFormInput, 'cooldownSeconds'>({
                       key: 'cooldownSeconds',
                       label: 'Cooldown',
+                      inlineDescription: true,
                       description: 'Minimum seconds between repeated alerts of this type.',
                       render: (val, set) => (
                         <FieldNumber
@@ -283,6 +285,7 @@ export const AlertRuleForm = ({
                       label: 'Threshold',
                       disabled: advancedFieldsDisabled,
                       required: true,
+                      inlineDescription: true,
                       description: 'The percentage that must be exceeded to trigger the alert.',
                       validate: (v) => (!v || v.length === 0 ? 'must be greater than 0' : null),
                       render: (val, set) => (
@@ -302,6 +305,7 @@ export const AlertRuleForm = ({
                       label: 'Required Matches',
                       disabled: advancedFieldsDisabled,
                       required: true,
+                      inlineDescription: true,
                       description: 'Number of consecutive matches before the alert fires.',
                       validate: (v) =>
                         Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 10000
@@ -372,6 +376,7 @@ export const AlertRuleForm = ({
               defineField({
                 label: 'Notification Channels',
                 key: 'channelIds',
+                inlineDescription: true,
                 description: 'Select which notification channels will receive this alert.',
                 render: (value, set) => (
                   <MultiResourceSelectorField
@@ -628,23 +633,26 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
       <Dialog open={dialogOpen} onOpenChange={handleDialogOpenChange}>
         <DialogContent className="sm:max-w-170">
           <DialogHeader>
-            <DialogTitle>{editIndex === null ? 'Add Maintenance Window' : 'Edit Maintenance Window'}</DialogTitle>
+            <DialogTitle icon={CitadelIcons.AlertRule}>
+              {editIndex === null ? 'Add Maintenance Window' : 'Edit Maintenance Window'}
+            </DialogTitle>
             <DialogDescription>
               {editIndex === null
                 ? 'Configure a quiet hour window for this alert rule.'
                 : 'Update the selected quiet hour window for this alert rule.'}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label>Window Name</Label>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-2">
+              <Label htmlFor="window-name">Window Name</Label>
               <Input
+                id="window-name"
                 value={formState.name}
                 placeholder="e.g. Backup db"
                 onChange={(event) => setFormState((prev) => ({ ...prev, name: event.target.value }))}
               />
             </div>
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2">
               <Label>Schedule Type</Label>
               <SelectField
                 value={formState.$type === 'Weekly' ? 'Weekly' : 'Daily'}
@@ -656,7 +664,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
               />
             </div>
             {formState.$type === 'Weekly' && (
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2">
                 <Label>Day of Week</Label>
                 <SelectField
                   value={formState.dayOfWeek}
@@ -673,7 +681,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
               </div>
             )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2">
                 <Label>Start Time</Label>
                 <Input
                   type="time"
@@ -681,7 +689,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
                   onChange={(event) => setFormState((prev) => ({ ...prev, startTime: event.target.value }))}
                 />
               </div>
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2">
                 <Label>End Time</Label>
                 <Input
                   type="time"
@@ -691,16 +699,17 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
               </div>
             </div>
             {timeValidationError && <p className="text-sm text-destructive">{timeValidationError}</p>}
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2">
               <Label>Timezone</Label>
               <TimezoneSelectField
                 value={formState.timezone}
                 onChange={(value) => setFormState((prev) => ({ ...prev, timezone: value }))}
               />
             </div>
-            <div className="space-y-2">
-              <Label>Description</Label>
+            <div className="grid grid-cols-1 gap-2">
+              <Label htmlFor="window-description">Description</Label>
               <Textarea
+                id="window-description"
                 value={formState.description ?? ''}
                 className="focus-visible:ring-0"
                 onChange={(event) => setFormState((prev) => ({ ...prev, description: event.target.value || null }))}
@@ -708,7 +717,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
               />
             </div>
           </div>
-          <DialogFooter className="justify-end space-x-2">
+          <DialogFooter>
             <Button variant="outline" onClick={handleDialogClose}>
               Cancel
             </Button>

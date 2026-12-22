@@ -69,11 +69,13 @@ function HeaderSkeleton({
   withDescription,
   withActions,
   withTags,
+  withSummary,
 }: {
   bordered: boolean;
   withDescription: boolean;
   withActions: boolean;
   withTags: boolean;
+  withSummary: boolean;
 }) {
   const title = (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -95,6 +97,20 @@ function HeaderSkeleton({
         icon={<Skeleton className="size-4.5 bg-primary/15" />}
         actions={actions}
         description={withTags && description}
+        footer={
+          withSummary && (
+            <div className="@container">
+              <div className="grid grid-cols-2 gap-3 @min-[48rem]:grid-cols-[1fr_1.5fr_1.1fr_1fr_1.2fr]">
+                {[0, 1, 2, 3, 4].map((item) => (
+                  <div key={item} className="min-w-0 space-y-2 py-1">
+                    <Skeleton className="h-3 w-16 max-w-full" />
+                    <Skeleton className="h-3 w-24 max-w-full" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        }
         tags={
           withTags && (
             <>
@@ -202,22 +218,40 @@ function OverviewSkeleton({ license }: { license: boolean }) {
   );
 }
 
-function FormSkeleton({ add = false }: { add?: boolean }) {
+function FormSkeleton({
+  add = false,
+  startWithImage,
+  compactControl,
+}: {
+  add?: boolean;
+  startWithImage?: boolean;
+  compactControl?: boolean;
+}) {
+  const section = 'pt-6 pb-4 first:pt-1 last:pb-0';
   return (
     <div className={cn('flex min-w-0 flex-col', add ? 'gap-6' : 'gap-(--section-gap)')}>
       <div className={cn('xl:hidden', add && 'rounded-lg border bg-sidebar p-3')}>
         <Skeleton className="h-(--control-height) w-full border" />
       </div>
       <div className="flex min-w-0 items-start gap-(--section-gap)">
-        <div className="min-w-0 flex-1 space-y-4">
-          <div className="space-y-2 rounded-lg border bg-sidebar p-(--surface-padding)">
+        <div className="min-w-0 flex-1 divide-y divide-border/50 pl-5 sm:pr-2 sm:pl-6">
+          <div className={cn('space-y-2', section)}>
             <div className="flex flex-col items-start gap-2 py-1">
               <Skeleton className="h-3 w-16" />
-              {!add && <Skeleton className="h-3 w-80 max-w-full" />}
             </div>
-            <Skeleton className="h-(--control-height) w-full max-w-lg border" />
+            {startWithImage ? (
+              <>
+                <Skeleton className="h-(--control-height) w-48 max-w-full" />
+                <Skeleton className="mt-4 h-3 w-24" />
+                <Skeleton className="h-(--control-height) w-full max-w-lg border" />
+              </>
+            ) : compactControl ? (
+              <Skeleton className="h-(--control-height) w-44 max-w-full border" />
+            ) : (
+              <Skeleton className="h-(--control-height) w-full max-w-lg border" />
+            )}
           </div>
-          <div className="space-y-5 rounded-lg border bg-sidebar p-(--surface-padding)">
+          <div className={cn('space-y-4', section)}>
             <div className="py-1">
               <Skeleton className="h-3 w-24" />
             </div>
@@ -274,13 +308,16 @@ function FactsSkeleton() {
 
 export function ResourceSkeleton({
   variant = 'list',
+  resourceType,
   embedded = false,
   toolbarControl,
 }: {
   variant?: Variant;
+  resourceType?: ResourceType;
   embedded?: boolean;
   toolbarControl?: ReactNode;
 }) {
+  const workload = resourceType === 'Deployment' || resourceType === 'Stack' || resourceType === 'SwarmService';
   if (toolbarControl) {
     return (
       <div className="min-w-0 overflow-hidden rounded-lg border [&_[data-slot=table-container]]:rounded-none [&_[data-slot=table-container]]:border-0 [&_[data-slot=table-header]_tr]:bg-sidebar!">
@@ -308,6 +345,7 @@ export function ResourceSkeleton({
             variant === 'detail'
           }
           withTags={variant === 'edit'}
+          withSummary={variant === 'edit' && workload}
         />
         {variant === 'list' && (
           <div className="overflow-hidden rounded-lg border [&_[data-slot=table-container]]:rounded-none [&_[data-slot=table-container]]:border-0 [&_[data-slot=table-header]_tr]:bg-sidebar!">
@@ -325,7 +363,7 @@ export function ResourceSkeleton({
         {variant === 'edit' && (
           <div className="flex min-w-0 flex-col gap-5">
             <TabsSkeleton />
-            <FormSkeleton />
+            <FormSkeleton compactControl={workload} startWithImage={resourceType === 'Deployment'} />
           </div>
         )}
         {(variant === 'runtime' || variant === 'tabbed-form' || variant === 'tabbed-list') && <TabsSkeleton />}

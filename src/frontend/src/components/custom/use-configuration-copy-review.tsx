@@ -49,7 +49,7 @@ export function useConfigurationCopyReview<T>({
     confirmSave,
     review: (
       <Dialog open={payload !== null} onOpenChange={(open) => !open && finish(false)}>
-        <DialogContent className="grid-cols-1">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription className="wrap-anywhere">

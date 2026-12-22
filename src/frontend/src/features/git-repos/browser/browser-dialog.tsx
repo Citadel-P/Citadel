@@ -59,11 +59,9 @@ export const GitRepositoryBrowseAction = ({
         onClick={() => setOpen(true)}
       />
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent
-          className="flex h-[90dvh] max-h-[900px] w-[calc(100vw-1rem)] max-w-[1200px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1200px]"
-          overlayClassName="backdrop-blur-[2px]">
-          <DialogHeader className="border-b px-4 py-3 pr-12">
-            <DialogTitle>Browse Git repository</DialogTitle>
+        <DialogContent scrollBody className="h-[min(90dvh,900px)] sm:max-w-[1200px]">
+          <DialogHeader>
+            <DialogTitle icon={FolderGit2}>Browse Git repository</DialogTitle>
             <DialogDescription>{resource?.name}</DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 p-2 sm:p-4">

@@ -66,7 +66,7 @@ export function MarkdownDescription({
 
 export function MarkdownDescriptionEditor({ className, ...props }: ComponentProps<typeof Textarea>) {
   return (
-    <div className="relative min-w-0 flex-1">
+    <div data-slot="markdown-description" className="relative min-w-0 flex-1">
       <Textarea {...props} className={cn('resize-y pr-10 pb-9', className)} />
       <div className="absolute right-3 bottom-2">
         <Dialog>
@@ -87,7 +87,7 @@ export function MarkdownDescriptionEditor({ className, ...props }: ComponentProp
           </Tooltip>
           <DialogContent className="max-h-[85vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>Markdown formatting</DialogTitle>
+              <DialogTitle icon={CircleHelp}>Markdown formatting</DialogTitle>
               <DialogDescription>Use Markdown to format text and add links.</DialogDescription>
             </DialogHeader>
             <Table className="table-fixed">

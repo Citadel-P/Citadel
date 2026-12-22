@@ -143,7 +143,7 @@ export function BindMountBackupLinks({ coverage }: { coverage: ResourceBackupSum
               dialogTitle.current?.focus();
             }}>
             <DialogHeader>
-              <DialogTitle ref={dialogTitle} tabIndex={-1} className="outline-none">
+              <DialogTitle icon={FolderOpen} ref={dialogTitle} tabIndex={-1} className="outline-none">
                 Bind mounts
               </DialogTitle>
               <DialogDescription>Host paths mounted by this container and their backup coverage.</DialogDescription>

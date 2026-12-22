@@ -56,6 +56,62 @@ const schedulingModes = {
   Global: { label: 'Global', description: 'Run one task on every eligible node.' },
 };
 
+function schedulingFields(mode: SchedulingMode | undefined, locked: boolean) {
+  const items = [];
+  if (!locked)
+    items.push(
+      defineField<FormValue, 'spec.schedulingMode'>({
+        key: 'spec.schedulingMode',
+        label: 'Mode',
+        required: true,
+        render: (value, set) => (
+          <ItemSelector
+            value={value}
+            segmented
+            collection={schedulingModes}
+            onChange={(schedulingMode: SchedulingMode) =>
+              set((previous) => ({
+                spec: {
+                  ...previous.spec!,
+                  schedulingMode,
+                  replicas: schedulingMode === SchedulingMode.Global ? null : (previous.spec?.replicas ?? 1),
+                },
+              }))
+            }
+          />
+        ),
+      }),
+    );
+  if (mode === SchedulingMode.Replicated)
+    items.push(
+      defineField<FormValue, 'spec.replicas'>({
+        key: 'spec.replicas',
+        label: 'Replicas',
+        required: true,
+        validate: validateNonNegativeRequired('Replicas'),
+        render: (value, set) => (
+          <FieldNumber
+            stepper
+            max={2147483647}
+            min={0}
+            value={value ?? ''}
+            onChange={(replicas) => set((previous) => ({ spec: { ...previous.spec!, replicas: replicas ?? null } }))}
+          />
+        ),
+      }),
+    );
+  return items.length
+    ? [
+        defineGroupField<FormValue>({
+          id: 'scheduling',
+          navigation: { icon: CalendarClock },
+          label: 'Scheduling',
+          items,
+        }),
+      ]
+    : [];
+}
+
 const updateBehaviors = {
   Disabled: { label: 'Disabled', description: 'Do not check this image for updates.' },
   Notify: { label: 'Notify only', description: 'Report when a newer image digest is available.' },
@@ -110,7 +166,7 @@ export const SwarmServiceForm = ({
   const updateService = useMutate('updateSwarmService');
   const reconcile = useWorkloadReconciliation('SwarmService', id);
   const [update, setUpdate] = useState<Partial<FormValue>>({});
-  const platformsQuery = useRead('listPlatforms');
+  const platformsQuery = useRead('listPlatforms', undefined, { enabled: mode === 'add' });
   const registriesQuery = useRead('listRegistries');
   const buildsQuery = useRead('listBuildProjects');
   const { data: resourceBindingLookupData } = useRead('lookup', {
@@ -294,28 +350,27 @@ export const SwarmServiceForm = ({
       general: defineSection<FormValue>({
         title: '',
         items: [
-          defineField<FormValue, 'platformId'>({
-            key: 'platformId',
-            navigation: { icon: CitadelIcons.Platform },
-            label: 'Platform',
-            required: true,
-            disabled: mode === 'edit' || !!adoptFrom,
-            description: mode === 'edit' ? 'The platform is fixed after creation.' : undefined,
-            validate: (value) => (value ? null : 'A Swarm platform is required.'),
-            render: (value, set) => (
-              <ResourceSelectorField
-                sourceType={LookupResourceType.SwarmService}
-                targetType={LookupResourceType.Platform}
-                selected={value}
-                items={swarmPlatforms}
-                onSelect={(selected) => set({ platformId: selected?.id ?? '' })}
-                placeholder="Select Swarm platform"
-                allowClear={false}
-              />
-            ),
-          }),
           ...(mode === 'add'
             ? [
+                defineField<FormValue, 'platformId'>({
+                  key: 'platformId',
+                  navigation: { icon: CitadelIcons.Platform },
+                  label: 'Platform',
+                  required: true,
+                  disabled: !!adoptFrom,
+                  validate: (value) => (value ? null : 'A Swarm platform is required.'),
+                  render: (value, set) => (
+                    <ResourceSelectorField
+                      sourceType={LookupResourceType.SwarmService}
+                      targetType={LookupResourceType.Platform}
+                      selected={value}
+                      items={swarmPlatforms}
+                      onSelect={(selected) => set({ platformId: selected?.id ?? '' })}
+                      placeholder="Select Swarm platform"
+                      allowClear={false}
+                    />
+                  ),
+                }),
                 resourceDetails({
                   namePlaceholder: 'e.g. production-web',
                   disabled,
@@ -323,59 +378,7 @@ export const SwarmServiceForm = ({
                 }),
               ]
             : []),
-          defineGroupField<FormValue>({
-            id: 'scheduling',
-            navigation: { icon: CalendarClock },
-            label: 'Scheduling',
-            items: [
-              defineField<FormValue, 'spec.schedulingMode'>({
-                key: 'spec.schedulingMode',
-                label: 'Mode',
-                required: true,
-                disabled: !!resource?.dockerServiceId,
-                description: resource?.dockerServiceId
-                  ? 'Scheduling mode cannot change after the first successful Apply.'
-                  : undefined,
-                render: (value, set) => (
-                  <ItemSelector
-                    value={value}
-                    segmented
-                    collection={schedulingModes}
-                    onChange={(schedulingMode: SchedulingMode) =>
-                      set((previous) => ({
-                        spec: {
-                          ...previous.spec!,
-                          schedulingMode,
-                          replicas: schedulingMode === SchedulingMode.Global ? null : (previous.spec?.replicas ?? 1),
-                        },
-                      }))
-                    }
-                  />
-                ),
-              }),
-              ...(currentSpec.schedulingMode === SchedulingMode.Replicated
-                ? [
-                    defineField<FormValue, 'spec.replicas'>({
-                      key: 'spec.replicas',
-                      label: 'Replicas',
-                      required: true,
-                      validate: validateNonNegativeRequired('Replicas'),
-                      render: (value, set) => (
-                        <FieldNumber
-                          stepper
-                          max={2147483647}
-                          min={0}
-                          value={value ?? ''}
-                          onChange={(replicas) =>
-                            set((previous) => ({ spec: { ...previous.spec!, replicas: replicas ?? null } }))
-                          }
-                        />
-                      ),
-                    }),
-                  ]
-                : []),
-            ],
-          }),
+          ...schedulingFields(currentSpec.schedulingMode, !!resource?.dockerServiceId),
           defineGroupField<FormValue>({
             id: 'image',
             navigation: { icon: CitadelIcons.Image },
@@ -383,7 +386,8 @@ export const SwarmServiceForm = ({
             items: [
               defineField<FormValue, 'spec.image.$type'>({
                 key: 'spec.image.$type',
-                label: 'Image Source',
+                label: 'Image',
+                ariaLabel: 'Image Source',
                 required: true,
                 disabled: !!adoptFrom,
                 render: (value, set) => (
@@ -476,6 +480,7 @@ export const SwarmServiceForm = ({
                     key: 'spec.image.buildProjectId',
                     label: 'Build',
                     required: true,
+                    inlineDescription: true,
                     description: 'Deploy the latest successful image from this project.',
                     validate: (value) => (value ? null : 'Build is required.'),
                     render: (value, set) => (
@@ -574,6 +579,7 @@ export const SwarmServiceForm = ({
               defineField<FormValue, 'spec.secrets'>({
                 key: 'spec.secrets',
                 label: 'Secrets',
+                inlineDescription: true,
                 description: 'Mount a Swarm secret in each task.',
                 render: (value, set) => (
                   <ServiceReferencesField
@@ -634,6 +640,7 @@ export const SwarmServiceForm = ({
               defineField<FormValue, 'spec.configs'>({
                 key: 'spec.configs',
                 label: 'Configs',
+                inlineDescription: true,
                 description: 'Mount a Swarm config in each task.',
                 render: (value, set) => (
                   <ServiceReferencesField
@@ -660,6 +667,7 @@ export const SwarmServiceForm = ({
                 currentSpec.updateBehavior === UpdateBehavior.AutoDeploy,
             },
             label: 'Auto Update',
+            inlineDescription: !updateBehaviorUnavailable,
             description: updateBehaviorUnavailable
               ? updateBehaviorWarning
               : duplicateFrom

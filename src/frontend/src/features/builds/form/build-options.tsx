@@ -3,6 +3,7 @@ import { bindingSourceIcon } from '@/lib/icons';
 import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { BuildArgSpec, BuildSecretSpec, SecretDefinitionView } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FieldNumber,
   FieldInput,
   FieldSelect,
@@ -37,6 +38,7 @@ const JsonArrayEditor = <T,>({
   return (
     <div className="flex flex-col gap-2">
       <MonacoEditor
+        className={formEditorClass}
         language="json"
         filename={filename}
         value={raw}

@@ -1,7 +1,7 @@
 import { CitadelIcons } from '@/lib/icons';
 import { Tags, Type } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { FormShell, FieldInput, defineField, defineSection } from '@/components/custom/form-builder';
+import { formEditorClass, FormShell, FieldInput, defineField, defineSection } from '@/components/custom/form-builder';
 import { KeyValuePairInput, KVPair } from '@/components/custom/key-value-pair-input';
 import { Constants } from '@/lib/constants';
 import { MonacoEditor } from '@/lib/monaco';
@@ -66,7 +66,7 @@ export const SwarmDataResourceForm = ({
                 value={value ?? ''}
                 language="plaintext"
                 minHeight={240}
-                className="mx-0 my-0"
+                className={formEditorClass}
                 onValueChange={(data) => set({ data })}
               />
             ),
@@ -75,6 +75,7 @@ export const SwarmDataResourceForm = ({
             key: 'labels',
             navigation: { icon: Tags },
             label: 'Labels',
+            inlineDescription: true,
             description: 'Optional key/value metadata.',
             render: (value, set) => (
               <KeyValuePairInput

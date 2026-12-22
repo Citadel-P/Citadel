@@ -17,7 +17,14 @@ import { resourceQueryKey } from '@/api/dispatch';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import { useMutate, useRead } from '@/lib/hooks';
 import { requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 import { randomUuid } from '@/lib/utils';
@@ -51,8 +58,10 @@ function LeaveGuard({
         if (!open) blocker.reset();
       }}>
       <DialogContent>
-        <DialogTitle>Leave dashboard editor?</DialogTitle>
-        <DialogDescription>Your dashboard has unsaved changes.</DialogDescription>
+        <DialogHeader>
+          <DialogTitle>Leave dashboard editor?</DialogTitle>
+          <DialogDescription>Your dashboard has unsaved changes.</DialogDescription>
+        </DialogHeader>
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={() => blocker.reset()}>
             Keep editing
@@ -614,8 +623,10 @@ export default function Editor({
       </fieldset>
       <Dialog open={discard} onOpenChange={setDiscard}>
         <DialogContent>
-          <DialogTitle>Discard dashboard changes?</DialogTitle>
-          <DialogDescription>Your saved dashboard will keep its previous configuration.</DialogDescription>
+          <DialogHeader>
+            <DialogTitle>Discard dashboard changes?</DialogTitle>
+            <DialogDescription>Your saved dashboard will keep its previous configuration.</DialogDescription>
+          </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDiscard(false)}>
               Keep editing

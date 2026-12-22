@@ -71,11 +71,26 @@ LEFT JOIN LATERAL (
 ) };
 }
 pub(super) const PROJECTION: &str = stack_projection!(
-    "r.spec,r.source,r.resourcebindings,NULL::jsonb catalog_git",
+    r#"r.spec,r.source,r.resourcebindings,NULL::jsonb catalog_git,
+    CASE WHEN r.status='Created' THEN NULL
+    WHEN p.platformdescriptor->>'$type'='DockerSwarm' AND EXISTS (
+        SELECT 1 FROM swarmserviceprojections sp WHERE sp.platformid=r.platformid AND sp.stackid=s.id
+    ) THEN (
+        SELECT jsonb_agg(jsonb_build_object('service',sp.name,'swarm',sp.ports) ORDER BY sp.name)
+        FROM swarmserviceprojections sp WHERE sp.platformid=r.platformid AND sp.stackid=s.id
+          AND NOT sp.isstale AND sp.ownership='CitadelStack' AND sp.ports <> '[]'::jsonb
+    ) ELSE (
+        SELECT jsonb_agg(jsonb_build_object('service',COALESCE(NULLIF(c.composeservicename,''),c.name),'container',c.ports)
+            ORDER BY c.composeservicename,c.id)
+        FROM containers c WHERE c.platformid=r.platformid AND c.stackid=s.id AND NOT c.isswarmtask
+          AND c.projectionstalesince IS NULL AND c.state IN ('Running','Paused')
+          AND (c.dockernodeid IS NULL OR EXISTS (SELECT 1 FROM swarmnoderuntimeprojectionstates ns
+              WHERE ns.platformid=c.platformid AND ns.dockernodeid=c.dockernodeid AND NOT ns.isstale))
+    ) END published_ports"#,
     true
 );
 const CATALOG: &str = stack_projection!(
-    r#"NULL::jsonb spec,NULL::jsonb source,NULL::jsonb resourcebindings,
+    r#"NULL::jsonb spec,NULL::jsonb source,NULL::jsonb resourcebindings,NULL::jsonb published_ports,
     CASE WHEN s.stacksource='Git' THEN jsonb_build_object(
         'gitRepositoryName',r.source->>'GitRepositoryName','branch',r.source->>'Branch',
         'isPinned',COALESCE(btrim(r.spec->>'CommitSha'),'')<>'',

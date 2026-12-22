@@ -20,6 +20,7 @@ import { EdgeEnrollment } from '@/components/custom/edge-enrollment';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import { ResourceResponse } from '@/api/types';
 import {
+  formEditorClass,
   FieldSegmentedControl,
   FieldNumber,
   FieldInput,
@@ -297,6 +298,7 @@ function BuildPoolForm({
               defineField({
                 key: 'enabled',
                 label: 'Enabled',
+                inlineDescription: true,
                 description: 'Disabled pools cannot be selected for new build runs.',
                 render: (value, set) => (
                   <FieldSwitch
@@ -543,6 +545,7 @@ function awsEc2Fields(
         dirtyKey: 'providerSpec.region',
         label: 'Region',
         required: true,
+        inlineDescription: true,
         description: 'AWS region where builder instances are launched.',
         render: () => (
           <FieldInput value={awsSpec.region} disabled={disabled} onChange={(region) => setAwsSpec({ region })} />
@@ -554,6 +557,7 @@ function awsEc2Fields(
         dirtyKey: 'providerSpec.instanceType',
         label: 'Instance type',
         required: true,
+        inlineDescription: true,
         description: 'EC2 instance shape used for each builder.',
         render: () => (
           <FieldInput
@@ -570,6 +574,7 @@ function awsEc2Fields(
         dirtyKey: 'providerSpec.architecture',
         label: 'Architecture',
         required: true,
+        inlineDescription: true,
         description: 'CPU architecture expected by the builder AMI.',
         render: () => (
           <FieldSegmentedControl
@@ -586,6 +591,7 @@ function awsEc2Fields(
         dirtyKey: 'providerSpec.amiId',
         label: 'AMI ID',
         required: true,
+        inlineDescription: true,
         description: 'AMI that boots the Citadel builder runtime.',
         render: () => (
           <FieldInput value={awsSpec.amiId} disabled={disabled} onChange={(amiId) => setAwsSpec({ amiId })} />
@@ -613,6 +619,7 @@ function awsEc2Fields(
         dirtyKey: 'providerSpec.subnetId',
         label: 'Subnet ID',
         required: true,
+        inlineDescription: true,
         description: 'Subnet where builders are launched.',
         render: () => (
           <FieldInput value={awsSpec.subnetId} disabled={disabled} onChange={(subnetId) => setAwsSpec({ subnetId })} />
@@ -639,6 +646,7 @@ function awsEc2Fields(
         key: 'providerSpec',
         dirtyKey: 'providerSpec.instanceProfileName',
         label: 'Instance profile',
+        inlineDescription: true,
         description: 'Optional IAM instance profile attached to builders.',
         render: () => (
           <FieldInput
@@ -653,6 +661,7 @@ function awsEc2Fields(
         key: 'providerSpec',
         dirtyKey: 'providerSpec.assumeRoleArn',
         label: 'Assume role ARN',
+        inlineDescription: true,
         description: 'Optional AWS role Citadel assumes before provisioning builders.',
         render: () => (
           <FieldInput
@@ -681,6 +690,7 @@ function awsEc2Fields(
         key: 'providerSpec',
         dirtyKey: 'providerSpec.keyPairName',
         label: 'Key pair',
+        inlineDescription: true,
         description: 'Optional EC2 key pair for emergency access.',
         render: () => (
           <FieldInput
@@ -745,6 +755,7 @@ function selfManagedVmFields(
         dirtyKey: 'providerSpec.architecture',
         label: 'Architecture',
         required: true,
+        inlineDescription: true,
         description: 'CPU architecture supported by the self-managed builders.',
         render: () => (
           <FieldSegmentedControl
@@ -787,6 +798,7 @@ function selfManagedVmFields(
               dirtyKey: 'providerSpec.endpoint',
               label: 'Endpoint',
               required: true,
+              inlineDescription: true,
               description: 'Stable URL used by Citadel Core to reach the inbound build agent.',
               render: () => (
                 <FieldInput
@@ -930,7 +942,7 @@ function SetupCommandEditor({ value, filename }: { value: string; filename: stri
         filename={filename}
         readOnly
         minHeight={180}
-        className="mx-0 my-0"
+        className={formEditorClass}
         fontSize={12}
       />
     </div>

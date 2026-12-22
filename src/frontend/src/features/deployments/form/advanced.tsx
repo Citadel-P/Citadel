@@ -10,6 +10,7 @@ import {
   StopSignal,
 } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FieldSegmentedControl,
   FieldNumber,
   defineField,
@@ -91,6 +92,7 @@ function securityField({
     key: `spec.securitySpec.${key}`,
     label,
     description,
+    inlineDescription: true,
     labelSuffix: required ? <span className="text-xs text-muted-foreground">Required by platform</span> : undefined,
     render: (value, set) => (
       <FieldSegmentedControl
@@ -131,6 +133,7 @@ export function advancedSection({
         key: 'spec.resourceSpec',
         navigation: { icon: Cpu },
         label: 'Resources',
+        inlineDescription: true,
         description: 'Set CPU and memory limits for the container.',
         validate: (limits) =>
           validateResourceLimits(
@@ -178,6 +181,7 @@ export function advancedSection({
           defineField({
             key: 'spec.lifeCycleSpec.restartPolicy',
             label: 'Restart Policy',
+            inlineDescription: true,
             description: 'When to restart the container after it exits.',
             render: (value, set) => (
               <ItemSelector
@@ -202,6 +206,7 @@ export function advancedSection({
           defineField({
             key: 'spec.lifeCycleSpec.stopSignal',
             label: 'Stop Signal',
+            inlineDescription: true,
             description: 'Signal sent to start shutdown.',
             render: (value, set) => (
               <ItemSelector
@@ -214,6 +219,7 @@ export function advancedSection({
           defineField({
             key: 'spec.lifeCycleSpec.stopTimeout',
             label: 'Stop Timeout',
+            inlineDescription: true,
             description: 'Seconds to wait before forcing the container to stop.',
             render: (val, set) => (
               <FieldNumber
@@ -227,6 +233,7 @@ export function advancedSection({
           defineField({
             key: 'spec.lifeCycleSpec.readOnlyRoot',
             label: 'Read-only root filesystem',
+            inlineDescription: true,
             description: 'Allow writes only to writable mounts.',
             render: (value, set) => (
               <FieldSwitch
@@ -266,10 +273,12 @@ export function advancedSection({
         label: 'Command',
         key: 'spec.command',
         navigation: { icon: Terminal },
+        inlineDescription: true,
         description: 'Overrides the image default command.',
         required: false,
         render: (value, set) => (
           <MonacoToArrayEditor
+            className={formEditorClass}
             value={value}
             helperText="# --housekeeping_interval=5s"
             language="key_value"
@@ -289,9 +298,11 @@ export function advancedSection({
         key: 'spec.labels',
         navigation: { icon: Tags },
         label: 'Labels',
+        inlineDescription: true,
         description: 'User-defined key/value metadata.',
         render: (value, set) => (
           <MonacoToDictionaryEditor
+            className={formEditorClass}
             value={value}
             helperText="# KEY=value"
             language="key_value"

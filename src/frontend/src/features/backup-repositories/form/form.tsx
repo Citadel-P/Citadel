@@ -129,6 +129,7 @@ export function BackupRepositoryForm({
                 key: 'name',
                 label: 'Name',
                 required: true,
+                inlineDescription: true,
                 description: 'Unique name for this repository.',
                 render: (value, set) => (
                   <FieldInput
@@ -174,6 +175,7 @@ export function BackupRepositoryForm({
                       label: 'Location',
                       required: true,
                       disabled: specDisabled,
+                      inlineDescription: true,
                       description: 'Choose where this filesystem repository is physically stored.',
                       render: (value, set) => (
                         <ItemSelector
@@ -247,6 +249,7 @@ export function BackupRepositoryForm({
                 label: 'Password Secret',
                 required: mode === 'add',
                 disabled: mode === 'edit',
+                inlineDescription: true,
                 description: 'Stored secret used as the Restic repository password.',
                 render: (value, set) => (
                   <SecretSelector
@@ -412,6 +415,7 @@ export function BackupRepositoryForm({
                             label: 'Allow Insecure HTTP',
                             required: false,
                             disabled: specDisabled,
+                            inlineDescription: true,
                             description: 'Allow plain HTTP endpoints for local object-store testing.',
                             render: (value, set) => (
                               <FieldSwitch

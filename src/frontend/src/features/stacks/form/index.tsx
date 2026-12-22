@@ -1,3 +1,4 @@
+import { StackSummary } from './stack-summary';
 import {
   WorkloadStatus,
   WorkloadDiagnostics,
@@ -106,6 +107,7 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
   EditForm: {
     Header: {
       Indicator: WorkloadStatus,
+      Footer: StackSummary,
       PrimaryAction: StackActions.deployToggle,
       ActionButtons: resourceActions(StackActions, ['checkUpdates']),
       Tags: resourceTags('Stack'),

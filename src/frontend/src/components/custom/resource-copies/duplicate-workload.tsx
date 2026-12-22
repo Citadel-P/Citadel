@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -232,18 +233,15 @@ export function DuplicateWorkload({
         }}
       />
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-          <DialogHeader className="border-b px-6 py-5 pr-12">
-            <DialogTitle className="flex items-center gap-2">
-              <Copy className="size-4 text-primary" />
-              Duplicate with data
-            </DialogTitle>
+        <DialogContent scrollBody className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle icon={Copy}>Duplicate with data</DialogTitle>
             <DialogDescription>
               Copy {sourceName} into independent volumes using current data or existing backups.
             </DialogDescription>
           </DialogHeader>
           {!operationId && (
-            <div className="border-b bg-muted/20 px-6 py-5">
+            <div className="border-b border-border/60 px-(--surface-padding) py-3">
               <StepIndicator
                 steps={steps}
                 currentStep={step}
@@ -255,7 +253,7 @@ export function DuplicateWorkload({
               />
             </div>
           )}
-          <div className="min-h-64 space-y-5 overflow-y-auto px-6 py-6 text-sm">
+          <DialogBody className="space-y-5">
             {error && (
               <AlertMessage type="error" title="Copy could not continue">
                 {requestErrorMessage(error)}
@@ -293,7 +291,7 @@ export function DuplicateWorkload({
                 </h3>
                 {step === 'configure' && (
                   <div className="space-y-4">
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor={`copy-name-${sourceId}`}>Name</Label>
                       <Input
                         id={`copy-name-${sourceId}`}
@@ -308,7 +306,7 @@ export function DuplicateWorkload({
                         autoComplete="off"
                       />
                     </div>
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor={`copy-platform-${sourceId}`}>Destination platform</Label>
                       <ResourceSelectorField
                         className="max-w-full w-full"
@@ -336,7 +334,7 @@ export function DuplicateWorkload({
                       </p>
                     </div>
                     {targetCatalog?.swarm && (
-                      <div className="space-y-2">
+                      <div className="grid grid-cols-1 gap-2">
                         <Label htmlFor={`copy-node-${sourceId}`}>Destination node</Label>
                         <ResourceSelectorField
                           id={`copy-node-${sourceId}`}
@@ -360,7 +358,7 @@ export function DuplicateWorkload({
                         </p>
                       </div>
                     )}
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2">
                       <Label htmlFor={`copy-data-mode-${sourceId}`}>Data source</Label>
                       <DescribedSelect
                         id={`copy-data-mode-${sourceId}`}
@@ -572,8 +570,8 @@ export function DuplicateWorkload({
                 )}
               </>
             )}
-          </div>
-          <DialogFooter className="shrink-0 border-t bg-muted/10 px-6 py-4">
+          </DialogBody>
+          <DialogFooter>
             {operationId ? (
               <>
                 <Button variant="outline" onClick={() => setOpen(false)}>

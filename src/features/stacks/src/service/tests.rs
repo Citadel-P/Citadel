@@ -87,6 +87,7 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
         has_pending_desired_changes: false,
         binding_status: None,
         catalog_git: None,
+        published_ports: Default::default(),
         probe_health: Default::default(),
         id,
         name: "demo".to_owned(),

@@ -25,12 +25,15 @@ export function inactiveHealthCheckMessage(status: `${Status}`): string | undefi
   if (status === Status.NoCheck) return 'No health check configured for this container.';
   if (status === Status.Disabled) return 'Health checks are disabled for this container.';
 }
+export function isHealthObservationFresh(observedAt: number | null | undefined, now: number) {
+  return !!observedAt && now >= observedAt && now - observedAt <= 180_000;
+}
 export function currentHealth(container: HealthContainer, now = Date.now()): Status {
   if (container.projectionStaleSince || container.state === 'Offline') return Status.Unknown;
   if (['Created', 'Exited', 'Dead', 'Paused', 'Restarting', 'Removing'].includes(container.state ?? ''))
     return Status.NotRunning;
   const health = container.health;
-  if (!health?.observedAt || now - health.observedAt > 180_000 || now < health.observedAt) return Status.Unknown;
+  if (!health || !isHealthObservationFresh(health.observedAt, now)) return Status.Unknown;
   return health.status;
 }
 export function useHealthClock() {

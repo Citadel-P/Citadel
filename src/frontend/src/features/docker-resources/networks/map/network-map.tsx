@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router';
 import { ArrowLeft, Check, ChevronsUpDown, Ellipsis, RotateCcw, Box } from 'lucide-react';
 import type { NetworkView, NetworkContainer, ContainerNetworkingView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
@@ -88,10 +88,10 @@ function WorkloadPicker({
         if (!open) onClose();
       }}>
       <DialogContent className="gap-0 overflow-hidden p-0">
-        <div className="space-y-1 p-4 pr-10">
-          <DialogTitle>Explore workload</DialogTitle>
+        <DialogHeader className="p-(--surface-padding)">
+          <DialogTitle icon={Box}>Explore workload</DialogTitle>
           <DialogDescription>See a container’s network connections.</DialogDescription>
-        </div>
+        </DialogHeader>
         {!!catalog.error && <ResourceReadError {...catalog} stale={!denied} />}
         {!denied && (
           <Command>

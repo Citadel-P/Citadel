@@ -12,6 +12,7 @@ import {
   WebhookConfig,
 } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FieldSegmentedControl,
   FieldNumber,
   FormShell,
@@ -72,9 +73,15 @@ function commandGroup(
         required: false,
         render: (value, set) =>
           disabled ? (
-            <MonacoEditor value={(value ?? []).join('\n')} readOnly language="string_list" />
+            <MonacoEditor
+              className={formEditorClass}
+              value={(value ?? []).join('\n')}
+              readOnly
+              language="string_list"
+            />
           ) : (
             <MonacoToArrayEditor
+              className={formEditorClass}
               value={value}
               language="string_list"
               helperText="# Add one shell command per line"
@@ -159,7 +166,7 @@ export const GitRepoForm = ({
 
   const schema = useMemo(
     () => ({
-      '': defineSection<GitRepositoryInput>({
+      general: defineSection<GitRepositoryInput>({
         title: '',
         items: [
           ...(mode === 'add'
@@ -173,6 +180,7 @@ export const GitRepoForm = ({
                       key: 'name',
                       label: 'Name',
                       required: true,
+                      inlineDescription: true,
                       description: 'A unique name to identify this repository.',
                       validate: (v) => (!v ? 'Name is required' : null),
                       render: (val, set) => (
@@ -217,6 +225,7 @@ export const GitRepoForm = ({
                 key: 'url',
                 label: 'Repository URL',
                 required: true,
+                inlineDescription: true,
                 description: 'Enter the clone URL or a path relative to the credential’s Git host.',
                 validate: (v) => {
                   if (!v) return 'Repository URL is required';
@@ -238,6 +247,7 @@ export const GitRepoForm = ({
                 key: 'defaultBranch',
                 label: 'Default Branch',
                 required: true,
+                inlineDescription: true,
                 description: 'The default branch to use when pulling changes.',
                 validate: (v) => (!v ? 'Default branch is required' : null),
                 render: (val, set) => (
@@ -301,6 +311,7 @@ export const GitRepoForm = ({
                       key: 'syncIntervalMinutes',
                       label: 'Pull interval',
                       required: true,
+                      inlineDescription: true,
                       description: 'Minutes between checks.',
                       validate: (v) =>
                         v === undefined || v === null || v < 1 ? 'Interval must be at least 1 minute' : null,
@@ -347,6 +358,7 @@ export const GitRepoForm = ({
               defineField<GitRepositoryInput, 'webhook'>({
                 key: 'webhook',
                 label: 'Webhook',
+                inlineDescription: true,
                 description: 'Trigger a repository pull from your Git provider.',
                 render: (value, set) => (
                   <WebhookConfigField

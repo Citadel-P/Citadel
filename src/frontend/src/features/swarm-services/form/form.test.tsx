@@ -293,6 +293,25 @@ describe('SwarmServiceForm', () => {
     }
   });
 
+  it.each([
+    [null, SchedulingMode.Replicated, true, true],
+    ['deployed', SchedulingMode.Replicated, false, true],
+    ['deployed', SchedulingMode.Global, false, false],
+  ] as const)(
+    'shows only editable scheduling controls for %s / %s',
+    (dockerServiceId, schedulingMode, canSelectMode, canScale) => {
+      const resource = createManagedSwarmService({ platformId, dockerServiceId });
+      resource.spec = { ...resource.spec, schedulingMode, replicas: canScale ? 2 : null };
+      renderCitadel(<SwarmServiceForm mode="edit" resource={resource} />);
+      expect(screen.queryByRole('heading', { name: 'Platform' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'Platform' })).not.toBeInTheDocument();
+      expect(!!screen.queryByRole('radiogroup', { name: 'Mode' })).toBe(canSelectMode);
+      expect(!!screen.queryByRole('spinbutton', { name: 'Replicas' })).toBe(canScale);
+      expect(!!screen.queryByRole('link', { name: 'Scheduling' })).toBe(canSelectMode || canScale);
+      expect(screen.getByRole('radiogroup', { name: 'Image Source' })).toBeVisible();
+    },
+  );
+
   it('returns to a clean form after removing a newly added configuration file', async () => {
     const resource = {
       ...createManagedSwarmService(),

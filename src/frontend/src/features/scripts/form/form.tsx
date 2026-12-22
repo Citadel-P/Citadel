@@ -12,6 +12,7 @@ import {
   UpdateScriptInput,
 } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FieldNumber,
   defineField,
   defineGroupField,
@@ -199,6 +200,7 @@ export function ScriptForm({
                       key: 'name',
                       label: 'Name',
                       required: true,
+                      inlineDescription: true,
                       description: 'Stable name used in Citadel activity and run history.',
                       render: (value, set) => (
                         <FieldInput
@@ -211,6 +213,7 @@ export function ScriptForm({
                     defineField({
                       key: 'description',
                       label: 'Description',
+                      inlineDescription: true,
                       description: 'Optional note shown in the script header.',
                       render: (value, set) => (
                         <FieldTextArea
@@ -238,6 +241,7 @@ export function ScriptForm({
                     defineField({
                       key: 'enabled',
                       label: 'Enabled',
+                      inlineDescription: true,
                       description: 'Allow manual runs and configured schedule or webhook triggers.',
                       render: (value, set) => (
                         <FieldSwitch
@@ -261,6 +265,7 @@ export function ScriptForm({
                     defineField<ScriptFormValue, 'enabled'>({
                       key: 'enabled',
                       label: 'Enabled',
+                      inlineDescription: true,
                       description: 'Allow manual runs and configured schedule or webhook triggers.',
                       render: (value, set) => (
                         <FieldSwitch
@@ -281,6 +286,7 @@ export function ScriptForm({
                 render: (value, set) => (
                   <div className="flex flex-col gap-2">
                     <MonacoEditor
+                      className={formEditorClass}
                       value={value ?? ''}
                       language="typescript"
                       filename="script.mts"
@@ -302,10 +308,12 @@ export function ScriptForm({
               defineField({
                 key: 'defaultArgsJson',
                 label: 'Default Args',
+                inlineDescription: true,
                 description: 'JSON object passed to args when the script runs without custom input.',
                 validate: (value) => validateJsonObject(value, 'Default args'),
                 render: (value, set) => (
                   <MonacoEditor
+                    className={formEditorClass}
                     value={value ?? '{}'}
                     language="json"
                     filename="args.json"
@@ -331,6 +339,7 @@ export function ScriptForm({
               defineField({
                 key: 'executor',
                 label: 'Run on',
+                inlineDescription: true,
                 description: 'Choose where this script runs.',
                 validate: (value) => {
                   if (value?.kind === 'Agent' && !value.agentId) return 'Select an agent';
@@ -384,6 +393,7 @@ export function ScriptForm({
               defineField({
                 key: 'runAsActorId',
                 label: 'Run as',
+                inlineDescription: true,
                 description: 'Permissions are evaluated at run time for this identity.',
                 render: (value, set) => (
                   <ResourceSelectorField
@@ -399,6 +409,7 @@ export function ScriptForm({
                 key: 'timeoutSeconds',
                 label: 'Timeout',
                 required: mode === 'edit',
+                inlineDescription: true,
                 description: 'Maximum run duration in seconds.',
                 validate: (value) => {
                   if (value == null && mode === 'add') return null; // Omitted API timeout uses the active server default.
@@ -423,6 +434,7 @@ export function ScriptForm({
               defineField({
                 key: 'alertOnFailure',
                 label: 'Alert On Failure',
+                inlineDescription: true,
                 description: 'Record failed and timed-out runs as alert-worthy events.',
                 render: (value, set) => (
                   <FieldSwitch

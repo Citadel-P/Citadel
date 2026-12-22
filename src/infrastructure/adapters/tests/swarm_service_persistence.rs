@@ -1551,6 +1551,8 @@ async fn service_health_joins_exact_node_and_excludes_superseded_tasks() {
     sqlx::query("UPDATE swarmservices SET dockerserviceid='service', synchronizationstate='InSync', health='Healthy' WHERE id=$1").bind(service.id).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO swarmserviceprojections(platformid,dockerserviceid,configids,desiredtaskcount,image,labels,mode,name,networkids,observedat,ports,runningtaskcount,secretids,swarmserviceid,updatestate,versionindex) VALUES($1,'service','[]',1,'nginx','{}','replicated','web','[]',now(),'[]',1,'[]',$2,'',1)").bind(platform).bind(service.id).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO swarmnoderuntimeprojectionstates(platformid,dockernodeid,isstale) VALUES($1,'node-a',FALSE),($1,'node-b',FALSE)").bind(platform).execute(&pool).await.unwrap();
+    sqlx::query(r#"UPDATE swarmserviceprojections SET ownership='CitadelService', ports='["8080:80/tcp","443/tcp"]' WHERE platformid=$1 AND swarmserviceid=$2"#)
+        .bind(platform).bind(service.id).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO swarmtaskprojections(platformid,dockertaskid,desiredstate,dockercontainerid,dockernodeid,dockerserviceid,image,name,nodehostname,observedat,ports,servicename,slot,state,versionindex,dockercreatedat) VALUES($1,'old','shutdown','old-container','node-a','service','nginx','old','a',now(),'[]','web',1,'failed',1,now()-interval '1 hour'),($1,'current','running','same-id','node-a','service','nginx','current','a',now(),'[]','web',1,'running',2,now())").bind(platform).execute(&pool).await.unwrap();
     workload_health_fixture::container(
         &pool,
@@ -1611,6 +1613,8 @@ async fn service_health_joins_exact_node_and_excludes_superseded_tasks() {
     })
     .await;
     let read = store.get_authorized(actor, true, service.id).await.unwrap();
+    assert_eq!(read.published_ports.bindings.len(), 1);
+    assert_eq!(read.published_ports.bindings[0].host_port, 8080);
     assert_eq!(read.probe_health.status, Health::Healthy);
     assert_eq!(read.probe_health.observed, 1);
     sqlx::query("UPDATE swarmnoderuntimeprojectionstates SET isstale=TRUE WHERE platformid=$1 AND dockernodeid='node-a'").bind(platform).execute(&pool).await.unwrap();

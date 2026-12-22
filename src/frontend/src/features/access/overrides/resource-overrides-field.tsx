@@ -14,6 +14,7 @@ import { MultiSelect } from '@/components/ui/multi-select';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -550,13 +551,13 @@ export const ResourceOverridesField = ({
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-225 max-h-[85vh] flex flex-col p-0 ">
-          <DialogHeader className="shrink-0 border-b px-6 py-4">
-            <DialogTitle>Resource Overrides</DialogTitle>
+        <DialogContent scrollBody className="sm:max-w-225">
+          <DialogHeader>
+            <DialogTitle icon={CitadelIcons.Access}>Resource Overrides</DialogTitle>
             <DialogDescription>Select resources and assign direct permissions for this user.</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 flex flex-col flex-1 overflow-hidden px-6 py-2">
+          <DialogBody className="flex flex-col gap-4">
             <div className="w-full sm:w-72 sm:ml-auto space-y-1">
               <SelectField
                 value={effectiveSelectedType}
@@ -692,9 +693,9 @@ export const ResourceOverridesField = ({
                 </Button>
               </div>
             )}
-          </div>
+          </DialogBody>
 
-          <DialogFooter className="shrink-0 px-6 py-4">
+          <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               Cancel
             </Button>
