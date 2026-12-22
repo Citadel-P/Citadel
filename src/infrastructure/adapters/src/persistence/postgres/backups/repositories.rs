@@ -34,13 +34,19 @@ impl PostgresBackupPersistence {
         &self,
         actor: ActorId,
         administrator: bool,
+        owner: Option<Uuid>,
     ) -> BoxFuture<'_, Result<Vec<BackupRepository>, BackupError>> {
         Box::pin(async move {
+            let scope = if owner.is_some() {
+                "AND repository.id=$5"
+            } else {
+                ""
+            };
             let query = format!(
                 r#"{AUTHORIZED_CTE}
 SELECT repository.* FROM backuprepositories repository
-WHERE repository.archivedat IS NULL
-  AND ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
+WHERE repository.archivedat IS NULL {scope}
+  AND ((SELECT $4::boolean) OR (SELECT allowed FROM global_access) OR EXISTS (
       SELECT 1 FROM actor_scope scope
       JOIN resourceaccesses access ON access.actorid=scope.actorid
       WHERE access.resourcetype=$2 AND access.resourceid=repository.id
@@ -48,11 +54,15 @@ WHERE repository.archivedat IS NULL
   ))
 ORDER BY repository.name,repository.id"#
             );
-            sqlx::query(AssertSqlSafe(query.as_str()))
+            let mut query = sqlx::query(AssertSqlSafe(query.as_str()))
                 .bind(actor.value())
                 .bind(ResourceType::BackupRepository as i32)
                 .bind(citadel_primitives::PermissionLevel::Read.accepted_database_levels())
-                .bind(administrator)
+                .bind(administrator);
+            if let Some(owner) = owner {
+                query = query.bind(owner);
+            }
+            query
                 .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?

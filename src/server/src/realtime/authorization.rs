@@ -11,6 +11,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+type SubscriptionIdentity = (ActorPrincipal, Option<tokio::sync::watch::Receiver<Uuid>>);
+
 pub trait RealtimeReadPort: Send + Sync {
     fn authorization_changes(
         &self,
@@ -23,6 +25,25 @@ pub trait RealtimeReadPort: Send + Sync {
         &'a self,
         token: &'a str,
     ) -> BoxFuture<'a, Result<ActorPrincipal, RealtimeReadError>>;
+
+    fn authenticate_subscription<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<SubscriptionIdentity, RealtimeReadError>> {
+        Box::pin(async move {
+            let principal = self.authenticate(token).await?;
+            // Readers without access to verified claims must recheck after
+            // attaching the watch to cover any concurrent revocation.
+            let Some(changes) = self.authorization_changes(principal.actor_id) else {
+                return Ok((principal, None));
+            };
+            let checked = self.authenticate(token).await?;
+            if checked.actor_id != principal.actor_id {
+                return Err(RealtimeReadError::Authentication);
+            }
+            Ok((checked, Some(changes)))
+        })
+    }
 
     fn authorize_platform<'a>(
         &'a self,
@@ -75,6 +96,13 @@ impl IdentityRealtimeReader {
     }
 }
 
+fn authentication_error(error: citadel_identity::IdentityError) -> RealtimeReadError {
+    match error {
+        citadel_identity::IdentityError::Forbidden => RealtimeReadError::Authorization,
+        _ => RealtimeReadError::Authentication,
+    }
+}
+
 impl RealtimeReadPort for IdentityRealtimeReader {
     fn authorization_changes(
         &self,
@@ -92,10 +120,20 @@ impl RealtimeReadPort for IdentityRealtimeReader {
                 citadel_runtime::runtime_metrics::RuntimeWork::RealtimeAuthentication.start();
             crate::token_safety::authenticate_realtime(&self.identity, token)
                 .await
-                .map_err(|error| match error {
-                    citadel_identity::IdentityError::Forbidden => RealtimeReadError::Authorization,
-                    _ => RealtimeReadError::Authentication,
-                })
+                .map_err(authentication_error)
+        })
+    }
+
+    fn authenticate_subscription<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<SubscriptionIdentity, RealtimeReadError>> {
+        Box::pin(async move {
+            let _authentication =
+                citadel_runtime::runtime_metrics::RuntimeWork::RealtimeAuthentication.start();
+            crate::token_safety::authenticate_subscription(&self.identity, token)
+                .await
+                .map_err(authentication_error)
         })
     }
 
@@ -201,32 +239,12 @@ pub(super) async fn validate_subscription(
         service.inner.metrics.realtime_authorization_failed();
         return Err(RealtimeError::Authentication);
     };
-    let principal = service
+    let (principal, authorization_changes) = service
         .inner
         .reader
-        .authenticate(access_token.as_str())
+        .authenticate_subscription(access_token.as_str())
         .await
         .map_err(map_realtime_read_error)?;
-    let authorization_changes = service
-        .inner
-        .reader
-        .authorization_changes(principal.actor_id);
-    // Bind the watch before the authoritative authentication/authorization read.
-    // A concurrent commit is retained by watch even before the connection loop.
-    let principal = if authorization_changes.is_some() {
-        let checked = service
-            .inner
-            .reader
-            .authenticate(access_token.as_str())
-            .await
-            .map_err(map_realtime_read_error)?;
-        if checked.actor_id != principal.actor_id {
-            return Err(RealtimeError::Authentication);
-        }
-        checked
-    } else {
-        principal
-    };
     let platform_id = match (subscribe.resource_type.as_deref(), subscribe.resource_id) {
         (None, None) => None,
         (Some(PLATFORM_RESOURCE_TYPE), Some(platform_id)) => {

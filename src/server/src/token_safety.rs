@@ -53,6 +53,27 @@ pub(crate) async fn authenticate_realtime(
     Ok(authenticated.principal)
 }
 
+pub(crate) async fn authenticate_subscription(
+    identity: &IdentityService,
+    token: &str,
+) -> Result<
+    (
+        ActorPrincipal,
+        Option<tokio::sync::watch::Receiver<uuid::Uuid>>,
+    ),
+    IdentityError,
+> {
+    let (auth, changes) = identity.authenticate_watched_bearer(token).await?;
+    authorize_realtime(&auth)?;
+    if changes
+        .as_ref()
+        .is_some_and(|watch| watch.has_changed().unwrap_or(true))
+    {
+        return Err(IdentityError::Forbidden);
+    }
+    Ok((auth.principal, changes))
+}
+
 fn authorize_realtime(auth: &AuthenticatedBearer) -> Result<(), IdentityError> {
     // Realtime is a browser connection with both subscriptions and execution
     // commands. Service accounts and script runs use the scoped HTTP API.

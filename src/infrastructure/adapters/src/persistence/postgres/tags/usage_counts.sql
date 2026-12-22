@@ -7,7 +7,7 @@
     FROM visible_tags tag
     JOIN resourcetags link ON link.tagid=tag.id
     JOIN targets t ON t.kind=link.resourcetype AND t.id=link.resourceid
-    WHERE $4 OR t.permission_type IN (SELECT resourcetype FROM global_reads) OR EXISTS (
+    WHERE (SELECT $4::boolean) OR t.permission_type IN (SELECT resourcetype FROM global_reads) OR EXISTS (
         SELECT FROM actor_scope s JOIN resourceaccesses a ON a.actorid=s.actorid
         WHERE a.resourcetype=t.permission_type AND a.resourceid=t.id AND a.permissionlevel=ANY($3)
     )

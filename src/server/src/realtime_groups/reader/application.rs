@@ -79,6 +79,26 @@ pub(super) struct WorkloadSelection {
     pub(super) owners: Option<Vec<Uuid>>,
 }
 impl WorkloadSelection {
+    pub(super) fn catalog(
+        event: Option<&PublishedRuntimeEvent>,
+        resource: &str,
+        coverage_key: &str,
+    ) -> (Self, RowStyle) {
+        let mut selection = Self::new(event, coverage_key);
+        // Workload notifiers identify the committed owner. A scoped reread
+        // can also remove it after deletion, a move, or a tag change.
+        if let Some(change) = event
+            && change.resource_type == resource
+            && !change.resource_id.is_nil()
+            && change.payload.get("resourceIds").is_none()
+        {
+            selection.owners = Some(vec![change.resource_id]);
+            return (selection, RowStyle::OwnerPatch(change.resource_id));
+        }
+        let style = selection.style();
+        (selection, style)
+    }
+
     pub fn new(event: Option<&PublishedRuntimeEvent>, owner_key: &str) -> Self {
         let owners = Self::coverage_ids(event, owner_key);
         let event = event.filter(|e| e.resource_type == "Platform" && e.platform_id.is_some());
@@ -536,7 +556,15 @@ impl ApplicationGroupReader {
                 return Ok(snapshot);
             }
             Topic::Credentials => {
-                let resources = self.credentials.list(actor, admin).await.map_err(failure)?;
+                let owner = e.and_then(|event| event.changed_owner("Credential"));
+                let resources = match owner {
+                    Some(id) => match self.credentials.get(actor, admin, id).await {
+                        Ok(credential) => vec![credential],
+                        Err(citadel_credentials::CredentialError::NotFound) => Vec::new(),
+                        Err(error) => return Err(failure(error)),
+                    },
+                    None => self.credentials.list(actor, admin).await.map_err(failure)?,
+                };
                 let views = crate::api::resources::credentials::views::authorized_credentials(
                     &self.identity,
                     p,
@@ -544,9 +572,14 @@ impl ApplicationGroupReader {
                 )
                 .await
                 .map_err(failure)?;
-                return rows("CredentialInfoUpdated", views, RowStyle::Update);
+                return rows(
+                    "CredentialInfoUpdated",
+                    views,
+                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch),
+                );
             }
             Topic::Registries => {
+                let owner = e.and_then(|event| event.changed_owner("Registry"));
                 let resources = self
                     .registries
                     .list_registries(
@@ -555,6 +588,7 @@ impl ApplicationGroupReader {
                         citadel_registries::RegistryListFilter::Catalog {
                             include_disabled: g.include_disabled,
                             tag_names: &g.tags,
+                            owner,
                         },
                     )
                     .await
@@ -566,7 +600,11 @@ impl ApplicationGroupReader {
                 )
                 .await
                 .map_err(failure)?;
-                return rows("RegistryInfoUpdated", views, RowStyle::Update);
+                return rows(
+                    "RegistryInfoUpdated",
+                    views,
+                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch),
+                );
             }
             Topic::GitRepo(..) | Topic::GitRepositories => GitRepository,
             Topic::Script(..) | Topic::Scripts | Topic::ScriptRuns(..) => Script,
@@ -1092,8 +1130,8 @@ impl ApplicationGroupReader {
                 Ok(result)
             }
             Topic::Deployments => {
-                let selection = WorkloadSelection::new(e, "deploymentIds");
-                let style = selection.style();
+                let (selection, style) =
+                    WorkloadSelection::catalog(e, "Deployment", "deploymentIds");
                 let resources = self
                     .deployments
                     .list_authorized(
@@ -1171,8 +1209,7 @@ impl ApplicationGroupReader {
                 )
             }
             Topic::Stacks => {
-                let selection = WorkloadSelection::new(e, "stackIds");
-                let style = selection.style();
+                let (selection, style) = WorkloadSelection::catalog(e, "Stack", "stackIds");
                 let resources = self
                     .stacks
                     .list_authorized(
@@ -1329,8 +1366,8 @@ impl ApplicationGroupReader {
                 )
             }
             Topic::SwarmServices(..) | Topic::ManagedSwarmServices => {
-                let selection = WorkloadSelection::new(e, "serviceIds");
-                let style = selection.style();
+                let (selection, style) =
+                    WorkloadSelection::catalog(e, "SwarmService", "serviceIds");
                 let resources = self
                     .services
                     .list_authorized(
@@ -1425,20 +1462,23 @@ impl ApplicationGroupReader {
                 ));
                 Ok(snapshot)
             }
-            Topic::Scripts => rows(
-                "ScriptSummaryUpdated",
-                crate::api::resources::scripts::authorized::script_summaries(
-                    self.scripts.as_ref(),
-                    p,
-                    self.scripts
-                        .list(actor, admin, &g.tags)
-                        .await
-                        .map_err(failure)?,
+            Topic::Scripts => {
+                let owner = e.and_then(|event| event.changed_owner("Script"));
+                rows(
+                    "ScriptSummaryUpdated",
+                    crate::api::resources::scripts::authorized::script_summaries(
+                        self.scripts.as_ref(),
+                        p,
+                        self.scripts
+                            .list(actor, admin, &g.tags, owner)
+                            .await
+                            .map_err(failure)?,
+                    )
+                    .await
+                    .map_err(failure)?,
+                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch),
                 )
-                .await
-                .map_err(failure)?,
-                RowStyle::Update,
-            ),
+            }
             Topic::Script(..) => rows(
                 "ScriptInfoUpdated",
                 crate::api::resources::scripts::authorized::authorized_scripts(
@@ -1450,20 +1490,23 @@ impl ApplicationGroupReader {
                 .map_err(failure)?,
                 RowStyle::Update,
             ),
-            Topic::BackupRepositories => rows(
-                "BackupRepositoryInfoUpdated",
-                crate::api::resources::backups::views::authorized_repositories(
-                    &self.identity,
-                    p,
-                    self.backups
-                        .list_repositories(actor, admin)
-                        .await
-                        .map_err(failure)?,
+            Topic::BackupRepositories => {
+                let owner = e.and_then(|event| event.changed_owner("BackupRepository"));
+                rows(
+                    "BackupRepositoryInfoUpdated",
+                    crate::api::resources::backups::views::authorized_repositories(
+                        &self.identity,
+                        p,
+                        self.backups
+                            .list_repositories(actor, admin, owner)
+                            .await
+                            .map_err(failure)?,
+                    )
+                    .await
+                    .map_err(failure)?,
+                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch),
                 )
-                .await
-                .map_err(failure)?,
-                RowStyle::Update,
-            ),
+            }
             Topic::BackupRepository(..) => rows(
                 "BackupRepositoryInfoUpdated",
                 crate::api::resources::backups::views::authorized_repositories(
@@ -1593,20 +1636,23 @@ impl ApplicationGroupReader {
                 .map_err(failure)?,
                 RowStyle::Update,
             ),
-            Topic::BuildAgentPools => rows(
-                "BuildAgentPoolInfoUpdated",
-                crate::api::resources::builds::authorized::authorized_pools(
-                    self.builds.as_ref(),
-                    p,
-                    self.builds
-                        .list_pools(actor, admin, &g.tags)
-                        .await
-                        .map_err(failure)?,
+            Topic::BuildAgentPools => {
+                let owner = e.and_then(|event| event.changed_owner("BuildAgentPool"));
+                rows(
+                    "BuildAgentPoolInfoUpdated",
+                    crate::api::resources::builds::authorized::authorized_pools(
+                        self.builds.as_ref(),
+                        p,
+                        self.builds
+                            .list_pools(actor, admin, &g.tags, owner)
+                            .await
+                            .map_err(failure)?,
+                    )
+                    .await
+                    .map_err(failure)?,
+                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch),
                 )
-                .await
-                .map_err(failure)?,
-                RowStyle::Update,
-            ),
+            }
             Topic::BuildAgentPool(..) => rows(
                 "BuildAgentPoolInfoUpdated",
                 crate::api::resources::builds::authorized::authorized_pools(

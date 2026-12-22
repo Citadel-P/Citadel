@@ -65,8 +65,9 @@ impl BackupPersistence for PostgresBackupPersistence {
         &self,
         actor: ActorId,
         administrator: bool,
+        owner: Option<Uuid>,
     ) -> BoxFuture<'_, Result<Vec<BackupRepository>, BackupError>> {
-        self.list_repositories_impl(actor, administrator)
+        self.list_repositories_impl(actor, administrator, owner)
     }
 
     fn get_repository(&self, id: Uuid) -> BoxFuture<'_, Result<BackupRepository, BackupError>> {

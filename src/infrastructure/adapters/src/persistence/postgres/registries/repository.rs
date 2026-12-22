@@ -36,6 +36,7 @@ impl RegistryRepository for PostgresRegistryRepository {
                 RegistryListFilter::Catalog {
                     include_disabled,
                     tag_names,
+                    owner,
                 } => {
                     let mut predicate = String::new();
                     if !include_disabled {
@@ -43,6 +44,13 @@ impl RegistryRepository for PostgresRegistryRepository {
                     }
                     if !tag_names.is_empty() {
                         predicate.push_str(ALL_REQUESTED_TAGS);
+                    }
+                    if owner.is_some() {
+                        predicate.push_str(if tag_names.is_empty() {
+                            " AND resource.id=$6"
+                        } else {
+                            " AND resource.id=$7"
+                        });
                     }
                     predicate
                 }
@@ -58,13 +66,19 @@ impl RegistryRepository for PostgresRegistryRepository {
                 .bind(citadel_primitives::PermissionLevel::Read.accepted_database_levels())
                 .bind(administrator)
                 .bind(TaggableResourceType::Registry.as_database_str());
-            query = match filter {
-                RegistryListFilter::Ids(ids) => query.bind(ids),
-                RegistryListFilter::Catalog { tag_names, .. } if !tag_names.is_empty() => {
-                    query.bind(tag_names)
+            match filter {
+                RegistryListFilter::Ids(ids) => query = query.bind(ids),
+                RegistryListFilter::Catalog {
+                    tag_names, owner, ..
+                } => {
+                    if !tag_names.is_empty() {
+                        query = query.bind(tag_names);
+                    }
+                    if let Some(owner) = owner {
+                        query = query.bind(owner);
+                    }
                 }
-                _ => query,
-            };
+            }
             query
                 .fetch_all(&self.pool)
                 .await

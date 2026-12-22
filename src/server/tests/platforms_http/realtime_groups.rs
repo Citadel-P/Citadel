@@ -2461,3 +2461,9 @@ async fn workload_capacity_is_reported_before_mapping_rows_beyond_the_bound() {
 
 #[path = "realtime_groups/tag_scopes.rs"]
 mod tag_scopes;
+
+#[path = "realtime_groups/registry_changes.rs"]
+mod registry_changes;
+
+#[path = "realtime_groups/catalog_changes.rs"]
+mod catalog_changes;

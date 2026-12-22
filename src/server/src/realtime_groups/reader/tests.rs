@@ -484,3 +484,32 @@ fn typed_workload_selection_preserves_full_refreshes_and_truncated_membership() 
         RowStyle::Update
     ));
 }
+
+#[test]
+fn workload_catalogs_reconcile_one_owner_and_keep_batch_resyncs() {
+    let owner = Uuid::now_v7();
+    for (resource_type, key) in [
+        ("Deployment", "deploymentIds"),
+        ("Stack", "stackIds"),
+        ("SwarmService", "serviceIds"),
+    ] {
+        let mut event = PublishedRuntimeEvent {
+            platform_id: None,
+            resource_type,
+            resource_id: owner,
+            event_kind: "deleted",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        let (selection, style) = WorkloadSelection::catalog(Some(&event), resource_type, key);
+        assert_eq!(selection.owners, Some(vec![owner]));
+        assert!(matches!(style, RowStyle::OwnerPatch(id) if id==owner));
+        event.resource_id = Uuid::nil();
+        event.payload = json!({"resourceIds":[owner,Uuid::now_v7()]});
+        let (selection, style) = WorkloadSelection::catalog(Some(&event), resource_type, key);
+        assert!(selection.owners.is_none());
+        assert!(matches!(style, RowStyle::Update));
+    }
+}

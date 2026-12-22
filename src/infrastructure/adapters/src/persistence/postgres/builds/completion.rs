@@ -144,13 +144,25 @@ impl BuildCompletionRepository for PostgresBuildCompletionRepository {
             Ok(entry)
         })
     }
-    fn recover(&self) -> BoxFuture<'_, Result<(), BuildError>> {
+    fn recover_and_check_queue(&self) -> BoxFuture<'_, Result<bool, BuildError>> {
         Box::pin(async move {
+            // An empty queue needs neither a recovery write nor a claim lock.
+            // This hint is never cached. The claim still rechecks eligibility.
+            let (queued, processing): (bool, bool) = sqlx::query_as(
+                "SELECT EXISTS(SELECT FROM buildcompletionqueue WHERE status='Queued'),
+                        EXISTS(SELECT FROM buildcompletionqueue WHERE status='Processing')",
+            )
+            .fetch_one(&self.pool)
+            .await
+            .map_err(storage)?;
+            if !processing {
+                return Ok(queued);
+            }
             // Apply reconciliation owns ambiguous Docker outcomes. Never replay an
             // interrupted consumer mutation. Keep a durable explanation in Build logs.
             sqlx::query("WITH stale AS (SELECT id FROM buildcompletionqueue WHERE status='Processing' AND startedat<now()-interval '30 minutes' ORDER BY startedat,id LIMIT 25 FOR UPDATE SKIP LOCKED), removed AS (DELETE FROM buildcompletionqueue q USING stale WHERE q.id=stale.id RETURNING q.buildrunid,q.resourceid,q.resourcetype) INSERT INTO buildrunlogs(id,buildrunid,createdat,message,stream) SELECT gen_random_uuid(),buildrunid,now(),resourcetype||' '||resourceid::text||': Build consumer processing was interrupted. Review resource state before applying again.','stderr' FROM removed")
                 .execute(&self.pool).await.map_err(storage)?;
-            Ok(())
+            Ok(queued)
         })
     }
 }

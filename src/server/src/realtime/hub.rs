@@ -115,7 +115,18 @@ impl PublishedRuntimeEvent {
 
     pub(crate) fn changed_owner(&self, resource: &str) -> Option<Uuid> {
         (self.resource_type == resource
-            && matches!(self.event_kind, "ownerChanged" | "webhookReceived")
+            && matches!(
+                (resource, self.event_kind),
+                (_, "ownerChanged" | "resourceTagsChanged")
+                    | ("BuildAgentPool", "connectionChanged")
+                    | ("GitRepository", "webhookReceived")
+                    | ("Registry", "registryChanged")
+                    | ("Credential", "credentialChanged")
+                    | (
+                        "Script" | "BackupRepository" | "BuildAgentPool",
+                        "resourceChanged"
+                    )
+            )
             && !self.resource_id.is_nil())
         .then_some(self.resource_id)
     }
@@ -124,7 +135,7 @@ impl PublishedRuntimeEvent {
         (self.resource_type == "Build"
             && matches!(
                 self.event_kind,
-                "resourceChanged" | "ownerChanged" | "webhookReceived"
+                "resourceChanged" | "ownerChanged" | "webhookReceived" | "resourceTagsChanged"
             )
             && !self.resource_id.is_nil())
         .then_some(self.resource_id)

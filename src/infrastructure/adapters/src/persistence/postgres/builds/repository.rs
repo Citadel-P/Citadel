@@ -74,8 +74,9 @@ impl BuildRepository for PostgresBuildRepository {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<BuildAgentPool>, BuildError>> {
-        self.list_pools_impl(actor, administrator, tags)
+        self.list_pools_impl(actor, administrator, tags, owner)
     }
 
     fn pool_permissions<'a>(

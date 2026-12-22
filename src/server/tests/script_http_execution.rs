@@ -82,6 +82,10 @@ async fn script_http_streams_executes_cancels_and_persists_real_process_results(
     let script_shutdown = tokio_util::sync::CancellationToken::new();
     let script_tasks = citadel_runtime::DynamicTasks::new(script_shutdown.clone());
 
+    let hub = citadel_server::realtime::RealtimeHub::new(
+        128,
+        Arc::new(citadel_server::metrics::Metrics::default()),
+    );
     let service = Arc::new(
         ScriptService::new(
             std::sync::Arc::new(citadel_processes::SystemProcess),
@@ -104,13 +108,18 @@ async fn script_http_streams_executes_cancels_and_persists_real_process_results(
                 stale_after: Duration::from_secs(600),
             },
         )
+        .with_change_notifier(citadel_server::realtime::owner_change_callback(
+            Some(hub.clone()),
+            "Script",
+        ))
         .with_entitlements(webhook_license.clone()),
     );
     let app = script_http::router(ScriptHttpState {
         identity,
         scripts: service.clone(),
     })
-    .merge(webhooks::router(db.clone(), service.clone()));
+    .merge(webhooks::router(db.clone(), service.clone()))
+    .layer(axum::Extension(hub.clone()));
     let admin = actor(&db, true).await;
     let denied = actor(&db, false).await;
     patches::verify(&app, &admin, &denied, &store).await;
@@ -382,7 +391,7 @@ async fn script_http_streams_executes_cancels_and_persists_real_process_results(
         ".NET Test uses the saved timeout, not a request override"
     );
     let draft_action = create(&app, &admin, "console.log('disabled test');", false, 10).await;
-    drafts::verify(&app, &db, &admin, &store, &draft_action).await;
+    drafts::verify(&app, &db, &admin, &store, &draft_action, &hub).await;
     security::verify(&app, &db, &admin, &store, &root).await;
 
     let action = create(

@@ -49,6 +49,7 @@ use tokio_util::sync::CancellationToken;
 pub(super) struct RuntimeContext {
     pub secret_protector: Arc<dyn citadel_identity::SecretProtector>,
     pub credentials: Arc<citadel_credentials::CredentialService>,
+    pub registry_browser: Arc<dyn citadel_registries::registry_images::RegistryBrowsePort>,
     pub secret_values: PostgresSecretValueResolver,
     pub local_execution_authority: uuid::Uuid,
     pub local_heavy_work: citadel_runtime::IoBudget,
@@ -218,6 +219,7 @@ impl ServerComponents {
         let runtime = RuntimeContext {
             secret_protector: secret_protector.clone(),
             credentials: credentials.clone(),
+            registry_browser: registry_connections.clone(),
             secret_values,
             local_execution_authority: uuid::Uuid::now_v7(),
             local_heavy_work: citadel_runtime::IoBudget::new(

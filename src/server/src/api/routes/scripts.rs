@@ -1,4 +1,5 @@
 //! Script HTTP routes, authorization and local request handling.
+use crate::api::mutation_notifications::CommittedOwner;
 use crate::api::mutation_notifications::affects_tag_usage;
 use crate::api::resources::scripts::authorized::{authorized_scripts, map_error};
 use crate::{
@@ -43,12 +44,22 @@ pub struct ScriptHttpState {
 
 pub fn router(state: ScriptHttpState) -> Router {
     crate::api::mutation_notifications::notify_mutations(
-        documented_routes().split_for_parts().0.with_state(state),
+        definition_routes()
+            .split_for_parts()
+            .0
+            .with_state(state.clone()),
         "Script",
     )
+    // Execution publishes its own committed changes even if the caller
+    // disconnects. A successful stream can also contain an admission error.
+    .merge(execution_routes().split_for_parts().0.with_state(state))
 }
 
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHttpState> {
+    definition_routes().merge(execution_routes())
+}
+
+fn definition_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(list))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(create)))
@@ -58,6 +69,10 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHt
         .normalized_routes(utoipa_axum::routes!(update))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(update_metadata)))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(remove)))
+}
+
+fn execution_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHttpState> {
+    utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(run_script))
         .normalized_routes(utoipa_axum::routes!(test_script))
         .normalized_routes(utoipa_axum::routes!(list_runs))
@@ -152,11 +167,12 @@ async fn script_response(
     script: citadel_scripts::Script,
     headers: &HeaderMap,
 ) -> HttpResult {
+    let owner = Extension(CommittedOwner(script.id));
     let mut scripts = api_result(
         authorized_scripts(state.scripts.store().as_ref(), principal, vec![script]).await,
         headers,
     )?;
-    Ok(no_store(Json(scripts.remove(0)).into_response()))
+    Ok(no_store((owner, Json(scripts.remove(0))).into_response()))
 }
 
 #[utoipa::path(
@@ -188,7 +204,12 @@ async fn list(
         state
             .scripts
             .store()
-            .list(principal.actor_id, principal.is_administrator(), &tags)
+            .list(
+                principal.actor_id,
+                principal.is_administrator(),
+                &tags,
+                None,
+            )
             .await
             .map_err(map_error),
         &headers,
@@ -536,7 +557,7 @@ async fn remove(
             .map_err(map_error),
         &headers,
     )?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok((Extension(CommittedOwner(id)), StatusCode::NO_CONTENT).into_response())
 }
 
 #[utoipa::path(

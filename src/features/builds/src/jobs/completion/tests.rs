@@ -25,8 +25,8 @@ impl BuildCompletionRepository for Store {
             Ok(None)
         })
     }
-    fn recover(&self) -> BoxFuture<'_, Result<(), BuildError>> {
-        Box::pin(async { Ok(()) })
+    fn recover_and_check_queue(&self) -> BoxFuture<'_, Result<bool, BuildError>> {
+        Box::pin(async { Ok(!self.queued.lock().unwrap().is_empty()) })
     }
 }
 struct Runtime {

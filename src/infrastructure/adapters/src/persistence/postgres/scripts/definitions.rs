@@ -103,6 +103,7 @@ impl PostgresScriptRepository {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<citadel_scripts::ScriptSummary>, ScriptError>> {
         Box::pin(async move {
             let mut scripts = crate::persistence::postgres::authorization::tagged_workload_rows(
@@ -112,6 +113,7 @@ impl PostgresScriptRepository {
                 citadel_tags::TaggableResourceType::Script,
                 "(SELECT id,name,description,enabled,controlstate,scheduleenabled,schedulecron FROM scripts) resource WHERE TRUE",
                 tags,
+                owner,
             )
             .await
             .map_err(storage)?

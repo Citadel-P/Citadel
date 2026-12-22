@@ -9,6 +9,7 @@ pub(super) async fn verify(
     admin: &ActorPrincipal,
     store: &PostgresScriptRepository,
     action: &Value,
+    hub: &citadel_server::realtime::RealtimeHub,
 ) {
     let id = Uuid::parse_str(action["id"].as_str().unwrap()).unwrap();
     let path = format!("/api/v1/scripts/{id}/test");
@@ -32,6 +33,7 @@ pub(super) async fn verify(
         "Write permission alone must not allow running a draft"
     );
     assert!(store.list_runs(id, 10).await.unwrap().is_empty());
+    let mut changes = hub.subscribe();
     for invalid in [" ".to_owned(), "x".repeat(256 * 1024 + 1)] {
         let result = body(
             request(
@@ -45,6 +47,13 @@ pub(super) async fn verify(
         )
         .await;
         assert_eq!(result[0]["error"]["code"], 400);
+        assert!(
+            matches!(
+                changes.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ),
+            "a rejected draft must not refresh scripts"
+        );
         assert!(store.list_runs(id, 10).await.unwrap().is_empty());
     }
     let tested = body(

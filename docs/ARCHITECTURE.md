@@ -106,6 +106,11 @@ reused across recipients, but capabilities and authorization remain actor-specif
 The explicit exception is loss-tolerant telemetry: realtime may precede its
 bounded history flush, never a durable operation or alert commit.
 
+For catalog changes that identify one owner, reread that row with the
+subscriber's grants and filters. A missing row removes only a previously
+visible member. Initial joins, reconnects and unscoped invalidations reconcile
+the full authorized collection.
+
 ## Composition and lifecycle
 
 Server validates configuration, constructs typed dependencies once and passes
@@ -301,6 +306,10 @@ mutation fence before a database connection and invalidate through the commit
 path. Readers retain the corresponding fence through query/cache publication.
 Realtime authorization is actor-generation-specific; invalidation closes affected
 connections/streams. Out-of-band ACL edits require explicit cache invalidation.
+Browser WebSockets verify the access token before subscribing to the actor's
+authorization changes. They then read the live session and roles and reject
+the subscription if the generation changed during authorization. Group commands
+and periodic rechecks still authenticate against live state.
 
 Deployment-selected shared user IDs restrict self-service profile/password/MFA
 changes and session revocation in the services, not just the UI. Shared public

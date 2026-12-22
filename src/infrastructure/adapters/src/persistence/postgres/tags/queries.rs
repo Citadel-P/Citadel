@@ -136,7 +136,7 @@ pub(crate) fn storage(error: impl std::fmt::Display) -> TagError {
 pub(super) fn visible_tags(single: bool) -> String {
     let filter = if single { "AND tag.id=$5" } else { "" };
     format!("{AUTHORIZED_BY_LEVELS_CTE} {}, visible_tags AS MATERIALIZED (
-        SELECT tag.* FROM tags tag WHERE ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
+        SELECT tag.* FROM tags tag WHERE ((SELECT $4::boolean) OR (SELECT allowed FROM global_access) OR EXISTS (
             SELECT FROM actor_scope scope JOIN resourceaccesses access ON access.actorid=scope.actorid
             WHERE access.resourcetype=$2 AND access.resourceid=tag.id AND access.permissionlevel=ANY($3)))
         {filter}

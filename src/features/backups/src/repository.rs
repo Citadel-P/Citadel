@@ -44,6 +44,7 @@ pub trait BackupPersistence: Send + Sync {
         &self,
         actor: ActorId,
         administrator: bool,
+        owner: Option<Uuid>,
     ) -> BoxFuture<'_, Result<Vec<BackupRepository>, BackupError>>;
     fn get_repository(&self, id: Uuid) -> BoxFuture<'_, Result<BackupRepository, BackupError>>;
     fn update_repository<'a>(

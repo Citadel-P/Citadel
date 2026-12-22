@@ -43,7 +43,7 @@ use citadel_server::{
         git_repositories as git_catalog, registries, tags,
     },
     metrics::Metrics,
-    realtime::{RealtimeHub, change_callback},
+    realtime::{RealtimeHub, owner_change_callback},
 };
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -177,7 +177,7 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
                 edge: edge.clone(),
             },
         ))
-        .with_pool_change_notifier(change_callback(Some(hub.clone()), "BuildAgentPool"))
+        .with_pool_change_notifier(owner_change_callback(Some(hub.clone()), "BuildAgentPool"))
         .with_log_notifier(citadel_server::realtime::build_log_callback(Some(
             hub.clone(),
         ))),
@@ -398,6 +398,7 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
     }
     build_pools::verify(
         &app,
+        &hub,
         &pool,
         &edge,
         &builds,

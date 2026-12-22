@@ -123,6 +123,7 @@ impl PostgresBuildRepository {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<BuildAgentPool>, BuildError>> {
         Box::pin(async move {
             let mut values = crate::persistence::postgres::authorization::tagged_workload_rows(
@@ -132,6 +133,7 @@ impl PostgresBuildRepository {
                 citadel_tags::TaggableResourceType::BuildAgentPool,
                 "buildagentpools resource WHERE resource.archivedat IS NULL",
                 tags,
+                owner,
             )
             .await
             .map_err(storage)?

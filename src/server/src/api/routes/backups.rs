@@ -835,7 +835,7 @@ async fn list_repositories(
     let records = result(
         s.backups
             .store()
-            .list_repositories(p.actor_id, p.is_administrator())
+            .list_repositories(p.actor_id, p.is_administrator(), None)
             .await,
         &h,
     )?;

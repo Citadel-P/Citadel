@@ -49,8 +49,9 @@ impl BackupPersistence for Store {
         &self,
         actor: ActorId,
         administrator: bool,
+        owner: Option<Uuid>,
     ) -> BoxFuture<'_, Result<Vec<BackupRepository>, BackupError>> {
-        self.inner.list_repositories(actor, administrator)
+        self.inner.list_repositories(actor, administrator, owner)
     }
     fn get_repository(&self, id: Uuid) -> BoxFuture<'_, Result<BackupRepository, BackupError>> {
         self.inner.get_repository(id)

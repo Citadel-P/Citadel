@@ -412,7 +412,10 @@ impl Group {
                 event.resource_type == "ResourceTags"
                     || (event.resource_type == "Stack" && event.affects_resource(self.id()))
             }
-            Topic::ManagedSwarmServices | Topic::SwarmService(..) | Topic::SwarmServices(..) => {
+            Topic::SwarmService(id) => {
+                event.resource_type == "SwarmService" && event.affects_resource(Some(*id))
+            }
+            Topic::ManagedSwarmServices | Topic::SwarmServices(..) => {
                 event.resource_type == "SwarmService"
             }
             Topic::GitRepo(id) if let Some(owner) = event.changed_owner("GitRepository") => {
@@ -456,7 +459,7 @@ impl Group {
             | Topic::BuildRuns(..)
             | Topic::BuildRun(..) => event.resource_type == "Build",
             Topic::BuildAgentPool(..) | Topic::BuildAgentPools => {
-                event.resource_type == "BuildAgentPool"
+                event.resource_type == "BuildAgentPool" && event.affects_resource(self.id())
             }
             Topic::AlertEvents => event.resource_type == "Alert",
             _ => false,
@@ -1297,6 +1300,7 @@ mod tests {
         for (resource, detail, list) in [
             ("Deployment", "deployment", "deployments"),
             ("Stack", "stack", "stacks"),
+            ("SwarmService", "swarm-service", "managed-swarm-services"),
         ] {
             hub.publish_resource_changes(resource, &[selected]);
             let event = receiver.try_recv().unwrap();

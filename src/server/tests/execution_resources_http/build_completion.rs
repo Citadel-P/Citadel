@@ -267,7 +267,7 @@ pub async fn verify_lifecycle(
         .execute(pool)
         .await
         .unwrap();
-        store.recover().await.unwrap();
+        store.recover_and_check_queue().await.unwrap();
         assert!(
             store
                 .complete(&claim, "late completion")

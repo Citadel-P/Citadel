@@ -21,6 +21,7 @@ pub enum RegistryListFilter<'a> {
     Catalog {
         include_disabled: bool,
         tag_names: &'a [String],
+        owner: Option<Uuid>,
     },
     Ids(&'a [Uuid]),
 }
@@ -29,6 +30,7 @@ impl RegistryListFilter<'_> {
     pub const NON_DISABLED: Self = Self::Catalog {
         include_disabled: false,
         tag_names: &[],
+        owner: None,
     };
 }
 
