@@ -59,6 +59,10 @@ impl Generation {
     pub(super) fn health_cached(&self, cache: &Arc<super::health::Cache>) {
         if let Some(streams) = self.streams.upgrade() {
             streams.health.get_or_init(|| Arc::downgrade(cache));
+            // Renewal can race the probe returning its stream to the cache.
+            if self.stale() {
+                streams.release_idle_health();
+            }
             // A waiter may have arrived while the probe still held the lock.
             streams.available.notify_waiters();
         }
@@ -89,6 +93,23 @@ tokio::task_local! {
 
 fn expired() -> tonic::Status {
     tonic::Status::deadline_exceeded("Direct RPC deadline elapsed")
+}
+
+// Hyper cancels queued requests when their connection disappears. Tonic
+// also uses Cancelled for timeouts, so require the local transport cause
+// and the explicit read-retry scope before scheduling another attempt.
+pub(super) fn disconnected_read(status: &tonic::Status) -> bool {
+    if RETRY_DEADLINE.try_with(|_| ()).is_err() {
+        return false;
+    }
+    let mut cause = std::error::Error::source(status);
+    while let Some(error) = cause {
+        if let Some(transport) = error.downcast_ref::<hyper::Error>() {
+            return transport.is_canceled();
+        }
+        cause = error.source();
+    }
+    false
 }
 
 impl Deadline {
@@ -313,6 +334,20 @@ impl Streams {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    // A probe holds the cache lock while in use. Never wait for it here:
+    // it may itself be waiting for the dial lock or for a stream.
+    fn release_idle_health(self: &Arc<Self>) -> bool {
+        if let Some(cache) = self.health.get().and_then(std::sync::Weak::upgrade)
+            && let Ok(mut idle) = cache.try_lock()
+            && let Some(generation) = idle.as_ref().and_then(|s| s.generation.as_ref())
+            && generation.streams.ptr_eq(&Arc::downgrade(self))
+        {
+            idle.take();
+            return true;
+        }
+        false
+    }
+
     async fn acquire(self: &Arc<Self>) -> Arc<StreamLease> {
         loop {
             let notified = self.available.notified();
@@ -323,17 +358,9 @@ impl Streams {
                     return Arc::new(StreamLease(self.clone()));
                 }
             }
-            // Only completed probes sit in the cache. Never interrupt a
-            // running probe or take a stream from a replacement connection.
-            if let Some(cache) = self.health.get().and_then(std::sync::Weak::upgrade)
-                && let Ok(mut idle) = cache.try_lock()
-                && let Some(generation) = idle.as_ref().and_then(|s| s.generation.as_ref())
-                && generation.streams.ptr_eq(&Arc::downgrade(self))
-            {
-                idle.take();
-                continue;
+            if !self.release_idle_health() {
+                notified.await;
             }
-            notified.await;
         }
     }
 }
@@ -377,6 +404,45 @@ impl super::AgentClient {
         }
     }
 }
+// Scoped to one target_batch closure on one client. Only the immutable
+// verifier and protocol settings are shared. Each dial supplies its own
+// server name, and resumption is disabled even between identical addresses.
+#[derive(Default)]
+pub(super) struct TrustBatch {
+    native: std::sync::OnceLock<rustls::RootCertStore>,
+    bound: std::sync::OnceLock<Result<Arc<rustls::ClientConfig>, &'static str>>,
+}
+
+fn bound_tls(
+    ca: Option<&[u8]>,
+    batch: Option<&std::sync::OnceLock<rustls::RootCertStore>>,
+) -> Result<Arc<rustls::ClientConfig>, &'static str> {
+    let mut roots = batch
+        .map(|b| b.get_or_init(super::native_trust).clone())
+        .unwrap_or_else(super::native_trust);
+    if roots.is_empty() {
+        return Err("No native TLS trust roots");
+    }
+    if let Some(ca) = ca {
+        let invalid = || "Invalid Direct Agent CA";
+        let mut certs = CertificateDer::pem_slice_iter(ca).peekable();
+        if certs.peek().is_none() {
+            return Err(invalid());
+        }
+        for cert in certs {
+            roots
+                .add(cert.map_err(|_| invalid())?)
+                .map_err(|_| invalid())?;
+        }
+    }
+    let mut tls = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec()];
+    tls.resumption = rustls::client::Resumption::disabled();
+    Ok(Arc::new(tls))
+}
+
 impl Channel {
     pub(super) fn retired(&self) -> bool {
         match self {
@@ -390,13 +456,19 @@ impl Channel {
         signer: &AgentRequestSigner,
         ca: Option<&[u8]>,
         timeout: Duration,
-        batch: Option<&std::sync::OnceLock<rustls::RootCertStore>>,
+        batch: Option<&TrustBatch>,
     ) -> Result<Self, RuntimeCapabilityError> {
         let pin = match signer.lease() {
             Err(pin) => pin,
             Ok(lease) => {
                 return Ok(Self::Signed(
-                    super::agent_endpoint_with_roots(address, timeout, ca, batch)?.connect_lazy(),
+                    super::agent_endpoint_with_roots(
+                        address,
+                        timeout,
+                        ca,
+                        batch.map(|t| &t.native),
+                    )?
+                    .connect_lazy(),
                     SignedLease::new(lease),
                 ));
             }
@@ -407,33 +479,18 @@ impl Channel {
         if origin.scheme_str() != Some("https") {
             return Err(invalid_address("Bound Direct sessions require HTTPS"));
         }
-        let mut roots = batch
-            .map(|b| b.get_or_init(super::native_trust).clone())
-            .unwrap_or_else(super::native_trust);
-        if roots.is_empty() {
-            return Err(invalid_address("No native TLS trust roots"));
+        let tls = match batch {
+            Some(trust) => trust
+                .bound
+                .get_or_init(|| bound_tls(ca, Some(&trust.native)))
+                .clone(),
+            None => bound_tls(ca, None),
         }
-        if let Some(ca) = ca {
-            let invalid = || invalid_address("Invalid Direct Agent CA");
-            let mut certs = CertificateDer::pem_slice_iter(ca).peekable();
-            if certs.peek().is_none() {
-                return Err(invalid());
-            }
-            for cert in certs {
-                roots
-                    .add(cert.map_err(|_| invalid())?)
-                    .map_err(|_| invalid())?;
-            }
-        }
-        let mut tls = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        tls.alpn_protocols = vec![b"h2".to_vec()];
-        tls.resumption = rustls::client::Resumption::disabled();
+        .map_err(invalid_address)?;
         Ok(Self::Bound(Arc::new(Target {
             retired: CancellationToken::new(),
             origin,
-            tls: Arc::new(tls),
+            tls,
             pin,
             signer: signer.clone(),
             current: Mutex::default(),
@@ -636,6 +693,9 @@ impl Target {
         }
         if let Some(old) = current.session.take() {
             old.generation.ended.cancel();
+            // An inventory call may renew long before the next health probe.
+            // Only live responses should keep the retired connection draining.
+            old.streams.release_idle_health();
         }
         if let Some((until, pin, signer, status)) = &current.failure
             && *until > Instant::now()
@@ -866,6 +926,16 @@ async fn post(
 
 #[cfg(test)]
 impl Target {
+    // Observe the driver and its stream/dispatcher leases without keeping
+    // the connection or its tasks alive.
+    pub(super) async fn release_check(&self) -> impl Fn() -> bool + use<> {
+        let current = self.current.lock().await;
+        let session = current.session.as_ref().unwrap();
+        let driver = Arc::downgrade(&session.driver);
+        let streams = Arc::downgrade(&session.streams);
+        move || driver.strong_count() == 0 && streams.strong_count() == 0
+    }
+
     pub(super) fn available(&self, control: bool) -> (usize, usize) {
         let queue = if control {
             &self.control
@@ -898,4 +968,39 @@ async fn retry_budget_is_absolute_and_expiry_prevents_dispatch() {
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn registration_shares_only_the_bound_tls_configuration_within_a_batch() {
+    citadel_tls::ensure_provider().unwrap();
+    let platform = uuid::Uuid::now_v7();
+    let pool = uuid::Uuid::now_v7();
+    let pin = AgentRequestSigner::from_bytes(&[8; 32])
+        .unwrap()
+        .public_key_base64();
+    let signer = AgentRequestSigner::from_bytes(&[9; 32])
+        .unwrap()
+        .with_enrollments(&format!("{platform}={pin}\nBuildAgentPool/{pool}={pin}"))
+        .unwrap();
+    let base = super::AgentClient::lazy("https://localhost", signer, Duration::from_secs(3), false)
+        .unwrap();
+    let batch = base.target_batch();
+    let select = |id, pool| citadel_platforms::management::DirectTarget { id, pool };
+    let address = "https://localhost:9000";
+    let Channel::Bound(a) = batch(address, select(platform, false)).unwrap().channel else {
+        panic!()
+    };
+    let Channel::Bound(b) = batch(address, select(pool, true)).unwrap().channel else {
+        panic!()
+    };
+    assert!(Arc::ptr_eq(&a.tls, &b.tls));
+    assert_ne!(a.signer.session_audience, b.signer.session_audience);
+    assert!(!Arc::ptr_eq(&a, &b));
+    let Channel::Bound(next) = base.target_batch()(address, select(platform, false))
+        .unwrap()
+        .channel
+    else {
+        panic!()
+    };
+    assert!(!Arc::ptr_eq(&a.tls, &next.tls));
 }

@@ -1,7 +1,7 @@
 use axum::{Extension, Router, body::Bytes, extract::Request};
 use axum_server::{
     accept::{Accept, NoDelayAcceptor},
-    tls_rustls::RustlsAcceptor,
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
 };
 use citadel_agent_auth::{SigningKey, VerifyingKey, acceptance, direct_session};
 use sha2::{Digest, Sha256};
@@ -78,7 +78,20 @@ pub(crate) struct Socket {
     state: Mutex<State>,
 }
 #[derive(Clone)]
-pub(crate) struct Listener(pub(crate) RustlsAcceptor<NoDelayAcceptor>);
+pub(crate) struct Listener(RustlsAcceptor<NoDelayAcceptor>);
+
+impl Listener {
+    pub(crate) fn new(tls: RustlsConfig) -> Self {
+        // Bound sessions always require a fresh TLS exporter. Avoid issuing
+        // unusable tickets or retaining their state on the Agent.
+        let mut config = (*tls.get_inner()).clone();
+        config.send_tls13_tickets = 0;
+        config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+        Self(crate::app::tls_acceptor(RustlsConfig::from_config(
+            Arc::new(config),
+        )))
+    }
+}
 
 // Own the authentication deadline in the socket instead of spawning one task
 // per peer. Once authenticated, expiry fences new RPCs while existing streams drain.

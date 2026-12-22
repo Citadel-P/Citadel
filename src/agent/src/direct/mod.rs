@@ -11,6 +11,9 @@ mod fleet_test;
 mod image_builds;
 mod images;
 mod networks;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../tests/support/performance/mod.rs"]
+mod performance_test;
 mod platforms;
 mod sampling;
 mod scripts;

@@ -300,6 +300,98 @@ CPU time per successful call, including both endpoints and the mock Docker
 daemon. Use the same instrumentation on every build and keep other builds
 idle while collecting results.
 
+#### Mixed Agent fleet
+
+The Linux release fixture compares signed Direct, bound Direct and Edge.
+It needs OpenSSL, Docker, and a disposable test host. The runner starts its
+own PostgreSQL container on a random loopback port and creates a fresh
+database per Edge run. It ignores any inherited Agent database URL.
+Keep results outside the checkout. Adjust the CPU set to your machine.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked --release -p citadel-agent --lib --no-run
+# Use the executable path printed by Cargo.
+taskset -c 2-5 python3 test/performance/measure-mixed-fleet.py "$CANDIDATE_BINARY" --size 100 > "$RESULTS"
+```
+
+Use `--baseline "$BASELINE_BINARY"` to interleave a second build with the
+same fixture. Save each executable before rebuilding. To compare with
+`4e2f2446`, apply the test module declaration and fixture to that checkout
+and construct the bound acceptor with its original
+`Listener(crate::app::tls_acceptor(config))`. The runner warms each series,
+then rotates the order over five rounds. `--runs 1 --size 1` is a quick check.
+Every failure produces a nonzero exit. The output retains completed phases
+and omits medians for incomplete series.
+
+Each run uses one, ten or 100 Platforms and one Build Pool. Three processes
+separate Core's transport clients and intake, the Agents, and the simulated
+Docker endpoints plus TCP relays. TLS is restricted to X25519MLKEM768.
+Relays count encrypted TCP payload bytes in both directions without
+terminating TLS. Counts include framing and control traffic and exclude
+IP/TCP headers, retransmissions, database and Docker traffic. The runner
+converts Linux process ticks into CPU seconds. RSS is sampled at phase
+boundaries. Neither metric includes the relay or PostgreSQL process.
+
+- Edge reports fixture registration and token creation separately from
+  enrollment. Its first probes run on established sessions. Direct cold
+  probes include client batch construction, dialing and authentication.
+- A warm Platform serves 1,024 inventory reads at concurrency eight, below
+  Edge's ordinary command limit. Each response contains 24 containers.
+- Four hundred refreshes rotate across Platforms, with up to four refreshes
+  in flight. Each concurrently checks health, lists containers, reads host
+  metadata and consumes one daemon event before closing the stream. The
+  percentiles cover a whole refresh. Twenty backup admission host checks
+  and twenty Build Pool checks run alongside the refreshes.
+- The relay closes every TLS socket. Direct keeps its original clients,
+  Edge waits for replacement sessions. The fixture verifies a new connection
+  per target and successful inventory and Build Pool reads.
+
+This exercises the actual Agent transports. It excludes archive transfer,
+build execution, browser rendering and the Core background scheduler.
+
+#### Idle Agent fleet
+
+Use the Linux release executable and prerequisites from the mixed fleet
+fixture. Choose a new output directory outside the checkout and three
+non-overlapping CPU sets. The default run takes about 90 minutes.
+
+```bash
+python3 test/performance/measure-idle-fleet.py "$CANDIDATE_BINARY" "$OUTPUT" --cpus 0,1 2,3 4,5
+```
+
+Signed Direct, bound Direct and Edge run concurrently. CPU assignments
+rotate between the 1, 10 and 100 Platform stages. Each stage lasts 30
+minutes, with five-second health probes and no Build Pool or inventory
+traffic. Edge retains its normal heartbeat. The runner samples every ten
+seconds, excludes startup from CPU and RSS statistics and saves logs,
+`results.json` and `report.md`. Use `--seconds 10` only for a smoke check.
+
+#### Accelerated Direct renewal
+
+The adapter regression test checks 100 renewals on a single connection
+at a time. It checks that retired drivers and stream leases are released,
+opening budgets recover and the Tokio task count returns to baseline.
+Separate cases renew during a live event stream and between health probes.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib connectors::agent::client::session_test:: -- --nocapture
+```
+
+For a Linux fleet check, use the release executable from the mixed fleet
+fixture. This mode needs OpenSSL. It uses loopback Direct listeners and
+requires no database. Leave `CITADEL_TEST_IDLE_SECONDS` unset.
+
+```bash
+CITADEL_TEST_HYBRID_TLS=1 CITADEL_TEST_FLEET_MODE=renewal CITADEL_TEST_FLEET_SIZE=100 \
+  "$CANDIDATE_BINARY" --ignored --exact direct::performance_test::mixed_fleet --nocapture
+```
+
+After startup the fixture advances only Core's Tokio clock by 571 seconds
+per cycle. Each of 100 cycles probes every Platform and checks one Build
+Pool, requires one new TLS connection per target and prints process RSS.
+The measurements capture repeated handshake pressure. They cannot estimate
+idle CPU or prove that every allocation was freed.
+
 #### Direct slow reader
 
 Run this opt-in Linux fixture alone with OpenSSL available.
