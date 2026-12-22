@@ -32,6 +32,7 @@ pub trait BuildRepository: Send + Sync {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<BuildAgentPool>, BuildError>>;
     fn get_pool<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<BuildAgentPool, BuildError>>;
     fn pool_permissions<'a>(

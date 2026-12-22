@@ -183,6 +183,35 @@ Run load probes and `EXPLAIN ANALYZE` experiments on disposable fixtures, not a
 live demo. Keep before/after captures outside the checkout and summarize findings
 in the change review, rather than appending benchmark histories here.
 
+### Core HTTP and realtime measurements
+
+On Linux with local Docker, Node 24+ and the system CA bundle at
+`/etc/ssl/certs/ca-certificates.crt`, run the same fixture against each
+release executable. Save the binaries and output outside the checkout.
+
+```bash
+SQLX_OFFLINE=true cargo build --locked --release -p citadel-server
+node test/performance/measure-core.mjs target/release/citadel-server > "$RESULTS"
+```
+
+The fixture starts temporary Core and PostgreSQL 19 containers, publishes
+the API on a random loopback port and initializes a fresh administrator.
+Core has no Docker socket or registered Platforms. The fixture measures
+30 seconds of idle activity, then 48 sequential authenticated reads per
+catalog across 13 endpoints. The disposable Core allows 1,200 requests per
+minute to keep rate limiting out of the samples. The fixture creates 24
+anonymous registry records alongside the default registry. One and then
+eight WebSocket clients join the same catalog as the same actor. Each of 12 renames waits for the changed row on every
+socket. The initial snapshots are measured separately.
+
+The JSON reports Core CPU from Linux process ticks, wall time, registry
+event counts and JSON payload bytes, and per-statement PostgreSQL calls,
+rows, planning and execution time. Background work can overlap each phase.
+Statement counts include transaction control. The fixture excludes TLS,
+external registry requests, real workload execution and UI rendering.
+Compare repeated runs on an otherwise idle host before drawing latency
+conclusions.
+
 ## Docker and Agent tests
 
 ### Workload regression tests

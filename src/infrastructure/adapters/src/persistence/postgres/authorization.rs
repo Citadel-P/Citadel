@@ -117,12 +117,16 @@ pub(super) const ALL_REQUESTED_TAGS: &str = r#"
      GROUP BY link.resourceid HAVING count(*)=cardinality($6::text[])
  )"#;
 
+// Evaluate the administrator flag as an uncorrelated scalar subquery on
+// catalog reads. PostgreSQL can reuse a plan across roles without folding
+// away the grant checks when it first sees an administrator. The flag and
+// actor scope are still evaluated on every execution.
 pub(super) fn authorized_catalog_query(table: &str, extra_columns: &str, filter: &str) -> String {
     format!(
         r#"{AUTHORIZED_BY_LEVELS_CTE}
 SELECT resource.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('id',tag.id,'name',tag.name,'color',tag.color) ORDER BY tag.name,tag.id)
  FROM resourcetags link JOIN tags tag ON tag.id=link.tagid WHERE link.resourcetype=$5 AND link.resourceid=resource.id),'[]'::jsonb) AS tags{extra_columns}
-FROM {table} resource WHERE ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
+FROM {table} resource WHERE ((SELECT $4::boolean) OR (SELECT allowed FROM global_access) OR EXISTS (
  SELECT 1 FROM actor_scope scope JOIN resourceaccesses access ON access.actorid=scope.actorid
  WHERE access.resourcetype=$2 AND access.resourceid=resource.id AND access.permissionlevel=ANY($3)))
 {filter}
@@ -137,6 +141,7 @@ pub(super) async fn tagged_workload_rows(
     kind: citadel_tags::TaggableResourceType,
     source: &'static str,
     tags: &[String],
+    owner: Option<uuid::Uuid>,
 ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
     // PostgreSQL text cannot contain NUL, so no stored tag can match it.
     if tags.iter().any(|tag| tag.contains('\0')) {
@@ -147,13 +152,18 @@ pub(super) async fn tagged_workload_rows(
     } else {
         ALL_REQUESTED_TAGS
     };
+    let scope = match (owner, tags.is_empty()) {
+        (None, _) => "",
+        (Some(_), true) => " AND resource.id=$5",
+        (Some(_), false) => " AND resource.id=$7",
+    };
     let sql = format!(
         r#"{AUTHORIZED_BY_LEVELS_CTE}
 SELECT resource.* FROM {source}
- AND ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
+ AND ((SELECT $4::boolean) OR (SELECT allowed FROM global_access) OR EXISTS (
      SELECT 1 FROM actor_scope scope JOIN resourceaccesses access ON access.actorid=scope.actorid
      WHERE access.resourcetype=$2 AND access.resourceid=resource.id AND access.permissionlevel=ANY($3)))
-{filter} ORDER BY resource.name,resource.id"#
+{filter}{scope} ORDER BY resource.name,resource.id"#
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
         .bind(actor.value())
@@ -162,6 +172,9 @@ SELECT resource.* FROM {source}
         .bind(administrator);
     if !tags.is_empty() {
         query = query.bind(kind.as_database_str()).bind(tags);
+    }
+    if let Some(owner) = owner {
+        query = query.bind(owner);
     }
     query.fetch_all(pool).await
 }

@@ -388,6 +388,34 @@ impl IdentityService {
                 script_run_id: None,
             });
         }
+        self.authenticate_claims(self.decode_access_claims(token)?)
+            .await
+    }
+
+    /// Subscribe using the verified token identity before reading live session
+    /// and role state. Callers must check the watch before using the result.
+    pub async fn authenticate_watched_bearer(
+        &self,
+        token: &str,
+    ) -> Result<
+        (
+            AuthenticatedBearer,
+            Option<tokio::sync::watch::Receiver<Uuid>>,
+        ),
+        IdentityError,
+    > {
+        // Service tokens have no signed actor claim. Use the same live
+        // validation as HTTP and leave browser-only policy to the caller.
+        if token.starts_with("cit_sa_") {
+            return Ok((self.authenticate_bearer_context(token).await?, None));
+        }
+        let claims = self.decode_access_claims(token)?;
+        let changes = self.authorization_changes(claims.actor_id);
+        let auth = self.authenticate_claims(claims).await?;
+        Ok((auth, changes))
+    }
+
+    fn decode_access_claims(&self, token: &str) -> Result<AccessTokenClaims, IdentityError> {
         let claims = self
             .tokens
             .decode_access(token)
@@ -395,6 +423,13 @@ impl IdentityService {
         if claims.expires_at <= self.clock.now() {
             return Err(IdentityError::InvalidCredentials);
         }
+        Ok(claims)
+    }
+
+    async fn authenticate_claims(
+        &self,
+        claims: AccessTokenClaims,
+    ) -> Result<AuthenticatedBearer, IdentityError> {
         let guard = if let Some(run) = claims.script_run_id {
             BearerGuard::Script {
                 run,
@@ -419,6 +454,7 @@ impl IdentityService {
                 guard,
             )
             .await?
+            .filter(|principal| principal.actor_id == claims.actor_id)
             .ok_or(IdentityError::InvalidCredentials)?;
         Ok(AuthenticatedBearer {
             principal,

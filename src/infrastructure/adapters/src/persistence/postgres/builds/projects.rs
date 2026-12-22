@@ -135,6 +135,7 @@ impl PostgresBuildRepository {
                 citadel_tags::TaggableResourceType::Build,
                 "buildprojects resource WHERE resource.archivedat IS NULL",
                 tags,
+                None,
             )
             .await
             .map_err(storage)?

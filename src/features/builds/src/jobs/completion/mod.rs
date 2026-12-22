@@ -39,7 +39,9 @@ pub trait BuildCompletionRepository: Send + Sync {
         claim: &'a BuildConsumerClaim,
         message: &'a str,
     ) -> BoxFuture<'a, Result<Option<BuildLogEntry>, BuildError>>;
-    fn recover(&self) -> BoxFuture<'_, Result<(), BuildError>>;
+    /// Recover interrupted consumers, even if nothing is queued. A false
+    /// result skips claims until the next notification or safety poll.
+    fn recover_and_check_queue(&self) -> BoxFuture<'_, Result<bool, BuildError>>;
 }
 pub trait BuildConsumerRuntime: Send + Sync {
     fn apply<'a>(&'a self, claim: &'a BuildConsumerClaim) -> BoxFuture<'a, Result<(), BuildError>>;
@@ -67,7 +69,9 @@ impl BuildCompletionService {
         &self,
         cancellation: &CancellationToken,
     ) -> Result<usize, BuildError> {
-        self.store.recover().await?;
+        if !self.store.recover_and_check_queue().await? {
+            return Ok(0);
+        }
         let mut processed = 0;
         for _ in 0..25 {
             if cancellation.is_cancelled() {

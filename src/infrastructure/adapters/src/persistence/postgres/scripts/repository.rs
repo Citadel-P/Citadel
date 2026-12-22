@@ -48,8 +48,9 @@ impl ScriptRepository for PostgresScriptRepository {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<citadel_scripts::ScriptSummary>, ScriptError>> {
-        self.list_impl(actor, administrator, tags)
+        self.list_impl(actor, administrator, tags, owner)
     }
 
     fn get<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<Script, ScriptError>> {

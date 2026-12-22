@@ -10,7 +10,7 @@ pub struct BuildService {
     tasks: Arc<dyn BuildTaskSpawner>,
     shutdown: CancellationToken,
     entitlements: Option<Arc<dyn BuildEntitlements>>,
-    pool_change: Option<Arc<dyn Fn() + Send + Sync>>,
+    pool_change: Option<Arc<dyn Fn(Option<Uuid>) + Send + Sync>>,
     pool_checker: Option<Arc<dyn BuildPoolChecker>>,
     on_log: Option<BuildLogNotifier>,
     on_change: Option<Arc<dyn Fn(BuildChange) + Send + Sync>>,
@@ -100,7 +100,7 @@ impl BuildService {
             .await?;
         self.changed(BuildChange::Resync);
         if let Some(notify) = &self.pool_change {
-            notify();
+            notify(None);
         }
         Ok(())
     }
@@ -117,7 +117,7 @@ impl BuildService {
         if changed {
             self.changed(BuildChange::Resync);
             if let Some(notify) = &self.pool_change {
-                notify();
+                notify(None);
             }
         }
         Ok(cursor)
@@ -219,7 +219,10 @@ impl BuildService {
         self
     }
 
-    pub fn with_pool_change_notifier(mut self, notifier: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub fn with_pool_change_notifier(
+        mut self,
+        notifier: Arc<dyn Fn(Option<Uuid>) + Send + Sync>,
+    ) -> Self {
         self.pool_change = Some(notifier);
         self
     }

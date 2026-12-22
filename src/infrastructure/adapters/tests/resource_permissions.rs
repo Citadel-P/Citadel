@@ -59,6 +59,8 @@ async fn migrated_lists_and_capabilities_reject_invalid_permission_levels() {
     .unwrap();
     input.validate(actor).unwrap();
     let action = scripts.create(actor, &input).await.unwrap();
+    sqlx::query("INSERT INTO resourcetags(resourcetype, resourceid, tagid, createdbyactorid) VALUES ('Script',$1,$2,$3)")
+        .bind(action.id).bind(tag.id).bind(actor.value()).execute(&pool).await.unwrap();
     // Create grants are unrelated to this reader: test only the explicit ACLs.
     let reader = ActorId::new(Uuid::now_v7());
     sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'System')")
@@ -101,13 +103,39 @@ async fn migrated_lists_and_capabilities_reject_invalid_permission_levels() {
         );
         assert_eq!(
             scripts
-                .list(reader, false, &[])
+                .list(reader, false, &[], None)
                 .await
                 .unwrap()
                 .iter()
                 .any(|a| a.id == action.id),
             visible,
             "Script level {raw}"
+        );
+        // Reuse the same tagged statement across administrator and restricted
+        // reads. Both the grant and owner must be checked on every execution.
+        for (principal, admin, expected) in [(actor, true, true), (reader, false, visible)] {
+            let rows = scripts
+                .list(
+                    principal,
+                    admin,
+                    std::slice::from_ref(&tag.name),
+                    Some(action.id),
+                )
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), usize::from(expected));
+        }
+        assert!(
+            scripts
+                .list(
+                    actor,
+                    true,
+                    std::slice::from_ref(&tag.name),
+                    Some(Uuid::now_v7())
+                )
+                .await
+                .unwrap()
+                .is_empty()
         );
         assert_eq!(
             tags.list_tags(reader, false)

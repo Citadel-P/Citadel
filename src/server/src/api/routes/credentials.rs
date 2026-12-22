@@ -240,7 +240,7 @@ async fn create(
             .map_err(credential_error),
         &headers,
     )?;
-    publish(&state);
+    publish(&state, credential.id);
     if credential.scope.method == citadel_credentials::Method::VaultKvV2
         && let Some(hub) = &state.realtime
     {
@@ -307,7 +307,7 @@ async fn update(
             .map_err(credential_error),
         &headers,
     )?;
-    publish(&state);
+    publish(&state, credential.id);
     if credential.scope.method == citadel_credentials::Method::VaultKvV2
         && let Some(hub) = &state.realtime
     {
@@ -412,7 +412,7 @@ async fn replace(
         )),
     };
     let credential = api_result(result.map_err(credential_error), &headers)?;
-    publish(&state);
+    publish(&state, credential.id);
     if credential.scope.method == citadel_credentials::Method::VaultKvV2
         && let Some(hub) = &state.realtime
     {
@@ -473,7 +473,13 @@ async fn delete(
             .map_err(credential_error),
         &headers,
     )?;
-    publish(&state);
+    publish(
+        &state,
+        match input.ids.as_slice() {
+            [id] => *id,
+            _ => Uuid::nil(),
+        },
+    );
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }
 
@@ -529,9 +535,9 @@ fn credential_error(error: CredentialError) -> ApiError {
     }
 }
 
-fn publish(state: &CredentialsHttpState) {
+fn publish(state: &CredentialsHttpState, id: Uuid) {
     if let Some(realtime) = &state.realtime {
-        realtime.publish_resource_change("Credential", Uuid::nil(), "credentialChanged");
+        realtime.publish_resource_change("Credential", id, "credentialChanged");
     }
 }
 #[utoipa::path(
@@ -704,7 +710,7 @@ async fn test_credential(
             .map_err(credential_error),
         &headers,
     )?;
-    publish(&state);
+    publish(&state, id);
     if !success {
         return api_result(
             Err(ApiError::Validation(

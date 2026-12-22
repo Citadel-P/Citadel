@@ -10,6 +10,7 @@ use prost::Message;
 // unavailable Docker, Edge dispatch and unsupported-provider rejection.
 pub(super) async fn verify(
     app: &Router,
+    hub: &RealtimeHub,
     db: &sqlx::PgPool,
     edge: &EdgeRegistry,
     builds: &Arc<BuildService>,
@@ -41,6 +42,7 @@ pub(super) async fn verify(
         (false, "", false),
     ] {
         let (session, mut outbound) = edge.register(target.clone(), Uuid::now_v7()).unwrap();
+        let mut changes = hub.subscribe();
         let client = {
             let app = app.clone();
             let uri = uri.clone();
@@ -92,6 +94,11 @@ pub(super) async fn verify(
         session.complete(command_id, true);
         if !abort_caller {
             assert_eq!(client.await.unwrap().status(), StatusCode::OK);
+            assert_eq!(
+                drain_resource_changes(&mut changes, "BuildAgentPool"),
+                2,
+                "only claim and completion should refresh the pool"
+            );
         }
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {

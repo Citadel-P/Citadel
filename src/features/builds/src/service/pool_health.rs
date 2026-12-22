@@ -37,7 +37,7 @@ impl BuildService {
                 if self.store.record_pool_health(&pool, &result).await? {
                     updated += 1;
                     if let Some(notifier) = &self.pool_change {
-                        notifier();
+                        notifier(Some(pool.id));
                     }
                 }
             }

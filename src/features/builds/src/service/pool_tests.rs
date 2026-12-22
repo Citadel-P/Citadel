@@ -45,7 +45,7 @@ impl BuildService {
         let service = self;
         let claim = service.store.claim_pool_test(id, actor).await?;
         if let Some(notifier) = &service.pool_change {
-            notifier();
+            notifier(Some(id));
         }
         let cancellation = service.shutdown.child_token();
         let checked = tokio::select! {
@@ -74,7 +74,7 @@ impl BuildService {
         };
         let finished = service.store.finish_pool_test(&claim, &result).await;
         if let Some(notifier) = &service.pool_change {
-            notifier();
+            notifier(Some(id));
         }
         finished
     }

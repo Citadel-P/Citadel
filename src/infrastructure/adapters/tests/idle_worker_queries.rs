@@ -1,10 +1,12 @@
 //! Empty workers must not enter recovery transactions or load operation payloads.
 use citadel_adapters::persistence::postgres::{
-    backups::PostgresBackupPersistence, builds::PostgresBuildRepository,
-    resource_copies::PostgresCopyRepository, updates::PostgresUpdateRepository,
+    backups::PostgresBackupPersistence,
+    builds::{PostgresBuildRepository, completion::PostgresBuildCompletionRepository},
+    resource_copies::PostgresCopyRepository,
+    updates::PostgresUpdateRepository,
 };
 use citadel_backups::{BackupPersistence, RestoreClaimScope};
-use citadel_builds::BuildRepository;
+use citadel_builds::{BuildCompletionRepository, BuildRepository};
 use citadel_resource_copies::CopyRepository;
 use citadel_updates::AgentUpdateRepository;
 
@@ -32,11 +34,13 @@ async fn empty_workers_use_read_only_hints_without_recovery_transactions() {
     let updates = calls(&pool, "UPDATE %").await;
     let full_state = calls(&pool, "SELECT operation FROM agentupdateoperations%").await;
     let builds = PostgresBuildRepository::new(pool.clone());
+    let completions = PostgresBuildCompletionRepository::new(pool.clone());
     let backups = PostgresBackupPersistence::new(pool.clone());
     let agents = PostgresUpdateRepository::new(pool.clone());
     let copies = PostgresCopyRepository::new(pool.clone());
     let before = chrono::Utc::now() - chrono::Duration::minutes(10);
     for _ in 0..3 {
+        assert!(!completions.recover_and_check_queue().await.unwrap());
         copies.recover_current().await.unwrap();
         assert!(copies.pending(None).await.unwrap().is_empty());
         assert!(!agents.pending_work().await.unwrap());

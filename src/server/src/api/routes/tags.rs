@@ -2,10 +2,7 @@ use crate::{
     api::{
         error::{ApiError, HttpResult, api_result, no_store},
         request_validation::invalid_json,
-        resource_access::{
-            authorize_global, authorize_resource, capabilities, publish_resource_change,
-            require_actor,
-        },
+        resource_access::{authorize_global, authorize_resource, capabilities, require_actor},
         resources::tags::{
             requests::{NewTag, ReplaceResourceTagsInput, TagPatch},
             views::{AuthorizedTagView, ResourceTagsResponse, TagsResponse},
@@ -859,11 +856,11 @@ async fn replace_resource_tags(
             .map_err(metadata_error),
         &headers,
     )?;
-    publish_resource_change(
-        &state.realtime,
-        tag_type.as_database_str(),
-        "resourceTagsChanged",
-    );
+    if let Some(hub) = &state.realtime {
+        // Only this owner's membership changed. The tag catalog hint
+        // remains metadata-free for subscribers without access to it.
+        hub.publish_resource_change(tag_type.as_database_str(), id, "resourceTagsChanged");
+    }
     Ok(no_store(
         Json(ResourceTagsResponse {
             tags: tags.into_iter().map(Into::into).collect(),

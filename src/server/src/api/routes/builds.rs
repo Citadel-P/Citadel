@@ -52,12 +52,14 @@ pub fn router(state: BuildsHttpState) -> Router {
         "Build",
     )
     .merge(crate::api::mutation_notifications::notify_mutations(
-        documented_pool_routes()
+        pool_definition_routes()
             .split_for_parts()
             .0
-            .with_state(state),
+            .with_state(state.clone()),
         "BuildAgentPool",
     ))
+    // The owned test task publishes both the claim and completion.
+    .merge(pool_test_routes().split_for_parts().0.with_state(state))
 }
 
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<BuildsHttpState> {
@@ -82,6 +84,14 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<BuildsHt
 }
 
 pub(crate) fn documented_pool_routes() -> utoipa_axum::router::OpenApiRouter<BuildsHttpState> {
+    pool_definition_routes().merge(pool_test_routes())
+}
+
+fn pool_test_routes() -> utoipa_axum::router::OpenApiRouter<BuildsHttpState> {
+    utoipa_axum::router::OpenApiRouter::new().normalized_routes(utoipa_axum::routes!(test_pool))
+}
+
+fn pool_definition_routes() -> utoipa_axum::router::OpenApiRouter<BuildsHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(list_pools))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(create_pool)))
@@ -92,7 +102,6 @@ pub(crate) fn documented_pool_routes() -> utoipa_axum::router::OpenApiRouter<Bui
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(
             update_pool_metadata
         )))
-        .normalized_routes(utoipa_axum::routes!(test_pool))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(archive_pool)))
         .normalized_routes(utoipa_axum::routes!(enroll_pool))
         .normalized_routes(utoipa_axum::routes!(pool_edge_status))
@@ -293,7 +302,12 @@ async fn list_pools(
         state
             .builds
             .store()
-            .list_pools(principal.actor_id, principal.is_administrator(), &tags)
+            .list_pools(
+                principal.actor_id,
+                principal.is_administrator(),
+                &tags,
+                None,
+            )
             .await
             .map_err(map_error),
         &headers,
@@ -633,14 +647,17 @@ async fn pool_response(
 ) -> HttpResult {
     let capabilities = pool_permissions(state, principal, Some(pool.id), headers).await?;
     Ok(no_store(
-        Json(AuthorizedPool {
-            pool: api_result(
-                BuildAgentPoolView::try_from(pool).map_err(ApiError::internal),
-                headers,
-            )?,
-            capabilities,
-        })
-        .into_response(),
+        (
+            Extension(CommittedOwner(pool.id)),
+            Json(AuthorizedPool {
+                pool: api_result(
+                    BuildAgentPoolView::try_from(pool).map_err(ApiError::internal),
+                    headers,
+                )?,
+                capabilities,
+            }),
+        )
+            .into_response(),
     ))
 }
 
@@ -683,7 +700,7 @@ async fn archive_pool(
             .map_err(map_error),
         &headers,
     )?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok((Extension(CommittedOwner(id)), StatusCode::NO_CONTENT).into_response())
 }
 
 #[utoipa::path(
@@ -725,7 +742,9 @@ async fn enroll_pool(
         .await,
         &headers,
     )?;
-    Ok(no_store(Json(enrollment).into_response()))
+    Ok(no_store(
+        (Extension(CommittedOwner(id)), Json(enrollment)).into_response(),
+    ))
 }
 
 #[utoipa::path(
@@ -816,7 +835,9 @@ async fn revoke_pool_edge(
         .map_err(crate::api::resources::platforms::edge::EdgeHttpContext::error),
         &headers,
     )?;
-    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+    Ok(no_store(
+        (Extension(CommittedOwner(id)), StatusCode::NO_CONTENT).into_response(),
+    ))
 }
 
 async fn project_response(

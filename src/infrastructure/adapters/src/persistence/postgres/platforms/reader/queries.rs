@@ -312,17 +312,10 @@ impl PlatformReader for PostgresPlatformReader {
         tags: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<PlatformDetails>, AuthorizedReadError>> {
         Box::pin(async move {
-            let query = format!(
+            let tag_filter = if tags.is_empty() {
+                ""
+            } else {
                 r#"
-{AUTHORIZED_CTE}
-{PLATFORM_SELECT}
-WHERE ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
-    SELECT 1 FROM actor_scope scope
-    JOIN resourceaccesses access ON access.actorid = scope.actorid
-    WHERE access.resourcetype = $2
-      AND access.resourceid = p.id
-      AND (access.permissionlevel & $3) <> 0
-))
 AND NOT EXISTS (
     SELECT 1 FROM unnest($5::text[]) requested(name)
     WHERE NOT EXISTS (
@@ -333,15 +326,32 @@ AND NOT EXISTS (
           AND tag.normalizedname=lower(requested.name)
     )
 )
+"#
+            };
+            let query = format!(
+                r#"
+{AUTHORIZED_CTE}
+{PLATFORM_SELECT}
+WHERE ((SELECT $4::boolean) OR (SELECT allowed FROM global_access) OR EXISTS (
+    SELECT 1 FROM actor_scope scope
+    JOIN resourceaccesses access ON access.actorid = scope.actorid
+    WHERE access.resourcetype = $2
+      AND access.resourceid = p.id
+      AND (access.permissionlevel & $3) <> 0
+))
+{tag_filter}
 ORDER BY p.name, p.id
 "#
             );
-            sqlx::query(AssertSqlSafe(query.as_str()))
+            let mut query = sqlx::query(AssertSqlSafe(query.as_str()))
                 .bind(actor_id.value())
                 .bind(PLATFORM_RESOURCE_TYPE)
                 .bind(READ_PERMISSION_MASK)
-                .bind(is_administrator)
-                .bind(tags)
+                .bind(is_administrator);
+            if !tags.is_empty() {
+                query = query.bind(tags);
+            }
+            query
                 .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?

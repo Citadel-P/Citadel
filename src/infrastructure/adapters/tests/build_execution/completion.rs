@@ -58,8 +58,9 @@ impl BuildRepository for Store {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<BuildAgentPool>, BuildError>> {
-        self.inner.list_pools(actor, administrator, tags)
+        self.inner.list_pools(actor, administrator, tags, owner)
     }
     fn get_pool<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<BuildAgentPool, BuildError>> {
         self.inner.get_pool(id)

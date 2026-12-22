@@ -221,7 +221,7 @@ mod tests {
                 .filter(|op| op["operationId"].is_string())
                 .count()
         };
-        assert_eq!(operations(&full), 471);
+        assert_eq!(operations(&full), 472);
         assert!(
             public["paths"]
                 .get("/api/v1/installation/settings")
@@ -291,8 +291,13 @@ mod tests {
             assert_eq!(operation["security"], json!([{"Bearer": []}]));
             assert_eq!(operation["x-citadel-principal"], principal);
         }
-        assert_eq!(operations(&public), 336);
+        assert_eq!(operations(&public), 337);
         for doc in [&full, &public] {
+            let policy = &doc["paths"]["/api/v1/platforms/agent/setup/policy"]["post"];
+            assert_eq!(policy["operationId"], "setDirectAgentPolicy");
+            assert_eq!(policy["security"], json!([{"Bearer": []}]));
+            assert_eq!(policy["x-citadel-principal"], "actor");
+            assert_eq!(policy["x-citadel-setup-exempt"], false);
             assert!(
                 doc["paths"]
                     .as_object()

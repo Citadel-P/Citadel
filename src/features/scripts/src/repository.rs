@@ -25,6 +25,7 @@ pub trait ScriptRepository: Send + Sync {
         actor: ActorId,
         administrator: bool,
         tags: &'a [String],
+        owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<crate::ScriptSummary>, ScriptError>>;
     fn get<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<Script, ScriptError>>;
     fn update<'a>(

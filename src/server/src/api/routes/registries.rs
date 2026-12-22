@@ -121,6 +121,7 @@ async fn list_registries(
                 citadel_registries::RegistryListFilter::Catalog {
                     include_disabled: filters.include_disabled,
                     tag_names: &filters.tags,
+                    owner: None,
                 },
             )
             .await
@@ -325,7 +326,9 @@ async fn create_registry(
     if registry.credential_id.is_some() {
         publish_resource_change(&state.realtime, "Credential", "credentialChanged");
     }
-    publish_resource_change(&state.realtime, "Registry", "registryChanged");
+    if let Some(hub) = &state.realtime {
+        hub.publish_resource_change("Registry", registry.id, "registryChanged");
+    }
     Ok(no_store(
         Json(api_result(
             RegistryView::try_from(registry).map_err(ApiError::internal),
@@ -433,7 +436,9 @@ async fn mutate_registry(
     if !matches!(input.credential_id, citadel_primitives::PatchField::Missing) {
         publish_resource_change(&state.realtime, "Credential", "credentialChanged");
     }
-    publish_resource_change(&state.realtime, "Registry", "registryChanged");
+    if let Some(hub) = &state.realtime {
+        hub.publish_resource_change("Registry", registry.id, "registryChanged");
+    }
     Ok(no_store(
         Json(api_result(
             RegistryView::try_from(registry).map_err(ApiError::internal),
@@ -569,7 +574,14 @@ async fn delete_registries(
         &headers,
     )?;
     publish_resource_change(&state.realtime, "Credential", "credentialChanged");
-    publish_resource_change(&state.realtime, "Registry", "registryChanged");
+    if let Some(hub) = &state.realtime {
+        // A batch needs one reconciliation, not one database read per deleted row.
+        let owner = match input.ids.as_slice() {
+            [id] => *id,
+            _ => Uuid::nil(),
+        };
+        hub.publish_resource_change("Registry", owner, "registryChanged");
+    }
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }
 

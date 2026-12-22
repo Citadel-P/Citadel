@@ -18,7 +18,7 @@ pub(super) struct CatalogComponents {
     pub dashboards: Arc<dyn citadel_dashboards::DashboardRepository>,
     pub tags: Arc<dyn citadel_tags::TagRepository>,
     pub registries: Arc<dyn citadel_registries::RegistryRepository>,
-    pub registry_connections: Arc<dyn citadel_registries::RegistryConnectionChecker>,
+    pub registry_connections: Arc<citadel_adapters::connectors::registries::browser::RegistryBrowser>,
     pub secrets: Arc<SecretService>,
     pub secret_values: PostgresSecretValueResolver,
     pub credentials: Arc<citadel_credentials::CredentialService>,

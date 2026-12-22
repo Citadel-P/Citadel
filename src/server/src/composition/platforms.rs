@@ -164,7 +164,7 @@ pub(super) fn build(
         tasks: runtime.dynamic_tasks.clone(),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
     volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(pool.clone())),
-    registry_browser: Arc::new(citadel_adapters::connectors::registries::browser::RegistryBrowser::new().expect("Registry HTTP client").with_credentials(runtime.credentials.clone())),
+    registry_browser: runtime.registry_browser.clone(),
     volume_content: volume_content.clone(),
         containers: container_mutations.clone(),
         identity: Arc::clone(identity),

@@ -113,7 +113,7 @@ pub(super) fn build(
             realtime_hub.clone(),
         ))
         .with_entitlements(entitlements.clone())
-        .with_pool_change_notifier(citadel_server::realtime::change_callback(
+        .with_pool_change_notifier(citadel_server::realtime::owner_change_callback(
             realtime_hub.clone(),
             "BuildAgentPool",
         ))

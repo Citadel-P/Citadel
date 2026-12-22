@@ -446,12 +446,14 @@ async fn global_subscription_receives_metadata_free_resource_invalidations() {
         .unwrap();
     assert_eq!(receive_json(&mut socket).await["kind"], "subscribed");
 
-    hub.publish_resource_change("Registry", Uuid::nil(), "registryChanged");
-    let event = receive_json(&mut socket).await;
-    assert_eq!(event["resourceType"], "Registry");
-    assert_eq!(event["resourceId"], Uuid::nil().to_string());
-    assert_eq!(event["eventKind"], "registryChanged");
-    assert_eq!(event["payload"], json!({}));
+    for owner in [Uuid::nil(), Uuid::now_v7()] {
+        hub.publish_resource_change("Registry", owner, "registryChanged");
+        let event = receive_json(&mut socket).await;
+        assert_eq!(event["resourceType"], "Registry");
+        assert_eq!(event["resourceId"], Uuid::nil().to_string());
+        assert_eq!(event["eventKind"], "registryChanged");
+        assert_eq!(event["payload"], json!({}));
+    }
 
     for resource in [
         "Deployment",
