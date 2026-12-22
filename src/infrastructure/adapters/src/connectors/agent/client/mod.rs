@@ -717,15 +717,15 @@ impl AgentClient {
     pub fn target_batch(
         &self,
     ) -> impl Fn(&str, DirectTarget) -> Result<Self, RuntimeCapabilityError> + '_ {
-        let roots = std::sync::OnceLock::new();
-        move |address, target| self.select_address(address, target, Some(&roots))
+        let trust = session::TrustBatch::default();
+        move |address, target| self.select_address(address, target, Some(&trust))
     }
 
     fn select_address(
         &self,
         address: &str,
         target: DirectTarget,
-        roots: Option<&std::sync::OnceLock<rustls::RootCertStore>>,
+        trust: Option<&session::TrustBatch>,
     ) -> Result<Self, RuntimeCapabilityError> {
         let _iteration = citadel_runtime::runtime_metrics::RuntimeWork::AgentConnect.start();
         let address = validate_address(address, self.allow_insecure)?;
@@ -740,7 +740,7 @@ impl AgentClient {
                 &selected,
                 self.ca_certificate.as_deref(),
                 self.operation_timeout,
-                roots,
+                trust,
             )?,
             signer: std::sync::Arc::new(selected),
             operation_timeout: self.operation_timeout,
@@ -2910,6 +2910,9 @@ pub(crate) fn normalize_status(status: Status) -> RuntimeCapabilityError {
                 .contains_key(citadel_contracts::RUNTIME_RETRYABLE) =>
         {
             (RuntimeErrorKind::Cancelled, false)
+        }
+        Code::Cancelled if session::disconnected_read(&status) => {
+            (RuntimeErrorKind::Unavailable, true)
         }
         Code::Cancelled | Code::DeadlineExceeded => (RuntimeErrorKind::Timeout, false),
         Code::Unavailable => (RuntimeErrorKind::Unavailable, true),

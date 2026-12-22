@@ -324,6 +324,11 @@ There is no automatic negotiation or fallback.
    affected connections, including those draining. A new Core public key must
    also be installed on each Agent before new proofs can succeed.
 
+Within one registration snapshot Core shares the bound TLS configuration
+across clients with the same trust settings. Each connection verifies its
+own server name, target audience and Agent identity. Bound Agents issue no
+TLS 1.3 resumption tickets and retain no server session cache.
+
 Core shares one dial per target client. Each client admits up to 60 ordinary
 openings and reserves four slots for health, build host checks and build or
 data reconciliation. The control calls have 64 KiB reserved within the 32 MiB
@@ -339,6 +344,8 @@ handed to Hyper. These entries cannot exhaust a replacement connection's
 slots. Core releases response capacity when the body ends, even if the
 caller keeps the response handle. When the peer's stream limit is reached,
 Core closes an idle cached health stream on that connection to make room.
+When any RPC renews a connection, Core releases its idle health stream
+immediately, even if the next health probe is much later.
 Active probes and other live streams keep their capacity until they finish
 or are cancelled.
 
@@ -346,8 +353,11 @@ For calls with a deadline, Core deducts handshake and stream-capacity wait
 time before handing the request to Hyper and enforces the local deadline
 through response trailers. A request that expires while waiting is never
 submitted. Network delay and scheduling after handoff can still affect
-when the Agent starts its relative timeout. Read retries share the same
-deadline. Long-lived streams with opening-only timeouts can continue after
+when the Agent starts its relative timeout. Eligible unary retries share the
+same deadline. A local HTTP/2 dispatch cancellation on disconnect can trigger
+that existing retry policy. Caller cancellation, remote cancellation and
+expired deadlines do not trigger this recovery. Long-lived streams with
+opening-only timeouts can continue after
 opening. A short jittered delay shares failed dials across waiters.
 HTTP 429 during authentication reports capacity exhaustion, and server
 errors report unavailability. Proof rejection remains an authentication

@@ -326,7 +326,7 @@ async fn exercise() {
     let server = tokio::spawn(
         axum_server::from_tcp(listener)
             .unwrap()
-            .acceptor(Listener(crate::app::tls_acceptor(tls.clone())))
+            .acceptor(Listener::new(tls.clone()))
             .handle(handle.clone())
             .serve(router.into_make_service()),
     );

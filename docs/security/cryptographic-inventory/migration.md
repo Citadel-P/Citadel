@@ -261,6 +261,124 @@ load ranged from 73,644 to 74,292 KiB and ended at 74,292 KiB after drain.
 RSS remained elevated after permits returned. These samples cover
 short-term backpressure and recovery, with no long-term idle measurement.
 
+#### Mixed Agent fleet and reconnects
+
+The [mixed fleet fixture](../../../test/README.md#mixed-agent-fleet) compared
+`4e2f2446` with the optimized release build on Linux x86-64, Intel Core
+i7-9750H, CPUs 2–5. The release test executables had SHA-256 prefixes
+`1471f88eccdd` and `971e367fef07`. The latter grew from 18.51 to 20.04 MB
+including the test harness. Production image sizes were not measured.
+Both used X25519MLKEM768, 100 Platforms and one Build Pool. The runner
+warmed each series and rotated run order for five rounds. No compiler or
+linker activity was observed during sampling.
+
+The optimized build compiles AWS-LC and curve25519-dalek for speed, shares
+the bound TLS configuration within each registration batch and avoids
+issuing unused bound TLS tickets. These measurements cover the combined
+changes. Each bound connection still requires a full handshake and proof.
+
+| Transport | First probes, ms | Reconnects completed | Reconnect, ms | Mixed calls/s | Refresh p50 / p95 / p99, ms | Core / Agent CPU, s |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Signed baseline | 531 | 4/5 | — | 472 | 33.57 / 40.49 / 43.61 | 0.43 / 3.38 |
+| Signed optimized | 320 | 5/5 | 252 | 3,059 | 5.13 / 7.56 / 8.48 | 0.37 / 0.49 |
+| Bound baseline | 693 | 1/5 | — | 4,402 | 3.47 / 5.35 / 7.56 | 0.17 / 0.36 |
+| Bound optimized | 345 | 5/5 | 304 | 4,576 | 3.32 / 5.01 / 7.31 | 0.17 / 0.33 |
+| Edge baseline | 13 | 5/5 | 1,296 | 4,587 | 3.13 / 4.89 / 12.12 | 0.12 / 0.31 |
+| Edge optimized | 15 | 5/5 | 1,294 | 4,518 | 3.37 / 4.97 / 10.38 | 0.12 / 0.31 |
+
+Values are medians. Direct first probes include dialing. Edge first probes
+use established sessions. Edge setup separately took 142 / 137 ms for
+PostgreSQL fixture creation and token issuance, then 1,062 / 1,005 ms for
+Agent startup and enrollment (baseline / optimized). Reconnects start by
+cutting all sockets and end after inventory and pool checks succeed. The
+five baseline failures came from local HTTP/2 dispatch cancellations that
+Core classified as timeouts. The comparison exited nonzero and omitted
+incomplete reconnect medians. Every earlier phase finished in all runs.
+
+The mixed phase includes 400 refreshes with up to four in flight. Each
+refresh runs four concurrent operations. With 40 host checks, CPU covers
+1,640 calls in separate Core connector
+and Agent processes, with 10 ms tick resolution. The simulator, TCP relays
+and PostgreSQL server run separately. The following traffic figures are
+medians of encrypted TCP payload bytes per successful call on the optimized
+build. Inventory uses a separate 1,024-call series at concurrency eight.
+
+| Transport | Mixed sent / received by Core, bytes | Inventory sent / received by Core, bytes | Inventory Core / Agent CPU, s | End of mixed phase Core / Agent RSS, KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Signed | 2,147 / 920 | 2,820 / 3,544 | 0.42 / 0.48 | 32,116 / 42,700 |
+| Bound | 87 / 925 | 103 / 3,568 | 0.23 / 0.34 | 23,372 / 41,624 |
+| Edge | 341 / 1,151 | 310 / 3,745 | 0.15 / 0.32 | 24,172 / 55,012 |
+
+Bound saved 2,056 bytes per mixed call (67%) and 2,694 per inventory call
+(42%) against signed Direct, including both directions. Its initial
+authenticated probes cost about 2,244 extra bytes per target. These
+loopback results exclude archive transfers, actual builds, the UI and the
+Core scheduler. RSS snapshots give no evidence about long-term idle growth.
+
+#### Idle Agent fleet
+
+The [idle fleet run](../../../test/README.md#idle-agent-fleet) used the
+optimized build with the idle fixture (release test SHA-256 prefix
+`807b37889658`) before the later cache cleanup. Signed Direct, bound Direct
+and Edge ran concurrently for 30 minutes per fleet size on the same Linux
+host as the mixed fleet. Each mode used a separate CPU pair, rotated
+between sizes. All 119,880 timed health probes succeeded at five-second
+intervals. Edge also sent its native heartbeat.
+
+Pairs show Core connector / Agent processes. CPU is seconds per minute,
+RSS is median resident memory in MiB and change compares the median of
+the first and last minute of retained samples. Sampling every ten seconds
+excluded the first 30 seconds. Docker simulation, relays and PostgreSQL are
+outside these process measurements.
+
+| Platforms | Mode | CPU | RSS | RSS change |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Signed | 0.003 / 0.003 | 13.297 / 14.180 | 0.000 / 0.008 |
+| 1 | Bound | 0.004 / 0.003 | 13.844 / 14.500 | 0.020 / 0.020 |
+| 1 | Edge | 0.004 / 0.004 | 14.074 / 15.656 | 0.012 / 0.021 |
+| 10 | Signed | 0.008 / 0.013 | 14.691 / 16.211 | 0.160 / 0.189 |
+| 10 | Bound | 0.010 / 0.015 | 14.328 / 16.461 | 0.363 / 0.322 |
+| 10 | Edge | 0.014 / 0.021 | 15.152 / 18.648 | 0.100 / 0.225 |
+| 100 | Signed | 0.064 / 0.126 | 27.910 / 34.758 | 1.572 / 2.207 |
+| 100 | Bound | 0.076 / 0.141 | 23.844 / 35.395 | 3.617 / 2.811 |
+| 100 | Edge | 0.109 / 0.186 | 23.211 / 48.098 | 1.000 / 2.145 |
+
+Descriptor counts including the relays stayed constant in all nine runs.
+Each bound target opened three replacement connections. Signed and Edge
+opened none. At 100 bound targets, combined RSS rose by 6.43 MiB. The
+increases across the three renewal samples were 2.54, 0.60 and 0.35 MiB.
+RSS includes memory the allocator can reuse.
+
+#### Accelerated Direct renewal
+
+After the cache cleanup, two [accelerated runs](../../../test/README.md#accelerated-direct-renewal)
+used the same release test executable (SHA-256 prefix `eafde623af24`)
+on CPUs 2–5. Each run renewed 100 bound Platforms and one Build Pool
+100 times with hybrid TLS. Both completed all 10,100 replacements, with
+exactly one new connection per target per cycle. During the first run,
+half-second samples after the first renewal showed 114–116 open file
+descriptors for Core and 311–312 for the Agent process.
+
+| Median combined Core and Agent RSS (MiB) | Cycles 1–10 | 41–50 | 71–80 | 91–100 |
+| --- | ---: | ---: | ---: | ---: |
+| Run 1 | 58.88 | 60.84 | 61.10 | 61.15 |
+| Run 2 | 59.61 | 61.58 | 61.67 | 61.69 |
+
+Growth slowed to 0.05 and 0.02 MiB between the last two windows.
+These runs advance Core's clock and measure repeated handshakes over
+18–20 seconds of wall time. They cannot rule out slower memory growth.
+The cleanup releases a cached health stream when a different RPC renews
+the connection. The earlier idle run only sent probes, so this fix
+does not explain its RSS increase.
+
+A separate inventory-first check (release test SHA-256 prefix
+`8833d9eacb84`) primed the health cache and renewed all 100 Platforms
+through inventory reads, alongside one Build Pool check per cycle. Over
+100 cycles all 10,100 replacements drained to one connection per target
+before the next health probes. Those 10,000 probes opened no additional
+connections. This checks cleanup under accelerated renewal. It does not
+repeat the 30-minute idle comparison.
+
 #### Signed Direct fleet setup
 
 The [fleet fixture](../../../test/README.md#direct-fleet-health) compared

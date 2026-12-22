@@ -590,9 +590,16 @@ async fn cancelled_control_waiters_cannot_block_a_new_connection() {
         drop(calls);
         assert_eq!(target.available(true), free);
     }
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(571)).await;
-    tokio::time::resume();
+    // Keep an ordinary opening buffered across renewal on the old connection.
+    let ordinary = target.available(false);
+    let mut queued = client.channel.call(opening("/Build", 256 * 1024));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    assert_eq!(
+        target.available(false),
+        (ordinary.0 - 1, ordinary.1 - 256 * 1024)
+    );
+    let released = target.release_check().await;
+    advance_to_renewal().await;
     timeout(
         Duration::from_secs(3),
         client.channel.call(opening("/CheckHealth", 0)),
@@ -602,6 +609,16 @@ async fn cancelled_control_waiters_cannot_block_a_new_connection() {
     .unwrap();
     assert_eq!(peer.proofs.load(Ordering::Relaxed), 2);
     assert!(futures_util::poll!(Box::pin(events.frame())).is_pending());
+    assert!(!released());
+    assert!(
+        timeout(Duration::from_secs(2), queued)
+            .await
+            .expect("queued opening did not resolve on renewal")
+            .is_err()
+    );
+    assert_eq!(target.available(false), ordinary);
+    drop(events);
+    wait_for_release(released).await;
 }
 
 type Write = (DirectPolicies, tokio::sync::oneshot::Sender<bool>);
@@ -826,9 +843,7 @@ async fn sustained_slow_reader() {
     let started = std::time::Instant::now();
     for round in 0..120 {
         if round == 40 || round == 80 {
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(571)).await;
-            tokio::time::resume();
+            advance_to_renewal().await;
         }
         let size = 256 * 1024;
         let mut upload = client.channel.call(opening("/Build", size));
@@ -925,4 +940,95 @@ async fn consumed_response_returns_capacity_before_its_handle_is_dropped() {
         .await
         .unwrap();
     drop(response);
+}
+
+#[tokio::test]
+async fn only_a_transport_cancelled_read_can_retry_after_disconnect() {
+    let (client, _peer) = tokio::io::duplex(8192);
+    let (mut sender, driver) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(client))
+            .await
+            .unwrap();
+    drop(driver);
+    let cause = sender
+        .send_request(opening("/Inventory", 0))
+        .await
+        .unwrap_err();
+    assert!(cause.is_canceled());
+    let status = tonic::Status::from_error(Box::new(cause));
+    assert!(!super::normalize_status(status.clone()).retryable);
+    super::session::RETRY_DEADLINE
+        .scope(Instant::now() + Duration::from_secs(2), async {
+            let remote = tonic::Status::cancelled(status.message());
+            assert!(!super::normalize_status(remote).retryable);
+            let error = super::normalize_status(status);
+            assert!(error.retryable);
+            assert_eq!(error.kind, RuntimeErrorKind::Unavailable);
+        })
+        .await;
+}
+
+async fn advance_to_renewal() {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(571)).await;
+    tokio::time::resume();
+}
+
+async fn wait_for_release(released: impl Fn() -> bool) {
+    timeout(Duration::from_secs(2), async {
+        while !released() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("retired Direct generation still owns transport resources");
+}
+
+#[tokio::test]
+async fn inventory_renewal_releases_idle_health_without_another_probe() {
+    use citadel_platforms::PlatformHealthPort;
+    let (client, _server) = fixture(Default::default(), Duration::from_secs(3)).await;
+    let Channel::Bound(target) = &client.channel else {
+        unreachable!()
+    };
+    let stop = CancellationToken::new();
+    client.probe(&stop).await.unwrap();
+    let released = target.release_check().await;
+    advance_to_renewal().await;
+    client.platform_info(&stop).await.unwrap();
+    wait_for_release(released).await;
+    client.probe(&stop).await.unwrap();
+}
+
+#[tokio::test]
+async fn repeated_renewal_releases_drivers_tasks_and_opening_budgets() {
+    use citadel_platforms::PlatformHealthPort;
+    let metrics = tokio::runtime::Handle::current().metrics();
+    let baseline = metrics.num_alive_tasks();
+    let peer = Arc::new(Peer::default());
+    let (client, server) = fixture(peer.clone(), Duration::from_secs(3)).await;
+    let Channel::Bound(target) = &client.channel else {
+        unreachable!()
+    };
+    let ordinary = target.available(false);
+    let control = target.available(true);
+    let stop = CancellationToken::new();
+    client.probe(&stop).await.unwrap();
+    let active = metrics.num_alive_tasks();
+    for cycle in 1..=100 {
+        let released = target.release_check().await;
+        advance_to_renewal().await;
+        client.probe(&stop).await.unwrap();
+        client.probe(&stop).await.unwrap();
+        wait_for_release(|| released() && metrics.num_alive_tasks() <= active).await;
+        assert_eq!(peer.proofs.load(Ordering::Relaxed), cycle + 1);
+        assert_eq!(target.available(false), ordinary);
+        assert_eq!(target.available(true), control);
+    }
+    let released = target.release_check().await;
+    drop(client);
+    // The test listener remains alive to observe client-initiated teardown.
+    wait_for_release(|| released() && metrics.num_alive_tasks() == baseline + 1).await;
+    drop(server);
+    wait_for_release(|| metrics.num_alive_tasks() == baseline).await;
 }

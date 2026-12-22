@@ -120,5 +120,13 @@ opt-level = "z"
 panic = "abort"
 strip = "symbols"
 
+# Full handshakes and signed RPCs run on both Core and Agent. Keep the
+# workspace size profile while optimizing the two native crypto backends.
+[profile.release.package.aws-lc-sys]
+opt-level = 3
+
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -120,7 +120,7 @@ impl Agent {
         {
             Some(tls) if bound => Box::pin(
                 axum_server::from_tcp(self.listener)?
-                    .acceptor(crate::direct::session::Listener(tls_acceptor(tls)))
+                    .acceptor(crate::direct::session::Listener::new(tls))
                     .handle(handle.clone())
                     .serve(service),
             ),

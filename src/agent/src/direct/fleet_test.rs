@@ -157,15 +157,18 @@ async fn signed_health() {
         let server = axum_server::from_tcp(listener)
             .unwrap()
             .handle(handle.clone());
-        let acceptor = crate::app::tls_acceptor(tls.clone());
         if bound {
             tasks.spawn(
                 server
-                    .acceptor(super::session::Listener(acceptor))
+                    .acceptor(super::session::Listener::new(tls.clone()))
                     .serve(router.into_make_service()),
             );
         } else {
-            tasks.spawn(server.acceptor(acceptor).serve(router.into_make_service()));
+            tasks.spawn(
+                server
+                    .acceptor(crate::app::tls_acceptor(tls.clone()))
+                    .serve(router.into_make_service()),
+            );
         }
         handles.push(handle);
         clients.push(
