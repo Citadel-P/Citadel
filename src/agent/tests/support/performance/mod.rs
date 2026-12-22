@@ -1,4 +1,5 @@
-//! Opt-in Linux comparison. Each role runs in a separate process.
+//! Opt-in Linux probes. The mixed fleet runs each role in a separate process.
+mod crypto;
 mod fixture;
 mod measure;
 mod workload;

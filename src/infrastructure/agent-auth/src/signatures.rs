@@ -50,10 +50,20 @@ impl SigningKey {
 
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Unspecified> {
         let mut signature = vec![0; SIGNATURE_LEN];
+        self.sign_into(message, &mut signature)?;
+        Ok(signature)
+    }
+
+    pub fn sign_into(&self, message: &[u8], signature: &mut [u8]) -> Result<(), Unspecified> {
+        if signature.len() != SIGNATURE_LEN {
+            return Err(Unspecified);
+        }
         let (ed, ml) = signature.split_at_mut(ed25519_dalek::SIGNATURE_LENGTH);
         ed.copy_from_slice(&self.ed.sign(message).to_bytes());
-        self.ml.sign(message, ml)?;
-        Ok(signature)
+        if self.ml.sign(message, ml)? != ml.len() {
+            return Err(Unspecified);
+        }
+        Ok(())
     }
 }
 
@@ -104,6 +114,20 @@ impl VerifyingKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caller_buffer_requires_the_complete_hybrid_signature() {
+        let key = SigningKey::from_bytes(&[7; 32]).unwrap();
+        let mut bytes = [0; SIGNATURE_LEN + 1];
+        assert!(key.sign_into(b"test", &mut bytes).is_err());
+        assert!(
+            key.sign_into(b"test", &mut bytes[..SIGNATURE_LEN - 1])
+                .is_err()
+        );
+        let signature = &mut bytes[..SIGNATURE_LEN];
+        key.sign_into(b"test", signature).unwrap();
+        key.verifying_key().verify(b"test", signature).unwrap();
+    }
 
     #[test]
     fn public_encoding_is_shared_only_within_one_signing_identity() {
