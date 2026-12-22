@@ -1,8 +1,9 @@
-use super::vault::{Connection, VaultBatch, VaultSources};
+use super::providers::{Batch, Connection, ProviderSources};
 pub use citadel_bindings::SecretValueError;
 use citadel_bindings::{
-    BindingError, SecretProtector, SecretProviderTester, SecretTestResult, TestSecretProviderInput,
-    VaultReference, secret_providers::VaultKvV2,
+    BindingError, ExternalReference, SecretProtector, SecretProviderTester, SecretTestResult,
+    TestSecretProviderInput,
+    secret_providers::{ProviderReader, VaultKvV2},
 };
 use futures_util::future::BoxFuture;
 use sqlx::{PgPool, Row};
@@ -17,13 +18,13 @@ use zeroize::Zeroizing;
 pub struct PostgresSecretValueResolver {
     pub(super) pool: PgPool,
     protector: Arc<dyn SecretProtector>,
-    vault: VaultSources,
+    providers: ProviderSources,
 }
 
 #[derive(PartialEq)]
 enum Source {
     Encrypted(String),
-    VaultKvV2(VaultReference),
+    External(ExternalReference),
 }
 
 #[derive(PartialEq, Default)]
@@ -41,22 +42,25 @@ impl PostgresSecretValueResolver {
         pool: PgPool,
         protector: Arc<dyn SecretProtector>,
     ) -> Result<Self, SecretValueError> {
-        Ok(Self::with_reader(
+        Ok(Self::with_readers(
             pool,
             protector,
             crate::connectors::secret_reader()?,
+            Arc::new(crate::connectors::secret_providers::RemoteReader::new()?),
         ))
     }
-    pub fn with_reader(
+    pub fn with_readers(
         pool: PgPool,
         protector: Arc<dyn SecretProtector>,
-        reader: Arc<dyn VaultKvV2>,
+        vault: Arc<dyn VaultKvV2>,
+        remote: Arc<dyn ProviderReader>,
     ) -> Self {
         Self {
-            vault: VaultSources {
+            providers: ProviderSources {
                 pool: pool.clone(),
                 protector: protector.clone(),
-                reader,
+                vault,
+                remote,
             },
             pool,
             protector,
@@ -70,15 +74,15 @@ impl PostgresSecretValueResolver {
     ) -> Result<Snapshot, SecretValueError> {
         let rows = sqlx::query(
             "SELECT d.id AS definition,d.providertype,d.externalpath,d.externalkey,d.externalversion,
-                    i.encryptedvalue,c.id,c.destination,c.mountpath,c.materialrevision,c.protectedconfiguration,
-                    concat_ws('/',d.xmin,i.xmin,g.xmin) AS revision
+                    i.encryptedvalue,c.id,c.method,c.providerproject,c.providerenvironment,c.providerconfig,c.destination,c.mountpath,c.materialrevision,c.protectedconfiguration,
+                    concat_ws('/',d.xmin,i.xmin,g.revisions) AS revision
              FROM secretdefinitions d
              LEFT JOIN internalsecretvalues i ON i.secretid=d.id
              LEFT JOIN credentials c ON c.id=d.credentialid AND c.method=d.credentialmethod
              JOIN LATERAL (
-                 SELECT xmin FROM secretusegrants WHERE secretid=d.id AND
+                 SELECT string_agg(concat_ws(':',scope,xmin),',' ORDER BY scope) AS revisions FROM secretusegrants WHERE secretid=d.id AND
                     ((scope='Global' AND resourceid='00000000-0000-0000-0000-000000000000')
-                     OR (scope=$2 AND resourceid=$3)) ORDER BY scope LIMIT 1
+                     OR (scope=$2 AND resourceid=$3)) HAVING count(*)>0
              ) g ON true
              WHERE d.id=ANY($1)"
         ).bind(ids).bind(scope).bind(target).fetch_all(&self.pool).await.map_err(|_|unavailable())?;
@@ -91,22 +95,22 @@ impl PostgresSecretValueResolver {
                 "InternalEncrypted" => {
                     Source::Encrypted(row.try_get("encryptedvalue").map_err(|_| unavailable())?)
                 }
-                "VaultCompatibleKvV2" => {
-                    let reference = VaultReference {
-                        credential_id: row.try_get("id").map_err(|_| unavailable())?,
-                        external_path: row.try_get("externalpath").map_err(|_| unavailable())?,
-                        external_key: row.try_get("externalkey").map_err(|_| unavailable())?,
-                        external_version: row.get("externalversion"),
-                    };
-                    let reference = reference.normalized().map_err(|_| unavailable())?;
+                kind => {
+                    let reference = ExternalReference::from_columns(
+                        super::rows::parse_provider_type(kind).map_err(|_| unavailable())?,
+                        row.try_get("id").map_err(|_| unavailable())?,
+                        row.get("externalpath"),
+                        row.try_get("externalkey").map_err(|_| unavailable())?,
+                        row.get("externalversion"),
+                    )
+                    .map_err(|_| unavailable())?;
                     if let std::collections::hash_map::Entry::Vacant(slot) =
-                        snapshot.connections.entry(reference.credential_id)
+                        snapshot.connections.entry(reference.credential_id())
                     {
                         slot.insert(sqlx::FromRow::from_row(&row).map_err(|_| unavailable())?);
                     }
-                    Source::VaultKvV2(reference)
+                    Source::External(reference)
                 }
-                _ => return Err(unavailable()),
             };
             snapshot
                 .definitions
@@ -150,7 +154,7 @@ impl PostgresSecretValueResolver {
             return Ok(values);
         }
         let sources = self.sources(ids, scope, target).await?;
-        let mut batch = VaultBatch::default();
+        let mut batch = Batch::default();
         for (&id, (_, source)) in &sources.definitions {
             match source {
                 Source::Encrypted(envelope) => {
@@ -165,10 +169,15 @@ impl PostgresSecretValueResolver {
                         ),
                     );
                 }
-                Source::VaultKvV2(reference) => batch.add(id, reference),
+                Source::External(reference) => batch
+                    .entry(reference.credential_id())
+                    .or_default()
+                    .entry(reference.clone())
+                    .or_default()
+                    .push(id),
             }
         }
-        self.vault
+        self.providers
             .read(batch, &sources.connections, &mut values)
             .await?;
         if sources != self.sources(ids, scope, target).await? {
@@ -183,12 +192,22 @@ impl SecretProviderTester for PostgresSecretValueResolver {
         &'a self,
         input: &'a TestSecretProviderInput,
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        self.vault.test_connection(input)
+        timed_probe(self.providers.test_connection(input))
     }
     fn test_external<'a>(
         &'a self,
-        input: &'a VaultReference,
+        input: &'a ExternalReference,
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        self.vault.test_external(input)
+        timed_probe(self.providers.test_external(input))
     }
+}
+
+fn timed_probe(
+    f: BoxFuture<'_, Result<SecretTestResult, BindingError>>,
+) -> BoxFuture<'_, Result<SecretTestResult, BindingError>> {
+    Box::pin(async move {
+        tokio::time::timeout(std::time::Duration::from_secs(90), f)
+            .await
+            .unwrap_or_else(|_| Ok(SecretTestResult::new(false, "Provider request timed out.")))
+    })
 }

@@ -55,50 +55,26 @@ pub fn validate_binding(input: BindingValidation<'_>) -> Result<(), BindingError
 impl ExternalSecretInput {
     pub fn normalized(&self) -> Result<Self, BindingError> {
         validate_name(&self.name, "Secret")?;
-        let reference = VaultReference {
-            credential_id: self.credential_id,
-            external_path: self.external_path.clone(),
-            external_key: self.external_key.clone(),
-            external_version: self.external_version,
-        }
-        .normalized()?;
         Ok(Self {
             name: self.name.trim().into(),
-            credential_id: reference.credential_id,
-            external_path: reference.external_path,
-            external_key: reference.external_key,
-            external_version: reference.external_version,
+            reference: self.reference.normalized()?,
         })
     }
 }
-
 impl ExternalSecretPatch {
-    pub fn merge(&self, current: &SecretDefinition) -> Result<ExternalSecretInput, BindingError> {
-        let merged = ExternalSecretInput {
-            name: self.name.clone().unwrap_or_else(|| current.name.clone()),
-            credential_id: self
-                .credential_id
-                .or(current.credential_id)
-                .ok_or_else(|| {
-                    BindingError::Validation(
-                        "External Secrets require a Secret provider.".to_owned(),
-                    )
-                })?,
-            external_path: self
-                .external_path
-                .clone()
-                .or_else(|| current.external_path.clone())
-                .unwrap_or_default(),
-            external_key: self
-                .external_key
-                .clone()
-                .or_else(|| current.external_key.clone())
-                .unwrap_or_default(),
-            external_version: self
-                .external_version
-                .merge_optional(current.external_version.as_ref()),
+    pub fn replacement(
+        &self,
+        current: &SecretDefinition,
+    ) -> Result<ExternalSecretInput, BindingError> {
+        let reference = match &self.reference {
+            Some(reference) => reference.clone(),
+            None => current.reference()?,
         };
-        merged.normalized()
+        ExternalSecretInput {
+            name: self.name.clone().unwrap_or_else(|| current.name.clone()),
+            reference,
+        }
+        .normalized()
     }
 }
 
@@ -169,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn external_secret_patch_distinguishes_omitted_and_cleared_versions() {
+    fn only_complete_reference_replacement_clears_vault_version() {
         let current = SecretDefinition {
             id: Uuid::now_v7(),
             name: "TOKEN".into(),
@@ -184,12 +160,20 @@ mod tests {
             credential_name: None,
             global: true,
         };
-        let omitted: ExternalSecretPatch =
-            serde_json::from_str(r#"{"expected":"revision"}"#).unwrap();
-        assert_eq!(omitted.merge(&current).unwrap().external_version, Some(3));
-
-        let cleared: ExternalSecretPatch =
-            serde_json::from_str(r#"{"expected":"revision","externalVersion":null}"#).unwrap();
-        assert_eq!(cleared.merge(&current).unwrap().external_version, None);
+        let mut patch = ExternalSecretPatch {
+            name: Some("RENAMED".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            patch.replacement(&current).unwrap().reference.version(),
+            Some(3)
+        );
+        patch.reference = Some(ExternalReference::Doppler {
+            credential_id: Uuid::now_v7(),
+            key: "PRIMARY".into(),
+        });
+        let next = patch.replacement(&current).unwrap();
+        assert_eq!(next.reference.version(), None);
+        assert_eq!(next.reference.path(), None);
     }
 }

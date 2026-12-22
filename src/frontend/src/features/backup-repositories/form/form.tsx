@@ -1,4 +1,4 @@
-import { CitadelIcons } from '@/lib/icons';
+import { bindingSourceIcon, CitadelIcons } from '@/lib/icons';
 import { ClipboardList, Cloud, FolderLock } from 'lucide-react';
 import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { statusTextClass } from '@/components/custom/status-tone';
@@ -26,6 +26,7 @@ import {
 } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
+  FieldSegmentedControl,
   defineField,
   defineGroupField,
   defineSection,
@@ -34,7 +35,6 @@ import {
   FormShell,
   ItemSelector,
 } from '@/components/custom/form-builder';
-import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useMemo } from 'react';
 import { useParams } from 'react-router';
@@ -167,21 +167,6 @@ export function BackupRepositoryForm({
                   />
                 ),
               }),
-              defineField<BackupRepositoryFormInput, 'passwordSecretId'>({
-                key: 'passwordSecretId',
-                label: 'Password Secret',
-                required: mode === 'add',
-                disabled: mode === 'edit',
-                description: 'Stored secret used as the Restic repository password.',
-                render: (value, set) => (
-                  <SecretSelector
-                    value={value ?? undefined}
-                    disabled={disabled || mode === 'edit'}
-                    repository={resource}
-                    onChange={(passwordSecretId) => set({ passwordSecretId: passwordSecretId ?? '' })}
-                  />
-                ),
-              }),
               ...(selectedType === BackupRepositoryType.FileSystem
                 ? [
                     defineField<BackupRepositoryFormInput, 'spec.location'>({
@@ -192,6 +177,7 @@ export function BackupRepositoryForm({
                       description: 'Choose where this filesystem repository is physically stored.',
                       render: (value, set) => (
                         <ItemSelector
+                          segmented
                           collection={fileSystemLocationOptions}
                           value={value ?? BackupExecutionLocation.Core}
                           disabled={specDisabled}
@@ -256,6 +242,21 @@ export function BackupRepositoryForm({
                     }),
                   ]
                 : []),
+              defineField<BackupRepositoryFormInput, 'passwordSecretId'>({
+                key: 'passwordSecretId',
+                label: 'Password Secret',
+                required: mode === 'add',
+                disabled: mode === 'edit',
+                description: 'Stored secret used as the Restic repository password.',
+                render: (value, set) => (
+                  <SecretSelector
+                    value={value ?? undefined}
+                    disabled={disabled || mode === 'edit'}
+                    repository={resource}
+                    onChange={(passwordSecretId) => set({ passwordSecretId: passwordSecretId ?? '' })}
+                  />
+                ),
+              }),
             ],
           }),
           ...(selectedType === BackupRepositoryType.S3Compatible
@@ -323,6 +324,7 @@ export function BackupRepositoryForm({
                     }),
                     defineField<BackupRepositoryFormInput, 'spec.region'>({
                       key: 'spec.region',
+
                       label: 'Region',
                       required: setup.regionRequired,
                       validate: () => setup.regionError,
@@ -345,6 +347,7 @@ export function BackupRepositoryForm({
                       ? [
                           defineField<BackupRepositoryFormInput, 'spec.bucketLookup'>({
                             key: 'spec.bucketLookup',
+
                             label: 'Bucket Lookup',
                             required: true,
                             disabled: specDisabled,
@@ -466,14 +469,13 @@ export function RepositoryTypeSelector({
   disabled?: boolean;
 }) {
   return (
-    <DescribedSelect
+    <FieldSegmentedControl
       value={value}
-      onValueChange={onChange}
+      onChange={onChange}
       aria-label="Type"
       options={repositoryTypeOptions}
       placeholder="Select repository type"
       disabled={disabled}
-      className="w-full max-w-lg"
     />
   );
 }
@@ -523,7 +525,12 @@ export function SecretSelector({
   return (
     <ResourceSelectorField
       items={options}
-      selected={value ? (options.find((secret) => secret.id === value) ?? { id: value, name: value }) : undefined}
+      getIcon={(item) => bindingSourceIcon(item.source)}
+      selected={
+        value
+          ? (options.find((secret) => secret.id === value) ?? { id: value, name: value, source: 'Restricted' })
+          : undefined
+      }
       allowClear={allowNone}
       clearLabel="No session token"
       disabled={disabled || isLoading}

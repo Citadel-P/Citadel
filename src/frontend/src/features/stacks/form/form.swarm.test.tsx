@@ -105,6 +105,10 @@ vi.mock('@/components/custom/form-builder', async (importOriginal) => {
         if (item.kind === 'group') {
           for (const child of item.items ?? []) {
             if (child.kind === 'field' && child.field.key === key) return child.field;
+            if (child.kind === 'row') {
+              const field = child.fields.find((candidate: any) => candidate.key === key);
+              if (field) return field;
+            }
           }
         }
       }

@@ -1,7 +1,9 @@
 import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { bindingSourceIcon } from '@/lib/icons';
 import { savedSecretOptions } from '@/lib/resource-binding-input';
 import { BuildArgSpec, BuildSecretSpec, SecretDefinitionView } from '@/api/generated/api.types';
 import {
+  FieldNumber,
   FieldInput,
   FieldSelect,
   FieldSwitch,
@@ -67,7 +69,21 @@ const BuildSecretsField = ({
 }) => {
   const buildSecrets = value ?? [];
   const secretOptions = useMemo(
-    () => savedSecretOptions(secrets, 'Build').map(({ id, name }) => ({ value: id, label: name })),
+    () =>
+      savedSecretOptions(secrets, 'Build').map(({ id, name, source }) => {
+        const Icon = bindingSourceIcon(source);
+        return {
+          value: id,
+          label: Icon ? (
+            <span className="inline-flex items-center gap-2">
+              <Icon aria-hidden className="size-4 shrink-0" />
+              {name}
+            </span>
+          ) : (
+            name
+          ),
+        };
+      }),
     [secrets],
   );
 
@@ -102,10 +118,11 @@ const BuildSecretsField = ({
         return (
           <div
             key={`build-secret-${index}`}
-            className="grid gap-3 border-b pb-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+            className="grid gap-3 border-b pb-3 last:border-b-0 @2xl/form:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">BuildKit ID</span>
               <FieldInput
+                aria-label={`BuildKit ID ${index + 1}`}
                 value={secret.id}
                 disabled={disabled}
                 onChange={(id) => setSecret(index, { id })}
@@ -121,9 +138,15 @@ const BuildSecretsField = ({
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">Citadel Secret</span>
               {disabled ? (
-                <Input value={secret.secretId} disabled className="w-full max-w-full" />
+                <Input
+                  aria-label={`Citadel Secret ${index + 1}`}
+                  value={secret.secretId}
+                  disabled
+                  className="w-full max-w-full h-(--control-height)"
+                />
               ) : (
                 <FieldSelect
+                  aria-label={`Citadel Secret ${index + 1}`}
                   value={hasSecretSelection ? secret.secretId : undefined}
                   options={secretOptions}
                   disabled={disabled || isLoading || secretOptions.length === 0}
@@ -146,7 +169,7 @@ const BuildSecretsField = ({
               type="button"
               variant="ghost"
               size="icon"
-              className="mt-5"
+              className="justify-self-end text-muted-foreground hover:text-destructive @2xl/form:mt-5"
               disabled={disabled}
               onClick={() => removeSecret(index)}
               title="Remove build secret">
@@ -276,20 +299,40 @@ export function buildOptionsSection({
             fields: [
               defineField({
                 key: 'timeoutSeconds',
-                label: 'Timeout seconds',
+                label: 'Timeout',
+                validate: (value) =>
+                  Number.isInteger(value) && value >= 60 && value <= 86400
+                    ? null
+                    : 'Use a whole number between 60 and 86,400 seconds.',
                 description: 'Maximum time Docker may spend building and pushing before the run is timed out.',
                 required: true,
                 render: (value, set) => (
-                  <FieldInput type="number" value={value ?? 1800} onChange={(v) => set({ timeoutSeconds: v })} />
+                  <FieldNumber
+                    unit="s"
+                    min={60}
+                    max={86400}
+                    value={value}
+                    onChange={(v) => set({ timeoutSeconds: v })}
+                  />
                 ),
               }),
               defineField({
                 key: 'retentionRunCount',
                 label: 'Run retention',
+                validate: (value) =>
+                  Number.isInteger(value) && value >= 1 && value <= 1000
+                    ? null
+                    : 'Use a whole number between 1 and 1,000.',
                 description: 'Number of recent run records to keep for this build project.',
                 required: true,
                 render: (value, set) => (
-                  <FieldInput type="number" value={value ?? 20} onChange={(v) => set({ retentionRunCount: v })} />
+                  <FieldNumber
+                    stepper
+                    min={1}
+                    max={1000}
+                    value={value}
+                    onChange={(v) => set({ retentionRunCount: v })}
+                  />
                 ),
               }),
             ],

@@ -273,6 +273,10 @@ The page shows:
 - included capabilities
 - validation warnings
 
+Expand **License details** to inspect identifiers, the fingerprint, and
+issuance information. **Advanced capabilities** shows what the current
+edition enables, including during a grace period.
+
 The raw signed license is never displayed after installation.
 
 Only administrators with License permissions can view the license request,
@@ -285,8 +289,8 @@ An offline license is bound to one Citadel instance.
 To request one:
 
 1. Open `Administration > License`.
-2. Find the `License Request` section.
-3. Copy the request data.
+2. Under **License management**, select **View request** to review the JSON.
+3. Select **Copy request**.
 4. Send it to the Citadel license issuer through the agreed support or sales
    channel.
 5. Receive a signed `.citadel-license` value for that instance.
@@ -306,8 +310,8 @@ identifiers, resource inventory, or resource counts.
 To install a license:
 
 1. Open `Administration > License`.
-2. Paste the complete signed license value into `Install License`.
-3. Select `Install`.
+2. Under **License management**, select **Install license** or **Replace license**.
+3. Paste the complete signed license value and select **Install** or **Replace**.
 4. Confirm that the expected edition, customer, dates, and capabilities appear.
 
 Installing a new license replaces the previously installed license atomically.
@@ -373,6 +377,7 @@ unavailable.
 
 ## Removing A License
 
+Under **License management**, select **Remove** and confirm the removal.
 Removing the installed license returns Citadel to Community immediately.
 
 The same non-destructive rules used for expiration apply:

@@ -48,10 +48,11 @@ pub(super) fn build(
         ),
     );
     let binding_store = Arc::new(PostgresBindingRepository::new(pool.clone()));
-    let secret_values = PostgresSecretValueResolver::with_reader(
+    let secret_values = PostgresSecretValueResolver::with_readers(
         pool.clone(),
         secret_protector.clone(),
         citadel_adapters::connectors::secret_reader()?,
+        Arc::new(citadel_adapters::connectors::RemoteReader::new()?),
     );
     let secrets = Arc::new(
         SecretService::new(binding_store, secret_protector.clone())

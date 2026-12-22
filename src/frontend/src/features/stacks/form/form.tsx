@@ -1,5 +1,5 @@
 import { CitadelIcons } from '@/lib/icons';
-import { Braces, Files, Folder, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
+import { Files, Folder, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import {
   normalizeGitPath,
   shortSha,
@@ -690,17 +690,6 @@ export const StackForm = ({
       general: defineSection<StackInput>({
         title: '',
         items: [
-          ...(mode === 'add'
-            ? [
-                resourceDetails({
-                  nameHint: 'Internal identifier for this workload.',
-                  namePlaceholder: 'stack-name',
-                  descriptionHint: 'Optional description of this workload.',
-                  tagsHint: 'Optional tags for filtering and grouping this stack.',
-                  disabled,
-                }),
-              ]
-            : []),
           defineField<StackInput, 'platformId'>({
             key: 'platformId',
             navigation: { icon: CitadelIcons.Platform },
@@ -713,7 +702,7 @@ export const StackForm = ({
                 ? 'Applied Stacks cannot move platforms in this release.'
                 : lockedPlatformType
                   ? `Select another ${lockedPlatformType === PlatformType.DockerSwarm ? 'Docker Swarm' : 'Docker Standalone'} platform.`
-                  : 'Select a Docker Standalone or Docker Swarm platform. The selected type is locked after creation.',
+                  : 'The platform type (Standalone or Swarm) is fixed after creation.',
             render: (value, set) => {
               return (
                 <ResourceSelectorField<PlatformView>
@@ -759,6 +748,14 @@ export const StackForm = ({
               );
             },
           }),
+          ...(mode === 'add'
+            ? [
+                resourceDetails({
+                  namePlaceholder: 'stack-name',
+                  disabled,
+                }),
+              ]
+            : []),
           defineField({
             label: 'Stack Source',
             key: 'stackSource',
@@ -1111,8 +1108,7 @@ export const StackForm = ({
                     requiresImageRegistry && !value
                       ? 'Select a container registry to enable image update notifications or automatic updates.'
                       : null,
-                  description:
-                    'Used for private image pulls and image update checks. Optional when deploying public images without image update checks.',
+                  description: 'Used to pull private images and check for updates.',
                   render: (val, set) => {
                     return (
                       <ResourceSelectorField
@@ -1129,43 +1125,35 @@ export const StackForm = ({
                           }))
                         }
                         placeholder="Select Container Registry"
-                        className="sm:min-w-100"
                       />
                     );
                   },
                 }),
-                defineGroupField<StackInput>({
+                defineField<StackInput, 'spec.buildImageBindings'>({
+                  key: 'spec.buildImageBindings',
                   id: 'build_image_bindings',
                   navigation: { icon: CitadelIcons.Build },
                   label: 'Build Images',
-                  title: 'Build Images',
-                  description:
-                    'Map Compose services to Citadel builds. When a mapped build succeeds, Citadel updates the service image reference and can redeploy that service.',
-                  items: [
-                    defineField<StackInput, 'spec.buildImageBindings'>({
-                      key: 'spec.buildImageBindings',
-                      label: 'Service Bindings',
-                      description: 'Use the exact Compose service name, then select the build that produces its image.',
-                      validate: validateStackBuildImageBindings,
-                      render: (value, set) => (
-                        <StackBuildImageBindingsField
-                          value={value}
-                          projects={buildProjects}
-                          isLoading={buildProjectsLoading}
-                          disabled={disabled}
-                          redeployEnabled={!duplicateFrom && automatedOperationsEnabled}
-                          onChange={(buildImageBindings) =>
-                            set((prev) => ({
-                              spec: {
-                                ...prev.spec!,
-                                buildImageBindings,
-                              },
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                  ],
+                  description: 'Use the latest successful build as a Compose service’s image.',
+                  validate: validateStackBuildImageBindings,
+                  render: (value, set) => (
+                    <StackBuildImageBindingsField
+                      value={value}
+                      projects={buildProjects}
+                      isLoading={buildProjectsLoading}
+                      disabled={disabled}
+                      automatedOperationsEnabled={automatedOperationsEnabled}
+                      duplicating={!!duplicateFrom}
+                      onChange={(buildImageBindings) =>
+                        set((prev) => ({
+                          spec: {
+                            ...prev.spec!,
+                            buildImageBindings,
+                          },
+                        }))
+                      }
+                    />
+                  ),
                 }),
                 defineField<StackInput, 'spec.updateBehavior'>({
                   key: 'spec.updateBehavior',
@@ -1204,48 +1192,56 @@ export const StackForm = ({
             Advanced: defineSection<StackInput>({
               title: 'Advanced',
               items: [
-                defineField<StackInput, 'spec.envFilePath'>({
-                  key: 'spec.envFilePath',
-                  navigation: { icon: Braces },
-                  label: 'Generated Env File Path',
-                  description:
-                    'Optional project-relative path for generated Bindings. Leave empty to keep the file private.',
-                  render: (value, set) => (
-                    <FieldInput
-                      value={value}
-                      onChange={(v) =>
-                        set((prev) => ({
-                          spec: {
-                            ...prev.spec!,
-                            $type: specTypeForSource(currentStackSource),
-                            envFilePath: v || null,
-                          } as StackSpec,
-                        }))
-                      }
-                      placeholder="Default generated path"
-                    />
-                  ),
-                }),
-                defineField<StackInput, 'spec.projectName'>({
-                  key: 'spec.projectName',
+                defineGroupField<StackInput>({
+                  id: 'compose-settings',
                   navigation: { icon: Folder },
-                  label: 'Project Name',
-                  description: 'Optional Docker Compose project name override.',
-                  disabled: isComposeImport,
-                  render: (value, set) => (
-                    <FieldInput
-                      value={value}
-                      onChange={(v) =>
-                        set((prev) => ({
-                          spec: {
-                            ...prev.spec!,
-                            projectName: v || null,
-                          },
-                        }))
-                      }
-                      placeholder="Optional project name"
-                    />
-                  ),
+                  label: 'Compose Settings',
+                  items: [
+                    defineField<StackInput, 'spec.envFilePath'>({
+                      key: 'spec.envFilePath',
+                      label: 'Generated env file path',
+                      description: 'Project-relative path. Leave blank to keep the file private.',
+                      render: (value, set) => (
+                        <FieldInput
+                          value={value}
+                          onChange={(v) =>
+                            set((prev) => ({
+                              spec: {
+                                ...prev.spec!,
+                                $type: specTypeForSource(currentStackSource),
+                                envFilePath: v || null,
+                              } as StackSpec,
+                            }))
+                          }
+                          id="spec.envFilePath"
+                          className="scroll-mt-24"
+                          placeholder="Default generated path"
+                        />
+                      ),
+                    }),
+                    defineField<StackInput, 'spec.projectName'>({
+                      key: 'spec.projectName',
+                      label: 'Project name',
+                      description: 'Override the default Compose project name.',
+                      disabled: isComposeImport,
+                      render: (value, set) => (
+                        <FieldInput
+                          value={value}
+                          onChange={(v) =>
+                            set((prev) => ({
+                              spec: {
+                                ...prev.spec!,
+                                projectName: v || null,
+                              },
+                            }))
+                          }
+                          id="spec.projectName"
+                          className="scroll-mt-24"
+                          placeholder="Optional project name"
+                        />
+                      ),
+                    }),
+                  ],
                 }),
                 ...(currentStackSource === StackSource.Git
                   ? [
@@ -1439,7 +1435,7 @@ export const StackForm = ({
         </AlertMessage>
       )}
       {isComposeImport && importDraft && !isNativeSwarmImport && (
-        <div className="flex items-start justify-between gap-4 rounded-md border px-3 py-3">
+        <div className="flex flex-col items-start gap-2 rounded-md border p-3">
           <div className="flex min-w-0 gap-3">
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0">
@@ -1453,6 +1449,7 @@ export const StackForm = ({
             </div>
           </div>
           <Switch
+            className="ml-7"
             checked={importSensitiveEnvironmentAsSecrets}
             onCheckedChange={updateSensitiveEnvironmentImport}
             aria-label="Import detected values as Citadel secrets"

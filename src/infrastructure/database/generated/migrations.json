@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "0dfb98c945869b4da25784557b791494d2b4cb1b2ff80d15060c21c76a119138"
+    "sha256": "9186243d1c8595ea8da11f6ce3240025c5bcaab932d7b45d48c1afc171250db1"
   },
   "migrations": [
     {
@@ -26,6 +26,14 @@
       "name": "viewer_binding_read",
       "file": "0003_viewer_binding_read.sql",
       "sha256": "7255e77166d7729e105c47847da048e48d91e29dfdc528e51bb97beebfe86fce",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0004",
+      "name": "external_secret_providers",
+      "file": "0004_external_secret_providers.sql",
+      "sha256": "dabe6466d1a2c59aabf1022aee01cade378230fff6df4cf477a5d8c9b4e024b7",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

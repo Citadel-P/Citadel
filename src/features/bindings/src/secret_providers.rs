@@ -1,19 +1,40 @@
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::BindingError;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TestSecretProviderInput {
-    pub credential_id: Option<Uuid>,
-    pub address: String,
-    pub mount_path: String,
-    pub token: Option<String>,
+use crate::ExternalReference;
+use citadel_credentials::{Material, Scope};
+
+pub enum TestSecretProviderInput {
+    Stored(Uuid),
+    New(Scope, Material),
+    Replacement {
+        credential_id: Uuid,
+        material: Material,
+        vault_scope: Option<Scope>,
+    },
 }
 
-#[derive(PartialEq)]
+/// Maximum resolved external bytes per execution, including repeated definitions.
+pub const MAX_PROVIDER_BYTES: usize = 16 * 1024 * 1024;
+
+pub trait ProviderReader: Send + Sync {
+    fn probe<'a>(
+        &'a self,
+        scope: &'a Scope,
+        material: &'a Material,
+    ) -> BoxFuture<'a, Result<SecretTestResult, crate::SecretValueError>>;
+    fn read<'a>(
+        &'a self,
+        scope: &'a Scope,
+        material: &'a Material,
+        keys: &'a [ExternalReference],
+    ) -> BoxFuture<'a, Result<Values, crate::SecretValueError>>;
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub struct VaultReference {
     pub credential_id: Uuid,
     pub external_path: String,
@@ -73,7 +94,7 @@ pub trait SecretProviderTester: Send + Sync {
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>>;
     fn test_external<'a>(
         &'a self,
-        input: &'a VaultReference,
+        input: &'a ExternalReference,
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>>;
 }
 

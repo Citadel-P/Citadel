@@ -20,12 +20,14 @@ export function Authentication({ resource, actions }: Props & { actions?: ReactN
   return (
     <div className="grid min-w-0 gap-4">
       <SectionHeader
-        icon={<MethodIcon />}
+        icon={<MethodIcon className="size-4 text-foreground" />}
         title={methodLabels[resource.method]}
         description={
           <span className="font-mono text-xs [overflow-wrap:anywhere]">
             <span className="sr-only">Destination </span>
-            {resource.destination}
+            {[resource.destination, resource.project, resource.environment, resource.config]
+              .filter(Boolean)
+              .join(' · ')}
             {resource.mountPath && ' · ' + resource.mountPath}
           </span>
         }

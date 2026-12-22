@@ -16,7 +16,7 @@ export function PageHeader({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-(--section-gap) sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex min-w-0 items-start gap-3">
+      <div className={description ? 'flex min-w-0 items-start gap-3' : 'flex min-w-0 items-center gap-3'}>
         {icon && (
           <span
             aria-hidden="true"

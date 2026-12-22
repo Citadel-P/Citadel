@@ -1,5 +1,5 @@
 use crate::api::resources::bindings::spec::ResourceBindingScope;
-use citadel_primitives::PatchField;
+use crate::api::resources::credentials::requests::CredentialMaterial;
 use citadel_primitives::ResourceType;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -37,15 +37,8 @@ pub enum BindingSourceInput {
         #[schema(write_only)]
         value: String,
     },
-    VaultKvV2 {
-        #[serde(rename = "credentialId")]
-        credential_id: Uuid,
-        #[serde(rename = "externalPath")]
-        external_path: String,
-        #[serde(rename = "externalKey")]
-        external_key: String,
-        #[serde(rename = "externalVersion")]
-        external_version: Option<i32>,
+    External {
+        reference: TestExternalSecretInput,
     },
 }
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -65,143 +58,204 @@ pub struct DeleteBinding {
     pub inherited: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExternalSecretInput {
     pub name: String,
-    pub credential_id: Uuid,
-    pub external_path: String,
-    pub external_key: String,
-    pub external_version: Option<i32>,
+    pub reference: TestExternalSecretInput,
 }
-
 impl From<ExternalSecretInput> for citadel_bindings::ExternalSecretInput {
-    fn from(value: ExternalSecretInput) -> Self {
+    fn from(v: ExternalSecretInput) -> Self {
         Self {
-            name: value.name,
-            credential_id: value.credential_id,
-            external_path: value.external_path,
-            external_key: value.external_key,
-            external_version: value.external_version,
+            name: v.name,
+            reference: v.reference.into(),
         }
     }
 }
 
-impl From<citadel_bindings::ExternalSecretInput> for ExternalSecretInput {
-    fn from(value: citadel_bindings::ExternalSecretInput) -> Self {
-        Self {
-            name: value.name,
-            credential_id: value.credential_id,
-            external_path: value.external_path,
-            external_key: value.external_key,
-            external_version: value.external_version,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Deserialize, utoipa::ToSchema)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExternalSecretPatch {
-    /// Current secret definition revision, including the linked credential.
     pub expected: String,
-    #[serde(default)]
     pub confirm_impact: bool,
     pub name: Option<String>,
-    pub credential_id: Option<Uuid>,
-    pub external_path: Option<String>,
-    pub external_key: Option<String>,
-    #[serde(default)]
-    #[schema(value_type = Option<i32>, required = false)]
-    pub external_version: PatchField<i32>,
+    #[serde(default, deserialize_with = "replacement")]
+    #[schema(value_type = TestExternalSecretInput, required = false)]
+    pub reference: Option<TestExternalSecretInput>,
 }
-
+fn replacement<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<TestExternalSecretInput>, D::Error> {
+    TestExternalSecretInput::deserialize(d).map(Some)
+}
 impl From<ExternalSecretPatch> for citadel_bindings::ExternalSecretPatch {
-    fn from(value: ExternalSecretPatch) -> Self {
+    fn from(v: ExternalSecretPatch) -> Self {
         Self {
-            name: value.name,
-            expected: value.expected,
-            confirm_impact: value.confirm_impact,
-            credential_id: value.credential_id,
-            external_path: value.external_path,
-            external_key: value.external_key,
-            external_version: value.external_version,
-        }
-    }
-}
-
-impl From<citadel_bindings::ExternalSecretPatch> for ExternalSecretPatch {
-    fn from(value: citadel_bindings::ExternalSecretPatch) -> Self {
-        Self {
-            name: value.name,
-            expected: value.expected,
-            confirm_impact: value.confirm_impact,
-            credential_id: value.credential_id,
-            external_path: value.external_path,
-            external_key: value.external_key,
-            external_version: value.external_version,
+            name: v.name,
+            expected: v.expected,
+            confirm_impact: v.confirm_impact,
+            reference: v.reference.map(Into::into),
         }
     }
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TestSecretProviderInput {
-    pub credential_id: Option<Uuid>,
-    pub address: String,
-    pub mount_path: String,
-    #[schema(write_only)]
-    pub token: Option<String>,
+#[serde(tag = "method", deny_unknown_fields)]
+pub enum ProviderSettings {
+    VaultKvV2 {
+        destination: String,
+        #[serde(rename = "mountPath")]
+        mount_path: String,
+    },
+    Infisical {
+        destination: String,
+        project: String,
+        environment: String,
+    },
+    Doppler {
+        project: String,
+        config: String,
+    },
+}
+impl From<ProviderSettings> for citadel_credentials::Scope {
+    fn from(s: ProviderSettings) -> Self {
+        use citadel_credentials::Method;
+        match s {
+            ProviderSettings::VaultKvV2 {
+                destination,
+                mount_path,
+            } => Self {
+                method: Method::VaultKvV2,
+                destination,
+                mount_path: Some(mount_path),
+                project: None,
+                environment: None,
+                config: None,
+            },
+            ProviderSettings::Infisical {
+                destination,
+                project,
+                environment,
+            } => Self {
+                method: Method::Infisical,
+                destination,
+                mount_path: None,
+                project: Some(project),
+                environment: Some(environment),
+                config: None,
+            },
+            ProviderSettings::Doppler { project, config } => Self {
+                method: Method::Doppler,
+                destination: "https://api.doppler.com".into(),
+                mount_path: None,
+                project: Some(project),
+                environment: None,
+                config: Some(config),
+            },
+        }
+    }
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum TestSecretProviderInput {
+    Stored {
+        #[serde(rename = "credentialId")]
+        credential_id: Uuid,
+    },
+    New {
+        scope: ProviderSettings,
+        material: CredentialMaterial,
+    },
+    Replacement {
+        #[serde(rename = "credentialId")]
+        credential_id: Uuid,
+        material: CredentialMaterial,
+        #[serde(rename = "vaultScope")]
+        vault_scope: Option<ProviderSettings>,
+    },
+}
 impl From<TestSecretProviderInput> for citadel_bindings::TestSecretProviderInput {
-    fn from(value: TestSecretProviderInput) -> Self {
-        Self {
-            credential_id: value.credential_id,
-            address: value.address,
-            mount_path: value.mount_path,
-            token: value.token,
-        }
-    }
-}
-
-impl From<citadel_bindings::TestSecretProviderInput> for TestSecretProviderInput {
-    fn from(value: citadel_bindings::TestSecretProviderInput) -> Self {
-        Self {
-            credential_id: value.credential_id,
-            address: value.address,
-            mount_path: value.mount_path,
-            token: value.token,
+    fn from(input: TestSecretProviderInput) -> Self {
+        match input {
+            TestSecretProviderInput::Stored { credential_id } => Self::Stored(credential_id),
+            TestSecretProviderInput::New { scope, material } => {
+                Self::New(scope.into(), material.into())
+            }
+            TestSecretProviderInput::Replacement {
+                credential_id,
+                material,
+                vault_scope,
+            } => Self::Replacement {
+                credential_id,
+                material: material.into(),
+                vault_scope: vault_scope.map(Into::into),
+            },
         }
     }
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TestExternalSecretInput {
-    pub credential_id: Uuid,
-    pub external_path: String,
-    pub external_key: String,
-    pub external_version: Option<i32>,
+#[serde(tag = "method", deny_unknown_fields)]
+pub enum TestExternalSecretInput {
+    VaultKvV2 {
+        #[serde(rename = "credentialId")]
+        credential_id: Uuid,
+        #[serde(rename = "externalPath")]
+        external_path: String,
+        #[serde(rename = "externalKey")]
+        external_key: String,
+        #[serde(rename = "externalVersion")]
+        external_version: Option<i32>,
+    },
+    Infisical {
+        #[serde(rename = "credentialId")]
+        credential_id: Uuid,
+        #[serde(rename = "externalPath", default = "root_folder")]
+        external_path: String,
+        #[serde(rename = "externalKey")]
+        external_key: String,
+    },
+    Doppler {
+        #[serde(rename = "credentialId")]
+        credential_id: Uuid,
+        #[serde(rename = "externalKey")]
+        external_key: String,
+    },
 }
-
-impl From<TestExternalSecretInput> for citadel_bindings::VaultReference {
-    fn from(value: TestExternalSecretInput) -> Self {
-        Self {
-            credential_id: value.credential_id,
-            external_path: value.external_path,
-            external_key: value.external_key,
-            external_version: value.external_version,
-        }
-    }
+fn root_folder() -> String {
+    "/".into()
 }
-
-impl From<citadel_bindings::VaultReference> for TestExternalSecretInput {
-    fn from(value: citadel_bindings::VaultReference) -> Self {
-        Self {
-            credential_id: value.credential_id,
-            external_path: value.external_path,
-            external_key: value.external_key,
-            external_version: value.external_version,
+impl From<TestExternalSecretInput> for citadel_bindings::ExternalReference {
+    fn from(input: TestExternalSecretInput) -> Self {
+        match input {
+            TestExternalSecretInput::VaultKvV2 {
+                credential_id,
+                external_path,
+                external_key,
+                external_version,
+            } => Self::VaultKvV2(citadel_bindings::VaultReference {
+                credential_id,
+                external_path,
+                external_key,
+                external_version,
+            }),
+            TestExternalSecretInput::Infisical {
+                credential_id,
+                external_path,
+                external_key,
+            } => Self::Infisical {
+                credential_id,
+                folder: external_path,
+                key: external_key,
+            },
+            TestExternalSecretInput::Doppler {
+                credential_id,
+                external_key,
+            } => Self::Doppler {
+                credential_id,
+                key: external_key,
+            },
         }
     }
 }

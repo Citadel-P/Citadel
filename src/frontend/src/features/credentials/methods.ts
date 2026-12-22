@@ -1,10 +1,10 @@
-import { Vault, FileKey, Globe, UserRound } from 'lucide-react';
+import { FileKey, Globe, UserRound } from 'lucide-react';
 import { CredentialMethod as Method } from '@/api/generated/api.types';
-import { CitadelIcons, DockerIcon, GitHubIcon } from '@/lib/icons';
+import { CitadelIcons, DockerIcon, GitHubIcon, secretProviderIcons } from '@/lib/icons';
 
 export const methods = {
   Git: [Method.Token, Method.Basic, Method.SshKey],
-  SecretProvider: [Method.VaultKvV2],
+  SecretProvider: [Method.VaultKvV2, Method.Infisical, Method.Doppler],
   Registry: [Method.DockerHub, Method.GitHub, Method.Custom],
 };
 export type Usage = keyof typeof methods;
@@ -25,7 +25,7 @@ export const usageOptions = [
   {
     value: 'SecretProvider',
     label: 'Secret Provider',
-    icon: Vault,
+    icon: CitadelIcons.Secret,
     description: 'Read external secrets during execution.',
   },
 ] as const;
@@ -33,6 +33,8 @@ export const usageOptions = [
 export const usageLabel = (usage: string) => usageOptions.find((option) => option.value === usage)?.label ?? usage;
 
 export const methodLabels: Record<Method, string> = {
+  Infisical: 'Infisical',
+  Doppler: 'Doppler',
   VaultKvV2: 'Vault / OpenBao · KV v2',
   Token: 'Access token',
   Basic: 'Username and password',
@@ -43,7 +45,7 @@ export const methodLabels: Record<Method, string> = {
 };
 
 export const methodIcons = {
-  VaultKvV2: Vault,
+  ...secretProviderIcons,
   Token: CitadelIcons.Credential,
   Basic: UserRound,
   SshKey: FileKey,
@@ -53,5 +55,11 @@ export const methodIcons = {
 };
 
 export function fixedHost(method: Method) {
-  return method === Method.DockerHub ? 'docker.io' : method === Method.GitHub ? 'ghcr.io' : undefined;
+  return method === Method.Doppler
+    ? 'https://api.doppler.com'
+    : method === Method.DockerHub
+      ? 'docker.io'
+      : method === Method.GitHub
+        ? 'ghcr.io'
+        : undefined;
 }

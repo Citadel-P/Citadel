@@ -1,0 +1,9 @@
+{{#models}}{{#model}}
+#[derive(serde::{{#vendorExtensions.x-request}}Serialize{{/vendorExtensions.x-request}}{{^vendorExtensions.x-request}}Deserialize{{/vendorExtensions.x-request}})]
+pub(crate) struct {{{classname}}}{{#vendorExtensions.x-request}}<'a>{{/vendorExtensions.x-request}} {
+{{#vars}}
+    #[serde(rename = "{{{baseName}}}")]
+    pub(crate) {{name}}: {{^required}}Option<{{/required}}{{{vendorExtensions.x-rust}}}{{^required}}>{{/required}},
+{{/vars}}
+}
+{{/model}}{{/models}}

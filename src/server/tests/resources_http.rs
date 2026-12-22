@@ -1024,7 +1024,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     let provider_id = provider["id"].as_str().unwrap();
     Box::pin(check_script_credentials(&app,&pool,identity.clone(),administrator.actor_id,credential_id,provider_id)).await;
     for uri in [
-        "/api/v1/credentials/vault-kv2/test",
+        "/api/v1/credentials/secret-provider/test",
         "/api/v1/resourceBindings/secrets/external/test",
     ] {
         assert_eq!(
@@ -1039,7 +1039,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
                 Method::POST,
                 uri,
                 Some(resource_actor.clone()),
-                Some(if uri.contains("/credentials/"){json!({"credentialId":provider_id,"address":"https://vault.example.test","mountPath":"secret"})}else{json!({"credentialId":provider_id,"externalPath":"a","externalKey":"b"})})
+                Some(if uri.contains("/credentials/"){json!({"kind":"Stored","credentialId":provider_id})}else{json!({"method":"VaultKvV2","credentialId":provider_id,"externalPath":"a","externalKey":"b"})})
             )
             .await
             .status(),
@@ -1061,9 +1061,9 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     let no_token = request(
         &app,
         Method::POST,
-        "/api/v1/credentials/vault-kv2/test",
+        "/api/v1/credentials/secret-provider/test",
         Some(administrator.clone()),
-        Some(json!({"address":"https://vault.example.test","mountPath":"secret"})),
+        Some(json!({"kind":"New","scope":{"method":"VaultKvV2","destination":"https://vault.example.test","mountPath":"secret"}})),
     )
     .await;
     assert_eq!(no_token.status(), StatusCode::BAD_REQUEST);
@@ -1073,7 +1073,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         "/api/v1/resourceBindings/secrets/external/test",
         Some(administrator.clone()),
         Some(
-            json!({"credentialId":Uuid::now_v7(),"externalPath":"apps/test","externalKey":"token"}),
+            json!({"method":"VaultKvV2","credentialId":Uuid::now_v7(),"externalPath":"apps/test","externalKey":"token"}),
         ),
     )
     .await;
@@ -1100,10 +1100,10 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         Some(administrator.clone()),
         Some(json!({
             "name":format!("EXTERNAL_{suffix}").to_uppercase(),
-            "credentialId":provider_id,
+            "reference":{"method":"VaultKvV2","credentialId":provider_id,
             "externalPath":"services/citadel",
             "externalKey":"token",
-            "externalVersion":3
+            "externalVersion":3}
         })),
     )
     .await;
@@ -1121,7 +1121,19 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
     }
     let substituted=request(&app,Method::POST,"/api/v1/resourceBindings/secrets/external/test",Some(administrator.clone()),Some(json!({"secretId":external_secret_id,"externalPath":"changed"}))).await;
     assert_eq!(substituted.status(),StatusCode::BAD_REQUEST);
-    let unconfirmed=request(&app,Method::PATCH,&format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),Some(administrator.clone()),Some(json!({"externalKey":"different","expected":external_secret["revision"]}))).await;
+    let null_reference = request(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),
+        Some(administrator.clone()),
+        Some(json!({
+            "reference": null,
+            "confirmImpact": true,
+            "expected": external_secret["revision"]
+        })),
+    ).await;
+    assert_eq!(null_reference.status(), StatusCode::BAD_REQUEST);
+    let unconfirmed=request(&app,Method::PATCH,&format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),Some(administrator.clone()),Some(json!({"confirmImpact":false,"reference":{"method":"VaultKvV2","credentialId":provider_id,"externalPath":"services/citadel","externalKey":"different","externalVersion":3},"expected":external_secret["revision"]}))).await;
     assert_eq!(unconfirmed.status(),StatusCode::CONFLICT);
     Box::pin(check_build_usage(&pool, administrator.actor_id, repository_uuid, internal_secret_id)).await;
     Box::pin(check_backup_secret_guards(&app, &pool, &administrator, internal_secret_id, &external_secret, &provider)).await;
@@ -1130,7 +1142,7 @@ async fn metadata_endpoints_enforce_authorization_and_persist_complete_lifecycle
         Method::PATCH,
         &format!("/api/v1/resourceBindings/secrets/external/{external_secret_id}"),
         Some(administrator.clone()),
-        Some(json!({"externalKey":"rotated-token","confirmImpact":true,"expected":external_secret["revision"]})),
+        Some(json!({"reference":{"method":"VaultKvV2","credentialId":provider_id,"externalPath":"services/citadel","externalKey":"rotated-token","externalVersion":3},"confirmImpact":true,"expected":external_secret["revision"]})),
     )
     .await;
     assert_eq!(external_secret_patch.status(), StatusCode::OK);
@@ -1547,7 +1559,7 @@ async fn check_backup_secret_guards(
             ),
             (
                 format!("{secrets}/external/{key}"),
-                json!({"expected":external["revision"],"confirmImpact":true,"externalKey":"blocked"}),
+                json!({"expected":external["revision"],"confirmImpact":true,"reference":{"method":"VaultKvV2","credentialId":provider["id"],"externalPath":"services/citadel","externalKey":"blocked","externalVersion":3}}),
             ),
         ] {
             let response =
@@ -1699,7 +1711,7 @@ async fn check_global_binding_roles(
             ),
             (
                 "/api/v1/resourceBindings/secrets/external/test",
-                json!({"credentialId":provider_id,"externalPath":"a","externalKey":"b"}),
+                json!({"method":"VaultKvV2","credentialId":provider_id,"externalPath":"a","externalKey":"b"}),
             ),
         ] {
             let response =

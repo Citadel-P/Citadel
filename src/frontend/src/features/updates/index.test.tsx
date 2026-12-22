@@ -244,10 +244,9 @@ it('saves frequency separately, preserves it when disabled, and still allows man
     }),
   );
   const { user } = renderCitadel(<UpdatesPage />, { route: '/updates/config' });
-  const frequency = await screen.findByRole('combobox', { name: 'Frequency' });
-  expect(frequency).toHaveTextContent('Every 6 hours');
+  const frequency = await screen.findByRole('radio', { name: 'Every 12 hours' });
+  expect(screen.getByRole('radio', { name: 'Every 6 hours' })).toBeChecked();
   await user.click(frequency);
-  await user.click(screen.getByRole('option', { name: 'Every 12 hours' }));
   expect(patch).not.toHaveBeenCalled();
   await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   await waitFor(() => expect(patch).toHaveBeenCalledWith({ updateCheckIntervalHours: 12 }));
@@ -479,9 +478,8 @@ it('keeps failed Agent schedule edits without resaving successful Core settings'
     }),
   );
   const { user } = renderCitadel(<UpdatesPage />, { route: '/updates/config' });
-  const frequency = await screen.findByRole('combobox', { name: 'Frequency' });
+  const frequency = await screen.findByRole('radio', { name: 'Every 12 hours' });
   await user.click(frequency);
-  await user.click(screen.getByRole('option', { name: 'Every 12 hours' }));
   const enabled = await screen.findByRole('switch', { name: 'Scheduled updates enabled' });
   await waitFor(() => expect(enabled).toBeEnabled());
   await user.click(enabled);

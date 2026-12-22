@@ -27,9 +27,11 @@ For example, if `octocat` created the token for `ghcr.io/acme/api`, enter `octoc
 
 Prefer HTTPS. Explicit HTTP destinations transmit credentials without encryption. Confirm the warning when creating the credential or replacing its login material. Never put secrets in a URL, name, description or tag.
 
+The **Add Credential** page saves a draft in this browser for your account and Citadel server. After a reload, review the restored name, description, tags, method, destination and provider settings. Re-enter the login details, including any client ID, and confirm any HTTP warning again. Creating the credential or selecting **Discard draft** clears the draft. Inline creation and replacement dialogs do not save drafts.
+
 ## Connect Vault or OpenBao
 
-Select **Add Credential → Resource type → Secret Provider**. Citadel uses **Vault / OpenBao · KV v2**. Enter the base URL, including any reverse proxy prefix, the mount path (for example `secret`) and a token with read access to the required records. Configure a separate credential for each mount.
+Select **Add Credential → Resource type → Secret Provider**. Choose **Vault / OpenBao · KV v2**. Enter the base URL, including any reverse proxy prefix, the mount path (for example `secret`) and a token with read access to the required records. Configure a separate credential for each mount.
 
 **Test connection** checks token lookup when available. A reachable server may restrict token lookup. Use **Test access** in [Bindings](/guides/variables-and-secrets) to check a particular reference. Saving does not require the server to be online.
 
@@ -37,9 +39,28 @@ The usage count represents visible secret definitions. A single definition can s
 
 If an active or archived backup repository uses a secret from this credential, Citadel blocks endpoint and mount changes. You can still rotate the token. Make sure the new token can read the same secrets.
 
+## Connect Infisical or Doppler
+
+Select **Add Credential → Resource type → Secret Provider** and choose the method. You can also use **Connect secret provider** from a binding. Saving validates the settings locally, even when the provider is offline.
+
+| Method | Destination and scope | Write-only login |
+| --- | --- | --- |
+| Infisical | HTTPS base URL such as `https://app.infisical.com`, `https://eu.infisical.com` or `https://example.org/infisical`, project ID and environment slug | Universal Auth client ID and client secret for a machine identity with read access to the required folders and keys |
+| Doppler | Fixed `https://api.doppler.com`, project identifier and config name | Read-only Service Token for that config. Personal, CLI and service-account tokens are unsupported. |
+
+Core appends `/api` to an Infisical base. Use a simple proxy path such as `/infisical`. Leave out the `/api` suffix, percent escapes, credentials, query strings and fragments. Use a certificate trusted by Core. Core does not follow redirects.
+
+**Test connection** checks authentication. Infisical verifies the client ID and client secret at login. A valid login can succeed even if the project ID or environment slug is wrong. Use **Test access** on a binding to verify the project, environment, folder and key.
+
+Testing a new login requires global Credential Write and Manage Credentials. Testing a replacement requires Write and Manage Credentials on that credential. In the replacement dialog, leave both Infisical fields empty to test the saved login, or fill in both to test a replacement. Testing the saved login requires Read and Use.
+
+A scoped Doppler token may not support identity lookup. Use **Test access** on a [binding](/guides/variables-and-secrets) to check a specific key and its scope. Neither test saves changes or displays a value.
+
+Use **Replace credential material** to rotate a login within the same scope. For Infisical, provide both login fields. To change the endpoint, project, environment or config, create another credential and explicitly switch the reference. Verify every consumer before retiring the old login.
+
 ## Access and delegation
 
-Read lets you see safe metadata and the linked resources you can read. A new credential requires global Write. Attaching one requires Write on the target and Read plus Use on the credential. Choosing a new Vault path also requires global Binding Write. Reusing an existing secret requires a grant for the target. An existing association can appear as **Existing credential** when you cannot inspect it.
+Read lets you see safe metadata and the linked resources you can read. A new credential requires global Write. Attaching one requires Write on the target and Read plus Use on the credential. Choosing a new provider key also requires global Binding Write. Reusing an existing secret requires a grant for the target. An existing association can appear as **Existing credential** when you cannot inspect it.
 
 Access to a configured resource can allow operations through its saved login. For example, someone authorized to publish through a Build can use the selected Registry's push rights. Review access to publisher Registries independently of Credential permissions.
 

@@ -78,12 +78,16 @@ impl From<citadel_bindings::SecretDeliveryMode> for SecretDeliveryMode {
 pub enum SecretProviderType {
     InternalEncrypted,
     VaultCompatibleKvV2,
+    Infisical,
+    Doppler,
 }
 
 impl From<SecretProviderType> for citadel_bindings::SecretProviderType {
     fn from(value: SecretProviderType) -> Self {
         match value {
             SecretProviderType::InternalEncrypted => Self::InternalEncrypted,
+            SecretProviderType::Infisical => Self::Infisical,
+            SecretProviderType::Doppler => Self::Doppler,
             SecretProviderType::VaultCompatibleKvV2 => Self::VaultCompatibleKvV2,
         }
     }
@@ -93,6 +97,8 @@ impl From<citadel_bindings::SecretProviderType> for SecretProviderType {
     fn from(value: citadel_bindings::SecretProviderType) -> Self {
         match value {
             citadel_bindings::SecretProviderType::InternalEncrypted => Self::InternalEncrypted,
+            citadel_bindings::SecretProviderType::Infisical => Self::Infisical,
+            citadel_bindings::SecretProviderType::Doppler => Self::Doppler,
             citadel_bindings::SecretProviderType::VaultCompatibleKvV2 => Self::VaultCompatibleKvV2,
         }
     }

@@ -1,9 +1,11 @@
+import { toast } from 'sonner';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { ResourceFormView } from '@/pages/resource-form-view';
 import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { server } from '@/test/server';
+import { scopedDraftKey } from '@/lib/form-drafts';
 import { CredentialMethod, RegistryKind, type AuthorizedCredentialView } from '@/api/generated/api.types';
 import { CredentialForm } from './form';
 import { ResourceTabs } from '@/components/custom/resource-tabs';
@@ -418,6 +420,65 @@ it('disables both Create Credential buttons for invalid credentials on the resou
   expect(screen.queryByRole('button', { name: 'Review errors' })).toBeNull();
 });
 
+const draftAuth = { accessToken: `header.${btoa(JSON.stringify({ sub: 'credential-author' }))}.signature` };
+const draftKey = scopedDraftKey('credential:new', draftAuth.accessToken, 'http://localhost')!;
+
+it('restores Infisical settings after reload and requires a fresh login', async () => {
+  const renderForm = () => renderCitadel(<CredentialForm mode="add" />, { auth: draftAuth });
+  const { user, unmount } = renderForm();
+  await user.type(screen.getByLabelText('Name'), 'payments');
+  await user.type(screen.getByLabelText('Description'), 'API login');
+  await user.click(screen.getByRole('combobox', { name: 'Resource type' }));
+  await user.click(screen.getByRole('option', { name: /Secret Provider/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Method' }));
+  await user.click(screen.getByRole('option', { name: 'Infisical' }));
+  await user.type(screen.getByLabelText('Destination'), 'https://identity.test');
+  await user.type(screen.getByLabelText('Project ID'), 'payments-id');
+  await user.type(screen.getByLabelText('Environment slug'), 'dev');
+  await user.type(screen.getByLabelText('Client ID'), 'client-sentinel');
+  await user.type(screen.getByLabelText('Client secret'), 'secret-sentinel');
+  expect(screen.getByRole('button', { name: 'Test connection' })).toBeEnabled();
+  const stored = localStorage.getItem(draftKey)!;
+  expect(stored).not.toContain('sentinel');
+  expect(stored).not.toContain('loginReady');
+  unmount();
+
+  const restored = renderForm();
+  expect(await screen.findByText(/Restored your settings/)).toBeVisible();
+  expect(screen.getByLabelText('Name')).toHaveValue('payments');
+  expect(screen.getByLabelText('Description')).toHaveValue('API login');
+  expect(screen.getByLabelText('Destination')).toHaveValue('https://identity.test');
+  expect(screen.getByLabelText('Project ID')).toHaveValue('payments-id');
+  expect(screen.getByLabelText('Environment slug')).toHaveValue('dev');
+  expect(screen.getByLabelText('Client ID')).toHaveValue('');
+  expect(screen.getByLabelText('Client secret')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
+  await restored.user.click(screen.getByRole('button', { name: 'Discard draft' }));
+  expect(localStorage.getItem(draftKey)).toBeNull();
+  expect(screen.getByLabelText('Name')).toHaveValue('');
+  expect(screen.getByLabelText('Access token')).toHaveValue('');
+});
+
+it('excludes embedded logins and requires HTTP confirmation again after reload', async () => {
+  const renderForm = () => renderCitadel(<CredentialForm mode="add" />, { auth: draftAuth });
+  const { user, unmount } = renderForm();
+  const destination = screen.getByLabelText('Destination');
+  await user.type(destination, 'https://private-sentinel@host.test');
+  expect(localStorage.getItem(draftKey)).toBeNull();
+  await user.clear(destination);
+  await user.type(destination, 'http://git.test');
+  await user.click(screen.getByRole('checkbox', { name: /HTTP sends credentials/ }));
+  expect(JSON.parse(localStorage.getItem(draftKey)!).update).toEqual({ destination: 'http://git.test' });
+  unmount();
+
+  const restored = renderForm();
+  expect(await screen.findByRole('checkbox', { name: /HTTP sends credentials/ })).not.toBeChecked();
+  await restored.user.type(screen.getByLabelText('Access token'), 'new-secret');
+  await restored.user.click(screen.getByRole('button', { name: 'Discard draft' }));
+  expect(screen.getByLabelText('Access token')).toHaveValue('');
+});
+
 it('retries standalone creation privately after a failed request', async () => {
   const created = vi.fn();
   let attempts = 0;
@@ -427,7 +488,7 @@ it('retries standalone creation privately after a failed request', async () => {
       ++attempts === 1 ? new HttpResponse(null, { status: 409 }) : HttpResponse.json(resource),
     ),
   );
-  const { user, queryClient } = renderCitadel(<CredentialForm mode="add" onCreated={created} />);
+  const { user, queryClient } = renderCitadel(<CredentialForm mode="add" onCreated={created} />, { auth: draftAuth });
   expect(screen.getByRole('heading', { name: 'Credential details' })).toBeVisible();
   await user.type(screen.getByLabelText('Name'), 'git-login');
   await user.type(screen.getByLabelText('Destination'), resource.destination);
@@ -437,9 +498,12 @@ it('retries standalone creation privately after a failed request', async () => {
   await waitFor(() => expect(submit).toBeEnabled());
   expect(attempts).toBe(1);
   expect(created).not.toHaveBeenCalled();
+  expect(localStorage.getItem(draftKey)).toContain('git-login');
+  expect(localStorage.getItem(draftKey)).not.toContain('retry-sentinel');
   expect(screen.getByLabelText('Access token')).toHaveValue('retry-sentinel');
   await user.click(submit);
   await waitFor(() => expect(created).toHaveBeenCalledOnce());
+  await waitFor(() => expect(localStorage.getItem(draftKey)).toBeNull());
   expect(screen.getByLabelText('Access token')).toHaveValue('');
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   expect(
@@ -689,10 +753,10 @@ it('keeps optional credential details when collapsed and blocks an overlong desc
   );
 });
 
-it('offers one fixed Vault method and probes a candidate without caching its token', async () => {
+it('defaults to Vault and probes a candidate without caching its token', async () => {
   const probe = vi.fn();
   server.use(
-    http.post('*/api/v1/credentials/vault-kv2/test', async ({ request }) => {
+    http.post('*/api/v1/credentials/secret-provider/test', async ({ request }) => {
       probe(await request.json());
       return HttpResponse.json({ success: true, message: 'Token verified.' });
     }),
@@ -700,17 +764,16 @@ it('offers one fixed Vault method and probes a candidate without caching its tok
   const { user, queryClient } = renderCitadel(<CredentialForm mode="add" />);
   await user.click(screen.getByRole('combobox', { name: 'Resource type' }));
   await user.click(screen.getByRole('option', { name: /Secret Provider/ }));
-  expect(screen.queryByRole('combobox', { name: 'Method' })).toBeNull();
-  expect(screen.getByText('Vault / OpenBao · KV v2')).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Method' })).toHaveTextContent('Vault / OpenBao · KV v2');
   expect(screen.getByRole('textbox', { name: 'Mount path' })).toHaveValue('secret');
   await user.type(screen.getByPlaceholderText('https://vault.example.com'), 'https://vault.test');
   await user.type(screen.getByLabelText('Vault token'), 'private-sentinel');
   await user.click(screen.getByRole('button', { name: 'Test connection' }));
   await waitFor(() =>
     expect(probe).toHaveBeenCalledWith({
-      address: 'https://vault.test',
-      mountPath: 'secret',
-      token: 'private-sentinel',
+      kind: 'New',
+      scope: { method: 'VaultKvV2', destination: 'https://vault.test', mountPath: 'secret' },
+      material: { secret: 'private-sentinel' },
     }),
   );
   expect(
@@ -737,4 +800,133 @@ it('requires acknowledgement before replacing a token on the same HTTP Vault end
   expect(save).toBeDisabled();
   await user.click(screen.getByRole('checkbox', { name: /HTTP sends credentials/ }));
   expect(save).toBeEnabled();
+});
+
+it('drops private fields and scope when switching the inline provider method', async () => {
+  const { user } = renderCitadel(<CredentialForm mode="add" inline usage="SecretProvider" onCreated={vi.fn()} />);
+  const choose = async (name: string) => {
+    await user.click(screen.getByRole('combobox', { name: 'Method' }));
+    await user.click(screen.getByRole('option', { name }));
+  };
+  await choose('Infisical');
+  await user.type(screen.getByLabelText('Project ID'), 'payments');
+  await user.type(screen.getByLabelText('Environment slug'), 'prod');
+  await user.type(screen.getByLabelText('Client ID'), 'fixture-identity');
+  await user.type(screen.getByLabelText('Client secret'), 'fixture-secret');
+  await choose('Doppler');
+  expect(screen.getByLabelText('Project')).toHaveValue('');
+  expect(screen.getByLabelText('Service Token')).toHaveValue('');
+  expect(screen.queryByLabelText('Client ID')).toBeNull();
+  expect(screen.getByLabelText('Destination')).toHaveValue('https://api.doppler.com');
+  await choose('Infisical');
+  expect(screen.getByLabelText('Client ID')).toHaveValue('');
+  expect(screen.getByLabelText('Environment slug')).toHaveValue('');
+});
+
+it('shows an error when the provider rejects the login in a successful HTTP response', async () => {
+  server.use(
+    http.post('*/api/v1/credentials/secret-provider/test', () =>
+      HttpResponse.json({ success: false, message: 'Authentication failed.' }),
+    ),
+  );
+  const error = vi.spyOn(toast, 'error');
+  try {
+    const { user } = renderCitadel(
+      <CredentialForm mode="add" usage="SecretProvider" method={CredentialMethod.Infisical} />,
+    );
+    await user.type(screen.getByPlaceholderText('https://app.infisical.com'), 'https://identity.test');
+    await user.type(screen.getByLabelText('Project ID'), 'payments');
+    await user.type(screen.getByLabelText('Environment slug'), 'prod');
+    await user.type(screen.getByLabelText('Client ID'), 'fixture-identity');
+    await user.type(screen.getByLabelText('Client secret'), 'invalid');
+    await user.click(screen.getByRole('button', { name: 'Test connection' }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('Authentication failed.'));
+  } finally {
+    error.mockRestore();
+  }
+});
+
+it('never tests stored material while the Infisical replacement is partially filled', async () => {
+  const credential: AuthorizedCredentialView = {
+    ...resource,
+    usage: 'SecretProvider',
+    method: CredentialMethod.Infisical,
+    destination: 'https://identity.test',
+    project: 'payments',
+    environment: 'prod',
+  };
+  const probe = vi.fn();
+  server.use(
+    http.post('*/api/v1/credentials/secret-provider/test', async ({ request }) => {
+      probe(await request.json());
+      return HttpResponse.json({ success: true, message: 'Verified.' });
+    }),
+  );
+  const { user } = renderCitadel(<CredentialForm mode="replace" resource={credential} onClose={vi.fn()} />);
+  const button = screen.getByRole('button', { name: 'Test connection' });
+  const identity = screen.getByLabelText('Client ID');
+  const secret = screen.getByLabelText('Client secret');
+  expect(button).toBeEnabled();
+  await user.type(identity, 'replacement');
+  expect(button).toBeDisabled();
+  await user.clear(identity);
+  await user.type(secret, 'fixture');
+  expect(button).toBeDisabled();
+  await user.type(identity, 'replacement');
+  await user.click(button);
+  await waitFor(() =>
+    expect(probe).toHaveBeenCalledWith({
+      kind: 'Replacement',
+      credentialId: credential.id,
+      material: { username: 'replacement', secret: 'fixture' },
+    }),
+  );
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.clear(identity);
+  await user.clear(secret);
+  await user.click(button);
+  await waitFor(() => expect(probe).toHaveBeenLastCalledWith({ kind: 'Stored', credentialId: credential.id }));
+});
+
+it('discards late connection errors when credential access changes', async () => {
+  const credential: AuthorizedCredentialView = {
+    ...resource,
+    usage: 'SecretProvider',
+    method: CredentialMethod.Doppler,
+    destination: 'https://api.doppler.com',
+    project: 'payments',
+    config: 'prod',
+  };
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = vi.fn();
+  const error = vi.spyOn(toast, 'error');
+  server.use(
+    http.post('*/api/v1/credentials/secret-provider/test', async () => {
+      started();
+      await pending;
+      return HttpResponse.json({ status: 403 }, { status: 403 });
+    }),
+  );
+  const form = (canUse: boolean) => (
+    <CredentialForm mode="replace" resource={{ ...credential, canUse }} onClose={vi.fn()} />
+  );
+  const { user, rerender } = renderCitadel(form(true));
+  const test = screen.getByRole('button', { name: 'Test connection' });
+  try {
+    await user.click(test);
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    rerender(form(false));
+    rerender(form(true));
+    release();
+    await waitFor(() => expect(test).toBeEnabled());
+    expect(error).not.toHaveBeenCalled();
+    await user.click(test);
+    await waitFor(() => expect(error).toHaveBeenCalledOnce());
+  } finally {
+    release();
+    error.mockRestore();
+  }
 });

@@ -5,8 +5,9 @@ import { toast } from 'sonner';
 import { UserTheme } from '@/api/generated/api.types';
 import { useApiClientContext } from '@/api/api-client-context';
 import { useAuthContext } from '@/features/auth/auth-context';
+import { useSaveConfirmation } from '@/hooks/useSaveConfirmation';
 import { useRead } from '@/lib/hooks';
-import { AppearanceContext, PreferencesUserContext } from './appearance-context';
+import { AppearanceContext, PreferencesUserContext, type AppearanceField } from './appearance-context';
 import { DEFAULT_APPEARANCE, appearanceFromProfile, appearancePatch } from './appearance-config';
 import { applyAppearanceToDocument, SYSTEM_MODE_QUERY } from './apply-appearance';
 import { readAppearance, readBootstrapAppearance, setAppearanceUser, writeAppearance } from './appearance-storage';
@@ -15,6 +16,7 @@ import type { AppearancePreferences } from './appearance-types';
 type Session = {
   userId?: string;
   pending: Partial<AppearancePreferences>;
+  lastEdit?: AppearanceField;
   saving: boolean;
   edited: boolean;
   controller: AbortController;
@@ -31,6 +33,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       return undefined;
     }
   }, [accessToken, isAuthenticated]);
+  const [savedField, setSaved] = useSaveConfirmation<AppearanceField>();
   const [preferences, setPreferences] = useState(readBootstrapAppearance);
   const current = useRef(preferences);
   const session = useRef<Session>({
@@ -51,12 +54,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     if (!isAuthReady) return;
     session.current.controller.abort();
     session.current = { userId, pending: {}, saving: false, edited: false, controller: new AbortController() };
+    setSaved(false);
     setAppearanceUser(userId);
     // Account changes must replace the cached appearance before the next paint.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     apply(readAppearance(userId), userId);
     return () => session.current.controller.abort();
-  }, [userId, isAuthReady, apply]);
+  }, [userId, isAuthReady, apply, setSaved]);
   useEffect(() => {
     if (query.data && userId && !session.current.edited) apply(appearanceFromProfile(query.data.data), userId);
   }, [query.data, userId, apply]);
@@ -72,15 +76,17 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, [preferences, systemDark]);
 
   const update = useCallback(
-    (patch: Partial<AppearancePreferences>) => {
+    (field: AppearanceField, patch: Partial<AppearancePreferences>) => {
       const active = session.current;
       const changed = Object.entries(patch).some(
         ([key, value]) => current.current[key as keyof AppearancePreferences] !== value,
       );
       if (!changed) return;
+      setSaved(false);
       apply({ ...current.current, ...patch }, active.userId);
       active.edited = true;
       if (!active.userId) return;
+      active.lastEdit = field;
       Object.assign(active.pending, patch);
       if (active.saving) return;
       active.saving = true;
@@ -107,6 +113,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
           }
           if (session.current === active) {
             active.edited = false;
+            setSaved(active.lastEdit ?? field);
             // A read started before the patch cannot acknowledge the saved preferences.
             void queryClient.cancelQueries({ queryKey: ['getProfilePreferences'] });
             void queryClient.invalidateQueries({ queryKey: ['getProfilePreferences'] });
@@ -116,23 +123,25 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
         }
       })();
     },
-    [apiClient, apply, queryClient],
+    [apiClient, apply, queryClient, setSaved],
   );
   const value = useMemo(
     () => ({
       preferences,
+      savedField,
       effectiveMode: (preferences.mode === UserTheme.Dark || (preferences.mode === UserTheme.System && systemDark)
         ? 'dark'
         : 'light') as 'light' | 'dark',
-      setMode: (mode: AppearancePreferences['mode']) => update({ mode }),
-      setColor: (color: AppearancePreferences['color']) => update({ color }),
-      setFont: (font: AppearancePreferences['font']) => update({ font }),
-      setRadius: (radius: AppearancePreferences['radius']) => update({ radius }),
-      setContentLayout: (contentLayout: AppearancePreferences['contentLayout']) => update({ contentLayout }),
-      setDensity: (density: AppearancePreferences['density']) => update({ density }),
-      resetAppearance: () => update(DEFAULT_APPEARANCE),
+      setMode: (mode: AppearancePreferences['mode']) => update('mode', { mode }),
+      setColor: (color: AppearancePreferences['color']) => update('color', { color }),
+      setFont: (font: AppearancePreferences['font']) => update('font', { font }),
+      setRadius: (radius: AppearancePreferences['radius']) => update('radius', { radius }),
+      setContentLayout: (contentLayout: AppearancePreferences['contentLayout']) =>
+        update('contentLayout', { contentLayout }),
+      setDensity: (density: AppearancePreferences['density']) => update('density', { density }),
+      resetAppearance: () => update('reset', DEFAULT_APPEARANCE),
     }),
-    [preferences, systemDark, update],
+    [preferences, savedField, systemDark, update],
   );
   return (
     <PreferencesUserContext.Provider value={userId}>

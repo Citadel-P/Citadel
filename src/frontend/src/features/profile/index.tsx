@@ -1,184 +1,45 @@
-import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { Timestamp } from '@/components/custom/timestamp';
+import { useContext } from 'react';
 import { AppContent } from '@/components/custom/app-content';
-import { CurrentProfileView, ProfileResourceInfo } from '@/api/generated/api.types';
 import { PageHeader } from '@/components/custom/page-header';
-import { OverflowCountBadge } from '@/components/custom/common';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import { useRead } from '@/lib/hooks';
-import { CalendarClock, Mail, ShieldCheck, Users } from 'lucide-react';
-import { ReactNode, useContext, useId, useState } from 'react';
+import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { PreferencesUserContext } from '@/lib/appearance/appearance-context';
-import { ProfileForm } from './profile-form';
-import { getInitials, ProfileDateFormatter } from './utils';
+import { useRead } from '@/lib/hooks';
+import { CitadelIcons } from '@/lib/icons';
+import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { ResourceSkeleton } from '@/pages/resource-skeleton';
+import { ProfileForm } from './profile-form';
 
 export default function ProfilePage() {
   const profileQuery = useRead('getCurrentProfile');
   const cacheRevision = useContext(PreferencesUserContext);
   const preferencesQuery = useRead('getProfilePreferences', undefined, { cacheRevision });
-
-  const profile = profileQuery.data?.data;
-  const preferences = preferencesQuery.data?.data;
   const formatDate = useProfileDateTimeFormatter();
+  const profile = profileQuery.data?.data;
 
-  if (profileQuery.isLoading || preferencesQuery.isLoading) {
-    return <ResourceSkeleton variant="profile" />;
-  }
-
-  if (!profile) {
-    return <AppContent className="text-sm text-muted-foreground">Profile is not available.</AppContent>;
-  }
+  if (profileQuery.isLoading || preferencesQuery.isLoading) return <ResourceSkeleton variant="profile" />;
 
   return (
     <AppContent className="space-y-(--section-gap)">
-      <AccountHeader profile={profile} formatDate={formatDate} />
-      <ProfileForm profile={profile} preferences={preferences} formatDate={formatDate} />
-    </AppContent>
-  );
-}
-
-function AccountHeader({ profile, formatDate }: { profile: CurrentProfileView; formatDate: ProfileDateFormatter }) {
-  return (
-    <header className="flex flex-col gap-(--section-gap) rounded-lg border bg-card p-(--surface-padding) shadow-xs lg:flex-row lg:items-center lg:justify-between">
       <PageHeader
-        title={profile.displayName}
-        status={
-          <>
-            <Badge variant="secondary" className="min-h-6 leading-4 bg-accent/60 border-none">
-              {profile.authentication.label}
-            </Badge>
-            {profile.authentication.oidcProviderName && (
-              <Badge variant="secondary" className="min-h-6 max-w-full leading-4 bg-accent/60 border-none">
-                <span className="truncate">{profile.authentication.oidcProviderName}</span>
-              </Badge>
-            )}
-          </>
-        }
-        description={
-          <span className="flex min-w-0 items-center gap-2">
-            <Mail className="size-3.5 shrink-0" />
-            <span className="truncate">{profile.email}</span>
-          </span>
-        }
-        icon={<span className="text-sm font-semibold">{getInitials(profile.displayName)}</span>}
+        title="My profile"
+        icon={<CitadelIcons.User />}
+        description="Review your access, customize Citadel, and manage sign-in security."
       />
-
-      <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-[1fr_1fr_auto] lg:min-w-100">
-        <HeaderMembership
-          icon={<ShieldCheck className="size-3.5" />}
-          label="Roles"
-          description="Roles assigned directly to you."
-          items={profile.directRoles}
+      {profile ? (
+        <ProfileForm
+          key={profile.id}
+          profile={profile}
+          preferences={preferencesQuery.data?.data}
+          preferencesError={preferencesQuery.isError ? preferencesQuery : undefined}
+          formatDate={formatDate}
         />
-        <HeaderMembership
-          icon={<Users className="size-3.5" />}
-          label="Teams"
-          description="Teams you're a member of."
-          items={profile.teams}
+      ) : (
+        <ResourceReadError
+          error={profileQuery.error}
+          refetch={profileQuery.refetch}
+          isFetching={profileQuery.isFetching}
         />
-        <HeaderFact
-          icon={<CalendarClock className="size-3.5" />}
-          className="col-span-2 sm:col-span-1"
-          label="Created"
-          value={<Timestamp value={profile.createdAt} formatDateTime={formatDate} />}
-        />
-      </div>
-    </header>
-  );
-}
-
-function HeaderMembership({
-  icon,
-  label,
-  description,
-  items,
-}: {
-  icon: ReactNode;
-  label: string;
-  description: string;
-  items: ProfileResourceInfo[];
-}) {
-  const [open, setOpen] = useState(false);
-  const contentId = useId();
-  const first = items[0];
-  const remaining = items.length - 1;
-
-  return (
-    <div className="min-w-0 border-l pl-3">
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        {icon}
-        <span>{label}</span>
-      </div>
-      <div className="mt-1">
-        {first ? (
-          <HoverCard open={open} onOpenChange={setOpen} openDelay={150} closeDelay={150}>
-            <HoverCardTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-auto w-full min-w-0 justify-start gap-1.5 px-2 py-0 text-left"
-                aria-label={`${label}: ${first.name}${remaining > 0 ? `, ${remaining} more` : ''}`}
-                aria-expanded={open}
-                aria-controls={open ? contentId : undefined}
-                onClick={() => setOpen(true)}
-                onTouchStart={() => setOpen(true)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') setOpen(false);
-                }}>
-                <span className="min-w-0 truncate">{first.name}</span>
-                <OverflowCountBadge count={remaining} className="shrink-0" />
-              </Button>
-            </HoverCardTrigger>
-            <HoverCardContent
-              id={contentId}
-              role="region"
-              aria-label={label}
-              align="start"
-              className="w-72 max-w-[calc(100vw-2rem)] p-3">
-              <p className="text-sm font-semibold">{label}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-              <ul className="mt-3 max-h-60 space-y-2 overflow-y-auto text-sm">
-                {items.map((item) => (
-                  <li key={item.id} className="flex min-w-0 items-start gap-2">
-                    <span className="mt-0.5 shrink-0 text-muted-foreground">{icon}</span>
-                    <span className="min-w-0 wrap-anywhere">{item.name}</span>
-                  </li>
-                ))}
-              </ul>
-            </HoverCardContent>
-          </HoverCard>
-        ) : (
-          <span className="text-sm text-muted-foreground">--</span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function HeaderFact({
-  icon,
-  label,
-  value,
-  className = '',
-}: {
-  icon: ReactNode;
-  label: string;
-  value: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={`min-w-0 border-l pl-3 ${className}`}>
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        {icon}
-        <span>{label}</span>
-      </div>
-      <div className="mt-1 truncate font-medium text-foreground" title={typeof value === 'string' ? value : undefined}>
-        {value}
-      </div>
-    </div>
+      )}
+    </AppContent>
   );
 }

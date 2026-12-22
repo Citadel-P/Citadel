@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
 import { http, HttpResponse } from 'msw';
 import { ResourceBindingScope } from '@/api/generated/api.types';
 import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
@@ -223,8 +224,9 @@ it('tests a stored secret reference without saving and blocks repeat tests and s
   const { user } = renderCitadel(
     <EditExternalSecretDialog
       open
-      providers={[]}
+      providers={[{ id: 'vault', name: 'Vault' }]}
       input={{
+        method: 'VaultKvV2',
         name: 'APP',
         credentialId: 'vault',
         externalPath: ' /apps/test/ ',
@@ -243,6 +245,7 @@ it('tests a stored secret reference without saving and blocks repeat tests and s
     await user.click(test);
     await waitFor(() =>
       expect(requestStarted).toHaveBeenCalledWith({
+        method: 'VaultKvV2',
         credentialId: 'vault',
         externalPath: 'apps/test',
         externalKey: 'api-key',
@@ -370,6 +373,8 @@ it('offers only usable connections and submits a KV reference without probing it
       HttpResponse.json({
         credentials: [
           { id: 'kv1', name: 'production', method: 'VaultKvV2', canUse: true },
+          { id: 'inf', name: 'payments', method: 'Infisical', canUse: true, project: 'finance', environment: 'prod' },
+          { id: 'dop', name: 'payments', method: 'Doppler', canUse: true, project: 'finance', config: 'dev' },
           { id: 'kv2', name: 'restricted', method: 'VaultKvV2', canUse: false },
           { id: 'git', name: 'repository', method: 'Token', canUse: true },
         ],
@@ -392,9 +397,26 @@ it('offers only usable connections and submits a KV reference without probing it
   await user.click(screen.getByRole('menuitem', { name: 'Secret' }));
   await user.type(screen.getByPlaceholderText('DATABASE_URL'), 'PASSWORD');
   await user.click(screen.getByLabelText('Source'));
-  const production = await screen.findByText('Vault / OpenBao · production');
+  for (const name of ['Vault / OpenBao · production', 'Infisical · payments', 'Doppler · payments']) {
+    const option = await screen.findByRole('option', { name });
+    expect(option.querySelector('svg[aria-hidden].size-4, img[aria-hidden].size-4')).toBeVisible();
+  }
   expect(screen.queryByText(/restricted|repository|Connect secret provider/)).toBeNull();
-  await user.click(production);
+  await user.click(await screen.findByText('Infisical · payments'));
+  expect(screen.getByPlaceholderText('/')).toHaveValue('/');
+  expect(screen.getByText('finance · prod')).toBeVisible();
+  await user.type(screen.getByPlaceholderText('api_key'), 'DISCARD');
+  await user.click(screen.getByLabelText('Source'));
+  await user.click(await screen.findByText('Doppler · payments'));
+  expect(screen.getByText('finance · dev')).toBeVisible();
+  expect(screen.getByLabelText('Source').querySelector('img')).toHaveAttribute('alt', '');
+  expect(screen.queryByText('Folder')).toBeNull();
+  expect(screen.queryByText('Version')).toBeNull();
+  expect(screen.getByPlaceholderText('api_key')).toHaveValue('');
+  await user.type(screen.getByPlaceholderText('api_key'), 'MixedCase');
+  expect(screen.getByRole('button', { name: 'Add secret' })).toBeEnabled();
+  await user.click(screen.getByLabelText('Source'));
+  await user.click(await screen.findByText('Vault / OpenBao · production'));
   await user.type(screen.getByPlaceholderText('apps/api/prod'), 'db/main');
   await user.type(screen.getByPlaceholderText('api_key'), 'password');
   expect(screen.getByRole('button', { name: 'Test access' })).toBeEnabled();
@@ -403,11 +425,14 @@ it('offers only usable connections and submits a KV reference without probing it
     expect(submitted).toHaveBeenCalledWith({
       name: 'PASSWORD',
       source: {
-        kind: 'VaultKvV2',
-        credentialId: 'kv1',
-        externalPath: 'db/main',
-        externalKey: 'password',
-        externalVersion: null,
+        kind: 'External',
+        reference: {
+          method: 'VaultKvV2',
+          credentialId: 'kv1',
+          externalPath: 'db/main',
+          externalKey: 'password',
+          externalVersion: null,
+        },
       },
     }),
   );
@@ -508,7 +533,11 @@ it('refreshes a conflicted saved reference and preserves the draft until cancele
   const patch = vi.fn();
   mockGlobalBindings(true, []);
   server.use(
-    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [] })),
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: [{ id: 'kv', name: 'Vault', method: 'VaultKvV2', usage: 'SecretProvider', canUse: true }],
+      }),
+    ),
     http.get('*/api/v1/resourceBindings/secrets', () =>
       HttpResponse.json({
         capabilities: { canWrite: true },
@@ -650,7 +679,8 @@ it('keeps global navigation in the toolbar and offers only relevant actions on i
   expect(within(dialog).getByDisplayValue('DB_PASSWORD')).toHaveAttribute('readonly');
 });
 
-it('keeps the workload scope and pending state when reopening the external secret menu', async () => {
+it('keeps the workload scope, pending state and result when reopening the external secret menu', async () => {
+  const success = vi.spyOn(toast, 'success');
   const pending = holdRequest();
   const probe = vi.fn();
   const entry = { id: 'key', name: 'TOKEN', kind: 'Secret', secretId: 'db' };
@@ -688,6 +718,8 @@ it('keeps the workload scope and pending state when reopening the external secre
   await waitFor(() =>
     expect(screen.getByRole('menuitem', { name: 'Test access' })).not.toHaveAttribute('aria-disabled'),
   );
+  expect(success).toHaveBeenCalledWith('Reference found');
+  success.mockRestore();
 });
 
 it.each([false, true])('shows global binding controls only with write access (canWrite=%s)', async (canWrite) => {

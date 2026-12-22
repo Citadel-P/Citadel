@@ -56,10 +56,10 @@ it('updates the saved frequency through the existing installation realtime notif
     },
   );
   await screen.findByRole('heading', { name: 'Updates' }, { timeout: 5000 });
-  expect(await screen.findByRole('combobox', { name: 'Frequency' })).toHaveTextContent('Every 6 hours');
+  expect(await screen.findByRole('radio', { name: 'Every 6 hours' })).toBeChecked();
   hours = 12;
   act(() => fake.emit('InstallationSettingsChanged'));
-  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Frequency' })).toHaveTextContent('Every 12 hours'));
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Every 12 hours' })).toBeChecked());
   const expectedCheck = new Date(Date.parse(lastAttempt) + 12 * 3_600_000).toISOString();
   expect(screen.getByText('Next automatic check')).toBeVisible();
   const schedule = screen.getByTitle(expectedCheck);

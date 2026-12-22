@@ -1,59 +1,27 @@
-import { EmptyValue } from '@/features/tags/components';
-import { AppContent } from '@/components/custom/app-content';
-import { LicenseCapabilityView, LicenseStatus } from '@/api/generated/api.types';
-import { ConfirmDeleteDialog } from '@/components/custom/confirm-delete-dialog';
-import { PageHeader } from '@/components/custom/page-header';
-import { Surface } from '@/components/custom/surface';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
-import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { cn } from '@/lib/utils';
-import { useRead, useMutate } from '@/lib/hooks';
-import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useQueryClient } from '@tanstack/react-query';
-import { LICENSE_CAPABILITY_DESCRIPTIONS, LICENSE_CAPABILITY_LABELS, LICENSE_STATUS_LABELS } from './license-labels';
-import {
-  AlertTriangle,
-  Check,
-  CheckCheck,
-  Clipboard,
-  KeyRound,
-  Loader2,
-  Lock,
-  ShieldCheck,
-  Trash2,
-} from 'lucide-react';
-import { ReactNode, useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { AlertTriangle, Check, ChevronDown, Lock } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { LicenseStatus, type LicenseView } from '@/api/generated/api.types';
+import LogoIcon from '@/assets/logo.svg?react';
+import { AppContent } from '@/components/custom/app-content';
+import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
+import { OverviewCard, OverviewRow } from '@/components/custom/overview-card';
+import { PageHeader } from '@/components/custom/page-header';
+import { ResourceReadError } from '@/components/custom/resource-read-error';
+import { StateBadge } from '@/components/custom/state-badge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { useRead } from '@/lib/hooks';
+import { CitadelIcons } from '@/lib/icons';
+import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { ResourceSkeleton } from '@/pages/resource-skeleton';
-
-const ACTIVE_STATUSES = new Set<LicenseStatus>([
-  LicenseStatus.Community,
-  LicenseStatus.Valid,
-  LicenseStatus.GracePeriod,
-  LicenseStatus.NotYetValid,
-]);
+import { LICENSE_CAPABILITY_DESCRIPTIONS, LICENSE_CAPABILITY_LABELS, LICENSE_STATUS_LABELS } from './license-labels';
+import { LicenseManagement } from './management';
 
 export default function LicensePage() {
   const queryClient = useQueryClient();
-  const formatDate = useProfileDateTimeFormatter();
   const licenseQuery = useRead('getLicense');
   const requestQuery = useRead('getLicenseRequest');
-  const installLicense = useMutate('installLicense');
-  const removeLicense = useMutate('removeLicense');
-  const [licenseInput, setLicenseInput] = useState('');
-  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
-  const [copiedRequest, copyRequest] = useCopyToClipboard(2500);
-
   const license = licenseQuery.data?.data;
-  const request = requestQuery.data?.data;
-
-  const requestJson = useMemo(() => {
-    if (!request) return '';
-    return JSON.stringify(request, null, 2);
-  }, [request]);
 
   const refresh = async () => {
     await Promise.all([
@@ -63,234 +31,145 @@ export default function LicensePage() {
     ]);
   };
 
-  const handleInstall = async () => {
-    const value = licenseInput.trim();
-    if (!value) return;
-
-    await installLicense.mutateAsync({ data: { license: value } });
-    setLicenseInput('');
-    await refresh();
-    toast.success('License installed.');
-  };
-
-  const handleRemove = async () => {
-    await removeLicense.mutateAsync({});
-    setConfirmRemoveOpen(false);
-    await refresh();
-    toast.success('License removed.');
-  };
-
-  if (licenseQuery.isLoading || requestQuery.isLoading) {
-    return <ResourceSkeleton variant="page" />;
-  }
+  if (licenseQuery.isLoading) return <ResourceSkeleton variant="license" />;
 
   return (
-    <>
-      <AppContent className="flex flex-col gap-(--section-gap)">
-        <header className="flex flex-col gap-(--section-gap) rounded-lg border bg-card p-(--surface-padding) shadow-xs lg:flex-row lg:items-center lg:justify-between">
-          <PageHeader
-            title="License"
-            status={license && <LicenseStatusBadge status={license.status} />}
-            description="Offline license state and effective product capabilities for this Citadel instance."
-            icon={<KeyRound className="size-5" />}
-          />
-          {license && (
-            <div className="grid gap-3 text-sm sm:grid-cols-2 lg:min-w-[520px] lg:grid-cols-3 xl:min-w-[640px] xl:grid-cols-5">
-              <HeaderFact label="Edition" value={license.effectiveEdition} />
-              <HeaderFact
-                label="Schema"
-                value={license.licenseSchema ? String(license.licenseSchema) : <EmptyValue />}
-              />
-              <HeaderFact label="Instance" value={shortId(license.instanceId)} />
-              <HeaderFact
-                label="Expires"
-                value={license.expiresAt ? formatDate(license.expiresAt, 'exact') : <EmptyValue />}
-              />
-              <HeaderFact
-                label="Fingerprint"
-                value={license.fingerprint ? shortFingerprint(license.fingerprint) : <EmptyValue />}
-              />
-              {license.replacedLicenseId ? <HeaderFact label="Replaces" value={license.replacedLicenseId} /> : null}
-            </div>
-          )}
-        </header>
-
-        {license?.warnings?.length ? (
-          <Alert className="border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
-            <AlertTriangle className="size-4" />
-            <AlertTitle>License needs attention</AlertTitle>
-            <AlertDescription>{license.warnings.join(' ')}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-(--section-gap) xl:grid-cols-[minmax(0,1fr)_420px]">
-          <Surface className="overflow-hidden p-0">
-            <SectionHeader
-              title="Capabilities"
-              description="See which advanced features are available with your current Citadel edition."
-            />
-            <div className="divide-y">
-              {(license?.capabilities ?? []).map((capability) => (
-                <CapabilityRow key={capability.capability} capability={capability} />
-              ))}
-            </div>
-          </Surface>
-
-          <aside className="space-y-(--section-gap)">
-            <Surface className="overflow-hidden p-0">
-              <SectionHeader
-                title="License Request"
-                description="Send this request to the license issuer when creating a client license."
-                action={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!requestJson}
-                    onClick={() => copyRequest(requestJson)}>
-                    {copiedRequest ? (
-                      <CheckCheck className="size-4 text-status-success" />
-                    ) : (
-                      <Clipboard className="size-4" />
-                    )}
-                    Copy
-                  </Button>
-                }
-              />
-              <pre className="max-h-64 overflow-auto border-t bg-muted/30 p-3 text-xs leading-relaxed">
-                {requestJson || 'License request is not available.'}
-              </pre>
-            </Surface>
-
-            <Surface className="overflow-hidden p-0">
-              <SectionHeader title="Install License" description="Paste the compact .citadel-license value." />
-              <div className="space-y-3 border-t p-4">
-                <Textarea
-                  value={licenseInput}
-                  onChange={(event) => setLicenseInput(event.target.value)}
-                  placeholder="eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiY2l0YWRlbC1saWNlbnNlK2p3cyJ9..."
-                  className="min-h-32 resize-y font-mono text-xs"
-                />
-                <div className="flex flex-wrap justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={installLicense.isPending || !licenseInput.trim()}
-                    onClick={handleInstall}>
-                    {installLicense.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <KeyRound className="size-4" />
-                    )}
-                    Install
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="destructive-outline"
-                    disabled={removeLicense.isPending || !license?.licenseId}
-                    onClick={() => setConfirmRemoveOpen(true)}>
-                    {removeLicense.isPending ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="size-4" />
-                    )}
-                    Remove
-                  </Button>
-                </div>
-              </div>
-            </Surface>
-          </aside>
-        </div>
-      </AppContent>
-      <ConfirmDeleteDialog
-        type="License"
-        open={confirmRemoveOpen}
-        title="Remove License"
-        confirmLabel="Remove"
-        count={1}
-        isPending={removeLicense.isPending}
-        onOpenChange={setConfirmRemoveOpen}
-        onConfirm={handleRemove}
-        description={
-          <>
-            Removing the installed license returns Citadel to Community. Existing paid configuration and history are
-            kept, but new paid operations remain paused until a suitable license is installed.
-          </>
-        }
+    <AppContent className="space-y-(--section-gap)">
+      <PageHeader
+        title="License"
+        description="Check which features are available and manage this instance’s offline license."
+        icon={<CitadelIcons.License />}
       />
-    </>
+      {licenseQuery.isError || !license ? (
+        <ResourceReadError
+          error={licenseQuery.error}
+          refetch={licenseQuery.refetch}
+          isFetching={licenseQuery.isFetching}
+        />
+      ) : (
+        <>
+          {license.warnings.length > 0 && (
+            <Alert className="border-status-warning-border bg-status-warning-subtle text-status-warning-foreground">
+              <AlertTriangle />
+              <AlertTitle>License needs attention</AlertTitle>
+              <AlertDescription className="text-inherit">
+                {license.warnings.map((warning, index) => (
+                  <p key={index}>{warning}</p>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
+          <div className="grid min-w-0 gap-(--section-gap) xl:grid-cols-2">
+            <Edition
+              license={license}
+              coreVersion={requestQuery.isError ? undefined : requestQuery.data?.data.coreVersion}
+            />
+            <LicenseManagement license={license} requestQuery={requestQuery} refresh={refresh} />
+          </div>
+          <Capabilities license={license} />
+        </>
+      )}
+    </AppContent>
   );
 }
 
-function SectionHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
+function Fact({ label, children, full }: { label: string; children: ReactNode; full?: boolean }) {
+  if (children == null) return null;
   return (
-    <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
-      <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-      </div>
-      {action}
+    <div className={full ? 'col-span-full min-w-0 space-y-1' : 'min-w-0 space-y-1'}>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm wrap-anywhere">{children}</dd>
     </div>
   );
 }
 
-function LicenseStatusBadge({ status }: { status: LicenseStatus }) {
-  const active = ACTIVE_STATUSES.has(status);
-  return (
-    <Badge
-      variant={active ? 'secondary' : 'destructive'}
-      className={cn(
-        'rounded-md',
-        active && status === LicenseStatus.Valid && 'bg-status-success-subtle text-status-success-foreground',
-      )}>
-      {active && status === LicenseStatus.Valid ? <ShieldCheck className="size-3.5" /> : null}
-      {LICENSE_STATUS_LABELS[status] ?? status}
-    </Badge>
+function Edition({ license, coreVersion }: { license: LicenseView; coreVersion?: string }) {
+  const formatDate = useProfileDateTimeFormatter();
+  const date = (value: string | null) => value && formatDate(value, 'exact');
+  const community = license.status === LicenseStatus.Community;
+  const fallback = license.licensedEdition && license.licensedEdition !== license.effectiveEdition;
+  const expired = license.status === LicenseStatus.Expired;
+  const status = !community && (
+    <StateBadge kind="license" value={license.status} label={LICENSE_STATUS_LABELS[license.status]} />
   );
-}
-
-function CapabilityRow({ capability }: { capability: LicenseCapabilityView }) {
   return (
-    <div className="flex items-start gap-3 p-4">
-      <div
-        className={cn(
-          'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-sm',
-          capability.enabled
-            ? 'bg-status-success-subtle text-status-success-foreground'
-            : 'bg-muted/35 text-muted-foreground',
-        )}>
-        {capability.enabled ? <Check className="size-3" /> : <Lock className="size-3" />}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-foreground">
-          {LICENSE_CAPABILITY_LABELS[capability.capability] ?? capability.capability}
+    <OverviewCard title="Current edition">
+      <div className="flex items-center gap-3 py-(--surface-padding)">
+        <LogoIcon className="size-10 shrink-0" />
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-medium wrap-anywhere">Citadel {license.effectiveEdition}</h3>
+            {!fallback && status}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground wrap-anywhere">
+            {fallback && (
+              <>
+                {license.licensedEdition} license {status}
+              </>
+            )}
+            {community ? 'No paid license installed.' : license.customerName}
+          </div>
         </div>
-        <div className="mt-1 text-xs text-muted-foreground">
-          {LICENSE_CAPABILITY_DESCRIPTIONS[capability.capability]}
-        </div>
       </div>
-      <Badge variant="secondary" className="shrink-0 rounded-md font-medium py-1 bg-accent/90">
-        {capability.enabled ? 'Included' : 'Not included'}
-      </Badge>
-    </div>
+      <dl className="grid gap-4 py-(--surface-padding) @lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Fact label="Instance ID">
+          <CopyToClipboard textToCopy={license.instanceId} textClassName="whitespace-normal wrap-anywhere" />
+        </Fact>
+        <Fact label="Core version">{coreVersion}</Fact>
+        {license.status === LicenseStatus.NotYetValid && <Fact label="Valid from">{date(license.notBefore)}</Fact>}
+        <Fact label={expired || license.status === LicenseStatus.GracePeriod ? 'Expired on' : 'Expires'}>
+          {date(license.expiresAt)}
+        </Fact>
+        <Fact label={expired ? 'Grace period ended' : 'Grace period ends'}>{date(license.graceUntil)}</Fact>
+      </dl>
+      {!community && (
+        <details className="group py-3">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm">
+            License details{' '}
+            <ChevronDown className="size-3.5 text-muted-foreground motion-safe:transition-transform group-open:rotate-180" />
+          </summary>
+          <dl className="mt-4 grid gap-4 @lg:grid-cols-2">
+            <Fact label="License ID">{license.licenseId}</Fact>
+            <Fact label="Customer ID">{license.customerId}</Fact>
+            <Fact label="Issued">{date(license.issuedAt)}</Fact>
+            {license.status !== LicenseStatus.NotYetValid && <Fact label="Valid from">{date(license.notBefore)}</Fact>}
+            <Fact label="Schema">{license.licenseSchema}</Fact>
+            <Fact label="Replaces">{license.replacedLicenseId}</Fact>
+            {license.fingerprint && (
+              <Fact label="Fingerprint" full>
+                <CopyToClipboard
+                  textToCopy={license.fingerprint}
+                  textClassName="whitespace-normal wrap-anywhere font-mono text-xs"
+                />
+              </Fact>
+            )}
+          </dl>
+        </details>
+      )}
+    </OverviewCard>
   );
 }
 
-function HeaderFact({ label, value }: { label: string; value: ReactNode }) {
+function Capabilities({ license }: { license: LicenseView }) {
+  const included = license.capabilities.filter((item) => item.enabled).length;
   return (
-    <div className="min-w-0 border-l pl-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 truncate font-medium text-foreground" title={typeof value === 'string' ? value : undefined}>
-        {value}
-      </div>
-    </div>
+    <OverviewCard title="Advanced capabilities" summary={`${included} of ${license.capabilities.length} included`}>
+      {license.capabilities.map(({ capability, enabled }) => (
+        <OverviewRow
+          key={capability}
+          label={LICENSE_CAPABILITY_LABELS[capability] ?? capability}
+          description={LICENSE_CAPABILITY_DESCRIPTIONS[capability]}>
+          {enabled ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-status-success-foreground">
+              <Check aria-hidden className="size-3.5 text-status-success" /> Included
+            </span>
+          ) : (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <Lock aria-hidden className="size-3.5" /> Not included
+            </span>
+          )}
+        </OverviewRow>
+      ))}
+    </OverviewCard>
   );
-}
-
-function shortId(value: string) {
-  return value ? value.slice(0, 8) : '-';
-}
-
-function shortFingerprint(value: string) {
-  return value.length > 12 ? `${value.slice(0, 12)}...` : value;
 }

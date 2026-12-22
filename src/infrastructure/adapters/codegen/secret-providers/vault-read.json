@@ -1,0 +1,19 @@
+{
+  "method": "get",
+  "openapi": "3.0.2",
+  "operationId": "kv-v2-read",
+  "path": "/{secret_mount_path}/data/{path}",
+  "response": {
+    "properties": {
+      "data": {
+        "format": "map",
+        "type": "object"
+      },
+      "metadata": {
+        "format": "map",
+        "type": "object"
+      }
+    },
+    "type": "object"
+  }
+}

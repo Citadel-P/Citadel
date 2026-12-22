@@ -414,10 +414,7 @@ export const BuildForm = ({
           ...(mode === 'add'
             ? [
                 resourceDetails({
-                  nameHint: 'Internal identifier for this workload.',
                   namePlaceholder: 'api-image',
-                  descriptionHint: 'Optional description of this workload.',
-                  tagsHint: 'Optional tags for filtering and grouping build projects.',
                   validateName: (v) =>
                     !new RegExp(Constants.validNameIdentifier).test(v ?? '') ? 'Invalid name format' : null,
                 }),
@@ -498,8 +495,7 @@ export const BuildForm = ({
               defineField({
                 key: 'target',
                 label: 'Target stage',
-                description:
-                  'Optional multi-stage Dockerfile target to build. Leave blank to build the default final stage.',
+                description: 'Leave blank to build the final Dockerfile stage.',
                 render: (value, set) => <FieldInput value={value ?? ''} onChange={(v) => set({ target: v || null })} />,
               }),
             ],
@@ -545,53 +541,49 @@ export const BuildForm = ({
                   />
                 ),
               }),
-              ...(currentBuilderKind === BuildProjectBuilderKind.BuildAgentPool
-                ? [
-                    defineField<BuildInput, 'buildAgentPoolId'>({
-                      key: 'buildAgentPoolId',
-                      label: 'Build pool',
-                      disabled: !elasticBuildExecutionEnabled,
-                      description: 'External builder pool that will run this build.',
-                      required: true,
-                      validate: (value) =>
-                        value && buildPools.some((pool) => pool.enabled && pool.id === value)
-                          ? null
-                          : 'Select an enabled build pool.',
-                      render: (value, set) => (
-                        <BuildPoolField
-                          value={value}
-                          pools={buildPools}
-                          isLoading={isLoadingBuildPools}
-                          disabled={disabled || !elasticBuildExecutionEnabled}
-                          onChange={(buildAgentPoolId) => set({ buildAgentPoolId })}
-                        />
-                      ),
-                    }),
-                  ]
-                : [
-                    defineField<BuildInput, 'platformId'>({
-                      key: 'platformId',
-                      label: 'Platform',
-                      description:
-                        'Docker platform that runs the build. Local, agent, and edge-agent connectors are supported.',
-                      required: true,
-                      validate: (value) =>
-                        platformsData && value && !platforms.some((platform) => platform.id === value)
-                          ? 'Select an available Docker platform.'
-                          : null,
-                      render: (value, set) => (
-                        <BuildPlatformField
-                          value={value}
-                          options={platformOptions}
-                          hasLoaded={Boolean(platformsData)}
-                          isLoading={isLoadingPlatforms}
-                          selectedConnectorType={platforms.find((platform) => platform.id === value)?.connectorType}
-                          disabled={disabled}
-                          onChange={(platformId) => set({ platformId })}
-                        />
-                      ),
-                    }),
-                  ]),
+              currentBuilderKind === BuildProjectBuilderKind.BuildAgentPool
+                ? defineField<BuildInput, 'buildAgentPoolId'>({
+                    key: 'buildAgentPoolId',
+                    label: 'Build pool',
+                    disabled: !elasticBuildExecutionEnabled,
+                    description: 'External builder pool that will run this build.',
+                    required: true,
+                    validate: (value) =>
+                      value && buildPools.some((pool) => pool.enabled && pool.id === value)
+                        ? null
+                        : 'Select an enabled build pool.',
+                    render: (value, set) => (
+                      <BuildPoolField
+                        value={value}
+                        pools={buildPools}
+                        isLoading={isLoadingBuildPools}
+                        disabled={disabled || !elasticBuildExecutionEnabled}
+                        onChange={(buildAgentPoolId) => set({ buildAgentPoolId })}
+                      />
+                    ),
+                  })
+                : defineField<BuildInput, 'platformId'>({
+                    key: 'platformId',
+                    label: 'Platform',
+                    description:
+                      'Docker platform that runs the build. Local, agent, and edge-agent connectors are supported.',
+                    required: true,
+                    validate: (value) =>
+                      platformsData && value && !platforms.some((platform) => platform.id === value)
+                        ? 'Select an available Docker platform.'
+                        : null,
+                    render: (value, set) => (
+                      <BuildPlatformField
+                        value={value}
+                        options={platformOptions}
+                        hasLoaded={Boolean(platformsData)}
+                        isLoading={isLoadingPlatforms}
+                        selectedConnectorType={platforms.find((platform) => platform.id === value)?.connectorType}
+                        disabled={disabled}
+                        onChange={(platformId) => set({ platformId })}
+                      />
+                    ),
+                  }),
               defineField({
                 key: 'pushToRegistry',
                 label: 'Push to registry',

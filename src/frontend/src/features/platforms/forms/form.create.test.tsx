@@ -43,8 +43,8 @@ it.each([PlatformType.Docker, PlatformType.DockerSwarm])(
     await waitFor(() => expect(queryClient.getQueryState(['listPlatforms', {}])?.status).toBe('success'));
     await user.type(screen.getByRole('textbox', { name: /Name/ }), 'demo-platform');
     if (type === PlatformType.DockerSwarm) {
-      await user.click(screen.getByText('Docker Standalone').closest('button')!);
-      await user.click(screen.getByRole('option', { name: /Docker Swarm/ }));
+      expect(screen.getByRole('radio', { name: 'Docker Standalone' })).toBeChecked();
+      await user.click(screen.getByRole('radio', { name: 'Docker Swarm' }));
     }
     // Use the real FormShell: resetting its edits after save must not switch
     // the connector when the refreshed list includes the new Local platform.

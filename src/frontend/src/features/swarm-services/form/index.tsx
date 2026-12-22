@@ -43,7 +43,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { FieldInput } from '@/components/custom/form-builder';
+import { FieldNumber } from '@/components/custom/form-builder';
 import { useTaskSheet } from '@/lib/atoms';
 import { SwarmServiceForm } from './form';
 import { SwarmServiceInfoActions } from '../actions';
@@ -170,7 +170,15 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
             <DialogTitle>Scale {resource.name}</DialogTitle>
             <DialogDescription>Set the desired replica count for this replicated Service.</DialogDescription>
           </DialogHeader>
-          <FieldInput type="number" min={0} step={1} value={replicas} onChange={setReplicas} />
+          <FieldNumber
+            stepper
+            aria-label="Replicas"
+            max={2147483647}
+            min={0}
+            step={1}
+            value={replicas}
+            onChange={setReplicas}
+          />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel

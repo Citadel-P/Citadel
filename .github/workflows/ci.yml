@@ -186,6 +186,9 @@ jobs:
       - name: Verify generated Docker API crate
         run: cargo run --locked -p xtask -- docker-api --check
 
+      - name: Verify generated secret provider models
+        run: cargo run --locked -p xtask -- secret-provider-models --check
+
       - name: Verify database schema
         run: cargo run --locked -p xtask -- database verify
 

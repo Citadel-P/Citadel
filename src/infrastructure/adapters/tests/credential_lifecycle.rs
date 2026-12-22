@@ -178,6 +178,9 @@ async fn shared_login_rotation_respects_grants_and_visible_usage() {
                 description: None,
                 tag_ids: vec![],
                 scope: Scope {
+                    project: None,
+                    environment: None,
+                    config: None,
                     mount_path: None,
                     method: Method::Token,
                     destination: remote.origin.clone(),
@@ -359,6 +362,9 @@ async fn disabled_and_hidden_registries_still_protect_their_shared_login() {
                 description: None,
                 tag_ids: vec![],
                 scope: Scope {
+                    project: None,
+                    environment: None,
+                    config: None,
                     mount_path: None,
                     method: Method::GitHub,
                     destination: "ghcr.io".into(),
@@ -537,6 +543,9 @@ async fn concurrent_attachment_and_deletion_cannot_both_commit() {
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        project: None,
+                        environment: None,
+                        config: None,
                         mount_path: None,
                         method: Method::Token,
                         destination: "https://git.example.test".into(),

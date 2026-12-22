@@ -244,6 +244,16 @@ export const DeploymentForm = ({
   const currentSpec = { ...original.spec, ...update.spec };
   const currentImage = update.spec?.image ?? original.spec?.image;
   const provider = currentImage?.$type;
+  const updateRestriction =
+    provider === ImageSource.build
+      ? 'Use Redeploy On Build for build images.'
+      : provider !== ImageSource.external
+        ? 'Auto update requires an external image source.'
+        : (currentImage as DeploymentImageInfoExternalImage).imageTag?.includes('@')
+          ? 'Auto update is unavailable for an image pinned by digest.'
+          : duplicateFrom
+            ? 'Configure auto update after creating the copy.'
+            : undefined;
   const licensedUpdateBehaviors = useMemo(
     () => ({
       ...update_behaviors,
@@ -382,26 +392,13 @@ export const DeploymentForm = ({
       general: defineSection<DeploymentInput>({
         title: '',
         items: [
-          ...(mode === 'add'
-            ? [
-                resourceDetails({
-                  nameHint: 'Internal identifier for this workload.',
-                  namePlaceholder: 'e.g. production-web-server',
-                  descriptionHint: 'Optional description of this workload.',
-                  tagsHint: 'Optional tags for filtering and grouping this deployment.',
-                  disabled,
-                }),
-              ]
-            : []),
-          defineField({
+          defineField<DeploymentInput>({
             key: 'platformId',
             navigation: { icon: CitadelIcons.Platform },
             label: 'Platform',
             required: true,
             disabled: !!id || !!adoptFrom,
-            description: id
-              ? 'The platform cannot be changed after the deployment is created.'
-              : 'Select the platform to deploy on.',
+            description: id ? 'The platform cannot be changed after the deployment is created.' : undefined,
             render: (value, set) => {
               return (
                 <ResourceSelectorField
@@ -415,20 +412,28 @@ export const DeploymentForm = ({
               );
             },
           }),
+          ...(mode === 'add'
+            ? [
+                resourceDetails({
+                  namePlaceholder: 'e.g. production-web-server',
+                  disabled,
+                }),
+              ]
+            : []),
           defineGroupField<DeploymentInput>({
             id: 'image',
             navigation: { icon: CitadelIcons.Image },
             label: 'Image',
             items: [
-              defineField({
+              defineField<DeploymentInput, 'spec.image.$type'>({
                 label: 'Image Source',
                 key: 'spec.image.$type',
-                description: 'Select the image source.',
                 required: true,
                 validate: (v) => (!v ? 'Source is required' : null),
                 render: (val, set) => {
                   return (
                     <ItemSelector
+                      segmented
                       collection={availableImageSources}
                       value={val}
                       onChange={(v: ImageSource) =>
@@ -451,216 +456,213 @@ export const DeploymentForm = ({
                   );
                 },
               }),
-
-              ...(provider === ImageSource.external
-                ? [
-                    defineRowField<DeploymentInput>({
-                      id: 'imageRow',
-                      gap: 'gap-8',
-                      fields: [
-                        defineField<DeploymentInput, 'spec.image.registryId'>({
-                          key: 'spec.image.registryId',
-                          label: 'Container Registry',
-                          required: true,
-                          description: 'Select the registry to pull the image from.',
-                          render: (val, set) => {
-                            return (
-                              <ResourceSelectorField
-                                sourceType={LookupResourceType.Deployment}
-                                targetType={LookupResourceType.Registry}
-                                sourceResourceId={id}
-                                selected={val}
-                                onSelect={(v: ImageView | undefined) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      image: {
-                                        ...((prev.spec?.image as DeploymentImageInfoExternalImage) ?? {}),
-                                        $type: 'External',
-                                        registryId: v?.id ?? '',
-                                      } satisfies DeploymentImageInfoExternalImage,
-                                    },
-                                  }))
-                                }
-                                placeholder="Select Container Registry"
-                                className="sm:min-w-100"
-                              />
-                            );
-                          },
-                        }),
-                        defineField<DeploymentInput, 'spec.image.imageTag'>({
-                          key: 'spec.image.imageTag',
-                          label: 'Image',
-                          required: true,
-                          description: 'Enter the image reference.',
-                          render: (val, set) => {
-                            return (
-                              <FieldInput
-                                value={val}
-                                onChange={(v) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      image: {
-                                        ...((prev.spec?.image as DeploymentImageInfoExternalImage) ?? {}),
-                                        $type: 'External',
-                                        imageTag: v,
-                                      } satisfies DeploymentImageInfoExternalImage,
-                                    },
-                                  }))
-                                }
-                                placeholder="e.g. nginx:latest "
-                                className="w-full max-w-full"
-                              />
-                            );
-                          },
-                        }),
-                      ],
-                    }),
-                  ]
-                : provider === ImageSource.build
-                  ? [
-                      defineField<DeploymentInput, 'spec.image.buildProjectId'>({
-                        key: 'spec.image.buildProjectId',
-                        label: 'Build',
+              provider === ImageSource.external
+                ? defineRowField<DeploymentInput>({
+                    id: 'imageRow',
+                    columns: 'narrow-first',
+                    fields: [
+                      defineField<DeploymentInput, 'spec.image.registryId'>({
+                        key: 'spec.image.registryId',
+                        label: 'Container Registry',
                         required: true,
-                        description: 'Build project whose latest successful image will be deployed.',
-                        validate: (v) => {
-                          if (!v) return 'Build is required';
-                          if (!buildProjectsLoading && !buildProjects.some((project) => project.id === v)) {
-                            return 'Selected build is no longer available';
-                          }
-                          return null;
-                        },
                         render: (val, set) => {
-                          const hasSelection = buildProjectOptions.some((option) => option.value === val);
-                          const selectedProject = buildProjects.find((project) => project.id === val);
-                          const latestRun = selectedProject?.latestRun;
-                          const latestImageReference = latestRun?.imageReferences?.[0];
-                          const hasSuccessfulImage =
-                            latestRun?.status === BuildRunStatus.Succeeded && !!latestImageReference;
                           return (
-                            <div className="flex flex-col gap-2">
-                              <FieldSelect
-                                value={hasSelection ? val : undefined}
-                                options={buildProjectOptions}
-                                disabled={disabled || buildProjectsLoading || buildProjectOptions.length === 0}
-                                placeholder={buildProjectsLoading ? 'Loading builds...' : 'Select build'}
-                                onChange={(buildProjectId) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...prev.spec!,
-                                      image: {
-                                        ...((prev.spec?.image as DeploymentImageInfoBuildImage) ?? {}),
-                                        $type: 'Build',
-                                        buildProjectId,
-                                      } satisfies DeploymentImageInfoBuildImage,
-                                      updateBehavior: UpdateBehavior.Disabled,
-                                    },
-                                  }))
-                                }
-                              />
-                              {!buildProjectsLoading && buildProjectOptions.length === 0 ? (
-                                <AlertMessage type="warning" title="No builds available">
-                                  Create a build project before using a build image source.
-                                </AlertMessage>
-                              ) : val && !selectedProject && !buildProjectsLoading ? (
-                                <AlertMessage type="warning" title="Build unavailable">
-                                  The selected build no longer exists. Select another build before saving.
-                                </AlertMessage>
-                              ) : selectedProject && hasSuccessfulImage ? (
-                                <BuildImageProvenanceStatus
-                                  value={currentImage as DeploymentImageInfoBuildImage}
-                                  latestImageReference={latestImageReference}
-                                  latestDigest={latestRun?.imageDigest}
-                                  latestBuildRunId={latestRun?.id}
-                                />
-                              ) : selectedProject && latestRun ? (
-                                <AlertMessage type="warning" title={`Latest run ${latestRun.status}`}>
-                                  Deployment can be saved, but it cannot apply this build image until a run succeeds.
-                                </AlertMessage>
-                              ) : selectedProject ? (
-                                <AlertMessage type="info" title="No build image yet">
-                                  Deployment can be saved, but it cannot apply this build image until the first build
-                                  succeeds.
-                                </AlertMessage>
-                              ) : null}
-                            </div>
+                            <ResourceSelectorField
+                              sourceType={LookupResourceType.Deployment}
+                              targetType={LookupResourceType.Registry}
+                              sourceResourceId={id}
+                              selected={val}
+                              onSelect={(v: ImageView | undefined) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...prev.spec!,
+                                    image: {
+                                      ...((prev.spec?.image as DeploymentImageInfoExternalImage) ?? {}),
+                                      $type: 'External',
+                                      registryId: v?.id ?? '',
+                                    } satisfies DeploymentImageInfoExternalImage,
+                                  },
+                                }))
+                              }
+                              placeholder="Select Container Registry"
+                            />
                           );
                         },
                       }),
-                      defineField<DeploymentInput, 'spec.image.redeployOnBuild'>({
-                        key: 'spec.image.redeployOnBuild',
-                        label: 'Redeploy On Build',
-                        description: 'Automatically redeploy this deployment after the selected build succeeds.',
-                        requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
-                        render: (val, set) => (
-                          <FieldSwitch
-                            id="deployment-redeploy-on-build"
-                            checked={val ?? false}
-                            disabled={disabled || !!duplicateFrom || (!val && !automatedOperationsEnabled)}
-                            onChange={(redeployOnBuild) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...prev.spec!,
-                                  image: {
-                                    ...((prev.spec?.image as DeploymentImageInfoBuildImage) ?? {}),
-                                    $type: 'Build',
-                                    redeployOnBuild,
-                                  } satisfies DeploymentImageInfoBuildImage,
-                                  updateBehavior: UpdateBehavior.Disabled,
-                                },
-                              }))
-                            }
-                          />
-                        ),
-                      }),
-                    ]
-                  : [
-                      defineField<DeploymentInput, 'spec.image.imageId'>({
-                        key: 'spec.image.imageId',
-                        label: `Local Image`,
+                      defineField<DeploymentInput, 'spec.image.imageTag'>({
+                        key: 'spec.image.imageTag',
+                        label: 'Image Reference',
                         required: true,
-                        description: 'These images are immediately available for deployment without a remote pull.',
-                        render: (val, set) => (
-                          <ResourceSelectorField
-                            sourceType={id ? LookupResourceType.Deployment : LookupResourceType.Platform}
-                            targetType={LookupResourceType.Image}
-                            sourceResourceId={id ?? currentPlatformId}
-                            platformId={currentPlatformId}
-                            queryEnabled={!!currentPlatformId}
-                            selected={val}
-                            onSelect={(v: ImageView | undefined) => {
-                              const selectedImageId = v?.id ?? '';
-                              requestedImagePortDefaultsRef.current = adoptFrom ? null : selectedImageId || null;
-                              set((prev) => ({
-                                spec: {
-                                  ...prev.spec!,
-                                  image: {
-                                    ...((prev.spec?.image as DeploymentImageInfoLocalImage) ?? {}),
-                                    $type: 'Local',
-                                    imageId: selectedImageId,
-                                  } satisfies DeploymentImageInfoLocalImage,
-                                  ports: adoptFrom ? prev.spec?.ports : [],
-                                },
-                              }));
-                            }}
-                            placeholder="Select Image"
-                          />
-                        ),
+                        render: (val, set) => {
+                          return (
+                            <FieldInput
+                              value={val}
+                              onChange={(v) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...prev.spec!,
+                                    image: {
+                                      ...((prev.spec?.image as DeploymentImageInfoExternalImage) ?? {}),
+                                      $type: 'External',
+                                      imageTag: v,
+                                    } satisfies DeploymentImageInfoExternalImage,
+                                  },
+                                }))
+                              }
+                              placeholder="e.g. nginx:latest"
+                              className="w-full max-w-full"
+                            />
+                          );
+                        },
                       }),
-                    ]),
+                    ],
+                  })
+                : provider === ImageSource.build
+                  ? defineField<DeploymentInput, 'spec.image.buildProjectId'>({
+                      key: 'spec.image.buildProjectId',
+                      label: 'Build',
+                      required: true,
+                      description:
+                        buildProjectsLoading || buildProjectOptions.length
+                          ? 'Deploy the latest successful image from this project.'
+                          : undefined,
+                      validate: (v) => {
+                        if (!v) return 'Build is required';
+                        if (!buildProjectsLoading && !buildProjects.some((project) => project.id === v)) {
+                          return 'Selected build is no longer available';
+                        }
+                        return null;
+                      },
+                      render: (val, set) => {
+                        const hasSelection = buildProjectOptions.some((option) => option.value === val);
+                        const selectedProject = buildProjects.find((project) => project.id === val);
+                        const latestRun = selectedProject?.latestRun;
+                        const latestImageReference = latestRun?.imageReferences?.[0];
+                        const hasSuccessfulImage =
+                          latestRun?.status === BuildRunStatus.Succeeded && !!latestImageReference;
+                        return (
+                          <div className="flex max-w-lg flex-col gap-2">
+                            <FieldSelect
+                              value={hasSelection ? val : undefined}
+                              options={buildProjectOptions}
+                              disabled={disabled || buildProjectsLoading || buildProjectOptions.length === 0}
+                              placeholder={buildProjectsLoading ? 'Loading builds...' : 'Select build'}
+                              onChange={(buildProjectId) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...prev.spec!,
+                                    image: {
+                                      ...((prev.spec?.image as DeploymentImageInfoBuildImage) ?? {}),
+                                      $type: 'Build',
+                                      buildProjectId,
+                                    } satisfies DeploymentImageInfoBuildImage,
+                                    updateBehavior: UpdateBehavior.Disabled,
+                                  },
+                                }))
+                              }
+                            />
+                            {!buildProjectsLoading && buildProjectOptions.length === 0 ? (
+                              <AlertMessage type="warning" title="No builds available">
+                                Create a build project to use this source.
+                              </AlertMessage>
+                            ) : val && !selectedProject && !buildProjectsLoading ? (
+                              <AlertMessage type="warning" title="Build unavailable">
+                                The selected build no longer exists. Select another build before saving.
+                              </AlertMessage>
+                            ) : selectedProject && hasSuccessfulImage ? (
+                              <BuildImageProvenanceStatus
+                                value={currentImage as DeploymentImageInfoBuildImage}
+                                latestImageReference={latestImageReference}
+                                latestDigest={latestRun?.imageDigest}
+                                latestBuildRunId={latestRun?.id}
+                              />
+                            ) : selectedProject && latestRun ? (
+                              <AlertMessage type="warning" title={`Latest run ${latestRun.status}`}>
+                                Deployment can be saved, but it cannot apply this build image until a run succeeds.
+                              </AlertMessage>
+                            ) : selectedProject ? (
+                              <AlertMessage type="info" title="No build image yet">
+                                Deployment can be saved, but it cannot apply this build image until the first build
+                                succeeds.
+                              </AlertMessage>
+                            ) : null}
+                          </div>
+                        );
+                      },
+                    })
+                  : defineField<DeploymentInput, 'spec.image.imageId'>({
+                      key: 'spec.image.imageId',
+                      label: 'Local Image',
+                      required: true,
+                      render: (val, set) => (
+                        <ResourceSelectorField
+                          sourceType={id ? LookupResourceType.Deployment : LookupResourceType.Platform}
+                          targetType={LookupResourceType.Image}
+                          sourceResourceId={id ?? currentPlatformId}
+                          platformId={currentPlatformId}
+                          queryEnabled={!!currentPlatformId}
+                          selected={val}
+                          onSelect={(v: ImageView | undefined) => {
+                            const selectedImageId = v?.id ?? '';
+                            requestedImagePortDefaultsRef.current = adoptFrom ? null : selectedImageId || null;
+                            set((prev) => ({
+                              spec: {
+                                ...prev.spec!,
+                                image: {
+                                  ...((prev.spec?.image as DeploymentImageInfoLocalImage) ?? {}),
+                                  $type: 'Local',
+                                  imageId: selectedImageId,
+                                } satisfies DeploymentImageInfoLocalImage,
+                                ports: adoptFrom ? prev.spec?.ports : [],
+                              },
+                            }));
+                          }}
+                          placeholder="Select Image"
+                        />
+                      ),
+                    }),
+              ...(provider === ImageSource.build
+                ? [
+                    defineField<DeploymentInput, 'spec.image.redeployOnBuild'>({
+                      key: 'spec.image.redeployOnBuild',
+                      label: 'Redeploy On Build',
+                      dirtyDefault: false,
+                      description: 'Redeploy after a successful build.',
+                      requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
+                      render: (val, set) => (
+                        <FieldSwitch
+                          id="deployment-redeploy-on-build"
+                          checked={val ?? false}
+                          disabled={disabled || !!duplicateFrom || (!val && !automatedOperationsEnabled)}
+                          onChange={(redeployOnBuild) =>
+                            set((prev) => ({
+                              spec: {
+                                ...prev.spec!,
+                                image: {
+                                  ...((prev.spec?.image as DeploymentImageInfoBuildImage) ?? {}),
+                                  $type: 'Build',
+                                  redeployOnBuild,
+                                } satisfies DeploymentImageInfoBuildImage,
+                                updateBehavior: UpdateBehavior.Disabled,
+                              },
+                            }))
+                          }
+                        />
+                      ),
+                    }),
+                  ]
+                : []),
             ],
           }),
           defineGroupField<DeploymentInput>({
             id: 'networks',
             navigation: { icon: CitadelIcons.Network, count: currentSpec.networks?.length },
             label: 'Networks',
+            title: 'Networking',
             items: [
               defineField({
                 label: 'Networks',
                 key: 'spec.networks',
-                description: 'Select the Docker networks that this container will attach to.',
                 required: true,
                 validate: (v) => (!v ? 'Source is required' : null),
                 render: (value, set) => (
@@ -679,7 +681,8 @@ export const DeploymentForm = ({
                         },
                       }))
                     }
-                    placeholder="Select Network(s)"
+                    className="min-h-(--control-height)"
+                    placeholder="Select networks"
                     valueKey="name"
                   />
                 ),
@@ -688,7 +691,6 @@ export const DeploymentForm = ({
                 ? defineField({
                     label: 'Ports',
                     key: 'spec.ports',
-                    description: 'Configure port mappings.',
                     required: false,
                     render: (value, set) => (
                       <PortMappingField
@@ -707,7 +709,6 @@ export const DeploymentForm = ({
                 : defineField({
                     label: 'Ports',
                     key: 'spec.ports',
-                    description: 'Configure port mappings.',
                     required: false,
                     render: (value, set) => (
                       <MonacoToArrayEditor
@@ -753,7 +754,6 @@ export const DeploymentForm = ({
             key: 'spec.environmentVariables',
             navigation: { icon: Braces, count: currentSpec.environmentVariables?.length },
             label: 'Environment',
-            description: 'Set the environment variables passed to the container when it starts.',
             render: (value, set) => (
               <WorkloadEnvironment
                 value={value ?? []}
@@ -793,49 +793,23 @@ export const DeploymentForm = ({
                 currentSpec.updateBehavior === UpdateBehavior.AutoDeploy,
             },
             label: 'Auto Update',
-            description: 'Define how the platform handles new image versions.',
-            render: (value, set) => {
-              let disabled = !!duplicateFrom || provider !== ImageSource.external;
-              let warningMsg = 'Auto update requires an external image source.';
-
-              if (provider === ImageSource.build) {
-                warningMsg = 'Build images use Redeploy On Build instead of registry auto-update.';
-              }
-
-              if (
-                provider === ImageSource.external &&
-                (currentSpec.image as DeploymentImageInfoExternalImage)?.imageTag?.includes('@')
-              ) {
-                disabled = true;
-                warningMsg = "Cannot enable Auto-update for an image pinned by digest (contains '@')";
-              }
-              return (
-                <div className="flex flex-col gap-2">
-                  {disabled && (
-                    <AlertMessage type={'warning'} title={''}>
-                      <span className=" font-normal">{warningMsg}</span>
-                    </AlertMessage>
-                  )}
-                  <ItemSelector
-                    collection={licensedUpdateBehaviors}
-                    value={value}
-                    disabled={disabled}
-                    onChange={(updateBehavior: UpdateBehavior) => {
-                      set((prev) => ({
-                        spec: {
-                          ...prev.spec!,
-                          updateBehavior: updateBehavior,
-                        },
-                      }));
-                    }}
-                  />
-                </div>
-              );
-            },
+            description: updateRestriction ?? 'Choose how to handle newer registry images.',
+            render: (value, set) => (
+              <ItemSelector
+                collection={licensedUpdateBehaviors}
+                value={value}
+                disabled={!!updateRestriction}
+                onChange={(updateBehavior: UpdateBehavior) =>
+                  set((prev) => ({
+                    spec: { ...prev.spec!, updateBehavior },
+                  }))
+                }
+              />
+            ),
           }),
         ],
       }),
-      Advanced: advancedSection({ disabled, policy }),
+      Advanced: advancedSection({ disabled, policy, originalResources: original.spec?.resourceSpec }),
     }),
     [
       provider,
@@ -844,7 +818,7 @@ export const DeploymentForm = ({
       currentPlatformId,
       policy,
       currentImage,
-      currentSpec.image,
+      updateRestriction,
       currentSpec.networks?.length,
       currentSpec.volumes?.length,
       currentSpec.environmentVariables?.length,
@@ -854,6 +828,7 @@ export const DeploymentForm = ({
       mode,
       id,
       effectiveConfigurationNames,
+      original.spec?.resourceSpec,
       original.spec?.configFiles,
       original.spec?.environmentVariables,
       resourceBindingLookupData?.data,
@@ -885,7 +860,7 @@ export const DeploymentForm = ({
         </AlertMessage>
       )}
       {adoptFrom && adoptionDraft?.canImportSensitiveEnvironmentValues && sensitiveAdoptionIssues.length > 0 && (
-        <div className="flex items-start justify-between gap-4 rounded-md border px-3 py-3">
+        <div className="flex flex-col items-start gap-2 rounded-md border p-3">
           <div className="flex min-w-0 gap-3">
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0">
@@ -899,6 +874,7 @@ export const DeploymentForm = ({
             </div>
           </div>
           <Switch
+            className="ml-7"
             checked={importSensitiveEnvironmentAsSecrets}
             onCheckedChange={(checked) =>
               adoptFrom &&

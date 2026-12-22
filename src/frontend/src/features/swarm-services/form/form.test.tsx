@@ -236,7 +236,7 @@ describe('SwarmServiceForm', () => {
     expect(screen.getByRole('textbox', { name: 'Name' })).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Description' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Platform' })).toHaveTextContent('Production Swarm');
-    expect(screen.getAllByText('Platform and Scheduling').length).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { name: 'Scheduling' })).toBeVisible();
     expect(screen.getAllByText('Image').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Networks').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Storage').length).toBeGreaterThan(0);
@@ -256,9 +256,10 @@ describe('SwarmServiceForm', () => {
     const sections = within(navigation)
       .getAllByRole('link')
       .map((link) => link.textContent);
-    expect(sections.slice(0, 8)).toEqual([
+    expect(sections.slice(0, 9)).toEqual([
+      'Platform',
       'Details',
-      'Platform and Scheduling',
+      'Scheduling',
       'Image',
       'Networks',
       'Storage',
@@ -273,6 +274,24 @@ describe('SwarmServiceForm', () => {
       'LOG_LEVELs is missing from Service and global Bindings.',
     );
   }, 10_000);
+
+  it('keeps policy headings and switches accessible when their settings expand', async () => {
+    const { user } = renderCitadel(<SwarmServiceForm mode="add" />);
+    for (const [name, field] of [
+      ['Health Check', 'Interval'],
+      ['Rolling Update', 'Parallelism'],
+    ]) {
+      const toggle = screen.getByRole('switch', { name });
+      const heading = screen.getByRole('heading', { name });
+      expect(toggle).not.toBeChecked();
+      await user.click(toggle);
+      expect(screen.getByRole('switch', { name })).toBeChecked();
+      expect(screen.getByRole('heading', { name })).toBe(heading);
+      expect(screen.getByRole('spinbutton', { name: field })).toBeVisible();
+      await user.click(toggle);
+      expect(screen.queryByRole('spinbutton', { name: field })).not.toBeInTheDocument();
+    }
+  });
 
   it('returns to a clean form after removing a newly added configuration file', async () => {
     const resource = {
@@ -499,7 +518,9 @@ describe('SwarmServiceForm', () => {
     expect(autoUpdate).toBeDisabled();
     expect(screen.getByText('Auto update is unavailable for an image pinned by digest.')).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Platform' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Image Source' })).toBeDisabled();
+    const imageSource = screen.getByRole('radiogroup', { name: 'Image Source' });
+    expect(within(imageSource).getByRole('radio', { name: 'External' })).toBeDisabled();
+    expect(within(imageSource).getByRole('radio', { name: 'Build' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '# KEY=value' })).toHaveValue('{"team":"platform"}');
     const adoptButtons = screen.getAllByRole('button', { name: 'Adopt Service' });
     expect(adoptButtons).not.toHaveLength(0);

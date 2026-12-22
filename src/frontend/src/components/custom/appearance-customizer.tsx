@@ -1,4 +1,5 @@
 import { Palette, RotateCcw } from 'lucide-react';
+import { SaveCheck } from './save-check';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -15,8 +16,17 @@ import {
 import type { AppearancePreferences } from '@/lib/appearance/appearance-types';
 
 export function AppearanceCustomizer({ showLabel = false }: { showLabel?: boolean }) {
-  const { preferences, setMode, setColor, setFont, setRadius, setContentLayout, setDensity, resetAppearance } =
-    useAppearance();
+  const {
+    preferences,
+    savedField,
+    setMode,
+    setColor,
+    setFont,
+    setRadius,
+    setContentLayout,
+    setDensity,
+    resetAppearance,
+  } = useAppearance();
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -34,9 +44,15 @@ export function AppearanceCustomizer({ showLabel = false }: { showLabel?: boolea
           <SheetDescription>Make Citadel your workspace. Changes apply immediately.</SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-6 px-4 pb-6">
-          <Choices label="Mode" value={preferences.mode} options={MODE_OPTIONS} onChange={setMode} />
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-medium">Accent color</legend>
+          <Choices
+            label="Mode"
+            value={preferences.mode}
+            options={MODE_OPTIONS}
+            saved={savedField === 'mode'}
+            onChange={setMode}
+          />
+          <fieldset className="relative">
+            <legend className="mb-3 text-sm font-medium">Accent color</legend>
             <RadioGroup
               aria-label="Accent color"
               value={preferences.color}
@@ -56,9 +72,10 @@ export function AppearanceCustomizer({ showLabel = false }: { showLabel?: boolea
                 </label>
               ))}
             </RadioGroup>
+            <ControlConfirmation saved={savedField === 'color'} />
           </fieldset>
-          <div className="space-y-3">
-            <label htmlFor="appearance-font" className="text-sm font-medium">
+          <div className="relative">
+            <label htmlFor="appearance-font" className="mb-3 block text-sm font-medium">
               Interface font
             </label>
             <Select value={preferences.font} onValueChange={(value) => setFont(value as AppearancePreferences['font'])}>
@@ -73,44 +90,72 @@ export function AppearanceCustomizer({ showLabel = false }: { showLabel?: boolea
                 ))}
               </SelectContent>
             </Select>
+            <ControlConfirmation saved={savedField === 'font'} />
           </div>
-          <Choices label="Corner radius" value={preferences.radius} options={RADIUS_OPTIONS} onChange={setRadius} />
+          <Choices
+            label="Corner radius"
+            value={preferences.radius}
+            options={RADIUS_OPTIONS}
+            saved={savedField === 'radius'}
+            onChange={setRadius}
+          />
           <Choices
             label="Content layout"
             value={preferences.contentLayout}
             options={CONTENT_LAYOUT_OPTIONS}
+            saved={savedField === 'contentLayout'}
             onChange={setContentLayout}
           />
-          <Choices label="Density" value={preferences.density} options={DENSITY_OPTIONS} onChange={setDensity} />
+          <Choices
+            label="Density"
+            value={preferences.density}
+            options={DENSITY_OPTIONS}
+            saved={savedField === 'density'}
+            onChange={setDensity}
+          />
           <div className="rounded-lg border bg-muted/30 p-(--surface-padding)">
             <p className="font-medium">A workspace that fits</p>
             <p className="mt-1 text-xs text-muted-foreground">
               Operational status colors stay consistent across every accent.
             </p>
           </div>
-          <Button variant="outline" onClick={resetAppearance}>
-            <RotateCcw className="size-4" />
-            Reset to defaults
-          </Button>
+          <div className="relative">
+            <Button className="w-full" variant="outline" onClick={resetAppearance}>
+              <RotateCcw className="size-4" />
+              Reset to defaults
+            </Button>
+            <ControlConfirmation saved={savedField === 'reset'} />
+          </div>
         </div>
       </SheetContent>
     </Sheet>
   );
 }
+
+function ControlConfirmation({ saved }: { saved: boolean }) {
+  return (
+    <div className="absolute top-full right-0 flex h-6 items-center">
+      <SaveCheck label="Appearance" saved={saved} />
+    </div>
+  );
+}
+
 function Choices<T extends string>({
   label,
+  saved,
   value,
   options,
   onChange,
 }: {
   label: string;
+  saved: boolean;
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
 }) {
   return (
-    <fieldset className="space-y-3">
-      <legend className="text-sm font-medium">{label}</legend>
+    <fieldset className="relative">
+      <legend className="mb-3 text-sm font-medium">{label}</legend>
       <RadioGroup
         aria-label={label}
         value={value}
@@ -129,6 +174,7 @@ function Choices<T extends string>({
           </label>
         ))}
       </RadioGroup>
+      <ControlConfirmation saved={saved} />
     </fieldset>
   );
 }

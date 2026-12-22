@@ -78,6 +78,9 @@ pub(super) async fn verify_target_acceptance(pool: &PgPool, journal: &UpdateJour
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        project: None,
+                        environment: None,
+                        config: None,
                         mount_path: (method == Method::VaultKvV2).then(|| "secret".into()),
                         method,
                         destination: destination.into(),

@@ -90,10 +90,10 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Bindings
 
 #[utoipa::path(
     post,
-    path = "/api/v1/credentials/vault-kv2/test",
-    operation_id = "testVaultKvV2SecretProviderConnection",
+    path = "/api/v1/credentials/secret-provider/test",
+    operation_id = "testSecretProviderConnection",
     tag = "ResourceBindings",
-    summary = "Test a Vault-compatible KV v2 Secret provider connection",
+    summary = "Test secret provider authentication",
     request_body = crate::api::resources::bindings::requests::TestSecretProviderInput,
     responses(
         (status = 200, description = "Success", body = crate::api::resources::schema_models::bindings::SecretTestResultSchema, content_type = "application/json"),
@@ -113,8 +113,16 @@ async fn test_secret_provider(
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let id = input.credential_id;
-    let supplied = input.token.as_deref().is_some_and(|s| !s.is_empty());
+    use citadel_bindings::TestSecretProviderInput as Probe;
+    let input: Probe = input.into();
+    let (id, supplied) = match &input {
+        Probe::Stored(id) => (Some(*id), false),
+        Probe::Replacement { credential_id, .. } => (Some(*credential_id), true),
+        Probe::New(..) => (None, true),
+    };
+    if id.is_some_and(|id| id.is_nil()) {
+        return api_result(Err(ApiError::NotFound), &headers);
+    }
     let authorize = || async {
         if let Some(id) = id {
             let (level, specific) = if supplied {
@@ -155,7 +163,7 @@ async fn test_secret_provider(
     let result = api_result(
         state
             .secrets
-            .test_secret_provider(input.into())
+            .test_secret_provider(input)
             .await
             .map_err(metadata_error),
         &headers,
@@ -219,7 +227,7 @@ async fn test_external_secret(
             (reference, Some((input.secret_id, revision)))
         }
     };
-    let id = reference.credential_id;
+    let id = reference.credential_id();
     use_source(&state, &principal, id, &headers).await?;
     let result = api_result(
         state
@@ -731,7 +739,13 @@ async fn create_external_secret(
     let input: citadel_bindings::ExternalSecretInput = input.into();
     let principal =
         global_authorization(&state, principal, PermissionLevel::Write, &headers).await?;
-    use_source(&state, &principal, input.credential_id, &headers).await?;
+    use_source(
+        &state,
+        &principal,
+        input.reference.credential_id(),
+        &headers,
+    )
+    .await?;
     let secret = api_result(
         state
             .secrets
@@ -779,7 +793,7 @@ async fn update_external_secret(
     let principal =
         binding_resource_authorization(&state, principal, id, PermissionLevel::Write, &headers)
             .await?;
-    if let Some(credential) = input.credential_id {
+    if let Some(credential) = input.reference.as_ref().map(|r| r.credential_id()) {
         use_source(&state, &principal, credential, &headers).await?;
     }
     let secret = api_result(
@@ -1093,7 +1107,7 @@ fn binding_input(
     if script.is_some()
         && matches!(
             input.source,
-            BindingSourceInput::Encrypted { .. } | BindingSourceInput::VaultKvV2 { .. }
+            BindingSourceInput::Encrypted { .. } | BindingSourceInput::External { .. }
         )
     {
         return api_result(Err(ApiError::Forbidden), headers);
@@ -1129,19 +1143,12 @@ async fn prepare(
                 .map_err(metadata_error),
             headers,
         )?,
-        BindingSourceInput::VaultKvV2 {
-            credential_id,
-            external_path,
-            external_key,
-            external_version,
-        } => {
-            use_source(state, principal, credential_id, headers).await?;
-            BindingSource::VaultKvV2(citadel_bindings::ExternalSecretInput {
+        BindingSourceInput::External { reference } => {
+            let reference: citadel_bindings::ExternalReference = reference.into();
+            use_source(state, principal, reference.credential_id(), headers).await?;
+            BindingSource::External(citadel_bindings::ExternalSecretInput {
                 name: name.clone(),
-                credential_id,
-                external_path,
-                external_key,
-                external_version,
+                reference,
             })
         }
     };

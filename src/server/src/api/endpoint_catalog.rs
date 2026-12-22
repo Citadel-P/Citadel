@@ -94,6 +94,7 @@ pub(crate) fn initialize() {
 
 pub(crate) fn script_catalog_json() -> String {
     let endpoints: Vec<_> = ENDPOINTS.iter().filter_map(|endpoint| {
+        if crate::token_safety::secret_operation(&endpoint.path.to_ascii_lowercase()){return None;}
         let path = endpoint.path.strip_prefix("/api/v1/")?;
         let id = endpoint.operation_id.as_ref()?;
         let group = path.split('/').next().unwrap_or("api");
@@ -125,6 +126,8 @@ mod tests {
                 exempt |= matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete")
                     && operation["x-citadel-setup-exempt"] == true;
                 if path.starts_with("/api/v1/")
+                    && !path.starts_with("/api/v1/resourceBindings/secrets")
+                    && !path.starts_with("/api/v1/credentials/secret-provider")
                     && let Some(id) = operation["operationId"].as_str()
                 {
                     let group = path

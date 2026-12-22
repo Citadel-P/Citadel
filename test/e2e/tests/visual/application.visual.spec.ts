@@ -52,7 +52,7 @@ test('collapsed desktop sidebar', async ({ page }, testInfo) => {
 test('representative FormBuilder form', async ({ page }) => {
   await page.goto('/stacks/add');
   await expect(page.getByRole('heading', { name: 'Add Stack' })).toBeVisible();
-  await expect(page.getByText('Internal identifier for this workload.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
 
   await screenshot(page, 'stack-form-builder.png');
 });

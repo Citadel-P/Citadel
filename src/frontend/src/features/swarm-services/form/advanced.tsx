@@ -10,6 +10,7 @@ import {
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import {
+  FieldNumber,
   type Path,
   defineField,
   defineGroupField,
@@ -22,6 +23,7 @@ import { MonacoToArrayEditor, MonacoToDictionaryEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import {
   findResourceProfile,
+  validateResourceLimits,
   ResourceProfileSelector,
   resourceProfiles,
   type ResourceProfile,
@@ -89,9 +91,15 @@ const validateNonNegativeOptional = (label: string) => (value: unknown) => {
   return Number.isFinite(Number(value)) && Number(value) >= 0 ? null : `${label} cannot be negative.`;
 };
 
+const validateCount = (label: string) => (value: unknown) => {
+  if (value === '' || value == null) return null;
+  if (!Number.isInteger(Number(value))) return `${label} must be a whole number.`;
+  return validateNonNegativeOptional(label)(value);
+};
+
 export const validateNonNegativeRequired = (label: string) => (value: unknown) => {
   if (value === '' || value == null) return `${label} is required.`;
-  return Number.isFinite(Number(value)) && Number(value) >= 0 ? null : `${label} cannot be negative.`;
+  return validateCount(label)(value);
 };
 
 function durationField({
@@ -113,11 +121,12 @@ function durationField({
     description,
     validate: validateNonNegativeOptional(validationLabel),
     render: (value, set) => (
-      <FieldInput
-        type="number"
+      <FieldNumber
+        unit="s"
+        step="any"
         min={0}
         value={nanosecondsToSeconds(value)}
-        placeholder="Seconds"
+        placeholder="Default"
         onChange={(seconds) =>
           set((previous) => ({
             spec: { ...previous.spec!, ...patch(secondsToNanoseconds(seconds)) },
@@ -129,6 +138,7 @@ function durationField({
 }
 
 export function advancedSection({
+  originalResources,
   disabled,
   imageType,
   automatedOperationsEnabled,
@@ -139,6 +149,7 @@ export function advancedSection({
   updatePolicy,
 }: {
   disabled?: boolean;
+  originalResources?: SwarmServiceResources | null;
   imageType: SwarmServiceImageInfo['$type'];
   automatedOperationsEnabled: boolean;
   id?: string;
@@ -155,12 +166,21 @@ export function advancedSection({
         navigation: { icon: Cpu },
         label: 'Resources and Placement',
         title: 'Resources and Placement',
-        description: 'Set task resource limits and control which nodes can run the Service.',
         items: [
           defineField<FormValue, 'spec.resources'>({
             key: 'spec.resources',
             label: 'Resources',
-            description: 'Choose how much CPU and memory to allocate to each task.',
+            description: 'Set CPU and memory limits per task.',
+            validate: (resources) =>
+              validateResourceLimits(
+                resources?.limitNanoCpus == null || resources.limitNanoCpus === originalResources?.limitNanoCpus
+                  ? null
+                  : resources.limitNanoCpus / NANO_CPUS_PER_CPU,
+                resources?.limitMemoryBytes == null ||
+                  resources.limitMemoryBytes === originalResources?.limitMemoryBytes
+                  ? null
+                  : resources.limitMemoryBytes / BYTES_PER_MEBIBYTE,
+              ),
             render: (value, set) => (
               <ResourceProfileSelector
                 limits={{
@@ -192,7 +212,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.placementConstraints'>({
             key: 'spec.placementConstraints',
             label: 'Placement Constraints',
-            description: 'Configure one Docker placement constraint per line.',
+            description: 'One constraint per line.',
             render: (value, set) => (
               <MonacoToArrayEditor
                 value={value ?? []}
@@ -214,13 +234,12 @@ export function advancedSection({
               id: 'webhook',
               navigation: { icon: CitadelIcons.Webhook },
               label: 'Webhook',
-              title: 'Webhook',
-              description: 'Trigger an image update check from a Git provider, CI system, or external caller.',
-              requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
               items: [
                 defineField<FormValue, 'spec.webhook'>({
                   key: 'spec.webhook',
-                  label: 'Enabled',
+                  label: 'Webhook',
+                  description: 'Trigger an image update check from Git or CI.',
+                  requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
                   render: (value, set) => (
                     <WebhookConfigField
                       resourceType="swarm-service"
@@ -254,7 +273,6 @@ export function advancedSection({
         navigation: { icon: Terminal },
         label: 'Process',
         title: 'Process',
-        description: 'Override the image process and task execution context.',
         items: [
           defineField<FormValue, 'spec.command'>({
             key: 'spec.command',
@@ -272,7 +290,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.arguments'>({
             key: 'spec.arguments',
             label: 'Arguments',
-            description: 'Arguments passed to the Service command, one per line.',
+            description: 'One argument per line.',
             render: (value, set) => (
               <MonacoToArrayEditor
                 value={value ?? []}
@@ -289,7 +307,7 @@ export function advancedSection({
           defineField<FormValue, 'spec.user'>({
             key: 'spec.user',
             label: 'User',
-            description: 'Optional user or UID used to run the task process.',
+            description: 'Username or UID.',
             render: (value, set) => (
               <FieldInput
                 value={value ?? ''}
@@ -298,23 +316,10 @@ export function advancedSection({
               />
             ),
           }),
-          defineField<FormValue, 'spec.readOnlyRoot'>({
-            key: 'spec.readOnlyRoot',
-            label: 'Read-only root filesystem',
-            description:
-              'Prevent tasks from writing to the container filesystem. Writable mounts can still store data.',
-            render: (value, set) => (
-              <FieldSwitch
-                id="swarm-service-read-only-root"
-                checked={!!value}
-                onChange={(readOnlyRoot) => set((previous) => ({ spec: { ...previous.spec!, readOnlyRoot } }))}
-              />
-            ),
-          }),
           defineField<FormValue, 'spec.workingDirectory'>({
             key: 'spec.workingDirectory',
             label: 'Working Directory',
-            description: 'Optional working directory inside the task container.',
+            description: 'Directory inside the container.',
             render: (value, set) => (
               <FieldInput
                 value={value ?? ''}
@@ -327,18 +332,29 @@ export function advancedSection({
               />
             ),
           }),
+          defineField<FormValue, 'spec.readOnlyRoot'>({
+            key: 'spec.readOnlyRoot',
+            label: 'Read-only root filesystem',
+            description: 'Allow writes only to writable mounts.',
+            render: (value, set) => (
+              <FieldSwitch
+                id="swarm-service-read-only-root"
+                checked={!!value}
+                onChange={(readOnlyRoot) => set((previous) => ({ spec: { ...previous.spec!, readOnlyRoot } }))}
+              />
+            ),
+          }),
         ],
       }),
       defineGroupField<FormValue>({
         id: 'health-check',
         navigation: { icon: Activity },
         label: 'Health Check',
-        title: 'Health Check',
-        description: 'Override the image health check for every Service task.',
         items: [
           defineField<FormValue, 'spec.healthCheck'>({
             key: 'spec.healthCheck',
-            label: 'Enabled',
+            label: 'Health Check',
+            description: 'Override the image health check for each task.',
             render: (value, set) => (
               <FieldSwitch
                 id="swarm-service-health-check"
@@ -359,11 +375,11 @@ export function advancedSection({
                 defineField<FormValue, 'spec.healthCheck.test'>({
                   key: 'spec.healthCheck.test',
                   label: 'Test',
-                  description: 'Health command in Docker test-array form.',
+                  description:
+                    'After CMD, put each argument on its own line. After CMD-SHELL, use one line for the command.',
                   render: (value, set) => (
                     <MonacoToArrayEditor
                       value={value ?? []}
-                      helperText="# CMD\ncurl\n-f\nhttp://localhost/health"
                       language="string_list"
                       onChange={(test) =>
                         set((previous) => ({
@@ -398,10 +414,10 @@ export function advancedSection({
                   key: 'spec.healthCheck.retries',
                   label: 'Retries',
                   description: 'Consecutive failures required before the task is unhealthy.',
-                  validate: validateNonNegativeOptional('Health check retries'),
+                  validate: validateCount('Health check retries'),
                   render: (value, set) => (
-                    <FieldInput
-                      type="number"
+                    <FieldNumber
+                      stepper
                       min={0}
                       value={value ?? ''}
                       onChange={(retries) =>
@@ -436,18 +452,18 @@ export function advancedSection({
         navigation: { icon: Timer },
         label: 'Lifecycle',
         title: 'Lifecycle',
-        description: 'Configure graceful shutdown and task restart behavior.',
         items: [
           durationField({
             key: 'spec.stopGracePeriodNanoseconds',
             label: 'Stop Grace Period',
-            description: 'Seconds allowed for a task to stop cleanly.',
+            description: 'Seconds to wait for a task to stop cleanly.',
             validationLabel: 'Stop grace period',
             patch: (stopGracePeriodNanoseconds) => ({ stopGracePeriodNanoseconds }),
           }),
           defineField<FormValue, 'spec.restartPolicy'>({
             key: 'spec.restartPolicy',
             label: 'Restart Policy',
+            description: 'Override the default restart behavior.',
             render: (value, set) => (
               <FieldSwitch
                 id="swarm-service-restart-policy"
@@ -471,6 +487,7 @@ export function advancedSection({
                   render: (value, set) => (
                     <ItemSelector
                       value={value}
+                      segmented
                       collection={restartConditions}
                       onChange={(condition: RestartCondition) =>
                         set((previous) => ({
@@ -495,10 +512,10 @@ export function advancedSection({
                 defineField<FormValue, 'spec.restartPolicy.maximumAttempts'>({
                   key: 'spec.restartPolicy.maximumAttempts',
                   label: 'Maximum Attempts',
-                  validate: validateNonNegativeOptional('Maximum attempts'),
+                  validate: validateCount('Maximum attempts'),
                   render: (value, set) => (
-                    <FieldInput
-                      type="number"
+                    <FieldNumber
+                      stepper
                       min={0}
                       value={value ?? ''}
                       onChange={(maximumAttempts) =>
@@ -532,12 +549,11 @@ export function advancedSection({
         id: 'update-policy',
         navigation: { icon: RefreshCw },
         label: 'Rolling Update',
-        title: 'Rolling Update',
-        description: 'Control how Swarm replaces tasks when the Service changes.',
         items: [
           defineField<FormValue, 'spec.updatePolicy'>({
             key: 'spec.updatePolicy',
-            label: 'Enabled',
+            label: 'Rolling Update',
+            description: 'Customize how Swarm replaces tasks during updates.',
             render: (value, set) => (
               <FieldSwitch
                 id="swarm-service-update-policy"
@@ -567,17 +583,17 @@ export function advancedSection({
                   description: 'Maximum number of tasks updated simultaneously.',
                   validate: validateNonNegativeRequired('Parallelism'),
                   render: (value, set) => (
-                    <FieldInput
-                      type="number"
+                    <FieldNumber
+                      stepper
                       min={0}
-                      value={value ?? 1}
+                      value={value ?? ''}
                       onChange={(parallelism) =>
                         set((previous) => ({
                           spec: {
                             ...previous.spec!,
                             updatePolicy: {
                               ...updatePolicy,
-                              parallelism: Number(parallelism),
+                              parallelism,
                             },
                           },
                         }))
@@ -600,6 +616,7 @@ export function advancedSection({
                   render: (value, set) => (
                     <ItemSelector
                       value={value}
+                      segmented
                       collection={updateOrders}
                       onChange={(order: UpdateOrder) =>
                         set((previous) => ({
@@ -618,6 +635,7 @@ export function advancedSection({
                   render: (value, set) => (
                     <ItemSelector
                       value={value}
+                      segmented
                       collection={failureActions}
                       onChange={(failureAction: UpdateFailureAction) =>
                         set((previous) => ({
@@ -638,7 +656,7 @@ export function advancedSection({
         key: 'spec.labels',
         navigation: { icon: Tags },
         label: 'Labels',
-        description: 'User-defined key/value metadata applied to the Docker Service.',
+        description: 'Key-value metadata for the service.',
         render: (value, set) => (
           <MonacoToDictionaryEditor
             value={value ?? {}}

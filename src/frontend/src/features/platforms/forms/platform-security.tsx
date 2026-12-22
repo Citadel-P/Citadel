@@ -462,7 +462,10 @@ function Protections({
                   key={rule}
                   label={rules[rule]}
                   description={ruleDescriptions[rule]}
-                  className={cn(ruleRowClassName, rule === lockedProtection && 'bg-muted/40')}>
+                  className={cn(
+                    ruleRowClassName,
+                    rule === lockedProtection ? 'bg-muted/40' : 'flex-col items-start gap-2',
+                  )}>
                   {(id, descriptionId) =>
                     rule === lockedProtection ? (
                       <StateBadge value="Always on" tone="neutral" className="shrink-0 font-normal" />
@@ -500,7 +503,7 @@ function Protections({
               <SecurityRuleRow
                 label="Restrict resource limits"
                 description="Per-container CPU and memory ceilings. Workloads inherit these ceilings by default."
-                className="px-3 py-2.5">
+                className="flex-col items-start gap-2 px-3 py-2.5">
                 {(id, descriptionId) => (
                   <Switch
                     id={id}

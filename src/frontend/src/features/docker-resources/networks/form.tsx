@@ -7,6 +7,7 @@ import { usePlatformContext } from '@/lib/context/app-context';
 import { Constants } from '@/lib/constants';
 
 import {
+  FieldSegmentedControl,
   FormShell,
   defineSection,
   defineField,
@@ -84,7 +85,7 @@ function ipConfiguration(version: 'IPv4' | 'IPv6', enabled?: boolean | null) {
       defineField({
         key: toggle,
         label: `Enable ${version}`,
-        description: `Enable ${version} on the network.`,
+
         render: (value, set) => <FieldSwitch id={toggle} checked={!!value} onChange={(v) => set({ [toggle]: v })} />,
       }),
       ...(enabled
@@ -171,16 +172,17 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'name',
           navigation: { icon: Type },
           label: 'Name',
-          description: "The network's name.",
+          description: 'Use at least 4 characters.',
           required: true,
-          placeholder: 'e.g. my-network',
           validate: (v) =>
             !new RegExp(Constants.validNameIdentifier).test(v)
               ? 'Must be a valid name'
               : v && v.length < 4
                 ? 'Name must be at least 4 characters.'
                 : null,
-          render: (value, set) => <FieldInput value={value ?? ''} onChange={(v) => set({ name: v })} />,
+          render: (value, set) => (
+            <FieldInput placeholder="e.g. my-network" value={value ?? ''} onChange={(v) => set({ name: v })} />
+          ),
         }),
         ...(isSwarmPlatform
           ? [
@@ -188,10 +190,10 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
                 key: 'scope',
                 navigation: { icon: Globe },
                 label: 'Scope',
-                description: 'Swarm networks span the cluster; local networks exist only on the connected manager.',
+                description: 'Swarm spans the cluster. Local networks stay on this manager.',
                 required: true,
                 render: (value, set) => (
-                  <FieldSelect
+                  <FieldSegmentedControl
                     onChange={(scope: 'local' | 'swarm') =>
                       set({ scope, driver: scope === 'swarm' ? 'overlay' : 'bridge' })
                     }
@@ -210,7 +212,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'driver',
           navigation: { icon: Settings2 },
           label: 'Driver',
-          description: 'Name of the network driver plugin to use.',
+          description: 'Network driver for this scope.',
           required: true,
           render: (value, set) => (
             <FieldSelect

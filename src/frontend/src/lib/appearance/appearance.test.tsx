@@ -144,6 +144,10 @@ describe('appearance provider and customizer', () => {
     await user.click(screen.getByRole('radio', { name: 'Yellow' }));
     await waitFor(() => expect(stored.themeColor).toBe(UserThemeColor.Yellow));
     await waitFor(() => expect(readAppearance('alice').color).toBe(UserThemeColor.Yellow));
+    expect(await screen.findByText('Appearance saved')).toBeInTheDocument();
+    expect(screen.getByText('Saved').closest('fieldset')).toContainElement(
+      screen.getByRole('radio', { name: 'Yellow' }),
+    );
     expect(appearanceFromProfile(stored).color).toBe(UserThemeColor.Yellow);
     expect(document.documentElement).toHaveAttribute('data-theme-color', 'yellow');
   });
@@ -280,6 +284,7 @@ describe('appearance provider and customizer', () => {
     await user.click(screen.getByRole('button', { name: 'Customize appearance' }));
     await user.click(screen.getByRole('radio', { name: 'Large' }));
     expect(document.documentElement).toHaveAttribute('data-radius', 'large');
+    expect(screen.queryByText('Appearance saved')).toBeNull();
     fail = false;
     await user.click(screen.getByRole('button', { name: 'Reset to defaults' }));
     await waitFor(() => expect(readAppearance('alice')).toEqual(DEFAULT_APPEARANCE));

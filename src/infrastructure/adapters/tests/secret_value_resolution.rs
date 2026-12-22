@@ -139,39 +139,43 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         "external-value"
     );
     assert!(!token_envelope.contains("vault-token"));
-    let mut test = TestSecretProviderInput {
-        credential_id: Some(provider_id),
-        address: format!("http://{address}/trap"),
-        mount_path: "kv".into(),
-        token: None,
+    let probe = |len, token: &str| TestSecretProviderInput::Replacement {
+        credential_id: provider_id,
+        vault_scope: Some(fixture::scope(
+            format!("http://{address}/trap"),
+            &"m".repeat(len),
+        )),
+        material: fixture::material(token),
     };
+    let test = probe(2, "");
     assert!(matches!(
         resolver.test_connection(&test).await,
         Err(BindingError::Validation(_))
     ));
     assert_eq!(trap_requests.load(Ordering::SeqCst), 0);
-    test.mount_path = "m".repeat(129);
-    test.token = Some("invalid token".into());
+    let test = probe(129, "invalid token");
     assert!(matches!(
         resolver.test_connection(&test).await,
         Err(BindingError::Validation(_))
     ));
-    test.token = Some("explicit-test-token".into());
+    let test = probe(129, "explicit-test-token");
     assert!(resolver.test_connection(&test).await.unwrap().success);
     assert_eq!(trap_requests.load(Ordering::SeqCst), 1);
-    test.mount_path = "m".repeat(513);
+    let test = probe(513, "explicit-test-token");
     assert!(matches!(
         resolver.test_connection(&test).await,
         Err(BindingError::Validation(_))
     ));
     assert!(
         resolver
-            .test_external(&citadel_bindings::VaultReference {
-                credential_id: provider_id,
-                external_path: " /apps/citadel/ ".into(),
-                external_key: " TOKEN ".into(),
-                external_version: Some(1),
-            })
+            .test_external(&citadel_bindings::ExternalReference::VaultKvV2(
+                citadel_bindings::VaultReference {
+                    credential_id: provider_id,
+                    external_path: " /apps/citadel/ ".into(),
+                    external_key: " TOKEN ".into(),
+                    external_version: Some(1),
+                }
+            ))
             .await
             .unwrap()
             .success
@@ -241,10 +245,15 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
             &citadel_bindings::ExternalSecretPatch {
                 expected: original.revision,
                 confirm_impact: true,
-                external_key: Some(" TOKEN ".into()),
-                external_path: Some(" /apps/citadel/ ".into()),
+                reference: Some(citadel_bindings::ExternalReference::VaultKvV2(
+                    citadel_bindings::VaultReference {
+                        credential_id: provider_id,
+                        external_path: " /apps/citadel/ ".into(),
+                        external_key: " TOKEN ".into(),
+                        external_version: Some(1),
+                    },
+                )),
                 name: Some(format!("RENAMED_{}", external_id.simple())),
-                ..Default::default()
             },
         )
         .await
@@ -272,7 +281,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
             .saved_test_reference(scope, external_id)
             .await
             .unwrap();
-        assert_eq!(reference.credential_id, provider_id);
+        assert_eq!(reference.credential_id(), provider_id);
         secrets
             .verify_saved_test(scope, external_id, &evidence)
             .await
@@ -303,7 +312,14 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         let stale = citadel_bindings::ExternalSecretPatch {
             expected: before.revision,
             confirm_impact: true,
-            external_key: Some("OTHER".into()),
+            reference: Some(citadel_bindings::ExternalReference::VaultKvV2(
+                citadel_bindings::VaultReference {
+                    credential_id: provider_id,
+                    external_path: " /apps/citadel/ ".into(),
+                    external_key: "OTHER".into(),
+                    external_version: Some(1),
+                },
+            )),
             ..Default::default()
         };
         assert!(matches!(
@@ -357,8 +373,7 @@ async fn internal_and_vault_kv_v2_secrets_resolve_without_disclosing_stored_toke
         .execute(&pool)
         .await
         .unwrap();
-    test.mount_path = "kv".into();
-    test.token = None;
+    let test = TestSecretProviderInput::Stored(provider_id);
     assert!(resolver.test_connection(&test).await.unwrap().success);
     assert_eq!(trap_requests.load(Ordering::SeqCst), 2);
 
@@ -405,10 +420,14 @@ async fn backup_password_pins_vault_destination_but_allows_token_rotation() {
             actor,
             &citadel_bindings::ExternalSecretInput {
                 name: format!("RESTIC_{}", id.simple()),
-                credential_id: id,
-                external_path: "backups/restic".into(),
-                external_key: "password".into(),
-                external_version: None,
+                reference: citadel_bindings::ExternalReference::VaultKvV2(
+                    citadel_bindings::VaultReference {
+                        credential_id: id,
+                        external_path: "backups/restic".into(),
+                        external_key: "password".into(),
+                        external_version: None,
+                    },
+                ),
             },
         )
         .await
@@ -525,3 +544,6 @@ async fn blocked_by(pool: &sqlx::PgPool, pid: i32) -> i32 {
         }
     }).await.expect("expected a blocked transaction")
 }
+
+#[path = "secret_value_resolution/providers.rs"]
+mod providers;

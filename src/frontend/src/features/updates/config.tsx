@@ -11,11 +11,11 @@ import { useLicenseEntitlements } from '@/features/license/use-license-entitleme
 import { MultiSelect } from '@/components/ui/multi-select';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
 import {
+  FieldSegmentedControl,
   defineField,
   defineGroupField,
   defineSection,
   FieldInput,
-  FieldSelect,
   FieldSwitch,
   FormShell,
 } from '@/components/custom/form-builder';
@@ -167,7 +167,7 @@ export function UpdateCheckSettings() {
                 key: 'updateCheckIntervalHours',
                 label: 'Frequency',
                 render: (value, set) => (
-                  <FieldSelect
+                  <FieldSegmentedControl
                     value={String(value)}
                     options={[
                       { value: '6', label: 'Every 6 hours' },

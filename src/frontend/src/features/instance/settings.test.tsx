@@ -422,7 +422,7 @@ it('preserves deployment log filters and displays the inverse Direct-Agent overr
   expect(await screen.findByLabelText('Log verbosity')).toHaveTextContent('info,sqlx=warn');
   expect(screen.getByLabelText('Log output format')).toHaveTextContent('Text');
   expect(screen.queryByRole('combobox', { name: 'Log verbosity' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('combobox', { name: 'Log output format' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('radiogroup', { name: 'Log output format' })).not.toBeInTheDocument();
   expect(screen.getByLabelText('Require HTTPS for Direct Agents')).toHaveTextContent('Enabled');
   expect(screen.queryByRole('switch', { name: 'Require HTTPS for Direct Agents' })).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Environment variable CITADEL_CORE_AGENT_ALLOW_INSECURE/ })).toBeVisible();
@@ -475,7 +475,7 @@ it('keeps unmanaged fields editable and excludes environment values from the sav
   const { user } = renderCitadel(<InstanceSettingsForm />);
   expect(await screen.findByLabelText('Serve Swagger UI and OpenAPI documents')).toHaveTextContent('Disabled');
   expect(screen.getByLabelText('Log verbosity')).toHaveTextContent('info');
-  expect(screen.getByRole('combobox', { name: 'Log output format' })).toBeEnabled();
+  expect(screen.getByRole('radio', { name: 'Json' })).toBeEnabled();
   const minimum = screen.getByRole('spinbutton', { name: 'Minimum password length (characters)' });
   await user.clear(minimum);
   await user.type(minimum, '20');

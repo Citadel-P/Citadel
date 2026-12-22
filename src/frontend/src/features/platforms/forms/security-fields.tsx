@@ -1,6 +1,6 @@
 import type { PlatformWorkloadPolicy } from '@/api/generated/api.types';
 import { useId, type ReactNode } from 'react';
-import { Input } from '@/components/ui/input';
+import { FieldNumber } from '@/components/custom/form-controls';
 import { cn } from '@/lib/utils';
 
 export function SecurityRuleRow({
@@ -60,11 +60,14 @@ export function ResourceLimitInput({
   const scale = metric === 'Cpu' ? 1e9 : 1048576;
   return (
     <div className={cn('grid content-start gap-1 text-sm', className)}>
-      <label htmlFor={id}>{metric === 'Cpu' ? 'Maximum CPU (cores)' : 'Maximum memory (MiB)'}</label>
-      <Input
+      <label htmlFor={id}>
+        {metric === 'Cpu' ? 'Maximum CPU' : 'Maximum memory'}
+        <span className="sr-only">{metric === 'Cpu' ? ' (cores)' : ' (MiB)'}</span>
+      </label>
+      <FieldNumber
         id={id}
-        type="number"
-        min="0"
+        unit={metric === 'Cpu' ? 'cores' : 'MiB'}
+        min={0}
         max={max}
         step="any"
         required={required}
@@ -72,7 +75,7 @@ export function ResourceLimitInput({
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? id + '-error' : undefined}
         value={value == null ? '' : value / scale}
-        onChange={(event) => onChange(event.target.value ? Math.round(Number(event.target.value) * scale) : null)}
+        onChange={(value) => onChange(value != null ? Math.round(value * scale) : null)}
       />
       {error && (
         <p id={id + '-error'} className="text-xs text-destructive">

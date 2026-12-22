@@ -17,7 +17,8 @@ describe('AddNetwork', () => {
       </PlatformContext.Provider>,
     );
 
-    expect(screen.getByRole('combobox', { name: 'Scope' })).toHaveTextContent('Swarm');
+    expect(screen.getByRole('radiogroup', { name: 'Scope' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Swarm' })).toBeChecked();
     expect(screen.getByRole('combobox', { name: 'Driver' })).toHaveTextContent('Overlay');
   });
 
@@ -47,7 +48,7 @@ describe('AddNetwork', () => {
       </PlatformContext.Provider>,
     );
 
-    expect(screen.queryByRole('combobox', { name: 'Scope' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Scope' })).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Driver' })).toHaveTextContent('Bridge');
   });
 });

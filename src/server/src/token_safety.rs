@@ -24,17 +24,21 @@ pub(crate) fn authorize_http(auth: &AuthenticatedBearer, path: &str) -> Result<(
             "/api/v1/authentication",
             "/api/v1/scripts",
             "/api/v1/installation",
-            "/api/v1/resourcebindings/secrets",
-            "/api/v1/credentials/vault-kv2",
         ]
         .iter()
         .any(|prefix| starts_with_segments(&path, prefix))
+            || secret_operation(&path)
             || path.contains("/terminal")
             || path.contains("/exec"))
     {
         return Err(IdentityError::Forbidden);
     }
     Ok(())
+}
+
+pub(crate) fn secret_operation(lower_path: &str) -> bool {
+    starts_with_segments(lower_path, "/api/v1/resourcebindings/secrets")
+        || starts_with_segments(lower_path, "/api/v1/credentials/secret-provider")
 }
 
 fn starts_with_segments(path: &str, prefix: &str) -> bool {
@@ -145,7 +149,7 @@ mod tests {
                 "/API/V1/SCRIPTS/id/run",
                 "/API/V1/INSTALLATION/settings",
                 "/api/v1/resourceBindings/secrets",
-                "/api/v1/CREDENTIALS/vault-kv2/test",
+                "/api/v1/CREDENTIALS/secret-provider/test",
                 "/api/v1/platforms/id/containers/id/Terminal",
                 "/api/v1/containers/id/exec/start",
                 "/api/v1/containers/id/exec-resize",

@@ -7,7 +7,7 @@
     JOIN resourceaccesses a ON a.actorid=s.actorid
     WHERE a.resourcetype IN (1,2,3,4,5,11,15,18,20) AND a.permissionlevel IN (1,2,4)
 ), visible AS (
-    SELECT id, name, description, usage, method, destination, mountpath, rowversion, materialrevision,
+    SELECT id, name, description, usage, method, destination, mountpath, providerproject, providerenvironment, providerconfig, rowversion, materialrevision,
            createdbyactorid, createdat, updatedat
     FROM credentials c WHERE ($3::uuid IS NULL OR c.id=$3)
     AND ($2 OR EXISTS (SELECT FROM grants WHERE resourcetype=5 AND resourceid IS NULL)

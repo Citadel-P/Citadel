@@ -94,6 +94,9 @@ impl CredentialRepository for PostgresCredentialRepository {
                         name: r.get("name"),
                         description: r.get("description"),
                         scope: Scope {
+                            project: r.get("providerproject"),
+                            environment: r.get("providerenvironment"),
+                            config: r.get("providerconfig"),
                             mount_path: r.get("mountpath"),
                             method: serde_json::from_value(method.into())
                                 .map_err(|_| Error::Storage)?,
@@ -142,11 +145,17 @@ impl CredentialRepository for PostgresCredentialRepository {
     }
     fn material(&self, id: Uuid) -> BoxFuture<'_, Result<SealedCredential, Error>> {
         Box::pin(async move {
-            let (method,destination,mount_path,revision,envelope):(String,String,Option<String>,i64,String)=sqlx::query_as("SELECT method,destination,mountpath,materialrevision,protectedconfiguration FROM credentials WHERE id=$1").bind(id).fetch_optional(&self.pool).await.map_err(storage)?.ok_or(Error::NotFound)?;
+            let row=sqlx::query("SELECT method,destination,mountpath,materialrevision,protectedconfiguration,providerproject,providerenvironment,providerconfig FROM credentials WHERE id=$1").bind(id).fetch_optional(&self.pool).await.map_err(storage)?.ok_or(Error::NotFound)?;
+            let method: String = row.get("method");
+            let revision = row.get("materialrevision");
+            let envelope = row.get("protectedconfiguration");
             let mut scope = Scope {
-                mount_path,
+                project: row.get("providerproject"),
+                environment: row.get("providerenvironment"),
+                config: row.get("providerconfig"),
+                mount_path: row.get("mountpath"),
                 method: serde_json::from_value(method.into()).map_err(|_| Error::Storage)?,
-                destination,
+                destination: row.get("destination"),
             };
             scope.normalize()?;
             Ok(SealedCredential {
@@ -169,8 +178,8 @@ impl CredentialRepository for PostgresCredentialRepository {
             let _guard = AuthorizationCache::attach(&self.pool).read_fence().await;
             let mut tx = self.pool.begin().await.map_err(storage)?;
             authorize(&mut tx, actor, id, 2, 0).await?;
-            sqlx::query("INSERT INTO credentials(id,name,description,usage,method,destination,protectedconfiguration,createdbyactorid,mountpath) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-              .bind(id).bind(&name).bind(description).bind(sealed.scope.method.usage()).bind(sealed.scope.method.name()).bind(sealed.scope.destination).bind(sealed.envelope).bind(actor.value()).bind(sealed.scope.mount_path).execute(&mut *tx).await.map_err(storage)?;
+            sqlx::query("INSERT INTO credentials(id,name,description,usage,method,destination,protectedconfiguration,createdbyactorid,mountpath,providerproject,providerenvironment,providerconfig) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
+              .bind(id).bind(&name).bind(description).bind(sealed.scope.method.usage()).bind(sealed.scope.method.name()).bind(sealed.scope.destination).bind(sealed.envelope).bind(actor.value()).bind(sealed.scope.mount_path).bind(sealed.scope.project).bind(sealed.scope.environment).bind(sealed.scope.config).execute(&mut *tx).await.map_err(storage)?;
             set_tags(&mut tx, actor, id, &ids).await?;
             event(&mut tx, actor, id, name, "Created").await?;
             tx.commit().await.map_err(storage)

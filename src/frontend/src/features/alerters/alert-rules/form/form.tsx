@@ -16,6 +16,7 @@ import {
   LicenseCapability,
 } from '@/api/generated/api.types';
 import {
+  FieldNumber,
   FormShell,
   defineField,
   defineGroupField,
@@ -182,7 +183,7 @@ export const AlertRuleForm = ({
                       key: 'name',
                       label: 'Name',
                       required: true,
-                      description: 'A human-readable label for the alert rule.',
+
                       validate: (v) => (!v ? 'Name is required' : null),
                       render: (val, set) => (
                         <FieldInput
@@ -200,9 +201,10 @@ export const AlertRuleForm = ({
             label: 'Status',
             key: 'status',
             navigation: { icon: Activity },
-            description: 'Choose the current state of this rule.',
+
             render: (value, set) => (
               <ItemSelector
+                segmented
                 collection={AlertRuleStatus}
                 value={value}
                 disabled={disabled || (!hasAdvancedAlerting && !isSystemRule && value === AlertRuleStatus.Disabled)}
@@ -223,6 +225,7 @@ export const AlertRuleForm = ({
                 required: true,
                 render: (val, set) => (
                   <ItemSelector
+                    segmented
                     collection={AlertSeverity}
                     value={val}
                     disabled={advancedFieldsDisabled}
@@ -235,17 +238,19 @@ export const AlertRuleForm = ({
                 ? [
                     defineField<AlertRuleFormInput, 'cooldownSeconds'>({
                       key: 'cooldownSeconds',
-                      label: 'Cooldown (seconds)',
+                      label: 'Cooldown',
                       description: 'Minimum seconds between repeated alerts of this type.',
                       render: (val, set) => (
-                        <FieldInput
-                          type="number"
+                        <FieldNumber
+                          unit="s"
+                          min={0}
+                          max={604800}
                           value={val ?? ''}
                           placeholder="e.g. 300"
                           disabled={advancedFieldsDisabled}
                           onChange={(v) => {
                             const n = Number(v);
-                            if (v === '' || v === undefined) set({ cooldownSeconds: v });
+                            if (v === undefined) set({ cooldownSeconds: v });
                             else set({ cooldownSeconds: Math.max(0, Math.min(604800, n)) });
                           }}
                         />
@@ -257,15 +262,15 @@ export const AlertRuleForm = ({
                 ? [
                     defineField<AlertRuleFormInput, 'threshold'>({
                       key: 'threshold',
-                      label: 'Unavailable grace period (seconds)',
+                      label: 'Unavailable grace period',
                       description:
                         'Alert after the pool cannot accept builds for this long. Recovery resolves the incident automatically.',
                       render: (val, set) => (
-                        <FieldInput
-                          type="number"
+                        <FieldNumber
+                          unit="s"
                           value={val ?? 90}
                           disabled={advancedFieldsDisabled}
-                          onChange={(v) => set({ threshold: v === '' ? undefined : Number(v) })}
+                          onChange={(v) => set({ threshold: v })}
                         />
                       ),
                     }),
@@ -298,14 +303,17 @@ export const AlertRuleForm = ({
                       disabled: advancedFieldsDisabled,
                       required: true,
                       description: 'Number of consecutive matches before the alert fires.',
-                      validate: (v) => (!v || v.length === 0 ? 'must be greater than 0' : null),
+                      validate: (v) =>
+                        Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 10000
+                          ? null
+                          : 'Use a whole number between 1 and 10,000.',
                       render: (val, set) => (
-                        <FieldSlider
-                          value={typeof val === 'number' ? val : Number(val) || 0}
-                          min={0}
-                          max={100}
+                        <FieldNumber
+                          stepper
+                          value={typeof val === 'number' ? val : Number(val) || ''}
+                          min={1}
+                          max={10000}
                           step={1}
-                          unit=""
                           disabled={advancedFieldsDisabled}
                           onChange={(v) => set({ requiredMatches: v })}
                         />
@@ -329,6 +337,7 @@ export const AlertRuleForm = ({
                       description: `Optionally limit this alert rule to specific ${resourceFromAlertType().toLocaleLowerCase()}s.`,
                       render: (value, set) => (
                         <MultiResourceSelectorField
+                          className="max-w-full! min-h-(--control-height)"
                           targetType={LookupResourceType[resourceFromAlertType() as keyof typeof LookupResourceType]}
                           sourceType={LookupResourceType.Alert}
                           sourceResourceId={mode == 'add' ? undefined : id}
@@ -366,6 +375,7 @@ export const AlertRuleForm = ({
                 description: 'Select which notification channels will receive this alert.',
                 render: (value, set) => (
                   <MultiResourceSelectorField
+                    className="max-w-full! min-h-(--control-height)"
                     targetType={LookupResourceType.AlertChannel}
                     sourceType={LookupResourceType.Alert}
                     sourceResourceId={mode == 'add' ? undefined : id}
@@ -608,11 +618,7 @@ const QuietHoursField = ({ quietHours, disabled, onChange }: QuietHoursFieldProp
 
   return (
     <div className="space-y-3">
-      <Button
-        variant="outline"
-        className="w-full max-w-lg flex flex-row gap-2"
-        disabled={disabled}
-        onClick={handleDialogOpen}>
+      <Button variant="outline" size="sm" disabled={disabled} onClick={handleDialogOpen}>
         <Plus className="h-3 w-3" /> Add Window
       </Button>
       {quietHours.length > 0 && (

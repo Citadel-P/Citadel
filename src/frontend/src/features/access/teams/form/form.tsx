@@ -101,7 +101,6 @@ export const TeamForm = ({
             navigation: { icon: ClipboardList },
             label: 'General',
             title: 'General',
-            description: 'Core team identity and activation state.',
             items: [
               ...(mode === 'add'
                 ? [
@@ -141,7 +140,7 @@ export const TeamForm = ({
               defineField<TeamInput, 'roleIds'>({
                 key: 'roleIds',
                 label: 'Roles',
-                description: 'Assign roles to this team to define what it can access and manage.',
+                description: 'Grant roles to all team members.',
                 render: (value, set) => (
                   <RoleField value={extractIds(value)} onChange={(roleIds) => set({ roleIds })} />
                 ),
@@ -156,7 +155,7 @@ export const TeamForm = ({
               defineField<TeamInput, 'userIds'>({
                 key: 'userIds',
                 label: 'Users',
-                description: 'Add users to this team. Members inherit roles and overrides assigned to this team.',
+                description: 'Members inherit the team’s roles and overrides.',
                 render: (value, set) => (
                   <UserMultiSelectField value={extractIds(value)} onChange={(ids) => set({ userIds: ids })} />
                 ),

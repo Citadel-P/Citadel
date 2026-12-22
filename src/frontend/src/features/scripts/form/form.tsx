@@ -12,6 +12,7 @@ import {
   UpdateScriptInput,
 } from '@/api/generated/api.types';
 import {
+  FieldNumber,
   defineField,
   defineGroupField,
   defineSection,
@@ -223,9 +224,13 @@ export function ScriptForm({
                     defineField({
                       key: 'tagIds',
                       label: 'Tags',
-                      description: 'Optional tags for filtering and grouping this script.',
                       render: (value, set) => (
-                        <ResourceTagSelector value={value} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
+                        <ResourceTagSelector
+                          showAddLabel
+                          value={value}
+                          disabled={disabled}
+                          onChange={(tagIds) => set({ tagIds })}
+                        />
                       ),
                     }),
                   ]
@@ -404,8 +409,10 @@ export function ScriptForm({
                   return null;
                 },
                 render: (value, set) => (
-                  <FieldInput
-                    type="number"
+                  <FieldNumber
+                    unit="s"
+                    min={1}
+                    max={defaults?.maximumTimeoutSeconds}
                     value={value ?? defaults?.defaultTimeoutSeconds}
                     placeholder={defaults ? String(defaults.defaultTimeoutSeconds) : 'Server default'}
                     disabled={disabled}

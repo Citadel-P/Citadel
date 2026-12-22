@@ -3,10 +3,11 @@ import { http, HttpResponse } from 'msw';
 import { CurrentProfileAuthenticationType, UserDateDisplay, type CurrentProfileView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
+import { getBrowserTimezone } from '@/components/custom/timezone-select';
+import ProfilePage from '.';
 import { ProfileForm } from './profile-form';
 
 vi.mock('@/components/custom/appearance-customizer', () => ({ AppearanceCustomizer: () => null }));
-vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null }));
 
 const capabilities = { canRead: false, canWrite: false, canExecute: false };
 const profile: CurrentProfileView = {
@@ -47,10 +48,9 @@ it('keeps shared account sign-in settings read-only and explains the restriction
     />,
   );
   expect(screen.getByText(/This account is shared/)).toBeVisible();
-  const name = screen.getByRole('textbox', { name: 'Display Name' });
-  expect(name).toHaveAttribute('readonly');
-  await user.type(name, 'renamed');
-  expect(name).toHaveValue('admin');
+  expect(screen.getByText('admin')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Edit display name' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Manage two-factor authentication' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Change Password' })).not.toBeInTheDocument();
   expect(screen.getByText('Two-factor authentication changes are disabled for this shared account.')).toBeVisible();
   expect(screen.queryByText('Your password is managed by your identity provider.')).not.toBeInTheDocument();
@@ -58,27 +58,128 @@ it('keeps shared account sign-in settings read-only and explains the restriction
   expect(screen.getByRole('button', { name: 'Sign Out Others' })).toBeDisabled();
 });
 
-it('defaults dates to Relative and saves the Exact preference', async () => {
-  const save = vi.fn();
+function renderProfile(timeZone: string | null = 'Europe/Paris') {
+  let displayName = profile.displayName;
+  let preferences = { timeZone, dateDisplay: UserDateDisplay.Relative };
+  const saveName = vi.fn();
+  const savePreferences = vi.fn();
   server.use(
-    http.get('http://localhost/api/v1/profile/sessions', () =>
-      HttpResponse.json({ sessions: [], canRevokeOtherSessions: false }),
+    http.get('*/api/v1/profile', () =>
+      HttpResponse.json({
+        ...profile,
+        displayName,
+        directRoles: [
+          { id: 'ops', name: 'Operations' },
+          { id: 'view', name: 'Viewer' },
+        ],
+        teams: [{ id: 'dev', name: 'Development' }],
+      }),
     ),
-    http.patch('http://localhost/api/v1/profile/preferences', async ({ request }) => {
-      const body = await request.json();
-      save(body);
-      return HttpResponse.json(body);
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json(preferences)),
+    http.get('*/api/v1/profile/sessions', () => HttpResponse.json({ sessions: [], canRevokeOtherSessions: false })),
+    http.patch('*/api/v1/profile', async ({ request }) => {
+      const body = (await request.json()) as { displayName: string };
+      saveName(body);
+      displayName = body.displayName;
+      return HttpResponse.json({ ...profile, displayName });
+    }),
+    http.patch('*/api/v1/profile/preferences', async ({ request }) => {
+      const body = (await request.json()) as Partial<typeof preferences>;
+      savePreferences(body);
+      preferences = { ...preferences, ...body };
+      return HttpResponse.json(preferences);
     }),
   );
-  const { user } = renderCitadel(<ProfileForm profile={profile} formatDate={String} />);
-  const display = screen.getAllByRole('combobox').find((element) => element.textContent === 'Relative')!;
-  expect(display).toBeVisible();
-  await user.click(display);
-  await user.click(screen.getByRole('option', { name: 'Exact' }));
-  await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  return { ...renderCitadel(<ProfilePage />), saveName, savePreferences };
+}
+
+it('shows roles and teams directly and only renames the account on explicit save', async () => {
+  const { user, saveName, savePreferences } = renderProfile();
+  const edit = await screen.findByRole('button', { name: 'Edit display name' });
+  for (const value of ['admin@example.com', 'Operations', 'Viewer', 'Development'])
+    expect(screen.getByText(value)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Preview Changes' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Jump to section' })).toBeNull();
+  await user.click(edit);
+  const input = screen.getByRole('textbox', { name: 'Display name' });
+  await user.type(input, '!');
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(saveName).not.toHaveBeenCalled();
+  await user.click(edit);
+  const reopened = screen.getByRole('textbox', { name: 'Display name' });
+  expect(reopened).toHaveValue('admin');
+  await user.clear(reopened);
+  await user.type(reopened, 'dev-admin');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByRole('heading', { name: 'dev-admin' })).toBeVisible();
+  expect(await screen.findByText('Display name saved')).toBeInTheDocument();
+  expect(edit.nextElementSibling).toContainElement(screen.getByText('Saved'));
+  expect(saveName).toHaveBeenCalledWith({ displayName: 'dev-admin' });
+  expect(savePreferences).not.toHaveBeenCalled();
+});
+
+it('saves only the selected preference and refreshes the displayed value without a form save', async () => {
+  const { user, saveName, savePreferences } = renderProfile();
+  expect(await screen.findByRole('radiogroup', { name: 'Date display' })).toBeVisible();
+  expect(screen.getByRole('radio', { name: 'Relative' })).toBeChecked();
+  expect(screen.getByRole('combobox', { name: 'Time zone' })).toHaveTextContent('Central European Time');
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  const exact = screen.getByRole('radio', { name: 'Exact' });
+  await user.click(exact);
+  await waitFor(() => expect(savePreferences).toHaveBeenCalledWith({ dateDisplay: UserDateDisplay.Exact }));
+  await waitFor(() => expect(exact).toBeEnabled());
+  expect(exact).toBeChecked();
+  const confirmation = await screen.findByText('Date display saved');
+  expect(confirmation.parentElement?.querySelector('svg')).toHaveClass('text-status-success');
+  const control = screen.getByRole('radiogroup', { name: 'Date display' });
+  expect(confirmation.parentElement?.previousElementSibling).toContainElement(control);
+  expect(screen.getByText('Saved')).toBeVisible();
+  expect(saveName).not.toHaveBeenCalled();
+});
+
+it('preserves the displayed browser time zone when saving a first clock preference', async () => {
+  const { user, savePreferences } = renderProfile(null);
+  await user.click(await screen.findByRole('radio', { name: '24-hour' }));
+  expect(await screen.findByText('Clock format saved')).toBeInTheDocument();
+  expect(screen.queryByText('Time zone saved')).toBeNull();
   await waitFor(() =>
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ dateDisplay: UserDateDisplay.Exact })),
+    expect(savePreferences).toHaveBeenCalledWith(expect.objectContaining({ timeZone: getBrowserTimezone() })),
   );
+});
+
+it('keeps the account visible and offers a retry instead of displaying defaults on read failure', async () => {
+  const { user } = renderProfile();
+  server.use(
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({ status: 400 }, { status: 400 }), {
+      once: true,
+    }),
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.getByRole('heading', { name: 'admin' })).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Time zone' })).toBeNull();
+  await user.click(retry);
+  expect(await screen.findByRole('combobox', { name: 'Time zone' })).toHaveTextContent('Central European Time');
+});
+
+it('restores the saved preference on failure and lets the user retry', async () => {
+  const { user } = renderProfile();
+  server.use(
+    http.patch('*/api/v1/profile/preferences', () => HttpResponse.json({ status: 400 }, { status: 400 }), {
+      once: true,
+    }),
+  );
+  const exact = await screen.findByRole('radio', { name: 'Exact' });
+  await user.click(exact);
+  expect(await screen.findByText(/Could not save this preference/)).toBeVisible();
+  expect(screen.queryByText('Date display saved')).toBeNull();
+  expect(screen.queryByText('Saved')).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Relative' })).toBeChecked();
+  await user.click(exact);
+  await waitFor(() => expect(exact).toBeEnabled());
+  expect(exact).toBeChecked();
+  expect(screen.queryByText(/Could not save this preference/)).toBeNull();
+  expect(await screen.findByText('Date display saved')).toBeInTheDocument();
 });
 
 it('loads the collapsed session count once, reuses the list, and updates on refresh or invalidation', async () => {

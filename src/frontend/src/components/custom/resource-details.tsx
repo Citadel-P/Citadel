@@ -15,11 +15,11 @@ export function resourceDetails({
   disabled,
   validateName = (name) => (name ? null : 'Name is required'),
 }: {
-  nameHint: string;
+  nameHint?: string;
   namePlaceholder: string;
-  descriptionHint: string;
+  descriptionHint?: string;
   descriptionPlaceholder?: string;
-  tagsHint: string;
+  tagsHint?: string;
   disabled?: boolean;
   validateName?: (value: string) => string | null;
 }) {
@@ -72,7 +72,12 @@ export function resourceDetails({
           label: 'Tags',
           description: tagsHint,
           render: (value: string[], set: SetDetails) => (
-            <ResourceTagSelector value={value} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
+            <ResourceTagSelector
+              showAddLabel
+              value={value}
+              disabled={disabled}
+              onChange={(tagIds) => set({ tagIds })}
+            />
           ),
         },
       },

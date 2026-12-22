@@ -18,6 +18,7 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { EdgeEnrollment } from '@/components/custom/edge-enrollment';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import {
+  FieldSegmentedControl,
   defineField,
   defineGroupField,
   defineSection,
@@ -26,7 +27,6 @@ import {
   FormShell,
 } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
-import { DescribedSelect } from '@/components/custom/described-select';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useMutate, useRead } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
@@ -163,8 +163,6 @@ export const PlatformForm = ({
                 resourceDetails({
                   nameHint: 'Provide a unique name for this platform.',
                   namePlaceholder: 'e.g. platform-01',
-                  descriptionHint: 'Optional description.',
-                  tagsHint: 'Optional tags for filtering and grouping this platform.',
                   disabled,
                 }),
               ]
@@ -505,7 +503,7 @@ const CopyableInput = ({ value, placeholder }: { value: string; placeholder?: st
   const isCopied = copied === value;
 
   return (
-    <div className="relative max-w-full">
+    <div className="relative max-w-lg">
       <FieldInput
         value={value}
         onChange={() => undefined}
@@ -517,7 +515,7 @@ const CopyableInput = ({ value, placeholder }: { value: string; placeholder?: st
         type="button"
         size="icon-xs"
         variant="outline"
-        className="absolute left-92 top-1/2 -translate-y-1/2"
+        className="absolute right-1 top-1/2 -translate-y-1/2"
         onClick={() => value && copy(value)}
         disabled={!value}>
         {isCopied ? <CheckCheck className="size-3 text-status-success" /> : <Clipboard className="size-3" />}
@@ -575,15 +573,7 @@ const PlatformTypeSelector = ({
   onChange: (value: PlatformType) => void;
   disabled?: boolean;
 }) => {
-  return (
-    <DescribedSelect
-      value={value}
-      onValueChange={onChange}
-      options={platformTypeOptions}
-      disabled={disabled}
-      className="w-full max-w-lg"
-    />
-  );
+  return <FieldSegmentedControl value={value} onChange={onChange} options={platformTypeOptions} disabled={disabled} />;
 };
 
 const ConnectorTypeSelector = ({
@@ -608,15 +598,14 @@ const ConnectorTypeSelector = ({
   });
 
   return (
-    <DescribedSelect
+    <FieldSegmentedControl
       value={value}
-      onValueChange={(next) => {
+      onChange={(next) => {
         if (localDisabled && next === PlatformConnectorType.Local) return;
         onChange(next);
       }}
       options={options}
       disabled={disabled}
-      className="w-full max-w-lg"
     />
   );
 };

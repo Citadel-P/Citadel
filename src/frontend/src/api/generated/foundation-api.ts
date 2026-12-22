@@ -430,7 +430,7 @@ export const foundationOperations = {
   testOidcDiscovery: { method: 'POST', path: '/api/v1/oidcProviders/testDiscovery' },
   testOidcProviderDiscovery: { method: 'POST', path: '/api/v1/oidcProviders/{id}/testDiscovery' },
   testScript: { method: 'POST', path: '/api/v1/scripts/{id}/test' },
-  testVaultKvV2SecretProviderConnection: { method: 'POST', path: '/api/v1/credentials/vault-kv2/test' },
+  testSecretProviderConnection: { method: 'POST', path: '/api/v1/credentials/secret-provider/test' },
   unpauseContainers: { method: 'PATCH', path: '/api/v1/containers/unpause' },
   updateAlertChannel: { method: 'PATCH', path: '/api/v1/alertRules/channels/{id}' },
   updateAlertRule: { method: 'PATCH', path: '/api/v1/alertRules/{id}' },

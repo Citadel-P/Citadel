@@ -286,12 +286,10 @@ async fn probe_requires_a_token_lookup_and_never_renders_the_response() {
     let resolver = PostgresSecretValueResolver::new(pool, protector).unwrap();
     for mode in ["html", "empty", "denied", "missing"] {
         let result = resolver
-            .test_connection(&TestSecretProviderInput {
-                credential_id: None,
-                address: format!("http://{address}/{mode}"),
-                mount_path: "kv".into(),
-                token: Some("private-marker".into()),
-            })
+            .test_connection(&TestSecretProviderInput::New(
+                fixture::scope(format!("http://{address}/{mode}"), "kv"),
+                fixture::material("private-marker"),
+            ))
             .await
             .unwrap();
         assert!(!result.success);
@@ -379,8 +377,12 @@ async fn one_connection_pool_allows_revocation_while_a_record_is_read() {
         secret,
         calls: AtomicUsize::new(0),
     });
-    let resolver =
-        PostgresSecretValueResolver::with_reader(pool.clone(), protector.clone(), reader.clone());
+    let resolver = PostgresSecretValueResolver::with_readers(
+        pool.clone(),
+        protector.clone(),
+        reader.clone(),
+        Arc::new(citadel_adapters::connectors::RemoteReader::new().unwrap()),
+    );
     let store = PostgresBindingRepository::new(pool.clone());
     let local = store
         .create_internal_secret(

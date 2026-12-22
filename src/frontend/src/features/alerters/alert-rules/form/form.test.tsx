@@ -44,14 +44,14 @@ it.each([false, true])('respects Write permission in the rule configuration (can
     { route: '/alert-rules/edit/rule-1' },
   );
 
-  const severity = await screen.findByRole('combobox', { name: 'Severity' });
-  const status = screen.getByRole('combobox', { name: 'Status' });
+  const severity = await screen.findByRole('radio', { name: 'Critical' });
+  const status = screen.getByRole('radio', { name: 'Enabled' });
   expect(screen.getByRole('combobox', { name: 'Jump to section' })).toBeEnabled();
   if (canWrite) {
     expect(status).toBeEnabled();
     expect(severity).toBeEnabled();
     await user.click(severity);
-    await user.click(screen.getByRole('option', { name: 'Critical' }));
+    expect(severity).toBeChecked();
     expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeEnabled();
   } else {
     const controls = container.querySelectorAll('fieldset input, fieldset [role="combobox"], fieldset button');

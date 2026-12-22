@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import type { ResourceType } from '@/api/types';
 
 type ListVariant = 'list' | 'platform' | 'tabbed-list' | 'tabbed-form';
-type Variant = ListVariant | 'add' | 'edit' | 'profile' | 'detail' | 'runtime' | 'page';
+type Variant = ListVariant | 'add' | 'edit' | 'profile' | 'license' | 'detail' | 'runtime' | 'page';
 
 export function listSkeletonVariant(type: ResourceType): ListVariant {
   switch (type) {
@@ -81,7 +81,7 @@ function HeaderSkeleton({
       {bordered && <Skeleton className="h-5 w-16" />}
     </div>
   );
-  const description = withDescription && <Skeleton className="mt-1 h-3 w-64 max-w-full" />;
+  const description = withDescription && <Skeleton className="mt-1 h-3 w-full max-w-64" />;
   const actions = withActions && (
     <div className="flex flex-wrap gap-2">
       <Skeleton className="h-(--control-height) w-24" />
@@ -110,7 +110,7 @@ function HeaderSkeleton({
   }
   return (
     <div className="flex min-w-0 flex-col gap-(--section-gap) sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex min-w-0 items-start gap-3">
+      <div className={cn('flex min-w-0 gap-3', withDescription ? 'items-start' : 'items-center')}>
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/5">
           <Skeleton className="size-4.5 bg-primary/15" />
         </div>
@@ -152,7 +152,7 @@ function TabsSkeleton() {
     <div className="flex h-[calc(var(--control-height)+0.5rem+2px)] min-w-0 items-center gap-4 overflow-hidden rounded-lg border px-3 sm:gap-7 sm:px-4">
       {['w-12', 'w-16', 'w-12', 'w-20'].map((width, index) => (
         <div key={index} className="flex shrink-0 items-center gap-2">
-          <Skeleton className="size-4" />
+          <Skeleton className="hidden size-4 md:block" />
           <Skeleton className={cn('h-3', width)} />
         </div>
       ))}
@@ -160,46 +160,94 @@ function TabsSkeleton() {
   );
 }
 
-function FormSkeleton({ add = false, divider = false }: { add?: boolean; divider?: boolean }) {
+function OverviewSkeleton({ license }: { license: boolean }) {
+  const actions = license ? ['w-40', 'w-36'] : ['w-64', 'w-48', 'w-36', 'w-44'];
+  const rows = license ? ['w-20', 'w-20', 'w-20', 'w-20', 'w-20'] : ['w-40', 'w-60', 'w-52'];
   return (
-    <div className="flex min-w-0 flex-col gap-(--section-gap)">
-      <div className={cn('xl:hidden', add && 'rounded-lg border p-3')}>
-        <Skeleton className="h-(--control-height) w-full border" />
-      </div>
-      <div className="flex min-w-0 gap-(--section-gap)">
-        <div
-          className={cn(
-            'hidden shrink-0 space-y-1 rounded-tr-lg border-t border-r p-[calc(var(--surface-padding)/2)] xl:block',
-            add ? 'w-60' : 'w-52',
-          )}>
-          <Skeleton className="mx-3 mb-2 mt-2 h-3 w-16" />
-          {[0, 1, 2, 3, 4].map((item) => (
-            <div
-              key={item}
-              className={cn('flex h-(--control-height) items-center rounded-md px-3', item === 0 && 'bg-primary/5')}>
-              <Skeleton className="h-3 w-24" />
-            </div>
-          ))}
-        </div>
-        <div className="min-w-0 flex-1 space-y-(--section-gap)">
-          {[1, 2].map((fieldCount) => (
-            <div key={fieldCount} className="overflow-hidden rounded-lg border">
-              <div
-                className={cn('space-y-2 px-(--surface-padding) pt-(--surface-padding)', divider && 'border-b pb-3')}>
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-3 w-72 max-w-full" />
-              </div>
-              <div className="space-y-4 p-(--surface-padding)">
-                {Array.from({ length: fieldCount }, (_, field) => (
-                  <div key={field} className="space-y-2">
-                    {fieldCount > 1 && <Skeleton className="h-3 w-24" />}
-                    <Skeleton className="h-(--control-height) w-full max-w-lg border" />
+    <div className="grid min-w-0 gap-(--section-gap) xl:grid-cols-2">
+      {['account', 'preferences', 'security'].map((card) => (
+        <div key={card} className={cn('min-w-0 rounded-lg border bg-card', card === 'security' && 'xl:col-span-2')}>
+          <div className="border-b px-(--surface-padding) py-3.5">
+            <Skeleton className="h-4 w-24" />
+          </div>
+          <div className="divide-y px-(--surface-padding)">
+            {card === 'account' ? (
+              <>
+                <div className="flex items-center gap-3 py-(--surface-padding)">
+                  <Skeleton className="size-11 shrink-0" />
+                  <div className="min-w-0 space-y-2">
+                    <Skeleton className="h-4 w-28 max-w-full" />
+                    <Skeleton className="h-3 w-44 max-w-full" />
+                  </div>
+                </div>
+                {(license ? [0] : [0, 1]).map((row) => (
+                  <div key={row} className="grid grid-cols-2 gap-4 py-(--surface-padding)">
+                    <Skeleton className="h-10 w-24 max-w-full" />
+                    <Skeleton className="h-10 w-28 max-w-full" />
                   </div>
                 ))}
-              </div>
-            </div>
-          ))}
+              </>
+            ) : (
+              (card === 'preferences' ? actions : rows).map((width, index) => (
+                <div key={index} className="flex min-h-16 flex-wrap items-center justify-between gap-2 py-3">
+                  <Skeleton className="h-3 w-24" />
+                  <Skeleton className={cn('h-(--control-height) max-w-full', width)} />
+                </div>
+              ))
+            )}
+          </div>
         </div>
+      ))}
+    </div>
+  );
+}
+
+function FormSkeleton({ add = false }: { add?: boolean }) {
+  return (
+    <div className={cn('flex min-w-0 flex-col', add ? 'gap-6' : 'gap-(--section-gap)')}>
+      <div className={cn('xl:hidden', add && 'rounded-lg border bg-sidebar p-3')}>
+        <Skeleton className="h-(--control-height) w-full border" />
+      </div>
+      <div className="flex min-w-0 items-start gap-(--section-gap)">
+        <div className="min-w-0 flex-1 space-y-4">
+          <div className="space-y-2 rounded-lg border bg-sidebar p-(--surface-padding)">
+            <div className="flex flex-col items-start gap-2 py-1">
+              <Skeleton className="h-3 w-16" />
+              {!add && <Skeleton className="h-3 w-80 max-w-full" />}
+            </div>
+            <Skeleton className="h-(--control-height) w-full max-w-lg border" />
+          </div>
+          <div className="space-y-5 rounded-lg border bg-sidebar p-(--surface-padding)">
+            <div className="py-1">
+              <Skeleton className="h-3 w-24" />
+            </div>
+            {['w-20', 'w-28'].map((width) => (
+              <div key={width} className="space-y-2">
+                <div className="py-1">
+                  <Skeleton className={cn('h-3', width)} />
+                </div>
+                <Skeleton className="h-(--control-height) w-full max-w-lg border" />
+              </div>
+            ))}
+          </div>
+        </div>
+        <aside className="hidden w-54 shrink-0 space-y-3 xl:block">
+          <div className="pl-4">
+            <div className="flex h-(--control-height) items-center">
+              <Skeleton className="h-3 w-14" />
+            </div>
+            {['w-16', 'w-12', 'w-20', 'w-14', 'w-24'].map((width) => (
+              <div key={width} className="flex h-(--control-height) items-center pl-3">
+                <Skeleton className={cn('h-3', width)} />
+              </div>
+            ))}
+          </div>
+          {add && (
+            <div className="border-t pt-3">
+              <Skeleton className="h-(--control-height) w-full" />
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );
@@ -250,8 +298,8 @@ export function ResourceSkeleton({
       <span className="sr-only">Loading resource…</span>
       <div inert aria-hidden="true" className="flex min-w-0 flex-col gap-(--section-gap)">
         <HeaderSkeleton
-          bordered={variant === 'edit' || variant === 'profile' || variant === 'runtime' || variant === 'detail'}
-          withDescription={variant !== 'runtime' && variant !== 'detail'}
+          bordered={variant === 'edit' || variant === 'runtime' || variant === 'detail'}
+          withDescription={variant !== 'runtime' && variant !== 'detail' && variant !== 'add'}
           withActions={
             variant === 'edit' ||
             variant === 'list' ||
@@ -274,12 +322,15 @@ export function ResourceSkeleton({
           </>
         )}
         {(variant === 'detail' || variant === 'runtime') && <FactsSkeleton />}
-        {(variant === 'edit' || variant === 'runtime' || variant === 'tabbed-form' || variant === 'tabbed-list') && (
-          <TabsSkeleton />
+        {variant === 'edit' && (
+          <div className="flex min-w-0 flex-col gap-5">
+            <TabsSkeleton />
+            <FormSkeleton />
+          </div>
         )}
-        {(variant === 'add' || variant === 'edit' || variant === 'profile' || variant === 'tabbed-form') && (
-          <FormSkeleton add={variant === 'add'} divider={variant === 'profile'} />
-        )}
+        {(variant === 'runtime' || variant === 'tabbed-form' || variant === 'tabbed-list') && <TabsSkeleton />}
+        {(variant === 'profile' || variant === 'license') && <OverviewSkeleton license={variant === 'license'} />}
+        {(variant === 'add' || variant === 'tabbed-form') && <FormSkeleton add={variant === 'add'} />}
         {variant === 'tabbed-list' && <TableSkeleton />}
         {(variant === 'detail' || variant === 'page') && <FactsSkeleton />}
         {variant === 'runtime' && (

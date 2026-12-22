@@ -676,6 +676,7 @@ name = "citadel-bindings"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "citadel-credentials",
  "citadel-primitives",
  "futures-util",
  "serde",

@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  CredentialMethod,
   ResourceBindingKind,
   type ResourceBindingScope,
   type BindingInput,
@@ -30,13 +29,20 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ResourceSelectorField } from '@/components/custom/common';
-import { ChevronDown, KeyRound, Plus, Variable, Vault } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { ChevronDown, Plus, Variable } from 'lucide-react';
+import { bindingSourceIcon, CitadelIcons } from '@/lib/icons';
+import { methodIcons, methodLabels, methods } from '@/features/credentials/methods';
 import { CredentialForm } from '@/features/credentials/form/form';
 import { credentialKeys } from '@/features/credentials/queries';
 import { useCredentialsGroup } from '@/features/credentials/useCredentialsGroup';
 import { invalidateBindingQueries } from './actions';
-import { EXTERNAL_SECRET_INPUT, savedSecretOptions, toExternalSecretTestInput } from '@/lib/resource-binding-input';
+import {
+  emptyReference,
+  isReferenceComplete,
+  EXTERNAL_SECRET_INPUT,
+  savedSecretOptions,
+  toExternalSecretTestInput,
+} from '@/lib/resource-binding-input';
 import { ExternalSecretFields, useExternalSecretTest } from './secret-fields';
 
 export type Draft = { selected?: string; kind: ResourceBindingKind; entry?: ResourceBindingView };
@@ -64,7 +70,7 @@ export function AddBinding({
           Variable
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onAdd({ kind: ResourceBindingKind.Secret })}>
-          <KeyRound />
+          <CitadelIcons.Secret />
           Secret
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -111,14 +117,19 @@ export function BindingEditor({
   const client = useQueryClient();
   const { credentials, capabilities, isError } = useCredentialsGroup([], canChoose && !variable);
   const providers =
-    canChoose && !isError ? (credentials ?? []).filter((c) => c.method === CredentialMethod.VaultKvV2 && c.canUse) : [];
+    canChoose && !isError
+      ? (credentials ?? []).filter((c) => methods.SecretProvider.includes(c.method) && c.canUse)
+      : [];
   const options = [
     { id: 'local', name: 'Citadel encrypted secret' },
     { id: 'existing', name: 'Existing secret' },
-    ...providers.map((c) => ({ id: c.id, name: 'Vault / OpenBao · ' + c.name })),
+    ...providers.map((c) => ({
+      id: c.id,
+      icon: methodIcons[c.method],
+      name: (c.method === 'VaultKvV2' ? 'Vault / OpenBao' : methodLabels[c.method]) + ' · ' + c.name,
+    })),
     ...(canChoose && !isError && capabilities?.canWrite ? [{ id: 'connect', name: '+ Connect secret provider' }] : []),
   ];
-  const { isTesting, onTest } = useExternalSecretTest(reference, target);
   const selected = options.find((o) => o.id === source);
   const saved = secrets.find((s) => s.id === existing);
   const key = name.trim().toLowerCase();
@@ -134,19 +145,19 @@ export function BindingEditor({
           current.value !== entry.value
         ? 'changed'
         : null);
+  const { isTesting, onTest } = useExternalSecretTest(
+    reference,
+    target,
+    conflict ?? providers.find((p) => p.id === source)?.rowVersion,
+  );
   const unmask = edit?.inheritedRevision && key !== edit.name.toLowerCase();
   const confirmation =
     incoming || unmask || (global && edit) ? JSON.stringify([key, incoming?.revision, edit?.revision]) : '';
   const external = source !== 'local' && source !== 'existing';
-  const validRef =
-    !!selected &&
-    !!reference.externalPath.trim() &&
-    !!reference.externalKey.trim() &&
-    (reference.externalVersion == null ||
-      (Number.isInteger(reference.externalVersion) && reference.externalVersion > 0));
+  const validRef = !!selected && isReferenceComplete(reference);
   const ready = variable || (source === 'local' ? hasValue : source === 'existing' ? !!saved : validRef);
   const blocked = disabled || saving || isTesting || !!conflict;
-  function select(id: string) {
+  function select(id: string, method = providers.find((p) => p.id === id)?.method) {
     if (id === 'connect') {
       setCreating(true);
       return;
@@ -155,7 +166,7 @@ export function BindingEditor({
     setSource(id);
     setExisting(undefined);
     setHasValue(false);
-    setReference({ ...EXTERNAL_SECRET_INPUT, credentialId: id });
+    setReference(emptyReference(id, method));
   }
   async function save() {
     const data: BindingSourceInput = variable
@@ -164,7 +175,7 @@ export function BindingEditor({
         ? { kind: 'Encrypted', value: secret.current?.value ?? '' }
         : source === 'existing'
           ? { kind: 'Existing', secretId: saved!.id }
-          : { kind: 'VaultKvV2', ...toExternalSecretTestInput(reference) };
+          : { kind: 'External', reference: toExternalSecretTestInput(reference) };
     setSaving(true);
     try {
       await onSave({
@@ -238,6 +249,7 @@ export function BindingEditor({
                 <ResourceSelectorField
                   aria-label="Source"
                   items={options}
+                  getIcon={(item) => ('icon' in item ? item.icon : undefined)}
                   selected={selected}
                   allowClear={false}
                   placeholder="Choose source"
@@ -260,6 +272,7 @@ export function BindingEditor({
                   <ResourceSelectorField
                     aria-label="Saved secret"
                     items={savedSecretOptions(secrets)}
+                    getIcon={(item) => bindingSourceIcon(item.source)}
                     selected={saved?.id}
                     placeholder="Choose a secret"
                     allowClear={false}
@@ -317,9 +330,8 @@ export function BindingEditor({
           <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0">
             <DialogHeader className="px-(--surface-padding) py-4 pr-12">
               <DialogTitle className="flex items-center gap-2">
-                <Vault aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-                <span>Vault / OpenBao</span>
-                <Badge variant="secondary">KV v2</Badge>
+                <CitadelIcons.Secret aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+                <span>Connect secret provider</span>
               </DialogTitle>
               <DialogDescription>You can reuse this credential even if you cancel the binding.</DialogDescription>
             </DialogHeader>
@@ -327,17 +339,17 @@ export function BindingEditor({
               inline
               mode="add"
               usage="SecretProvider"
-              method={CredentialMethod.VaultKvV2}
+
               onClose={() => setCreating(false)}
               onCreated={(c) => {
                 setCreating(false);
                 const list = client.getQueryData<ResourceResponse<'listCredentials'>>(credentialKeys.list());
                 if (
                   list?.data.credentials.some(
-                    (v) => v.id === c.id && v.canUse && v.method === CredentialMethod.VaultKvV2,
+                    (v) => v.id === c.id && v.canUse && methods.SecretProvider.includes(v.method),
                   )
                 )
-                  select(c.id);
+                  select(c.id, c.method);
                 else toast.info('Credential saved. Check Use permission before attaching it.');
               }}
             />

@@ -73,7 +73,12 @@ export function TimezoneSelectField({
     <SelectField
       value={value}
       onChange={onChange}
-      options={TIMEZONE_OPTIONS}
+      aria-label="Time zone"
+      options={
+        value && !TIMEZONE_OPTIONS.some((zone) => zone.value === value)
+          ? [{ value, label: value }, ...TIMEZONE_OPTIONS]
+          : TIMEZONE_OPTIONS
+      }
       placeholder="Select timezone"
       allLabel="Timezone"
       selectableLabel={false}

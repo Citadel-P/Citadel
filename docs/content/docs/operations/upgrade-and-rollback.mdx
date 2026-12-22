@@ -44,6 +44,22 @@ protocol. Moving from single-key builds to protocol 3 requires a coordinated
 deployment. Review [Agent authentication](/operations/tls-and-secure-agent-transport#agent-authentication)
 before replacing Direct public keys or enrolling fresh Edge identities.
 
+### External secret providers
+
+Migration `0004` preserves existing local secrets, Vault/OpenBao references and
+Git and registry credentials. If an external definition also has a stored local
+value, the migration stops before changing the schema. On the previous build,
+review that definition and its consumers, create the correct single-source
+secret and reattach consumers before retiring the conflicting definition.
+Preserve any archived repository and its independent Restic password. If a
+protected reference cannot be reconciled, keep the previous installation and
+request recovery assistance. Never delete a repository to unblock the upgrade.
+
+Update API clients with Core. Connection tests now use
+`POST /api/v1/credentials/secret-provider/test`. External secret creation and
+source changes take a complete typed `reference`. See
+[Variables and secrets](/guides/variables-and-secrets).
+
 ## Check for updates
 
 An amber dot beside **Administration → Updates** means an update is available.

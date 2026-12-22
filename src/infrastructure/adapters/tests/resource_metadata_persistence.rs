@@ -266,16 +266,31 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
             admin,
             &ExternalSecretInput {
                 name: format!("METADATA_{suffix}").to_uppercase(),
-                credential_id: provider,
-                external_path: "services/citadel".into(),
-                external_key: "token".into(),
-                external_version: Some(3),
+                reference: citadel_bindings::ExternalReference::VaultKvV2(
+                    citadel_bindings::VaultReference {
+                        credential_id: provider,
+                        external_path: "services/citadel".into(),
+                        external_key: "token".into(),
+                        external_version: Some(3),
+                    },
+                ),
             },
         )
         .await
         .unwrap();
-    let omitted_version: ExternalSecretPatch =
-        serde_json::from_value(json!({"expected":external_secret.revision,"confirmImpact":true,"externalKey":"rotated-token"})).unwrap();
+    let omitted_version = ExternalSecretPatch {
+        expected: external_secret.revision,
+        confirm_impact: true,
+        reference: Some(citadel_bindings::ExternalReference::VaultKvV2(
+            citadel_bindings::VaultReference {
+                credential_id: provider,
+                external_path: "services/citadel".into(),
+                external_key: "rotated-token".into(),
+                external_version: Some(3),
+            },
+        )),
+        ..Default::default()
+    };
     let external_secret = store
         .update_external_secret(admin, external_secret.id, &omitted_version)
         .await
@@ -304,10 +319,19 @@ async fn metadata_mutations_are_atomic_and_credentials_are_protected() {
     .execute(&pool)
     .await
     .unwrap();
-    let cleared_version: ExternalSecretPatch = serde_json::from_value(
-        json!({"expected":external_secret.revision,"confirmImpact":true,"externalVersion":null}),
-    )
-    .unwrap();
+    let cleared_version = ExternalSecretPatch {
+        expected: external_secret.revision,
+        confirm_impact: true,
+        reference: Some(citadel_bindings::ExternalReference::VaultKvV2(
+            citadel_bindings::VaultReference {
+                credential_id: provider,
+                external_path: "services/citadel".into(),
+                external_key: "rotated-token".into(),
+                external_version: None,
+            },
+        )),
+        ..Default::default()
+    };
     let external_secret = store
         .update_external_secret(admin, external_secret.id, &cleared_version)
         .await

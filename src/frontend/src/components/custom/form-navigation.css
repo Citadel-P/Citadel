@@ -1,0 +1,16 @@
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) {
+    .form-navigation details::details-content {
+      interpolate-size: allow-keywords;
+      height: 0;
+      overflow: clip;
+      transition:
+        height 200ms ease-out,
+        content-visibility 200ms allow-discrete;
+    }
+
+    .form-navigation details[open]::details-content {
+      height: auto;
+    }
+  }
+}

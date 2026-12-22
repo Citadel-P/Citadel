@@ -160,14 +160,14 @@ pub async fn verify(
         ),
         realtime: None,
     }));
-    let connection = "/api/v1/credentials/vault-kv2/test";
+    let connection = "/api/v1/credentials/secret-provider/test";
     for (token, success) in [(super::TOKEN, true), ("invalid-token", false)] {
         let result = request(
             &app,
             &actor,
             Method::POST,
             connection,
-            json!({"address":address,"mountPath":"secret","token":token}),
+            json!({"kind":"New","scope":{"method":"VaultKvV2","destination":address,"mountPath":"secret"},"material":{"secret":token}}),
         )
         .await;
         assert_eq!(result["success"], success);
@@ -191,6 +191,9 @@ pub async fn verify(
                 scope: citadel_credentials::Scope {
                     method: citadel_credentials::Method::VaultKvV2,
                     destination: address.into(),
+                    project: None,
+                    environment: None,
+                    config: None,
                     mount_path: Some("secret".into()),
                 },
                 material: citadel_credentials::Material {
@@ -208,7 +211,7 @@ pub async fn verify(
         ("citadel/acceptance", "missing", 1, false),
         ("citadel/acceptance", "api_key", 99, false),
     ] {
-        let result = request(&app,&actor,Method::POST,"/api/v1/resourceBindings/secrets/external/test",json!({"credentialId":id,"externalPath":path,"externalKey":key,"externalVersion":version})).await;
+        let result = request(&app,&actor,Method::POST,"/api/v1/resourceBindings/secrets/external/test",json!({"method":"VaultKvV2","credentialId":id,"externalPath":path,"externalKey":key,"externalVersion":version})).await;
         assert_eq!(result["success"], success);
     }
     let before: String =
@@ -365,7 +368,7 @@ async fn inline_kv_references_cover_global_and_all_three_workloads() {
         let endpoint = format!("/api/v1/resourceBindings/{url}");
         for (src, expected) in [
             (
-                json!({"kind":"VaultKvV2","credentialId":provider.id,"externalPath":"citadel/acceptance","externalKey":"api_key","externalVersion":1}),
+                json!({"kind":"External","reference":{"method":"VaultKvV2","credentialId":provider.id,"externalPath":"citadel/acceptance","externalKey":"api_key","externalVersion":1}}),
                 super::VALUE,
             ),
             (
@@ -381,7 +384,7 @@ async fn inline_kv_references_cover_global_and_all_three_workloads() {
                 json!({"name":"INLINE_TEST","source":src}),
             )
             .await;
-            expect_change(src["kind"] == "VaultKvV2");
+            expect_change(src["kind"] == "External");
             assert!(!result.to_string().contains(expected));
             let row = result["entries"]
                 .as_array()
@@ -411,7 +414,7 @@ async fn inline_kv_references_cover_global_and_all_three_workloads() {
             if scope != "Global" {
                 assert!(resolver.resolve(id, scope, Uuid::now_v7()).await.is_err())
             }
-            if src["kind"] == "VaultKvV2" {
+            if src["kind"] == "External" {
                 let probe = request(
                     &app,
                     &actor,
@@ -430,7 +433,7 @@ async fn inline_kv_references_cover_global_and_all_three_workloads() {
                 json!({"expected":row["revision"]}),
             )
             .await;
-            expect_change(src["kind"] == "VaultKvV2");
+            expect_change(src["kind"] == "External");
             assert!(resolver.resolve(id, scope, target).await.is_err());
         }
     }

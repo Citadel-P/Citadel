@@ -2,8 +2,11 @@ import { createContext } from 'react';
 import { useRequiredContext } from '@/hooks/useRequiredContext';
 import type { AppearancePreferences } from './appearance-types';
 
+export type AppearanceField = keyof AppearancePreferences | 'reset';
+
 export interface AppearanceContextValue {
   preferences: AppearancePreferences;
+  savedField: AppearanceField | false;
   effectiveMode: 'light' | 'dark';
   setMode: (value: AppearancePreferences['mode']) => void;
   setColor: (value: AppearancePreferences['color']) => void;

@@ -25,6 +25,9 @@ pub fn scope(address: String, mount: &str) -> Scope {
     Scope {
         method: Method::VaultKvV2,
         destination: address,
+        project: None,
+        environment: None,
+        config: None,
         mount_path: Some(mount.into()),
     }
 }

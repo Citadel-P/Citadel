@@ -1,0 +1,51 @@
+{
+  "method": "get",
+  "openapi": "3.1.0",
+  "operationId": "auth-me",
+  "path": "/v3/me",
+  "response": {
+    "properties": {
+      "created_at": {
+        "type": "string"
+      },
+      "last_seen_at": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "principal": {
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "slug": {
+        "type": "string"
+      },
+      "token_preview": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string"
+      },
+      "workplace": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "object"
+  }
+}

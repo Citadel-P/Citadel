@@ -316,7 +316,7 @@ changes and session revocation in the services, not just the UI. Shared public
 accounts remain non-administrator/read-only; existing administrator recovery and
 MFA requirements still apply.
 
-Credentials own Git, registry and Vault-compatible KV v2 login material. Repositories and Registries
+Credentials own Git, registry and secret provider login material. Repositories and Registries
 store references. List and discovery queries read authorized metadata only.
 Attachment requires Credential Use and target Write. Configured operations
 use the target's permission policy. Resolve material at execution against the
@@ -326,9 +326,15 @@ association version. These counters serve different concurrency checks.
 
 Bindings own target grants and references to secret definitions. External definitions
 reference credentials directly. The KV v2 method owns its endpoint and mount.
-The reference selects a relative record, field and optional version. PostgreSQL
+The reference selects a relative record, field and optional version. Infisical credentials
+fix the HTTPS base, project and environment. References select a folder and key.
+Doppler credentials fix the project and config on the fixed service host. References
+select one key. Only same-scope login rotation is available for these two methods.
+PostgreSQL
 filters authorized definitions and loads revisions. The connector handles HTTP
-through the KV v2 port. Workloads resolve fields of one record together and
+through the KV v2 and provider reader ports. Core groups authorized reads by
+credential, deduplicates references, and shares one Infisical login per group or
+filters Doppler chunks with both managed identifiers. Workloads
 recheck the sources after I/O. A batch has a 90-second deadline, shorter than
 Swarm's prepared-operation expiry. File rendering stays separate from scalar lookup.
 A temporary Creator grant is consumed atomically with the first Build or Backup

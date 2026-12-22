@@ -2,6 +2,7 @@ import { Cpu, Shield, Tags, Terminal, Timer } from 'lucide-react';
 import { ResourceLimitWarning } from '@/features/platforms/forms/platform-security';
 import {
   type LifeCycleSpec,
+  type ResourceSpec,
   type PlatformWorkloadPolicy,
   PlatformPolicyMode,
   PlatformProtection,
@@ -9,17 +10,19 @@ import {
   StopSignal,
 } from '@/api/generated/api.types';
 import {
+  FieldSegmentedControl,
+  FieldNumber,
   defineField,
   defineGroupField,
   defineSection,
   FieldInput,
   ItemSelector,
-  FieldSelect,
   FieldSwitch,
 } from '@/components/custom/form-builder';
 import { MonacoToArrayEditor, MonacoToDictionaryEditor } from '@/lib/monaco';
 import {
   findResourceProfile,
+  validateResourceLimits,
   ResourceProfileSelector,
   resourceProfiles,
 } from '@/components/custom/resource-profile-selector';
@@ -90,7 +93,7 @@ function securityField({
     description,
     labelSuffix: required ? <span className="text-xs text-muted-foreground">Required by platform</span> : undefined,
     render: (value, set) => (
-      <FieldSelect
+      <FieldSegmentedControl
         value={required || value ? option.value : 'default'}
         disabled={disabled || required}
         options={[{ value: 'default', label: 'Docker default' }, option]}
@@ -107,7 +110,15 @@ function securityField({
   });
 }
 
-export function advancedSection({ disabled, policy }: { disabled?: boolean; policy?: PlatformWorkloadPolicy }) {
+export function advancedSection({
+  disabled,
+  policy,
+  originalResources,
+}: {
+  disabled?: boolean;
+  policy?: PlatformWorkloadPolicy;
+  originalResources?: ResourceSpec | null;
+}) {
   const cgroupRequired =
     policy?.mode === PlatformPolicyMode.Enforced && policy.protections.includes(PlatformProtection.HostNamespaces);
   const noNewPrivilegesRequired =
@@ -120,7 +131,12 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
         key: 'spec.resourceSpec',
         navigation: { icon: Cpu },
         label: 'Resources',
-        description: 'Choose how much CPU and memory to allocate to this deployment.',
+        description: 'Set CPU and memory limits for the container.',
+        validate: (limits) =>
+          validateResourceLimits(
+            limits?.nanoCpus === originalResources?.nanoCpus ? null : limits?.nanoCpus,
+            limits?.memoryLimit === originalResources?.memoryLimit ? null : limits?.memoryLimit,
+          ),
         render: (value, set) => {
           const profile = findResourceProfile(
             value?.nanoCpus == null ? null : Number(value.nanoCpus),
@@ -158,12 +174,11 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
         navigation: { icon: Timer },
         label: 'Lifecycle',
         title: 'Lifecycle',
-        description: 'Manage container reliability and shutdown behavior.',
         items: [
           defineField({
             key: 'spec.lifeCycleSpec.restartPolicy',
             label: 'Restart Policy',
-            description: 'The behavior to apply when the container exits.',
+            description: 'When to restart the container after it exits.',
             render: (value, set) => (
               <ItemSelector
                 collection={restart_policies}
@@ -175,12 +190,37 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
           defineField({
             key: 'spec.lifeCycleSpec.runAsUid',
             label: 'Runtime user ID',
-            description: 'Leave empty to use the image user. A positive UID explicitly runs the container as non-root.',
+            description: 'Leave blank for the image user. Use a positive UID to run as non-root.',
             render: (value, set) => (
               <FieldInput
                 type="number"
                 value={value ?? ''}
                 onChange={(v) => set(patchLifecycle({ runAsUid: v === '' || v == null ? null : Number(v) }))}
+              />
+            ),
+          }),
+          defineField({
+            key: 'spec.lifeCycleSpec.stopSignal',
+            label: 'Stop Signal',
+            description: 'Signal sent to start shutdown.',
+            render: (value, set) => (
+              <ItemSelector
+                collection={stop_signals}
+                value={value}
+                onChange={(sig: StopSignal) => set(patchLifecycle({ stopSignal: sig }))}
+              />
+            ),
+          }),
+          defineField({
+            key: 'spec.lifeCycleSpec.stopTimeout',
+            label: 'Stop Timeout',
+            description: 'Seconds to wait before forcing the container to stop.',
+            render: (val, set) => (
+              <FieldNumber
+                unit="s"
+                value={val}
+                onChange={(v) => set(patchLifecycle({ stopTimeout: v }))}
+                placeholder="e.g. 10"
               />
             ),
           }),
@@ -196,33 +236,6 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
               />
             ),
           }),
-          defineField({
-            key: 'spec.lifeCycleSpec.stopSignal',
-            label: 'Stop Signal',
-            description: 'Signal sent to the container to initiate shutdown.',
-            render: (value, set) => (
-              <ItemSelector
-                collection={stop_signals}
-                value={value}
-                onChange={(sig: StopSignal) => set(patchLifecycle({ stopSignal: sig }))}
-              />
-            ),
-          }),
-
-          defineField({
-            key: 'spec.lifeCycleSpec.stopTimeout',
-            label: 'Stop Timeout',
-            description:
-              'Maximum time to wait (in seconds) for the container to stop before it is forcefully terminated.',
-            render: (val, set) => (
-              <FieldInput
-                type="number"
-                value={val}
-                onChange={(v) => set(patchLifecycle({ stopTimeout: v }))}
-                placeholder="e.g. 10"
-              />
-            ),
-          }),
         ],
       }),
       defineGroupField({
@@ -234,7 +247,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
           securityField({
             key: 'privateCgroupNamespace',
             label: 'Cgroup namespace',
-            description: 'A private namespace limits which Linux control groups the container can see.',
+            description: 'A private namespace limits which cgroups the container can see.',
             required: cgroupRequired,
             disabled,
             option: { value: 'private', label: 'Private' },
@@ -242,7 +255,7 @@ export function advancedSection({ disabled, policy }: { disabled?: boolean; poli
           securityField({
             key: 'noNewPrivileges',
             label: 'Prevent privilege escalation',
-            description: 'Prevents a process from gaining privileges by executing another program.',
+            description: 'Block privilege gains when a process runs another program.',
             required: noNewPrivilegesRequired,
             disabled,
             option: { value: 'enabled', label: 'Enabled' },

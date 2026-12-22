@@ -8,6 +8,7 @@ export type InstanceField = {
   label: string;
   environment: string;
   description: string;
+  unit?: string;
   minimum?: number;
   maximum?: number;
   choices?: string[];
@@ -25,7 +26,8 @@ export const instanceSections: {
     fields: [
       {
         key: 'passwordMinimumLength',
-        label: 'Minimum password length (characters)',
+        label: 'Minimum password length',
+        unit: 'characters',
         environment: 'CITADEL_PASSWORDS_MINIMUM_LENGTH',
         minimum: 8,
         maximum: 128,
@@ -33,7 +35,8 @@ export const instanceSections: {
       },
       {
         key: 'browserSessionLifetimeDays',
-        label: 'Browser session lifetime (days)',
+        label: 'Browser session lifetime',
+        unit: 'days',
         environment: 'CITADEL_JWT_REFRESH_TOKEN_LIFETIME_DAYS',
         minimum: 1,
         maximum: 365000,
@@ -41,7 +44,8 @@ export const instanceSections: {
       },
       {
         key: 'serviceAccountDefaultTokenLifetimeDays',
-        label: 'Default service-account token lifetime (days)',
+        label: 'Default service-account token lifetime',
+        unit: 'days',
         environment: 'CITADEL_SERVICE_ACCOUNTS_DEFAULT_TOKEN_LIFETIME_DAYS',
         minimum: 1,
         maximum: 365000,
@@ -49,7 +53,8 @@ export const instanceSections: {
       },
       {
         key: 'serviceAccountMaximumTokenLifetimeDays',
-        label: 'Maximum expiring service-account token lifetime (days)',
+        label: 'Maximum expiring service-account token lifetime',
+        unit: 'days',
         environment: 'CITADEL_SERVICE_ACCOUNTS_MAXIMUM_TOKEN_LIFETIME_DAYS',
         minimum: 1,
         maximum: 365000,
@@ -65,7 +70,8 @@ export const instanceSections: {
       },
       {
         key: 'accessTokenLifetimeMinutes',
-        label: 'Access-token lifetime (minutes)',
+        label: 'Access-token lifetime',
+        unit: 'minutes',
         environment: 'CITADEL_JWT_ACCESS_TOKEN_LIFETIME_MINUTES',
         minimum: 1,
         maximum: 2147483647,
@@ -80,7 +86,8 @@ export const instanceSections: {
     fields: [
       {
         key: 'statisticsCollectionIntervalSeconds',
-        label: 'Statistics collection interval (seconds)',
+        label: 'Statistics collection interval',
+        unit: 'seconds',
         environment: 'CITADEL_STATS_POLL_INTERVAL_SECONDS',
         minimum: 1,
         maximum: 2147483647,
@@ -88,7 +95,8 @@ export const instanceSections: {
       },
       {
         key: 'statisticsWriteIntervalSeconds',
-        label: 'Statistics write interval (seconds)',
+        label: 'Statistics write interval',
+        unit: 'seconds',
         environment: 'CITADEL_STATS_FLUSH_INTERVAL_SECONDS',
         minimum: 1,
         maximum: 2147483647,
@@ -125,7 +133,8 @@ export const instanceSections: {
       },
       {
         key: 'scriptsDefaultTimeoutSeconds',
-        label: 'Default script timeout (seconds)',
+        label: 'Default script timeout',
+        unit: 'seconds',
         environment: 'CITADEL_SCRIPTS_DEFAULT_TIMEOUT_SECONDS',
         minimum: 1,
         maximum: 86400,
@@ -133,7 +142,8 @@ export const instanceSections: {
       },
       {
         key: 'scriptsMaximumTimeoutSeconds',
-        label: 'Maximum script timeout (seconds)',
+        label: 'Maximum script timeout',
+        unit: 'seconds',
         environment: 'CITADEL_SCRIPTS_MAX_TIMEOUT_SECONDS',
         minimum: 1,
         maximum: 86400,
@@ -170,7 +180,8 @@ export const instanceSections: {
       },
       {
         key: 'buildRetentionDays',
-        label: 'Keep completed build history for (days)',
+        label: 'Build history retention',
+        unit: 'days',
         environment: 'CITADEL_BUILDS_RUN_RETENTION_DAYS',
         minimum: 1,
         maximum: 2147483647,
@@ -199,7 +210,8 @@ export const instanceSections: {
       },
       {
         key: 'backupDefaultTimeoutSeconds',
-        label: 'Repository operation and restore timeout (seconds)',
+        label: 'Repository operation and restore timeout',
+        unit: 'seconds',
         environment: 'CITADEL_BACKUPS_DEFAULT_TIMEOUT_SECONDS',
         minimum: 5,
         maximum: 86400,

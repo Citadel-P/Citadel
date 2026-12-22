@@ -4,14 +4,17 @@ import { Layers } from 'lucide-react';
 import type { AuthorizedCredentialView } from '@/api/generated/api.types';
 import { ResourceMultiFilter } from '@/components/custom/resource-filter';
 import { CitadelIcons } from '@/lib/icons';
-import { methodLabels, usageOptions } from './methods';
+import { methodIcons, methodLabels, usageOptions } from './methods';
 
 const options = {
   usage: usageOptions.map(({ value, label, icon: Icon }) => ({ value, label, icon: <Icon className="size-3.5" /> })),
-  method: Object.entries(methodLabels).map(([value, label]) => ({ value, label })),
+  method: (Object.keys(methodLabels) as (keyof typeof methodLabels)[]).map((value) => {
+    const Icon = methodIcons[value];
+    return { value, label: methodLabels[value], icon: <Icon aria-hidden className="size-3.5" /> };
+  }),
 };
 
-function selected(params: URLSearchParams, key: keyof typeof options) {
+function selected(params: URLSearchParams, key: keyof typeof options): string[] {
   return options[key].filter(({ value }) => params.getAll(key).includes(value)).map(({ value }) => value);
 }
 
