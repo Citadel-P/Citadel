@@ -477,11 +477,11 @@ impl AgentRequestSigner {
             method,
             body_hash.as_ref(),
         );
-        let signature = self
-            .key
+        let mut signature = [0; citadel_agent_auth::SIGNATURE_LEN];
+        self.key
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .sign(&payload)
+            .sign_into(&payload, &mut signature)
             .map_err(|_| {
                 RuntimeCapabilityError::new(
                     RuntimeErrorKind::Authentication,

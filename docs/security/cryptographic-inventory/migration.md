@@ -128,6 +128,34 @@ Ed25519 alone and 168 µs for both signatures. Median verification was about
 2.6 ms in both cases. This excludes transport, key loading and contention
 from concurrent requests. ARM64 and sustained fleet load remain unmeasured.
 
+**Concurrent authentication costs.** The [operation probe](../../../test/README.md#agent-cryptographic-operation-costs)
+uses the release profile with the optimized crypto backends. We ran it ten
+times on CPUs 2–5 of the i7-9750H. Each cell gives the median of the ten
+per-run p50 latencies in microseconds, with their range in parentheses.
+Single-worker verification varied considerably across runs, so these
+measurements alone cannot establish a latency benefit from concurrency.
+
+| Operation | One worker | Four workers |
+|---|---:|---:|
+| Load signing key from root | 47.8 (46.2–90.8) | 48.4 (46.0–50.3) |
+| Load verification key | 4.2 (4.1–8.0) | 4.2 (4.1–4.8) |
+| Sign Direct request | 107.8 (94.0–176.4) | 122.3 (114.4–135.4) |
+| Verify Direct request | 82.5 (56.1–108.7) | 61.5 (57.6–67.5) |
+| Sign Edge challenge | 127.2 (97.1–188.4) | 120.0 (110.1–132.0) |
+| Verify Edge challenge | 105.3 (56.2–113.4) | 65.7 (61.9–67.6) |
+| Bound Direct mutual proof | 394.3 (359.2–430.0) | 435.3 (417.0–456.5) |
+| Full hybrid TLS handshake | 846.3 (824.2–885.2) | 966.4 (939.6–1,199.3) |
+
+The TLS measurement includes both endpoints and RSA certificate authentication.
+The proof measurement covers both signatures and verifications separately
+from TLS. Neither includes network time. Edge pays the challenge cost when
+opening a session. Bound Direct pays for mutual proof on each new connection.
+Signed Direct signs every RPC. Core now writes that signature into a fixed
+buffer and Agent decodes the five signed headers directly into their fields.
+These changes preserve the signed bytes, both signature checks and replay
+protection. Use the [mixed fleet](#mixed-agent-fleet-and-reconnects) to
+measure the full request path.
+
 **Direct RPC comparison.** A Linux x86-64 loopback trial compared the
 classical pair at `8e418b90` with the dual-signature pair before opening queueing was introduced. Each used the release
 Core client library and Agent in separate processes, a mock Docker endpoint

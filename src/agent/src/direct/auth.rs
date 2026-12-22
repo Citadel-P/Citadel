@@ -11,6 +11,13 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use base64::{
+    Engine as _, alphabet,
+    engine::{
+        DecodePaddingMode,
+        general_purpose::{GeneralPurpose, GeneralPurposeConfig},
+    },
+};
 use bytes::{Bytes, BytesMut};
 use citadel_agent_auth::{SIGNATURE_LEN, VerifyingKey};
 use futures_util::StreamExt;
@@ -156,11 +163,16 @@ fn binary<const N: usize>(metadata: &MetadataMap, key: &'static str) -> Result<[
     if values.next().is_some() {
         return Err(Status::unauthenticated("Duplicate security headers"));
     }
-    value
-        .to_bytes()
-        .ok()
-        .and_then(|bytes| bytes.as_ref().try_into().ok())
-        .ok_or_else(|| Status::unauthenticated("Invalid security headers"))
+    // Match Tonic's padded and unpadded binary metadata without a temporary Vec.
+    const GRPC_BASE64: GeneralPurpose = GeneralPurpose::new(
+        &alphabet::STANDARD,
+        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+    );
+    let mut bytes = [0; N];
+    if GRPC_BASE64.decode_slice(value.as_encoded_bytes(), &mut bytes) != Ok(N) {
+        return Err(Status::unauthenticated("Invalid security headers"));
+    }
+    Ok(bytes)
 }
 
 pub async fn authenticate(
@@ -358,6 +370,34 @@ mod tests {
     use citadel_agent_auth::SigningKey;
     use tonic::metadata::MetadataValue;
 
+    #[test]
+    fn security_headers_match_tonic_decoding_and_require_exact_length() {
+        fn check<const N: usize>(encoded: &[u8]) {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                "test-bin",
+                axum::http::HeaderValue::from_bytes(encoded).unwrap(),
+            );
+            let metadata = MetadataMap::from_headers(headers);
+            let expected = metadata
+                .get_bin("test-bin")
+                .unwrap()
+                .to_bytes()
+                .ok()
+                .and_then(|bytes| <[u8; N]>::try_from(bytes.as_ref()).ok());
+            assert_eq!(binary::<N>(&metadata, "test-bin").ok(), expected);
+        }
+        for value in [
+            "", "+w", "+w=", "+w==", "+x==", "_w==", "AAE=", "AA==!", "AAAA",
+        ] {
+            check::<1>(value.as_bytes());
+        }
+        check::<8>(MetadataValue::from_bytes(&[255; 8]).as_encoded_bytes());
+        check::<16>(MetadataValue::from_bytes(&[255; 16]).as_encoded_bytes());
+        check::<32>(MetadataValue::from_bytes(&[255; 32]).as_encoded_bytes());
+        check::<SIGNATURE_LEN>(MetadataValue::from_bytes(&[255; SIGNATURE_LEN]).as_encoded_bytes());
+    }
+
     fn signed(body: &[u8], method: &str, timestamp: i64, nonce: [u8; 16]) -> MetadataMap {
         let key = SigningKey::from_bytes(&[42; 32]).unwrap();
         let timestamp = timestamp.to_le_bytes();
@@ -495,6 +535,7 @@ mod tests {
     #[test]
     fn malformed_or_duplicate_headers_are_rejected() {
         for (name, length) in [
+            ("x-audience-sha256-bin", 32),
             ("x-timestamp-bin", 8),
             ("x-nonce-bin", 16),
             ("x-content-sha256-bin", 32),

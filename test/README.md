@@ -329,6 +329,30 @@ CPU time per successful call, including both endpoints and the mock Docker
 daemon. Use the same instrumentation on every build and keep other builds
 idle while collecting results.
 
+#### Agent cryptographic operation costs
+
+Build the Linux release test executable and set `CANDIDATE_BINARY` to the
+path Cargo prints. Run the probe alone with OpenSSL available and adjust
+the CPU set to your machine.
+
+```bash
+SQLX_OFFLINE=true cargo test --locked --release -p citadel-agent --lib --no-run
+CITADEL_TEST_HYBRID_TLS=1 taskset -c 2-5 "$CANDIDATE_BINARY" \
+  --ignored --exact direct::performance_test::crypto::pqc_costs --nocapture
+```
+
+Each worker warms up with eight iterations before timing starts. Each
+`PQC` line reports wall-clock latency percentiles in microseconds across
+all samples and aggregate operations per second for one or four workers.
+Key loading uses in-memory fixtures. Direct and Edge sign and verify
+prebuilt messages with shared keys. For a bound proof each peer builds
+the opening and acceptance transcripts, signs once and verifies once.
+Each TLS sample runs both endpoints in memory with a fresh TLS 1.3 connection,
+X25519MLKEM768, h2 and a verified RSA fixture certificate. Certificate
+generation and TLS configuration happen before timing. These measurements
+include the classical and post-quantum work together. Use the fleet tests
+for networking, scheduling, persistence and reconnect costs.
+
 #### Mixed Agent fleet
 
 The Linux release fixture compares signed Direct, bound Direct and Edge.
