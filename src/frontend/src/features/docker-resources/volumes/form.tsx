@@ -93,6 +93,7 @@ export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
           key: 'labels',
           navigation: { icon: Tags },
           label: 'Labels',
+          inlineDescription: true,
           description: 'User-defined key/value metadata.',
           render: (value, set) => (
             <KeyValuePairInput

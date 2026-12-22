@@ -1,4 +1,4 @@
-import { FieldInput, FieldSelect } from '@/components/custom/form-builder';
+import { formEditorClass, FieldInput, FieldSelect } from '@/components/custom/form-builder';
 import { useState, useMemo } from 'react';
 import { MonacoToArrayEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -288,6 +288,7 @@ export const GitDiscoveredPathsField = ({
       </div>
 
       <MonacoToArrayEditor
+        className={formEditorClass}
         value={value!}
         helperText={helperText}
         language="string_list"

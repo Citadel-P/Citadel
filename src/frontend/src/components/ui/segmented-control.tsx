@@ -10,6 +10,7 @@ type SegmentedControlProps = ComponentProps<typeof RadioGroupPrimitive.Root> & {
 export function SegmentedControl({ options, className, size = 'compact', ...props }: SegmentedControlProps) {
   return (
     <RadioGroupPrimitive.Root
+      data-slot="segmented-control"
       orientation="horizontal"
       className={cn(
         'inline-flex h-7 w-fit items-center gap-0.5 rounded-md border bg-muted/40 p-px',

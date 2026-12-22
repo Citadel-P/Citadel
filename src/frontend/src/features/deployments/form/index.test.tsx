@@ -19,6 +19,9 @@ import {
 import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { WorkloadProtectionsIndicator } from '@/features/platforms/forms/platform-security';
 import { DeploymentForm } from './form';
+import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
+import { createPlatform } from '@/test/factories/resources';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { DeploymentFormComponents } from './index';
 
 const SubHeader = DeploymentFormComponents.EditForm!.SubHeader!;
@@ -70,6 +73,21 @@ it('puts Environment before Configuration Files and Auto Update', () => {
   ]);
 });
 
+it('keeps the active section and sidebar in sync when focus moves between controls', async () => {
+  const { user } = renderCitadel(<DeploymentForm mode="add" />, { route: '/deployments/add' });
+  const details = screen.getByRole('link', { name: 'Details' });
+  const image = screen.getByRole('link', { name: 'Image' });
+  await user.click(screen.getByRole('textbox', { name: 'Name' }));
+  expect(details).toHaveAttribute('aria-current', 'location');
+  await user.click(screen.getByRole('radio', { name: 'External' }));
+  expect(details).not.toHaveAttribute('aria-current');
+  expect(image).toHaveAttribute('aria-current', 'location');
+  expect(screen.getByRole('textbox', { name: 'Image Reference' }).closest('section')).toHaveAttribute(
+    'data-form-section-current',
+    'true',
+  );
+});
+
 function mockLocalDeployment() {
   server.use(
     http.get('*/api/v1/deployments/web/_cfg', () =>
@@ -89,16 +107,63 @@ function mockLocalDeployment() {
   );
 }
 
-it('keeps the edit marker beside Image Source when Build introduces a default-off switch', async () => {
+it('keeps the fixed platform in the header and starts the edit form at Image', async () => {
+  mockLocalDeployment();
+  const Config = DeploymentFormComponents.EditForm!.Tabs![0].Content;
+  const { Indicator, Footer } = DeploymentFormComponents.EditForm!.Header;
+  const resource = { ...deployment(DeploymentStatus.Healthy), id: 'web', platformId: 'host', platformName: 'edge-01' };
+  const platforms = [createPlatform({ id: 'host', name: 'edge-01' })];
+  const { user } = renderCitadelRoutes(
+    [
+      {
+        path: '/deployments/edit/:id',
+        element: (
+          <PlatformInventoryContext value={{ platforms, platformsLive: true, isLoading: false }}>
+            <ResourceDetailHeader icon={null} actions={null} footer={Footer && <Footer resource={resource} />}>
+              <Indicator resource={resource} />
+            </ResourceDetailHeader>
+            <Config resource={resource} />
+          </PlatformInventoryContext>
+        ),
+      },
+    ],
+    {
+      route: '/deployments/edit/web',
+    },
+  );
+  const platformLink = () => screen.getByRole('link', { name: 'edge-01' });
+  expect(platformLink()).toHaveAttribute('href', '/platforms/edit/host');
+  expect(screen.getByRole('img', { name: 'Online' })).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Platform' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Platform' })).toBeNull();
+  const navigation = screen.getByRole('navigation', { name: 'Form sections' });
+  expect(within(navigation).getAllByRole('link')[0]).toHaveTextContent('Image');
+  const section = (await screen.findByRole('heading', { name: /^Image\s*\*$/ })).closest('section')!;
+  section.animate = vi.fn();
+  await user.click(within(navigation).getByRole('link', { name: 'Image' }));
+  expect(section.scrollIntoView).toHaveBeenCalled();
+  expect(section.animate).toHaveBeenCalledWith(
+    [expect.objectContaining({ backgroundColor: expect.any(String) })],
+    expect.anything(),
+  );
+  await user.click(screen.getByRole('button', { name: 'Collapse resource header' }));
+  expect(platformLink()).toBeVisible();
+  expect(screen.queryByRole('definition')).toBeNull();
+});
+
+it('uses the Image heading for the source selector and keeps its edit marker when Build adds a switch', async () => {
   mockLocalDeployment();
   const { user } = renderCitadelRoutes([{ path: '/deployments/edit/:id', element: <DeploymentForm mode="edit" /> }], {
     route: '/deployments/edit/web',
   });
-  const image = (await screen.findByRole('heading', { name: 'Image' })).closest('section')!;
-  await user.click(within(image).getByRole('radio', { name: 'Build' }));
+  const heading = await screen.findByRole('heading', { name: /^Image\s*\*$/ });
+  const image = heading.closest('section')!;
+  const source = within(image).getByRole('radiogroup', { name: 'Image Source' });
+  expect(within(image).queryByText('Image Source')).toBeNull();
+  await user.click(within(source).getByRole('radio', { name: 'Build' }));
   expect(within(image).getByText('Redeploy On Build')).toBeVisible();
   const marker = within(image).getByText('Edited');
-  expect(within(image).getByText('Image Source').parentElement).toContainElement(marker);
+  expect(heading.parentElement).toContainElement(marker);
 });
 
 it('scrolls a security settings link to the group containing both Deployment protections', async () => {

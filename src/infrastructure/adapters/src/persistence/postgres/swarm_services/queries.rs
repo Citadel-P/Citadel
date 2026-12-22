@@ -19,6 +19,8 @@ SELECT s.*,
        projection.ownership projection_ownership, projection.mode health_mode, COALESCE(projection.isstale,TRUE) health_stale,
        p.name platform_name, p.status platform_status,
        projection.runningtaskcount, projection.desiredtaskcount,
+       CASE WHEN NOT projection.isstale AND projection.swarmserviceid=s.id
+          AND projection.ownership='CitadelService' THEN projection.ports END published_ports,
        projection.updatestate projection_update_state, projection.updatemessage,
        projection.liveruntimehash, projection.isstale,
        COALESCE(tags.value,'[]'::jsonb) tags,

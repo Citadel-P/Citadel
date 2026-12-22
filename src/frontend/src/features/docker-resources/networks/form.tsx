@@ -172,6 +172,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'name',
           navigation: { icon: Type },
           label: 'Name',
+          inlineDescription: true,
           description: 'Use at least 4 characters.',
           required: true,
           validate: (v) =>
@@ -190,6 +191,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
                 key: 'scope',
                 navigation: { icon: Globe },
                 label: 'Scope',
+                inlineDescription: true,
                 description: 'Swarm spans the cluster. Local networks stay on this manager.',
                 required: true,
                 render: (value, set) => (
@@ -212,6 +214,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'driver',
           navigation: { icon: Settings2 },
           label: 'Driver',
+          inlineDescription: true,
           description: 'Network driver for this scope.',
           required: true,
           render: (value, set) => (
@@ -234,6 +237,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'labels',
           navigation: { icon: Tags },
           label: 'Labels',
+          inlineDescription: true,
           description: 'User-defined key/value metadata.',
           render: (value, set) => (
             <KeyValuePairInput
@@ -249,6 +253,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'options',
           navigation: { icon: SlidersHorizontal },
           label: 'Driver Options',
+          inlineDescription: true,
           description: 'Network specific options to be used by the drivers.',
           render: (value, set) => (
             <KeyValuePairInput
@@ -262,6 +267,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'internal',
           navigation: { icon: Lock },
           label: 'Internal',
+          inlineDescription: true,
           description: 'Restrict external access to and from this network.',
           render: (value, set) => (
             <FieldSwitch id="internalNetwork" checked={!!value} onChange={(v) => set({ internal: v })} />
@@ -271,6 +277,7 @@ export default function AddNetwork({ mode }: { mode: 'add' | 'edit' }) {
           key: 'attachable',
           navigation: { icon: Plug },
           label: 'Attachable',
+          inlineDescription: true,
           description: 'Controls which types of containers can connect to an overlay network.',
           render: (value, set) => (
             <FieldSwitch id="attachableNetwork" checked={!!value} onChange={(v) => set({ attachable: v })} />

@@ -687,10 +687,14 @@ async fn deployment_health_uses_current_owned_observations_and_authorized_reads(
         },
     )
     .await;
+    sqlx::query(r#"UPDATE containers SET ports='{"80/tcp":[{"hostPort":"8080"}],"443/tcp":[]}' WHERE id=$1"#)
+        .bind(id).execute(&pool).await.unwrap();
     let read = store
         .get_authorized(actor, true, deployment.id)
         .await
         .unwrap();
+    assert_eq!(read.published_ports.bindings.len(), 1);
+    assert_eq!(read.published_ports.bindings[0].host_port, 8080);
     assert_eq!(read.probe_health.status, Health::Healthy);
     assert_eq!(read.probe_health.members[0].container_id, Some(id));
     let other = store

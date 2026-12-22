@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useId, useState } from 'react';
 import { ArrowRight, Download, KeyRound, RefreshCw, Server } from 'lucide-react';
 import { Link } from 'react-router';
@@ -22,7 +23,6 @@ import { Label } from '@/components/ui/label';
 import { ActionButton } from '@/components/custom/action-with-dialog';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { DropdownActionButton } from '@/components/custom/dropdown-with-dialog';
-import { DetailSection } from '@/components/custom/resource-detail';
 import { usePlatformContext } from '@/lib/context/app-context';
 import { useMutate } from '@/lib/hooks';
 import { notifyRequestError } from '@/lib/request-error';
@@ -182,14 +182,16 @@ export function ImageReferenceDialog({
       }}>
       <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{kind === 'check' ? 'Check for updates' : 'Pull latest for this tag'}</DialogTitle>
+          <DialogTitle icon={CitadelIcons.Image}>
+            {kind === 'check' ? 'Check for updates' : 'Pull latest for this tag'}
+          </DialogTitle>
           <DialogDescription>
             {kind === 'check'
               ? 'Compare this host’s image with the selected registry. This check does not download or deploy anything.'
               : 'Downloads the image to this host. Does not redeploy workloads.'}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex min-w-0 items-start gap-2 rounded-md bg-muted/30 px-3 py-2 text-sm">
+        <div className="flex min-w-0 items-start gap-2 text-sm">
           <Server className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="shrink-0 text-muted-foreground">{kind === 'check' ? 'Host' : 'Destination'}</span>
           <span className="min-w-0 break-words font-medium">
@@ -201,7 +203,7 @@ export function ImageReferenceDialog({
           <p role="alert">The Platform changed. Close this dialog and select the image again.</p>
         ) : (
           <>
-            <div className="min-w-0 space-y-2">
+            <div className="min-w-0 grid grid-cols-1 gap-2">
               <Label htmlFor={tagInputId}>Image tag</Label>
               <ResourceSelectorField
                 id={tagInputId}
@@ -230,11 +232,17 @@ export function ImageReferenceDialog({
               </Button>
             ) : (
               <>
-                <DetailSection
-                  title="Container registry credentials"
-                  description="Choose a container registry that matches this image’s host and has access to the repository."
-                  icon={KeyRound}>
-                  <div className="min-w-0 space-y-2">
+                <section className="min-w-0 space-y-3 border-t border-border/60 pt-4">
+                  <div className="space-y-1">
+                    <h3 className="flex items-center gap-2 text-section font-medium">
+                      <KeyRound aria-hidden className="size-4 text-muted-foreground" />
+                      Container registry credentials
+                    </h3>
+                    <p className="text-xs leading-5 text-muted-foreground">
+                      Choose a container registry that matches this image’s host and has access to the repository.
+                    </p>
+                  </div>
+                  <div className="min-w-0 grid grid-cols-1 gap-2">
                     <Label htmlFor={registryInputId}>Container Registry</Label>
                     <ResourceSelectorField
                       id={registryInputId}
@@ -272,11 +280,11 @@ export function ImageReferenceDialog({
                       </Link>
                     </Button>
                   </div>
-                </DetailSection>
+                </section>
                 <div aria-live="polite" aria-atomic="true">
                   {result && (
-                    <div className="space-y-3 rounded-lg border bg-muted/15 p-4">
-                      <h2 className="text-sm font-semibold">Check result</h2>
+                    <div className="space-y-3 border-t border-border/60 pt-4">
+                      <h3 className="text-section font-medium">Check result</h3>
                       <ImageUpdateStatus updates={[result]} detail />
                     </div>
                   )}

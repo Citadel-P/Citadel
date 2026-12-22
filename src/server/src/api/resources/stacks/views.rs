@@ -100,6 +100,9 @@ pub struct StackView {
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::api::resources::common::WorkloadPorts>)]
+    pub published_ports: Option<citadel_primitives::workload_ports::WorkloadPorts>,
     #[schema(value_type = crate::api::resources::platforms::workload_health_views::WorkloadHealth)]
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,6 +163,8 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
             catalog_git: value.catalog_git,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
+            published_ports: (!value.published_ports.bindings.is_empty())
+                .then_some(value.published_ports),
             probe_health: value.probe_health,
             copy_eligibility: None,
             backup_coverage: None,

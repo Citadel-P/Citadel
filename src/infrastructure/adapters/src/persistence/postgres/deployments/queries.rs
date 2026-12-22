@@ -161,6 +161,7 @@ SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactori
        p.status AS platform_status, p.name AS platform_name,
        CASE WHEN c.id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object('containerId',c.id,'dockerContainerId',c.dockercontainerid,'platformId',c.platformid,'nodeId',c.dockernodeid,'name',c.name,'service','','state',c.state,'available',(c.id IS NOT NULL AND c.projectionstalesince IS NULL AND (c.dockernodeid IS NULL OR EXISTS(SELECT 1 FROM swarmnoderuntimeprojectionstates ns WHERE ns.platformid=c.platformid AND ns.dockernodeid=c.dockernodeid AND NOT ns.isstale))),'stopRequestedAt',c.healthstoprequestedat,'observation',c.health)) END health_members,
        c.id AS container_id, c.dockercontainerid, c.dockerimageid,
+       CASE WHEN c.projectionstalesince IS NULL AND c.state IN ('Running','Paused') THEN c.ports END published_ports,
        i.id AS image_id, i.name AS image_name,
        COALESCE(tags.value, '[]'::jsonb) AS tags,
        activity.value AS latest_activity,

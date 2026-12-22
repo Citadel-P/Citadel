@@ -54,6 +54,9 @@ pub(super) fn map_stack(
                 .map(serde_json::from_value)
                 .transpose()
                 .map_err(storage)?,
+            published_ports: super::super::workload_ports::stack(
+                row.try_get("published_ports").map_err(storage)?,
+            ),
             probe_health: citadel_stacks::health::assess(
                 serde_json::from_value(row.try_get("health_members").map_err(storage)?)
                     .map_err(storage)?,

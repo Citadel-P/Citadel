@@ -1,4 +1,4 @@
-import type { ComponentProps, ComponentType } from 'react';
+import { useContext, type ComponentProps, type ComponentType } from 'react';
 import { Waypoints } from 'lucide-react';
 import {
   ResourceControlState,
@@ -15,19 +15,29 @@ import { hasCapability } from '@/lib/resource-capabilities';
 import type { ResourceTabElement } from '@/pages/types';
 import { ResourceBindingsTab } from './resource-bindings-tab';
 import { configTab } from './resource-form-parts';
+import { CompactHeader } from '@/lib/context/compact-header';
+import { WorkloadPlatform } from './workload-summary';
 import { StateBadge } from './state-badge';
 import { StateIndicator } from './state-indicator';
 
 export type Workload = DeploymentView | StackView | ManagedSwarmServiceView;
 
 export function WorkloadStatus({ resource }: { resource: Workload }) {
+  const compact = useContext(CompactHeader);
   const value = 'health' in resource ? resource.health : resource.status;
   return (
-    <StateBadge
-      indicator={<StateIndicator value={value} className="mr-0" />}
-      value={value}
-      isProcessing={resource.controlState === ResourceControlState.Processing}
-    />
+    <>
+      <StateBadge
+        indicator={<StateIndicator value={value} className="mr-0" />}
+        value={value}
+        isProcessing={resource.controlState === ResourceControlState.Processing}
+      />
+      {compact && (resource.platformId || resource.platformName) && (
+        <div className="ml-2 max-w-20 border-l pl-2 sm:max-w-44 text-xs text-muted-foreground">
+          <WorkloadPlatform resource={resource} />
+        </div>
+      )}
+    </>
   );
 }
 

@@ -15,6 +15,7 @@ import { ResourceCopyKind } from '@/api/generated/api.types';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { Box, Braces, ChartNoAxesCombined, ScrollText, Terminal } from 'lucide-react';
 import { DeploymentForm } from './form';
+import { DeploymentSummary } from './deployment-summary';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { DeploymentActions, hasUnlinkedApplyFailure } from './actions';
 import { useDeploymentGroup } from './hooks/useDeploymentGroup';
@@ -61,6 +62,7 @@ export const DeploymentFormComponents: RequiredFormComponents<DeploymentView> = 
     Header: {
       alignActions: 'start',
       Indicator: WorkloadStatus,
+      Footer: DeploymentSummary,
       PrimaryAction: DeploymentActions.deployToggle,
       ActionButtons: ({ resource }) => (
         <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">

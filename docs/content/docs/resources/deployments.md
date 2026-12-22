@@ -40,6 +40,20 @@ You need an online Docker Standalone Platform and an image name.
 4. Select **Create Deployment**, then **Deploy**. Wait for the operation to finish.
 5. Open the Deployment to check its container and logs.
 
+After creation, the Deployment header shows the Platform and its status. Select
+the Platform name to open it if you have access. You can’t change the Platform
+of an existing Deployment.
+
+Expand the header to see the container image, uptime, restart count, and
+**Published ports**. Hover over or select a port to see how host ports map
+to container ports and protocols. The header uses Docker’s reported bindings.
+Changes in Config appear here only after Docker publishes them.
+Select the image name to inspect it when Docker has reported its image ID
+and you have access to the Platform.
+Uptime starts at the current container’s most recent start. Restarts count
+Docker restarts of that container and reset when it is replaced. Both show a
+dash when Citadel has no recent observation of a running container.
+
 For a complete example, follow [your first Deployment](/getting-started/first-deployment).
 The sections below explain the other settings. Saving alone does not update the running container.
 

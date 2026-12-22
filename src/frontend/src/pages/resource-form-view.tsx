@@ -106,7 +106,7 @@ const EditFormData = ({
 
   if (error && !canShowCachedResource(error))
     return <ResourceReadError page error={error} refetch={refetch} isFetching={isFetching} />;
-  if (!item && isLoading) return <ResourceSkeleton variant="edit" embedded />;
+  if (!item && isLoading) return <ResourceSkeleton variant="edit" resourceType={type} embedded />;
   if (!item)
     return <ResourceReadError page error={error ?? { status: 404 }} refetch={refetch} isFetching={isFetching} />;
 

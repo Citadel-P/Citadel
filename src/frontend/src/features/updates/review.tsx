@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useState } from 'react';
 import { useSetAtom } from 'jotai';
 import { useQueryClient } from '@tanstack/react-query';
@@ -164,7 +165,7 @@ export function ReviewUpdates({
         onOpenChange={(value) => {
           if (!approving) setOpen(value);
         }}>
-        <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100vw_-_2rem)] gap-5 overflow-y-auto">
+        <DialogContent>
           {operationId ? (
             <>
               <AgentUpdateProgress query={progress} />
@@ -177,7 +178,7 @@ export function ReviewUpdates({
           ) : (
             <>
               <DialogHeader>
-                <DialogTitle>
+                <DialogTitle icon={CitadelIcons.Updates}>
                   {component === 'Database'
                     ? 'Update PostgreSQL'
                     : component === 'Core'
@@ -257,7 +258,7 @@ export function ReviewUpdates({
                   </AlertMessage>
                 </div>
               )}
-              <DialogFooter className="border-t pt-4">
+              <DialogFooter>
                 <Button variant="outline" disabled={approving} onClick={() => setOpen(false)}>
                   Cancel
                 </Button>

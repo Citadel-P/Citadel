@@ -590,6 +590,9 @@ it('shows GitHub package scopes in the inline registry and replacement dialogs',
     { groups: { realtimeTransport: 'Disabled' } },
   );
   await user.click(await screen.findByRole('button', { name: 'Create credential' }));
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  expect(name).toBeRequired();
+  expect(name).toHaveAccessibleDescription(/3 to 64 letters/);
   const token = () => screen.getByLabelText('Personal access token (classic)');
   const username = screen.getByLabelText('Login username');
   expect(username).toBeRequired();
@@ -597,7 +600,7 @@ it('shows GitHub package scopes in the inline registry and replacement dialogs',
   expect(token()).toHaveAccessibleDescription(/read:packages.*write:packages/);
   expect(token()).toHaveAttribute('type', 'password');
   expect(token()).toBeRequired();
-  await user.type(screen.getByLabelText('Name'), 'github-login');
+  await user.type(name, 'github-login');
   await user.type(token(), 'github-sentinel');
   const submit = screen.getByRole('button', { name: 'Create credential' });
   expect(submit).toBeDisabled();

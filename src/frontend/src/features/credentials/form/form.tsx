@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -107,10 +108,10 @@ function ReplaceCredential({ resource }: { resource: AuthorizedCredentialView })
           Replace credential material
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
-          <DialogTitle>Replace credential material</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
+          <DialogTitle icon={CitadelIcons.Credential}>Replace credential material</DialogTitle>
+          <DialogDescription>
             {resource.name} · {methodLabels[resource.method]} ·{' '}
             {[resource.destination, resource.project, resource.environment, resource.config]
               .filter(Boolean)
@@ -433,7 +434,7 @@ export function CredentialForm(props: Props) {
               /* The request handler reports failures. */
             });
         }}>
-        <div className={props.inline ? 'min-h-0 overflow-y-auto overscroll-contain p-(--surface-padding)' : undefined}>
+        <DialogBody>
           {stale && !pending && (
             <AlertMessage defaultExpanded type="warning" title="Credential changed">
               <span className="text-foreground">Close and reopen the dialog to replace the current material.</span>
@@ -450,7 +451,7 @@ export function CredentialForm(props: Props) {
             ) : (
               <>
                 {(props.destination || (props.method && !vault)) && (
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-muted/30 px-3 py-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <span className="font-medium">{props.method ? methodLabels[method] : usageLabel(usage)}</span>
                     {props.destination && (
@@ -461,14 +462,23 @@ export function CredentialForm(props: Props) {
                   </div>
                 )}
                 <div className="grid gap-2">
-                  <Label htmlFor="inline-credential-name">Name</Label>
-                  <FieldInput
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="inline-credential-name">Name</Label>
+                    <span aria-hidden="true" className="text-destructive">
+                      *
+                    </span>
+                  </div>
+                  <Input
                     id="inline-credential-name"
+                    aria-describedby="inline-credential-name-hint"
+                    required
                     value={current.name}
-                    onChange={(name) => set({ name })}
+                    onChange={(event) => set({ name: event.target.value })}
                     placeholder={provider ? 'payments-prod' : usage === 'Git' ? 'git-reader' : 'image-pull'}
                   />
-                  <p className="text-xs text-muted-foreground">{nameHint}</p>
+                  <p id="inline-credential-name-hint" className="text-xs leading-5 text-muted-foreground">
+                    {nameHint}
+                  </p>
                 </div>
                 {!props.method && (
                   <div className="grid gap-2">
@@ -507,7 +517,7 @@ export function CredentialForm(props: Props) {
             )}
             {!disabled && loginFields(set)}
             {props.inline && (
-              <div className="border-t pt-2">
+              <div className="border-t border-border/60 pt-2">
                 <details
                   className="group scroll-mb-(--surface-padding)"
                   onToggle={({ currentTarget }) => {
@@ -546,11 +556,8 @@ export function CredentialForm(props: Props) {
               </div>
             )}
           </fieldset>
-        </div>
-        <DialogFooter
-          className={
-            props.inline ? 'flex-row flex-wrap justify-end bg-muted/20 px-(--surface-padding) py-3' : undefined
-          }>
+        </DialogBody>
+        <DialogFooter className={props.inline ? 'flex-row flex-wrap justify-end' : undefined}>
           {props.inline && !disabled && testButton}
           {onClose && (
             <Button type="button" variant="outline" onClick={onClose}>
@@ -598,6 +605,7 @@ export function CredentialForm(props: Props) {
             key: 'name',
             label: 'Name',
             required: true,
+            inlineDescription: true,
             description: nameHint,
             validate: (value) => (validName(value) ? null : 'Enter a valid credential name.'),
             render: (value, set) => (
@@ -677,6 +685,7 @@ export function CredentialForm(props: Props) {
                 defineField<FormValues>({
                   key: 'mountPath',
                   label: 'Mount path',
+                  inlineDescription: true,
                   description: 'KV v2 mount only. Leave out /v1 and /data.',
                   render: (value, set) => (
                     <FieldInput

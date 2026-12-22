@@ -50,6 +50,7 @@ import {
   StackImportKind,
 } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FormShell,
   type FieldChange,
   defineField,
@@ -200,7 +201,6 @@ export const StackForm = ({
   );
   const { mutateAsync: updateStack, savePrivate: updateWithFiles } = useMutate('updateStack');
   const { mutateAsync: preflightSwarmStack, isPending: isSwarmPreflightPending } = useMutate('preflightSwarmStack');
-  const { data: platformsData } = useRead('listPlatforms');
   const { data: stackCfg } = useRead('getStackConfig', { stackId: id });
   const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
   const { data: duplicateDraftData, isFetching: isDuplicateDraftLoading } = useRead(
@@ -255,6 +255,10 @@ export const StackForm = ({
       : `stack:${id ?? 'new'}`;
   const scopedDraftKey = useFormDraftKey(formDraftKey);
   const stackView = stackViewData?.data;
+  const hasCopiedStorage = mode === 'edit' && stackView?.hasCopiedStorage === true;
+  const canMoveDraftPlatform =
+    mode === 'add' || (stackView?.status === StackReleaseStatus.Created && !stackView.source && !hasCopiedStorage);
+  const { data: platformsData } = useRead('listPlatforms', undefined, { enabled: canMoveDraftPlatform });
   const latest = resource ?? EMPTY_STACK_CONFIG;
   const [fileEpoch, setFileEpoch] = useState(0);
   const latestSetId = latest.spec?.fileSetId;
@@ -408,9 +412,6 @@ export const StackForm = ({
       ).map((binding) => binding.serviceName),
     [formOriginal.spec, formUpdate.spec],
   );
-  const hasCopiedStorage = mode === 'edit' && stackView?.hasCopiedStorage === true;
-  const canMoveDraftPlatform =
-    mode === 'add' || (stackView?.status === StackReleaseStatus.Created && !stackView.source && !hasCopiedStorage);
   const currentGitRepoId = (update as any)?.spec?.gitRepoId ?? (original.spec as any)?.gitRepoId ?? null;
   const currentGitBranch = (update as any)?.spec?.branch ?? (original.spec as any)?.branch ?? null;
   const currentPinnedCommit = (update as any)?.spec?.commitSha ?? (original.spec as any)?.commitSha ?? null;
@@ -690,99 +691,98 @@ export const StackForm = ({
       general: defineSection<StackInput>({
         title: '',
         items: [
-          defineField<StackInput, 'platformId'>({
-            key: 'platformId',
-            navigation: { icon: CitadelIcons.Platform },
-            label: 'Platform',
-            required: true,
-            disabled: !canMoveDraftPlatform || isComposeImport,
-            description: hasCopiedStorage
-              ? 'Copied volumes belong to this platform. Create another copy to use a different platform.'
-              : !canMoveDraftPlatform
-                ? 'Applied Stacks cannot move platforms in this release.'
-                : lockedPlatformType
-                  ? `Select another ${lockedPlatformType === PlatformType.DockerSwarm ? 'Docker Swarm' : 'Docker Standalone'} platform.`
-                  : 'The platform type (Standalone or Swarm) is fixed after creation.',
-            render: (value, set) => {
-              return (
-                <ResourceSelectorField<PlatformView>
-                  sourceType={LookupResourceType.Stack}
-                  targetType={LookupResourceType.Platform}
-                  selected={importedPlatformSelection ?? value}
-                  items={selectablePlatforms}
-                  renderItem={(platform) => (
-                    <span className="flex min-w-0 items-center justify-between gap-3">
-                      <span className="truncate">{platform.name}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {platform.type === PlatformType.DockerSwarm ? 'Swarm' : 'Standalone'}
-                      </span>
-                    </span>
-                  )}
-                  onSelect={(platform) => {
-                    const swarm = platform?.type === PlatformType.DockerSwarm;
-                    set((previous) => {
-                      const spec = previous.spec;
-                      const replaceStarter =
-                        mode === 'add' &&
-                        !duplicateFrom &&
-                        !isComposeImport &&
-                        !composeEdited.current &&
-                        spec?.$type === 'WebEditor' &&
-                        spec.composeFile === starter;
-                      return {
-                        platformId: platform?.id,
-                        ...(swarm && { driftPolicy: getDriftModePreset(StackDriftMode.Disabled) }),
-                        ...((swarm || replaceStarter) && {
-                          spec: {
-                            ...spec,
-                            ...(replaceStarter && { composeFile: swarm ? swarmStarter : standaloneStarter }),
-                            ...(swarm && { destroyBeforeDeploy: false, preDeploy: null, postDeploy: null }),
-                          } as StackSpec,
-                        }),
-                      };
-                    });
-                  }}
-                  placeholder="Select Platform"
-                  allowClear={false}
-                />
-              );
-            },
-          }),
+          ...(canMoveDraftPlatform
+            ? [
+                defineField<StackInput, 'platformId'>({
+                  key: 'platformId',
+                  navigation: { icon: CitadelIcons.Platform },
+                  label: 'Platform',
+                  required: true,
+                  disabled: isComposeImport,
+                  inlineDescription: true,
+                  description: lockedPlatformType
+                    ? `Select another ${lockedPlatformType === PlatformType.DockerSwarm ? 'Docker Swarm' : 'Docker Standalone'} platform.`
+                    : 'The platform type (Standalone or Swarm) is fixed after creation.',
+                  render: (value, set) => (
+                    <ResourceSelectorField<PlatformView>
+                      sourceType={LookupResourceType.Stack}
+                      targetType={LookupResourceType.Platform}
+                      selected={importedPlatformSelection ?? value}
+                      items={selectablePlatforms}
+                      renderItem={(platform) => (
+                        <span className="flex min-w-0 items-center justify-between gap-3">
+                          <span className="truncate">{platform.name}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {platform.type === PlatformType.DockerSwarm ? 'Swarm' : 'Standalone'}
+                          </span>
+                        </span>
+                      )}
+                      onSelect={(platform) => {
+                        const swarm = platform?.type === PlatformType.DockerSwarm;
+                        set((previous) => {
+                          const spec = previous.spec;
+                          const replaceStarter =
+                            mode === 'add' &&
+                            !duplicateFrom &&
+                            !isComposeImport &&
+                            !composeEdited.current &&
+                            spec?.$type === 'WebEditor' &&
+                            spec.composeFile === starter;
+                          return {
+                            platformId: platform?.id,
+                            ...(swarm && { driftPolicy: getDriftModePreset(StackDriftMode.Disabled) }),
+                            ...((swarm || replaceStarter) && {
+                              spec: {
+                                ...spec,
+                                ...(replaceStarter && { composeFile: swarm ? swarmStarter : standaloneStarter }),
+                                ...(swarm && { destroyBeforeDeploy: false, preDeploy: null, postDeploy: null }),
+                              } as StackSpec,
+                            }),
+                          };
+                        });
+                      }}
+                      placeholder="Select Platform"
+                      allowClear={false}
+                    />
+                  ),
+                }),
+              ]
+            : []),
           ...(mode === 'add'
             ? [
                 resourceDetails({
                   namePlaceholder: 'stack-name',
                   disabled,
                 }),
+                defineField<StackInput>({
+                  label: 'Stack Source',
+                  key: 'stackSource',
+                  navigation: { icon: CitadelIcons.Stack },
+                  inlineDescription: true,
+                  description: currentStackSource
+                    ? 'The stack source is fixed once chosen.'
+                    : 'Select where the stack configuration is managed.',
+                  required: true,
+                  disabled: !!currentStackSource,
+                  validate: (v) => (!v ? 'Source is required' : null),
+                  render: (val, set) => {
+                    return (
+                      <ItemSelector
+                        collection={stack_source}
+                        value={val}
+                        disabled={disabled || !!currentStackSource}
+                        onChange={(v: StackSource) =>
+                          set((previous) => ({
+                            stackSource: v,
+                            spec: normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
+                          }))
+                        }
+                      />
+                    );
+                  },
+                }),
               ]
             : []),
-          defineField({
-            label: 'Stack Source',
-            key: 'stackSource',
-            navigation: { icon: CitadelIcons.Stack },
-            description: currentStackSource
-              ? 'The stack source is fixed once chosen.'
-              : 'Select where the stack configuration is managed.',
-            required: true,
-            disabled: !!currentStackSource,
-            validate: (v) => (!v ? 'Source is required' : null),
-            render: (val, set) => {
-              return (
-                <ItemSelector
-                  collection={stack_source}
-                  value={val}
-                  disabled={disabled || !!currentStackSource}
-                  onChange={(v: StackSource) =>
-                    set((previous) => ({
-                      stackSource: v,
-                      spec: normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
-                    }))
-                  }
-                />
-              );
-            },
-          }),
-
           ...(currentStackSource === StackSource.Git
             ? [
                 defineGroupField<StackInput>({
@@ -797,6 +797,7 @@ export const StackForm = ({
                       key: 'spec.gitRepoId',
                       label: 'Git Repository',
                       required: true,
+                      inlineDescription: true,
                       description: 'Repository that contains the Compose project for this stack.',
                       validate: (v) => (!v ? 'Git repository is required' : null),
                       render: (value, set) => (
@@ -993,6 +994,7 @@ export const StackForm = ({
                   ignoreFormDisabled: true,
                   dirtyKey: 'files',
                   label: 'Files',
+                  inlineDescription: true,
                   description: 'Private attachments are staged after the selected Git env files.',
                   render: (_, set) => (
                     <div className="space-y-3">
@@ -1108,6 +1110,7 @@ export const StackForm = ({
                     requiresImageRegistry && !value
                       ? 'Select a container registry to enable image update notifications or automatic updates.'
                       : null,
+                  inlineDescription: true,
                   description: 'Used to pull private images and check for updates.',
                   render: (val, set) => {
                     return (
@@ -1134,6 +1137,7 @@ export const StackForm = ({
                   id: 'build_image_bindings',
                   navigation: { icon: CitadelIcons.Build },
                   label: 'Build Images',
+                  inlineDescription: true,
                   description: 'Use the latest successful build as a Compose service’s image.',
                   validate: validateStackBuildImageBindings,
                   render: (value, set) => (
@@ -1159,6 +1163,7 @@ export const StackForm = ({
                   key: 'spec.updateBehavior',
                   navigation: { icon: CitadelIcons.Updates, enabled: updatesEnabled },
                   label: 'Auto Update',
+                  inlineDescription: currentStackSource !== StackSource.Git,
                   description:
                     currentStackSource === StackSource.Git
                       ? 'Choose how to handle changes to the tracked Git source. Git stacks do not check image tags.'
@@ -1200,6 +1205,7 @@ export const StackForm = ({
                     defineField<StackInput, 'spec.envFilePath'>({
                       key: 'spec.envFilePath',
                       label: 'Generated env file path',
+                      inlineDescription: true,
                       description: 'Project-relative path. Leave blank to keep the file private.',
                       render: (value, set) => (
                         <FieldInput
@@ -1222,6 +1228,7 @@ export const StackForm = ({
                     defineField<StackInput, 'spec.projectName'>({
                       key: 'spec.projectName',
                       label: 'Project name',
+                      inlineDescription: true,
                       description: 'Override the default Compose project name.',
                       disabled: isComposeImport,
                       render: (value, set) => (
@@ -1284,6 +1291,7 @@ export const StackForm = ({
                             hideValidationMessage: true,
                             render: (value, set) => (
                               <MonacoToArrayEditor
+                                className={formEditorClass}
                                 value={value}
                                 helperText="# stacks/mystack/**"
                                 language="string_list"
@@ -1396,7 +1404,6 @@ export const StackForm = ({
       isComposeImport,
       isSwarmStack,
       canMoveDraftPlatform,
-      hasCopiedStorage,
       lockedPlatformType,
       selectablePlatforms,
       importedPlatformSelection,
@@ -1406,6 +1413,11 @@ export const StackForm = ({
 
   return (
     <div className="flex flex-col gap-3">
+      {hasCopiedStorage && (
+        <AlertMessage type="info" title="Platform locked">
+          Copied volumes belong to this platform. Create another copy to use a different platform.
+        </AlertMessage>
+      )}
       {duplicateFrom && (
         <AlertMessage type="info" title={isDuplicateDraftLoading ? 'Loading duplicate draft' : 'Duplicate draft'}>
           No stack has been created yet. Review the copied configuration, then save it to create the stack.

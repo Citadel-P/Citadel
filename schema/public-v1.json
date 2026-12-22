@@ -8025,6 +8025,16 @@
           "probeHealth": {
             "$ref": "#/components/schemas/WorkloadHealth"
           },
+          "publishedPorts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkloadPorts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rowVersion": {
             "format": "int64",
             "type": "integer"
@@ -11791,6 +11801,16 @@
           },
           "probeHealth": {
             "$ref": "#/components/schemas/WorkloadHealth"
+          },
+          "publishedPorts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkloadPorts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rowVersion": {
             "format": "int64",
@@ -22873,6 +22893,16 @@
           "probeHealth": {
             "$ref": "#/components/schemas/WorkloadHealth"
           },
+          "publishedPorts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkloadPorts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resourceBindings": {
             "items": {
               "$ref": "#/components/schemas/ResourceBindingSnapshot"
@@ -27386,6 +27416,48 @@
           "revision",
           "canEdit",
           "canReset"
+        ],
+        "type": "object"
+      },
+      "WorkloadPort": {
+        "description": "Runtime inventory bindings, shared by HTTP and realtime workload details.",
+        "properties": {
+          "containerPort": {
+            "type": "string"
+          },
+          "hostPort": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hostPort",
+          "containerPort"
+        ],
+        "type": "object"
+      },
+      "WorkloadPorts": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadPort"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bindings",
+          "truncated"
         ],
         "type": "object"
       },

@@ -52,6 +52,16 @@ as `KEY=value`, one per line. The `com.citadel.*` namespace is reserved for
 Citadel ownership and operation metadata. Saving creates Citadel desired
 state; it does not contact Docker until you select **Apply**.
 
+After saving, the Service header shows the Platform and its status, the
+configured image, scheduling mode, and **Published ports**. Hover over or
+select a port to see the mappings Swarm currently reports. The header compares running
+replicas or global Tasks with the current target reported by Swarm. A dash
+means Citadel doesn't have a current count.
+
+You can't move a saved Service to another Platform. You can change the
+scheduling mode in **Config** until Swarm creates the Service. For replicated
+Services, you can still adjust **Replicas** after that.
+
 **Apply** pulses before the first deployment and while saved changes are pending. When you save a configuration change that needs to be applied, the save notification reminds you to select **Apply**. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding).
 
 If Docker rejects the first attempt, save your correction and select **Apply** again. If Citadel reports an unknown outcome or an ownership conflict, the button stops pulsing. Check the Service in Docker Swarm and review **Activities** before retrying.

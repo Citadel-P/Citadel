@@ -221,6 +221,7 @@ vi.mock('@/components/custom/form-builder', async (importOriginal) => {
           </button>
           <span>{autoUpdate?.description}</span>
           <span>{platform?.description}</span>
+          {findField(schema, 'stackSource') && <span>Stack Source</span>}
         </div>
       );
     },
@@ -328,19 +329,29 @@ describe('Stack copied storage placement', () => {
   it.each([true, false])('locks the platform only when the draft has copied storage (%s)', async (hasCopiedStorage) => {
     useReadMock.mockImplementation((key: string) => {
       if (key === 'getStack')
-        return { data: { data: { status: StackReleaseStatus.Created, source: null, hasCopiedStorage } } };
+        return {
+          data: {
+            data: {
+              status: StackReleaseStatus.Created,
+              source: null,
+              hasCopiedStorage,
+            },
+          },
+        };
       if (key === 'getStackConfig') return { data: { data: importDraft.draft } };
       return undefined;
     });
     renderCitadel(<StackForm mode="edit" />);
-    const platform = await screen.findByRole('button', { name: 'Platform selection' });
+    expect(useReadMock).toHaveBeenCalledWith('listPlatforms', undefined, { enabled: !hasCopiedStorage });
+    expect(screen.queryByText('Stack Source')).not.toBeInTheDocument();
     if (hasCopiedStorage) {
-      expect(platform).toBeDisabled();
+      expect(await screen.findByText('Platform locked')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Platform selection' })).not.toBeInTheDocument();
       expect(
         screen.getByText('Copied volumes belong to this platform. Create another copy to use a different platform.'),
       ).toBeInTheDocument();
     } else {
-      expect(platform).toBeEnabled();
+      expect(await screen.findByRole('button', { name: 'Platform selection' })).toBeEnabled();
     }
   });
 });

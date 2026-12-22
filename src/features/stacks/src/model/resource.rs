@@ -31,6 +31,7 @@ pub struct Stack {
     pub has_pending_desired_changes: bool,
     pub binding_status: Option<String>,
     pub catalog_git: Option<StackCatalogGit>,
+    pub published_ports: citadel_primitives::workload_ports::WorkloadPorts,
     pub probe_health: citadel_primitives::health::WorkloadHealth,
     pub id: Uuid,
     pub name: String,

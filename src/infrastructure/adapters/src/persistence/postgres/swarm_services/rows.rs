@@ -51,6 +51,9 @@ pub(super) fn map_service(
     let binding_status: Option<String> = row.try_get("binding_status").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: citadel_swarm_services::SwarmService {
+            published_ports: super::super::workload_ports::swarm(
+                row.try_get("published_ports").map_err(storage)?,
+            ),
             probe_health: citadel_swarm_services::health::assess(
                 json(row.try_get("health_members").map_err(storage)?)?,
                 row.try_get::<Option<String>, _>("health_mode")

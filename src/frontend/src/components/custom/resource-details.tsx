@@ -36,6 +36,7 @@ export function resourceDetails({
           key: 'name',
           label: 'Name',
           required: true,
+          inlineDescription: true,
           description: nameHint,
           validate: validateName,
           render: (value: string, set: SetDetails) => (
@@ -53,6 +54,7 @@ export function resourceDetails({
         field: {
           key: 'description',
           label: 'Description',
+          inlineDescription: true,
           description: descriptionHint,
           render: (value: string, set: SetDetails) => (
             <FieldTextArea
@@ -70,6 +72,7 @@ export function resourceDetails({
         field: {
           key: 'tagIds',
           label: 'Tags',
+          inlineDescription: true,
           description: tagsHint,
           render: (value: string[], set: SetDetails) => (
             <ResourceTagSelector

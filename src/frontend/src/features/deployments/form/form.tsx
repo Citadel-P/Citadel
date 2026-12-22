@@ -28,6 +28,7 @@ import {
   type AdoptionIssue,
 } from '@/api/generated/api.types';
 import {
+  formEditorClass,
   FormShell,
   defineField,
   defineGroupField,
@@ -392,28 +393,25 @@ export const DeploymentForm = ({
       general: defineSection<DeploymentInput>({
         title: '',
         items: [
-          defineField<DeploymentInput>({
-            key: 'platformId',
-            navigation: { icon: CitadelIcons.Platform },
-            label: 'Platform',
-            required: true,
-            disabled: !!id || !!adoptFrom,
-            description: id ? 'The platform cannot be changed after the deployment is created.' : undefined,
-            render: (value, set) => {
-              return (
-                <ResourceSelectorField
-                  sourceType={LookupResourceType.Deployment}
-                  targetType={LookupResourceType.Platform}
-                  sourceResourceId={id}
-                  selected={value}
-                  onSelect={(v: PlatformView | undefined) => set({ platformId: v?.id })}
-                  placeholder="Select Platform"
-                />
-              );
-            },
-          }),
           ...(mode === 'add'
             ? [
+                defineField<DeploymentInput>({
+                  key: 'platformId',
+                  navigation: { icon: CitadelIcons.Platform },
+                  label: 'Platform',
+                  required: true,
+                  disabled: !!adoptFrom,
+                  render: (value, set) => (
+                    <ResourceSelectorField
+                      sourceType={LookupResourceType.Deployment}
+                      targetType={LookupResourceType.Platform}
+                      sourceResourceId={id}
+                      selected={value}
+                      onSelect={(v: PlatformView | undefined) => set({ platformId: v?.id })}
+                      placeholder="Select Platform"
+                    />
+                  ),
+                }),
                 resourceDetails({
                   namePlaceholder: 'e.g. production-web-server',
                   disabled,
@@ -426,7 +424,8 @@ export const DeploymentForm = ({
             label: 'Image',
             items: [
               defineField<DeploymentInput, 'spec.image.$type'>({
-                label: 'Image Source',
+                label: 'Image',
+                ariaLabel: 'Image Source',
                 key: 'spec.image.$type',
                 required: true,
                 validate: (v) => (!v ? 'Source is required' : null),
@@ -522,6 +521,7 @@ export const DeploymentForm = ({
                       key: 'spec.image.buildProjectId',
                       label: 'Build',
                       required: true,
+                      inlineDescription: true,
                       description:
                         buildProjectsLoading || buildProjectOptions.length
                           ? 'Deploy the latest successful image from this project.'
@@ -627,6 +627,7 @@ export const DeploymentForm = ({
                       key: 'spec.image.redeployOnBuild',
                       label: 'Redeploy On Build',
                       dirtyDefault: false,
+                      inlineDescription: true,
                       description: 'Redeploy after a successful build.',
                       requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
                       render: (val, set) => (
@@ -712,6 +713,7 @@ export const DeploymentForm = ({
                     required: false,
                     render: (value, set) => (
                       <MonacoToArrayEditor
+                        className={formEditorClass}
                         value={value}
                         helperText="# 8080:8080/tcp"
                         language="key_value"
@@ -732,10 +734,12 @@ export const DeploymentForm = ({
             key: 'spec.volumes',
             navigation: { icon: CitadelIcons.Volume, count: currentSpec.volumes?.length },
             label: 'Volumes',
+            inlineDescription: true,
             description: 'Configure bind mounts or named volumes.',
             required: false,
             render: (value, set) => (
               <MonacoToArrayEditor
+                className={formEditorClass}
                 value={value}
                 helperText="# my-volume:/data or /config:/etc/config:ro"
                 language="string_list"
@@ -793,6 +797,7 @@ export const DeploymentForm = ({
                 currentSpec.updateBehavior === UpdateBehavior.AutoDeploy,
             },
             label: 'Auto Update',
+            inlineDescription: true,
             description: updateRestriction ?? 'Choose how to handle newer registry images.',
             render: (value, set) => (
               <ItemSelector

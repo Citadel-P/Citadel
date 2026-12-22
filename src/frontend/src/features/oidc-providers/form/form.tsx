@@ -100,6 +100,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                       key: 'name',
                       label: 'Name',
                       required: true,
+                      inlineDescription: true,
                       description: 'Stable internal identifier for this provider.',
                       render: (value, set) => (
                         <FieldInput value={value ?? ''} placeholder="google" onChange={(name) => set({ name })} />
@@ -111,6 +112,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                 key: 'displayName',
                 label: 'Display Name',
                 required: true,
+                inlineDescription: true,
                 description: 'Name shown to users on the sign-in screen.',
                 render: (value, set) => (
                   <FieldInput
@@ -125,6 +127,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                     defineField<OidcProviderFormValue, 'description'>({
                       key: 'description',
                       label: 'Description',
+                      inlineDescription: true,
                       description: 'Optional note shown in the provider header.',
                       render: (value, set) => (
                         <FieldTextArea
@@ -149,6 +152,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                 key: 'issuer',
                 label: 'Issuer',
                 required: true,
+                inlineDescription: true,
                 description: 'OIDC issuer URL used for discovery.',
                 render: (value, set) => (
                   <div className="flex min-w-0 max-w-lg items-center gap-2">
@@ -298,6 +302,7 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
               defineField({
                 key: 'allowedEmailDomains',
                 label: 'Allowed Email Domains',
+                inlineDescription: true,
                 description: 'Comma-separated list. Leave blank to allow any domain.',
                 render: (value, set) => (
                   <FieldInput

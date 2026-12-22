@@ -495,6 +495,7 @@ export const BuildForm = ({
               defineField({
                 key: 'target',
                 label: 'Target stage',
+                inlineDescription: true,
                 description: 'Leave blank to build the final Dockerfile stage.',
                 render: (value, set) => <FieldInput value={value ?? ''} onChange={(v) => set({ target: v || null })} />,
               }),
@@ -513,6 +514,7 @@ export const BuildForm = ({
               defineField({
                 key: 'builderKind',
                 label: 'Builder',
+                inlineDescription: true,
                 description: 'Choose where Docker builds are executed.',
                 required: true,
                 render: (value, set) => (
@@ -546,6 +548,7 @@ export const BuildForm = ({
                     key: 'buildAgentPoolId',
                     label: 'Build pool',
                     disabled: !elasticBuildExecutionEnabled,
+                    inlineDescription: true,
                     description: 'External builder pool that will run this build.',
                     required: true,
                     validate: (value) =>
@@ -604,6 +607,7 @@ export const BuildForm = ({
                     defineField<BuildInput, 'registryId'>({
                       key: 'registryId',
                       label: 'Container Registry',
+                      inlineDescription: true,
                       description: 'Where Citadel pushes the generated image tags.',
                       required: true,
                       render: (value, set) => (

@@ -267,6 +267,27 @@ const enabledSaveButton = () =>
   screen.getAllByRole('button', { name: /save/i }).find((button) => !button.hasAttribute('disabled'));
 
 describe('FormShell', () => {
+  it('keeps an inline hint separate from the heading and associates it with the control and error', async () => {
+    const name = defineField<TestConfiguration>({
+      key: 'name',
+      label: 'Name',
+      description: 'Choose a name.',
+      inlineDescription: true,
+      required: true,
+      render: (value, set) => <FieldInput value={value} onChange={(name) => set({ name })} />,
+    });
+    const { user } = renderCitadel(<FormHarness onSave={vi.fn()} formSchema={{ general: { items: [name] } }} />);
+    const input = screen.getByRole('textbox', { name: 'Name' });
+    const heading = screen.getByRole('heading', { name: /^Name\s*\*$/ });
+    expect(heading.closest('main')).toHaveAttribute('data-section-layout', 'divided');
+    expect(heading.parentElement).toContainElement(screen.getByText('Choose a name.'));
+    expect(input).toHaveAccessibleDescription('Choose a name.');
+    await user.clear(input);
+    expect(input).toHaveAccessibleDescription('Choose a name. Required');
+    expect(heading.parentElement).toContainElement(screen.getByText('Edited'));
+    expect(input.compareDocumentPosition(screen.getByText('Required'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   beforeEach(() => {
     vi.mocked(window.matchMedia).mockReturnValue({ matches: false } as MediaQueryList);
   });

@@ -1,6 +1,13 @@
 import { GitCompareArrows, Terminal, Trash } from 'lucide-react';
 import { StackDriftMode, StackDriftPolicy } from '@/api/generated/api.types';
-import { defineField, defineGroupField, FieldInput, ItemSelector, FieldSwitch } from '@/components/custom/form-builder';
+import {
+  formEditorClass,
+  defineField,
+  defineGroupField,
+  FieldInput,
+  ItemSelector,
+  FieldSwitch,
+} from '@/components/custom/form-builder';
 import { MonacoToArrayEditor } from '@/lib/monaco';
 import { getDriftModePreset } from './drift-policy';
 import type { StackInput } from './form';
@@ -14,6 +21,7 @@ function driftPolicyFields(
     return defineField<StackInput>({
       key: `driftPolicy.${key}`,
       label,
+      inlineDescription: key === 'markDegraded',
       description,
       render: (value, set) => (
         <FieldSwitch
@@ -67,6 +75,7 @@ function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) 
         key: `spec.${key}.path`,
         disabled,
         label: 'Path',
+        inlineDescription: true,
         description: 'Working directory relative to the run directory.',
         render: (val, set) => (
           <FieldInput
@@ -94,6 +103,7 @@ function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) 
         required: false,
         render: (value, set) => (
           <MonacoToArrayEditor
+            className={formEditorClass}
             value={value}
             helperText="# Add multiple commands on new lines"
             language="string_list"
@@ -192,6 +202,7 @@ export function deploymentFields({
         defineField<StackInput, 'driftPolicy.mode'>({
           key: 'driftPolicy.mode',
           label: 'Mode',
+          inlineDescription: true,
           description: 'Report differences or automatically apply selected repairs.',
           disabled: isComposeImport || duplicating,
           render: (value, set) => (
@@ -213,6 +224,7 @@ export function deploymentFields({
       key: 'spec.destroyBeforeDeploy',
       navigation: { icon: Trash },
       label: 'Destroy',
+      inlineDescription: true,
       description: `Run 'docker compose down' before redeploying the stack.`,
       required: false,
       disabled: isComposeImport,

@@ -114,8 +114,7 @@ export function GlobalSearch() {
         title="Search resources"
         description="Find resources you can access"
         shouldFilter={false}
-        overlayClassName="bg-black/35 backdrop-blur-[2px] dark:bg-black/55"
-        className="top-[42%] border-border/80 shadow-2xl sm:max-w-xl">
+        className="top-[42%] sm:max-w-xl">
         <CommandInput value={query} onValueChange={setQuery} placeholder="Search resources..." />
         <CommandList className="max-h-[min(65vh,32rem)]">
           {!hasSearchQuery ? (

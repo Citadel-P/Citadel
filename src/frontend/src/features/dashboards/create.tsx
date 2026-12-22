@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
@@ -87,7 +88,7 @@ export function CreateDashboardDialog({
       }}>
       <DialogContent showCloseButton={!create.isPending}>
         <DialogHeader>
-          <DialogTitle>Create dashboard</DialogTitle>
+          <DialogTitle icon={CitadelIcons.Dashboard}>Create dashboard</DialogTitle>
           <DialogDescription>Choose a name and starting layout.</DialogDescription>
         </DialogHeader>
         <form

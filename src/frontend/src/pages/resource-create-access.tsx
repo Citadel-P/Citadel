@@ -38,23 +38,25 @@ function ProfileAccess({ type, access, children }: CreateAccessProps) {
   const allowed =
     access === 'administrator' ? auth?.isAdministrator && (!(type in PermissionResource) || hasWrite) : hasWrite;
   return (
-    <AccessResult query={query} allowed={allowed}>
+    <AccessResult query={query} allowed={allowed} type={type}>
       {children}
     </AccessResult>
   );
 }
 
 function AccessResult({
+  type,
   query,
   allowed,
   children,
 }: {
+  type?: ResourceType;
   query: Pick<UseQueryResult, 'error' | 'isPending' | 'isFetching' | 'fetchStatus' | 'isFetchedAfterMount' | 'refetch'>;
   allowed?: boolean;
   children: ReactNode;
 }) {
   if (query.isPending || (query.fetchStatus !== 'idle' && !query.isFetchedAfterMount))
-    return <ResourceSkeleton variant="add" />;
+    return <ResourceSkeleton variant="add" resourceType={type} />;
   const status = requestErrorStatus(query.error);
   if (status === 404) return <NotFound />;
   if (query.error && status !== 403)

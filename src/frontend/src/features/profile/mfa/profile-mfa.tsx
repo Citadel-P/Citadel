@@ -67,9 +67,9 @@ export function ProfileMfaCommand({ canUseLocalPassword }: { canUseLocalPassword
           Manage two-factor authentication
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Two-factor authentication</DialogTitle>
+          <DialogTitle icon={ShieldCheck}>Two-factor authentication</DialogTitle>
           <DialogDescription>Manage your authenticator app and recovery codes.</DialogDescription>
         </DialogHeader>
         <ProfileMfaSettings canUseLocalPassword={canUseLocalPassword} />
@@ -272,7 +272,7 @@ function ProfileMfaSettings({ canUseLocalPassword }: { canUseLocalPassword: bool
       <Dialog open={Boolean(recoveryCodes)} onOpenChange={(open) => !open && setRecoveryCodes(null)}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Save recovery codes</DialogTitle>
+            <DialogTitle icon={KeyRound}>Save recovery codes</DialogTitle>
             <DialogDescription>These codes replace the previous set and are shown only once.</DialogDescription>
           </DialogHeader>
           {recoveryCodes && (
@@ -364,7 +364,7 @@ function SetupDialog({
     <Dialog open={Boolean(setup)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className={setup?.step === 'code' || setup?.step === 'recovery' ? 'sm:max-w-xl' : undefined}>
         <DialogHeader>
-          <DialogTitle>Enable two-factor authentication</DialogTitle>
+          <DialogTitle icon={ShieldCheck}>Enable two-factor authentication</DialogTitle>
           <DialogDescription>
             {setup?.step === 'password' && 'Confirm your password before creating a new authenticator setup.'}
             {setup?.step === 'code' &&
@@ -539,7 +539,7 @@ function DisableDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Disable two-factor authentication</DialogTitle>
+          <DialogTitle icon={ShieldOff}>Disable two-factor authentication</DialogTitle>
           <DialogDescription>
             Confirm with your password and either an authenticator code or a recovery code.
           </DialogDescription>
@@ -609,7 +609,7 @@ function RegenerateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Regenerate recovery codes</DialogTitle>
+          <DialogTitle icon={RefreshCw}>Regenerate recovery codes</DialogTitle>
           <DialogDescription>
             Creating a new set immediately invalidates every existing recovery code.
           </DialogDescription>

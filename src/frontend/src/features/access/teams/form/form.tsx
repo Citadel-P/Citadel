@@ -107,6 +107,7 @@ export const TeamForm = ({
                     defineField<TeamInput, 'name'>({
                       key: 'name',
                       label: 'Team Name',
+                      inlineDescription: true,
                       description: 'Provide a unique name to identify this team.',
                       required: true,
                       validate: (v) =>
@@ -125,6 +126,7 @@ export const TeamForm = ({
               defineField({
                 key: 'isEnabled',
                 label: 'Enabled',
+                inlineDescription: true,
                 description: 'Whether this team is active and can be assigned permissions.',
                 render: (value, set) => (
                   <FieldSwitch checked={value ?? true} id="team-is-enabled" onChange={(v) => set({ isEnabled: v })} />
@@ -140,6 +142,7 @@ export const TeamForm = ({
               defineField<TeamInput, 'roleIds'>({
                 key: 'roleIds',
                 label: 'Roles',
+                inlineDescription: true,
                 description: 'Grant roles to all team members.',
                 render: (value, set) => (
                   <RoleField value={extractIds(value)} onChange={(roleIds) => set({ roleIds })} />
@@ -155,6 +158,7 @@ export const TeamForm = ({
               defineField<TeamInput, 'userIds'>({
                 key: 'userIds',
                 label: 'Users',
+                inlineDescription: true,
                 description: 'Members inherit the team’s roles and overrides.',
                 render: (value, set) => (
                   <UserMultiSelectField value={extractIds(value)} onChange={(ids) => set({ userIds: ids })} />

@@ -39,6 +39,7 @@ pub mod json_keys;
 pub mod normalization;
 
 pub mod health;
+pub mod workload_ports;
 
 mod jobs;
 pub use jobs::JobCategory;

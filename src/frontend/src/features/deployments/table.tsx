@@ -18,6 +18,7 @@ import { UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { truncate } from '@/lib/truncate';
 import { EmptyValue } from '@/features/tags/components';
+import { deploymentImagePath } from './image-path';
 
 export const DeploymentsTable = ({
   items,
@@ -65,15 +66,18 @@ const columns = (
     header: ({ column }) => <SortableCell cellName="Image" column={column} />,
     cell: ({ row }) => {
       if (!row.original.imageName) return <EmptyValue />;
+      const path = deploymentImagePath(row.original);
+      const name = truncate(row.original.imageName, 32);
       return (
         <div className="flex flex-row items-center gap-2">
           <HardDrive width={13} height={13} className="text-foreground/80" />
-          <Link
-            to={`/platforms/${row.original.platformId}/images/${formatId(row.original.dockerImageId ?? '')}`}
-            title={row.original.imageName}
-            className="table-link">
-            {truncate(row.original.imageName, 32)}
-          </Link>
+          {path ? (
+            <Link to={path} title={row.original.imageName} className="table-link">
+              {name}
+            </Link>
+          ) : (
+            <span title={row.original.imageName}>{name}</span>
+          )}
         </div>
       );
     },

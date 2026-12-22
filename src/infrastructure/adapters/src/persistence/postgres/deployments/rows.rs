@@ -37,6 +37,9 @@ pub(super) fn map_deployment(
             has_pending_desired_changes: binding_status.is_some()
                 || files_pending
                 || row.try_get("spec_pending").map_err(storage)?,
+            published_ports: super::super::workload_ports::container(
+                row.try_get("published_ports").map_err(storage)?,
+            ),
             probe_health: citadel_deployments::health::assess(
                 serde_json::from_value(row.try_get("health_members").map_err(storage)?)
                     .map_err(storage)?,

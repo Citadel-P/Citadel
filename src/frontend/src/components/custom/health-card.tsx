@@ -3,7 +3,14 @@ import { useHoverPopover } from './use-hover-popover';
 import { Activity } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 type HealthCardProps = {
@@ -90,21 +97,17 @@ export function HealthCard({
       {renderDetails && (
         <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
           <DialogContent
-            className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+            scrollBody
+            className="sm:max-w-3xl"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               restoreFocus();
             }}>
-            <DialogHeader className="shrink-0 flex-row items-center gap-3 border-b px-4 py-4 pr-12 text-left sm:px-6 sm:pr-12">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-muted/40 text-muted-foreground">
-                <Activity className="size-5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 space-y-1">
-                <DialogTitle className="text-base">Health details</DialogTitle>
-                <DialogDescription className="break-words text-xs">{resourceName}</DialogDescription>
-              </div>
+            <DialogHeader>
+              <DialogTitle icon={Activity}>Health details</DialogTitle>
+              <DialogDescription>{resourceName}</DialogDescription>
             </DialogHeader>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">{detailsOpen && renderDetails()}</div>
+            <DialogBody className="flex-1">{detailsOpen && renderDetails()}</DialogBody>
           </DialogContent>
         </Dialog>
       )}

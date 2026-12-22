@@ -134,7 +134,7 @@ describe('Container overview visibility', () => {
           startedAt: '',
           finishedAt: '',
           networks: {},
-          ports: {},
+          ports: { '80/tcp': [{ hostPort: '8080' }] },
           volumes: [],
           imageView: null,
           deploymentView: null,
@@ -154,6 +154,8 @@ describe('Container overview visibility', () => {
       />
     );
     const view = renderCitadel(table(1));
+    expect(screen.queryByRole('columnheader', { name: 'Ports' })).not.toBeInTheDocument();
+    expect(screen.queryByText('8080')).not.toBeInTheDocument();
     await view.user.hover(screen.getByRole('button', { name: 'Health: Healthy' }));
     await view.user.click(screen.getByRole('button', { name: 'View details' }));
     expect(screen.getByRole('dialog', { name: 'Health details' })).toBeVisible();

@@ -3859,6 +3859,7 @@ export interface DeploymentView {
   platformName?: string | null;
   platformStatus: PlatformStatus;
   probeHealth: WorkloadHealth;
+  publishedPorts?: WorkloadPorts | null;
   /** @format int64 */
   rowVersion: number;
   spec: DeploymentSpec;
@@ -5454,6 +5455,7 @@ export interface ManagedSwarmServiceView {
   platformName: string | null;
   platformStatus: PlatformStatus;
   probeHealth: WorkloadHealth;
+  publishedPorts?: WorkloadPorts | null;
   /** @format int64 */
   rowVersion: number;
   /** @format int32 */
@@ -8871,6 +8873,7 @@ export interface StackView {
   platformStatus: PlatformStatus;
   platformType: PlatformType;
   probeHealth: WorkloadHealth;
+  publishedPorts?: WorkloadPorts | null;
   resourceBindings: ResourceBindingSnapshot[] | null;
   /** @format int64 */
   rowVersion: number;
@@ -10149,6 +10152,22 @@ export interface WorkloadOverridesView {
   policy: PlatformWorkloadPolicy;
   /** @format int64 */
   revision: number;
+}
+
+/** Runtime inventory bindings, shared by HTTP and realtime workload details. */
+export interface WorkloadPort {
+  containerPort: string;
+  /**
+   * @format int32
+   * @min 0
+   */
+  hostPort: number;
+  service?: string | null;
+}
+
+export interface WorkloadPorts {
+  bindings: WorkloadPort[];
+  truncated: boolean;
 }
 
 export interface WorkloadStatusCounts {

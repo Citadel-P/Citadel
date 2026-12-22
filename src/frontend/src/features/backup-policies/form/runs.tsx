@@ -450,9 +450,9 @@ export function BackupRestoreDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{bindSource ? 'Restore bind mount' : 'Restore Volume'}</DialogTitle>
+          <DialogTitle icon={RotateCcw}>{bindSource ? 'Restore bind mount' : 'Restore Volume'}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">

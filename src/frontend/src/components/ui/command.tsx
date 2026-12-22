@@ -27,7 +27,6 @@ function CommandDialog({
   className,
   showCloseButton = true,
   shouldFilter = true,
-  overlayClassName,
   ...props
 }: React.ComponentProps<typeof Dialog> & {
   title?: string;
@@ -35,14 +34,10 @@ function CommandDialog({
   className?: string;
   showCloseButton?: boolean;
   shouldFilter?: boolean;
-  overlayClassName?: string;
 }) {
   return (
     <Dialog {...props}>
-      <DialogContent
-        className={cn('overflow-hidden p-0', className)}
-        showCloseButton={showCloseButton}
-        overlayClassName={overlayClassName}>
+      <DialogContent className={cn('overflow-hidden p-0', className)} showCloseButton={showCloseButton}>
         <DialogHeader className="sr-only">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

@@ -407,6 +407,7 @@ export function BackupPolicyForm({
                       label: 'Platform',
                       required: true,
                       disabled: isSourceLocked(resource),
+                      inlineDescription: true,
                       description: 'Platform that owns the Docker volume.',
                       render: (value, set) => (
                         <ResourceSelectorField
@@ -436,6 +437,7 @@ export function BackupPolicyForm({
                       label: 'Volume',
                       required: true,
                       disabled: isSourceLocked(resource),
+                      inlineDescription: true,
                       description: 'Docker volume name to back up.',
                       validate: (value) =>
                         currentSourceType === 'DockerVolume' && !String(value ?? '').trim()
@@ -469,6 +471,7 @@ export function BackupPolicyForm({
                             key: 'source.consistency',
                             label: 'Consistency',
                             required: true,
+                            inlineDescription: true,
                             description: 'How Citadel handles containers that use the selected volume.',
                             render: (value, set) => (
                               <ItemSelector
@@ -528,6 +531,7 @@ export function BackupPolicyForm({
                 label: 'Repository',
                 disabled: isSourceLocked(resource),
                 required: true,
+                inlineDescription: true,
                 description: 'Backup repository where snapshots are stored.',
                 validate: (value) => (!value ? 'Backup repository is required' : repositoryCompatibilityMessage),
                 render: (value, set) => (
@@ -554,6 +558,7 @@ export function BackupPolicyForm({
                 key: 'keepLastSuccessful',
                 label: 'Retention',
                 required: true,
+                inlineDescription: true,
                 description: 'Successful runs to keep, including every snapshot in each run.',
                 validate: (value) => {
                   const n = Number(value);

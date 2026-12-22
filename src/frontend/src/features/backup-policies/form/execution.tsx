@@ -25,6 +25,7 @@ export function executionSection({ disabled }: { disabled?: boolean }) {
           defineField<BackupPolicyFormValue, 'enabled'>({
             key: 'enabled',
             label: 'Enabled',
+            inlineDescription: true,
             description: 'Disabled policies can be saved but cannot run on schedule.',
             render: (value, set) => (
               <FieldSwitch
@@ -38,6 +39,7 @@ export function executionSection({ disabled }: { disabled?: boolean }) {
           defineField<BackupPolicyFormValue, 'runAsActorId'>({
             key: 'runAsActorId',
             label: 'Run as',
+            inlineDescription: true,
             description: 'Permissions are evaluated at run time for this identity.',
             render: (value, set) => (
               <ResourceSelectorField
@@ -53,6 +55,7 @@ export function executionSection({ disabled }: { disabled?: boolean }) {
             key: 'timeoutSeconds',
             label: 'Timeout',
             required: true,
+            inlineDescription: true,
             description: 'Maximum backup duration in seconds.',
             validate: (value) => {
               const n = Number(value);

@@ -271,7 +271,7 @@ export const ActionWithDialog = ({
           event.preventDefault();
           inputRef.current?.focus();
         }}>
-        <DialogHeader className="text-left">
+        <DialogHeader>
           <DialogTitle>Confirm {title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>

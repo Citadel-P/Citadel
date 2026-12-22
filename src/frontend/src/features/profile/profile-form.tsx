@@ -169,7 +169,7 @@ function EditDisplayName({ current }: { current: string }) {
       </div>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Edit display name</DialogTitle>
+          <DialogTitle icon={Pencil}>Edit display name</DialogTitle>
           <DialogDescription>
             Choose a unique name with up to 100 letters, numbers, hyphens, or underscores.
           </DialogDescription>
@@ -180,8 +180,8 @@ function EditDisplayName({ current }: { current: string }) {
             event.preventDefault();
             if (canSave) update.mutate({ data: { displayName } });
           }}>
-          <div className="space-y-2">
-            <label htmlFor="profile-display-name" className="text-sm font-medium">
+          <div className="grid grid-cols-1 gap-2">
+            <label htmlFor="profile-display-name" className="text-sm">
               Display name
             </label>
             <Input
@@ -333,12 +333,12 @@ function PasswordCommand() {
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Change password</DialogTitle>
+          <DialogTitle icon={KeyRound}>Change password</DialogTitle>
           <DialogDescription>Changing your password signs out other Citadel sessions.</DialogDescription>
         </DialogHeader>
         <form className="grid gap-3" onSubmit={handleSubmit}>
-          <div className="space-y-2">
-            <label htmlFor="profile-current-password" className="text-sm font-medium">
+          <div className="grid grid-cols-1 gap-2">
+            <label htmlFor="profile-current-password" className="text-sm">
               Current password
             </label>
             <Input
@@ -350,8 +350,8 @@ function PasswordCommand() {
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </div>
-          <div className="space-y-2">
-            <label htmlFor="profile-new-password" className="text-sm font-medium">
+          <div className="grid grid-cols-1 gap-2">
+            <label htmlFor="profile-new-password" className="text-sm">
               New password
             </label>
             <Input
@@ -370,8 +370,8 @@ function PasswordCommand() {
               maximumLength={passwordMaximumLength}
             />
           </div>
-          <div className="space-y-2">
-            <label htmlFor="profile-confirm-password" className="text-sm font-medium">
+          <div className="grid grid-cols-1 gap-2">
+            <label htmlFor="profile-confirm-password" className="text-sm">
               Confirm new password
             </label>
             <Input
@@ -581,7 +581,7 @@ function ConfirmSessionDialog({
     <Dialog open={Boolean(action)} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle icon={Laptop}>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>

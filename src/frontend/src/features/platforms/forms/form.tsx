@@ -18,6 +18,7 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { EdgeEnrollment } from '@/components/custom/edge-enrollment';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import {
+  formEditorClass,
   FieldSegmentedControl,
   defineField,
   defineGroupField,
@@ -292,6 +293,7 @@ export const PlatformForm = ({
                     defineField<PlatformFormInput, 'agentHubPublicKey'>({
                       key: 'agentHubPublicKey',
                       label: 'Hub Public Key',
+                      inlineDescription: true,
                       description: 'Public key used by the Agent to verify Citadel Core signatures.',
                       disabled: false,
                       ignoreFormDisabled: true,
@@ -380,6 +382,7 @@ export const PlatformForm = ({
                             key: 'edgeDockerCommand',
                             persistDraft: false,
                             label: 'Docker Command',
+                            inlineDescription: true,
                             description: 'Run this command on the host that should connect back to Citadel.',
                             disabled: false,
                             ignoreFormDisabled: true,
@@ -552,7 +555,7 @@ const SetupCommandEditor = ({ value, filename, onCopy }: { value: string; filena
         filename={filename}
         readOnly
         minHeight={180}
-        className="mx-0 my-0"
+        className={formEditorClass}
         fontSize={12}
       />
     </div>

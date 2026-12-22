@@ -217,7 +217,7 @@ export const ServiceAccountForm = ({
 
   const schema = useMemo(
     () => ({
-      '': defineSection<ServiceAccountInput>({
+      general: defineSection<ServiceAccountInput>({
         title: '',
         items: [
           defineGroupField<ServiceAccountInput>({
@@ -252,6 +252,7 @@ export const ServiceAccountForm = ({
               defineField<ServiceAccountInput, 'isEnabled'>({
                 key: 'isEnabled',
                 label: 'Enabled',
+                inlineDescription: true,
                 description: 'Disabling suspends all credentials without revoking them.',
                 render: (value, set) => (
                   <FieldSwitch
@@ -374,7 +375,7 @@ export const ServiceAccountForm = ({
       <Dialog open={saveConfirmation !== null} onOpenChange={(open) => !open && resolveAdminConfirmation(false)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle icon={CitadelIcons.ServiceAccount}>
               {saveConfirmation === 'admin' ? 'Grant full administrative access?' : 'Disable Service Account?'}
             </DialogTitle>
             <DialogDescription>
@@ -675,7 +676,9 @@ const CredentialsPanel = ({
       <Dialog open={open} onOpenChange={(value) => (value ? setOpen(true) : closeCreate())}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{createdToken ? 'Copy your token' : 'Create token'}</DialogTitle>
+            <DialogTitle icon={CitadelIcons.ServiceAccount}>
+              {createdToken ? 'Copy your token' : 'Create token'}
+            </DialogTitle>
             <DialogDescription>
               {createdToken
                 ? 'Copy this token now. Citadel cannot display it again.'

@@ -160,7 +160,7 @@ export const RegistryForm = ({
         config.ownerKind !== resource.configuration.ownerKind));
   const schema = useMemo(
     () => ({
-      '': defineSection<RegistryInput>({
+      general: defineSection<RegistryInput>({
         title: '',
         items: [
           ...(mode === 'add'
@@ -181,6 +181,7 @@ export const RegistryForm = ({
             key: 'status',
             navigation: { icon: Activity },
             required: true,
+            inlineDescription: true,
             description: 'Control whether this registry is available for selection.',
             render: (val, set) => (
               <ItemSelector
@@ -204,6 +205,7 @@ export const RegistryForm = ({
               defineField({
                 key: 'configuration.$type',
                 label: 'Provider',
+                inlineDescription: true,
                 description: mode === 'add' ? 'Choose where your container images are hosted.' : undefined,
                 required: true,
                 disabled: mode === 'edit',
@@ -224,6 +226,7 @@ export const RegistryForm = ({
               defineField({
                 key: 'configuration.nameSpace',
                 label: 'Namespace',
+                inlineDescription: true,
                 description: namespaceHints[provider].description,
                 required: provider !== RegistryKind.Custom,
                 validate: (v) => (provider !== RegistryKind.Custom && !v ? 'Enter the image namespace' : null),

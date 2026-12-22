@@ -14,6 +14,7 @@ import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -360,15 +361,15 @@ const CreateRoleDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-225 max-h-[85vh] flex flex-col">
-        <DialogHeader className="shrink-0">
-          <DialogTitle>Add Role</DialogTitle>
+      <DialogContent scrollBody className="sm:max-w-225">
+        <DialogHeader>
+          <DialogTitle icon={CitadelIcons.Role}>Add Role</DialogTitle>
           <DialogDescription>Enter a role name and assign permissions by resource.</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 flex flex-col flex-1 overflow-hidden px-1">
-          <div className="space-y-2 shrink-0">
-            <label htmlFor="create-role-name" className="text-sm font-medium">
+        <DialogBody className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-2 shrink-0">
+            <label htmlFor="create-role-name" className="text-sm">
               Role name
             </label>
             <Input
@@ -379,8 +380,8 @@ const CreateRoleDialog = ({
             />
           </div>
 
-          <div className="flex flex-col flex-1 overflow-hidden">
-            <h6 className="font-medium mb-3 shrink-0">Permissions Matrix</h6>
+          <div className="flex min-h-32 flex-col overflow-hidden">
+            <h3 className="mb-3 shrink-0 font-medium">Permissions Matrix</h3>
             <div className="overflow-y-auto flex-1">
               <PermissionsMatrixTable
                 permissionMatrix={permissionMatrix}
@@ -389,9 +390,9 @@ const CreateRoleDialog = ({
               />
             </div>
           </div>
-        </div>
+        </DialogBody>
 
-        <DialogFooter className="shrink-0">
+        <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

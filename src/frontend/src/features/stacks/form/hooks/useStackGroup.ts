@@ -36,6 +36,7 @@ export const useStackGroup = (stackId: string) => {
         data: {
           ...current?.data,
           ...stack,
+          publishedPorts: stack.publishedPorts,
           bindingStatus: stack.bindingStatus,
           backupCoverage: stack.backupCoverage ?? current?.data.backupCoverage,
           copyEligibility: stack.copyEligibility ?? current?.data.copyEligibility,

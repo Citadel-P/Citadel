@@ -20,6 +20,25 @@ vi.mock('@/lib/monaco', () => ({
   MonacoDiff: () => null,
 }));
 
+it('tracks the active repository section as focus moves and keeps the URL hint accessible', async () => {
+  server.use(
+    http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: { canWrite: true } })),
+  );
+  const { user } = renderCitadel(<GitRepoForm mode="add" />, {
+    groups: { realtimeTransport: 'Disabled' },
+    route: '/git-repos/add',
+  });
+  const details = screen.getByRole('link', { name: 'Details' });
+  const repository = screen.getByRole('link', { name: 'Git Repository' });
+  const url = screen.getByRole('textbox', { name: 'Repository URL' });
+  expect(url).toHaveAccessibleDescription('Enter the clone URL or a path relative to the credential’s Git host.');
+  await user.click(url);
+  expect(repository).toHaveAttribute('aria-current', 'location');
+  await user.click(screen.getByRole('textbox', { name: 'Name' }));
+  expect(details).toHaveAttribute('aria-current', 'location');
+  expect(repository).not.toHaveAttribute('aria-current');
+});
+
 it('blocks pasted Git URL tokens and requires a credential when moving anonymous HTTPS to SSH', async () => {
   const resource = {
     id: 'repo-1',

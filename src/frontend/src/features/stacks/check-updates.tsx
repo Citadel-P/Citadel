@@ -1,3 +1,4 @@
+import { CitadelIcons } from '@/lib/icons';
 import { useId, useState } from 'react';
 import { ArrowRight, KeyRound, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router';
@@ -10,7 +11,6 @@ import {
 } from '@/api/generated/api.types';
 import { ActionButton } from '@/components/custom/action-with-dialog';
 import { ResourceSelectorField } from '@/components/custom/common';
-import { DetailSection } from '@/components/custom/resource-detail';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
@@ -114,17 +114,23 @@ function StackRegistryCheckDialog({
       }}>
       <DialogContent className="max-h-[85vh] overflow-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Check for updates</DialogTitle>
+          <DialogTitle icon={CitadelIcons.Stack}>Check for updates</DialogTitle>
           <DialogDescription>
             Select a container registry to check image updates for {stack.name}. This check does not download or deploy
             anything.
           </DialogDescription>
         </DialogHeader>
-        <DetailSection
-          title="Container registry credentials"
-          description="Choose a container registry that matches the service images and has access to their repositories."
-          icon={KeyRound}>
-          <div className="min-w-0 space-y-2">
+        <section className="min-w-0 space-y-3 border-t border-border/60 pt-4">
+          <div className="space-y-1">
+            <h3 className="flex items-center gap-2 text-section font-medium">
+              <KeyRound aria-hidden className="size-4 text-muted-foreground" />
+              Container registry credentials
+            </h3>
+            <p className="text-xs leading-5 text-muted-foreground">
+              Choose a container registry that matches the service images and has access to their repositories.
+            </p>
+          </div>
+          <div className="min-w-0 grid grid-cols-1 gap-2">
             <Label htmlFor={inputId}>Container Registry</Label>
             <ResourceSelectorField
               id={inputId}
@@ -154,7 +160,7 @@ function StackRegistryCheckDialog({
               </Link>
             </Button>
           </div>
-        </DetailSection>
+        </section>
         {saved && !busy && (
           <p role="status" className="text-sm text-muted-foreground">
             Container registry saved. You can retry the update check.

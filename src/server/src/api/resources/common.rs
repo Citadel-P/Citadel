@@ -95,3 +95,19 @@ impl From<citadel_platforms::edge_management::IngressTransport> for IngressTrans
         }
     }
 }
+
+/// Runtime inventory bindings, shared by HTTP and realtime workload details.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkloadPort {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub host_port: u16,
+    pub container_port: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct WorkloadPorts {
+    pub bindings: Vec<WorkloadPort>,
+    pub truncated: bool,
+}

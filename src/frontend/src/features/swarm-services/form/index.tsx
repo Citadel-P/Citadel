@@ -1,3 +1,4 @@
+import { SwarmServiceSummary } from './swarm-service-summary';
 import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
 import { activitiesTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
@@ -62,6 +63,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
   EditForm: {
     Header: {
       Indicator: WorkloadStatus,
+      Footer: SwarmServiceSummary,
       Tags: resourceTags('SwarmService'),
       SecondaryActions: ({ resource }) => (
         <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.SwarmService} />
@@ -167,7 +169,7 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Scale {resource.name}</DialogTitle>
+            <DialogTitle icon={Maximize2}>Scale {resource.name}</DialogTitle>
             <DialogDescription>Set the desired replica count for this replicated Service.</DialogDescription>
           </DialogHeader>
           <FieldNumber
