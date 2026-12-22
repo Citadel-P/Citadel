@@ -147,6 +147,9 @@ jobs:
       - name: Verify Rust source ownership
         run: bash test/scripts/check-source-ownership.sh
 
+      - name: Test fleet benchmark reporting
+        run: python3 -m unittest discover -s test/performance -v
+
       - name: Verify Docker build context isolation
         run: |
           set -euo pipefail

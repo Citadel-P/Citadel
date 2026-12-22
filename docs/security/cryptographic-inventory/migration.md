@@ -371,6 +371,14 @@ The cleanup releases a cached health stream when a different RPC renews
 the connection. The earlier idle run only sent probes, so this fix
 does not explain its RSS increase.
 
+A separate inventory-first check (release test SHA-256 prefix
+`8833d9eacb84`) primed the health cache and renewed all 100 Platforms
+through inventory reads, alongside one Build Pool check per cycle. Over
+100 cycles all 10,100 replacements drained to one connection per target
+before the next health probes. Those 10,000 probes opened no additional
+connections. This checks cleanup under accelerated renewal. It does not
+repeat the 30-minute idle comparison.
+
 #### Signed Direct fleet setup
 
 The [fleet fixture](../../../test/README.md#direct-fleet-health) compared

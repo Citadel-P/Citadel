@@ -113,9 +113,19 @@ impl Meter {
         self.last = current;
         delta
     }
-    async fn report(&mut self, phase: &str, at: Instant, calls: usize, times: &[u128]) -> u64 {
+    async fn report(
+        &mut self,
+        phase: &str,
+        at: Instant,
+        calls: usize,
+        times: &[u128],
+        expected: Option<usize>,
+    ) {
         let elapsed_us = at.elapsed().as_micros();
         let [core, agent, sent, received, sockets] = self.sample().await;
+        if let Some(expected) = expected {
+            assert_eq!(sockets, expected as u64, "{phase} connection count");
+        }
         let latency: Vec<_> = if times.is_empty() {
             vec![]
         } else {
@@ -133,7 +143,6 @@ impl Meter {
                 "refresh_p50_p95_p99_us":latency
             })
         );
-        sockets
     }
 }
 
@@ -208,7 +217,8 @@ async fn edge_clients(registry: &EdgeRegistry, targets: &[DirectTarget]) -> Vec<
 
 pub(super) async fn run() {
     let mode = std::env::var("CITADEL_TEST_FLEET_MODE").unwrap();
-    let renewal = mode == "renewal";
+    let inventory_first = mode == "inventory-renewal";
+    let renewal = inventory_first || mode == "renewal";
     let mode = if renewal { "bound" } else { mode.as_str() };
     assert!(matches!(mode, "signed" | "bound" | "edge"));
     let edge = mode == "edge";
@@ -278,10 +288,7 @@ pub(super) async fn run() {
     let mut direct = None;
     if edge {
         clients = edge_clients(&registry, &targets).await;
-        assert_eq!(
-            meter.report("enroll", start, count, &[]).await,
-            count as u64
-        );
+        meter.report("enroll", start, count, &[], Some(count)).await;
     } else {
         let listeners = peers.as_array().unwrap();
         let ports = meter
@@ -333,24 +340,37 @@ pub(super) async fn run() {
         // Only Core's clock advances. Each new socket authenticates against
         // the real Agent, which retains its ordinary wall-clock deadlines.
         workload::cold(&clients).await;
-        assert_eq!(meter.report("cold", at, count, &[]).await, count as u64);
+        meter.report("cold", at, count, &[], Some(count)).await;
         for _ in 0..super::RENEWALS {
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(super::RENEWAL_STEP_SECS)).await;
             tokio::time::resume();
             let start = Instant::now();
-            workload::cold(&clients).await;
-            assert_eq!(
-                meter.report("renewal", start, count, &[]).await,
-                count as u64
-            );
+            if inventory_first {
+                workload::reconnect(&clients).await;
+                // Require the old sockets to drain before another probe can
+                // evict a stale cached stream and mask a retention bug.
+                tokio::time::timeout(Duration::from_secs(2), meter.io.request(json!("drain")))
+                    .await
+                    .expect("retired connections still open before health probes");
+                meter
+                    .report("inventory-renewal", start, count, &[], Some(count))
+                    .await;
+                let start = Instant::now();
+                workload::probes(&clients[..size]).await;
+                meter.report("reprobe", start, size, &[], Some(0)).await;
+            } else {
+                workload::cold(&clients).await;
+                meter
+                    .report("renewal", start, count, &[], Some(count))
+                    .await;
+            }
         }
     } else if seconds > 0 {
         workload::probes(&clients).await;
-        assert_eq!(
-            meter.report("cold", at, size, &[]).await,
-            if edge { 0 } else { size as u64 }
-        );
+        meter
+            .report("cold", at, count, &[], Some(if edge { 0 } else { count }))
+            .await;
         let mut cadence = tokio::time::interval(Duration::from_secs(5));
         cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         cadence.tick().await;
@@ -359,27 +379,23 @@ pub(super) async fn run() {
             cadence.tick().await;
             workload::probes(&clients).await;
             if round.is_multiple_of(2) {
-                meter.report("idle", start, size * 2, &[]).await;
+                meter.report("idle", start, size * 2, &[], None).await;
                 start = Instant::now();
             }
         }
     } else {
         workload::cold(&clients).await;
-        assert_eq!(
-            meter.report("cold", at, size + 1, &[]).await,
-            if edge { 0 } else { (size + 1) as u64 }
-        );
+        meter
+            .report("cold", at, count, &[], Some(if edge { 0 } else { count }))
+            .await;
         let at = Instant::now();
         workload::inventory(&clients[0]).await;
-        assert_eq!(meter.report("inventory", at, 1024, &[]).await, 0);
+        meter.report("inventory", at, 1024, &[], Some(0)).await;
         let at = Instant::now();
         let samples = workload::mixed(&clients, 400 / size).await;
-        assert_eq!(
-            meter
-                .report("mixed", at, samples.len() * 4 + 40, &samples)
-                .await,
-            0
-        );
+        meter
+            .report("mixed", at, samples.len() * 4 + 40, &samples, Some(0))
+            .await;
         let at = Instant::now();
         meter.io.request(json!("disconnect")).await;
         if edge {
@@ -391,10 +407,7 @@ pub(super) async fn run() {
             clients = edge_clients(&registry, &targets).await;
         }
         workload::reconnect(&clients).await;
-        assert_eq!(
-            meter.report("reconnect", at, size + 1, &[]).await,
-            (size + 1) as u64
-        );
+        meter.report("reconnect", at, count, &[], Some(count)).await;
     }
     drop(clients);
     agent.finish().await;

@@ -15,7 +15,12 @@ async fn mixed_fleet() {
     let role = std::env::var("CITADEL_TEST_FLEET_ROLE");
     let mut budget = 120 + idle_seconds();
     // The parent advances the same Tokio clock that drives this timeout.
-    if role.is_err() && std::env::var("CITADEL_TEST_FLEET_MODE").as_deref() == Ok("renewal") {
+    if role.is_err()
+        && matches!(
+            std::env::var("CITADEL_TEST_FLEET_MODE").as_deref(),
+            Ok("renewal" | "inventory-renewal")
+        )
+    {
         budget += RENEWALS * RENEWAL_STEP_SECS;
     }
     tokio::time::timeout(Duration::from_secs(budget), async {

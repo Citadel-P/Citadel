@@ -56,30 +56,83 @@ def run(binary, mode, size, fresh):
     env.pop("CITADEL_AGENT_TEST_DATABASE_URL", None)
     if mode == "edge":
         env["CITADEL_AGENT_TEST_DATABASE_URL"] = fresh()
-    result = subprocess.run([binary, "--ignored", "--exact", TEST, "--nocapture"],
-                            text=True, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=150)
-    rows = {}
-    for line in result.stdout.splitlines():
-        if line.startswith("enrollment_setup_us="):
-            rows["database"] = {"us": int(line.split("=")[1])}
-        if not line.startswith("measurement "):
-            continue
-        row = json.loads(line.removeprefix("measurement "))
-        for label, value in zip(("p50", "p95", "p99"), row.pop("refresh_p50_p95_p99_us")):
-            row[f"refresh_{label}_us"] = value
-        for role in ("core", "agent"):
-            row[f"{role}_seconds"] = row.pop(f"{role}_ticks") / os.sysconf("SC_CLK_TCK")
-        row["bytes_per_call"] = (row["sent"] + row["received"]) / row["calls"]
-        row["calls_per_second"] = row["calls"] * 1_000_000 / row["us"]
-        rows[row.pop("phase")] = row
-    expected = {"cold", "inventory", "mixed", "reconnect"}
+    try:
+        result = subprocess.run([binary, "--ignored", "--exact", TEST, "--nocapture"],
+                                text=True, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=150)
+        output = result.stdout
+        failure = f"fixture exited with status {result.returncode}" if result.returncode else None
+    except subprocess.TimeoutExpired as error:
+        # TimeoutExpired can carry bytes even when text=True. The last line
+        # may be truncated in the middle of a measurement or UTF-8 character.
+        partial = error.stdout or b""
+        if isinstance(partial, bytes):
+            partial = partial.decode(errors="replace")
+        output = partial.rpartition("\n")[0]
+        failure = f"fixture timed out after {error.timeout} seconds"
+
+    rows, invalid = parse_phases(output, mode, size)
+    if invalid:
+        failure = f"{failure}, {invalid}" if failure else invalid
+    if not failure and "1 passed" not in output:
+        failure = "missing successful test result"
+    if failure:
+        print(output, file=sys.stderr)
+    return rows, failure
+
+
+def parse_phases(output, mode, size):
+    # Older comparison executables printed a sample before checking the
+    # socket count. Only retain the validated prefix of each invocation.
+    expected = {}
     if mode == "edge":
-        expected.update(("enroll", "database"))
-    success = result.returncode == 0 and rows.keys() == expected and "1 passed" in result.stdout
-    if not success:
-        print(result.stdout, file=sys.stderr)
-    return rows, success
+        expected.update(database=None, enroll=size + 1)
+    expected.update(cold=0 if mode == "edge" else size + 1,
+                    inventory=0, mixed=0, reconnect=size + 1)
+    phases = iter(expected)
+    rows = {}
+    for line in output.splitlines():
+        try:
+            if line.startswith("enrollment_setup_us="):
+                phase = "database"
+                row = {"us": int(line.split("=", 1)[1])}
+            elif line.startswith("measurement "):
+                row = json.loads(line.removeprefix("measurement "))
+                phase = row.pop("phase")
+            else:
+                continue
+            if phase != next(phases, None) or phase not in expected:
+                return rows, f"unexpected phase {phase}"
+            if phase != "database":
+                sockets = row["connections"]
+                if sockets != expected[phase]:
+                    return rows, f"{phase} expected {expected[phase]} connections, got {sockets}"
+                latencies = row.pop("refresh_p50_p95_p99_us")
+                if len(latencies) != (3 if phase == "mixed" else 0):
+                    return rows, f"invalid {phase} latency sample"
+                for label, value in zip(("p50", "p95", "p99"), latencies):
+                    row[f"refresh_{label}_us"] = value
+                if any(type(value) is not int or value < 0 for value in row.values()):
+                    return rows, f"invalid {phase} counter"
+                for role in ("core", "agent"):
+                    row[f"{role}_seconds"] = row.pop(f"{role}_ticks") / os.sysconf("SC_CLK_TCK")
+                row["bytes_per_call"] = (row["sent"] + row["received"]) / row["calls"]
+                row["calls_per_second"] = row["calls"] * 1_000_000 / row["us"]
+            rows[phase] = row
+        except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError) as error:
+            return rows, f"invalid measurement: {error}"
+    missing = next(phases, None)
+    return rows, f"missing {missing} phase" if missing else None
+
+
+def phase_medians(series, requested):
+    if len(series) != requested or not series:
+        return {}
+    return {
+        phase: {key: statistics.median(row[phase][key] for row in series) for key in first}
+        for phase, first in series[0].items()
+        if all(phase in row and row[phase].keys() == first.keys() for row in series)
+    }
 
 
 def main():
@@ -104,20 +157,15 @@ def main():
         for index in range(args.runs + 1):
             for build, mode in order:
                 print(index or "warmup", build, mode, file=sys.stderr, flush=True)
-                rows, success = run(binaries[build], mode, args.size, fresh)
-                if not success:
-                    failures.append(dict(build=build, mode=mode, round=index))
+                rows, failure = run(binaries[build], mode, args.size, fresh)
+                if failure:
+                    failures.append(dict(build=build, mode=mode, round=index, reason=failure))
                 if index:
                     samples[f"{build}_{mode}"].append(rows)
             order = order[1:] + order[:1]
     # Keep completed phases when a later one fails, but never aggregate an
     # incomplete series or let a failed run return success.
-    medians = {
-        label: {phase: {k: statistics.median(row[phase][k] for row in series)
-                        for k in first} for phase, first in series[0].items()
-                if all(phase in row for row in series)}
-        for label, series in samples.items()
-    }
+    medians = {label: phase_medians(series, args.runs) for label, series in samples.items()}
     print(json.dumps(dict(platforms=args.size, cpus=sorted(os.sched_getaffinity(0)),
                           sha256=hashes, failures=failures, medians=medians, runs=samples), indent=2))
     if failures:

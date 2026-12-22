@@ -201,6 +201,12 @@ fn mock_daemon(index: usize) -> Router {
         }))
 }
 
+#[derive(Clone, Copy)]
+enum RelayAction {
+    Disconnect,
+    Drain,
+}
+
 pub(super) async fn io() {
     let size: usize = std::env::var("CITADEL_TEST_FLEET_SIZE")
         .unwrap()
@@ -219,21 +225,32 @@ pub(super) async fn io() {
     let counts = Arc::new([const { AtomicU64::new(0) }; 3]);
     let mut ports = vec![];
     let routes = read().await;
-    let (cut, _) = tokio::sync::watch::channel(());
+    let (control, _) = tokio::sync::watch::channel(RelayAction::Disconnect);
     let (ack, mut closed) = tokio::sync::mpsc::channel(1);
     for port in routes.as_array().unwrap() {
         let target = u16::try_from(port.as_u64().unwrap()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         ports.push(listener.local_addr().unwrap().port());
         let counters = counts.clone();
-        let mut cut = cut.subscribe();
+        let mut control = control.subscribe();
         let ack = ack.clone();
         services.spawn(async move {
             let mut active = JoinSet::new();
             loop {
                 tokio::select! {
-                    _ = cut.changed() => {
-                        active.shutdown().await;
+                    _ = control.changed() => {
+                        let action = *control.borrow_and_update();
+                        match action {
+                            RelayAction::Disconnect => active.shutdown().await,
+                            RelayAction::Drain => {
+                                // Each Direct target has its own relay. Wait for
+                                // retired connections to close without forcing them.
+                                while active.len() > 1 {
+                                    active.join_next().await.unwrap().unwrap();
+                                }
+                                assert_eq!(active.len(), 1);
+                            }
+                        }
                         ack.send(()).await.unwrap();
                     }
                     Some(t) = active.join_next() => t.unwrap(),
@@ -253,9 +270,15 @@ pub(super) async fn io() {
     loop {
         match read().await {
             Value::Null => break,
-            Value::String(action) if action == "disconnect" => {
-                let listeners = cut.receiver_count();
-                cut.send(()).unwrap();
+            Value::String(action) if matches!(action.as_str(), "disconnect" | "drain") => {
+                let listeners = control.receiver_count();
+                control
+                    .send(if action == "drain" {
+                        RelayAction::Drain
+                    } else {
+                        RelayAction::Disconnect
+                    })
+                    .unwrap();
                 for _ in 0..listeners {
                     closed.recv().await.unwrap();
                 }

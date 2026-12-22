@@ -13,6 +13,7 @@ import time
 
 fleet = runpy.run_path(str(Path(__file__).with_name("measure-mixed-fleet.py")))
 MODES = ("signed", "bound", "edge")
+RENEWAL_SECONDS = 570
 
 
 def descriptors(pid):
@@ -39,6 +40,7 @@ def measure(args, mode, size, cpus, database):
                fleet["TEST"], "--nocapture"]
     log = args.output / f"{mode}-{size}.log"
     samples = []
+    started = time.monotonic()
     with log.open("x") as output, subprocess.Popen(
             command, env=env, stdout=output, stderr=subprocess.STDOUT) as child:
         try:
@@ -57,15 +59,24 @@ def measure(args, mode, size, cpus, database):
             if child.poll() is None:
                 child.kill()
                 child.wait()
+    # Include startup and sampling overhead for a conservative upper bound
+    # on the age of every connection, including the first 30 seconds.
+    wall_seconds = time.monotonic() - started
+    return summarize(log, child.returncode, mode, size, cpus, args.seconds, wall_seconds, samples)
+
+
+def summarize(log, returncode, mode, size, cpus, seconds, wall_seconds, samples):
     text = log.read_text()
     rows = [json.loads(line.removeprefix("measurement ")) for line in text.splitlines()
             if line.startswith("measurement ")]
     idle = [r for r in rows if r["phase"] == "idle"]
-    if child.returncode or "1 passed" not in text or len(idle) != args.seconds // 10:
+    if returncode or "1 passed" not in text or len(idle) != seconds // 10:
         raise RuntimeError(f"failed or incomplete run in {log}")
     steady = idle[3:] if len(idle) > 6 else idle
     elapsed = sum(r["us"] for r in steady) / 1e6
+    limit = size * int(wall_seconds // RENEWAL_SECONDS) if mode == "bound" else 0
     result = dict(mode=mode, platforms=size, cpus=cpus, seconds=elapsed,
+                  wall_seconds=wall_seconds, connection_limit=limit,
                   probes=sum(r["calls"] for r in idle),
                   extra_connections=sum(r["connections"] for r in idle),
                   descriptors=samples)
@@ -91,11 +102,14 @@ def report(args, rows, status):
     for row in rows:
         def pair(key, divisor):
             return " / ".join(f"{row[role][key]/divisor:.3f}" for role in ("core", "agent"))
-        fds = row["descriptors"][3:] or row["descriptors"] or [0]
+        fds = row["descriptors"][3:] or row["descriptors"]
+        fd_range = f"{min(fds)}–{max(fds)}" if fds else "unmeasured"
+        connections = str(row["extra_connections"])
+        if row["extra_connections"] > row["connection_limit"]:
+            connections += f" (exceeds {row['connection_limit']})"
         lines.append(f"| {row['platforms']} | {row['mode']} | {row['probes']} | "
                      f"{pair('cpu_s_min', 1)} | {pair('rss_kib', 1024)} | "
-                     f"{pair('delta_kib', 1024)} | {min(fds)}–{max(fds)} | "
-                     f"{row['extra_connections']} |")
+                     f"{pair('delta_kib', 1024)} | {fd_range} | {connections} |")
     lines += ["", "Five-second health cadence with up to four concurrent probes. "
               "Edge also runs its native heartbeat. A bound socket renews after 570 seconds. "
               "The first 30 seconds are excluded from steady-state CPU and RSS on long runs. "
@@ -126,7 +140,12 @@ def main():
                            for i, mode in enumerate(MODES)]
                 for future in futures:
                     try:
-                        results.append(future.result())
+                        row = future.result()
+                        results.append(row)
+                        if row["extra_connections"] > row["connection_limit"]:
+                            errors.append(f"{row['mode']} at {size} platforms opened "
+                                          f"{row['extra_connections']} extra connections "
+                                          f"(limit {row['connection_limit']})")
                     except Exception as error:
                         errors.append(str(error))
                         print(error, flush=True)

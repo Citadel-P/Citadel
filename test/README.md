@@ -320,8 +320,14 @@ same fixture. Save each executable before rebuilding. To compare with
 and construct the bound acceptor with its original
 `Listener(crate::app::tls_acceptor(config))`. The runner warms each series,
 then rotates the order over five rounds. `--runs 1 --size 1` is a quick check.
-Every failure produces a nonzero exit. The output retains completed phases
-and omits medians for incomplete series.
+The runner validates phase order and connection counts, including for
+older fixture binaries. A failed or timed-out invocation records its build,
+mode, round and reason in the JSON and makes the runner exit nonzero.
+Only complete, validated phases are retained. A median requires all requested
+measured rounds for that phase. Round zero is warmup.
+
+Run the reporting regression tests without Docker or a release build with
+`python3 -m unittest discover -s test/performance -v`.
 
 Each run uses one, ten or 100 Platforms and one Build Pool. Three processes
 separate Core's transport clients and intake, the Agents, and the simulated
@@ -365,6 +371,10 @@ minutes, with five-second health probes and no Build Pool or inventory
 traffic. Edge retains its normal heartbeat. The runner samples every ten
 seconds, excludes startup from CPU and RSS statistics and saves logs,
 `results.json` and `report.md`. Use `--seconds 10` only for a smoke check.
+Missing descriptor samples appear as `unmeasured`. In this isolated fixture
+any Signed Direct or Edge redial fails the run. Bound Direct allows one
+replacement per target per full 570 seconds of actual process time.
+The report keeps the observed counts even on failure.
 
 #### Accelerated Direct renewal
 
@@ -389,6 +399,11 @@ CITADEL_TEST_HYBRID_TLS=1 CITADEL_TEST_FLEET_MODE=renewal CITADEL_TEST_FLEET_SIZ
 After startup the fixture advances only Core's Tokio clock by 571 seconds
 per cycle. Each of 100 cycles probes every Platform and checks one Build
 Pool, requires one new TLS connection per target and prints process RSS.
+Repeat with `CITADEL_TEST_FLEET_MODE=inventory-renewal` to renew via
+inventory reads after priming the health cache. Before the next health
+probe each relay must drain to one connection within two seconds. The
+fixture samples RSS at that point and checks that the probes reuse the
+new connections.
 The measurements capture repeated handshake pressure. They cannot estimate
 idle CPU or prove that every allocation was freed.
 
