@@ -81,7 +81,7 @@ describe('Stack Registry requirements', () => {
     };
   });
 
-  it.each([StackSource.Git, StackSource.WebEditor])('shows the ordered Stack sections with icons for %s', (source) => {
+  it.each([StackSource.Git, StackSource.WebEditor])('groups Stack section links for %s', (source) => {
     if (source === StackSource.WebEditor) {
       fixture.config.stackSource = source;
       fixture.config.spec = {
@@ -97,12 +97,39 @@ describe('Stack Registry requirements', () => {
     const sections = links.map((link) => link.textContent);
     const files = sections.indexOf('Files');
     expect(sections.slice(files, files + 4)).toEqual(['Files', 'Container Registry', 'Build Images', 'Auto Update']);
-    expect(sections).toEqual(expect.arrayContaining(['Drift Management', 'Pre Deploy', 'Post Deploy', 'Destroy']));
-    expect(menu.getByRole('link', { name: 'Container Registry' }).querySelector('svg')).toHaveClass('lucide-cable');
-    for (const link of links) expect(link.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    expect(sections).toEqual(
+      expect.arrayContaining(['Compose Settings', 'Drift Management', 'Pre Deploy', 'Post Deploy', 'Destroy']),
+    );
+    const compose = screen.getByRole('heading', { name: 'Compose Settings' }).closest('section')!;
+    expect(within(compose).getByRole('textbox', { name: 'Generated env file path' })).toBeVisible();
+    expect(within(compose).getByRole('textbox', { name: 'Project name' })).toBeVisible();
+    expect(menu.getByText('General').parentElement).toContainElement(
+      menu.getByRole('link', { name: 'Container Registry' }),
+    );
+    expect(menu.getByText('Advanced').closest('details')).toContainElement(
+      menu.getByRole('link', { name: 'Compose Settings' }),
+    );
+    for (const link of links) expect(link.querySelector('svg')).toBeNull();
   });
 
-  it('uses the same registry icon in the mobile section picker', async () => {
+  it('keeps focus while editing service names and clears binding errors when the row is removed', async () => {
+    const { user } = renderForm();
+    const menu = within(screen.getByRole('navigation', { name: 'Form sections' }));
+    await user.click(screen.getByRole('button', { name: 'Add Service Binding' }));
+    const name = screen.getByRole('textbox', { name: 'Compose service' });
+    await user.type(name, 'payments');
+    expect(name).toHaveFocus();
+    expect(name).toHaveValue('payments');
+    expect(screen.getByRole('combobox', { name: 'Build' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Redeploy on success' })).toBeDisabled();
+    expect(menu.getByRole('link', { name: 'Build Images, Needs attention' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Remove build image binding' }));
+    expect(menu.getByRole('link', { name: 'Build Images' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Compose service' })).toBeNull();
+  });
+
+  it('keeps the registry icon in the mobile section picker', async () => {
     const { user } = renderForm();
     await user.click(screen.getByRole('combobox', { name: 'Jump to section' }));
     expect(screen.getByRole('option', { name: 'Container Registry' }).querySelector('svg.lucide-cable')).toBeVisible();

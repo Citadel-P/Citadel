@@ -49,7 +49,11 @@ export function ProfileMfaStatusBadge({ canUseLocalPassword }: { canUseLocalPass
           : 'Disabled';
   return (
     <span role="status" aria-label={`Two-factor authentication: ${label}`}>
-      <StateBadge value={!canUseLocalPassword || query.isLoading ? 'Unknown' : label} label={label} />
+      <StateBadge
+        value={!canUseLocalPassword || query.isLoading ? 'Unknown' : label}
+        label={label}
+        className={label === 'Enabled' ? undefined : 'bg-transparent'}
+      />
     </span>
   );
 }
@@ -58,7 +62,7 @@ export function ProfileMfaCommand({ canUseLocalPassword }: { canUseLocalPassword
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
+        <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal">
           <ShieldCheck className="size-4" />
           Manage two-factor authentication
         </Button>

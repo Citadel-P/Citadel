@@ -15,8 +15,8 @@ mod rows;
 use rows::*;
 mod changes;
 pub(crate) mod lifecycle;
+mod providers;
 mod repository;
-mod vault;
 mod workload;
 pub use repository::PostgresBindingRepository;
 

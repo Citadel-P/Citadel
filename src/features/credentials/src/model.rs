@@ -27,14 +27,19 @@ pub enum Method {
     GitHub,
     Custom,
     VaultKvV2,
+    Infisical,
+    Doppler,
 }
 
 impl Method {
+    pub fn is_secret_provider(self) -> bool {
+        self.usage() == "SecretProvider"
+    }
     pub fn usage(self) -> &'static str {
         match self {
             Self::Basic | Self::Token | Self::SshKey => "Git",
             Self::Custom | Self::GitHub | Self::DockerHub => "Registry",
-            Self::VaultKvV2 => "SecretProvider",
+            Self::VaultKvV2 | Self::Infisical | Self::Doppler => "SecretProvider",
         }
     }
     pub fn name(self) -> &'static str {
@@ -46,12 +51,21 @@ impl Method {
             Self::GitHub => "GitHub",
             Self::Custom => "Custom",
             Self::VaultKvV2 => "VaultKvV2",
+            Self::Infisical => "Infisical",
+            Self::Doppler => "Doppler",
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Scope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
+
     pub mount_path: Option<String>,
     pub method: Method,
     pub destination: String,

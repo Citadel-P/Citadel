@@ -1,3 +1,4 @@
+import { useFormFieldAccessibility } from './form-field-accessibility';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,7 +11,7 @@ export interface KVPair {
 }
 
 export function KeyValuePairInput({
-  label = 'Options',
+  label,
   value,
   onChange,
   addButtonLabel = 'Add option',
@@ -26,6 +27,7 @@ export function KeyValuePairInput({
   valuePlaceHolder?: string;
   helpText?: string;
 }) {
+  const accessibility = useFormFieldAccessibility();
   const updateField = (index: number, field: 'key' | 'value', val: string) => {
     const next = [...value];
     next[index] = { ...next[index], [field]: val };
@@ -43,61 +45,59 @@ export function KeyValuePairInput({
   };
 
   return (
-    <div className="col-span-2">
-      <div className="flex items-center gap-1 mb-2">
-        <Label className="text-sm font-normal">{label}</Label>
+    <div
+      role="group"
+      aria-label={label ?? accessibility?.label}
+      aria-describedby={accessibility?.describedBy}
+      className="@container/pairs min-w-0">
+      {(label || helpText) && (
+        <div className="flex items-center gap-1 mb-2">
+          {label && <Label className="text-sm font-normal">{label}</Label>}
 
-        {helpText && (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <HelpCircle className="w-3.5 h-3.5 text-muted-foreground cursor-pointer" />
-              </TooltipTrigger>
-              <TooltipContent side="top">{helpText}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
-      </div>
-
+          {helpText && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <HelpCircle className="w-3.5 h-3.5 text-muted-foreground cursor-pointer" />
+                </TooltipTrigger>
+                <TooltipContent side="top">{helpText}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+        </div>
+      )}
       <div className="space-y-2">
         {value.map((pair, idx) => (
-          <div key={idx} className="flex flex-col sm:flex-row gap-2 items-start sm:items-center">
-            <div className="flex-1 w-full">
-              <div className="flex items-stretch">
-                <span className="flex items-center justify-center px-4 bg-accent-foreground/5 border border-r-0 border-input rounded-l-sm text-sm shadow-xs text-muted-foreground whitespace-nowrap min-w-fit">
-                  key
-                </span>
-                <Input
-                  placeholder={keyPlaceHolder}
-                  className="rounded-l-none focus-visible:ring-transparent"
-                  value={pair.key}
-                  onChange={(e) => updateField(idx, 'key', e.target.value)}
-                />
-              </div>
+          <div key={idx} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+            <div className="grid min-w-0 gap-2 @md/pairs:grid-cols-2">
+              {(['key', 'value'] as const).map((field) => (
+                <div key={field} className="flex min-w-0 items-stretch">
+                  <span className="flex w-14 shrink-0 items-center justify-center rounded-l-sm border border-r-0 border-input bg-muted/40 text-xs text-muted-foreground">
+                    {field === 'key' ? 'Key' : 'Value'}
+                  </span>
+                  <Input
+                    aria-label={`${field === 'key' ? 'Key' : 'Value'} ${idx + 1}`}
+                    placeholder={field === 'key' ? keyPlaceHolder : valuePlaceHolder}
+                    className="h-(--control-height) min-w-0 rounded-l-none"
+                    value={pair[field]}
+                    onChange={(e) => updateField(idx, field, e.target.value)}
+                  />
+                </div>
+              ))}
             </div>
-
-            <div className="flex-1 w-full">
-              <div className="flex items-stretch">
-                <span className="flex items-center justify-center px-4 bg-accent-foreground/5 border border-r-0 border-input rounded-l-sm text-sm text-muted-foreground shadow-xs whitespace-nowrap min-w-fit">
-                  value
-                </span>
-                <Input
-                  placeholder={valuePlaceHolder}
-                  className="rounded-l-none focus-visible:ring-transparent"
-                  value={pair.value}
-                  onChange={(e) => updateField(idx, 'value', e.target.value)}
-                />
-              </div>
-            </div>
-
-            <Button type="button" variant="destructive" size="icon" onClick={() => remove(idx)}>
-              <Trash2 className="h-4 w-4" />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove pair ${idx + 1}`}
+              className="text-muted-foreground hover:text-destructive"
+              onClick={() => remove(idx)}>
+              <Trash2 className="size-4" />
             </Button>
           </div>
         ))}
-
-        <Button type="button" variant="ghost" size="sm" className="text-xs text-foreground/70 h-8" onClick={append}>
-          <Plus className="h-3 w-3 mr-1" /> {addButtonLabel}
+        <Button type="button" variant="outline" size="sm" onClick={append}>
+          <Plus className="size-3.5" /> {addButtonLabel}
         </Button>
       </div>
     </div>

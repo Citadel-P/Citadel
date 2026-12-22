@@ -70,7 +70,68 @@ impl Scope {
         if self.method != Method::VaultKvV2 && self.mount_path.is_some() {
             return Err(invalid());
         }
+        let valid_scope = |field: &Option<String>| {
+            field.as_ref().is_some_and(|v| {
+                !v.is_empty()
+                    && v.len() <= 255
+                    && v.trim() == v
+                    && !v.chars().any(char::is_control)
+                    && !v.contains(['/', '\\', '?', '#'])
+            })
+        };
+        match self.method {
+            Method::Infisical
+                if valid_scope(&self.project)
+                    && valid_scope(&self.environment)
+                    && self.config.is_none() => {}
+            Method::Doppler
+                if valid_scope(&self.project)
+                    && valid_scope(&self.config)
+                    && self.environment.is_none() => {}
+            Method::Infisical | Method::Doppler => return Err(invalid()),
+            _ if self.project.is_some() || self.environment.is_some() || self.config.is_some() => {
+                return Err(invalid());
+            }
+            _ => {}
+        }
         self.destination = match self.method {
+            Method::Doppler if self.destination == "https://api.doppler.com" => {
+                self.destination.clone()
+            }
+            Method::Infisical => {
+                let raw = self
+                    .destination
+                    .strip_prefix("https://")
+                    .ok_or_else(invalid)?;
+                let url = Url::parse(&self.destination).map_err(|_| invalid())?;
+                if self.destination.len() > 512
+                    || raw.starts_with('/')
+                    || raw.split('/').next().is_some_and(|host| host.ends_with(':'))
+                    // URL encoding a proxy prefix would create an endpoint rejected
+                    // when the sealed scope is loaded and validated again.
+                    || url.path().contains('%')
+                    || raw.contains(['%', '?', '#', '\\', '@'])
+                    || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+                    || !raw.is_ascii()
+                    || raw
+                        .strip_suffix('/')
+                        .unwrap_or(raw)
+                        .split('/')
+                        .any(|s| matches!(s, "" | "." | ".."))
+                    || url
+                        .path()
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("api"))
+                    || url.host_str().is_none()
+                    || url.port() == Some(0)
+                {
+                    return Err(invalid());
+                }
+                url.as_str().trim_end_matches('/').to_owned()
+            }
+
             Method::VaultKvV2 => {
                 let url = Url::parse(target).map_err(|_| invalid())?;
                 if target.len() > 512
@@ -131,7 +192,10 @@ impl Scope {
     }
     pub fn validate_material(&self, m: &Material) -> Result<(), Error> {
         let user = m.username.as_deref().unwrap_or_default();
-        let valid_user = if matches!(self.method, Method::Token | Method::VaultKvV2) {
+        let valid_user = if matches!(
+            self.method,
+            Method::Token | Method::VaultKvV2 | Method::Doppler
+        ) {
             m.username.is_none()
         } else {
             !user.is_empty()
@@ -144,6 +208,16 @@ impl Scope {
         let valid_secret = match self.method {
             Method::SshKey => unencrypted_key(&m.secret) && !user.contains('@'),
             Method::DockerHub | Method::GitHub => m.secret.len() >= 10,
+            Method::Infisical => {
+                m.secret.trim() == m.secret && !m.secret.chars().any(char::is_control)
+            }
+            Method::Doppler => {
+                m.secret
+                    .strip_prefix("dp.st.")
+                    .and_then(|v| v.split_once('.'))
+                    .is_some_and(|(scope, token)| !scope.is_empty() && !token.is_empty())
+                    && m.secret.bytes().all(|b| b.is_ascii_graphic())
+            }
             Method::VaultKvV2 => m.secret.bytes().all(|b| b.is_ascii_graphic()),
             Method::Custom => m.secret.len() >= 6,
             _ => true,
@@ -242,6 +316,9 @@ pub fn git_remote(
     }
     if let Some(s) = scope {
         let mut actual = Scope {
+            project: None,
+            environment: None,
+            config: None,
             mount_path: None,
             method: s.method,
             destination: format!(
@@ -266,6 +343,9 @@ mod tests {
         let mut scope = Scope {
             method: Method::VaultKvV2,
             destination: "https://vault.example/".into(),
+            project: None,
+            environment: None,
+            config: None,
             mount_path: Some(" / kv / ".into()),
         };
         scope.normalize().unwrap();
@@ -289,6 +369,9 @@ mod tests {
     #[test]
     fn ssh_requires_a_key_and_matching_login() {
         let scope = Scope {
+            project: None,
+            environment: None,
+            config: None,
             mount_path: None,
             method: Method::SshKey,
             destination: "ssh://git.example".into(),
@@ -305,6 +388,9 @@ mod tests {
     #[test]
     fn target_is_bound_to_transport_host_and_port() {
         let scope = Scope {
+            project: None,
+            environment: None,
+            config: None,
             mount_path: None,
             method: Method::Token,
             destination: "https://git.example".into(),

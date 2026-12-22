@@ -6,6 +6,8 @@ import {
   defineGroupField,
   defineSection,
   FieldInput,
+  FieldNumber,
+  FieldSegmentedControl,
   FieldSwitch,
   FormShell,
 } from '@/components/custom/form-builder';
@@ -50,7 +52,7 @@ export function InstanceSettingsForm() {
                         key: 'mfaPolicy',
                         label: 'MFA requirement',
                         description: (
-                          <div className="space-y-1 text-sm text-muted-foreground">
+                          <div className="space-y-1 text-xs leading-5 text-muted-foreground">
                             <p>
                               Require MFA for local-password sign-in. Existing sessions are unaffected.{' '}
                               <EnvironmentReference variable="CITADEL_MFA_POLICY" />
@@ -78,9 +80,10 @@ export function InstanceSettingsForm() {
                   const running = settings?.runningConfiguration[field.key];
                   const pending = effective !== running;
                   const current = { ...original, ...update };
+                  const labelWithUnit = field.unit ? `${field.label} (${field.unit})` : field.label;
                   return defineField<InstanceFormValue>({
                     key: field.key,
-                    label: field.label,
+                    label: managed ? labelWithUnit : field.label,
                     labelSuffix: (
                       <span className="flex flex-wrap gap-2">
                         {managed && <Badge variant="outline">Managed by environment</Badge>}
@@ -88,7 +91,7 @@ export function InstanceSettingsForm() {
                       </span>
                     ),
                     description: (
-                      <div className="space-y-1 text-sm text-muted-foreground">
+                      <div className="space-y-1 text-xs leading-5 text-muted-foreground">
                         <p>
                           {field.description} <EnvironmentReference variable={field.environment} />
                         </p>
@@ -146,7 +149,7 @@ export function InstanceSettingsForm() {
                       const change = (value: unknown) => set({ [field.key]: value } as Partial<InstanceFormValue>);
                       if (managed)
                         return withDatabaseSnapshot(
-                          <output aria-label={field.label} className="block max-w-lg break-words text-sm font-medium">
+                          <output aria-label={labelWithUnit} className="block max-w-lg break-words text-sm font-medium">
                             {typeof effective === 'boolean'
                               ? effective
                                 ? 'Enabled'
@@ -167,6 +170,15 @@ export function InstanceSettingsForm() {
                             aria-label={field.label}
                           />
                         );
+                      if (field.key === 'logFormat' && field.choices)
+                        return (
+                          <FieldSegmentedControl
+                            options={field.choices.map((value) => ({ value, label: value }))}
+                            value={value}
+                            disabled={disabled}
+                            onChange={change}
+                          />
+                        );
                       if (field.choices)
                         return (
                           <Select value={String(value)} disabled={disabled} onValueChange={change}>
@@ -182,19 +194,31 @@ export function InstanceSettingsForm() {
                             </SelectContent>
                           </Select>
                         );
-                      return withDatabaseSnapshot(
+                      if (field.minimum !== undefined) {
+                        const number = {
+                          id: field.key,
+                          value,
+                          disabled,
+                          min: field.minimum,
+                          max: field.maximum,
+                          onChange: change,
+                        };
+                        return withDatabaseSnapshot(
+                          field.unit ? (
+                            <FieldNumber {...number} aria-label={labelWithUnit} unit={field.unit} />
+                          ) : (
+                            <FieldNumber {...number} stepper />
+                          ),
+                        );
+                      }
+                      return (
                         <FieldInput
                           id={field.key}
-                          className="w-full max-w-lg"
                           value={value}
                           disabled={disabled}
-                          type={field.minimum === undefined ? 'text' : 'number'}
-                          min={field.minimum}
-                          max={field.maximum}
-                          step={1}
-                          placeholder={field.key === 'agentImageOverride' ? 'Automatic' : undefined}
+                          placeholder="Automatic"
                           onChange={change}
-                        />,
+                        />
                       );
                     },
                   });

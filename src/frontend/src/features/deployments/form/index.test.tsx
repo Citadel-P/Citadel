@@ -52,8 +52,15 @@ it('puts Environment before Configuration Files and Auto Update', () => {
   const sections = within(navigation)
     .getAllByRole('link')
     .map((link) => link.textContent);
-  expect(sections.slice(1, 8)).toEqual([
+  const details = screen.getByRole('heading', { name: 'Details' }).closest('section')!;
+  expect(within(details).getByRole('textbox', { name: 'Name' })).toBeVisible();
+  const platform = screen.getByRole('combobox', { name: 'Platform' });
+  expect(platform).toBeVisible();
+  expect(details).not.toContainElement(platform);
+  expect(platform.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(sections.slice(0, 8)).toEqual([
     'Platform',
+    'Details',
     'Image',
     'Networks',
     'Volumes',
@@ -63,10 +70,7 @@ it('puts Environment before Configuration Files and Auto Update', () => {
   ]);
 });
 
-it('scrolls a security settings link to the group containing both Deployment protections', async () => {
-  const original = window.location.href;
-  const path = '/deployments/edit/web?section=security#config';
-  const scroll = vi.mocked(Element.prototype.scrollIntoView).mockClear();
+function mockLocalDeployment() {
   server.use(
     http.get('*/api/v1/deployments/web/_cfg', () =>
       HttpResponse.json({
@@ -83,6 +87,25 @@ it('scrolls a security settings link to the group containing both Deployment pro
     http.get('*/api/v1/images/:platform/nginx/_ports', () => HttpResponse.json({ ports: [] })),
     http.get('*/api/v1/platforms/:platform/security/workloads/Deployment/:id', () => HttpResponse.json(null)),
   );
+}
+
+it('keeps the edit marker beside Image Source when Build introduces a default-off switch', async () => {
+  mockLocalDeployment();
+  const { user } = renderCitadelRoutes([{ path: '/deployments/edit/:id', element: <DeploymentForm mode="edit" /> }], {
+    route: '/deployments/edit/web',
+  });
+  const image = (await screen.findByRole('heading', { name: 'Image' })).closest('section')!;
+  await user.click(within(image).getByRole('radio', { name: 'Build' }));
+  expect(within(image).getByText('Redeploy On Build')).toBeVisible();
+  const marker = within(image).getByText('Edited');
+  expect(within(image).getByText('Image Source').parentElement).toContainElement(marker);
+});
+
+it('scrolls a security settings link to the group containing both Deployment protections', async () => {
+  const original = window.location.href;
+  const path = '/deployments/edit/web?section=security#config';
+  const scroll = vi.mocked(Element.prototype.scrollIntoView).mockClear();
+  mockLocalDeployment();
   try {
     window.history.replaceState(null, '', path);
     renderCitadelRoutes([{ path: '/deployments/edit/:id', element: <DeploymentForm mode="edit" /> }], { route: path });
@@ -119,7 +142,9 @@ it('restores a port edit and handles a live save notification before the PATCH r
       auth: { accessToken: `header.${btoa(JSON.stringify({ sub: 'port-test' }))}.signature` },
     });
   const first = open();
-  fireEvent.change(await screen.findByPlaceholderText('Host port'), { target: { value: '8086' } });
+  const hostPort = await screen.findByRole('spinbutton', { name: 'Host port for 8080' });
+  expect(hostPort).toHaveValue(8085);
+  fireEvent.change(hostPort, { target: { value: '8086' } });
   first.unmount();
   const { queryClient } = open();
   await waitFor(() => expect(screen.getByPlaceholderText('Host port')).toHaveValue(8086));

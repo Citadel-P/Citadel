@@ -32,6 +32,8 @@ pub enum SecretDeliveryMode {
 pub enum SecretProviderType {
     InternalEncrypted,
     VaultCompatibleKvV2,
+    Infisical,
+    Doppler,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { CitadelIcons } from '@/lib/icons';
@@ -16,6 +17,11 @@ import { Switch } from '@/components/ui/switch';
 
 type SwarmNamedResource = { id: string; name: string };
 
+const rowClass =
+  'grid w-full items-end gap-2 border-b border-border/60 pb-3 @2xl/form:grid-cols-[minmax(0,1fr)_auto] @2xl/form:gap-3';
+const rowOptionsClass =
+  'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 @2xl/form:grid-cols-[7.5rem_7.5rem_auto]';
+
 export const ServicePortsField = ({
   value,
   onChange,
@@ -25,6 +31,7 @@ export const ServicePortsField = ({
   onChange: (value: SwarmServicePort[]) => void;
   disabled?: boolean;
 }) => {
+  const id = useId();
   const update = (index: number, patch: Partial<SwarmServicePort>) => {
     const next = [...value];
     next[index] = { ...next[index], ...patch };
@@ -32,73 +39,86 @@ export const ServicePortsField = ({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-3">
       {value.map((port, index) => (
-        <div key={index} className="flex flex-row gap-4">
-          <Input
-            aria-label={`Target port ${index + 1}`}
-            type="number"
-            min={1}
-            max={65535}
-            value={port.targetPort}
-            disabled={disabled}
-            placeholder="Target"
-            className="w-full max-w-lg"
-            onChange={(event) => update(index, { targetPort: Number(event.target.value) })}
-          />
-          <Input
-            aria-label={`Published port ${index + 1}`}
-            type="number"
-            min={1}
-            max={65535}
-            value={port.publishedPort ?? ''}
-            disabled={disabled}
-            placeholder="Published"
-            className="w-full max-w-lg"
-            onChange={(event) =>
-              update(index, { publishedPort: event.target.value ? Number(event.target.value) : null })
-            }
-          />
-          <Select
-            value={port.protocol ?? 'tcp'}
-            disabled={disabled}
-            onValueChange={(protocol) => update(index, { protocol })}>
-            <SelectTrigger aria-label={`Protocol ${index + 1}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="tcp">TCP</SelectItem>
-              <SelectItem value="udp">UDP</SelectItem>
-              <SelectItem value="sctp">SCTP</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select
-            value={port.publishMode ?? PortPublishMode.Ingress}
-            disabled={disabled}
-            onValueChange={(publishMode: PortPublishMode) => update(index, { publishMode })}>
-            <SelectTrigger aria-label={`Publish mode ${index + 1}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={PortPublishMode.Ingress}>Ingress</SelectItem>
-              <SelectItem value={PortPublishMode.Host}>Host</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon"
-            disabled={disabled}
-            onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>
-            <Trash2 className="h-4 w-4" />
-            <span className="sr-only">Remove port</span>
-          </Button>
+        <div key={index} className={rowClass}>
+          <div className="grid min-w-0 grid-cols-2 gap-2">
+            <label htmlFor={`${id}-target-${index}`} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+              Target
+              <Input
+                id={`${id}-target-${index}`}
+                className="min-w-0 h-(--control-height) text-foreground"
+                aria-label={`Target port ${index + 1}`}
+                type="number"
+                min={1}
+                max={65535}
+                value={port.targetPort}
+                disabled={disabled}
+                onChange={(event) => update(index, { targetPort: Number(event.target.value) })}
+              />
+            </label>
+            <label htmlFor={`${id}-published-${index}`} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+              Published
+              <Input
+                id={`${id}-published-${index}`}
+                className="min-w-0 h-(--control-height) text-foreground"
+                aria-label={`Published port ${index + 1}`}
+                type="number"
+                min={1}
+                max={65535}
+                value={port.publishedPort ?? ''}
+                disabled={disabled}
+                placeholder="Auto"
+                onChange={(event) =>
+                  update(index, { publishedPort: event.target.value ? Number(event.target.value) : null })
+                }
+              />
+            </label>
+          </div>
+          <div className={rowOptionsClass}>
+            <Select
+              value={port.protocol ?? 'tcp'}
+              disabled={disabled}
+              onValueChange={(protocol) => update(index, { protocol })}>
+              <SelectTrigger className="w-full px-2 gap-1" aria-label={`Protocol ${index + 1}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tcp">TCP</SelectItem>
+                <SelectItem value="udp">UDP</SelectItem>
+                <SelectItem value="sctp">SCTP</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={port.publishMode ?? PortPublishMode.Ingress}
+              disabled={disabled}
+              onValueChange={(publishMode: PortPublishMode) => update(index, { publishMode })}>
+              <SelectTrigger className="w-full px-2 gap-1" aria-label={`Publish mode ${index + 1}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={PortPublishMode.Ingress}>Ingress</SelectItem>
+                <SelectItem value={PortPublishMode.Host}>Host</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-muted-foreground hover:text-destructive"
+              size="icon"
+              disabled={disabled}
+              onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>
+              <Trash2 className="h-4 w-4" />
+              <span className="sr-only">Remove port</span>
+            </Button>
+          </div>
         </div>
       ))}
       <Button
         type="button"
         variant="outline"
         size="sm"
+        className="self-start"
         disabled={disabled}
         onClick={() =>
           onChange([
@@ -106,7 +126,7 @@ export const ServicePortsField = ({
             { targetPort: 80, publishedPort: null, protocol: 'tcp', publishMode: PortPublishMode.Ingress },
           ])
         }>
-        <Plus className="mr-2 h-4 w-4" />
+        <Plus className="size-4" />
         Add port
       </Button>
     </div>
@@ -122,6 +142,7 @@ export const ServiceMountsField = ({
   onChange: (value: SwarmServiceMount[]) => void;
   disabled?: boolean;
 }) => {
+  const id = useId();
   const update = (index: number, patch: Partial<SwarmServiceMount>) => {
     const next = [...value];
     next[index] = { ...next[index], ...patch };
@@ -129,67 +150,81 @@ export const ServiceMountsField = ({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-3">
       {value.map((mount, index) => (
-        <div key={index} className="flex flex-row items-center gap-4">
-          <Input
-            aria-label={`Mount source ${index + 1}`}
-            value={mount.source}
-            disabled={disabled}
-            placeholder="Source"
-            className="w-full max-w-lg"
-            onChange={(event) => update(index, { source: event.target.value })}
-          />
-          <Input
-            aria-label={`Mount target ${index + 1}`}
-            value={mount.target}
-            disabled={disabled}
-            placeholder="/container/path"
-            className="w-full max-w-lg"
-            onChange={(event) => update(index, { target: event.target.value })}
-          />
-          <Select value={mount.kind} disabled={disabled} onValueChange={(kind: MountKind) => update(index, { kind })}>
-            <SelectTrigger className="w-30" aria-label={`Mount type ${index + 1}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={MountKind.Volume}>
-                <CitadelIcons.Volume aria-hidden="true" className="size-4 text-muted-foreground" />
-                Volume
-              </SelectItem>
-              <SelectItem value={MountKind.Bind}>
-                <FolderOpen aria-hidden="true" className="size-4 text-muted-foreground" />
-                Bind
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Switch
-              aria-label={`Read-only mount ${index + 1}`}
-              checked={mount.readOnly ?? false}
-              disabled={disabled}
-              onCheckedChange={(readOnly) => update(index, { readOnly })}
-            />
-            Read only
+        <div key={index} className={rowClass}>
+          <div className="grid min-w-0 gap-2 @md/form:grid-cols-2">
+            <label htmlFor={`${id}-source-${index}`} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+              Source
+              <Input
+                id={`${id}-source-${index}`}
+                className="min-w-0 h-(--control-height) text-foreground"
+                aria-label={`Mount source ${index + 1}`}
+                value={mount.source}
+                disabled={disabled}
+                placeholder={mount.kind === MountKind.Bind ? '/host/path' : 'Volume name'}
+                onChange={(event) => update(index, { source: event.target.value })}
+              />
+            </label>
+            <label htmlFor={`${id}-path-${index}`} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+              Target path
+              <Input
+                id={`${id}-path-${index}`}
+                className="min-w-0 h-(--control-height) text-foreground"
+                aria-label={`Mount target ${index + 1}`}
+                value={mount.target}
+                disabled={disabled}
+                placeholder="/container/path"
+                onChange={(event) => update(index, { target: event.target.value })}
+              />
+            </label>
           </div>
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon"
-            disabled={disabled}
-            onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>
-            <Trash2 className="h-4 w-4" />
-            <span className="sr-only">Remove mount</span>
-          </Button>
+          <div className={rowOptionsClass}>
+            <Select value={mount.kind} disabled={disabled} onValueChange={(kind: MountKind) => update(index, { kind })}>
+              <SelectTrigger className="w-full px-2 gap-1" aria-label={`Mount type ${index + 1}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={MountKind.Volume}>
+                  <CitadelIcons.Volume aria-hidden="true" className="size-4 text-muted-foreground" />
+                  Volume
+                </SelectItem>
+                <SelectItem value={MountKind.Bind}>
+                  <FolderOpen aria-hidden="true" className="size-4 text-muted-foreground" />
+                  Bind
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
+              <Switch
+                aria-label={`Read-only mount ${index + 1}`}
+                checked={mount.readOnly ?? false}
+                disabled={disabled}
+                onCheckedChange={(readOnly) => update(index, { readOnly })}
+              />
+              Read only
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-muted-foreground hover:text-destructive"
+              size="icon"
+              disabled={disabled}
+              onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>
+              <Trash2 className="h-4 w-4" />
+              <span className="sr-only">Remove mount</span>
+            </Button>
+          </div>
         </div>
       ))}
       <Button
         type="button"
         variant="outline"
         size="sm"
+        className="self-start"
         disabled={disabled}
         onClick={() => onChange([...value, { kind: MountKind.Volume, source: '', target: '', readOnly: false }])}>
-        <Plus className="mr-2 h-4 w-4" />
+        <Plus className="size-4" />
         Add mount
       </Button>
     </div>
@@ -232,9 +267,11 @@ export const ServiceReferencesField = ({
   const selected = new Set(value.map(readId));
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-3">
       {value.map((reference, index) => (
-        <div key={`${readId(reference)}-${index}`} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div
+          key={`${readId(reference)}-${index}`}
+          className="flex w-full flex-col gap-2 @2xl/form:flex-row @2xl/form:items-center">
           <ResourceSelectorField
             aria-label={`${kind} ${index + 1}`}
             items={resources}
@@ -250,14 +287,14 @@ export const ServiceReferencesField = ({
             allowClear={false}
             isItemDisabled={(resource) => selected.has(resource.id) && resource.id !== readId(reference)}
             disabled={disabled}
-            className="min-h-10 w-full min-w-0 max-w-lg sm:flex-1"
+            className="min-h-(--control-height) w-full min-w-0 max-w-full @2xl/form:flex-1"
             placeholder={`Select ${kind}`}
             searchPlaceholder={`Search ${kind}s...`}
             onSelect={(resource) => resource && updateResource(index, resource.id)}
           />
-          <div className="flex w-full min-w-0 items-center gap-2 sm:flex-1">
+          <div className="flex w-full min-w-0 items-center gap-2 @2xl/form:flex-1">
             <Input
-              className="min-w-0 max-w-lg flex-1"
+              className="min-w-0 h-(--control-height) flex-1"
               aria-label={`${kind} target ${index + 1}`}
               value={reference.targetName}
               disabled={disabled}
@@ -265,9 +302,9 @@ export const ServiceReferencesField = ({
               onChange={(event) => updateTarget(index, event.target.value)}
             />
             <Button
-              className="shrink-0"
               type="button"
-              variant="destructive"
+              variant="ghost"
+              className="text-muted-foreground hover:text-destructive"
               size="icon"
               disabled={disabled}
               onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>
@@ -281,14 +318,14 @@ export const ServiceReferencesField = ({
         type="button"
         variant="outline"
         size="sm"
-        className="w-50 min-h-9"
+        className="self-start"
         disabled={disabled || resources.every((resource) => selected.has(resource.id))}
         onClick={() => {
           const resource = resources.find((item) => !selected.has(item.id));
           if (!resource) return;
           onChange([...value, createReference(resource)]);
         }}>
-        <Plus className="mr-2 h-4 w-4" />
+        <Plus className="size-4" />
         Add {kind}
       </Button>
     </div>

@@ -43,19 +43,33 @@ pub(super) async fn authorize_source(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
     id: Uuid,
-) -> Result<(), BindingError> {
+) -> Result<citadel_credentials::Method, BindingError> {
     credentials::check_grant(tx, actor, ResourceType::Binding, Uuid::nil(), 2, 0)
         .await
         .map_err(|_| BindingError::NotFound)?;
     credentials::authorize(tx, actor, id, 1, SpecificPermission::Use as i32)
         .await
         .map_err(|_| BindingError::NotFound)?;
-    sqlx::query("SELECT id FROM credentials WHERE id=$1 AND method='VaultKvV2' FOR SHARE")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(storage)?
-        .ok_or(BindingError::NotFound)?;
+    let method: String = sqlx::query_scalar(
+        "SELECT method FROM credentials WHERE id=$1 AND usage='SecretProvider' FOR SHARE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?
+    .ok_or(BindingError::NotFound)?;
+    serde_json::from_value(method.into()).map_err(|_| BindingError::NotFound)
+}
+
+pub(super) fn check_method(
+    reference: &citadel_bindings::ExternalReference,
+    method: citadel_credentials::Method,
+) -> Result<(), BindingError> {
+    if reference.method() != method {
+        return Err(BindingError::Validation(
+            "Secret provider does not match the selected credential.".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -70,15 +84,23 @@ async fn insert_inline(
         BindingSource::Encrypted(envelope) => {
             lifecycle::create_encrypted(tx, &entry.name, envelope, scope, target).await
         }
-        BindingSource::VaultKvV2(input) => {
+        BindingSource::External(input) => {
             let id = Uuid::now_v7();
             let input = input.normalized()?;
-            authorize_source(tx, change.actor, input.credential_id).await?;
-            sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,credentialid,externalpath,externalkey,externalversion,isinline) VALUES($1,$2,'VaultCompatibleKvV2',$3,$4,$5,$6,true)")
-                .bind(id).bind(&entry.name).bind(input.credential_id).bind(&input.external_path).bind(&input.external_key).bind(input.external_version).execute(&mut **tx).await.map_err(database_error)?;
-            credentials::usage_event(tx, change.actor, None, Some(input.credential_id))
-                .await
-                .map_err(storage)?;
+            check_method(
+                &input.reference,
+                authorize_source(tx, change.actor, input.reference.credential_id()).await?,
+            )?;
+            sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,credentialid,externalpath,externalkey,externalversion,isinline) VALUES($1,$2,$7,$3,$4,$5,$6,true)")
+                .bind(id).bind(&entry.name).bind(input.reference.credential_id()).bind(input.reference.path()).bind(input.reference.key()).bind(input.reference.version()).bind(input.reference.provider_type()).execute(&mut **tx).await.map_err(database_error)?;
+            credentials::usage_event(
+                tx,
+                change.actor,
+                None,
+                Some(input.reference.credential_id()),
+            )
+            .await
+            .map_err(storage)?;
             access::grant_consumer(tx, id, scope, target).await?;
             Ok(id)
         }

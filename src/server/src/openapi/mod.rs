@@ -306,8 +306,8 @@ mod tests {
                     .all(|path| { !path.starts_with("/api/v1/resourceBindings/secret-providers") })
             );
             assert_eq!(
-                doc["paths"]["/api/v1/credentials/vault-kv2/test"]["post"]["operationId"],
-                "testVaultKvV2SecretProviderConnection"
+                doc["paths"]["/api/v1/credentials/secret-provider/test"]["post"]["operationId"],
+                "testSecretProviderConnection"
             );
             let replace = &doc["paths"]["/api/v1/resourceBindings/secrets/internal/{id}"]["patch"];
             assert_eq!(replace["operationId"], "replaceInternalSecret");

@@ -105,19 +105,6 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                         <FieldInput value={value ?? ''} placeholder="google" onChange={(name) => set({ name })} />
                       ),
                     }),
-                    defineField<OidcProviderFormValue, 'description'>({
-                      key: 'description',
-                      label: 'Description',
-                      description: 'Optional note shown in the provider header.',
-                      render: (value, set) => (
-                        <FieldTextArea
-                          markdown
-                          value={value ?? ''}
-                          placeholder="Company single sign-on"
-                          onChange={(description) => set({ description })}
-                        />
-                      ),
-                    }),
                   ]
                 : []),
               defineField({
@@ -133,6 +120,24 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                   />
                 ),
               }),
+              ...(mode === 'add'
+                ? [
+                    defineField<OidcProviderFormValue, 'description'>({
+                      key: 'description',
+                      label: 'Description',
+                      description: 'Optional note shown in the provider header.',
+                      render: (value, set) => (
+                        <FieldTextArea
+                          markdown
+                          value={value ?? ''}
+                          placeholder="Company single sign-on"
+                          onChange={(description) => set({ description })}
+                        />
+                      ),
+                    }),
+                  ]
+                : []),
+
               defineField({
                 key: 'enabled',
                 label: 'Enabled',
@@ -146,9 +151,9 @@ export function OidcProviderForm({ mode, resource }: { mode: 'add' | 'edit'; res
                 required: true,
                 description: 'OIDC issuer URL used for discovery.',
                 render: (value, set) => (
-                  <div className="flex max-w-160 flex-col gap-2 sm:flex-row">
+                  <div className="flex min-w-0 max-w-lg items-center gap-2">
                     <FieldInput
-                      className="max-w-full flex-1"
+                      className="min-w-0 max-w-full flex-1"
                       value={value ?? ''}
                       placeholder="https://accounts.google.com"
                       onChange={(issuer) => set({ issuer })}

@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import { Input } from '@/components/ui/input';
-import { ItemSelector } from '@/components/custom/form-builder';
+import { useId, useState } from 'react';
+import { FieldNumber, ItemSelector } from '@/components/custom/form-builder';
 
 export const resourceProfiles = {
   automatic: {
@@ -61,6 +60,15 @@ export const findResourceProfile = (
   return (match?.[0] as ResourceProfile | undefined) ?? 'custom';
 };
 
+// FormShell saves via a button, so native number input constraints alone do not gate a save.
+export function validateResourceLimits(cpuCores?: number | null, memoryMiB?: number | null) {
+  if (cpuCores != null && (!Number.isFinite(cpuCores) || cpuCores < 0.000000001))
+    return 'Enter a positive CPU limit or leave it blank.';
+  if (memoryMiB != null && (!Number.isInteger(memoryMiB) || memoryMiB < 1))
+    return 'Use a whole number of MiB or leave the memory limit blank.';
+  return null;
+}
+
 export function ResourceProfileSelector({
   value,
   onChange,
@@ -74,10 +82,11 @@ export function ResourceProfileSelector({
   onLimitsChange: (limits: { cpuCores: number | null; memoryMiB: number | null }) => void;
   disabled?: boolean;
 }) {
+  const id = useId();
   const [editingCustom, setEditingCustom] = useState(false);
   const selected = editingCustom ? 'custom' : value;
   return (
-    <div className="space-y-3">
+    <div className="@container/limits space-y-3">
       <ItemSelector
         collection={resourceProfiles}
         value={selected}
@@ -88,27 +97,31 @@ export function ResourceProfileSelector({
         }}
       />
       {selected === 'custom' && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(['cpuCores', 'memoryMiB'] as const).map((field) => (
-            <label key={field} className="grid gap-1">
-              {field === 'cpuCores' ? 'CPU limit (cores)' : 'Memory limit (MiB)'}
-              <Input
-                type="number"
-                step={field === 'cpuCores' ? 'any' : 1}
-                min={field === 'cpuCores' ? 0.000000001 : 1}
-                disabled={disabled}
-                value={limits[field] ?? ''}
-                placeholder="Unlimited"
-                onChange={(event) => {
-                  const input = event.currentTarget;
-                  if (input.validity.valid) {
+        <div className="grid gap-3 @sm/limits:grid-cols-2">
+          {(['cpuCores', 'memoryMiB'] as const).map((field) => {
+            const cpu = field === 'cpuCores';
+            const name = cpu ? 'CPU limit' : 'Memory limit';
+            return (
+              <div key={field} className="grid min-w-0 gap-1 text-xs text-muted-foreground">
+                <label htmlFor={id + field}>{name}</label>
+                <FieldNumber
+                  id={id + field}
+                  aria-label={name}
+                  unit={cpu ? 'cores' : 'MiB'}
+                  alternateUnit={cpu ? undefined : { label: 'GiB', factor: 1024 }}
+                  step={cpu ? 'any' : 1}
+                  min={cpu ? 0.000000001 : 1}
+                  disabled={disabled}
+                  value={limits[field]}
+                  placeholder="Unlimited"
+                  onChange={(next) => {
                     setEditingCustom(true);
-                    onLimitsChange({ ...limits, [field]: input.value === '' ? null : input.valueAsNumber });
-                  }
-                }}
-              />
-            </label>
-          ))}
+                    onLimitsChange({ ...limits, [field]: next ?? null });
+                  }}
+                />
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

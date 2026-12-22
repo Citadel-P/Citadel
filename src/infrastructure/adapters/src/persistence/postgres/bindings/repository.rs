@@ -199,18 +199,26 @@ impl BindingRepository for PostgresBindingRepository {
                     .await;
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let input = input.normalized()?;
-            super::changes::authorize_source(&mut transaction, actor, input.credential_id).await?;
+            super::changes::check_method(
+                &input.reference,
+                super::changes::authorize_source(
+                    &mut transaction,
+                    actor,
+                    input.reference.credential_id(),
+                )
+                .await?,
+            )?;
             sqlx::query("INSERT INTO secretdefinitions
                 (id,name,providertype,credentialid,externalpath,externalkey,externalversion,createdat,updatedat)
-                VALUES($1,$2,'VaultCompatibleKvV2',$3,$4,$5,$6,$7,$7)")
-                .bind(id).bind(input.name.trim()).bind(input.credential_id).bind(&input.external_path)
-                .bind(&input.external_key).bind(input.external_version).bind(now)
+                VALUES($1,$2,$8,$3,$4,$5,$6,$7,$7)")
+                .bind(id).bind(input.name.trim()).bind(input.reference.credential_id()).bind(input.reference.path())
+                .bind(input.reference.key()).bind(input.reference.version()).bind(now).bind(input.reference.provider_type())
                 .execute(&mut *transaction).await.map_err(database_error)?;
             super::super::credentials::usage_event(
                 &mut transaction,
                 actor,
                 None,
-                Some(input.credential_id),
+                Some(input.reference.credential_id()),
             )
             .await
             .map_err(storage)?;
@@ -250,11 +258,24 @@ impl BindingRepository for PostgresBindingRepository {
             .ok_or(BindingError::NotFound)?;
             let credential = credential.ok_or_else(|| {
                 BindingError::Validation(
-                    "Only external Vault-compatible Secrets can be updated with this operation."
-                        .into(),
+                    "Only external Secrets can be updated with this operation.".into(),
                 )
             })?;
-            super::changes::authorize_source(&mut transaction, actor, credential).await?;
+            let next = input
+                .reference
+                .as_ref()
+                .map_or(credential, |r| r.credential_id());
+            let mut method = None;
+            let mut ids = vec![credential, next];
+            ids.sort_unstable();
+            ids.dedup();
+            for id in ids {
+                let authorized =
+                    super::changes::authorize_source(&mut transaction, actor, id).await?;
+                if id == next {
+                    method = Some(authorized);
+                }
+            }
             let current =
                 get_secret_definition(&mut *transaction, id, SecretUseScope::Global).await?;
             if !input.confirm_impact || input.expected != current.revision {
@@ -262,31 +283,25 @@ impl BindingRepository for PostgresBindingRepository {
                     "Review the current reference and confirm the impact on every consumer.".into(),
                 ));
             }
-            let merged = input.merge(&current)?;
-            if credential != merged.credential_id {
-                super::changes::authorize_source(&mut transaction, actor, merged.credential_id)
-                    .await?;
-            }
-            if credential != merged.credential_id
-                || current.external_path.as_deref() != Some(merged.external_path.as_str())
-                || current.external_key.as_deref() != Some(merged.external_key.as_str())
-                || current.external_version != merged.external_version
-            {
+            let merged = input.replacement(&current)?;
+            super::changes::check_method(&merged.reference, method.ok_or(BindingError::NotFound)?)?;
+            if current.reference()? != merged.reference {
                 ensure_replaceable(&mut transaction, id).await?;
             }
             let affected = sqlx::query(
                 r#"UPDATE secretdefinitions SET
                 name=$2, credentialid=$3, externalpath=$4, externalkey=$5,
-                externalversion=$6, updatedat=$7
-                WHERE id=$1 AND providertype='VaultCompatibleKvV2'"#,
+                externalversion=$6, updatedat=$7,providertype=$8
+                WHERE id=$1 AND credentialid IS NOT NULL"#,
             )
             .bind(id)
             .bind(merged.name.trim())
-            .bind(merged.credential_id)
-            .bind(&merged.external_path)
-            .bind(&merged.external_key)
-            .bind(merged.external_version)
+            .bind(merged.reference.credential_id())
+            .bind(merged.reference.path())
+            .bind(merged.reference.key())
+            .bind(merged.reference.version())
             .bind(Utc::now())
+            .bind(merged.reference.provider_type())
             .execute(&mut *transaction)
             .await
             .map_err(database_error)?
@@ -296,7 +311,7 @@ impl BindingRepository for PostgresBindingRepository {
                 &mut transaction,
                 actor,
                 current.credential_id,
-                Some(merged.credential_id),
+                Some(merged.reference.credential_id()),
             )
             .await
             .map_err(storage)?;
@@ -305,7 +320,8 @@ impl BindingRepository for PostgresBindingRepository {
             transaction.commit().await.map_err(storage)?;
             Ok(BindingMutation {
                 value,
-                credential_usage_changed: current.credential_id != Some(merged.credential_id)
+                credential_usage_changed: current.credential_id
+                    != Some(merged.reference.credential_id())
                     || current.name != merged.name.trim(),
             })
         })

@@ -225,7 +225,6 @@ export const ServiceAccountForm = ({
             navigation: { icon: ClipboardList },
             label: 'Details',
             title: 'Details',
-            description: 'Identity and account state for this non-human principal.',
             items: [
               defineField<ServiceAccountInput, 'name'>({
                 key: 'name',
@@ -246,7 +245,7 @@ export const ServiceAccountForm = ({
                     value={value ?? ''}
                     onChange={(event) => set({ description: event.target.value || null })}
                     placeholder="What this integration is allowed to do"
-                    className="max-w-160"
+                    className="max-w-full"
                   />
                 ),
               }),

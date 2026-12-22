@@ -2,6 +2,7 @@ import { CalendarClock, Settings2 } from 'lucide-react';
 import { LookupResourceType } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
+  FieldNumber,
   defineField,
   defineGroupField,
   defineSection,
@@ -61,8 +62,8 @@ export function executionSection({ disabled }: { disabled?: boolean }) {
               return null;
             },
             render: (value, set) => (
-              <FieldInput
-                type="number"
+              <FieldNumber
+                unit="s"
                 min={60}
                 max={86400}
                 step={1}

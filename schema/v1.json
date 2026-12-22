@@ -3789,34 +3789,18 @@
           },
           {
             "properties": {
-              "credentialId": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "externalKey": {
-                "type": "string"
-              },
-              "externalPath": {
-                "type": "string"
-              },
-              "externalVersion": {
-                "format": "int32",
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
               "kind": {
                 "enum": [
-                  "VaultKvV2"
+                  "External"
                 ],
                 "type": "string"
+              },
+              "reference": {
+                "$ref": "#/components/schemas/TestExternalSecretInput"
               }
             },
             "required": [
-              "credentialId",
-              "externalPath",
-              "externalKey",
+              "reference",
               "kind"
             ],
             "type": "object"
@@ -7680,6 +7664,12 @@
       "CredentialInput": {
         "additionalProperties": false,
         "properties": {
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -7688,6 +7678,12 @@
           },
           "destination": {
             "type": "string"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "material": {
             "$ref": "#/components/schemas/CredentialMaterial"
@@ -7703,6 +7699,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "tagIds": {
             "items": {
@@ -7731,7 +7733,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "writeOnly": true
           }
         },
         "required": [
@@ -7747,7 +7750,9 @@
           "DockerHub",
           "GitHub",
           "Custom",
-          "VaultKvV2"
+          "VaultKvV2",
+          "Infisical",
+          "Doppler"
         ],
         "type": "string"
       },
@@ -7830,6 +7835,12 @@
       },
       "CredentialView": {
         "properties": {
+          "config": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "configured": {
             "type": "boolean"
           },
@@ -7850,6 +7861,12 @@
           "destination": {
             "type": "string"
           },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -7869,6 +7886,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "project": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rowVersion": {
             "format": "int64",
@@ -10751,32 +10774,16 @@
       "ExternalSecretInput": {
         "additionalProperties": false,
         "properties": {
-          "credentialId": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "externalKey": {
-            "type": "string"
-          },
-          "externalPath": {
-            "type": "string"
-          },
-          "externalVersion": {
-            "format": "int32",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "name": {
             "type": "string"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/TestExternalSecretInput"
           }
         },
         "required": [
           "name",
-          "credentialId",
-          "externalPath",
-          "externalKey"
+          "reference"
         ],
         "type": "object"
       },
@@ -10786,45 +10793,22 @@
           "confirmImpact": {
             "type": "boolean"
           },
-          "credentialId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "expected": {
-            "description": "Current secret definition revision, including the linked credential.",
             "type": "string"
-          },
-          "externalKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "externalPath": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "externalVersion": {
-            "format": "int32",
-            "type": [
-              "integer",
-              "null"
-            ]
           },
           "name": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "reference": {
+            "$ref": "#/components/schemas/TestExternalSecretInput"
           }
         },
         "required": [
-          "expected"
+          "expected",
+          "confirmImpact"
         ],
         "type": "object"
       },
@@ -19096,6 +19080,80 @@
         ],
         "type": "object"
       },
+      "ProviderSettings": {
+        "oneOf": [
+          {
+            "properties": {
+              "destination": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "VaultKvV2"
+                ],
+                "type": "string"
+              },
+              "mountPath": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "destination",
+              "mountPath",
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "destination": {
+                "type": "string"
+              },
+              "environment": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "Infisical"
+                ],
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "destination",
+              "project",
+              "environment",
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "config": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "Doppler"
+                ],
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "project",
+              "config",
+              "method"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PrunePlatformInput": {
         "properties": {
           "resource": {
@@ -26784,7 +26842,9 @@
       "SecretProviderType": {
         "enum": [
           "InternalEncrypted",
-          "VaultCompatibleKvV2"
+          "VaultCompatibleKvV2",
+          "Infisical",
+          "Doppler"
         ],
         "type": "string"
       },
@@ -32153,32 +32213,91 @@
         "type": "object"
       },
       "TestExternalSecretInput": {
-        "additionalProperties": false,
-        "properties": {
-          "credentialId": {
-            "format": "uuid",
-            "type": "string"
+        "oneOf": [
+          {
+            "properties": {
+              "credentialId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "externalKey": {
+                "type": "string"
+              },
+              "externalPath": {
+                "type": "string"
+              },
+              "externalVersion": {
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "method": {
+                "enum": [
+                  "VaultKvV2"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "credentialId",
+              "externalPath",
+              "externalKey",
+              "method"
+            ],
+            "type": "object"
           },
-          "externalKey": {
-            "type": "string"
+          {
+            "properties": {
+              "credentialId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "externalKey": {
+                "type": "string"
+              },
+              "externalPath": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "Infisical"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "credentialId",
+              "externalKey",
+              "method"
+            ],
+            "type": "object"
           },
-          "externalPath": {
-            "type": "string"
-          },
-          "externalVersion": {
-            "format": "int32",
-            "type": [
-              "integer",
-              "null"
-            ]
+          {
+            "properties": {
+              "credentialId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "externalKey": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "Doppler"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "credentialId",
+              "externalKey",
+              "method"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "credentialId",
-          "externalPath",
-          "externalKey"
-        ],
-        "type": "object"
+        ]
       },
       "TestOidcDiscoveryRequest": {
         "additionalProperties": false,
@@ -32200,34 +32319,82 @@
         "type": "object"
       },
       "TestSecretProviderInput": {
-        "additionalProperties": false,
-        "properties": {
-          "address": {
-            "type": "string"
-          },
-          "credentialId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "mountPath": {
-            "type": "string"
-          },
-          "token": {
-            "type": [
-              "string",
-              "null"
+        "oneOf": [
+          {
+            "properties": {
+              "credentialId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "Stored"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "credentialId",
+              "kind"
             ],
-            "writeOnly": true
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "New"
+                ],
+                "type": "string"
+              },
+              "material": {
+                "$ref": "#/components/schemas/CredentialMaterial"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/ProviderSettings"
+              }
+            },
+            "required": [
+              "scope",
+              "material",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "credentialId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "Replacement"
+                ],
+                "type": "string"
+              },
+              "material": {
+                "$ref": "#/components/schemas/CredentialMaterial"
+              },
+              "vaultScope": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ProviderSettings"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "credentialId",
+              "material",
+              "kind"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "address",
-          "mountPath"
-        ],
-        "type": "object"
+        ]
       },
       "UpdateBackupPolicyInput": {
         "properties": {
@@ -48232,9 +48399,9 @@
         "x-citadel-setup-exempt": false
       }
     },
-    "/api/v1/credentials/vault-kv2/test": {
+    "/api/v1/credentials/secret-provider/test": {
       "post": {
-        "operationId": "testVaultKvV2SecretProviderConnection",
+        "operationId": "testSecretProviderConnection",
         "requestBody": {
           "content": {
             "application/json": {
@@ -48332,7 +48499,7 @@
             "Bearer": []
           }
         ],
-        "summary": "Test a Vault-compatible KV v2 Secret provider connection",
+        "summary": "Test secret provider authentication",
         "tags": [
           "ResourceBindings"
         ],

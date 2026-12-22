@@ -448,12 +448,16 @@ async fn known_secret_ids_cannot_cross_scopes_and_resolution_rechecks_grants() {
                 None,
                 name,
                 if name == "ACCESS_KEY" {
-                    BindingSource::VaultKvV2(citadel_bindings::ExternalSecretInput {
+                    BindingSource::External(citadel_bindings::ExternalSecretInput {
                         name: name.into(),
-                        credential_id: provider,
-                        external_path: "backup".into(),
-                        external_key: "access".into(),
-                        external_version: None,
+                        reference: citadel_bindings::ExternalReference::VaultKvV2(
+                            citadel_bindings::VaultReference {
+                                credential_id: provider,
+                                external_path: "backup".into(),
+                                external_key: "access".into(),
+                                external_version: None,
+                            },
+                        ),
                     })
                 } else {
                     service.encrypted_source(name).unwrap()

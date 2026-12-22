@@ -35,7 +35,6 @@ export const SwarmDataResourceForm = ({
             key: 'name',
             navigation: { icon: Type },
             label: 'Name',
-            description: `The Swarm ${kind} name.`,
             required: true,
             validate: (value) =>
               !new RegExp(Constants.validNameIdentifier).test(value ?? '')
@@ -79,7 +78,6 @@ export const SwarmDataResourceForm = ({
             description: 'Optional key/value metadata.',
             render: (value, set) => (
               <KeyValuePairInput
-                label="Labels"
                 value={value ?? []}
                 onChange={(labels) => set({ labels })}
                 addButtonLabel="Add label"

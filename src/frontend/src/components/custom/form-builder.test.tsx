@@ -111,6 +111,16 @@ describe('a group around one field', () => {
     expect(main().queryAllByText('*')).toHaveLength(marks);
   });
 
+  it('uses the single field as its group heading and keeps its description accessible', () => {
+    const connector = field('Connector');
+    connector.field.description = 'How it connects.';
+    const group = defineGroupField<TestConfiguration>({ id: 'connector', label: 'Connector', items: [connector] });
+    renderCitadel(<FormHarness onSave={vi.fn()} formSchema={{ general: { items: [group] } }} />);
+    expect(main().getByRole('heading', { name: 'Connector' })).toBeVisible();
+    expect(main().getAllByText('Connector')).toHaveLength(1);
+    expect(main().getByRole('textbox', { name: 'Connector' })).toHaveAccessibleDescription('How it connects.');
+  });
+
   it('keeps the same input when another field joins the group', () => {
     const address = defineField<TestConfiguration>({
       key: 'description',
@@ -432,8 +442,8 @@ describe('FormShell', () => {
       behavior: 'auto',
     });
     expect(link).toHaveAttribute('aria-current', 'location');
-    expect(link).toHaveClass('after:right-0');
-    expect(link).not.toHaveClass('text-primary', 'bg-primary/7');
+    expect(link).toHaveClass('text-primary');
+    expect(link).not.toHaveClass('bg-sidebar-accent', 'bg-primary/7');
     expect(target).not.toHaveClass('border-primary/30');
     expect(window.history.state).toEqual({ key: 'config-page', idx: 3 });
   });
@@ -550,10 +560,13 @@ describe('FormShell', () => {
     expect(within(nav).getByRole('link', { name: 'Name, Needs attention' })).toBeVisible();
     await user.type(screen.getByRole('textbox', { name: 'Name input' }), 'worker');
     expect(within(nav).getByRole('link', { name: 'Name, Edited' })).toBeVisible();
+    const heading = within(screen.getByRole('main')).getByRole('heading', { name: /Name/ });
+    expect(within(heading.parentElement!).getByText('Edited')).toBeVisible();
     expect(within(nav).queryByText('Needs attention')).not.toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
     expect(within(nav).getByRole('link', { name: 'Name' })).toBeVisible();
     expect(within(nav).queryByText('Edited')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('main')).queryByText('Edited')).not.toBeInTheDocument();
   });
 
   it('highlights the final section at the scroll boundary and restores the visible section when scrolling up', async () => {
@@ -591,13 +604,17 @@ describe('FormShell', () => {
 
     const navigation = screen.getByRole('navigation', { name: 'Configuration sections' });
     const actions = document.querySelector('[data-slot="form-sidebar-actions"]');
+    const sidebar = screen.getByRole('complementary');
 
+    expect(screen.getByRole('main').nextElementSibling).toBe(sidebar);
+    expect(within(sidebar).queryByRole('heading', { name: 'Sections' })).toBeNull();
     expect(navigation).toHaveClass('min-h-0', 'overflow-y-auto');
+    expect(navigation).not.toHaveClass('border');
     expect(navigation).not.toHaveClass('flex-1');
     expect(navigation.parentElement).toHaveClass('sticky');
     expect(navigation.parentElement).not.toHaveClass('h-full');
     expect(navigation.nextElementSibling).toBe(actions);
-    expect(actions).toHaveClass('shrink-0');
+    expect(actions).toHaveClass('shrink-0', 'border-t');
     expect(actions?.parentElement).toBe(navigation.parentElement);
   });
 

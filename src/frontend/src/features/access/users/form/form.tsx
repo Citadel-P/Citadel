@@ -113,14 +113,12 @@ export const UserForm = ({
             navigation: { icon: CitadelIcons.User },
             label: 'General',
             title: 'General',
-            description: 'Basic identity and account state.',
             items: [
               ...(mode === 'add'
                 ? [
                     defineField<UserInput, 'name'>({
                       key: 'name',
                       label: 'Username',
-                      description: 'Provide a unique name to identify this User.',
                       required: true,
                       validate: (v) =>
                         !new RegExp(Constants.validNameIdentifier).test(v) ? 'Invalid name format' : null,
@@ -237,7 +235,7 @@ export const UserForm = ({
               defineField<UserInput, 'teamIds'>({
                 key: 'teamIds',
                 label: 'Teams',
-                description: 'Add this user to teams. Users inherit all roles assigned to their teams.',
+                description: 'Users inherit the roles assigned to their teams.',
                 render: (value, set) => (
                   <TeamField value={extractIds(value)} onChange={(ids) => set({ teamIds: ids })} />
                 ),
@@ -252,7 +250,7 @@ export const UserForm = ({
               defineField<UserInput, 'roleIds'>({
                 key: 'roleIds',
                 label: 'Roles',
-                description: 'Assign roles directly to this user to define what they can access and manage.',
+                description: 'Grant roles directly to this user.',
                 render: (value, set) => (
                   <RoleField value={extractIds(value)} onChange={(roleIds) => set({ roleIds })} />
                 ),

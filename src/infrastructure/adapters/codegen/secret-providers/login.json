@@ -1,0 +1,54 @@
+{
+  "method": "post",
+  "openapi": "3.0.3",
+  "operationId": "loginWithUniversalAuth",
+  "path": "/api/v1/auth/universal-auth/login",
+  "request": {
+    "additionalProperties": false,
+    "properties": {
+      "clientId": {
+        "type": "string"
+      },
+      "clientSecret": {
+        "type": "string"
+      },
+      "organizationSlug": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "clientId",
+      "clientSecret"
+    ],
+    "type": "object"
+  },
+  "response": {
+    "additionalProperties": false,
+    "properties": {
+      "accessToken": {
+        "type": "string"
+      },
+      "accessTokenMaxTTL": {
+        "type": "number"
+      },
+      "expiresIn": {
+        "type": "number"
+      },
+      "tokenType": {
+        "enum": [
+          "Bearer"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "accessToken",
+      "expiresIn",
+      "accessTokenMaxTTL",
+      "tokenType"
+    ],
+    "type": "object"
+  }
+}

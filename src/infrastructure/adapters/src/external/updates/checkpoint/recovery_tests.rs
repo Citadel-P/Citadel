@@ -250,6 +250,33 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
             .secret
             == "fixture-login-material"
     );
+    for method in ["Infisical", "Doppler"] {
+        let id = sqlx::query_scalar("SELECT id FROM credentials WHERE method=$1")
+            .bind(method)
+            .fetch_one(&target)
+            .await
+            .unwrap();
+        let sealed = crate::persistence::postgres::credentials::PostgresCredentialRepository::new(
+            target.clone(),
+        )
+        .material(id)
+        .await
+        .unwrap();
+        assert_eq!(sealed.scope.project.as_deref(), Some("payments"));
+        assert_eq!(
+            sealed
+                .scope
+                .environment
+                .as_deref()
+                .or(sealed.scope.config.as_deref()),
+            Some("prod")
+        );
+        assert!(
+            sealed
+                .open(id, &AesGcmSecretProtector::new(&[7; 32]).unwrap())
+                .is_ok()
+        );
+    }
     let ssh_id = sqlx::query_scalar("SELECT id FROM credentials WHERE method='SshKey'")
         .fetch_one(&target)
         .await
@@ -355,6 +382,8 @@ async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
             3 => (Method::Basic, "https://git.example.test"),
             4 => (Method::SshKey, "ssh://git.example.test"),
             5 => (Method::VaultKvV2, "https://vault.example.test/Team"),
+            6 => (Method::Infisical, "https://identity.test/Team"),
+            7 => (Method::Doppler, "https://api.doppler.com"),
             _ => (Method::Token, "https://git.example.test"),
         };
         let row = service
@@ -366,14 +395,23 @@ async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
                     description: None,
                     tag_ids: vec![],
                     scope: Scope {
+                        project: matches!(method, Method::Infisical | Method::Doppler)
+                            .then(|| "payments".into()),
+                        environment: (method == Method::Infisical).then(|| "prod".into()),
+                        config: (method == Method::Doppler).then(|| "prod".into()),
                         mount_path: (method == Method::VaultKvV2).then(|| "secret".into()),
                         method,
                         destination: destination.into(),
                     },
                     material: Material {
-                        username: (!matches!(method, Method::Token | Method::VaultKvV2))
-                            .then(|| "fixture".into()),
-                        secret: if method == Method::SshKey {
+                        username: (!matches!(
+                            method,
+                            Method::Token | Method::VaultKvV2 | Method::Doppler
+                        ))
+                        .then(|| "fixture".into()),
+                        secret: if method == Method::Doppler {
+                            "dp.st.prod.fixture".into()
+                        } else if method == Method::SshKey {
                             fixture_ssh_key()
                         } else {
                             "fixture-login-material".into()

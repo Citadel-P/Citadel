@@ -1,5 +1,5 @@
 import { CitadelIcons } from '@/lib/icons';
-import { Braces, Files, PackagePlus } from 'lucide-react';
+import { Braces, CalendarClock, Files, PackagePlus } from 'lucide-react';
 import { advancedSection, validateNonNegativeRequired } from './advanced';
 export { getSwarmResourceProfile, getSwarmResourcesForProfile } from './advanced';
 import { resourceDetails } from '@/components/custom/resource-details';
@@ -27,6 +27,7 @@ import {
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import {
+  FieldNumber,
   defineField,
   defineGroupField,
   defineRowField,
@@ -293,13 +294,30 @@ export const SwarmServiceForm = ({
       general: defineSection<FormValue>({
         title: '',
         items: [
+          defineField<FormValue, 'platformId'>({
+            key: 'platformId',
+            navigation: { icon: CitadelIcons.Platform },
+            label: 'Platform',
+            required: true,
+            disabled: mode === 'edit' || !!adoptFrom,
+            description: mode === 'edit' ? 'The platform is fixed after creation.' : undefined,
+            validate: (value) => (value ? null : 'A Swarm platform is required.'),
+            render: (value, set) => (
+              <ResourceSelectorField
+                sourceType={LookupResourceType.SwarmService}
+                targetType={LookupResourceType.Platform}
+                selected={value}
+                items={swarmPlatforms}
+                onSelect={(selected) => set({ platformId: selected?.id ?? '' })}
+                placeholder="Select Swarm platform"
+                allowClear={false}
+              />
+            ),
+          }),
           ...(mode === 'add'
             ? [
                 resourceDetails({
-                  nameHint: 'Internal identifier for this managed Service.',
                   namePlaceholder: 'e.g. production-web',
-                  descriptionHint: 'Optional description of this Service.',
-                  tagsHint: 'Optional tags for filtering and grouping this Service.',
                   disabled,
                   validateName: (value) => (String(value ?? '').trim() ? null : 'Name is required.'),
                 }),
@@ -307,33 +325,9 @@ export const SwarmServiceForm = ({
             : []),
           defineGroupField<FormValue>({
             id: 'scheduling',
-            navigation: { icon: CitadelIcons.Platform },
-            label: 'Platform and Scheduling',
-            title: 'Platform and Scheduling',
-            description: 'Choose where and how Swarm runs the Service tasks.',
+            navigation: { icon: CalendarClock },
+            label: 'Scheduling',
             items: [
-              defineField<FormValue, 'platformId'>({
-                key: 'platformId',
-                label: 'Platform',
-                required: true,
-                disabled: mode === 'edit' || !!adoptFrom,
-                description:
-                  mode === 'edit'
-                    ? 'The Swarm platform cannot be changed after this Service is created.'
-                    : 'Select the Docker Swarm platform that will run this Service.',
-                validate: (value) => (value ? null : 'A Swarm platform is required.'),
-                render: (value, set) => (
-                  <ResourceSelectorField
-                    sourceType={LookupResourceType.SwarmService}
-                    targetType={LookupResourceType.Platform}
-                    selected={value}
-                    items={swarmPlatforms}
-                    onSelect={(selected) => set({ platformId: selected?.id ?? '' })}
-                    placeholder="Select Swarm platform"
-                    allowClear={false}
-                  />
-                ),
-              }),
               defineField<FormValue, 'spec.schedulingMode'>({
                 key: 'spec.schedulingMode',
                 label: 'Mode',
@@ -341,10 +335,11 @@ export const SwarmServiceForm = ({
                 disabled: !!resource?.dockerServiceId,
                 description: resource?.dockerServiceId
                   ? 'Scheduling mode cannot change after the first successful Apply.'
-                  : 'Replicated runs a fixed task count; Global runs one task per eligible node.',
+                  : undefined,
                 render: (value, set) => (
                   <ItemSelector
                     value={value}
+                    segmented
                     collection={schedulingModes}
                     onChange={(schedulingMode: SchedulingMode) =>
                       set((previous) => ({
@@ -364,15 +359,15 @@ export const SwarmServiceForm = ({
                       key: 'spec.replicas',
                       label: 'Replicas',
                       required: true,
-                      description: 'Desired number of running tasks.',
                       validate: validateNonNegativeRequired('Replicas'),
                       render: (value, set) => (
-                        <FieldInput
-                          type="number"
+                        <FieldNumber
+                          stepper
+                          max={2147483647}
                           min={0}
-                          value={value ?? 1}
+                          value={value ?? ''}
                           onChange={(replicas) =>
-                            set((previous) => ({ spec: { ...previous.spec!, replicas: Number(replicas) } }))
+                            set((previous) => ({ spec: { ...previous.spec!, replicas: replicas ?? null } }))
                           }
                         />
                       ),
@@ -391,10 +386,10 @@ export const SwarmServiceForm = ({
                 label: 'Image Source',
                 required: true,
                 disabled: !!adoptFrom,
-                description: 'Select where Citadel obtains the Service image.',
                 render: (value, set) => (
                   <ItemSelector
                     value={value}
+                    segmented
                     collection={imageSources}
                     onChange={(source: 'External' | 'Build') =>
                       set((previous) => ({
@@ -412,116 +407,112 @@ export const SwarmServiceForm = ({
                   />
                 ),
               }),
-              ...(imageType === 'External'
-                ? [
-                    defineRowField<FormValue>({
-                      id: 'external-image',
-                      gap: 'gap-8',
-                      fields: [
-                        defineField<FormValue, 'spec.image.registryId'>({
-                          key: 'spec.image.registryId',
-                          label: 'Container Registry',
-                          required: true,
-                          description: 'Select the registry used to pull this image.',
-                          validate: (value) =>
-                            registries.some((registry) => registry.id === value)
-                              ? null
-                              : 'Container registry is required.',
-                          render: (value, set) => (
-                            <ResourceSelectorField
-                              sourceType={LookupResourceType.SwarmService}
-                              targetType={LookupResourceType.Registry}
-                              selected={value}
-                              items={registries}
-                              className="w-full max-w-lg"
-                              onSelect={(selected) =>
-                                set((previous) => ({
-                                  spec: {
-                                    ...previous.spec!,
-                                    image: {
-                                      ...((previous.spec?.image as SwarmServiceImageInfoSwarmExternalImage) ?? {}),
-                                      $type: 'External',
-                                      registryId: selected?.id ?? '',
-                                    } satisfies SwarmServiceImageInfoSwarmExternalImage,
-                                  },
-                                }))
-                              }
-                              placeholder="Select Container Registry"
-                              allowClear={false}
-                            />
-                          ),
-                        }),
-                        defineField<FormValue, 'spec.image.imageTag'>({
-                          key: 'spec.image.imageTag',
-                          label: 'Image Reference',
-                          required: true,
-                          description: 'Enter a tagged or digest-pinned image reference.',
-                          validate: (value) => (String(value ?? '').trim() ? null : 'Image reference is required.'),
-                          render: (value, set) => (
-                            <FieldInput
-                              value={value}
-                              placeholder="e.g. nginx:latest"
-                              onChange={(imageTag) =>
-                                set((previous) => ({
-                                  spec: {
-                                    ...previous.spec!,
-                                    image: {
-                                      ...((previous.spec?.image as SwarmServiceImageInfoSwarmExternalImage) ?? {}),
-                                      $type: 'External',
-                                      imageTag,
-                                    } satisfies SwarmServiceImageInfoSwarmExternalImage,
-                                  },
-                                }))
-                              }
-                            />
-                          ),
-                        }),
-                      ],
-                    }),
-                  ]
-                : [
-                    defineField<FormValue, 'spec.image.buildProjectId'>({
-                      key: 'spec.image.buildProjectId',
-                      label: 'Build',
-                      required: true,
-                      description: 'Build Project whose latest successful image will be deployed.',
-                      validate: (value) => (value ? null : 'Build is required.'),
-                      render: (value, set) => (
-                        <ResourceSelectorField
-                          sourceType={LookupResourceType.SwarmService}
-                          targetType={LookupResourceType.Build}
-                          selected={value}
-                          items={builds}
-                          onSelect={(selected) =>
-                            set((previous) => ({
-                              spec: {
-                                ...previous.spec!,
-                                image: {
-                                  ...((previous.spec?.image as SwarmServiceImageInfoSwarmBuildImage) ?? {}),
-                                  $type: 'Build',
-                                  buildProjectId: selected?.id ?? '',
-                                } satisfies SwarmServiceImageInfoSwarmBuildImage,
-                                updateBehavior: UpdateBehavior.Disabled,
-                              },
-                            }))
-                          }
-                          placeholder="Select Build"
-                          allowClear={false}
-                        />
-                      ),
-                    }),
-                  ]),
+              imageType === 'External'
+                ? defineRowField<FormValue>({
+                    id: 'external-image',
+                    columns: 'narrow-first',
+                    fields: [
+                      defineField<FormValue, 'spec.image.registryId'>({
+                        key: 'spec.image.registryId',
+                        label: 'Container Registry',
+                        required: true,
+                        validate: (value) =>
+                          registries.some((registry) => registry.id === value)
+                            ? null
+                            : 'Container registry is required.',
+                        render: (value, set) => (
+                          <ResourceSelectorField
+                            sourceType={LookupResourceType.SwarmService}
+                            targetType={LookupResourceType.Registry}
+                            selected={value}
+                            items={registries}
+                            className="w-full max-w-lg"
+                            onSelect={(selected) =>
+                              set((previous) => ({
+                                spec: {
+                                  ...previous.spec!,
+                                  image: {
+                                    ...((previous.spec?.image as SwarmServiceImageInfoSwarmExternalImage) ?? {}),
+                                    $type: 'External',
+                                    registryId: selected?.id ?? '',
+                                  } satisfies SwarmServiceImageInfoSwarmExternalImage,
+                                },
+                              }))
+                            }
+                            placeholder="Select Container Registry"
+                            allowClear={false}
+                          />
+                        ),
+                      }),
+                      defineField<FormValue, 'spec.image.imageTag'>({
+                        key: 'spec.image.imageTag',
+                        label: 'Image Reference',
+                        required: true,
+                        description: 'Use a tag or digest.',
+                        validate: (value) => (String(value ?? '').trim() ? null : 'Image reference is required.'),
+                        render: (value, set) => (
+                          <FieldInput
+                            value={value}
+                            className="max-w-full"
+                            placeholder="e.g. nginx:latest"
+                            onChange={(imageTag) =>
+                              set((previous) => ({
+                                spec: {
+                                  ...previous.spec!,
+                                  image: {
+                                    ...((previous.spec?.image as SwarmServiceImageInfoSwarmExternalImage) ?? {}),
+                                    $type: 'External',
+                                    imageTag,
+                                  } satisfies SwarmServiceImageInfoSwarmExternalImage,
+                                },
+                              }))
+                            }
+                          />
+                        ),
+                      }),
+                    ],
+                  })
+                : defineField<FormValue, 'spec.image.buildProjectId'>({
+                    key: 'spec.image.buildProjectId',
+                    label: 'Build',
+                    required: true,
+                    description: 'Deploy the latest successful image from this project.',
+                    validate: (value) => (value ? null : 'Build is required.'),
+                    render: (value, set) => (
+                      <ResourceSelectorField
+                        sourceType={LookupResourceType.SwarmService}
+                        targetType={LookupResourceType.Build}
+                        selected={value}
+                        items={builds}
+                        onSelect={(selected) =>
+                          set((previous) => ({
+                            spec: {
+                              ...previous.spec!,
+                              image: {
+                                ...((previous.spec?.image as SwarmServiceImageInfoSwarmBuildImage) ?? {}),
+                                $type: 'Build',
+                                buildProjectId: selected?.id ?? '',
+                              } satisfies SwarmServiceImageInfoSwarmBuildImage,
+                              updateBehavior: UpdateBehavior.Disabled,
+                            },
+                          }))
+                        }
+                        placeholder="Select Build"
+                        allowClear={false}
+                      />
+                    ),
+                  }),
             ],
           }),
           defineGroupField<FormValue>({
             id: 'networks',
             navigation: { icon: CitadelIcons.Network, count: currentSpec.networkIds?.length },
             label: 'Networks',
+            title: 'Networking',
             items: [
               defineField<FormValue, 'spec.networkIds'>({
                 key: 'spec.networkIds',
                 label: 'Overlay Networks',
-                description: 'Attach tasks to one or more Swarm-scoped overlay networks.',
                 render: (value, set) => (
                   <div className="flex flex-col gap-2">
                     <MultiResourceSelectorField
@@ -534,7 +525,8 @@ export const SwarmServiceForm = ({
                           spec: { ...previous.spec!, networkIds: selected.map((network) => network.id) },
                         }))
                       }
-                      placeholder="Select Network(s)"
+                      className="min-h-(--control-height)"
+                      placeholder="Select networks"
                     />
                     {selectedIngressNetworks.length > 0 && (
                       <AlertMessage type="warning" title="Remove the ingress network">
@@ -565,7 +557,6 @@ export const SwarmServiceForm = ({
             navigation: { icon: CitadelIcons.Volume },
             label: 'Storage',
             title: 'Storage',
-            description: 'Configure task mounts and Docker Swarm Secrets.',
             items: [
               defineField<FormValue, 'spec.mounts'>({
                 key: 'spec.mounts',
@@ -583,7 +574,7 @@ export const SwarmServiceForm = ({
               defineField<FormValue, 'spec.secrets'>({
                 key: 'spec.secrets',
                 label: 'Secrets',
-                description: 'Mount an existing Docker Swarm Secret into each task.',
+                description: 'Mount a Swarm secret in each task.',
                 render: (value, set) => (
                   <ServiceReferencesField
                     kind="secret"
@@ -604,7 +595,6 @@ export const SwarmServiceForm = ({
             key: 'spec.environment',
             navigation: { icon: Braces, count: currentSpec.environment?.length },
             label: 'Environment',
-            description: 'Set the environment variables passed to each Service task when it starts.',
             render: (value, set) => (
               <WorkloadEnvironment
                 value={value ?? []}
@@ -644,7 +634,7 @@ export const SwarmServiceForm = ({
               defineField<FormValue, 'spec.configs'>({
                 key: 'spec.configs',
                 label: 'Configs',
-                description: 'Mount an existing Docker Swarm Config into each task.',
+                description: 'Mount a Swarm config in each task.',
                 render: (value, set) => (
                   <ServiceReferencesField
                     kind="config"
@@ -670,37 +660,35 @@ export const SwarmServiceForm = ({
                 currentSpec.updateBehavior === UpdateBehavior.AutoDeploy,
             },
             label: 'Auto Update',
-            description: 'Define how Citadel handles a new image digest.',
+            description: updateBehaviorUnavailable
+              ? updateBehaviorWarning
+              : duplicateFrom
+                ? 'Configure auto update after creating the copy.'
+                : 'Choose how to handle newer registry images.',
             render: (value, set) => (
-              <div className="flex flex-col gap-2">
-                <ItemSelector
-                  value={value}
-                  disabled={!!duplicateFrom || updateBehaviorUnavailable}
-                  collection={licensedUpdateBehaviors}
-                  onChange={(updateBehavior: UpdateBehavior) =>
-                    set((previous) => ({
-                      spec: {
-                        ...previous.spec!,
-                        updateBehavior,
-                        webhook:
-                          updateBehavior === UpdateBehavior.Disabled && previous.spec?.webhook?.enabled
-                            ? { ...previous.spec.webhook, enabled: false }
-                            : previous.spec?.webhook,
-                      },
-                    }))
-                  }
-                />
-                {updateBehaviorUnavailable && (
-                  <AlertMessage type="warning" title="">
-                    {updateBehaviorWarning}
-                  </AlertMessage>
-                )}
-              </div>
+              <ItemSelector
+                value={value}
+                disabled={!!duplicateFrom || updateBehaviorUnavailable}
+                collection={licensedUpdateBehaviors}
+                onChange={(updateBehavior: UpdateBehavior) =>
+                  set((previous) => ({
+                    spec: {
+                      ...previous.spec!,
+                      updateBehavior,
+                      webhook:
+                        updateBehavior === UpdateBehavior.Disabled && previous.spec?.webhook?.enabled
+                          ? { ...previous.spec.webhook, enabled: false }
+                          : previous.spec?.webhook,
+                    },
+                  }))
+                }
+              />
             ),
           }),
         ],
       }),
       Advanced: advancedSection({
+        originalResources: original.spec?.resources,
         disabled,
         imageType,
         automatedOperationsEnabled,
@@ -742,6 +730,7 @@ export const SwarmServiceForm = ({
       swarmPlatforms,
       updateBehaviorUnavailable,
       updateBehaviorWarning,
+      original.spec?.resources,
       original.spec?.configFiles,
       original.spec?.environment,
       resourceBindingLookupData?.data,

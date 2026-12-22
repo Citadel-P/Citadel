@@ -84,7 +84,13 @@ impl PostgresSecretValueResolver {
             let delivery: Option<String> = row.try_get("secretdeliverymode").map_err(storage)?;
             let value = match (kind.as_str(), secret_id) {
                 ("Secret", Some(id)) if delivery.as_deref() == Some("EnvironmentVariable") => {
-                    secrets.get(&id).cloned().ok_or_else(unavailable)?
+                    let value = secrets.get(&id).ok_or_else(unavailable)?;
+                    if value.contains('\0') {
+                        return Err(SecretValueError::Validation(format!(
+                            "Secret '{name}' contains a NUL and cannot be used in an environment variable."
+                        )));
+                    }
+                    value.clone()
                 }
                 ("Variable", None) => Zeroizing::new(
                     row.try_get::<Option<String>, _>("value")

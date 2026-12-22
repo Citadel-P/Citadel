@@ -10,7 +10,7 @@ function driftPolicyFields(
   disabled: boolean | undefined,
   patchDriftPolicy: (previous: Partial<StackInput>, patch: Partial<StackDriftPolicy>) => Partial<StackInput>,
 ) {
-  function driftSwitch(key: Exclude<keyof StackDriftPolicy, 'mode'>, id: string, label: string, description: string) {
+  function driftSwitch(key: Exclude<keyof StackDriftPolicy, 'mode'>, id: string, label: string, description?: string) {
     return defineField<StackInput>({
       key: `driftPolicy.${key}`,
       label,
@@ -28,38 +28,23 @@ function driftPolicyFields(
   return [
     ...(currentDriftPolicy.mode !== StackDriftMode.Disabled
       ? [
-          driftSwitch(
-            'alertOnDrift',
-            'stack-drift-alert-on-drift',
-            'Alert On Drift',
-            'Emit a StackDriftDetected alert when drift is detected.',
-          ),
+          driftSwitch('alertOnDrift', 'stack-drift-alert-on-drift', 'Alert on drift'),
           driftSwitch(
             'markDegraded',
             'stack-drift-mark-degraded',
-            'Mark Degraded',
-            'Mark the stack degraded and record an activity event when drift is detected.',
+            'Mark degraded',
+            'Also record the change in Activities.',
           ),
         ]
       : []),
     ...(currentDriftPolicy.mode === StackDriftMode.AutoFix
       ? [
-          driftSwitch(
-            'autoStartStoppedContainers',
-            'stack-drift-auto-start',
-            'Auto Start Stopped Containers',
-            'When auto-fix is enabled, start containers that belong to this stack but are stopped.',
-          ),
-          driftSwitch(
-            'autoResumePausedContainers',
-            'stack-drift-auto-resume',
-            'Auto Resume Paused Containers',
-            'When auto-fix is enabled, resume containers that belong to this stack but are paused.',
-          ),
+          driftSwitch('autoStartStoppedContainers', 'stack-drift-auto-start', 'Start stopped containers'),
+          driftSwitch('autoResumePausedContainers', 'stack-drift-auto-resume', 'Resume paused containers'),
           driftSwitch(
             'removeExtraContainers',
             'stack-drift-remove-extra',
-            'Remove Extra Containers',
+            'Remove extra containers',
             'Reserved for destructive cleanup. It stays off unless explicitly enabled for auto-fix.',
           ),
         ]
@@ -70,7 +55,7 @@ function driftPolicyFields(
 function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) {
   const label = key === 'preDeploy' ? 'Pre Deploy' : 'Post Deploy';
   const timing = key === 'preDeploy' ? 'before' : 'after';
-  const description = `Run commands on the Core or Agent ${timing} Compose starts the workload. Requires a manual apply by an administrator. Paths are relative to the run directory.`;
+  const description = `Run commands on Core or the Agent ${timing} Compose starts the workload. An administrator must apply manually.`;
   return defineGroupField<StackInput>({
     id: `spec.${key}`,
     navigation: { icon: Terminal },
@@ -82,6 +67,7 @@ function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) 
         key: `spec.${key}.path`,
         disabled,
         label: 'Path',
+        description: 'Working directory relative to the run directory.',
         render: (val, set) => (
           <FieldInput
             value={val}
@@ -201,13 +187,12 @@ export function deploymentFields({
       title: 'Drift Management',
       description: isComposeImport
         ? 'Disabled during import. Edit the stack after importing it to configure drift management.'
-        : 'Detect runtime differences between the compose file and the containers currently running on the platform.',
+        : 'Compare running containers with the Compose file.',
       items: [
         defineField<StackInput, 'driftPolicy.mode'>({
           key: 'driftPolicy.mode',
           label: 'Mode',
-          description:
-            'Detect only reports drift for manual reconciliation. Auto-fix also applies the configured repairs automatically.',
+          description: 'Report differences or automatically apply selected repairs.',
           disabled: isComposeImport || duplicating,
           render: (value, set) => (
             <ItemSelector
@@ -228,7 +213,7 @@ export function deploymentFields({
       key: 'spec.destroyBeforeDeploy',
       navigation: { icon: Trash },
       label: 'Destroy',
-      description: `Ensure 'docker compose down' is run before redeploying the Stack.`,
+      description: `Run 'docker compose down' before redeploying the stack.`,
       required: false,
       disabled: isComposeImport,
       render: (value, set) => (

@@ -60,21 +60,26 @@ pub(crate) async fn scope(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<(Scope, i64), Error> {
-    let (method, destination, mount_path, revision): (String, String, Option<String>, i64) = sqlx::query_as(
-        "SELECT method,destination,mountpath,materialrevision FROM credentials WHERE id=$1 FOR SHARE",
+    use sqlx::Row as _;
+    let row = sqlx::query(
+        "SELECT method,destination,mountpath,materialrevision,providerproject,providerenvironment,providerconfig FROM credentials WHERE id=$1 FOR SHARE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|_| Error::Storage)?
     .ok_or(Error::NotFound)?;
+    let method: String = row.get("method");
     Ok((
         Scope {
-            mount_path,
+            project: row.get("providerproject"),
+            environment: row.get("providerenvironment"),
+            config: row.get("providerconfig"),
+            mount_path: row.get("mountpath"),
             method: serde_json::from_value(method.into()).map_err(|_| Error::Storage)?,
-            destination,
+            destination: row.get("destination"),
         },
-        revision,
+        row.get("materialrevision"),
     ))
 }
 pub(super) async fn event(

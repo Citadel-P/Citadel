@@ -22,7 +22,7 @@ The button stops pulsing while the Platform is offline or **Review bindings** is
 
 Only bindings used by the last successful full deployment count, including explicit file links. For example, changing a global `LOG_LEVEL` has no effect on a workload with its own `LOG_LEVEL`.
 
-For Vault secrets, Citadel tracks the provider, address, mount, path, key and version. Renaming a secret or provider or replacing the access token alone leaves the reminder unchanged. If you rotate a secret directly in Vault, redeploy the workload manually.
+For external secrets, Citadel tracks the provider, credential, scope, path, key and applicable version. Renaming a secret or credential, rotating the login or changing a remote value leaves the reminder unchanged. Redeploy manually to pick up a new value.
 
 A new binding can override a Compose default such as `${TOKEN:-fallback}`. If the Stack lacks permission to use the secret, **Review bindings** appears. Restore access or select an authorized source before redeploying.
 
@@ -187,6 +187,16 @@ For Compose interpolation, later sources take precedence when they define the sa
 
 Opening Bindings does not contact the provider. Citadel resolves the value during execution. Unavailable references block deployment. Citadel allows up to 90 seconds to resolve a batch of secrets. A shorter operation timeout takes precedence. Rotating a remote value does not automatically redeploy workloads.
 
+## Infisical and Doppler
+
+1. Save a [Secret Provider credential](/resources/credentials) named `payments-prod`.
+2. Open **Bindings → Add Binding → Secret**. Name the binding `DATABASE_URL`, select that credential and enter the exact key `PRIMARY_DB_URL`. For Infisical, set **Folder** to `/api` or keep `/` for the root. Doppler uses the credential’s config.
+3. Choose **Test access**, save the binding and use `${DATABASE_URL}` in your workload. Deploy to read the current value. Privileged runtime users can inspect environment values.
+
+Infisical reads shared secrets by name through the v4 API. Imports are disabled. Infisical expands references within values, so restrict the machine identity’s access to referenced secrets as well. Doppler returns computed values. Citadel checks the managed project and config identifiers on each filtered read. It leaves literal placeholders unchanged. Missing identifiers or a different scope fail the read.
+
+A failed lookup stops the apply. A shadowed global binding, Compose default or previous value cannot substitute for the failed secret. A returned empty string is valid. Separate reads can observe different points in time during rotation. Each response is limited to 1 MiB and a batch to 16 MiB of resolved external values. Rollback reads the provider again. Keep an independent recovery copy of Restic passwords for active and archived repositories. Rotating a remote password can make a backup inaccessible even when the reference is unchanged.
+
 ## Review bindings and saved secrets
 
 Open **Configuration → Bindings**. Viewer and Operator can read global variable
@@ -304,7 +314,7 @@ credential at the external service when no consumer needs it. Follow the
 application's own password-rotation procedure: changing an environment variable
 does not necessarily change an existing database user's password.
 
-When editing a Vault or OpenBao reference through the API, send the secret’s `revision` as `expected` and set `confirmImpact` to `true`. If the secret or its credential changed, reload the reference and review it before retrying.
+When editing an external secret through the API, send its `revision` as `expected` and set `confirmImpact` to `true`. A name-only edit preserves the source. To change it, send the complete `reference` with `method`, `credentialId`, `externalKey` and the applicable path and Vault version. Switching providers affects every consumer. If the secret or its credential changed, reload the reference and review it before retrying.
 
 Stack rollback resolves secret references again. Keep a separate recovery plan
 for credentials; an older release does not restore an old secret value.

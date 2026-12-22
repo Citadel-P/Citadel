@@ -67,12 +67,15 @@ pub(super) async fn process_credentials(
                 let sealed = next.protect(&plaintext).map_err(|_| failed())?;
                 changes.entry(*kind).or_default().push((*id, sealed));
             } else if *kind == 3 {
-                let (method, destination, mount_path, revision) =
+                let (method, destination, mount_path, revision, project, environment, config) =
                     serde_json::from_value(context.clone().ok_or_else(failed)?)
                         .map_err(|_| failed())?;
                 let sealed = citadel_credentials::SealedCredential {
                     scope: citadel_credentials::Scope {
                         mount_path,
+                        project,
+                        environment,
+                        config,
                         method,
                         destination,
                     },

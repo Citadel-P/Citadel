@@ -168,7 +168,7 @@ async fn forgejo_push_applies_git_stack_with_vault_secret_and_redacted_audit() {
         sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')").bind(owner).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Operator'").bind(owner).execute(&pool).await.unwrap();
         let account=accounts.create(ActorId::new(owner),false,citadel_credentials::CreateCredential{
-name:format!("forgejo-{repository}"),description:None,tag_ids:vec![],scope:citadel_credentials::Scope{mount_path:None,method:citadel_credentials::Method::Basic,destination:forgejo.to_string()},material:citadel_credentials::Material{username:Some(USER.into()),secret:PASSWORD.into()}
+name:format!("forgejo-{repository}"),description:None,tag_ids:vec![],scope:citadel_credentials::Scope{project: None, environment: None, config: None, mount_path:None,method:citadel_credentials::Method::Basic,destination:forgejo.to_string()},material:citadel_credentials::Material{username:Some(USER.into()),secret:PASSWORD.into()}
 }).await.unwrap();
         sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',0,0,0,$2,0,'{\"$type\":\"Docker\"}','Online',0)")
             .bind(platform).bind(platform.to_string()).execute(&pool).await.unwrap();

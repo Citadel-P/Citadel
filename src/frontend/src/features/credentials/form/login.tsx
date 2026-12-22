@@ -24,6 +24,12 @@ const materialFields: Record<
   Method,
   { label: string; hint?: ReactNode; usernameHint?: string; usernamePlaceholder?: string }
 > = {
+  Infisical: {
+    label: 'Client secret',
+    hint: 'Use Universal Auth with read access to the selected environment and folders.',
+    usernamePlaceholder: 'Client ID',
+  },
+  Doppler: { label: 'Service Token', hint: 'Use a read-only Service Token for one config.' },
   VaultKvV2: { label: 'Vault token', hint: 'Use a token with read access to the required KV v2 paths.' },
   Token: { label: 'Access token' },
   Basic: { label: 'Password' },
@@ -74,7 +80,9 @@ function LoginFieldLabel({
   return (
     <>
       <div className="flex items-center gap-1">
-        <Label htmlFor={id}>{label}</Label>
+        <Label className="font-normal leading-5" htmlFor={id}>
+          {label}
+        </Label>
         {!optional && (
           <span aria-hidden className="text-sm text-destructive">
             *
@@ -82,7 +90,7 @@ function LoginFieldLabel({
         )}
       </div>
       {hint && (
-        <p id={`${id}-hint`} className="text-sm leading-relaxed text-muted-foreground">
+        <p id={`${id}-hint`} className="order-last text-xs leading-5 text-muted-foreground">
           {hint}
         </p>
       )}
@@ -127,24 +135,25 @@ export function LoginFields({
       secretRef.current = node;
     },
   };
+  const hasUsername = method !== Method.Doppler && method !== Method.VaultKvV2 && method !== Method.Token;
   return (
     <div
       className="grid min-w-0 gap-4"
       onChange={() =>
-        onReady(
-          Boolean(
-            secretRef.current?.value.trim() &&
-            (method === Method.VaultKvV2 || method === Method.Token || usernameRef.current?.value.trim()),
-          ),
-        )
+        onReady(Boolean(secretRef.current?.value.trim() && (!hasUsername || usernameRef.current?.value.trim())))
       }>
-      {method !== Method.VaultKvV2 && method !== Method.Token && (
+      {hasUsername && (
         <div className="grid gap-2">
-          <LoginFieldLabel id={usernameId} label="Login username" hint={usernameHint} />
+          <LoginFieldLabel
+            id={usernameId}
+            label={method === Method.Infisical ? 'Client ID' : 'Login username'}
+            hint={usernameHint}
+          />
           <Input
             id={usernameId}
+            type={method === Method.Infisical ? 'password' : 'text'}
             aria-describedby={usernameHint ? `${usernameId}-hint` : undefined}
-            className="max-w-lg"
+            className="h-(--control-height) max-w-lg"
             ref={usernameRef}
             autoComplete="off"
             name="login"
@@ -172,7 +181,7 @@ export function LoginFields({
         ) : (
           <Input
             {...material}
-            className="max-w-lg"
+            className="h-(--control-height) max-w-lg"
             type="password"
             autoComplete="new-password"
             placeholder={method === Method.GitHub || method === Method.DockerHub ? 'Personal access token' : undefined}

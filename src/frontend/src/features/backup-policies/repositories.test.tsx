@@ -334,8 +334,7 @@ async function openS3Form(dialog: boolean, accessToken = 'test-access-token') {
   });
   const { user } = view;
   if (dialog) await user.click(screen.getByRole('button', { name: 'Add Repository' }));
-  await user.click(screen.getByRole('combobox', { name: 'Type' }));
-  await user.click(screen.getByRole('option', { name: 'S3-compatible' }));
+  await user.click(screen.getByRole('radio', { name: 'S3-compatible' }));
   const provider = screen.getByRole('combobox', { name: 'Storage provider' });
   expect(provider).toHaveTextContent('Custom S3-compatible');
   const select = async (label: string) => {
@@ -529,10 +528,8 @@ it('keeps Ready standalone storage locked without a preset', () => {
 it('resets the provider on type changes and new dialog sessions', async () => {
   const { user, select } = await openS3Form(true);
   await select('Cloudflare R2');
-  await user.click(screen.getByRole('combobox', { name: 'Type' }));
-  await user.click(screen.getByRole('option', { name: 'Filesystem' }));
-  await user.click(screen.getByRole('combobox', { name: 'Type' }));
-  await user.click(screen.getByRole('option', { name: 'S3-compatible' }));
+  await user.click(screen.getByRole('radio', { name: 'Filesystem' }));
+  await user.click(screen.getByRole('radio', { name: 'S3-compatible' }));
   const provider = screen.getByRole('combobox', { name: 'Storage provider' });
   expect(provider).toHaveTextContent('Custom S3-compatible');
   expect(screen.getByRole('textbox', { name: 'Region' })).toHaveValue('');
@@ -541,8 +538,7 @@ it('resets the provider on type changes and new dialog sessions', async () => {
   expect(screen.getByRole('switch')).not.toBeChecked();
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
   await user.click(screen.getByRole('button', { name: 'Add Repository' }));
-  await user.click(screen.getByRole('combobox', { name: 'Type' }));
-  await user.click(screen.getByRole('option', { name: 'S3-compatible' }));
+  await user.click(screen.getByRole('radio', { name: 'S3-compatible' }));
   expect(screen.getByRole('combobox', { name: 'Storage provider' })).toHaveTextContent('Custom S3-compatible');
 });
 

@@ -1,3 +1,6 @@
+import DopplerMark from '@/assets/doppler.svg';
+import InfisicalMark from '@/assets/infisical.svg?react';
+import VaultMark from '@/assets/vault.svg?react';
 import { ResourceType } from '@/api/types';
 import {
   Activity,
@@ -33,6 +36,23 @@ import {
   HardDrive,
   LayoutDashboard,
 } from 'lucide-react';
+
+// Marks from infisical.com/images/v2/infisical-logo.svg, doppler.com/brand
+// and @hashicorp/flight-icons 5.3.0 (vault-24). Keep Doppler's gradient IDs isolated.
+function DopplerMarkIcon({ className }: { className?: string }) {
+  return <img src={DopplerMark} alt="" aria-hidden="true" className={className} />;
+}
+
+export const secretProviderIcons = {
+  Infisical: InfisicalMark,
+  Doppler: DopplerMarkIcon,
+  VaultKvV2: VaultMark,
+};
+
+export function bindingSourceIcon(source: string) {
+  if (source === 'Vault / OpenBao') return secretProviderIcons.VaultKvV2;
+  if (source === 'Infisical' || source === 'Doppler') return secretProviderIcons[source];
+}
 
 export const DockerIcon = createLucideIcon('DockerIcon', [
   [

@@ -642,3 +642,12 @@ npm run validate --prefix docs
 This validates product content and links. For repository Markdown changes, also
 check relative file/heading links in the edited guides and run `git diff --check`.
 Documentation-only edits do not require Rust or frontend suites.
+
+### External secret provider smoke test
+
+Use the isolated E2E environment and disposable accounts. Keep provider material outside the checkout. Disable capture of headers, bodies, screenshots, traces and videos for tests with real credentials. Use only disposable random application values, with a fixture image that compares the SHA-256 of the environment variable to an expected digest and reports pass/fail without printing input. Never use a real database password.
+
+1. In Infisical create a test project, a `prod` environment and a Universal Auth machine identity with read access to `/` and `/api`. Set different `PRIMARY_DB_URL` values in both folders. In Doppler create two configs containing that key, `SECOND` and an unrelated sentinel. Issue a separate read-only Service Token per config.
+2. Save each Secret Provider credential offline in **Configuration → Credentials**. Restore access, test authentication and use **Bindings → Add Binding → Secret** to map `DATABASE_URL` to `PRIMARY_DB_URL`. Test both Infisical folders and verify the matching fixture digest for each. Check the proxy prefix on self-hosted v4. For Doppler bind `SECOND` too. Verify a successful filtered read with both keys. The connector requires matching `DOPPLER_PROJECT` and `DOPPLER_CONFIG` and rejects extra keys. Replace the token with the second config’s token while keeping the first scope. Require access failure. Restore the original token.
+3. Deploy a Stack using `DATABASE_URL: ${DATABASE_URL}` and the fixture image. Keep the expected digest outside the Stack spec, for example in a disposable mounted file. Rotate the remote value and update the fixture digest. Confirm no automatic restart or reminder. Redeploy the unchanged Stack and require a passing check. Repeat with saved references on a Deployment and an independent Swarm Service.
+4. Revoke the identity’s access or the token. Test access and redeploy with a same-name global binding and a Compose default present. Both checks must fail. Confirm the previous workload and successful baseline are unchanged. Inspect activity, API metadata, logs, release snapshots and events using a pass/fail canary scanner. Remove disposable resources, credentials and accounts.

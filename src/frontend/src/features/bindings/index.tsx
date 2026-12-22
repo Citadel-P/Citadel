@@ -5,7 +5,7 @@ import { bindingSource, bindingSources } from '@/lib/resource-binding-input';
 import { filterByText } from '@/lib/resource-search';
 import { ResourceBindingKind, ResourceCapabilitiesView } from '@/api/generated/api.types';
 import { resourceGroupActions } from '@/components/custom/action-bar';
-import { CitadelIcons } from '@/lib/icons';
+import { bindingSourceIcon, CitadelIcons } from '@/lib/icons';
 import { RegularResourceComponents, ResourceDataHookResult } from '@/pages/types';
 import { useBindingInventory } from './inventory';
 import { useCallback, useMemo } from 'react';
@@ -40,7 +40,10 @@ function BindingFilters() {
   const [params, setParams] = useSearchParams();
   function filter(key: keyof typeof filters) {
     return {
-      options: filters[key].map((value) => ({ value, label: value })),
+      options: filters[key].map((value) => {
+        const Icon = key === 'source' ? bindingSourceIcon(value) : undefined;
+        return { value, label: value, icon: Icon && <Icon aria-hidden className="size-3.5" /> };
+      }),
       selected: filters[key].filter((value) => params.getAll(key).includes(value)),
       onChange: (values: string[]) =>
         setParams((current) => {

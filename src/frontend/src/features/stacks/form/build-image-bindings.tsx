@@ -1,6 +1,7 @@
 import { AuthorizedProject, StackBuildImageBinding, BuildRunStatus } from '@/api/generated/api.types';
 import { FieldInput, FieldSwitch, FieldSelect } from '@/components/custom/form-builder';
 import { useMemo } from 'react';
+import { LicenseFeatureIndicator } from '@/components/custom/license-feature-indicator';
 import { Button } from '@/components/ui/button';
 import { Plus, Trash2 } from 'lucide-react';
 import { BuildImageProvenanceStatus } from '@/features/builds/build-image-provenance-status';
@@ -10,14 +11,16 @@ export const StackBuildImageBindingsField = ({
   projects,
   isLoading,
   disabled,
-  redeployEnabled,
+  automatedOperationsEnabled,
+  duplicating,
   onChange,
 }: {
   value?: StackBuildImageBinding[] | null;
   projects: AuthorizedProject[];
   isLoading?: boolean;
   disabled?: boolean;
-  redeployEnabled: boolean;
+  automatedOperationsEnabled: boolean;
+  duplicating: boolean;
   onChange: (value: StackBuildImageBinding[]) => void;
 }) => {
   const bindings = value ?? [];
@@ -55,12 +58,6 @@ export const StackBuildImageBindingsField = ({
 
   return (
     <div className="flex flex-col gap-3">
-      {bindings.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          Add a row only for Compose services whose image should come from a Citadel build.
-        </p>
-      ) : null}
-
       {bindings.map((binding, index) => {
         const hasProjectSelection = projectOptions.some((option) => option.value === binding.buildProjectId);
         const selectedProject = projects.find((project) => project.id === binding.buildProjectId);
@@ -69,22 +66,24 @@ export const StackBuildImageBindingsField = ({
         const hasSuccessfulImage = latestRun?.status === BuildRunStatus.Succeeded && !!latestImageReference;
         return (
           <div
-            key={`${binding.serviceName}:${index}`}
-            className="grid gap-3 border-b pb-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto_auto]">
+            key={index}
+            className="grid gap-3 border-b border-border/60 pb-3 @2xl/form:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
             <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Compose Service</span>
+              <span className="text-xs text-muted-foreground">Compose service</span>
               <FieldInput
+                aria-label="Compose service"
                 value={binding.serviceName}
                 disabled={disabled}
                 onChange={(serviceName) => setBinding(index, { serviceName })}
-                placeholder="e.g. api"
+                placeholder="Exact service name, e.g. api"
                 className="w-full max-w-full"
               />
             </div>
             <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Build</span>
+              <span className="text-xs text-muted-foreground">Build</span>
               <FieldSelect
-                value={hasProjectSelection ? binding.buildProjectId : undefined}
+                aria-label="Build"
+                value={hasProjectSelection ? binding.buildProjectId : ''}
                 options={projectOptions}
                 disabled={disabled || isLoading || projectOptions.length === 0}
                 placeholder={isLoading ? 'Loading builds...' : 'Select build'}
@@ -104,30 +103,34 @@ export const StackBuildImageBindingsField = ({
                 latestBuildRunId={latestRun?.id}
               />
             </div>
-            <div className="flex min-w-32 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">Redeploy</span>
-              <label className="flex h-10 items-center gap-2 text-sm" htmlFor={`stack-build-redeploy-${index}`}>
-                <FieldSwitch
-                  id={`stack-build-redeploy-${index}`}
-                  checked={binding.redeployOnBuild ?? false}
-                  disabled={disabled || (!redeployEnabled && !binding.redeployOnBuild)}
-                  onChange={(redeployOnBuild) => setBinding(index, { redeployOnBuild })}
-                />
-                <span className="text-muted-foreground">
-                  {redeployEnabled || binding.redeployOnBuild ? 'On success' : 'Team'}
-                </span>
-              </label>
+            <div className="flex items-end justify-between gap-4 self-start">
+              <div className="flex flex-col gap-1">
+                <span className="text-xs text-muted-foreground">Redeploy on success</span>
+                <div className="flex h-(--control-height) items-center gap-2">
+                  <FieldSwitch
+                    aria-label="Redeploy on success"
+                    id={`stack-build-redeploy-${index}`}
+                    checked={binding.redeployOnBuild ?? false}
+                    disabled={disabled || ((duplicating || !automatedOperationsEnabled) && !binding.redeployOnBuild)}
+                    onChange={(redeployOnBuild) => setBinding(index, { redeployOnBuild })}
+                  />
+                  {!automatedOperationsEnabled && !binding.redeployOnBuild && (
+                    <LicenseFeatureIndicator edition="Team" />
+                  )}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-(--control-height) text-muted-foreground hover:text-destructive"
+                disabled={disabled}
+                onClick={() => removeBinding(index)}
+                aria-label="Remove build image binding"
+                title="Remove build image binding">
+                <Trash2 className="size-4" />
+              </Button>
             </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="mt-5"
-              disabled={disabled}
-              onClick={() => removeBinding(index)}
-              title="Remove build image binding">
-              <Trash2 className="size-4" />
-            </Button>
           </div>
         );
       })}

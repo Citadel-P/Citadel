@@ -20,6 +20,8 @@ import { EdgeEnrollment } from '@/components/custom/edge-enrollment';
 import { EdgeCoreAddress } from '@/components/custom/edge-core-address';
 import { ResourceResponse } from '@/api/types';
 import {
+  FieldSegmentedControl,
+  FieldNumber,
   FieldInput,
   FieldSelect,
   FieldSwitch,
@@ -315,7 +317,6 @@ function BuildPoolForm({
             id: 'provider',
             navigation: { icon: Server },
             label: 'Provider',
-            description: 'Choose the infrastructure type that supplies builders for this pool.',
             items: [
               defineField({
                 id: 'provider-type',
@@ -423,14 +424,10 @@ function BuildPoolForm({
                 'Maximum concurrent builds',
                 'Maximum builds this pool can run at the same time.',
               ),
-              defineNumberField(
-                'queueTimeoutSeconds',
-                'Queue timeout seconds',
-                'Maximum time a run can wait for a builder.',
-              ),
+              defineNumberField('queueTimeoutSeconds', 'Queue timeout', 'Maximum time a run can wait for a builder.'),
               defineNumberField(
                 'maximumInstanceLifetimeSeconds',
-                'Max lifetime seconds',
+                'Max lifetime',
                 'Hard lifetime cap for temporary builders.',
               ),
               defineNumberField(
@@ -451,7 +448,7 @@ function BuildPoolForm({
               defineNumberField('cleanupTimeoutSeconds', 'Cleanup timeout', 'Time allowed for builder cleanup.'),
               defineNumberField(
                 'failureRetentionMinutes',
-                'Failure retention minutes',
+                'Failure retention',
                 'How long failed builders may be retained for inspection.',
               ),
             ],
@@ -575,7 +572,7 @@ function awsEc2Fields(
         required: true,
         description: 'CPU architecture expected by the builder AMI.',
         render: () => (
-          <FieldSelect
+          <FieldSegmentedControl
             value={awsSpec.architecture}
             disabled={disabled}
             onChange={(architecture) => setAwsSpec({ architecture: architecture as CpuArchitecture })}
@@ -598,12 +595,12 @@ function awsEc2Fields(
         id: 'aws-root-volume-size-gb',
         key: 'providerSpec',
         dirtyKey: 'providerSpec.rootVolumeSizeGb',
-        label: 'Root volume GB',
+        label: 'Root volume size',
         required: true,
         description: 'Ephemeral disk size used for checkout, Docker cache, and image layers.',
         render: () => (
-          <FieldInput
-            type="number"
+          <FieldNumber
+            unit="GB"
             value={awsSpec.rootVolumeSizeGb}
             disabled={disabled}
             onChange={(rootVolumeSizeGb) => setAwsSpec({ rootVolumeSizeGb })}
@@ -637,39 +634,33 @@ function awsEc2Fields(
           />
         ),
       }),
-      defineRowField<BuildPoolInput>({
-        id: 'aws-optional-access',
-        className: 'flex flex-col gap-6',
-        fields: [
-          defineField({
-            id: 'aws-instance-profile',
-            key: 'providerSpec',
-            dirtyKey: 'providerSpec.instanceProfileName',
-            label: 'Instance profile',
-            description: 'Optional IAM instance profile attached to builders.',
-            render: () => (
-              <FieldInput
-                value={awsSpec.instanceProfileName ?? ''}
-                disabled={disabled}
-                onChange={(instanceProfileName) => setAwsSpec({ instanceProfileName: instanceProfileName || null })}
-              />
-            ),
-          }),
-          defineField({
-            id: 'aws-assume-role-arn',
-            key: 'providerSpec',
-            dirtyKey: 'providerSpec.assumeRoleArn',
-            label: 'Assume role ARN',
-            description: 'Optional AWS role Citadel assumes before provisioning builders.',
-            render: () => (
-              <FieldInput
-                value={awsSpec.assumeRoleArn ?? ''}
-                disabled={disabled}
-                onChange={(assumeRoleArn) => setAwsSpec({ assumeRoleArn: assumeRoleArn || null })}
-              />
-            ),
-          }),
-        ],
+      defineField({
+        id: 'aws-instance-profile',
+        key: 'providerSpec',
+        dirtyKey: 'providerSpec.instanceProfileName',
+        label: 'Instance profile',
+        description: 'Optional IAM instance profile attached to builders.',
+        render: () => (
+          <FieldInput
+            value={awsSpec.instanceProfileName ?? ''}
+            disabled={disabled}
+            onChange={(instanceProfileName) => setAwsSpec({ instanceProfileName: instanceProfileName || null })}
+          />
+        ),
+      }),
+      defineField({
+        id: 'aws-assume-role-arn',
+        key: 'providerSpec',
+        dirtyKey: 'providerSpec.assumeRoleArn',
+        label: 'Assume role ARN',
+        description: 'Optional AWS role Citadel assumes before provisioning builders.',
+        render: () => (
+          <FieldInput
+            value={awsSpec.assumeRoleArn ?? ''}
+            disabled={disabled}
+            onChange={(assumeRoleArn) => setAwsSpec({ assumeRoleArn: assumeRoleArn || null })}
+          />
+        ),
       }),
       defineField({
         id: 'aws-assign-public-ip',
@@ -722,7 +713,6 @@ function selfManagedVmFields(
     id: 'self-managed-vm',
     navigation: { icon: ServerCog },
     label: 'Self-managed VM Settings',
-    description: 'Settings for static builder hosts that are provisioned outside Citadel.',
     items: [
       defineField({
         id: 'self-managed-connection-mode',
@@ -733,7 +723,7 @@ function selfManagedVmFields(
         description:
           'Inbound Agent requires Core to reach the builder. Edge Agent uses the outbound Edge Agent channel.',
         render: () => (
-          <FieldSelect
+          <FieldSegmentedControl
             value={connectionMode}
             disabled={disabled}
             onChange={(next) =>
@@ -746,6 +736,22 @@ function selfManagedVmFields(
               { value: BuildAgentPoolConnectionMode.InboundAgent, label: 'Inbound Agent endpoint' },
               { value: BuildAgentPoolConnectionMode.EdgeAgent, label: 'Edge Agent' },
             ]}
+          />
+        ),
+      }),
+      defineField({
+        id: 'self-managed-architecture',
+        key: 'providerSpec',
+        dirtyKey: 'providerSpec.architecture',
+        label: 'Architecture',
+        required: true,
+        description: 'CPU architecture supported by the self-managed builders.',
+        render: () => (
+          <FieldSegmentedControl
+            value={vmSpec.architecture}
+            disabled={disabled}
+            onChange={(architecture) => setVmSpec({ architecture: architecture as CpuArchitecture })}
+            options={architectureOptions}
           />
         ),
       }),
@@ -792,22 +798,7 @@ function selfManagedVmFields(
               ),
             }),
           ]),
-      defineField({
-        id: 'self-managed-architecture',
-        key: 'providerSpec',
-        dirtyKey: 'providerSpec.architecture',
-        label: 'Architecture',
-        required: true,
-        description: 'CPU architecture supported by the self-managed builders.',
-        render: () => (
-          <FieldSelect
-            value={vmSpec.architecture}
-            disabled={disabled}
-            onChange={(architecture) => setVmSpec({ architecture: architecture as CpuArchitecture })}
-            options={architectureOptions}
-          />
-        ),
-      }),
+
       defineRowField<BuildPoolInput>({
         id: 'self-managed-vm-optional',
         fields: [
@@ -853,7 +844,18 @@ function defineNumberField(key: keyof BuildAgentPoolInput, label: string, descri
     label,
     description,
     required: true,
-    render: (value, set) => <FieldInput type="number" value={value ?? 0} onChange={(v) => set({ [key]: v } as any)} />,
+    validate: (value) =>
+      key === 'maxActiveBuilders' && (!Number.isInteger(value) || value < 1 || value > 100)
+        ? 'Use a whole number between 1 and 100.'
+        : null,
+    render: (value, set) => {
+      const onChange = (next: number | undefined) => set({ [key]: next });
+      return key === 'maxActiveBuilders' ? (
+        <FieldNumber stepper min={1} max={100} value={value} onChange={onChange} />
+      ) : (
+        <FieldNumber unit={key === 'failureRetentionMinutes' ? 'min' : 's'} value={value} onChange={onChange} />
+      );
+    },
   });
 }
 

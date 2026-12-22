@@ -65,10 +65,9 @@ it('updates destination hints and examples when the provider or GitHub owner typ
   await user.click(screen.getByRole('option', { name: /GitHub/ }));
   expect(namespace()).toHaveAccessibleDescription(/owns the packages on ghcr.io/);
   expect(namespace()).toHaveAttribute('placeholder', 'acme-org');
-  const owner = screen.getByRole('combobox', { name: 'Owner type' });
+  const owner = screen.getByRole('radiogroup', { name: 'Owner type' });
   expect(owner).toHaveAccessibleDescription(/User for a personal account/);
-  await user.click(owner);
-  await user.click(screen.getByRole('option', { name: 'User' }));
+  await user.click(screen.getByRole('radio', { name: 'User' }));
   expect(namespace()).toHaveAttribute('placeholder', 'alex-dev');
   expect(namespace()).toHaveValue('');
 
@@ -79,7 +78,7 @@ it('updates destination hints and examples when the provider or GitHub owner typ
   );
   expect(namespace()).toHaveAccessibleDescription(/leave blank/);
   expect(namespace()).toHaveAttribute('placeholder', 'team/platform');
-  expect(screen.queryByRole('combobox', { name: 'Owner type' })).toBeNull();
+  expect(screen.queryByRole('radiogroup', { name: 'Owner type' })).toBeNull();
 });
 
 it.each([
@@ -158,7 +157,9 @@ it.each<RegistryConfigResponse['configuration']>([
   );
 
   await screen.findByRole('combobox', { name: 'Status' });
-  const controls = container.querySelectorAll('fieldset input, fieldset [role="combobox"], fieldset [role="switch"]');
+  const controls = container.querySelectorAll(
+    'fieldset input, fieldset [role="combobox"], fieldset [role="switch"], fieldset [role="radio"]',
+  );
   expect(controls.length).toBeGreaterThan(2);
   for (const control of controls) expect(control).toBeDisabled();
   for (const save of screen.getAllByRole('button', { name: 'Save' })) expect(save).toBeDisabled();

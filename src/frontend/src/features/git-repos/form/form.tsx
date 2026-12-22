@@ -12,12 +12,13 @@ import {
   WebhookConfig,
 } from '@/api/generated/api.types';
 import {
+  FieldSegmentedControl,
+  FieldNumber,
   FormShell,
   defineField,
   defineGroupField,
   defineSection,
   FieldInput,
-  FieldSelect,
   FieldTextArea,
 } from '@/components/custom/form-builder';
 import { useState, useMemo, useCallback, useEffect } from 'react';
@@ -181,7 +182,6 @@ export const GitRepoForm = ({
                     defineField({
                       key: 'description',
                       label: 'Description',
-                      description: 'Optional notes about this repository.',
                       render: (val, set) => (
                         <FieldTextArea
                           markdown
@@ -194,9 +194,13 @@ export const GitRepoForm = ({
                     defineField({
                       key: 'tagIds',
                       label: 'Tags',
-                      description: 'Optional tags for filtering and grouping this repository.',
                       render: (val, set) => (
-                        <ResourceTagSelector value={val} disabled={disabled} onChange={(tagIds) => set({ tagIds })} />
+                        <ResourceTagSelector
+                          showAddLabel
+                          value={val}
+                          disabled={disabled}
+                          onChange={(tagIds) => set({ tagIds })}
+                        />
                       ),
                     }),
                   ],
@@ -271,7 +275,7 @@ export const GitRepoForm = ({
                 key: 'syncMode',
                 label: 'Sync mode',
                 render: (val, set) => (
-                  <FieldSelect
+                  <FieldSegmentedControl
                     value={val ?? GitRepositorySyncMode.PullInterval}
                     onChange={(v) => {
                       const syncMode = v as GitRepositorySyncMode;
@@ -297,12 +301,13 @@ export const GitRepoForm = ({
                       key: 'syncIntervalMinutes',
                       label: 'Pull interval',
                       required: true,
-                      description: 'How often Citadel checks this repository for changes, in minutes.',
+                      description: 'Minutes between checks.',
                       validate: (v) =>
                         v === undefined || v === null || v < 1 ? 'Interval must be at least 1 minute' : null,
                       render: (val, set) => (
-                        <FieldInput
-                          type="number"
+                        <FieldNumber
+                          unit="min"
+                          min={1}
                           value={val ?? 5}
                           onChange={(v) => set({ syncIntervalMinutes: v ?? 5 })}
                           placeholder="5"
@@ -337,12 +342,12 @@ export const GitRepoForm = ({
             id: 'webhook',
             navigation: { icon: CitadelIcons.Webhook },
             label: 'Webhook',
-            title: 'Webhook',
-            description: 'Trigger a repository pull from your Git provider.',
+
             items: [
               defineField<GitRepositoryInput, 'webhook'>({
                 key: 'webhook',
-                label: 'Enabled',
+                label: 'Webhook',
+                description: 'Trigger a repository pull from your Git provider.',
                 render: (value, set) => (
                   <WebhookConfigField
                     resourceType="repo"

@@ -1,0 +1,7 @@
+{
+  "method": "get",
+  "openapi": "3.0.2",
+  "operationId": "token-look-up-self",
+  "path": "/auth/token/lookup-self",
+  "response": null
+}

@@ -1,0 +1,26 @@
+{
+  "login": {
+    "url": "https://app.infisical.com/api/docs/json",
+    "sha256": "b0312062fae0be8babb3364f9876b0d0153ee1cea59e8567fc47e2c6b6de0ece"
+  },
+  "read": {
+    "url": "https://app.infisical.com/api/docs/json",
+    "sha256": "4b37e3560348a3430701f5b5d1ec906f1d23c493fccbeb224b57fb793cf159a0"
+  },
+  "auth-me": {
+    "url": "https://docs.doppler.com/reference/auth-me.md",
+    "sha256": "fae81b7571e409265ad88eac4c30fd5b4b449169d214484cc4bb0531da92dc9e"
+  },
+  "secrets-list": {
+    "url": "https://docs.doppler.com/reference/secrets-list.md",
+    "sha256": "1f90d99dd0a11cd792fd74182ebe96c2ee4eb270c89df58451b3e1803a2317e5"
+  },
+  "vault-read": {
+    "url": "https://developer.hashicorp.com/vault/api-docs/system/internal-specs-openapi",
+    "sha256": "ccc6354a7d3ff86f318c7b4de83d2c88b10469bbc820df2396eb814a0432d5e1"
+  },
+  "vault-self": {
+    "url": "https://developer.hashicorp.com/vault/api-docs/system/internal-specs-openapi",
+    "sha256": "e6fbc616aaccee7d99cfae7feb7f4e70929075fb01f5010cea97e4f80a73eaec"
+  }
+}

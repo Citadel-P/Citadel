@@ -5,3 +5,6 @@ jobs = 2
 [env]
 # Resolve offline query metadata from the workspace, including in Docker builds.
 SQLX_OFFLINE_DIR = { value = "src/.sqlx", relative = true }
+
+[alias]
+xtask = "run --locked -p xtask --"

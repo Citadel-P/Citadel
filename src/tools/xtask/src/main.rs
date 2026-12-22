@@ -6,7 +6,9 @@ use sha2::{Digest, Sha256};
 
 mod database_gen;
 mod docker_api_gen;
+mod openapi_codegen;
 mod openapi_gen;
+mod secret_provider_gen;
 
 #[derive(Parser)]
 struct Cli {
@@ -16,6 +18,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Generate private external secret provider wire models.
+    SecretProviderModels {
+        #[arg(long)]
+        check: bool,
+    },
     /// Generate the complete pinned Docker v1.49 protocol crate.
     DockerApi {
         /// Regenerate in a temporary directory and reject any source differences.
@@ -48,6 +55,7 @@ enum DatabaseCommand {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.command {
+        Command::SecretProviderModels { check } => secret_provider_gen::generate(check),
         Command::DockerApi { check } => docker_api_gen::generate(check),
         Command::Database { command } => match command {
             DatabaseCommand::Verify => database_gen::verify(),

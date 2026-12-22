@@ -129,6 +129,11 @@ fixtures. Use `bash src/tools/build/build.sh` for the local build workflow.
 
 ## API changes
 
+External HTTP models use the shared pinned generator in `xtask`. Use
+`cargo xtask docker-api --check` and `cargo xtask secret-provider-models --check`.
+The [provider refresh procedure](../src/infrastructure/adapters/codegen/secret-providers/README.md)
+covers the reviewed operation snapshots. Ordinary builds compile committed Rust.
+
 Rust Server's `utoipa` definitions own the API. Regenerate OpenAPI, the frontend
 client and script SDK together:
 
@@ -158,6 +163,16 @@ inventory forms use the selected platform’s Write grant. Declare an override a
 form registration only when the create endpoint uses a different permission type
 or requires an administrator.
 
+Give each field its own line, with the control below its label and help text.
+Keep existing split rows such as the registry and image reference responsive.
+Start Deployment, Stack, and Swarm Service forms with a separate Platform
+section. Put conditional settings and warnings below the choice that reveals
+them. For two or three short, fixed choices, `ItemSelector` with `segmented` falls back to a
+dropdown when space is tight. Keep resource lookups searchable. Use
+`FieldNumber` with `stepper` for counts or `unit` for quantities. When a user
+switches display units, keep form values and validation bounds in the original
+unit.
+
 API calls use named argument objects; path/query/data parameters remain distinct.
 Transport tokens and abort signals are not cache-key data. Preserve required-input
 gates, cancellation, actor isolation, draft identity/version and secret exclusions.
@@ -166,7 +181,7 @@ reads first. Reconnect reconciliation belongs to the shared realtime flow.
 
 Design tokens live in `src/frontend/src/main.css`: surface colors, status
 tones, the type scale (Tailwind's sizes with `text-sm` at 13px, plus `text-3xs`,
-`text-2xs` and `text-md`) and density, radius and accent presets. Map states to tones in
+`text-2xs`, `text-section` and `text-md`) and density, radius and accent presets. Map states to tones in
 `components/custom/status-resolver.ts` and render them with `StateIndicator` or
 `StateBadge`; use `components/custom/category-colors.ts` for colors that
 identify a kind of thing. With `npm run dev`, open `/design-system` to compare

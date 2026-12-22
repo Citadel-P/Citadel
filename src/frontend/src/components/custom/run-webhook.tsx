@@ -28,14 +28,14 @@ export function runWebhookGroup({
     id: 'webhook',
     navigation: { icon: CitadelIcons.Webhook },
     label: 'Webhook',
-    description,
-    requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
     items: [
       {
         kind: 'field',
         field: {
           key: 'webhook',
-          label: 'Enabled',
+          label: 'Webhook',
+          description,
+          requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
           render: (value: WebhookFields['webhook'], set: (patch: WebhookFields) => void) => (
             <WebhookConfigField
               resourceType={resourceType}

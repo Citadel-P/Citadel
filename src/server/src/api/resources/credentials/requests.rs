@@ -43,6 +43,8 @@ pub enum CredentialMethod {
     GitHub,
     Custom,
     VaultKvV2,
+    Infisical,
+    Doppler,
 }
 macro_rules! methods{
     ($($m:ident),*)=>{
@@ -54,11 +56,14 @@ macro_rules! methods{
         }
     }
 }
-methods!(Basic, Token, SshKey, DockerHub, GitHub, Custom, VaultKvV2);
+methods!(
+    Basic, Token, SshKey, DockerHub, GitHub, Custom, VaultKvV2, Infisical, Doppler
+);
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CredentialMaterial {
+    #[schema(write_only)]
     pub username: Option<String>,
     #[schema(write_only)]
     pub secret: String,
@@ -78,6 +83,9 @@ pub struct CredentialInput {
     pub description: Option<String>,
     pub method: CredentialMethod,
     pub destination: String,
+    pub project: Option<String>,
+    pub environment: Option<String>,
+    pub config: Option<String>,
     pub mount_path: Option<String>,
     pub material: CredentialMaterial,
     #[serde(default)]
@@ -89,6 +97,9 @@ impl From<CredentialInput> for citadel_credentials::CreateCredential {
             name: v.name,
             description: v.description,
             scope: citadel_credentials::Scope {
+                project: v.project,
+                environment: v.environment,
+                config: v.config,
                 mount_path: v.mount_path,
                 method: v.method.into(),
                 destination: v.destination,

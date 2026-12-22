@@ -110,7 +110,7 @@ export default function VolumeForm({ mode }: { mode: 'add' | 'edit' }) {
           navigation: { icon: SlidersHorizontal },
           label: 'Driver Options',
           description: (
-            <div className="flex flex-row gap-1 items-center text-sm text-muted-foreground">
+            <div className="flex flex-row gap-1 items-center text-xs leading-5 text-muted-foreground">
               A mapping of driver options and values{' '}
               <TooltipProvider>
                 <Tooltip>

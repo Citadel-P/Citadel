@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Palette } from 'lucide-react';
+import { FieldNumber, FieldSegmentedControl } from '@/components/custom/form-controls';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { AppContent } from '@/components/custom/app-content';
 import { AppearanceCustomizer } from '@/components/custom/appearance-customizer';
@@ -62,6 +63,7 @@ const TYPE_SCALE = [
   ['text-2xs', '11px', 'Labels, chips, captions'],
   ['text-xs', '12px', 'Secondary text, hints'],
   ['text-sm', '13px', 'Body and table text'],
+  ['text-section', '14px', 'Form section headings'],
   ['text-md', '15px', 'Card titles and key figures'],
   ['text-base', '16px', 'Emphasized body'],
   ['text-lg', '18px', 'Section titles'],
@@ -151,6 +153,9 @@ function ModePanel({
 }
 
 function Foundations() {
+  const [mode, setMode] = useState('Relative');
+  const [count, setCount] = useState<number | undefined>(2);
+  const [memory, setMemory] = useState<number | undefined>(512);
   return (
     <>
       <Section title="Surfaces" note="Background tokens with their paired foreground.">
@@ -313,6 +318,23 @@ function Foundations() {
           <Switch defaultChecked aria-label="Example switch" />
           <span className="text-sm text-primary">Primary text link</span>
         </div>
+      </Section>
+      <Section title="Form controls">
+        <FieldSegmentedControl
+          aria-label="Date display"
+          options={['Relative', 'Exact'].map((value) => ({ value, label: value }))}
+          value={mode}
+          onChange={setMode}
+        />
+        <FieldNumber aria-label="Replicas" stepper min={0} value={count} onChange={setCount} />
+        <FieldNumber
+          aria-label="Memory limit"
+          min={1}
+          unit="MiB"
+          alternateUnit={{ label: 'GiB', factor: 1024 }}
+          value={memory}
+          onChange={setMemory}
+        />
       </Section>
     </>
   );

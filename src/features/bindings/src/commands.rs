@@ -18,29 +18,18 @@ pub enum BindingSource {
     Variable(String),
     Existing(Uuid),
     Encrypted(String),
-    VaultKvV2(ExternalSecretInput),
+    External(ExternalSecretInput),
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct ExternalSecretInput {
     pub name: String,
-    pub credential_id: Uuid,
-    pub external_path: String,
-    pub external_key: String,
-    pub external_version: Option<i32>,
+    pub reference: ExternalReference,
 }
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct ExternalSecretPatch {
     pub expected: String,
-    #[serde(default)]
     pub confirm_impact: bool,
     pub name: Option<String>,
-    pub credential_id: Option<Uuid>,
-    pub external_path: Option<String>,
-    pub external_key: Option<String>,
-    #[serde(default)]
-    pub external_version: PatchField<i32>,
+    pub reference: Option<ExternalReference>,
 }

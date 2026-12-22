@@ -19,7 +19,6 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { useMutate } from '@/lib/hooks';
 import { humanizeResourceLabel } from '@/lib/utils';
-import { inSentence } from './resource-empty-state';
 import { CitadelIcons } from '@/lib/icons';
 import { PageHeader } from '@/components/custom/page-header';
 
@@ -248,13 +247,7 @@ const PageShell = ({ children }: { mode: 'add' | 'edit'; children: React.ReactNo
 
 const AddHeader = ({ type, label }: { type: ResourceType; label: string }) => {
   const Icon = CitadelIcons[type] ?? Plus;
-  return (
-    <PageHeader
-      title={`Add ${label}`}
-      description={`Configure your ${inSentence(label)} using the sections below.`}
-      icon={<Icon className="size-5" />}
-    />
-  );
+  return <PageHeader title={`Add ${label}`} icon={<Icon className="size-5" />} />;
 };
 
 type EditHeaderProps<T> = NonNullable<RequiredFormComponents<T>['EditForm']>['Header'] & {

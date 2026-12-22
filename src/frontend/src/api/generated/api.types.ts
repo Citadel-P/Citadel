@@ -282,6 +282,8 @@ export enum SpecificPermission {
 export enum SecretProviderType {
   InternalEncrypted = "InternalEncrypted",
   VaultCompatibleKvV2 = "VaultCompatibleKvV2",
+  Infisical = "Infisical",
+  Doppler = "Doppler",
 }
 
 export enum SecretDeliveryMode {
@@ -856,6 +858,8 @@ export enum CredentialMethod {
   GitHub = "GitHub",
   Custom = "Custom",
   VaultKvV2 = "VaultKvV2",
+  Infisical = "Infisical",
+  Doppler = "Doppler",
 }
 
 export enum CpuArchitecture {
@@ -2289,13 +2293,8 @@ export type BindingSourceInput =
       value: string;
     }
   | {
-      /** @format uuid */
-      credentialId: string;
-      externalKey: string;
-      externalPath: string;
-      /** @format int32 */
-      externalVersion?: number | null;
-      kind: "VaultKvV2";
+      kind: "External";
+      reference: TestExternalSecretInput;
     };
 
 export interface BindingUseView {
@@ -3277,12 +3276,15 @@ export type CreatedServiceAccountTokenView = ServiceAccountTokenView & {
 };
 
 export interface CredentialInput {
+  config?: string | null;
   description?: string | null;
   destination: string;
+  environment?: string | null;
   material: CredentialMaterial;
   method: CredentialMethod;
   mountPath?: string | null;
   name: string;
+  project?: string | null;
   tagIds?: string[];
 }
 
@@ -3315,6 +3317,7 @@ export interface CredentialUseView {
 }
 
 export interface CredentialView {
+  config?: string | null;
   configured: boolean;
   /** @format date-time */
   createdAt: string;
@@ -3322,6 +3325,7 @@ export interface CredentialView {
   createdByActorId: string;
   description?: string | null;
   destination: string;
+  environment?: string | null;
   /** @format uuid */
   id: string;
   /** @format int64 */
@@ -3329,6 +3333,7 @@ export interface CredentialView {
   method: CredentialMethod;
   mountPath?: string | null;
   name: string;
+  project?: string | null;
   /** @format int64 */
   rowVersion: number;
   tags: ResourcesTagsTagSummary[];
@@ -4089,26 +4094,15 @@ export type ExternalRepository =
     };
 
 export interface ExternalSecretInput {
-  /** @format uuid */
-  credentialId: string;
-  externalKey: string;
-  externalPath: string;
-  /** @format int32 */
-  externalVersion?: number | null;
   name: string;
+  reference: TestExternalSecretInput;
 }
 
 export interface ExternalSecretPatch {
-  confirmImpact?: boolean;
-  /** @format uuid */
-  credentialId?: string | null;
-  /** Current secret definition revision, including the linked credential. */
+  confirmImpact: boolean;
   expected: string;
-  externalKey?: string | null;
-  externalPath?: string | null;
-  /** @format int32 */
-  externalVersion?: number | null;
   name?: string | null;
+  reference?: TestExternalSecretInput;
 }
 
 export interface FileBinding {
@@ -6425,6 +6419,24 @@ export interface Projects {
   capabilities: ResourceCapabilitiesView;
   projects: AuthorizedProject[];
 }
+
+export type ProviderSettings =
+  | {
+      destination: string;
+      method: "VaultKvV2";
+      mountPath: string;
+    }
+  | {
+      destination: string;
+      environment: string;
+      method: "Infisical";
+      project: string;
+    }
+  | {
+      config: string;
+      method: "Doppler";
+      project: string;
+    };
 
 export interface PrunePlatformInput {
   resource: PruneResource;
@@ -9613,14 +9625,29 @@ export interface TeamsResponse {
   pagedResult: PagedResultTeamView;
 }
 
-export interface TestExternalSecretInput {
-  /** @format uuid */
-  credentialId: string;
-  externalKey: string;
-  externalPath: string;
-  /** @format int32 */
-  externalVersion?: number | null;
-}
+export type TestExternalSecretInput =
+  | {
+      /** @format uuid */
+      credentialId: string;
+      externalKey: string;
+      externalPath: string;
+      /** @format int32 */
+      externalVersion?: number | null;
+      method: "VaultKvV2";
+    }
+  | {
+      /** @format uuid */
+      credentialId: string;
+      externalKey: string;
+      externalPath?: string;
+      method: "Infisical";
+    }
+  | {
+      /** @format uuid */
+      credentialId: string;
+      externalKey: string;
+      method: "Doppler";
+    };
 
 export interface TestOidcDiscoveryRequest {
   issuer?: string | null;
@@ -9628,13 +9655,24 @@ export interface TestOidcDiscoveryRequest {
   providerId?: string | null;
 }
 
-export interface TestSecretProviderInput {
-  address: string;
-  /** @format uuid */
-  credentialId?: string | null;
-  mountPath: string;
-  token?: string | null;
-}
+export type TestSecretProviderInput =
+  | {
+      /** @format uuid */
+      credentialId: string;
+      kind: "Stored";
+    }
+  | {
+      kind: "New";
+      material: CredentialMaterial;
+      scope: ProviderSettings;
+    }
+  | {
+      /** @format uuid */
+      credentialId: string;
+      kind: "Replacement";
+      material: CredentialMaterial;
+      vaultScope?: ProviderSettings | null;
+    };
 
 export interface UpdateBackupPolicyInput {
   alertOnFailure?: boolean | null;
@@ -13961,9 +13999,9 @@ export class Api<
      * No description
      *
      * @tags ResourceBindings
-     * @name TestVaultKvV2SecretProviderConnection
-     * @summary Test a Vault-compatible KV v2 Secret provider connection
-     * @request POST:/api/v1/credentials/vault-kv2/test
+     * @name TestSecretProviderConnection
+     * @summary Test secret provider authentication
+     * @request POST:/api/v1/credentials/secret-provider/test
      * @secure
      * @response `200` `SecretTestResult` Success
      * @response `400` `ProblemDetails` Bad Request
@@ -13974,12 +14012,12 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    testVaultKvV2SecretProviderConnection: (
+    testSecretProviderConnection: (
       data: TestSecretProviderInput,
       params: RequestParams = {},
     ) =>
       this.request<SecretTestResult, ProblemDetails>({
-        path: `/api/v1/credentials/vault-kv2/test`,
+        path: `/api/v1/credentials/secret-provider/test`,
         method: "POST",
         body: data,
         secure: true,

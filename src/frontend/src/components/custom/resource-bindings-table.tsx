@@ -1,6 +1,9 @@
+import { bindingSourceIcon } from '@/lib/icons';
 import { bindingSource } from '@/lib/resource-binding-input';
 import { useIsMutating } from '@tanstack/react-query';
 import { useMutate } from '@/lib/hooks';
+import { ownsErrorFeedback } from '@/lib/action-feedback';
+import { notifyRequestError } from '@/lib/request-error';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,7 +22,7 @@ import { useSetSelectedResources } from '@/lib/atoms';
 import type { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { Box, CircleHelp, Globe, KeyRound, Replace, RotateCcw, ShieldCheck, Variable } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 
 export type BindingTableRow =
@@ -121,7 +124,16 @@ const columns = (
     header: 'Source',
     cell: ({ row }) => {
       const s = definitions.get(row.original.secretId ?? '');
-      return row.original.secretId ? bindingSource(s) : 'Citadel';
+      const source = row.original.secretId ? bindingSource(s) : 'Citadel';
+      const Icon = bindingSourceIcon(source);
+      return Icon ? (
+        <span className="inline-flex items-center gap-2">
+          <Icon aria-hidden className="size-4 shrink-0" />
+          {source}
+        </span>
+      ) : (
+        source
+      );
     },
   },
   {
@@ -169,13 +181,15 @@ const columns = (
       if ('menu' in mode)
         return (
           <div className="flex items-center justify-end gap-2">
-            {canTest && definition?.global && definition.credentialId && <TestSavedSecret id={definition.id} />}
+            {canTest && definition?.global && definition.credentialId && (
+              <TestSavedSecret key={definition.revision} id={definition.id} />
+            )}
             {mode.menu(entry, definition)}
           </div>
         );
       if ('status' in entry) return null;
       const { actions, onOverride, onRestore, target } = mode;
-      return (
+      const renderMenu = (testAccess?: ReactNode) => (
         <RowActionMenu
           resource={entry}
           contentClassName={entry.inheritedRevision ? 'w-56' : undefined}
@@ -193,12 +207,18 @@ const columns = (
                     onClick={() => onRestore(entry)}
                   />
                 )}
-                {canTest && definition?.credentialId && <TestSavedSecret id={definition.id} target={target} />}
+                {testAccess}
               </>
             ),
             ...(selectable(entry) ? { delete: actions.delete } : {}),
           }}
         />
+      );
+      // Keep the request alive across dropdown unmounts, but discard results after a source change.
+      return canTest && definition?.credentialId ? (
+        <TestSavedSecret key={definition.revision} id={definition.id} target={target} renderMenu={renderMenu} />
+      ) : (
+        renderMenu()
       );
     },
   },
@@ -228,7 +248,7 @@ const ValueCell = ({
   if (entry.kind === ResourceBindingKind.Secret) {
     const definition = entry.secretId ? definitions.get(entry.secretId) : undefined;
     const reference =
-      global && definition?.credentialId && definition.externalPath
+      global && definition?.credentialId && definition.externalKey
         ? [
             definition.externalPath,
             definition.externalKey,
@@ -250,21 +270,40 @@ const ValueCell = ({
 };
 
 type Target = { scope: ResourceBindingScope; resourceId: string };
-function TestSavedSecret({ id, target }: { id: string; target?: Target }) {
+function TestSavedSecret({
+  id,
+  target,
+  renderMenu,
+}: {
+  id: string;
+  target?: Target;
+  renderMenu?: (action: ReactNode) => ReactNode;
+}) {
   const key = { mutationKey: ['testExternalSecret', id, target] };
   const pending = useIsMutating(key) > 0;
-  const test = useMutate('testExternalSecret', key);
+  const test = useMutate('testExternalSecret', { ...key, ...ownsErrorFeedback });
+  const revision = useRef(0);
+  useEffect(
+    () => () => {
+      revision.current++;
+    },
+    [id, target?.scope, target?.resourceId],
+  );
   const run = async () => {
+    const attempt = ++revision.current;
     try {
       const { data } = await test.mutateAsync({ data: { secretId: id }, query: target });
+      if (attempt !== revision.current) return;
       if (data.success) toast.success(data.message);
       else toast.error(data.message);
-    } catch {
-      toast.error('Could not verify access. Review the current secret and permissions.');
+    } catch (error) {
+      if (attempt === revision.current) notifyRequestError(error, { title: 'Could not verify access' });
     }
   };
-  if (target)
-    return <DropdownActionButton title="Test access" icon={<ShieldCheck />} onClick={run} loading={pending} />;
+  if (renderMenu)
+    return renderMenu(
+      <DropdownActionButton title="Test access" icon={<ShieldCheck />} onClick={run} loading={pending} />,
+    );
   return (
     <Button type="button" size="sm" variant="outline" disabled={pending} onClick={run}>
       Test access

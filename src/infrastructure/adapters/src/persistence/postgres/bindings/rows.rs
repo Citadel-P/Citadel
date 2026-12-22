@@ -89,6 +89,8 @@ pub(super) fn parse_delivery(v: &str) -> Result<SecretDeliveryMode, BindingError
 pub(super) fn parse_provider_type(v: &str) -> Result<SecretProviderType, BindingError> {
     match v {
         "InternalEncrypted" => Ok(SecretProviderType::InternalEncrypted),
+        "Infisical" => Ok(SecretProviderType::Infisical),
+        "Doppler" => Ok(SecretProviderType::Doppler),
         "VaultCompatibleKvV2" => Ok(SecretProviderType::VaultCompatibleKvV2),
         _ => Err(BindingError::Storage(format!(
             "Unknown Secret provider type '{v}'."

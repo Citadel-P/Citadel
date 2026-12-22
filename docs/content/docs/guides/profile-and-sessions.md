@@ -9,20 +9,22 @@ need administrator access. Administrators manage other accounts through
 
 ## Update your profile
 
-Under **Profile**, change **Display Name** and save. The name must be unique.
-Email is read-only. You can also review your authentication method, Roles, and
-Team memberships. Contact an administrator for access or account changes.
+The **Account** card shows your sign-in method, account creation date, direct
+roles, and teams. Select the pencil beside your name, enter a unique display
+name, and select **Save**. Email is read-only. The operator manages the name
+and sign-in settings for shared accounts.
 
-Under **Preferences**, choose a time zone and clock format, then save.
-These affect personal display, including profile and session timestamps; a job's
-configured schedule and time zone remain separate. Appearance changes save
-automatically.
+Under **Preferences**, changes to the time zone, clock format, date display,
+and appearance save automatically. A green check and **Saved** appear beside the
+control for three seconds after a successful save. Your time settings
+affect profile and session timestamps. Each scheduled job keeps its own
+schedule and time zone.
 
 The default corner radius is **Small**. Choose **None** under **Customize
 appearance** for square corners. Saved radius preferences carry forward on
 upgrade.
 
-**Date Display** defaults to **Relative**, such as “2 days ago”. Choose
+**Date display** defaults to **Relative**, such as “2 days ago”. Choose
 **Exact** to show full dates and times throughout Citadel, including tables,
 activity sheets, resource details, and profile sections. Hover over a date
 to see its exact timestamp. Exact timestamps use your selected time zone and clock format;
@@ -59,7 +61,7 @@ before replacing or losing access to a device.
 
 ## Review active sessions
 
-Under **Security → Active Sessions**, expand **Manage active sessions** to review
+Under **Security → Active sessions**, expand **Manage active sessions** to review
 the browser/device description,
 IP address, last-seen time, and expiration. **Current** identifies this browser
 session. Shared networks or proxies can make several sessions show the same IP.

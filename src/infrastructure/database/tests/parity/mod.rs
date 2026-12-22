@@ -14,6 +14,7 @@ mod job_history;
 mod job_history_indexes;
 mod memory_breakdown;
 mod query_indexes;
+mod secret_providers;
 mod statistics_storage;
 mod workload_apply_baselines;
 

@@ -94,7 +94,7 @@ async fn list(
         &headers,
     )?;
     if script.is_some() {
-        credentials.retain(|c| c.scope.method != citadel_credentials::Method::VaultKvV2);
+        credentials.retain(|c| !c.scope.method.is_secret_provider());
     }
     let authorized = api_result(
         authorized_credentials(&state.identity, &principal, credentials).await,
@@ -146,7 +146,7 @@ async fn get(
             .map_err(credential_error),
         &headers,
     )?;
-    if script.is_some() && credential.scope.method == citadel_credentials::Method::VaultKvV2 {
+    if script.is_some() && credential.scope.method.is_secret_provider() {
         return api_result(Err(ApiError::NotFound), &headers);
     }
     let grant = api_result(
@@ -225,7 +225,7 @@ async fn create(
         }),
         &headers,
     )?;
-    if script.is_some() && matches!(input.method, CredentialMethod::VaultKvV2) {
+    if script.is_some() && citadel_credentials::Method::from(input.method).is_secret_provider() {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
     let credential = api_result(
@@ -241,7 +241,7 @@ async fn create(
         &headers,
     )?;
     publish(&state, credential.id);
-    if credential.scope.method == citadel_credentials::Method::VaultKvV2
+    if credential.scope.method.is_secret_provider()
         && let Some(hub) = &state.realtime
     {
         hub.publish_resource_change("Binding", Uuid::nil(), "secretDefinitionChanged");
@@ -308,7 +308,7 @@ async fn update(
         &headers,
     )?;
     publish(&state, credential.id);
-    if credential.scope.method == citadel_credentials::Method::VaultKvV2
+    if credential.scope.method.is_secret_provider()
         && let Some(hub) = &state.realtime
     {
         hub.publish_resource_change("Binding", Uuid::nil(), "secretDefinitionChanged");
@@ -387,6 +387,9 @@ async fn replace(
                         scope: citadel_credentials::Scope {
                             method: citadel_credentials::Method::VaultKvV2,
                             destination,
+                            project: None,
+                            environment: None,
+                            config: None,
                             mount_path: Some(mount),
                         },
                         material: material.map(Into::into),
@@ -413,7 +416,7 @@ async fn replace(
     };
     let credential = api_result(result.map_err(credential_error), &headers)?;
     publish(&state, credential.id);
-    if credential.scope.method == citadel_credentials::Method::VaultKvV2
+    if credential.scope.method.is_secret_provider()
         && let Some(hub) = &state.realtime
     {
         hub.publish_resource_change("Binding", Uuid::nil(), "secretDefinitionChanged");
@@ -497,7 +500,7 @@ async fn require_script_credential(
             .map_err(credential_error),
         headers,
     )?;
-    if credential.scope.method == citadel_credentials::Method::VaultKvV2 {
+    if credential.scope.method.is_secret_provider() {
         return api_result(Err(ApiError::NotFound), headers);
     }
     Ok(())
@@ -638,7 +641,7 @@ async fn test_credential(
             .map_err(credential_error),
         &headers,
     )?;
-    if value.scope.method == citadel_credentials::Method::VaultKvV2 {
+    if value.scope.method.is_secret_provider() {
         return api_result(
             Err(crate::api::error::ApiError::Validation(
                 "Use Test connection for a secret provider.".into(),

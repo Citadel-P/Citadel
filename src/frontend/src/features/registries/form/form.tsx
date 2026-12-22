@@ -1,4 +1,4 @@
-import { Activity, Folder, Globe, Users } from 'lucide-react';
+import { Activity, Globe } from 'lucide-react';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
 import { containsCredential } from '@/lib/form-drafts';
@@ -12,11 +12,12 @@ import {
   RegistryPatch,
 } from '@/api/generated/api.types';
 import {
+  FieldSegmentedControl,
   FormShell,
   defineField,
   defineSection,
+  defineGroupField,
   FieldInput,
-  FieldSelect,
   ItemSelector,
 } from '@/components/custom/form-builder';
 import { Constants } from '@/lib/constants';
@@ -162,30 +163,11 @@ export const RegistryForm = ({
       '': defineSection<RegistryInput>({
         title: '',
         items: [
-          defineField({
-            key: 'configuration.$type',
-            navigation: { icon: CitadelIcons.Registry },
-            label: 'Provider',
-            description: mode === 'add' ? 'Choose where your container images are hosted.' : undefined,
-            required: true,
-            disabled: mode === 'edit',
-            render: (value, set) => (
-              <RegistryKindSelector
-                value={value}
-                disabled={mode === 'edit'}
-                onChange={(v: RegistryKind) =>
-                  set({ configuration: registrySettings(v), authentication: undefined, registryHost: undefined })
-                }
-              />
-            ),
-          }),
           ...(mode === 'add'
             ? [
                 resourceDetails({
                   nameHint: 'Use a unique name with 3 to 64 letters, digits, hyphens or underscores.',
                   namePlaceholder: 'my-registry',
-                  descriptionHint: 'Describe what this registry is used for.',
-                  tagsHint: 'Optional tags for filtering and grouping this registry.',
                   disabled,
                   descriptionPlaceholder: 'Private images for production deployments',
                   validateName: (v) =>
@@ -214,80 +196,104 @@ export const RegistryForm = ({
       Destination: defineSection<RegistryInput>({
         title: 'Destination',
         items: [
-          ...(provider === RegistryKind.Custom
-            ? [
-                defineField<RegistryInput, 'registryHost'>({
-                  key: 'registryHost',
-                  navigation: { icon: Globe },
-                  label: 'Registry host',
-                  description: 'Enter the hostname and optional port. Leave out the scheme and repository path.',
-                  required: true,
-                  validate: (v) => {
-                    if (!v) return 'Enter a registry host';
-                    return containsCredential(v, 'registryHost')
-                      ? 'Remove embedded credentials and select a login below.'
-                      : null;
-                  },
-                  render: (v, set) => (
-                    <FieldInput
-                      placeholder="registry.example.com:5000"
-                      value={v ?? ''}
-                      onChange={(registryHost) => set({ registryHost, authentication: undefined })}
-                    />
-                  ),
-                }),
-              ]
-            : []),
-          defineField({
-            key: 'configuration.nameSpace',
-            navigation: { icon: Folder },
-            label: 'Namespace',
-            description: namespaceHints[provider].description,
-            required: provider !== RegistryKind.Custom,
-            validate: (v) => (provider !== RegistryKind.Custom && !v ? 'Enter the image namespace' : null),
-            render: (_, set) => (
-              <FieldInput
-                value={config.nameSpace ?? ''}
-                placeholder={
-                  config.$type === 'GitHub' && config.ownerKind === RegistryOwnerKind.User
-                    ? 'alex-dev'
-                    : namespaceHints[provider].placeholder
-                }
-                onChange={(nameSpace) =>
-                  set({
-                    configuration:
-                      config.$type === 'Custom'
-                        ? { ...config, nameSpace: nameSpace || undefined }
-                        : { ...config, nameSpace },
-                    authentication: undefined,
-                  })
-                }
-              />
-            ),
+          defineGroupField<RegistryInput>({
+            id: 'configuration.$type',
+            label: 'Registry',
+            navigation: { icon: CitadelIcons.Registry },
+            items: [
+              defineField({
+                key: 'configuration.$type',
+                label: 'Provider',
+                description: mode === 'add' ? 'Choose where your container images are hosted.' : undefined,
+                required: true,
+                disabled: mode === 'edit',
+                render: (value, set) => (
+                  <RegistryKindSelector
+                    value={value}
+                    disabled={mode === 'edit'}
+                    onChange={(v: RegistryKind) =>
+                      set({
+                        configuration: registrySettings(v),
+                        authentication: undefined,
+                        registryHost: undefined,
+                      })
+                    }
+                  />
+                ),
+              }),
+              defineField({
+                key: 'configuration.nameSpace',
+                label: 'Namespace',
+                description: namespaceHints[provider].description,
+                required: provider !== RegistryKind.Custom,
+                validate: (v) => (provider !== RegistryKind.Custom && !v ? 'Enter the image namespace' : null),
+                render: (_, set) => (
+                  <FieldInput
+                    value={config.nameSpace ?? ''}
+                    placeholder={
+                      config.$type === 'GitHub' && config.ownerKind === RegistryOwnerKind.User
+                        ? 'alex-dev'
+                        : namespaceHints[provider].placeholder
+                    }
+                    onChange={(nameSpace) =>
+                      set({
+                        configuration:
+                          config.$type === 'Custom'
+                            ? { ...config, nameSpace: nameSpace || undefined }
+                            : { ...config, nameSpace },
+                        authentication: undefined,
+                      })
+                    }
+                  />
+                ),
+              }),
+              ...(provider === RegistryKind.Custom
+                ? [
+                    defineField<RegistryInput, 'registryHost'>({
+                      key: 'registryHost',
+                      label: 'Registry host',
+                      description: 'Enter the hostname and optional port. Leave out the scheme and repository path.',
+                      required: true,
+                      validate: (v) => {
+                        if (!v) return 'Enter a registry host';
+                        return containsCredential(v, 'registryHost')
+                          ? 'Remove embedded credentials and select a login below.'
+                          : null;
+                      },
+                      render: (v, set) => (
+                        <FieldInput
+                          placeholder="registry.example.com:5000"
+                          value={v ?? ''}
+                          onChange={(registryHost) => set({ registryHost, authentication: undefined })}
+                        />
+                      ),
+                    }),
+                  ]
+                : []),
+              ...(config.$type === 'GitHub'
+                ? [
+                    defineField<RegistryInput, 'configuration'>({
+                      key: 'configuration',
+                      label: 'Owner type',
+                      description: 'Choose User for a personal account or Organization for a GitHub organization.',
+                      render: (_, set) => (
+                        <FieldSegmentedControl
+                          value={config.ownerKind}
+                          placeholder="Select owner type"
+                          options={Object.values(RegistryOwnerKind).map((value) => ({ value, label: value }))}
+                          onChange={(v) =>
+                            set({
+                              configuration: { ...config, ownerKind: v as RegistryOwnerKind },
+                              authentication: undefined,
+                            })
+                          }
+                        />
+                      ),
+                    }),
+                  ]
+                : []),
+            ],
           }),
-          ...(config.$type === 'GitHub'
-            ? [
-                defineField<RegistryInput, 'configuration'>({
-                  key: 'configuration',
-                  navigation: { icon: Users },
-                  label: 'Owner type',
-                  description: 'Choose User for a personal account or Organization for a GitHub organization.',
-                  render: (_, set) => (
-                    <FieldSelect
-                      value={config.ownerKind}
-                      placeholder="Select owner type"
-                      options={Object.values(RegistryOwnerKind).map((value) => ({ value, label: value }))}
-                      onChange={(v) =>
-                        set({
-                          configuration: { ...config, ownerKind: v as RegistryOwnerKind },
-                          authentication: undefined,
-                        })
-                      }
-                    />
-                  ),
-                }),
-              ]
-            : []),
           defineField({
             key: 'authentication',
             navigation: { icon: CitadelIcons.Credential },

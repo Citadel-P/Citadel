@@ -32,4 +32,4 @@ WITH envelopes AS (
     UNION ALL
     SELECT 16, id, lastappliedspec#>>'{Webhook,Secret}' FROM public.swarmservices WHERE lastappliedspec#>>'{Webhook,Secret}' IS NOT NULL
 )
-SELECT kind, id, envelope, (SELECT jsonb_build_array(method,destination,mountpath,materialrevision) FROM public.credentials c WHERE kind=3 AND c.id=envelopes.id) FROM envelopes;
+SELECT kind, id, envelope, (SELECT jsonb_build_array(method,destination,mountpath,materialrevision,to_jsonb(c)->>'providerproject',to_jsonb(c)->>'providerenvironment',to_jsonb(c)->>'providerconfig') FROM public.credentials c WHERE kind=3 AND c.id=envelopes.id) FROM envelopes;

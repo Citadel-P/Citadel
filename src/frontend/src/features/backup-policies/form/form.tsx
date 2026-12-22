@@ -24,6 +24,7 @@ import {
 } from '@/api/generated/api.types';
 import { ResourceSelectorField } from '@/components/custom/common';
 import {
+  FieldNumber,
   defineField,
   defineGroupField,
   defineSection,
@@ -275,8 +276,6 @@ export function BackupPolicyForm({
                 resourceDetails({
                   nameHint: 'Unique name for this backup policy.',
                   namePlaceholder: 'daily-citadel-backup',
-                  descriptionHint: 'Optional notes for operators.',
-                  tagsHint: 'Optional tags for filtering and grouping backup policies.',
                   disabled,
                   validateName: (value) => (!String(value ?? '').trim() ? 'Name is required' : null),
                 }),
@@ -298,7 +297,7 @@ export function BackupPolicyForm({
                 required: true,
                 disabled: isSourceLocked(resource),
                 render: (value, set) => (
-                  <div className="flex max-w-150 flex-col gap-2">
+                  <div className="flex max-w-2xl flex-col gap-2">
                     <ItemSelector
                       value={value ?? 'CitadelSystem'}
                       collection={availableSourceTypes}
@@ -532,7 +531,7 @@ export function BackupPolicyForm({
                 description: 'Backup repository where snapshots are stored.',
                 validate: (value) => (!value ? 'Backup repository is required' : repositoryCompatibilityMessage),
                 render: (value, set) => (
-                  <div className="flex max-w-150 flex-col gap-2">
+                  <div className="flex min-w-0 flex-col gap-2">
                     <ResourceSelectorField
                       targetType={LookupResourceType.BackupRepository}
                       selected={value}
@@ -555,8 +554,7 @@ export function BackupPolicyForm({
                 key: 'keepLastSuccessful',
                 label: 'Retention',
                 required: true,
-                description:
-                  'Number of successful runs to keep in this repository, including all snapshots from each run.',
+                description: 'Successful runs to keep, including every snapshot in each run.',
                 validate: (value) => {
                   const n = Number(value);
                   if (!Number.isInteger(n) || n < 1 || n > 1000) {
@@ -565,8 +563,8 @@ export function BackupPolicyForm({
                   return null;
                 },
                 render: (value, set) => (
-                  <FieldInput
-                    type="number"
+                  <FieldNumber
+                    stepper
                     min={1}
                     max={1000}
                     step={1}

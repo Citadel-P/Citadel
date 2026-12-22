@@ -1,7 +1,8 @@
 import { ChevronDown, CircleAlert } from 'lucide-react';
-import { type ComponentType, type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type ComponentType, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { statusIndicatorClass } from './status-tone';
+import './form-navigation.css';
 
 export type FormNavigationHint = {
   icon: ComponentType<{ className?: string }>;
@@ -45,16 +46,13 @@ function FormNavigationLink({ item, current, onSelect }: NavigationProps & { ite
       aria-description={count != null && count > 0 ? String(count) : undefined}
       aria-current={active ? 'location' : undefined}
       className={cn(
-        'relative flex min-h-(--control-height) w-full items-center gap-2 rounded-l-md py-1.5 pr-4 pl-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
-        active
-          ? 'font-medium text-sidebar-foreground after:absolute after:inset-y-1.5 after:right-0 after:w-0.5 after:rounded-full after:bg-primary/80'
-          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground',
+        'flex min-h-(--control-height) w-full items-center gap-2 rounded-md py-1.5 pr-2 pl-4 text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+        active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
       )}
       onClick={(event) => {
         event.preventDefault();
         onSelect(item.id, item.error);
       }}>
-      <FormNavigationIcon item={item} />
       <span className="min-w-0 flex-1 wrap-anywhere">{item.label}</span>
       {item.error ? (
         <span title="Needs attention" className="shrink-0 text-destructive">
@@ -76,8 +74,7 @@ function FormNavigationLink({ item, current, onSelect }: NavigationProps & { ite
   );
 }
 
-const heading =
-  'flex min-h-7 items-center pl-2.5 pr-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground';
+const heading = 'flex min-h-(--control-height) items-center py-1.5 pr-2 pl-4 text-sm font-medium text-foreground';
 
 function NavigationSection({ section, current, onSelect }: NavigationProps & { section: FormNavigationSection }) {
   const disclosure = useRef<HTMLDetailsElement>(null);
@@ -88,7 +85,7 @@ function NavigationSection({ section, current, onSelect }: NavigationProps & { s
   }, [active, hasError]);
 
   const links = (
-    <div className="flex flex-col gap-0.5">
+    <div className={section.title ? 'ml-3' : undefined}>
       {section.items.map((item) => (
         <FormNavigationLink key={item.id} item={item} current={current} onSelect={onSelect} />
       ))}
@@ -96,14 +93,11 @@ function NavigationSection({ section, current, onSelect }: NavigationProps & { s
   );
   if (section.key.toLowerCase() === 'advanced') {
     return (
-      <details
-        ref={disclosure}
-        open
-        className="group/section border-t border-sidebar-border pt-2 first:border-t-0 first:pt-0">
+      <details ref={disclosure} open className="group/section">
         <summary
           className={cn(
             heading,
-            'cursor-pointer list-none justify-between gap-1 rounded-md hover:bg-sidebar-accent focus-visible:outline-ring [&::-webkit-details-marker]:hidden',
+            'cursor-pointer list-none justify-between gap-1 rounded-md focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden',
           )}>
           {section.title}
           {hasError && (
@@ -129,6 +123,69 @@ function NavigationSection({ section, current, onSelect }: NavigationProps & { s
   );
 }
 
+// Follow the actual heading boundaries so wrapping, density and collapsed groups
+// all use the same path. Clip a second stroke to the current link as it moves.
+function NavigationRail({ current }: { current?: string }) {
+  const rail = useRef<SVGSVGElement>(null);
+  const [track, setTrack] = useState({ path: '', clip: '' });
+
+  useLayoutEffect(() => {
+    const content = rail.current!.parentElement!;
+    const list = content.parentElement!;
+    const measure = () => {
+      if (!list.clientHeight) return;
+      const origin = content.getBoundingClientRect().top;
+      const groups = content.querySelectorAll<HTMLElement>(':scope > div, :scope > details');
+      let path = 'M1.5 0';
+      groups.forEach((group, index) => {
+        const heading = group.querySelector(':scope > p, :scope > summary');
+        if (!heading) return;
+        const start = heading.getBoundingClientRect().bottom - origin;
+        const end = group.getBoundingClientRect().bottom - origin;
+        if (end - start < 12) return;
+        path += ` V${start - 6} c0 8 12 4 12 12`;
+        if (index < groups.length - 1) path += ` V${end - 6} c0 8 -12 4 -12 12`;
+      });
+      path += ` V${content.clientHeight}`;
+
+      const link = content.querySelector('[aria-current="location"]');
+      const active = link?.closest('details:not([open])')?.querySelector('summary') ?? link;
+      const rect = active?.getBoundingClientRect();
+      let clip = '';
+      if (rect?.height && rect.bottom <= origin + content.clientHeight + 1) {
+        // Keep both edges relative to the top as the group below grows or shrinks.
+        clip = `inset(${rect.top - origin + 5}px 0 calc(100% - ${rect.bottom - origin - 5}px) 0)`;
+        // Only scroll the navigation viewport, including while Advanced expands.
+        const bounds = list.getBoundingClientRect();
+        if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top;
+        else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom;
+      }
+      setTrack((previous) => (previous.path === path && previous.clip === clip ? previous : { path, clip }));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    observer.observe(content);
+    measure();
+    return () => observer.disconnect();
+  }, [current]);
+
+  return (
+    <svg
+      ref={rail}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 left-0 h-full w-4 fill-none [clip-path:inset(5px_0)]">
+      <path d={track.path} className="stroke-border" />
+      {track.clip && (
+        <path
+          d={track.path}
+          className="stroke-primary stroke-2 motion-safe:transition-[clip-path] motion-safe:duration-300 motion-safe:ease-out"
+          style={{ clipPath: track.clip }}
+        />
+      )}
+    </svg>
+  );
+}
+
 export function FormSidebar({
   title,
   sections,
@@ -142,45 +199,26 @@ export function FormSidebar({
   edit: boolean;
   children?: ReactNode;
 }) {
-  const nav = useRef<HTMLElement>(null);
-
-  // Only move the link list. scrollIntoView here would also move the form itself.
-  useLayoutEffect(() => {
-    const list = nav.current!;
-    const revealCurrent = () => {
-      const link = list.querySelector('[aria-current="location"]');
-      if (!link || !list.clientHeight) return;
-      const rect = link.getBoundingClientRect();
-      const bounds = list.getBoundingClientRect();
-      if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top;
-      else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom;
-    };
-    revealCurrent();
-    const observer = new ResizeObserver(revealCurrent);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [current]);
-
   return (
-    <aside className="hidden w-50 shrink-0 self-stretch border-r border-sidebar-border xl:block">
-      {/* Leave room for the page's bottom padding so the sticky panel stays below the edit tabs at scroll end. */}
+    <aside className="hidden w-54 shrink-0 self-stretch xl:block">
+      {/* Leave room for bottom padding and the floating Back to top button on the right. */}
       <div
         className={cn(
-          'sticky top-(--form-nav-top) -mr-px flex max-h-[calc(100dvh-var(--layout-header-height)-var(--form-nav-top)-var(--content-padding-y))] flex-col',
+          'sticky top-(--form-nav-top) flex max-h-[calc(100dvh-var(--layout-header-height)-var(--form-nav-top)-var(--content-padding-y)-3rem)] flex-col gap-3',
           edit ? '[--form-nav-top:3.75rem]' : '[--form-nav-top:0.75rem]',
         )}>
         <nav
-          ref={nav}
           aria-label={`${title ?? 'Form'} sections`}
-          className="scrollbar-transparent-track min-h-0 space-y-3 overflow-y-auto">
-          {sections.map((section) => (
-            <NavigationSection key={section.key} section={section} current={current} onSelect={onSelect} />
-          ))}
+          className="form-navigation scrollbar-transparent-track min-h-0 overflow-y-auto">
+          <div className="relative">
+            <NavigationRail current={current} />
+            {sections.map((section) => (
+              <NavigationSection key={section.key} section={section} current={current} onSelect={onSelect} />
+            ))}
+          </div>
         </nav>
         {children && (
-          <div
-            data-slot="form-sidebar-actions"
-            className="mt-3 mr-3 flex shrink-0 flex-col gap-2 border-t border-sidebar-border pt-3">
+          <div data-slot="form-sidebar-actions" className="flex shrink-0 flex-col gap-2 border-t pt-3">
             {children}
           </div>
         )}

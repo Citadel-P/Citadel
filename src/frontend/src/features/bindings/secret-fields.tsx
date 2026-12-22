@@ -1,4 +1,7 @@
+import { methodIcons } from '@/features/credentials/methods';
 import { useMutate } from '@/lib/hooks';
+import { ownsErrorFeedback } from '@/lib/action-feedback';
+import { notifyRequestError } from '@/lib/request-error';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -12,27 +15,43 @@ import {
 import { ResourceSelectorField } from '@/components/custom/common';
 import { LoaderCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { type ExternalSecretInput } from '@/api/generated/api.types';
-import { toExternalSecretTestInput } from '@/lib/resource-binding-input';
+import { useEffect, useRef } from 'react';
+import { type AuthorizedCredentialView } from '@/api/generated/api.types';
+import {
+  type ExternalDraft as ExternalSecretInput,
+  emptyReference,
+  isReferenceComplete,
+  toExternalSecretTestInput,
+} from '@/lib/resource-binding-input';
 export function useExternalSecretTest(
   input: ExternalSecretInput,
   target?: { scope: import('@/api/generated/api.types').ResourceBindingScope; resourceId: string },
+  sourceRevision?: number | string,
 ) {
-  const testExternalSecret = useMutate('testExternalSecret');
+  const testExternalSecret = useMutate('testExternalSecret', ownsErrorFeedback);
+  const revision = useRef(0);
+  useEffect(
+    () => () => {
+      revision.current++;
+    },
+    [input, target?.scope, target?.resourceId, sourceRevision],
+  );
   const onTest = async () => {
+    const attempt = ++revision.current;
     try {
       const result = await testExternalSecret.mutateAsync({
         query: target,
         data: toExternalSecretTestInput(input),
       });
 
+      if (attempt !== revision.current) return;
       if (result.data.success) {
         toast.success(result.data.message);
       } else {
         toast.error(result.data.message);
       }
-    } catch {
-      toast.error(testExternalSecret.validationErrors ?? 'Failed to test external secret');
+    } catch (error) {
+      if (attempt === revision.current) notifyRequestError(error, { title: 'Failed to test external secret' });
     }
   };
   return { onTest, isTesting: testExternalSecret.isPending };
@@ -50,26 +69,27 @@ export const EditExternalSecretDialog = ({
 }: {
   open: boolean;
   input: ExternalSecretInput;
-  providers: { id: string; name: string }[];
+  providers: (Pick<AuthorizedCredentialView, 'id' | 'name'> & Partial<AuthorizedCredentialView>)[];
   isPending: boolean;
   stale?: boolean;
   onOpenChange: (open: boolean) => void;
   onInputChange: (input: ExternalSecretInput | ((prev: ExternalSecretInput) => ExternalSecretInput)) => void;
   onSave: () => void;
 }) => {
-  const { isTesting, onTest } = useExternalSecretTest(input);
-  const canSave = Boolean(
-    input.name.trim() && input.credentialId && input.externalPath.trim() && input.externalKey.trim(),
+  const provider = providers.find((p) => p.id === input.credentialId);
+  const { isTesting, onTest } = useExternalSecretTest(
+    input,
+    undefined,
+    stale || !open ? undefined : provider?.rowVersion,
   );
+  const canSave = Boolean(input.name.trim() && provider && isReferenceComplete(input));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-137.5" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>Edit shared reference</DialogTitle>
-          <DialogDescription>
-            This changes the Vault or OpenBao reference for every consumer of this secret.
-          </DialogDescription>
+          <DialogDescription>This changes the provider reference for every consumer of this secret.</DialogDescription>
         </DialogHeader>
         {stale && (
           <p role="alert" className="text-sm text-destructive">
@@ -107,7 +127,7 @@ export const ExternalSecretFields = ({
 }: {
   inline?: boolean;
   input: ExternalSecretInput;
-  providers: { id: string; name: string }[];
+  providers: (Pick<AuthorizedCredentialView, 'id' | 'name'> & Partial<AuthorizedCredentialView>)[];
   onInputChange: (input: ExternalSecretInput | ((prev: ExternalSecretInput) => ExternalSecretInput)) => void;
 }) => (
   <div className="grid gap-4">
@@ -125,44 +145,71 @@ export const ExternalSecretFields = ({
           <ResourceSelectorField
             aria-label="Provider"
             items={providers}
+            getIcon={(item) => item.method && methodIcons[item.method]}
             selected={
               providers.find((provider) => provider.id === input.credentialId) ??
-              (input.credentialId ? { id: input.credentialId, name: input.credentialId } : undefined)
+              (input.credentialId ? { id: input.credentialId, name: 'Unavailable credential' } : undefined)
             }
             allowClear={false}
             disabled={providers.length === 0}
             placeholder={providers.length ? 'Select provider' : 'No providers'}
             searchPlaceholder="Search providers..."
-            onSelect={(provider) => provider && onInputChange((prev) => ({ ...prev, credentialId: provider.id }))}
+            onSelect={(provider) =>
+              provider &&
+              provider.id !== input.credentialId &&
+              onInputChange((prev) => ({
+                ...emptyReference(provider.id, providers.find((p) => p.id === provider.id)?.method),
+                name: prev.name,
+              }))
+            }
           />
           <span className="text-xs text-muted-foreground">
-            Manage connections in Credentials. The secret value is fetched only during apply.
+            Manage connections in Credentials. Testing access reads the secret without displaying its value.
           </span>
         </div>
       </>
     )}
-    <LabeledInput
-      label="Secret path"
-      value={input.externalPath}
-      onChange={(externalPath) => onInputChange((prev) => ({ ...prev, externalPath }))}
-      placeholder="apps/api/prod"
-      description="Path inside the selected mount. Do not include the mount name, /v1, or /data."
-    />
+    {providers
+      .filter((p) => p.id === input.credentialId)
+      .map((p) => (
+        <p className="text-xs text-muted-foreground break-all" key={p.id}>
+          {[p.destination, p.mountPath, p.project, p.environment, p.config].filter(Boolean).join(' · ')}
+        </p>
+      ))}
+    {input.method !== 'Doppler' && (
+      <LabeledInput
+        label={input.method === 'Infisical' ? 'Folder' : 'Secret path'}
+        value={input.externalPath}
+        onChange={(externalPath) => onInputChange((prev) => ({ ...prev, externalPath }))}
+        placeholder={input.method === 'Infisical' ? '/' : 'apps/api/prod'}
+        description={
+          input.method === 'Infisical'
+            ? 'Absolute folder. Use / for the root.'
+            : 'Path inside the selected mount. Do not include the mount name, /v1, or /data.'
+        }
+      />
+    )}
     <LabeledInput
       label="Secret key"
       value={input.externalKey}
       onChange={(externalKey) => onInputChange((prev) => ({ ...prev, externalKey }))}
       placeholder="api_key"
-      description="Field name inside the Vault secret data object."
+      description={
+        input.method === 'VaultKvV2'
+          ? 'Field name inside the Vault secret data object.'
+          : 'Exact, case-sensitive provider key.'
+      }
     />
-    <LabeledInput
-      label="Version"
-      type="number"
-      value={input.externalVersion?.toString() ?? ''}
-      onChange={(value) => onInputChange((prev) => ({ ...prev, externalVersion: value ? Number(value) : null }))}
-      placeholder="Latest"
-      description="Leave empty to resolve the latest version."
-    />
+    {input.method === 'VaultKvV2' && (
+      <LabeledInput
+        label="Version"
+        type="number"
+        value={input.externalVersion?.toString() ?? ''}
+        onChange={(value) => onInputChange((prev) => ({ ...prev, externalVersion: value ? Number(value) : null }))}
+        placeholder="Latest"
+        description="Leave empty to resolve the latest version."
+      />
+    )}
   </div>
 );
 

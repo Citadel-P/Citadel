@@ -39,14 +39,9 @@ impl SecretService {
         &self,
         scope: SecretUseScope,
         id: Uuid,
-    ) -> Result<(VaultReference, String), BindingError> {
+    ) -> Result<(ExternalReference, String), BindingError> {
         let item = self.store.secret_definition(id, scope).await?;
-        let reference = VaultReference {
-            credential_id: item.credential_id.ok_or(BindingError::NotFound)?,
-            external_path: item.external_path.ok_or(BindingError::NotFound)?,
-            external_key: item.external_key.ok_or(BindingError::NotFound)?,
-            external_version: item.external_version,
-        };
+        let reference = item.reference()?;
         Ok((reference, item.revision))
     }
 
@@ -64,7 +59,7 @@ impl SecretService {
 
     pub async fn test_external_secret(
         &self,
-        input: VaultReference,
+        input: ExternalReference,
     ) -> Result<SecretTestResult, BindingError> {
         self.provider_tester
             .as_ref()

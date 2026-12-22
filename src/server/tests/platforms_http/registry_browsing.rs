@@ -86,6 +86,9 @@ async fn registry_browsing_authorizes_before_using_credentials_and_maps_existing
                     description: None,
                     tag_ids: vec![],
                     scope: citadel_credentials::Scope {
+                        project: None,
+                        environment: None,
+                        config: None,
                         mount_path: None,
                         method: if id == docker {
                             citadel_credentials::Method::DockerHub

@@ -100,7 +100,7 @@ export function useMutate<TResource extends KnownResourceName>(
       try {
         return await invokeResource<TResource>(apiClient, resource, variables);
       } catch (error) {
-        notifyRequestError(error);
+        if (!options?.meta?.suppressErrorToast) notifyRequestError(error);
         throw error;
       }
     },

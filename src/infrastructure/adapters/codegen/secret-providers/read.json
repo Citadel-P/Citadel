@@ -1,0 +1,176 @@
+{
+  "method": "get",
+  "openapi": "3.0.3",
+  "operationId": "getSecretByNameV4",
+  "path": "/api/v4/secrets/{secretName}",
+  "response": {
+    "additionalProperties": false,
+    "properties": {
+      "secret": {
+        "additionalProperties": false,
+        "properties": {
+          "_id": {
+            "type": "string"
+          },
+          "actor": {
+            "additionalProperties": false,
+            "nullable": true,
+            "properties": {
+              "actorId": {
+                "nullable": true,
+                "type": "string"
+              },
+              "actorType": {
+                "nullable": true,
+                "type": "string"
+              },
+              "groupId": {
+                "nullable": true,
+                "type": "string"
+              },
+              "membershipId": {
+                "nullable": true,
+                "type": "string"
+              },
+              "name": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isRotatedSecret": {
+            "type": "boolean"
+          },
+          "rotationId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "secretComment": {
+            "type": "string"
+          },
+          "secretKey": {
+            "type": "string"
+          },
+          "secretMetadata": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "isEncrypted": {
+                  "type": "boolean"
+                },
+                "key": {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "value": {
+                  "maxLength": 1020,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "secretPath": {
+            "type": "string"
+          },
+          "secretReminderNote": {
+            "nullable": true,
+            "type": "string"
+          },
+          "secretReminderRepeatDays": {
+            "nullable": true,
+            "type": "number"
+          },
+          "secretValue": {
+            "type": "string"
+          },
+          "secretValueHidden": {
+            "type": "boolean"
+          },
+          "skipMultilineEncoding": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "tags": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "color": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "_id",
+          "workspace",
+          "environment",
+          "version",
+          "type",
+          "secretKey",
+          "secretValue",
+          "secretComment",
+          "createdAt",
+          "updatedAt",
+          "secretValueHidden",
+          "secretPath"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "secret"
+    ],
+    "type": "object"
+  }
+}

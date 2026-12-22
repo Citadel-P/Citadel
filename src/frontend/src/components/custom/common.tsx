@@ -179,6 +179,12 @@ const getLookupResourceName = (type: LookupResourceType | undefined) => {
     : 'Resources';
 };
 
+type SelectorIcon = React.ComponentType<{ className?: string }>;
+
+function ResourceSelectorIcon({ icon: Icon, className }: { icon?: SelectorIcon; className?: string }) {
+  return Icon ? <Icon aria-hidden className={cn('size-4 shrink-0', className)} /> : null;
+}
+
 export function ResourceSelectorField<T extends { id: string; name: string }>({
   id,
   'aria-label': ariaLabel,
@@ -188,6 +194,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   onSelect,
   items: providedItems,
   renderItem,
+  getIcon,
   disabled,
   align = 'start',
   placeholder,
@@ -210,6 +217,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   selected?: T | string | undefined;
   onSelect?: (item: T | undefined) => void;
   renderItem?: (item: T) => ReactNode;
+  getIcon?: (item: T) => SelectorIcon | undefined;
   disabled?: boolean;
   align?: 'start' | 'center' | 'end';
   placeholder?: string;
@@ -311,6 +319,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
             'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
             className,
           )}>
+          {selectedItem && getIcon && <ResourceSelectorIcon icon={getIcon(selectedItem)} />}
           <span className="min-w-0 flex-1 truncate text-left" title={defaultDisplay(selectedItem)}>
             {defaultDisplay(selectedItem) ?? placeholder}
           </span>
@@ -362,6 +371,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
                       value={item.id}
                       onSelect={() => handleSelect(item)}
                       className="flex items-start justify-between cursor-pointer my-0.5 px-2 py-2 rounded-sm">
+                      {getIcon && <ResourceSelectorIcon icon={getIcon(item)} className="mt-0.5" />}
                       <div className="min-w-0 flex-1">{renderItem?.(item) ?? <span>{defaultDisplay(item)}</span>}</div>
                       <Check className={cn('h-4 w-4 transition-opacity', isSelected ? 'opacity-100' : 'opacity-0')} />
                     </CommandItem>
@@ -1109,6 +1119,7 @@ export function SelectField({
   selectableLabel = true,
   className,
   triggerClassName,
+  'aria-label': ariaLabel,
   disabled,
 }: {
   value: string;
@@ -1120,12 +1131,13 @@ export function SelectField({
   selectableLabel?: boolean;
   className?: string;
   triggerClassName?: string;
+  'aria-label'?: string;
   disabled?: boolean;
 }) {
   return (
     <div className={cn('min-w-50', className)}>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger className={cn('w-full', triggerClassName)}>
+        <SelectTrigger aria-label={ariaLabel} className={cn('w-full', triggerClassName)}>
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
