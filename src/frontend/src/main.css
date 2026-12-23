@@ -475,6 +475,16 @@
   }
 }
 
+/* The form and its loading skeleton reserve the same inset for section icons. */
+@utility resource-form-surface {
+  @apply rounded-lg border bg-sidebar p-3 pl-8;
+
+  @variant sm {
+    padding: var(--surface-padding);
+    padding-left: calc(var(--surface-padding) + 1.5rem);
+  }
+}
+
 @utility surface-form-controls {
   & :is([data-slot='input'], [data-slot='textarea'], button[role='combobox']):not([data-slot='field-number'] > input) {
     &:enabled:not([readonly], [aria-disabled='true']) {

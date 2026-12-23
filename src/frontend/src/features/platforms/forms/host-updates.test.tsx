@@ -58,6 +58,63 @@ it('links to host setup when Citadel has no package check', async () => {
 
 const failed = { unavailable: true, checking: false, total: 0, packages: [] };
 
+it('distinguishes ordinary updates from security alerts and filters the displayed packages', async () => {
+  const time = new Date().toISOString();
+  const packages = Array.from({ length: 8 }, (_, i) => ({
+    name: i ? `package-${i}` : 'linux-headers',
+    architecture: 'amd64',
+    version: '1.2',
+    classification: i ? 'Bug fix' : 'New install',
+  }));
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        checking: false,
+        unavailable: false,
+        total: packages.length,
+        securityCount: 0,
+        queriedAt: time,
+        refreshedAt: time,
+        packages,
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<HostUpdates />);
+  expect(await screen.findByText('0 security updates')).toBeVisible();
+  expect(screen.getByText('8 updates available')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'How host update alerts work' }));
+  expect(screen.getByRole('dialog', { name: 'Host update alerts' })).toHaveTextContent('12 hours');
+  await user.keyboard('{Escape}');
+  const search = screen.getByRole('searchbox', { name: 'Filter displayed packages' });
+  await user.type(search, 'Security');
+  expect(await screen.findByText('No matching packages in this list.')).toBeVisible();
+  await user.clear(search);
+  await user.type(search, 'LINUX');
+  expect(await screen.findByText('linux-headers')).toBeVisible();
+  expect(screen.queryByText('package-1')).toBeNull();
+  expect(screen.getByText('8 updates available')).toBeVisible();
+});
+
+it('uses the full security count even when the displayed package list is capped', async () => {
+  const time = new Date().toISOString();
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        checking: false,
+        unavailable: false,
+        total: 120,
+        securityCount: 101,
+        queriedAt: time,
+        refreshedAt: time,
+        packages: [{ name: 'openssl', version: '3.0', architecture: 'amd64', classification: 'Security' }],
+      }),
+    ),
+  );
+  renderCitadel(<HostUpdates />);
+  expect(await screen.findByText('101 security updates')).toBeVisible();
+  expect(screen.getByText('Showing 1 of 120 available updates.')).toBeVisible();
+});
+
 it('explains a failed first check without claiming PackageKit is missing', async () => {
   server.use(http.get(endpoint, () => HttpResponse.json(failed)));
   renderCitadel(<HostUpdates canCheck />);
@@ -98,6 +155,7 @@ it('retains the last package list and highlights security updates after a failed
   );
   renderCitadel(<HostUpdates />);
   expect(await screen.findByText('Last known')).toBeVisible();
+  expect(screen.getByText('Security count unavailable')).toBeVisible();
   expect(screen.getByText('Last successful check')).toBeVisible();
   expect(screen.getByText('openssl')).toBeVisible();
   expect(screen.getByText('Security')).toBeVisible();

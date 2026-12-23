@@ -10472,6 +10472,15 @@
               "null"
             ]
           },
+          "securityCount": {
+            "description": "Security updates in the full PackageKit result, including packages beyond the display limit.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "total": {
             "format": "int32",
             "minimum": 0,

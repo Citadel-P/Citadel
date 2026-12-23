@@ -33,6 +33,7 @@ import {
   ItemSelector,
 } from '@/components/custom/form-builder';
 import { normalizeRunWebhook } from '@/components/custom/run-webhook';
+import { useBackupSourcePreview } from '../hooks/useBackupSourcePreview';
 import { WorkloadSourcePreview } from './workload-source-preview';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { byteTransform } from '@/lib/bytes.helper';
@@ -42,7 +43,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { backupReturnPath, backupSourceFromSearch } from '../navigation';
 import { invalidatePolicyCoverage, sourceKey } from '../coverage';
-import { useBackupRepositoriesGroup } from '@/features/backup-repositories/hooks/useBackupRepositoriesGroup';
 
 export type BackupPolicyFormValue = Omit<BackupPolicyInput, 'runAsActorId'> & {
   id?: string;
@@ -52,7 +52,7 @@ export type BackupPolicyFormValue = Omit<BackupPolicyInput, 'runAsActorId'> & {
   tagIds?: string[] | null;
 };
 
-const EMPTY_BACKUP_REPOSITORIES: BackupRepositoryView[] = [];
+export type BackupPolicyDetails = BackupPolicyView & { repositories?: BackupRepositoryView[] };
 
 const sourceTypes = {
   Deployment: {
@@ -158,9 +158,11 @@ export function BackupPolicyForm({
   resource,
   disabled,
   metadataChanged,
+  repositories = resource?.repositories,
 }: {
   mode: 'add' | 'edit';
-  resource?: BackupPolicyView;
+  resource?: BackupPolicyDetails;
+  repositories?: BackupRepositoryView[];
   disabled?: boolean;
   metadataChanged?: boolean;
 }) {
@@ -173,7 +175,7 @@ export function BackupPolicyForm({
   const reconcile = useReconcileBackupPolicy();
   const createPolicy = useMutate('createBackupPolicy', { onSuccess: () => reconcile() });
   const updatePolicy = useMutate('updateBackupPolicy', { onSuccess: (_, { id }) => reconcile(id) });
-  const [update, setUpdate] = useState<Partial<BackupPolicyFormValue>>({});
+  const [draft, setUpdate] = useState<Partial<BackupPolicyFormValue>>({});
   const { data: profileResponse } = useRead('getCurrentProfile');
   const isAdministrator = profileResponse?.data.authorization.isAdministrator === true;
   const availableSourceTypes = mode === 'add' && !isAdministrator ? applicationSourceTypes : sourceTypes;
@@ -185,6 +187,25 @@ export function BackupPolicyForm({
     if (mode === 'add' && !isAdministrator) value.source = createSource('Deployment');
     return initialSource ? { ...value, source: initialSource } : value;
   }, [resource, initialSource, mode, isAdministrator]);
+  const locked = Boolean(resource?.firstSuccessfulRunAt);
+  // A run can lock the saved targets while the editor still has an unsaved selection.
+  const update = useMemo(() => {
+    if (!locked) return draft;
+    const next = { ...draft };
+    delete next.backupRepositoryId;
+    delete next.source;
+    if (
+      original.source.$type === 'DockerVolume' &&
+      original.source.consistency === VolumeBackupConsistency.StopAttachedContainers &&
+      draft.source &&
+      Object.keys(draft.source).length === 1 &&
+      'consistency' in draft.source &&
+      draft.source.consistency === VolumeBackupConsistency.Live
+    ) {
+      next.source = draft.source;
+    }
+    return next;
+  }, [draft, locked, original.source]);
   const currentSource = useMemo(() => mergeSource(original.source, update.source), [original.source, update.source]);
   const currentSourceType = currentSource.$type ?? 'CitadelSystem';
   const currentScheduleEnabled = update.scheduleEnabled ?? original.scheduleEnabled;
@@ -192,51 +213,32 @@ export function BackupPolicyForm({
     currentSource.$type === 'DockerVolume' || currentSource.$type === 'BindMount'
       ? String(currentSource.platformId ?? '')
       : '';
-  const currentStackId = currentSource.$type === 'Stack' ? currentSource.stackId : '';
-  const currentDeploymentId = currentSource.$type === 'Deployment' ? currentSource.deploymentId : '';
-  const currentSwarmServiceId = currentSource.$type === 'SwarmService' ? currentSource.swarmServiceId : '';
   const volumeListArgs = useMemo(() => ({ platformId: currentPlatformId, query: {} }), [currentPlatformId]);
   const volumeList = useRead('listVolumes', volumeListArgs, {
-    enabled: currentSourceType === 'DockerVolume' && Boolean(currentPlatformId),
+    enabled: !locked && currentSourceType === 'DockerVolume' && Boolean(currentPlatformId),
   });
-  const stackPreviewArgs = useMemo(() => ({ stackId: currentStackId }), [currentStackId]);
-  const stackPreview = useRead('getStackBackupSourcePreview', stackPreviewArgs, {
-    enabled: currentSourceType === 'Stack' && Boolean(currentStackId),
-  });
-  const deploymentPreviewArgs = useMemo(() => ({ deploymentId: currentDeploymentId }), [currentDeploymentId]);
-  const deploymentPreview = useRead('getDeploymentBackupSourcePreview', deploymentPreviewArgs, {
-    enabled: currentSourceType === 'Deployment' && Boolean(currentDeploymentId),
-  });
-  const swarmServicePreviewArgs = useMemo(() => ({ id: currentSwarmServiceId }), [currentSwarmServiceId]);
-  const swarmServicePreview = useRead('getSwarmServiceBackupSourcePreview', swarmServicePreviewArgs, {
-    enabled: currentSourceType === 'SwarmService' && Boolean(currentSwarmServiceId),
-  });
-  const backupRepositories = useBackupRepositoriesGroup();
   const currentBackupRepositoryId = update.backupRepositoryId ?? original.backupRepositoryId;
-  const repositories = backupRepositories.repositories ?? EMPTY_BACKUP_REPOSITORIES;
   const selectedRepository = useMemo(
-    () => repositories.find((repository) => repository.id === currentBackupRepositoryId),
+    () => repositories?.find((repository) => repository.id === currentBackupRepositoryId),
     [repositories, currentBackupRepositoryId],
   );
   const workload =
     currentSourceType === 'Stack' || currentSourceType === 'Deployment' || currentSourceType === 'SwarmService'
       ? workloadSources[currentSourceType]
       : undefined;
-  const preview =
-    workload &&
-    { Stack: stackPreview, Deployment: deploymentPreview, SwarmService: swarmServicePreview }[workload.kind];
-  const previewData = preview?.data?.data;
-  const previewLoading = Boolean(preview?.isLoading || preview?.isFetching);
+  const { preview: previewData, isLoading: previewLoading } = useBackupSourcePreview(currentSource);
   const currentSourcePlatformId =
     currentSourceType === 'DockerVolume' || currentSourceType === 'BindMount'
       ? currentPlatformId
       : previewData?.platformId;
   const sourcePlatformArgs = useMemo(() => ({ id: currentSourcePlatformId ?? '' }), [currentSourcePlatformId]);
   const sourcePlatform = useRead('getPlatfom', sourcePlatformArgs, { enabled: Boolean(currentSourcePlatformId) });
-  const isSwarmSourcePlatform = sourcePlatform.data?.data.type === PlatformType.DockerSwarm;
+  const isSwarmSourcePlatform =
+    sourcePlatform.data?.data.type === PlatformType.DockerSwarm ||
+    (locked && 'dockerNodeId' in currentSource && Boolean(currentSource.dockerNodeId));
   const bindNodesArgs = useMemo(() => ({ platformId: currentPlatformId }), [currentPlatformId]);
   const bindNodes = useRead('listSwarmNodes', bindNodesArgs, {
-    enabled: currentSourceType === 'BindMount' && Boolean(currentPlatformId) && isSwarmSourcePlatform,
+    enabled: !locked && currentSourceType === 'BindMount' && Boolean(currentPlatformId) && isSwarmSourcePlatform,
   });
   const repositoryCompatibilityMessage = getRepositoryCompatibilityMessage(
     currentSourceType,
@@ -266,9 +268,73 @@ export function BackupPolicyForm({
     onRefresh: refreshData,
   });
 
-  const schema = useMemo(
-    () => ({
-      Config: defineSection<BackupPolicyFormValue>({
+  const schema = useMemo(() => {
+    const retention = defineField<BackupPolicyFormValue, 'keepLastSuccessful'>({
+      key: 'keepLastSuccessful',
+      label: 'Retention',
+      required: true,
+      inlineDescription: true,
+      description: 'Successful runs to keep, including every snapshot in each run.',
+      validate: (value) => {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1 || n > 1000) {
+          return 'Retention must be a whole number between 1 and 1,000 runs';
+        }
+        return null;
+      },
+      render: (value, set) => (
+        <FieldNumber
+          stepper
+          min={1}
+          max={1000}
+          step={1}
+          value={value ?? ''}
+          disabled={disabled}
+          onChange={(keepLastSuccessful) => set({ keepLastSuccessful })}
+        />
+      ),
+    });
+    const consistency =
+      currentSourceType === 'DockerVolume' && !isSwarmSourcePlatform
+        ? [
+            defineField<BackupPolicyFormValue, 'source.consistency'>({
+              key: 'source.consistency',
+              label: 'Consistency',
+              required: true,
+              inlineDescription: true,
+              description: 'How Citadel handles containers that use the selected volume.',
+              render: (value, set) => (
+                <ItemSelector
+                  value={value ?? VolumeBackupConsistency.Live}
+                  collection={consistencyTypes}
+                  disabled={disabled}
+                  onChange={(consistency: VolumeBackupConsistency) => set({ source: { consistency } as any })}
+                />
+              ),
+            }),
+          ]
+        : [];
+    const offlineRecovery = currentSourceType === 'CitadelSystem' && (
+      <div className="flex items-start gap-2 rounded-sm border bg-muted/50 p-3">
+        <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0">
+          <div className="text-sm font-medium">Offline recovery</div>
+          <p className="text-xs text-muted-foreground">
+            The backup includes a PostgreSQL dump and keys managed in the data volume. The manifest lists external
+            settings by name only. Save external keys, including any custom Direct Agent signing key, separately. Stop
+            Citadel Core before restoring.
+          </p>
+        </div>
+      </div>
+    );
+    const compatibilityWarning = repositoryCompatibilityMessage && (
+      <div className="flex items-start gap-2 rounded-sm border border-status-warning-border bg-status-warning-subtle p-3 text-xs text-status-warning-foreground">
+        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+        <span>{repositoryCompatibilityMessage}</span>
+      </div>
+    );
+    const editableConfig = () =>
+      defineSection<BackupPolicyFormValue>({
         title: '',
         items: [
           ...(mode === 'add'
@@ -286,38 +352,21 @@ export function BackupPolicyForm({
             id: 'source',
             navigation: { icon: sourceTypes[currentSourceType].icon },
             label: 'Source',
-            description:
-              mode === 'edit' && resource?.firstSuccessfulRunAt
-                ? 'The source is locked after the first successful run.'
-                : undefined,
             items: [
               defineField<BackupPolicyFormValue, 'source.$type'>({
                 key: 'source.$type',
                 label: 'Back up',
                 required: true,
-                disabled: isSourceLocked(resource),
                 render: (value, set) => (
                   <div className="flex max-w-2xl flex-col gap-2">
                     <ItemSelector
                       value={value ?? 'CitadelSystem'}
                       collection={availableSourceTypes}
                       descriptionPlacement="below"
-                      disabled={disabled || isSourceLocked(resource)}
+                      disabled={disabled}
                       onChange={(nextType: BackupSourceSpec['$type']) => set({ source: createSource(nextType) })}
                     />
-                    {currentSourceType === 'CitadelSystem' && (
-                      <div className="flex items-start gap-2 rounded-sm border bg-muted/50 p-3">
-                        <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium">Offline recovery</div>
-                          <p className="text-xs text-muted-foreground">
-                            The backup includes a PostgreSQL dump and keys managed in the data volume. The manifest
-                            lists external settings by name only. Save external keys, including any custom Direct Agent
-                            signing key, separately. Stop Citadel Core before restoring.
-                          </p>
-                        </div>
-                      </div>
-                    )}
+                    {offlineRecovery}
                   </div>
                 ),
               }),
@@ -327,13 +376,12 @@ export function BackupPolicyForm({
                       key: 'source.platformId',
                       label: 'Platform',
                       required: true,
-                      disabled: isSourceLocked(resource),
                       description: 'Host whose filesystem contains the bind mount. Platform write access is required.',
                       render: (value, set) => (
                         <ResourceSelectorField
                           targetType={LookupResourceType.Platform}
                           selected={value}
-                          disabled={disabled || isSourceLocked(resource)}
+                          disabled={disabled}
                           placeholder="Select Platform"
                           onSelect={(platform: PlatformView | undefined) =>
                             set({
@@ -352,7 +400,6 @@ export function BackupPolicyForm({
                       key: 'source.hostPath',
                       label: 'Host path',
                       required: true,
-                      disabled: isSourceLocked(resource),
                       description:
                         'Existing absolute Linux host file or directory, for example /srv/app/data. Backups run live. Nested mounts, tmpfs and container layers are excluded.',
                       validate: (value) =>
@@ -362,7 +409,7 @@ export function BackupPolicyForm({
                       render: (value, set) => (
                         <FieldInput
                           value={value ?? ''}
-                          disabled={disabled || isSourceLocked(resource)}
+                          disabled={disabled}
                           placeholder="/srv/app/data"
                           onChange={(hostPath) => set({ source: { hostPath } as any })}
                         />
@@ -374,7 +421,6 @@ export function BackupPolicyForm({
                             key: 'source.dockerNodeId',
                             label: 'Swarm Node',
                             required: true,
-                            disabled: isSourceLocked(resource),
                             description:
                               'The path is backed up only on this Node. The policy does not follow rescheduled tasks.',
                             validate: (value) => (value ? null : 'Select the Node that owns this path.'),
@@ -388,7 +434,7 @@ export function BackupPolicyForm({
                                     .map((node) => ({ id: node.id, name: node.hostname || node.id }))}
                                   selected={value ? { id: value, name: selectedNode?.hostname || value } : undefined}
                                   allowClear={false}
-                                  disabled={disabled || isSourceLocked(resource) || bindNodes.isLoading}
+                                  disabled={disabled || bindNodes.isLoading}
                                   placeholder={bindNodes.isLoading ? 'Loading Nodes...' : 'Select a Node'}
                                   searchPlaceholder="Search Nodes..."
                                   onSelect={(node) => set({ source: { dockerNodeId: node?.id ?? null } as any })}
@@ -406,14 +452,13 @@ export function BackupPolicyForm({
                       key: 'source.platformId',
                       label: 'Platform',
                       required: true,
-                      disabled: isSourceLocked(resource),
                       inlineDescription: true,
                       description: 'Platform that owns the Docker volume.',
                       render: (value, set) => (
                         <ResourceSelectorField
                           targetType={LookupResourceType.Platform}
                           selected={value}
-                          disabled={disabled || isSourceLocked(resource)}
+                          disabled={disabled}
                           onSelect={(platform: PlatformView | undefined) =>
                             set((prev) => ({
                               source: {
@@ -436,7 +481,6 @@ export function BackupPolicyForm({
                       key: 'source.volumeName',
                       label: 'Volume',
                       required: true,
-                      disabled: isSourceLocked(resource),
                       inlineDescription: true,
                       description: 'Docker volume name to back up.',
                       validate: (value) =>
@@ -452,7 +496,7 @@ export function BackupPolicyForm({
                           volumes={volumeList.data?.data.volumes ?? []}
                           isLoading={volumeList.isLoading || volumeList.isFetching}
                           hasPlatform={Boolean(currentPlatformId)}
-                          disabled={disabled || isSourceLocked(resource) || !currentPlatformId}
+                          disabled={disabled || !currentPlatformId}
                           isSwarm={isSwarmSourcePlatform}
                           onChange={(volume) =>
                             set({
@@ -465,27 +509,7 @@ export function BackupPolicyForm({
                         />
                       ),
                     }),
-                    ...(!isSwarmSourcePlatform
-                      ? [
-                          defineField<BackupPolicyFormValue, 'source.consistency'>({
-                            key: 'source.consistency',
-                            label: 'Consistency',
-                            required: true,
-                            inlineDescription: true,
-                            description: 'How Citadel handles containers that use the selected volume.',
-                            render: (value, set) => (
-                              <ItemSelector
-                                value={value ?? VolumeBackupConsistency.Live}
-                                collection={consistencyTypes}
-                                disabled={disabled}
-                                onChange={(consistency: VolumeBackupConsistency) =>
-                                  set({ source: { consistency } as any })
-                                }
-                              />
-                            ),
-                          }),
-                        ]
-                      : []),
+                    ...consistency,
                   ]
                 : []),
               ...(workload
@@ -494,7 +518,6 @@ export function BackupPolicyForm({
                       key: workload.key,
                       label: workload.label,
                       required: true,
-                      disabled: isSourceLocked(resource),
                       description: workload.description,
                       validate: (value) => (!String(value ?? '').trim() ? workload.label + ' is required' : null),
                       render: (value, set) => (
@@ -502,7 +525,7 @@ export function BackupPolicyForm({
                           <ResourceSelectorField
                             targetType={LookupResourceType[workload.kind]}
                             selected={value}
-                            disabled={disabled || isSourceLocked(resource)}
+                            disabled={disabled}
                             onSelect={(selection: { id: string } | undefined) =>
                               set({ source: workload.create(selection?.id) })
                             }
@@ -529,7 +552,6 @@ export function BackupPolicyForm({
               defineField<BackupPolicyFormValue, 'backupRepositoryId'>({
                 key: 'backupRepositoryId',
                 label: 'Repository',
-                disabled: isSourceLocked(resource),
                 required: true,
                 inlineDescription: true,
                 description: 'Backup repository where snapshots are stored.',
@@ -539,77 +561,76 @@ export function BackupPolicyForm({
                     <ResourceSelectorField
                       targetType={LookupResourceType.BackupRepository}
                       selected={value}
-                      disabled={disabled || isSourceLocked(resource)}
+                      disabled={disabled}
                       onSelect={(repository: { id: string } | undefined) =>
                         set({ backupRepositoryId: repository?.id ?? '' })
                       }
                       placeholder="Select Backup Repository"
                     />
-                    {repositoryCompatibilityMessage && (
-                      <div className="flex items-start gap-2 rounded-sm border border-status-warning-border bg-status-warning-subtle p-3 text-xs text-status-warning-foreground">
-                        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                        <span>{repositoryCompatibilityMessage}</span>
-                      </div>
-                    )}
+                    {compatibilityWarning}
                   </div>
                 ),
               }),
-              defineField<BackupPolicyFormValue, 'keepLastSuccessful'>({
-                key: 'keepLastSuccessful',
-                label: 'Retention',
-                required: true,
-                inlineDescription: true,
-                description: 'Successful runs to keep, including every snapshot in each run.',
-                validate: (value) => {
-                  const n = Number(value);
-                  if (!Number.isInteger(n) || n < 1 || n > 1000) {
-                    return 'Retention must be a whole number between 1 and 1,000 runs';
-                  }
-                  return null;
-                },
-                render: (value, set) => (
-                  <FieldNumber
-                    stepper
-                    min={1}
-                    max={1000}
-                    step={1}
-                    value={value ?? ''}
-                    disabled={disabled}
-                    onChange={(keepLastSuccessful) => set({ keepLastSuccessful })}
-                  />
-                ),
-              }),
+              retention,
             ],
           }),
         ],
-      }),
+      });
+    return {
+      Config: locked
+        ? defineSection<BackupPolicyFormValue>({
+            title: '',
+            items: [
+              defineGroupField<BackupPolicyFormValue>({
+                id: 'backup-settings',
+                label: 'Backup settings',
+                navigation: { icon: CitadelIcons.BackupPolicy },
+                description:
+                  offlineRecovery || workload || compatibilityWarning ? (
+                    <div className="flex max-w-2xl flex-col gap-2">
+                      {offlineRecovery}
+                      {workload && (
+                        <WorkloadSourcePreview
+                          kind={workload.kind}
+                          preview={previewData}
+                          isLoading={previewLoading}
+                          hasSelection
+                        />
+                      )}
+                      {compatibilityWarning}
+                    </div>
+                  ) : undefined,
+                items: [...consistency, retention],
+              }),
+            ],
+          })
+        : editableConfig(),
       Execution: executionSection({ disabled }),
       Schedule: scheduleSection({ id, disabled, automatedOperationsEnabled, currentScheduleEnabled }),
-    }),
-    [
-      availableSourceTypes,
-      workload,
-      previewData,
-      previewLoading,
-      bindNodes.data?.data,
-      bindNodes.isLoading,
-      currentPlatformId,
-      currentScheduleEnabled,
-      currentSource,
-      automatedOperationsEnabled,
-      currentSourceType,
-      disabled,
-      id,
-      mode,
-      original.source,
-      isSwarmSourcePlatform,
-      repositoryCompatibilityMessage,
-      resource,
-      volumeList.data?.data,
-      volumeList.isFetching,
-      volumeList.isLoading,
-    ],
-  );
+    };
+  }, [
+    availableSourceTypes,
+    workload,
+    previewData,
+    previewLoading,
+    bindNodes.data?.data,
+    bindNodes.isLoading,
+    currentPlatformId,
+    currentScheduleEnabled,
+    currentSource,
+    automatedOperationsEnabled,
+    currentSourceType,
+    disabled,
+    id,
+    mode,
+    original.source,
+    isSwarmSourcePlatform,
+    repositoryCompatibilityMessage,
+    locked,
+    volumeList.data?.data,
+    volumeList.isFetching,
+    volumeList.isLoading,
+  ]);
 
   return (
     <FormShell
@@ -762,10 +783,6 @@ function createSource(kind: BackupSourceSpec['$type']): BackupSourceSpec {
     default:
       return workloadSources[kind].create();
   }
-}
-
-function isSourceLocked(resource?: BackupPolicyView) {
-  return Boolean(resource?.firstSuccessfulRunAt);
 }
 
 function getRepositoryCompatibilityMessage(

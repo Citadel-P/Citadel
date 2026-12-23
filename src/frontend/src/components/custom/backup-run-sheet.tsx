@@ -18,7 +18,7 @@ import type {
 } from '@/api/generated/api.types';
 import { SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { byteTransform } from '@/lib/bytes.helper';
-import { parseCitadelDate } from '@/lib/date-time';
+import { formatRunDuration, parseCitadelDate } from '@/lib/date-time';
 import { formatActivityEvent } from '@/lib/utils';
 import { AlertMessage } from './alert-message';
 import { readBackupOutput, type BackupOutput } from './backup-run-output';
@@ -118,13 +118,6 @@ function BackupProgress({
       )}
     </section>
   );
-}
-
-function duration(ms: number) {
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${Number(seconds.toFixed(1))}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${Math.floor(seconds % 60)}s`;
 }
 
 function Metric({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
@@ -254,7 +247,7 @@ export function BackupRunSheet({
             {time != null && (
               <span className="inline-flex items-center gap-1 border-l pl-3 tabular-nums">
                 <Clock aria-hidden className="size-3.5" />
-                {duration(time)}
+                {formatRunDuration(time)}
               </span>
             )}
           </SheetDescription>

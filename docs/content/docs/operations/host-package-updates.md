@@ -3,23 +3,43 @@ title: "Set up host update monitoring"
 description: "Connect PackageKit on a Linux Docker host to Citadel and verify the result in Platform Security."
 ---
 
-Use **Platform → Security → Host updates** to see which OS packages have updates available. Citadel refreshes package metadata and reports candidates. You choose when to install them through the host's package manager. See [Platform security](/resources/platforms/security) for workload protections and alerts.
+Citadel shows available OS updates under **Platforms → your Platform → Security → Host updates**. It refreshes package metadata and lists candidates. Install updates separately with the host's package manager.
 
 ## Choose the Docker setup
 
-Check **Security → Host & daemon → Rootless daemon** on the Platform you want to monitor. If it says **Unknown**, run `docker info --format '{{json .SecurityOptions}}'` against that same daemon. For Direct and Edge connections, check the Agent's host.
+Run these steps on the **Docker host you want to monitor**. For a Local Platform, use the Core host. For a Direct or Edge Platform, use the Agent host. The collector must use a local Docker Unix socket. For [managed Swarm workers](/resources/platforms/security#host-updates), use the per-node socket volume instead.
 
-- **Reported** or `name=rootless` in Docker's output — follow [Host updates with rootless Docker](/operations/host-package-updates-rootless).
-- **Rootful Docker** without user namespace remapping — continue below. If Docker reports `name=userns` alone, verify the collector's host UID and socket permissions before configuring the proxy. The UID examples below assume no remapping.
-- **Managed Swarm worker** — use the [per-node socket volume setup](/resources/platforms/security#host-updates).
+Check **Security → Host & daemon → Rootless daemon**. If it says **Reported**, go to [Host updates with rootless Docker](/operations/host-package-updates-rootless). Otherwise check the same daemon from the host. For a rootful [Quick start](/getting-started/quick-start#manual) installation, use the original root shell (`sudo -i`) for Docker and Compose commands.
 
-This example uses Ubuntu 24.04 or Debian 12 with systemd and the standard Citadel containers. Run the host steps on the machine that runs the Docker daemon. With Docker Desktop, PackageKit in a WSL distribution reports packages for that distribution, while the daemon runs in Docker Desktop's VM. Use a native Linux Docker host to test end to end.
+```bash
+docker info --format '{{json .SecurityOptions}}'
+```
+
+| Docker output | Next step |
+| --- | --- |
+| `name=rootless` | Follow the [rootless guide](/operations/host-package-updates-rootless). |
+| `name=userns` without `name=rootless` | Stop and review [Docker's UID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/). The permissions below assume no remapping. |
+| Neither | Continue with the rootful setup below. |
+
+These steps assume native Linux with systemd, the standard Citadel containers and Ubuntu 24.04, Ubuntu 26.04 or Debian 12. With Docker Desktop, PackageKit inside WSL reports packages for the WSL distribution while the daemon runs in Docker Desktop's VM.
 
 ## 1. Check PackageKit on the Docker host
 
 ```bash
-sudo apt-get update
-sudo apt-get install packagekit packagekit-tools xdg-dbus-proxy
+sudo apt-get update &&
+sudo apt-get install packagekit xdg-dbus-proxy
+```
+
+On **Ubuntu 26.04**, PackageKit includes `pkgcli`. The separate `packagekit-tools` package is unavailable.
+
+```bash
+pkgcli list-updates
+```
+
+On **Ubuntu 24.04 or Debian 12**, install the client separately.
+
+```bash
+sudo apt-get install packagekit-tools &&
 pkcon get-updates
 ```
 
@@ -27,13 +47,29 @@ Continue once the command lists available packages or reports that no updates ar
 
 ## 2. Expose a filtered D-Bus socket
 
-Run the proxy under the numeric UID the collector uses inside its container. The published Core drops privileges to UID **65532**. On a Core host, check `getent passwd 65532`. If the UID is unused, create a dedicated account for it. If it already belongs to a different service, review the identity mapping before proceeding.
+Choose the account for the container that checks this host. Install one proxy per host.
+
+| Platform | Proxy account | Next step |
+| --- | --- | --- |
+| Local | `citadel-packagekit` (UID `65532`) | [Create or verify the Core account](#core-account). |
+| Direct or Edge | `root` (UID `0`) | Skip the account and polkit steps. [Install the service](#proxy-service) with `User=root`. |
+
+### Core account
+
+Check both the account name and the numeric UID on the Docker host.
+
+```bash
+getent passwd 65532
+getent passwd citadel-packagekit
+```
+
+If both lookups identify the same dedicated account with UID `65532`, reuse it. Stop if the results disagree or the account belongs to another service. Create the account only if both lookups return nothing.
 
 ```bash
 sudo useradd --system --uid 65532 --no-create-home --shell /usr/sbin/nologin citadel-packagekit
 ```
 
-PackageKit may require authorization to refresh repository metadata without an interactive login. For this dedicated Core account, save the following as `/etc/polkit-1/rules.d/49-citadel-packagekit.rules`, owned by root. On a host running the standard rootful Agent, skip the account and polkit steps and use `User=root` in the unit below.
+Use `sudoedit /etc/polkit-1/rules.d/49-citadel-packagekit.rules` to save this root-owned rule. It lets the proxy account refresh repository metadata without an interactive prompt.
 
 ```js
 polkit.addRule(function(action, subject) {
@@ -44,9 +80,9 @@ polkit.addRule(function(action, subject) {
 });
 ```
 
-The following rootful service creates a private socket at `/run/citadel-packagekit/bus`. It allows Citadel to create a PackageKit transaction, set its hints, refresh metadata, query candidates, and receive change notifications. A read-only Docker mount controls filesystem writes. The proxy's method filter controls what the client can ask PackageKit to do. [D-Bus proxy filtering rules](https://manpages.debian.org/bookworm/xdg-dbus-proxy/xdg-dbus-proxy.1.en.html)
+### Proxy service
 
-Save this as `/etc/systemd/system/citadel-packagekit-proxy.service` on the host.
+Use `sudoedit /etc/systemd/system/citadel-packagekit-proxy.service` to save this unit. **For an Agent, change `User=citadel-packagekit` to `User=root`.** The [proxy filter](https://manpages.debian.org/bookworm/xdg-dbus-proxy/xdg-dbus-proxy.1.en.html) limits D-Bus requests to the operations used for monitoring. Keep the filter even with a read-only mount. Never point Citadel at the unfiltered host system bus.
 
 ```ini
 [Unit]
@@ -74,49 +110,88 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-Start the service and check that its socket exists.
+Start or restart the proxy. Wait for **PackageKit socket ready** before changing the container.
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now citadel-packagekit-proxy.service
-sudo test -S /run/citadel-packagekit/bus && echo "PackageKit socket ready"
+sudo systemctl daemon-reload &&
+sudo systemctl enable citadel-packagekit-proxy.service &&
+sudo systemctl restart citadel-packagekit-proxy.service &&
+sudo timeout 10 sh -c 'until test -S /run/citadel-packagekit/bus; do sleep 0.2; done' &&
+echo "PackageKit socket ready"
 ```
+
+If the socket is missing, check `sudo journalctl -b -u citadel-packagekit-proxy.service` and verify the service account.
 
 ## 3. Connect the Core or Agent
 
-**Local Platform.** The published Compose installation already mounts the Docker host at `/host`. Plan for a brief Core restart. Check that no update or recovery is active and save a private copy of the original installer inputs. Set this variable once in the installation's `.env`. Use the original directory, project and ordered Compose files. Verify that the local image tag still identifies the installed Core image before recreating it.
+Choose [Core](#local-platform) for a Local Platform or [the Agent](#direct-or-edge-agent) for a remote Platform.
+
+### Local Platform
+
+Plan a brief Core restart. Check that no update or recovery is active. Save private copies of `.env` and all Compose files. If you use in-app updates, [verify the previous registration](/getting-started/install#automatic-update-setup) before changing files. Resolve any earlier mismatch separately. A refresh accepts the entire configuration.
+
+The published Compose installation already mounts the Docker host at `/host`. Set this variable once in the installation's `.env`.
 
 ```dotenv
 CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/host/run/citadel-packagekit/bus
 ```
 
+Check the image before recreating Core. Run every Compose command from the installation directory with the original project and ordered files.
+
 ```bash
-docker compose config --quiet
-docker compose up -d --no-deps --no-build --pull never --wait server
+docker compose config --quiet &&
+docker compose config --images &&
+container=$(docker compose ps -q server) &&
+image=$(docker inspect --type container --format '{{.Config.Image}}' "${container:?No running Core}") &&
+docker inspect --type container --format 'Running  {{.Config.Image}} {{.Image}}' "$container" &&
+docker image inspect --format 'Local    {{.Id}}' "$image"
+```
+
+Continue only if the running Core reference appears in the Compose image list and the **Running** and **Local** image IDs match. A tag such as `latest` can point to a different local image even with `--pull never`.
+
+```bash
+docker compose up -d --no-deps --no-build --pull never --wait server &&
 docker compose exec -T --user 65532:0 server sh -c 'test -S /host/run/citadel-packagekit/bus && echo "Socket visible"'
 ```
 
-If this installation is already registered for in-app updates, [refresh and verify registration](/operations/upgrade-and-rollback#refresh-an-existing-registration) after changing `.env`. The update checks compare the running Core and installer files with the saved registration.
+Expect **Socket visible**. If in-app updates are registered, [refresh and verify registration](/operations/upgrade-and-rollback#refresh-an-existing-registration) now. A successful package check alone does not verify registration.
 
-**Direct or Edge Agent.** Configure the Agent on the remote Docker host. Add these options before the image name in its existing `docker run` command, then recreate the Agent with its existing connection settings, identity, and volumes.
+### Direct or Edge Agent
 
-```bash
+Recreate only the Agent on its Docker host. Keep its image, connection settings, mounts and identity. For an [enrolled Edge Agent](/operations/edge-agent#reconnects), preserve the original `/app/data` volume and key paths. Remove the spent enrollment token. Supplying a new token can reset the saved identity.
+
+If the Agent already mounts `/:/host:ro`, use the existing mount. Add this option before the image name in the original `docker run` command, or set the same variable in the Agent service's Compose `environment`.
+
+```text
+--env CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/host/run/citadel-packagekit/bus
+```
+
+If the Agent has **no** host root mount, expose only the proxy directory. Add these two options instead. For Compose, use the equivalent read-only bind and environment variable.
+
+```text
 --mount type=bind,src=/run/citadel-packagekit,dst=/run/citadel-packagekit,readonly \
 --env CITADEL_PACKAGEKIT_DBUS_ADDRESS=unix:path=/run/citadel-packagekit/bus
 ```
 
-For managed Swarm node Agents, use the [per-node socket volume setup](/resources/platforms/security#host-updates). Each worker reports its own host.
+For the directory bind, start the proxy before the Agent after a reboot. If the directory is missing, [Docker cannot start the bind mount](https://docs.docker.com/engine/storage/bind-mounts/). After recreation, substitute the Agent's container name and check the path configured above.
+
+```bash
+container=citadel-agent
+docker exec "$container" sh -c 'test -S "${CITADEL_PACKAGEKIT_DBUS_ADDRESS#unix:path=}" && echo "Socket visible"'
+```
 
 ## 4. Verify the result in Citadel
 
-Open **Platforms → your Platform → Security → Host updates**. The first check starts automatically. With Platform Write permission, you can also select **Check again** on an online Platform. Requests made during the one-minute cooldown are combined into one check.
+Open **Platforms → your Platform → Security → Host updates**. The collector checks automatically at startup and refreshes metadata every six hours. Opening the page shows the saved result. With Platform Write permission, select **Check again** to request a refresh while the Platform is online. Requests during the one-minute cooldown are combined.
 
-Wait for **Up to date** or a count of available updates **and** a **Last successful check** time after setup. **Last known** can retain an earlier timestamp after a failure. **Up to date** means the check succeeded and found no available updates. Packages marked **Security** are security updates reported by PackageKit.
+Look for **Up to date** or an available update count **and** a **Last successful check** time after setup. **Last known** can show an earlier result after a failure. Seeing the socket inside the container only confirms that the mount is visible.
+
+Packages marked **Security** are security updates reported by PackageKit. See [Platform security](/resources/platforms/security#host-updates) to configure alerts.
 
 | Panel message | What to check |
 | --- | --- |
 | **No package check recorded** | Verify that PackageKit is installed on the Docker host. Check that Core or the Agent has the configured socket address and can reach the proxy. |
-| **PackageKit check failed** | Run `pkcon get-updates` on the host. If that works, check the proxy service and socket permissions. Citadel cannot tell from a failed check alone whether PackageKit is missing. |
+| **PackageKit check failed** | Run `pkgcli list-updates` or `pkcon get-updates` on the host, as in step 1. If that works, check the proxy service and socket permissions. Citadel cannot tell from a failed check alone whether PackageKit is missing. |
 | **Host unreachable** | Restore the platform or node connection before retrying. |
 | **Node inventory is out of date** | Check the node’s last successful reconciliation. A reachable worker can still have stale inventory. |
 | **The node Agent is incompatible** | Update the node Agent to the version that matches Core. |

@@ -174,18 +174,24 @@ impl PackageMonitor {
         if let Ok(packages) = result
             && *refresh_valid
         {
-            view.total = packages.len() as u32;
-            view.security_count = Some(
-                packages
-                    .values()
-                    .filter(|p| p.classification.as_deref() == Some("Security"))
-                    .count() as u32,
-            );
-            view.packages = packages.into_values().take(DISPLAY).collect();
+            set_packages(view, packages);
             view.queried_at = Some(chrono::Utc::now());
         }
         self.changed.send_replace(());
     }
+}
+
+fn set_packages(view: &mut HostUpdates, packages: BTreeMap<String, HostPackage>) {
+    // Keep security fixes visible even when the alphabetical list exceeds the display limit.
+    let is_security = |p: &&HostPackage| p.classification.as_deref() == Some("Security");
+    let security = packages.values().filter(is_security);
+    view.total = packages.len() as u32;
+    view.security_count = Some(security.clone().count() as u32);
+    view.packages = security
+        .chain(packages.values().filter(|p| !is_security(p)))
+        .take(DISPLAY)
+        .cloned()
+        .collect();
 }
 
 async fn transaction(
@@ -270,6 +276,11 @@ fn candidate(
         6 => Some("Bug fix"),
         7 => Some("Important"),
         8 => Some("Security"),
+        26 => Some("Critical"),
+        27 => Some("New install"),
+        28 => Some("Removal"),
+        29 => Some("Obsolete"),
+        30 => Some("Downgrade"),
         _ => None,
     };
     let pkg = HostPackage {

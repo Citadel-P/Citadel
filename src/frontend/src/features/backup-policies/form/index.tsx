@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { activitiesTab, configTab, resourceActions } from '@/components/custom/resource-form-parts';
 import { History } from 'lucide-react';
 import { BackupPolicyView, ResourceControlState } from '@/api/generated/api.types';
@@ -7,11 +8,22 @@ import { hasCapability } from '@/lib/resource-capabilities';
 import { useBackupPolicyGroup } from '../hooks/useBackupPolicyGroup';
 import { RequiredFormComponents, RequiredFormFields } from '@/pages/types';
 import { BackupPolicyInfoActions } from '../actions';
-import { BackupPolicyForm } from './form';
+import { useBackupRepositoriesGroup } from '@/features/backup-repositories/hooks/useBackupRepositoriesGroup';
+import { canShowCachedResource } from '@/lib/request-error';
+import { BackupPolicySummary } from './backup-policy-summary';
+import { BackupPolicyForm, type BackupPolicyDetails } from './form';
 import { BackupPolicyRunsTab } from './runs';
 import { BackToResource } from './back-to-resource';
 
-type BackupPolicyFormResource = BackupPolicyView & RequiredFormFields;
+type BackupPolicyFormResource = BackupPolicyDetails & RequiredFormFields;
+
+function useReadableRepositories() {
+  const { repositories, error } = useBackupRepositoriesGroup();
+  return useMemo(
+    () => (canShowCachedResource(error) ? repositories?.filter((repo) => hasCapability(repo, 'canRead')) : undefined),
+    [repositories, error],
+  );
+}
 
 export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyFormResource> = {
   AddForm: {
@@ -19,7 +31,10 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
       title: 'Backup Policy',
     },
     Navigation: BackToResource,
-    Content: () => <BackupPolicyForm mode="add" />,
+    Content: function AddBackupPolicy() {
+      const repositories = useReadableRepositories();
+      return <BackupPolicyForm mode="add" repositories={repositories} />;
+    },
   },
   EditForm: {
     Navigation: BackToResource,
@@ -35,6 +50,7 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
           />
         );
       },
+      Footer: BackupPolicySummary,
       PrimaryAction: BackupPolicyInfoActions.run,
       ActionButtons: resourceActions(BackupPolicyInfoActions, ['edit']),
       Tags: ({ resource }) => (
@@ -59,7 +75,9 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
     ],
     useData(id: string) {
       const { data, isLoading, error, refetch, isFetching } = useBackupPolicyGroup(id);
-      return { error, refetch, isFetching, item: data?.data as BackupPolicyFormResource | undefined, isLoading };
+      const repositories = useReadableRepositories();
+      const item = useMemo(() => data?.data && { ...data.data, repositories }, [data, repositories]);
+      return { error, refetch, isFetching, item, isLoading };
     },
   },
 };

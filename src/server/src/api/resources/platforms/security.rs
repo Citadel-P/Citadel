@@ -99,6 +99,8 @@ pub struct HostUpdatesView {
     pub(crate) checking: bool,
     pub(crate) unavailable: bool,
     pub(crate) total: u32,
+    /// Security updates in the full PackageKit result, including packages beyond the display limit.
+    pub(crate) security_count: Option<u32>,
     pub(crate) refreshed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(crate) queried_at: Option<chrono::DateTime<chrono::Utc>>,
     pub(crate) packages: Vec<HostPackageView>,
@@ -124,6 +126,7 @@ impl From<HostUpdates> for HostUpdatesView {
             checking: v.checking,
             unavailable: v.unavailable,
             total: v.total,
+            security_count: v.security_count,
             queried_at: v.queried_at,
             refreshed_at: v.refreshed_at,
             packages: v
