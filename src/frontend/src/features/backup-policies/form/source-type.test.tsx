@@ -78,26 +78,27 @@ it('groups backup choices and updates the accessible scope description when sele
   expect(screen.getByRole('textbox', { name: 'Host path' })).toBeVisible();
 });
 
-it('keeps the source locked after a successful backup with its scope visible', () => {
-  renderCitadel(
-    <BackupPolicyForm
-      mode="edit"
-      resource={
-        {
-          id: 'policy',
-          source: { $type: 'Deployment', deploymentId: 'deployment' },
-          firstSuccessfulRunAt: '2026-10-13T12:00:00Z',
-        } as BackupPolicyView
-      }
-    />,
-    { groups: { realtimeTransport: 'None' } },
+it('replaces storage selectors with backup settings only after the first successful run', () => {
+  const resource = {
+    id: 'policy',
+    source: { $type: 'Deployment', deploymentId: 'deployment' },
+    keepLastSuccessful: 14,
+    latestRun: { status: 'Failed' },
+  } as BackupPolicyView;
+  const view = renderCitadel(<BackupPolicyForm mode="edit" resource={resource} />, {
+    groups: { realtimeTransport: 'None' },
+  });
+  expect(screen.getByRole('combobox', { name: 'Back up' })).toBeEnabled();
+  expect(screen.getByText('Select Backup Repository')).toBeVisible();
+
+  view.rerender(
+    <BackupPolicyForm mode="edit" resource={{ ...resource, firstSuccessfulRunAt: '2026-10-13T12:00:00Z' }} />,
   );
-  const trigger = screen.getByRole('combobox', { name: 'Back up' });
-  expect(trigger).toBeDisabled();
-  expect(trigger).toHaveTextContent('Deployment storage');
-  expect(trigger).toHaveAccessibleDescription(
-    'Back up declared named volumes and supported bind mounts discovered from this deployment. Host paths require platform write access.',
-  );
+  expect(screen.queryByRole('combobox', { name: 'Back up' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Select Backup Repository')).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Backup settings' })).toBeVisible();
+  expect(screen.getByText('Storage preview unavailable.')).toBeVisible();
+  expect(screen.getByRole('spinbutton', { name: 'Retention' })).toHaveValue(14);
 });
 
 it('lets a legacy policy switch to Live without unlocking its storage source', async () => {
@@ -120,7 +121,8 @@ it('lets a legacy policy switch to Live without unlocking its storage source', a
     />,
     { groups: { realtimeTransport: 'None' } },
   );
-  expect(screen.getByRole('combobox', { name: 'Back up' })).toBeDisabled();
+  expect(screen.queryByRole('combobox', { name: 'Back up' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Select a volume')).not.toBeInTheDocument();
   const consistency = screen.getByRole('combobox', { name: 'Consistency' });
   expect(consistency).toBeEnabled();
   await user.click(consistency);

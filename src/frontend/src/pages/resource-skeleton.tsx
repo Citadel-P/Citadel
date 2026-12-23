@@ -227,14 +227,14 @@ function FormSkeleton({
   startWithImage?: boolean;
   compactControl?: boolean;
 }) {
-  const section = 'pt-6 pb-4 first:pt-1 last:pb-0';
+  const section = 'pt-6 pb-4 first:pt-0 last:pb-0';
   return (
     <div className={cn('flex min-w-0 flex-col', add ? 'gap-6' : 'gap-(--section-gap)')}>
       <div className={cn('xl:hidden', add && 'rounded-lg border bg-sidebar p-3')}>
         <Skeleton className="h-(--control-height) w-full border" />
       </div>
       <div className="flex min-w-0 items-start gap-(--section-gap)">
-        <div className="min-w-0 flex-1 divide-y divide-border/50 pl-5 sm:pr-2 sm:pl-6">
+        <div className="resource-form-surface min-w-0 flex-1 divide-y divide-border/50">
           <div className={cn('space-y-2', section)}>
             <div className="flex flex-col items-start gap-2 py-1">
               <Skeleton className="h-3 w-16" />

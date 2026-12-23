@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { renderCitadel } from '@/test/render-citadel';
 import { BackupPolicyView } from '@/api/generated/api.types';
@@ -148,4 +148,34 @@ it('stays on the policy when saving edits with a return link', async () => {
   expect(screen.getByRole('button', { name: 'Save' })).toBeVisible();
   expect(screen.getByRole('link', { name: 'Back to Stack' })).toBeVisible();
   expect(screen.queryByText('Resource overview')).not.toBeInTheDocument();
+});
+
+it('drops pending target changes when a run locks the policy and keeps retention edits', async () => {
+  const resource = {
+    id: 'existing',
+    source: { $type: 'DockerVolume', platformId: 'platform', volumeName: 'data' },
+    backupRepositoryId: 'repository',
+    keepLastSuccessful: 14,
+  } as BackupPolicyView;
+  const form = (policy: BackupPolicyView) => (
+    <Routes>
+      <Route path="/backup-policies/edit/:id" element={<BackupPolicyForm mode="edit" resource={policy} />} />
+    </Routes>
+  );
+  const view = renderCitadel(form(resource), {
+    route: '/backup-policies/edit/existing',
+    groups: { realtimeTransport: 'None' },
+  });
+  act(() =>
+    captured.mock.lastCall?.[0].setUpdate({
+      source: { volumeName: 'other' },
+      backupRepositoryId: 'other-repo',
+      keepLastSuccessful: 8,
+    }),
+  );
+  view.rerender(form({ ...resource, firstSuccessfulRunAt: '2026-10-13T12:00:00Z' }));
+  const { update, original, onSave } = captured.mock.lastCall![0];
+  expect(update).toEqual({ keepLastSuccessful: 8 });
+  await act(async () => onSave({ ...original, ...update }));
+  expect(create).toHaveBeenCalledWith({ id: 'existing', data: { keepLastSuccessful: 8 } });
 });

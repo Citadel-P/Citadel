@@ -1,3 +1,4 @@
+import { previewWorkload } from '../hooks/useBackupSourcePreview';
 import type { BackupSourcePreview } from '@/api/generated/api.types';
 import { Badge } from '@/components/ui/badge';
 import { CitadelIcons } from '@/lib/icons';
@@ -34,15 +35,10 @@ export function WorkloadSourcePreview({
     );
   }
 
-  if (!preview) return null;
+  if (!preview) return <p className="text-xs text-muted-foreground">Storage preview unavailable.</p>;
   const includedVolumes = preview.volumes.filter((volume) => isWorkloadBackupVolume(kind, volume));
   const excludedCount = preview.volumes.length - includedVolumes.length;
-  const name =
-    'stackName' in preview
-      ? preview.stackName
-      : 'deploymentName' in preview
-        ? preview.deploymentName
-        : preview.swarmServiceName;
+  const { name } = previewWorkload(preview);
 
   return (
     <div className="rounded-sm border border-border/70 bg-muted/20 p-3">

@@ -4546,6 +4546,12 @@ export interface HostUpdatesView {
   /** @format date-time */
   refreshedAt?: string | null;
   /**
+   * Security updates in the full PackageKit result, including packages beyond the display limit.
+   * @format int32
+   * @min 0
+   */
+  securityCount?: number | null;
+  /**
    * @format int32
    * @min 0
    */

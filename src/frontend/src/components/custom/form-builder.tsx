@@ -940,7 +940,7 @@ function clearDraft(key: string, storage?: DraftStorage) {
 export const formEditorClass = 'my-0 overflow-hidden rounded-md border md:mx-0';
 
 const sectionHeadingClass = 'flex items-center text-md font-medium leading-5';
-const itemClass = 'group/form-section relative min-w-0 scroll-mt-22 pt-6 pb-4 first:pt-1 last:pb-0 xl:scroll-mt-20';
+const itemClass = 'group/form-section relative min-w-0 scroll-mt-22 pt-6 pb-4 first:pt-0 last:pb-0 xl:scroll-mt-20';
 
 function highlightSection(target: HTMLElement) {
   target.animate?.([{ offset: 0.2, backgroundColor: 'color-mix(in srgb, var(--primary) 6%, transparent)' }], {
@@ -1511,7 +1511,7 @@ export function FormShell<T>({
             const section = event.target.closest<HTMLElement>('[data-form-section-current]');
             if (section?.id && event.currentTarget.contains(section)) setSelectedNavigationId(section.id);
           }}
-          className="surface-form-controls @container/form flex min-w-0 flex-1 flex-col gap-8 pb-5 pl-5 sm:pr-2 sm:pl-6">
+          className="resource-form-surface surface-form-controls @container/form flex min-w-0 flex-1 flex-col gap-8">
           {sections.map((sectionKey) => {
             const section = schema[sectionKey];
 

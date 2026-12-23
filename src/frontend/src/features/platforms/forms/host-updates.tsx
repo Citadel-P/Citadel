@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { DetailSection } from '@/components/custom/resource-detail';
+import { SearchField } from '@/components/custom/search-field';
 import {
   ArrowUpRight,
   ChevronDown,
@@ -21,7 +22,9 @@ import { statusIconClass } from '@/components/custom/status-tone';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Timestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useRead, useMutate } from '@/lib/hooks';
+import type { DateTimeFormatter } from '@/lib/date-time';
 import { requestErrorMessage } from '@/lib/request-error';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 
@@ -224,22 +227,25 @@ function HostUpdateDetails({
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          {fresh ? (
-            current.total ? (
-              `${count} available`
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm">
+          <div className="flex items-center gap-2">
+            {fresh ? (
+              current.total ? (
+                `${count} available`
+              ) : (
+                <>
+                  <CircleCheck className={'size-4 ' + statusIconClass.success} aria-hidden="true" />
+                  Up to date
+                </>
+              )
             ) : (
               <>
-                <CircleCheck className={'size-4 ' + statusIconClass.success} aria-hidden="true" />
-                Up to date
+                <StateBadge value={status} tone={stale ? 'unknown' : current.checking ? 'info' : 'queued'} />
+                {current.queriedAt && count}
               </>
-            )
-          ) : (
-            <>
-              <StateBadge value={status} tone={stale ? 'unknown' : current.checking ? 'info' : 'queued'} />
-              {current.queriedAt && count}
-            </>
-          )}
+            )}
+          </div>
+          {current.queriedAt && <HostAlertSummary current={current} fmt={fmt} />}
         </div>
         {current.queriedAt && (
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
@@ -260,39 +266,93 @@ function HostUpdateDetails({
         )}
         {stale && online && current.unavailable && <SetupGuide href={guideUrl} />}
       </div>
-      <PackageList current={current} />
+      {current.total > 0 && <PackageList current={current} />}
+    </div>
+  );
+}
+
+function HostAlertSummary({ current, fmt }: { current: HostUpdatesView; fmt: DateTimeFormatter }) {
+  const { securityCount: count, refreshedAt } = current;
+  return (
+    <div className="flex items-center gap-1">
+      {count ? (
+        <StateBadge value={`${count} security ${count === 1 ? 'update' : 'updates'}`} tone="warning" />
+      ) : (
+        <span className="text-xs text-muted-foreground">
+          {count === 0 ? '0 security updates' : 'Security count unavailable'}
+        </span>
+      )}
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6 text-muted-foreground"
+            aria-label="How host update alerts work">
+            <CircleHelp className="size-3.5" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="space-y-2 text-xs leading-relaxed" aria-label="Host update alerts">
+          <p>
+            Only updates marked <strong>Security</strong> by PackageKit count toward the security alert.
+          </p>
+          <p>
+            Citadel refreshes metadata every 6 hours. If enabled, the stale check alert warns when either the last
+            refresh or the last package check is 12 hours old.
+          </p>
+          {refreshedAt && (
+            <p className="text-muted-foreground">
+              Metadata refreshed <Timestamp value={refreshedAt} formatDateTime={fmt} className="text-xs" />
+            </p>
+          )}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
 
 function PackageList({ current }: { current: HostUpdatesView }) {
+  const [search, setSearch] = useState('');
+  const term = search.trim().toLowerCase();
+  const packages = current.packages.filter((pkg) =>
+    [pkg.name, pkg.version, pkg.architecture, pkg.classification ?? 'Unclassified'].some((field) =>
+      field.toLowerCase().includes(term),
+    ),
+  );
   return (
-    <>
-      {current.packages.length > 0 && (
-        <ul aria-label="Available packages" className="max-h-64 divide-y overflow-y-auto rounded-md border">
-          {current.packages.map((pkg, index) => (
-            <li className="flex items-start justify-between gap-2 px-3 py-2" key={index}>
-              <div className="min-w-0 wrap-anywhere">
-                <p className="text-sm">{pkg.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  <code>{pkg.version}</code> · {pkg.architecture}
-                </p>
-              </div>
+    <div className="space-y-2">
+      {(current.packages.length > 6 || search.length > 0) && (
+        <SearchField onSearch={setSearch} placeholder="Filter packages…" ariaLabel="Filter displayed packages" />
+      )}
+      {packages.length > 0 ? (
+        <ul aria-label="Available packages" className="max-h-64 divide-y overflow-y-auto">
+          {packages.map((pkg, index) => (
+            <li className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 py-2 pr-2" key={index}>
+              <p className="wrap-anywhere text-sm">{pkg.name}</p>
               {pkg.classification === 'Security' ? (
                 <StateBadge value="Security" tone="warning" />
               ) : (
-                <span className="text-xs text-muted-foreground">{pkg.classification}</span>
+                <span className="text-xs text-muted-foreground">{pkg.classification ?? 'Unclassified'}</span>
               )}
+              <p className="col-span-2 wrap-anywhere text-xs text-muted-foreground">
+                <code>{pkg.version}</code>
+                {pkg.architecture && ` · ${pkg.architecture}`}
+              </p>
             </li>
           ))}
         </ul>
-      )}
+      ) : term ? (
+        <p role="status" className="py-2 text-xs text-muted-foreground">
+          No matching packages in this list.
+        </p>
+      ) : null}
       {current.total > current.packages.length && (
         <p className="text-xs text-muted-foreground">
-          Showing {current.packages.length} of {current.total} available updates.
+          Showing {packages.length} of {current.total} available updates.
         </p>
       )}
-    </>
+    </div>
   );
 }
 

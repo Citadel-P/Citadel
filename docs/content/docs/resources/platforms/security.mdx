@@ -175,12 +175,23 @@ Moving a Stack, including rolling back to a release on another Platform, clears 
 
 ## Host updates
 
-**Host updates** shows available packages from the last successful PackageKit check. Opening the page reads the saved result. **Check again** requests a metadata refresh and requires Platform Write. A failed refresh retains the last successful result and marks its status. On Swarm, expand a node to see its packages. Only reachable nodes with fresh results count as checked.
+**Host updates** shows the last successful PackageKit result. The total includes all update candidates. The security count includes only packages that PackageKit marked **Security**. For example, 41 available updates can include zero security updates. **Security count unavailable** means the host did not report a count.
+
+Citadel lists up to 100 packages, with security updates first. Both counts cover the full result. On longer lists, filter the displayed packages by name, version, architecture or classification. On Swarm, expand a node to see its packages. Only reachable nodes with fresh results count as checked.
+
+Opening the page reads the saved result. **Check again** requests a metadata refresh and requires Platform Write. Citadel normally refreshes metadata every six hours. **Last known** can appear after six hours, a failed check or a lost connection. The card keeps the previous result visible.
 
 Choose the setup guide for the Docker host that runs Core or the Agent. Use [rootless Docker](/operations/host-package-updates-rootless) when **Host & daemon → Rootless daemon** says **Reported**. For rootful Docker or to check which setup you have, see [Set up host update monitoring](/operations/host-package-updates). Both guides use a filtered D-Bus socket.
 
 For managed Swarm node Agents, set `CITADEL_SWARM_NODE_AGENT_PACKAGEKIT_ENABLED=true` on Core and install or repair the node Agent service. On each worker you want to monitor, expose the authorized host PackageKit proxy as a Unix socket named `bus` in the Agent’s local volume ending in `_packagekit`. Workers without the socket can still run their Agent.
 
-Under **Configuration → Alert Rules**, **Host security updates available** raises one warning per host when PackageKit identifies security updates. It clears after a fresh check reports zero. To also receive a warning when a previously monitored host goes 12 hours without a successful metadata refresh and package check, enable **Host update checks stale**. An unavailable check leaves pending security warnings open. When a successful manager inventory confirms that a node has left the Swarm, Citadel closes its host-update alerts and stops scheduling stale checks for it.
+Under **Configuration → Alert Rules**, two rules monitor each host independently.
+
+| Rule | Default | When it warns |
+| --- | --- | --- |
+| Host security updates available | Enabled | A successful check reports at least one security update. A fresh result reporting zero clears the warning. |
+| Host update checks stale | Disabled | After the first successful check, either the last metadata refresh or the last package query is at least 12 hours old. |
+
+An unavailable check leaves open security warnings in place. When a successful manager inventory confirms that a node has left the Swarm, Citadel closes its host-update alerts and stops scheduling stale checks for it.
 
 Citadel refreshes package metadata every six hours and listens for package changes. Install updates through your host’s normal package management process.

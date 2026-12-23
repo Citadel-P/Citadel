@@ -5,6 +5,34 @@ use std::sync::{
 };
 use zbus::object_server::SignalEmitter;
 
+#[test]
+fn packagekit_install_actions_are_distinct_from_security_updates() {
+    let mut packages = BTreeMap::new();
+    candidate(&mut packages, 27, "kernel;1;amd64;updates".into()).unwrap();
+    candidate(&mut packages, 6, "apt;1;amd64;updates".into()).unwrap();
+    let mut view = HostUpdates::default();
+    set_packages(&mut view, packages);
+    assert_eq!(view.total, 2);
+    assert_eq!(view.security_count, Some(0));
+    assert_eq!(view.packages[0].classification.as_deref(), Some("Bug fix"));
+    assert_eq!(
+        view.packages[1].classification.as_deref(),
+        Some("New install")
+    );
+}
+
+#[test]
+fn security_count_includes_updates_beyond_the_display_limit() {
+    let mut packages = BTreeMap::new();
+    for i in 0..=DISPLAY {
+        candidate(&mut packages, 8, format!("fix-{i};1;amd64;updates")).unwrap();
+    }
+    let mut view = HostUpdates::default();
+    set_packages(&mut view, packages);
+    assert_eq!(view.security_count, Some(DISPLAY as u32 + 1));
+    assert_eq!(view.packages.len(), DISPLAY);
+}
+
 #[tokio::test]
 async fn unconfigured_monitor_explains_packagekit_setup() {
     use citadel_platforms::PlatformInfoPort;
@@ -154,8 +182,10 @@ async fn complete_query_deduplicates_and_failed_refresh_preserves_last_success()
     assert!(valid && !read.unavailable);
     assert_eq!(read.total, DISPLAY as u32 + 1);
     assert_eq!(read.packages.len(), DISPLAY);
+    assert_eq!(read.packages[0].name, "sample");
+    assert_eq!(read.packages[0].classification.as_deref(), Some("Security"));
     assert!(
-        read.packages
+        read.packages[1..]
             .iter()
             .all(|p| p.classification.as_deref() == Some("Normal"))
     );

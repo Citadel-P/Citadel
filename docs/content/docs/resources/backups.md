@@ -126,6 +126,11 @@ for interpreting list responses.
 5. Save, select **Run**, and wait for completion. Open **Runs** and inspect the
    snapshot status and logs, including warnings.
 
+The first successful run locks the source and repository. Expand the policy
+header to see them alongside the latest run and its duration. Adjust retention
+under **Config → Backup settings**. To back up a different source or send
+snapshots to another repository, create a new policy.
+
 For a whole Stack or Deployment, select that source instead and review the
 resolved volumes and bind mounts before saving. Each storage target has its own snapshot and
 result; the run is not an atomic snapshot of the entire application.

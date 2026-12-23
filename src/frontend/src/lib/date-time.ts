@@ -45,3 +45,10 @@ export function formatDateTime(
     return new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' }).format(date);
   }
 }
+
+export function formatRunDuration(ms: number) {
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${Number(seconds.toFixed(1))}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${Math.floor(seconds % 60)}s`;
+}
