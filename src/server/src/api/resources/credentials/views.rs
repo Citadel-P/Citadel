@@ -23,6 +23,7 @@ pub struct CredentialView {
     pub row_version: i64,
     pub material_revision: i64,
     pub configured: bool,
+    /// Distinct visible resources, counting Global bindings as one shared scope.
     pub visible_uses: i64,
     pub tags: Vec<TagSummary>,
 }
@@ -86,9 +87,12 @@ pub struct CredentialsResponse {
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialUseView {
+    /// Resource ID, or the nil UUID for Global bindings.
     pub id: Uuid,
     pub name: String,
     pub resource_type: String,
+    /// Citadel secret definition names used by this resource. Empty for direct logins.
+    pub secret_names: Vec<String>,
     pub can_write: bool,
     /// Target availability only. A test also requires target Write and Credential Use.
     pub supports_read_check: bool,

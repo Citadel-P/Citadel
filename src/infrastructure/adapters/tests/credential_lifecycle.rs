@@ -794,3 +794,169 @@ async fn material_rotation_wakes_only_affected_images_after_commit() {
         "1:2"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a fresh disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn provider_usage_groups_visible_consumers_and_never_treats_a_grant_as_a_workload() {
+    use citadel_adapters::persistence::postgres::bindings::PostgresBindingRepository;
+    use citadel_bindings::BindingRepository;
+    use citadel_credentials::CredentialRepository;
+
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await;
+    let reader = actor(&pool, "").await;
+    let store = PostgresCredentialRepository::new(pool.clone());
+    let [login, db, token, stack, other, inherited] = std::array::from_fn(|_| Uuid::now_v7());
+    sqlx::query("INSERT INTO credentials(id,name,usage,method,destination,providerproject,providerconfig,protectedconfiguration,createdbyactorid)
+        VALUES($1,'doppler-test','SecretProvider','Doppler','https://api.doppler.com','example','dev','fixture',$2)")
+        .bind(login).bind(admin.value()).execute(&pool).await.unwrap();
+    for (id, name) in [(stack, "shop"), (other, "private"), (inherited, "worker")] {
+        sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,$2,$3,'WebEditor','{}','{}')")
+            .bind(id).bind(name).bind(admin.value()).execute(&pool).await.unwrap();
+    }
+    for (id, name) in [(db, "DB_PASSWORD"), (token, "API_TOKEN")] {
+        sqlx::query("INSERT INTO secretdefinitions(id,name,providertype,credentialid,externalkey) VALUES($1,$2,'Doppler',$3,'provider-key')")
+            .bind(id).bind(name).bind(login).execute(&pool).await.unwrap();
+    }
+    for (target, secret, name) in [
+        (stack, db, "DB_PASSWORD"),
+        (stack, token, "API_TOKEN"),
+        (other, db, "DB_PASSWORD"),
+    ] {
+        sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,'Stack',$2)")
+            .bind(secret)
+            .bind(target)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO resourcebindings(id,kind,name,scope,resourceid,secretid,secretdeliverymode) VALUES(gen_random_uuid(),'Secret',$1,'Stack',$2,$3,'EnvironmentVariable')")
+            .bind(name).bind(target).bind(secret).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,'Global',$2)")
+        .bind(token)
+        .bind(Uuid::nil())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stacks SET lastappliedbindings=$1 WHERE id=$2")
+        .bind(serde_json::json!({"API_TOKEN":{"source":{"secret":token}}}))
+        .bind(inherited)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let usage = store.usage(admin, true, login).await.unwrap();
+    assert_eq!(usage.len(), 4);
+    let bindings = PostgresBindingRepository::new(pool.clone());
+    let scoped = bindings.global_usage(admin, Some(inherited)).await.unwrap();
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].secret_id, Some(token));
+    assert_eq!(scoped[0].resource_id, inherited);
+    assert!(
+        usage
+            .iter()
+            .any(|u| u.resource_type == "Global" && u.secret_names == ["API_TOKEN"])
+    );
+    assert!(
+        usage
+            .iter()
+            .any(|u| u.id == inherited && u.secret_names == ["API_TOKEN"])
+    );
+    for (id, kind, permissions) in [
+        (login, 5, 0),
+        (stack, 2, 32),
+        (other, 2, 0),
+        (inherited, 2, 32),
+    ] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,1,$4)")
+            .bind(reader.value()).bind(id).bind(kind).bind(permissions).execute(&pool).await.unwrap();
+    }
+    let visible = store.usage(reader, false, login).await.unwrap();
+    assert_eq!(visible.len(), 1);
+    assert!(
+        bindings
+            .global_usage(reader, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(visible[0].id, stack);
+    assert_eq!(visible[0].name, "shop");
+    assert_eq!(visible[0].secret_names, ["API_TOKEN", "DB_PASSWORD"]);
+    assert!(!visible[0].supports_read_check);
+    let before = store
+        .list(reader, false, None)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(before.visible_uses, 1);
+    assert!(before.usage_revision.is_some());
+    for (id, changed) in [(other, false), (stack, true)] {
+        sqlx::query("UPDATE stacks SET name=name||'-renamed' WHERE id=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let after = store.list(reader, false, Some(login)).await.unwrap();
+        assert_eq!(after[0].visible_uses, 1);
+        assert_eq!(after[0].usage_revision != before.usage_revision, changed);
+    }
+    sqlx::query("DELETE FROM resourcebindings WHERE resourceid=$1")
+        .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.usage(reader, false, login).await.unwrap().is_empty());
+    assert_eq!(
+        store.list(reader, false, Some(login)).await.unwrap()[0].visible_uses,
+        0
+    );
+
+    // Build and backup secrets require target Write. Archived resources are
+    // retained for recovery but have no active configuration page.
+    let [build, backup, platform, repo] = std::array::from_fn(|_| Uuid::now_v7());
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'','Local',0,0,0,'local',0,'{"$type":"DockerStandalone"}','Online',0)"#)
+        .bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO gitrepositories(id,name,createdbyactorid,defaultbranch,url,status) VALUES($1,'repo',$2,'main','https://fixture.invalid/git','Healthy')")
+        .bind(repo).bind(admin.value()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO buildprojects(id,name,normalizedname,createdbyactorid,gitrepositoryid,branch,imagerepository,platformid,buildsecrets)
+        VALUES($1,'build','BUILD',$2,$3,'main','fixture/image',$4,$5)")
+        .bind(build).bind(admin.value()).bind(repo).bind(platform)
+        .bind(serde_json::json!([{"secretId":db}])).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO backuprepositories(id,name,normalizedname,createdbyactorid,passwordsecretid,spec,status,type)
+        VALUES($1,'backup','BACKUP',$2,$3,'{}','Ready','Local')")
+        .bind(backup).bind(admin.value()).bind(db).execute(&pool).await.unwrap();
+    for (id, scope, kind) in [(build, "Build", 18), (backup, "BackupRepository", 15)] {
+        sqlx::query("INSERT INTO secretusegrants(secretid,scope,resourceid) VALUES($1,$2,$3)")
+            .bind(db)
+            .bind(scope)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,1,0)")
+            .bind(reader.value()).bind(id).bind(kind).execute(&pool).await.unwrap();
+    }
+    assert!(store.usage(reader, false, login).await.unwrap().is_empty());
+    sqlx::query("UPDATE resourceaccesses SET permissionlevel=2 WHERE actorid=$1 AND resourcetype IN (15,18)")
+        .bind(reader.value()).execute(&pool).await.unwrap();
+    let uses = store.usage(reader, false, login).await.unwrap();
+    assert_eq!(uses.len(), 2);
+    assert_eq!((uses[0].id, uses[1].id), (backup, build));
+    sqlx::raw_sql(
+        "UPDATE backuprepositories SET archivedat=now(); UPDATE buildprojects SET archivedat=now()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(store.usage(reader, false, login).await.unwrap().is_empty());
+}

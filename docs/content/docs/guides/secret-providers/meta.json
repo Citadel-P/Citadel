@@ -1,0 +1,8 @@
+{
+  "title": "Secret providers",
+  "pages": [
+    "[Infisical](/guides/infisical)",
+    "[Doppler](/guides/doppler)",
+    "[Vault / OpenBao](/guides/vault)"
+  ]
+}

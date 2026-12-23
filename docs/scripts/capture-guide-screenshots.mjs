@@ -1,7 +1,7 @@
 // Run against the frontend dev server: node docs/scripts/capture-guide-screenshots.mjs readme
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { MIN_SCREENSHOT_WIDTH, saveScreenshot } from "./screenshot-output.mjs";
+import { GUIDE_SCREENSHOT_SCALE, MIN_SCREENSHOT_WIDTH, saveScreenshot } from "./screenshot-output.mjs";
 const require = createRequire(
   new URL("../../test/e2e/package.json", import.meta.url),
 );
@@ -432,7 +432,7 @@ const context = await browser.newContext({
   isMobile: mobileMode,
   hasTouch: mobileMode,
   // Keep even 390px mobile screens and narrow guide dialogs at least 1660px wide.
-  deviceScaleFactor: mobileMode ? 5 : portalMode ? 1.2 : readmeMode ? 1 : 4,
+  deviceScaleFactor: mobileMode ? 5 : portalMode ? 1.2 : readmeMode ? 1 : GUIDE_SCREENSHOT_SCALE,
   colorScheme: "light",
   reducedMotion: "reduce",
   timezoneId: "UTC",
@@ -440,7 +440,7 @@ const context = await browser.newContext({
 await context.addInitScript(() => {
   if (location.protocol === "about:") return;
   // Start each theme with an empty creation form, without the previous capture's draft.
-  if (location.pathname === "/deployments/add") {
+  if (["/deployments/add", "/credentials/add"].includes(location.pathname)) {
     localStorage.clear();
     sessionStorage.clear();
   }
@@ -496,13 +496,23 @@ async function capture(name, start, end = start) {
     width: first.width,
     height: last.y + last.height - first.y,
   };
-  if (start === end)
+  // FormBuilder places section icons in the gutter outside the section box.
+  const formSection = await start.evaluate((el) => el.hasAttribute("data-form-section-current"));
+  if (formSection) {
+    const gutter = Math.min(32, clip.x);
+    clip.x -= gutter;
+    clip.width += gutter + 8;
+    clip.height += 8;
+  }
+  if (start === end && !formSection)
     await saveScreenshot(start, {
       path: `${root}/docs/public/screenshots/${name}.png`,
       animations: "disabled",
     });
   else {
-    expect(clip.y + clip.height).toBeLessThanOrEqual(2000);
+    const viewport = page.viewportSize();
+    expect(clip.x + clip.width).toBeLessThanOrEqual(viewport.width);
+    expect(clip.y + clip.height).toBeLessThanOrEqual(viewport.height);
     await saveScreenshot(page, {
       path: `${root}/docs/public/screenshots/${name}.png`,
       clip,
@@ -687,7 +697,7 @@ try {
     const { captureStackTutorial } = await import("./workload-file-screenshots.mjs");
     await captureStackTutorial({ page, expect, captureThemes, routes, lookups, stack, platform: recoveryPlatform, id });
   }
-  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard", "backblaze", "upgrade"];
+  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard", "backblaze", "upgrade", "infisical", "doppler", "vault"];
   for (const name of workflows) {
     if (process.argv.length > 2 && !process.argv.includes(name)) continue;
     const guides = await import("./workflow-screenshots.mjs");

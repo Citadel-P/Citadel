@@ -67,7 +67,7 @@ mkdir -m 700 /opt/citadel &&
 cd /opt/citadel &&
 curl -fsSLO https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/docker-compose.yml &&
 curl -fsSL https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/.env.example -o .env &&
-chmod 600 .env
+chmod 600 .env docker-compose.yml
 ```
 
 </InstallationStep>
@@ -106,11 +106,31 @@ When startup finishes, type `exit` to leave the root shell.
 
 1. If you’re new to [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install), open **PowerShell** as administrator, run `wsl --install`, and restart Windows. If you already have WSL but need Ubuntu, run `wsl --install -d Ubuntu`.
 2. Open **Ubuntu** from the Start menu. On first launch, create a Linux username and password. Use that password when `sudo` prompts you.
-3. Install and start [Docker Desktop for Windows](https://docs.docker.com/desktop/features/wsl/) with the WSL 2 engine and Linux containers.
-4. In Docker Desktop, open **Settings → Resources → WSL Integration**, enable **Ubuntu**, and select **Apply**.
+3. In **PowerShell**, check both the installed WSL version and the version used by Ubuntu.
 
-Keep Docker Desktop running. Return to **Ubuntu** and prepare a manual
-installation so that you can disable automatic update setup before first start.
+   ```powershell
+   wsl --version
+   wsl -l -v
+   ```
+
+   [Docker Desktop requires WSL 2.1.5 or newer](https://docs.docker.com/desktop/features/wsl/).
+   Run `wsl --update` if needed. In the distribution list, confirm that Ubuntu shows
+   **2** in the **VERSION** column. If it shows **1**, [convert the distribution
+   to WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install#upgrade-version-from-wsl-1-to-wsl-2)
+   before continuing.
+4. Install and start [Docker Desktop for Windows](https://docs.docker.com/desktop/features/wsl/) with the WSL 2 engine and Linux containers.
+5. In Docker Desktop, open **Settings → Resources → WSL Integration**, enable **Ubuntu**, and select **Apply**.
+
+Keep Docker Desktop running. In **Ubuntu**, check that the root shell used
+for installation can reach Docker Desktop.
+
+```bash
+sudo docker info
+sudo docker compose version
+```
+
+Look for a **Server** section and Compose **2.30 or newer**. If either check
+fails, recheck Docker Desktop and Ubuntu integration before downloading the files.
 
 <include>./quick-start.mdx#manual-files</include>
 

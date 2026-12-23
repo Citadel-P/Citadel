@@ -21,8 +21,8 @@ If you only want the website available on the Docker host, use the
 [loopback Stack example](/getting-started/first-stack).
 
 1. Open **Deployments** and select **Add Deployment**.
-2. Name it `hello-web` and select your Platform (`local-docker` in Quick start).
-3. Choose **External** under **Image Source**, select **Docker Hub**, and enter `nginx:alpine` in **Image**.
+2. Select your **Platform** (`local-docker` in Quick start) and enter `hello-web` in **Name**.
+3. Under **Image**, choose **External**. Select **Docker Hub** as the **Container Registry** and enter `nginx:alpine` in **Image Reference**.
 4. Under **Networks**, select `bridge`.
 5. In the **Ports** editor, paste `8080:80/tcp` on its own line without a leading `#`. This publishes host port `8080` to container port `80`. Choose another host port if `8080` is in use.
 6. Select **Create Deployment**, then **Deploy**. Enter `hello-web` in the confirmation dialog and select **Deploy**. When the deployment succeeds, close the dialog.

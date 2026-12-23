@@ -426,7 +426,7 @@ async fn dispatch(command: Command) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "linux")]
         Command::UpdateHost => crate::cli_updates::host().await,
         Command::Serve => {
-            citadel_database::admit_database(&DatabaseConfig::from_env()?.database_url)
+            citadel_database::admit_database_at_startup(&DatabaseConfig::from_env()?.database_url)
                 .await
                 .map_err(|error| {
                     crate::startup::phase_error("PostgreSQL version admission", error)

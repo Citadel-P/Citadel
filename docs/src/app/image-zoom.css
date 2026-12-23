@@ -1,3 +1,12 @@
+/* Scale tall forms proportionally and keep the zoomed image unrestricted. */
+[data-rmiz-content] img {
+  display: block;
+  margin-inline: auto;
+  width: auto;
+  height: auto;
+  max-height: clamp(32rem, 75svh, 42rem);
+}
+
 /* Keep only the matching image and its zoom control in the tab order.
    The static export inserts a content hash between the theme and extension. */
 .dark [data-rmiz]:has(+ [data-rmiz] img[src*="-dark."]),

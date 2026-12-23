@@ -249,17 +249,21 @@ Stack drift behavior can be enabled after import.
 
 ## The first Deploy or Redeploy
 
-Adoption and deployment are separate operations.
+You can see the running workload as soon as adoption finishes. Some update
+checks need a first deployment through Citadel. For example, Citadel records
+the image digest to [check for image updates](/resources/deployments#auto-update)
+and the deployed commit to [track changes on a Git branch](/resources/stacks/git#update-policy).
+Restarting a container in Docker does not record either value in Citadel.
 
-The first later **Redeploy** of an adopted Deployment may recreate its
+The first **Redeploy** of an adopted Deployment may recreate its
 container from the saved Deployment definition.
 
-The first later **Deploy** of an imported Standalone Stack may update or recreate
+The first **Deploy** of an imported Standalone Stack may update or recreate
 containers so they match the authoritative Compose source. For a regular
 Compose project imported on a Swarm Platform, the first deployment stops Compose and
 deploys the source as a native Swarm Stack as described above.
 
-The first later **Apply** of an adopted Swarm Service may roll out Tasks so the
+The first **Apply** of an adopted Swarm Service may roll out Tasks so the
 running Service matches the reviewed Citadel configuration.
 
 Before selecting **Deploy**, **Redeploy**, or a Swarm Service's **Apply**:

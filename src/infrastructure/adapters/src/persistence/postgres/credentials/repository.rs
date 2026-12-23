@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 const CATALOG: &str = concat!(
     include_str!("../enabled_actor_scope.sql"),
+    ", consumer_scope AS (SELECT NULL::uuid AS owner_id, $2::boolean AS admin)",
+    include_str!("../bindings/consumers.sql"),
     include_str!("catalog.sql")
 );
 pub struct PostgresCredentialRepository {
@@ -76,7 +78,14 @@ impl CredentialRepository for PostgresCredentialRepository {
         Box::pin(async move {
             let _guard = AuthorizationCache::attach(&self.pool).read_fence().await;
             let sql = format!(
-                "{CATALOG} SELECT resource.*,coalesce(total,0) visible_uses, {} FROM visible resource LEFT JOIN (SELECT credentialid,count(*) total FROM uses GROUP BY credentialid) counts ON credentialid=resource.id ORDER BY lower(resource.name),resource.id",
+                "{CATALOG}
+                 SELECT resource.*,coalesce(total,0) visible_uses, usage_revision, {}
+                 FROM visible resource LEFT JOIN (
+                    SELECT credentialid, count(*) total,
+                        sha256(convert_to(jsonb_agg(jsonb_build_array(kind,id,name,secret_names)
+                            ORDER BY kind,id) FILTER (WHERE cardinality(secret_names)>0)::text,'UTF8')) usage_revision
+                    FROM uses GROUP BY credentialid
+                 ) counts ON credentialid=resource.id ORDER BY lower(resource.name),resource.id",
                 tags::TAG_SUMMARIES.replace("$1", "'Credential'")
             );
             sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -108,6 +117,7 @@ impl CredentialRepository for PostgresCredentialRepository {
                         row_version: r.get("rowversion"),
                         material_revision: r.get("materialrevision"),
                         visible_uses: r.get("visible_uses"),
+                        usage_revision: r.get("usage_revision"),
                         tags: serde_json::from_value(r.get("tags")).map_err(|_| Error::Storage)?,
                     })
                 })
@@ -123,7 +133,7 @@ impl CredentialRepository for PostgresCredentialRepository {
         Box::pin(async move {
             let _guard = AuthorizationCache::attach(&self.pool).read_fence().await;
             let sql = format!(
-                "{CATALOG} SELECT id,name,kind,can_write,supports_read_check FROM uses ORDER BY kind,lower(name),id"
+                "{CATALOG} SELECT id,name,kind,can_write,supports_read_check,secret_names FROM uses ORDER BY kind,lower(name),id"
             );
             Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
                 .bind(actor.value())
@@ -139,6 +149,7 @@ impl CredentialRepository for PostgresCredentialRepository {
                     resource_type: r.get("kind"),
                     can_write: r.get("can_write"),
                     supports_read_check: r.get("supports_read_check"),
+                    secret_names: r.get("secret_names"),
                 })
                 .collect())
         })

@@ -118,6 +118,32 @@ async fn serve(app: Router) -> (RemoteReader, tokio::task::JoinHandle<()>) {
 }
 
 #[tokio::test]
+async fn doppler_access_accepts_managed_environment_without_returning_it() {
+    let app = Router::new().route(
+        "/v3/configs/config/secrets",
+        get(|| async {
+            Json(json!({"secrets": {
+                "DOPPLER_PROJECT": {"computed": "payments"},
+                "DOPPLER_CONFIG": {"computed": "prod_blue"},
+                "DOPPLER_ENVIRONMENT": {"computed": "prod"},
+                "DATABASE_PASSWORD": {"computed": "fixture-value"}
+            }}))
+        }),
+    );
+    let (reader, server) = serve(app).await;
+    let (mut scope, material) = settings();
+    scope.config = Some("prod_blue".into());
+    let values = reader
+        .read(&scope, &material, &[doppler("DATABASE_PASSWORD")])
+        .await;
+    server.abort();
+    let _ = server.await;
+    let values = values.unwrap();
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].as_str(), "fixture-value");
+}
+
+#[tokio::test]
 async fn filtered_doppler_access_checks_scope_on_every_read() {
     let count = Arc::new(AtomicUsize::new(0));
     let calls = count.clone();
@@ -140,7 +166,10 @@ async fn filtered_doppler_access_checks_scope_on_every_read() {
         });
         match calls.fetch_add(1, Ordering::SeqCst) {
             0 => {}
-            1 => entries["DOPPLER_CONFIG"]["computed"] = json!("wrong"),
+            1 => {
+                entries["DOPPLER_CONFIG"]["computed"] = json!("private");
+                entries["DOPPLER_ENVIRONMENT"] = json!({"computed": "prod"});
+            }
             2 => {
                 entries.as_object_mut().unwrap().remove("DOPPLER_PROJECT");
             }
@@ -166,8 +195,14 @@ async fn filtered_doppler_access_checks_scope_on_every_read() {
     let values = reader.read(&scope, &material, &keys).await.unwrap();
     assert_eq!(values[0].as_str(), " $LITERAL\n");
     assert!(values[1].is_empty());
-    for _ in 0..4 {
+    for expected in [
+        "does not match the saved project or config",
+        "omitted the project or config",
+        "Requested key is missing or access was denied",
+        "returned unrequested secrets",
+    ] {
         let error = reader.read(&scope, &material, &keys).await.unwrap_err();
+        assert!(error.to_string().contains(expected));
         assert!(!error.to_string().contains("private"));
     }
     assert_eq!(count.load(Ordering::SeqCst), 5);

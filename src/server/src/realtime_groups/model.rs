@@ -8,6 +8,32 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+// Only committed changes to a consumer's name, configuration or applied bindings
+// can change the resources shown by the Bindings and Credentials catalogs.
+pub(super) fn consumer_changed(event: &PublishedRuntimeEvent) -> bool {
+    match event.resource_type {
+        "Deployment" | "Stack" | "SwarmService" => matches!(
+            event.event_kind,
+            "created"
+                | "updated"
+                | "update"
+                | "applied"
+                | "reconciled"
+                | "stateReconciled"
+                | "renamed"
+                | "deleted"
+                | "deleteRecovered"
+                | "imported"
+                | "resourceChanged"
+                | "ownerChanged"
+        ),
+        "Build" | "BackupRepository" => {
+            matches!(event.event_kind, "ownerChanged" | "resourceChanged")
+        }
+        _ => false,
+    }
+}
+
 pub const MAX_GROUPS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,33 +127,14 @@ impl Group {
                     _ => false,
                 };
         }
+        if matches!(self.topic(), Topic::Bindings | Topic::Credentials) && consumer_changed(event) {
+            return true;
+        }
         if matches!(self.topic(), Topic::Bindings) {
-            return match event.resource_type {
-                "Binding" => {
-                    event.event_kind == "resourceBindingChanged"
-                        || (event.event_kind == "secretDefinitionChanged"
-                            && event.resource_id.is_nil())
-                }
-                "Deployment" | "Stack" | "SwarmService" => matches!(
-                    event.event_kind,
-                    "created"
-                        | "updated"
-                        | "update"
-                        | "applied"
-                        | "reconciled"
-                        | "stateReconciled"
-                        | "renamed"
-                        | "deleted"
-                        | "deleteRecovered"
-                        | "imported"
-                        | "resourceChanged"
-                        | "ownerChanged"
-                ),
-                "Build" | "BackupRepository" => {
-                    matches!(event.event_kind, "ownerChanged" | "resourceChanged")
-                }
-                _ => false,
-            };
+            return event.resource_type == "Binding"
+                && (event.event_kind == "resourceBindingChanged"
+                    || (event.event_kind == "secretDefinitionChanged"
+                        && event.resource_id.is_nil()));
         }
         if event.resource_type == "Binding" {
             return matches!(
@@ -527,6 +534,7 @@ pub enum RowStyle {
 }
 #[derive(PartialEq, Eq)]
 pub enum SnapshotScope {
+    CredentialUsage(BTreeMap<String, Option<Vec<u8>>>),
     BindingUsage {
         owner: Option<Uuid>,
         resources: BTreeMap<Uuid, Vec<citadel_bindings::BindingUse>>,
@@ -632,6 +640,11 @@ impl GroupSubscription {
         event: &PublishedRuntimeEvent,
         lease: &crate::realtime::AuthorizationLease,
     ) -> bool {
+        if matches!(&self.scope, Some(SnapshotScope::CredentialUsage(revisions)) if revisions.is_empty())
+            && consumer_changed(event)
+        {
+            return false;
+        }
         if event.resource_type == "Platform" {
             let affects_platform = |owner| {
                 event.platform_id.map_or_else(
@@ -663,7 +676,7 @@ impl GroupSubscription {
     }
     pub fn apply(
         &mut self,
-        snapshot: GroupSnapshot,
+        mut snapshot: GroupSnapshot,
         limit: usize,
     ) -> Result<Vec<ClientEvent>, RealtimeReadError> {
         let mut events = snapshot.events;
@@ -681,7 +694,32 @@ impl GroupSubscription {
         }
         // A private consumer change must produce no client event unless it
         // changes the usage visible to this subscription.
-        if let Some(SnapshotScope::BindingUsage {
+        if let Some(SnapshotScope::CredentialUsage(mut revisions)) = snapshot.scope {
+            if let Some(SnapshotScope::CredentialUsage(mut previous)) = self.scope.take()
+                && let [batch] = snapshot.rows.as_mut_slice()
+            {
+                match batch.style {
+                    RowStyle::OwnerPatch(id) => {
+                        previous.remove(&id.to_string());
+                        revisions.append(&mut previous);
+                    }
+                    RowStyle::UpdatePatch => {
+                        // A consumer event can rename a workload or change its secrets
+                        // without changing the count. Never announce invisible changes.
+                        batch.rows.retain(|row| {
+                            row["id"].as_str().is_some_and(|id| {
+                                revisions.contains_key(id) && previous.get(id) != revisions.get(id)
+                            })
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            if revisions.len() > limit {
+                return Err(RealtimeReadError::SnapshotCapacity);
+            }
+            self.scope = Some(SnapshotScope::CredentialUsage(revisions));
+        } else if let Some(SnapshotScope::BindingUsage {
             owner,
             mut resources,
         }) = snapshot.scope
@@ -1200,6 +1238,46 @@ mod tests {
             event.event_kind = "ownerChanged";
             assert!(!group.affected_by(&event));
         }
+    }
+
+    #[test]
+    fn credential_usage_updates_only_visible_changes_even_at_the_same_count() {
+        let group = Group::parse("credentials").unwrap();
+        let mut sub = GroupSubscription::new(group);
+        let id = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        let snapshot = |style, revision| GroupSnapshot {
+            scope: Some(SnapshotScope::CredentialUsage(BTreeMap::from([
+                (id.to_string(), Some(vec![revision])),
+                (other.to_string(), None),
+            ]))),
+            rows: vec![GroupRows {
+                target: "CredentialInfoUpdated",
+                style,
+                rows: vec![
+                    json!({"id": id, "visibleUses": 1}),
+                    json!({"id": other, "visibleUses": 0}),
+                ],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            sub.apply(snapshot(RowStyle::Update, 1), 10).unwrap().len(),
+            2
+        );
+        assert!(
+            sub.apply(snapshot(RowStyle::UpdatePatch, 1), 10)
+                .unwrap()
+                .is_empty()
+        );
+        let changes = sub.apply(snapshot(RowStyle::UpdatePatch, 2), 10).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].arguments[0]["id"], json!(id));
+        assert!(
+            sub.apply(snapshot(RowStyle::UpdatePatch, 2), 10)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

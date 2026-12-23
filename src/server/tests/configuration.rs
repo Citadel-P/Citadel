@@ -681,9 +681,10 @@ fn early_admission_failure_identifies_the_phase_without_configuration_secrets() 
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("PostgreSQL version admission"), "{stderr}");
     assert!(
-        stderr.contains("Citadel requires PostgreSQL 19.x."),
+        stderr.contains("PostgreSQL connection timed out after 5 seconds"),
         "{stderr}"
     );
+    assert!(!stderr.contains("requires PostgreSQL"), "{stderr}");
     assert!(!stderr.contains("private-test-password"));
     assert!(!stderr.contains(&database));
     assert!(

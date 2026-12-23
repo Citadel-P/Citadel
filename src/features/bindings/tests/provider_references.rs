@@ -22,7 +22,14 @@ fn remote_keys_are_exact_and_paths_are_unambiguous() {
     for key in ["a/b", " leading", "..", "a%2fb", "trailing ", ""] {
         assert!(inf("/", key).is_err());
     }
-    for key in ["KEY,OTHER", "", " KEY", "DOPPLER_PROJECT", "DOPPLER_CONFIG"] {
+    for key in [
+        "KEY,OTHER",
+        "",
+        " KEY",
+        "DOPPLER_PROJECT",
+        "DOPPLER_CONFIG",
+        "DOPPLER_ENVIRONMENT",
+    ] {
         assert!(
             ExternalReference::Doppler {
                 credential_id,

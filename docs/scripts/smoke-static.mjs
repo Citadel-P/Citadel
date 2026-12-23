@@ -16,6 +16,9 @@ const requiredFiles = [
   'out/guides/access-control/index.html',
   'out/guides/advanced-stack-configuration/index.html',
   'out/guides/backblaze-b2/index.html',
+  'out/guides/infisical/index.html',
+  'out/guides/doppler/index.html',
+  'out/guides/vault/index.html',
   'out/overview/licensing/index.html',
   'out/overview/community-commitment/index.html',
   'out/operations/control-plane-recovery/index.html',
@@ -88,6 +91,15 @@ for (const route of canonicalRoutes) {
   }
   if (route === '/guides/backblaze-b2') {
     checkScreenshots('backblaze', ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']);
+  }
+  if (route === '/guides/infisical') {
+    checkScreenshots('infisical', ['login', 'credential', 'binding', 'environment', 'failure']);
+  }
+  if (route === '/guides/doppler') {
+    checkScreenshots('doppler', ['login', 'binding', 'compose']);
+  }
+  if (route === '/guides/vault') {
+    checkScreenshots('vault', ['login', 'binding', 'version']);
   }
   if (route === '/operations/upgrade-and-rollback') {
     checkScreenshots('upgrade', ['available', 'core', 'progress', 'recovery', 'agents', 'schedule']);

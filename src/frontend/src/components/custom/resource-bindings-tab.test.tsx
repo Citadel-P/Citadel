@@ -439,6 +439,174 @@ it('offers only usable connections and submits a KV reference without probing it
   expect(probe).not.toHaveBeenCalled();
 });
 
+async function editWorkloadSecret({
+  scope = ResourceBindingScope.Stack,
+  method = 'VaultKvV2',
+  global = false,
+  restricted = false,
+  revision = 'source-1',
+  version = null,
+}: {
+  scope?: (typeof workloads)[number]['scope'];
+  method?: string;
+  global?: boolean;
+  restricted?: boolean;
+  revision?: string;
+  version?: number | null;
+}) {
+  const url = '*/api/v1/resourceBindings/' + scope + '/r1';
+  const entry = {
+    id: 'key',
+    name: 'DB_PASSWORD',
+    kind: 'Secret',
+    secretId: 'db',
+    revision: 'binding-1',
+    secretRevision: 'source-1',
+  };
+  const secret = {
+    id: 'db',
+    name: 'ORIGINAL',
+    revision,
+    global,
+    providerType: method === 'VaultKvV2' ? 'VaultCompatibleKvV2' : method,
+    ...(restricted || method === 'InternalEncrypted'
+      ? {}
+      : {
+          credentialId: 'provider',
+          credentialName: 'production',
+          externalKey: 'PASSWORD',
+          externalPath: method === 'Doppler' ? null : method === 'Infisical' ? '/apps' : 'citadel/database',
+          externalVersion: version,
+        }),
+  };
+  const patch = vi.fn();
+  const test = vi.fn();
+  const bindings = () => HttpResponse.json({ entries: [entry], effectiveEntries: [entry] });
+  server.use(
+    http.get(url, bindings),
+    http.get('*/api/v1/resourceBindings/secrets', () =>
+      HttpResponse.json({ secrets: [secret], capabilities: { canWrite: !restricted } }),
+    ),
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: [{ id: 'provider', name: 'production', method, canUse: !restricted }],
+        capabilities: {},
+      }),
+    ),
+    http.post('*/api/v1/resourceBindings/secrets/external/test', async ({ request }) => {
+      test(Object.fromEntries(new URL(request.url).searchParams), await request.json());
+      return HttpResponse.json({ success: true, message: 'Reference found' });
+    }),
+    http.patch(url, async ({ request }) => {
+      patch(await request.json());
+      return bindings();
+    }),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={scope} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit secret' }));
+  const save = async () => {
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patch).toHaveBeenCalledOnce());
+    return patch.mock.calls[0][0];
+  };
+  return { user, dialog, save, test };
+}
+
+it.each([
+  { version: null, next: 1 },
+  { version: 1, next: null },
+])('opens the saved Vault reference and tests and saves version $next for this Stack', async ({ version, next }) => {
+  const { user, dialog, save, test } = await editWorkloadSecret({ version });
+  const input = await dialog.findByPlaceholderText('Latest');
+  expect(dialog.getByLabelText('Source')).toHaveTextContent('Vault / OpenBao · production');
+  expect(dialog.getByPlaceholderText('apps/api/prod')).toHaveValue('citadel/database');
+  expect(dialog.getByPlaceholderText('api_key')).toHaveValue('PASSWORD');
+  expect(input).toHaveValue(version);
+  if (next) await user.type(input, String(next));
+  else await user.clear(input);
+  const reference = {
+    method: 'VaultKvV2',
+    credentialId: 'provider',
+    externalPath: 'citadel/database',
+    externalKey: 'PASSWORD',
+    externalVersion: next,
+  };
+  await user.click(dialog.getByRole('button', { name: 'Test access' }));
+  await waitFor(() => expect(test).toHaveBeenCalledWith({ scope: 'Stack', resourceId: 'r1' }, reference));
+  await waitFor(() => expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled());
+  expect(await save()).toEqual({
+    id: 'key',
+    expected: 'binding-1',
+    name: 'DB_PASSWORD',
+    source: { kind: 'External', reference },
+  });
+});
+
+it.each([
+  { scope: ResourceBindingScope.Stack, method: 'VaultKvV2' },
+  { scope: ResourceBindingScope.Deployment, method: 'Infisical' },
+  { scope: ResourceBindingScope.SwarmService, method: 'Doppler' },
+] as const)('keeps the saved ID for a renamed $method binding after undoing edits', async (options) => {
+  const { user, dialog, save } = await editWorkloadSecret(options);
+  const field = await dialog.findByDisplayValue('PASSWORD');
+  if (options.method === 'Infisical') expect(dialog.getByPlaceholderText('/')).toHaveValue('/apps');
+  if (options.method === 'Doppler') expect(dialog.queryByText('Secret path')).toBeNull();
+  await user.type(field, 'X{Backspace}');
+  await user.type(dialog.getByDisplayValue('DB_PASSWORD'), '_NEW');
+  expect(await save()).toMatchObject({ name: 'DB_PASSWORD_NEW', source: { kind: 'Existing', secretId: 'db' } });
+});
+
+it('requires an explicit choice to fork a shared reference for a workload', async () => {
+  const { user, dialog, save } = await editWorkloadSecret({ global: true, method: 'Doppler' });
+  const field = await dialog.findByDisplayValue('PASSWORD');
+  expect(field).toBeDisabled();
+  await user.click(dialog.getByRole('button', { name: 'Change for this binding' }));
+  await user.type(field, '_NEW');
+  expect((await save()).source).toEqual({
+    kind: 'External',
+    reference: { method: 'Doppler', credentialId: 'provider', externalKey: 'PASSWORD_NEW' },
+  });
+});
+
+it('retains a saved encrypted value when the field is empty', async () => {
+  const { dialog, save } = await editWorkloadSecret({ method: 'InternalEncrypted' });
+  expect(await dialog.findByPlaceholderText(/Saved secret/)).toHaveValue('');
+  expect((await save()).source).toEqual({ kind: 'Existing', secretId: 'db' });
+});
+
+it('submits a replacement when the user enters a new encrypted value', async () => {
+  const { user, dialog, save } = await editWorkloadSecret({ method: 'InternalEncrypted' });
+  await user.type(await dialog.findByPlaceholderText(/Saved secret/), 'new-value');
+  expect((await save()).source).toEqual({ kind: 'Encrypted', value: 'new-value' });
+});
+
+it('discards unsaved provider changes when switching back to the saved secret', async () => {
+  const { user, dialog, save } = await editWorkloadSecret({ version: 3 });
+  await user.type(await dialog.findByDisplayValue('PASSWORD'), '_NEW');
+  await user.click(dialog.getByLabelText('Source'));
+  await user.click(await screen.findByRole('option', { name: 'Existing secret' }));
+  expect(dialog.getByLabelText('Saved secret')).toHaveTextContent('citadel/database · PASSWORD · v3');
+  expect(dialog.queryByRole('button', { name: 'Test access' })).toBeNull();
+  expect((await save()).source).toEqual({ kind: 'Existing', secretId: 'db' });
+});
+
+it('keeps restricted references selectable without revealing provider fields', async () => {
+  const { dialog, save } = await editWorkloadSecret({ restricted: true });
+  expect(await dialog.findByLabelText('Saved secret')).toHaveTextContent('Restricted');
+  expect(dialog.queryByText('Secret key')).toBeNull();
+  expect((await save()).source).toEqual({ kind: 'Existing', secretId: 'db' });
+});
+
+it('blocks saving a definition from a different revision', async () => {
+  const { dialog } = await editWorkloadSecret({ revision: 'source-2' });
+  expect(await dialog.findByRole('alert')).toHaveTextContent('binding was changed');
+  expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+});
+
 it('shows unassigned secrets in the table for cleanup only', async () => {
   mockGlobalBindings(true, []);
   server.use(

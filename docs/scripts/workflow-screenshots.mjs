@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { project } from "./workload-file-screenshots.mjs";
 import { prepareDashboard } from "./readme-screenshots.mjs";
 
 export async function oidc({ page, routes, id, expect, captureThemes }) {
@@ -281,8 +283,7 @@ export async function backblaze({ page, routes, lookups, platform, id, fixture, 
   await page.setViewportSize(size);
   await captureThemes("backup-policies", async (capture) => {
     await page.getByRole("button", { name: "Add Repository" }).first().click();
-    await dialog.getByRole("combobox", { name: "Type" }).click();
-    await page.getByRole("option", { name: "S3-compatible" }).click();
+    await dialog.getByRole("radio", { name: "S3-compatible" }).click();
     await dialog.getByRole("combobox", { name: "Storage provider" }).click();
     await page.getByRole("option", { name: "Backblaze B2" }).click();
     await dialog.getByPlaceholder("daily-core-backups").fill(repository.name);
@@ -291,8 +292,8 @@ export async function backblaze({ page, routes, lookups, platform, id, fixture, 
     await dialog.getByPlaceholder("s3.us-west-002.backblazeb2.com").fill(destination.endpoint);
     for (const { name } of secrets) {
       await dialog.getByText("Select a stored secret").first().click();
-      await page.getByRole("option", { name, exact: true }).click();
-      await expect(page.getByRole("option", { name, exact: true })).toHaveCount(0);
+      await page.getByRole("option", { name: `${name} · Citadel · Repository`, exact: true }).click();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
     }
     await expect(dialog.getByRole("button", { name: "Create repository" })).toBeEnabled();
     await capture("backblaze-repository", dialog);
@@ -440,5 +441,217 @@ export async function upgrade({ page, routes, id, capturedAt, expect, captureThe
   delete routes["/updates"];
   delete routes["/updates/agents"];
   delete routes["/installation/settings"];
+  await page.setViewportSize(size);
+}
+
+const providerSlug = (method) => method === "VaultKvV2" ? "vault" : method.toLowerCase();
+
+async function providerLogin({ page, routes, expect, captureThemes, fixture, capturedAt }, settings) {
+  const size = page.viewportSize();
+  const { method } = settings;
+  const capabilities = { canRead: true, canWrite: true, canExecute: true };
+  const credential = fixture("AuthorizedCredentialView", {
+    ...settings, usage: "SecretProvider",
+    createdAt: new Date(capturedAt).toISOString(), updatedAt: new Date(capturedAt).toISOString(),
+    configured: true, canUse: true, canReplace: true, materialRevision: 1, rowVersion: 1, capabilities,
+  });
+  const writable = routes["/profile"].authorization.writableResourceTypes;
+  if (!writable.includes("Credential")) writable.push("Credential");
+  routes["/credentials"] = { credentials: [credential], capabilities };
+  routes[`/credentials/${credential.id}/_cfg`] = credential;
+  routes[`/credentials/${credential.id}/usage`] = [];
+  await page.setViewportSize({ ...size, width: 660 });
+  await captureThemes("credentials/add", async (capture) => {
+    await page.getByLabel("Name", { exact: true }).fill(credential.name);
+    await page.getByRole("combobox", { name: "Resource type" }).click();
+    await page.getByRole("option", { name: /Secret Provider/ }).click();
+    await page.getByRole("combobox", { name: "Method" }).click();
+    await page.getByRole("option", { name: method === "VaultKvV2" ? /Vault \/ OpenBao/ : method }).click();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    if (method === "VaultKvV2") {
+      await page.getByLabel("Destination", { exact: true }).fill(credential.destination);
+      await expect(page.getByLabel("Mount path")).toHaveValue(credential.mountPath);
+      await page.getByRole("checkbox", { name: /without encryption/ }).check();
+    } else if (method === "Infisical") {
+      await page.getByLabel("Destination", { exact: true }).fill(credential.destination);
+      await page.getByLabel("Project ID", { exact: true }).fill(credential.project);
+      await page.getByLabel("Environment slug", { exact: true }).fill(credential.environment);
+    } else {
+      await expect(page.getByLabel("Destination", { exact: true })).toHaveValue(credential.destination);
+      await page.getByLabel("Project", { exact: true }).fill(credential.project);
+      await page.getByLabel("Config", { exact: true }).fill(credential.config);
+    }
+    const loginFields = {
+      Infisical: ["Client ID", "Client secret"],
+      Doppler: ["Service Token"],
+      VaultKvV2: ["Vault token"],
+    };
+    for (const label of loginFields[method]) {
+      const field = page.getByLabel(label, { exact: true });
+      await expect(field).toHaveAttribute("type", "password");
+      await field.fill("example-only");
+      await field.blur();
+    }
+    await expect(page.getByRole("button", { name: "Test connection" })).toBeEnabled();
+    await capture(`${providerSlug(method)}-login`, page.locator("#access"), page.locator("#login"));
+  });
+  await page.setViewportSize({ ...size, width: 1280 });
+  return credential;
+}
+
+async function providerBinding({ page, expect, captureThemes }, path, credential, name, secretKey, secretPath) {
+  await captureThemes(path + "#bindings", async (capture) => {
+    await page.getByRole("tab", { name: "Bindings" }).click();
+    await page.getByRole("button", { name: "Add Binding" }).first().click();
+    await page.getByRole("menuitem", { name: "Secret", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Add secret" });
+    await dialog.getByPlaceholder("DATABASE_URL").fill(name);
+    await dialog.getByLabel("Source", { exact: true }).click();
+    const provider = credential.method === "VaultKvV2" ? "Vault / OpenBao" : credential.method;
+    await page.getByText(`${provider} · ${credential.name}`, { exact: true }).click();
+    await expect(page.locator('[data-slot="popover-content"]')).toHaveCount(0);
+    if (credential.method === "Infisical") await dialog.getByPlaceholder("/").fill("/");
+    if (secretPath) await dialog.getByPlaceholder("apps/api/prod").fill(secretPath);
+    const key = dialog.getByPlaceholder("api_key");
+    await key.fill(secretKey);
+    await key.blur();
+    await expect(dialog.getByRole("button", { name: "Test access" })).toBeEnabled();
+    await capture(`${providerSlug(credential.method)}-binding`, dialog);
+  });
+}
+
+export async function infisical(context) {
+  const { page, routes, lookups, platform, id, fixture, capturedAt, expect, captureThemes } = context;
+  const size = page.viewportSize();
+  const credential = await providerLogin(context, {
+    id: id(240), name: "infisical-test", method: "Infisical",
+    destination: "https://app.infisical.com", project: id(241), environment: "dev",
+  });
+  const { capabilities } = credential;
+  await captureThemes(`credentials/edit/${credential.id}`, async (capture) => {
+    const details = page.getByLabel("Credential details");
+    await expect(details).toContainText(credential.project);
+    await capture("infisical-credential", page.locator("header").filter({ has: details }), page.locator("#authentication"));
+  });
+
+  const deployment = fixture("DeploymentView", {
+    id: id(242), name: "infisical-test", status: "Created", controlState: "Idle", rowVersion: 1,
+    platformId: platform.id, platformName: platform.name, platformStatus: "Online",
+    capabilities: { ...capabilities, canApply: true, canViewResourceBindings: true },
+    spec: { image: { $type: "External", registryId: id(4), imageTag: "nginx:alpine" }, networks: ["bridge"] },
+  });
+  routes[`/deployments/${deployment.id}`] = routes[`/deployments/${deployment.id}/_cfg`] = deployment;
+  routes[`/resourceBindings/Deployment/${deployment.id}`] = { entries: [], effectiveEntries: [] };
+  routes["/resourceBindings/secrets"] = { secrets: [], capabilities };
+  routes[`/platforms/${platform.id}/security/workloads/Deployment/${deployment.id}`] = {
+    policy: { mode: "Disabled", protections: [], restrictLimits: false },
+  };
+  const path = `deployments/edit/${deployment.id}`;
+  await providerBinding(context, path, credential, "MY_SECRET", "CITADEL_TEST_SECRET");
+
+  const binding = { name: "MY_SECRET", scope: "Deployment", kind: "Secret", bindingId: id(243), secretRef: id(244) };
+  lookups.Network = [{ id: id(246), name: "bridge" }];
+  lookups.ResourceBinding = [{ id: binding.bindingId, name: binding.name, binding }];
+  deployment.spec.environmentVariables = ["MY_SECRET=${MY_SECRET}"];
+  await page.goto("about:blank");
+  await page.setViewportSize({ ...size, width: 1000 });
+  await captureThemes(path + "#config", async (capture) => {
+    const editor = page.getByRole("group", { name: "Environment editor" });
+    await expect(editor.getByText("Secret", { exact: true })).toBeVisible();
+    await expect(editor.locator(".view-lines")).toContainText("MY_SECRET=${MY_SECRET}");
+    await capture("infisical-environment", editor);
+  });
+
+  deployment.status = "Healthy";
+  deployment.imageName = "nginx:alpine";
+  deployment.dockerContainerId = "f".repeat(64);
+  deployment.latestActivityView = {
+    id: id(245), status: "Failure", info: { $type: "DeploymentApplied" },
+    createdAt: new Date(capturedAt - 60_000).toISOString(),
+  };
+  await page.goto("about:blank");
+  await page.setViewportSize({ ...size, width: 720 });
+  await captureThemes(path, async (capture) => {
+    const warning = page.getByText("Previous deployment attempt failed", { exact: true });
+    await page.getByRole("button", { name: /The container is currently healthy/ }).click();
+    await capture("infisical-failure", warning.locator("../../.."));
+  });
+  await page.setViewportSize(size);
+}
+
+async function providerStack(context, credential, stackId) {
+  const { routes, id } = context;
+  const guide = await readFile(new URL(`../content/docs/guides/${providerSlug(credential.method)}.md`, import.meta.url), "utf8");
+  const [, compose] = guide.match(/^```yaml\n([\s\S]*?)\n```$/m);
+  const stack = project(context, stackId, compose, []);
+  stack.name = credential.name;
+  stack.status = "Created";
+  stack.capabilities.canApply = true;
+  stack.spec.registryId = id(4);
+  routes[`/resourceBindings/Stack/${stackId}`] = { entries: [], effectiveEntries: [] };
+  routes["/resourceBindings/secrets"] = { secrets: [], capabilities: credential.capabilities };
+  return `stacks/edit/${stackId}`;
+}
+
+export async function doppler(context) {
+  const { page, lookups, id, expect, captureThemes } = context;
+  const size = page.viewportSize();
+  const credential = await providerLogin(context, {
+    id: id(250), name: "doppler-test", method: "Doppler",
+    destination: "https://api.doppler.com", project: "citadel-test", config: "dev",
+  });
+
+  const path = await providerStack(context, credential, id(251));
+  await providerBinding(context, path, credential, "DB_PASSWORD", "DATABASE_PASSWORD");
+
+  const binding = { name: "DB_PASSWORD", scope: "Stack", kind: "Secret", bindingId: id(252), secretRef: id(253) };
+  lookups.ResourceBinding = [{ id: binding.bindingId, name: binding.name, binding }];
+  await page.goto("about:blank");
+  await page.setViewportSize({ ...size, width: 1000 });
+  await captureThemes(path + "#config", async (capture) => {
+    const editor = page.locator("#manual_stack_source");
+    await expect(editor.locator(".file-secret").first()).toBeVisible();
+    await expect(editor.locator(".view-lines")).toContainText("${DB_PASSWORD}");
+    await capture("doppler-compose", editor);
+  });
+  await page.setViewportSize(size);
+}
+
+export async function vault(context) {
+  const { page, routes, id, expect, captureThemes } = context;
+  const size = page.viewportSize();
+  const credential = await providerLogin(context, {
+    id: id(260), name: "vault-test", method: "VaultKvV2",
+    destination: "http://citadel-vault-test:8200", mountPath: "secret",
+  });
+  const stackId = id(261);
+  const path = await providerStack(context, credential, stackId);
+  const secret = {
+    id: id(262), name: "DB_PASSWORD", global: false, revision: "source-1",
+    credentialId: credential.id, credentialName: credential.name, providerType: "VaultCompatibleKvV2",
+    externalPath: "citadel/database", externalKey: "PASSWORD", externalVersion: null,
+  };
+  await providerBinding(context, path, credential, secret.name, secret.externalKey, secret.externalPath);
+
+  const entries = [{
+    id: id(263), scope: "Stack", resourceId: stackId, kind: "Secret", name: secret.name,
+    secretId: secret.id, isInherited: false, revision: "binding-1", secretRevision: secret.revision,
+  }];
+  routes[`/resourceBindings/Stack/${stackId}`] = { entries, effectiveEntries: entries };
+  routes["/resourceBindings/secrets"] = { secrets: [secret], capabilities: credential.capabilities };
+  await page.goto("about:blank");
+  await captureThemes(path + "#bindings", async (capture) => {
+    const row = page.getByRole("row").filter({ hasText: secret.name });
+    await row.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit secret" });
+    await expect(dialog.getByPlaceholder("apps/api/prod")).toHaveValue(secret.externalPath);
+    await expect(dialog.getByPlaceholder("api_key")).toHaveValue(secret.externalKey);
+    const version = dialog.getByPlaceholder("Latest");
+    await version.fill("1");
+    await version.blur();
+    await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+    await capture("vault-version", dialog);
+  });
   await page.setViewportSize(size);
 }

@@ -180,6 +180,8 @@ For Compose interpolation, later sources take precedence when they define the sa
 
 ## Vault and OpenBao KV v2
 
+For a complete example, [use a KV v2 secret in a Stack](/guides/vault), rotate it and pin a previous version.
+
 1. Open **Configuration → Credentials → Add Credential**. Choose **Secret Provider**. Name the credential `production-vault`, enter the base URL and mount path, then provide the Vault token. See [Credentials](/resources/credentials).
 2. In **Bindings**, select **Add Binding → Secret**. Name it `POSTGRES_PASSWORD` and choose **Vault / OpenBao · production-vault** under **Source**. You can also connect a provider here. Saving that credential and then cancelling the binding leaves the credential available.
 3. For a record at `secret/databases/postgres` on mount `secret`, enter `databases/postgres` as the path and `PASSWORD` as the key. Leave **Version** blank to read the latest value on each full deployment, or enter a positive version to pin it.
@@ -188,6 +190,8 @@ For Compose interpolation, later sources take precedence when they define the sa
 Opening Bindings does not contact the provider. Citadel resolves the value during execution. Unavailable references block deployment. Citadel allows up to 90 seconds to resolve a batch of secrets. A shorter operation timeout takes precedence. Rotating a remote value does not automatically redeploy workloads.
 
 ## Infisical and Doppler
+
+To test a secret in a running container and verify rotation, follow [Use Infisical secrets in a Deployment](/guides/infisical) or [Use Doppler secrets in a Stack](/guides/doppler).
 
 1. Save a [Secret Provider credential](/resources/credentials) named `payments-prod`.
 2. Open **Bindings → Add Binding → Secret**. Name the binding `DATABASE_URL`, select that credential and enter the exact key `PRIMARY_DB_URL`. For Infisical, set **Folder** to `/api` or keep `/` for the root. Doppler uses the credential’s config.
@@ -299,7 +303,15 @@ This key is intentionally separate from `CITADEL_JWT_KEY`. JWT signing keys may 
 
 If a backup repository uses a secret, Citadel protects its saved value or external reference even after the repository is archived. For Vault and OpenBao, this also prevents changing the credential’s endpoint or mount. You can still rotate the access token. Keep the repository password available for restores. To rotate S3 credentials, create new secrets and [update the repository](/resources/backups#edit-a-repository).
 
-To change one binding, edit it and choose **Citadel encrypted secret** or another source. Other bindings keep their original secret.
+To change one workload binding, open **Bindings** and select **Edit** from its row menu.
+If you can use the provider, the dialog shows the saved credential and reference.
+For a shared reference, select **Change for this binding** to edit the fields.
+Use **Test access** to check the new reference, then save and redeploy.
+Other bindings keep their original secret. Renaming a binding or saving an
+unchanged reference keeps it linked to the same saved secret.
+
+For a local **Citadel encrypted secret**, leave the value blank to keep it or
+enter a replacement. Choose **Existing secret** to link a different saved secret.
 
 To rotate a shared Citadel secret, open its row menu in **Configuration → Bindings** and choose **Replace value**. Enter the new value and select **Replace for all**. The change applies to every consumer, including resources you cannot see. Redeploy affected workloads to pick up the new value.
 

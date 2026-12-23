@@ -507,7 +507,8 @@ export function CredentialForm(props: Props) {
                       checked={current.redirect}
                       onChange={(e) => set({ redirect: e.target.checked })}
                     />
-                    Redirect {resource.visibleUses} visible secret definitions. Other consumers may be affected.
+                    Redirect secrets for {resource.visibleUses} visible{' '}
+                    {resource.visibleUses === 1 ? 'resource' : 'resources'}. Other consumers may be affected.
                   </Label>
                 )}
               </>
@@ -711,19 +712,12 @@ export function CredentialForm(props: Props) {
       }),
     );
   } else {
-    const UsageIcon = usageOptions.find(({ value }) => value === resource.usage)?.icon;
     items.push(
       defineField({
         id: 'authentication',
         navigation: { icon: CitadelIcons.Credential },
         key: 'method',
         label: 'Authentication',
-        labelSuffix: (
-          <Badge variant="secondary">
-            {UsageIcon && <UsageIcon aria-hidden />}
-            {usageLabel(resource.usage)}
-          </Badge>
-        ),
         render: () => (
           <Authentication
             resource={resource}
@@ -752,16 +746,7 @@ export function CredentialForm(props: Props) {
         label: 'Linked resources',
         labelSuffix: <Badge variant="secondary">{resource.visibleUses} visible</Badge>,
         ignoreFormDisabled: true,
-        render: () => (
-          <>
-            {provider && (
-              <p className="text-sm text-muted-foreground">
-                Each visible secret definition counts once, even when several workloads use it.
-              </p>
-            )}
-            <LinkedResources resource={resource} />
-          </>
-        ),
+        render: () => <LinkedResources resource={resource} />,
       }),
     );
   }

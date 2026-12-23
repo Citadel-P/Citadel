@@ -8,7 +8,6 @@ import { server } from '@/test/server';
 import { scopedDraftKey } from '@/lib/form-drafts';
 import { CredentialMethod, RegistryKind, type AuthorizedCredentialView } from '@/api/generated/api.types';
 import { CredentialForm } from './form';
-import { ResourceTabs } from '@/components/custom/resource-tabs';
 import { CredentialFormComponents } from './index';
 import { CredentialPicker, gitDestination } from '../picker';
 
@@ -62,7 +61,9 @@ it('refreshes linked resources when a consumer drops the last use without changi
   let attached = true;
   const config = vi.fn(() => HttpResponse.json(resource));
   const usage = vi.fn(() =>
-    HttpResponse.json(attached ? [{ id: 'secret-1', name: 'DB_PASSWORD', resourceType: 'SecretDefinition' }] : []),
+    HttpResponse.json(
+      attached ? [{ id: 'shop', name: 'Shop', resourceType: 'Stack', secretNames: ['DB_PASSWORD'] }] : [],
+    ),
   );
   server.use(
     http.get('*/api/v1/credentials/login-1/usage', usage),
@@ -81,15 +82,49 @@ it('refreshes linked resources when a consumer drops the last use without changi
   expect(usage).toHaveBeenCalledTimes(2);
 });
 
-it('opens Config with independent actions and no duplicate metadata fields or save bar', async () => {
-  renderCitadel(
-    <ResourceTabs
-      localKey="credential-tabs"
-      resource={{ ...resource, visibleUses: 0 }}
-      tabs={CredentialFormComponents.EditForm!.Tabs}
+it('links each consumer once and copies only the selected Citadel secret name', async () => {
+  const links = [
+    ['Stack', 'Shop', '/stacks/edit/0#bindings'],
+    ['Deployment', 'Website', '/deployments/edit/1#bindings'],
+    ['SwarmService', 'Worker', '/swarm-services/edit/2#bindings'],
+    ['Build', 'Build API', '/builds/edit/3#config'],
+    ['BackupRepository', 'Snapshots', '/backup-repositories/edit/4#config'],
+    ['Global', 'Global bindings', '/bindings'],
+  ];
+  server.use(
+    http.get('*/api/v1/credentials/login-1/usage', () =>
+      HttpResponse.json(
+        links.map(([resourceType, name], index) => ({
+          id: String(index),
+          resourceType,
+          name,
+          secretNames: index === 0 ? ['API_TOKEN', 'DB_PASSWORD'] : ['API_TOKEN'],
+          canWrite: false,
+          supportsReadCheck: false,
+        })),
+      ),
+    ),
+  );
+  const { user } = renderCitadel(
+    <CredentialForm
+      mode="edit"
+      resource={{ ...resource, usage: 'SecretProvider', method: CredentialMethod.Doppler, visibleUses: links.length }}
     />,
   );
-  const first = screen.getAllByRole('tab')[0];
+  const list = within(await screen.findByRole('list', { name: 'Linked resources' }));
+  expect(list.getAllByRole('link')).toHaveLength(links.length);
+  for (const [, name, href] of links) expect(list.getByRole('link', { name })).toHaveAttribute('href', href);
+  expect(list.queryByRole('button', { name: 'Test read access' })).toBeNull();
+  const secrets = within(list.getByRole('list', { name: 'Secrets used by Shop' }));
+  expect(secrets.getByText('API_TOKEN')).toBeVisible();
+  await user.click(secrets.getByRole('button', { name: 'Copy secret name DB_PASSWORD' }));
+  expect(await navigator.clipboard.readText()).toBe('DB_PASSWORD');
+});
+
+it('opens Config with independent actions and no duplicate metadata fields or save bar', async () => {
+  server.use(http.get('*/api/v1/credentials/login-1/_cfg', () => HttpResponse.json({ ...resource, visibleUses: 0 })));
+  renderCredentialPage();
+  const first = (await screen.findAllByRole('tab'))[0];
   expect(first).toHaveAccessibleName('Config');
   expect(first).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByText('Credential details')).toBeNull();
@@ -103,9 +138,12 @@ it('opens Config with independent actions and no duplicate metadata fields or sa
   for (const name of ['Authentication', 'Linked resources']) {
     expect(nav.getByRole('link', { name })).toBeInTheDocument();
   }
-  expect(screen.getByText('Git Repository')).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'Access token' })).toBeVisible();
-  expect(screen.getByText(resource.destination)).toBeVisible();
+  const summary = within(screen.getByLabelText('Credential details'));
+  expect(summary.getByText('Git Repository')).toBeVisible();
+  expect(summary.getByText('Access token')).toBeVisible();
+  expect(summary.getByText(resource.destination)).toBeVisible();
+  expect(summary.getAllByRole('term')).toHaveLength(3);
+  expect(within(screen.getByRole('tabpanel')).queryByText(resource.destination)).toBeNull();
   expect(screen.getByText('Revision 3')).toBeVisible();
   expect(screen.getByText('Created')).toBeVisible();
   expect(screen.getByText('Updated')).toBeVisible();
@@ -114,6 +152,39 @@ it('opens Config with independent actions and no duplicate metadata fields or sa
   expect(screen.queryByRole('list', { name: 'Your permissions' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Replace credential material' })).toBeVisible();
 });
+
+it.each([
+  {
+    method: CredentialMethod.Infisical,
+    scope: { project: '87d43def-8c56-47ad-af59-ee76964467f4', environment: 'dev' },
+    labels: ['Project ID', 'Environment'],
+  },
+  {
+    method: CredentialMethod.Doppler,
+    scope: { project: 'payments', config: 'prod' },
+    labels: ['Project', 'Config'],
+  },
+  { method: CredentialMethod.VaultKvV2, scope: { mountPath: 'secret' }, labels: ['Mount path'] },
+])(
+  'shows the saved $method scope in the header and keeps login actions in Config',
+  async ({ method, scope, labels }) => {
+    const credential = { ...resource, usage: 'SecretProvider', method, destination: 'https://provider.test', ...scope };
+    server.use(http.get('*/api/v1/credentials/login-1/_cfg', () => HttpResponse.json(credential)));
+    const { user } = renderCredentialPage();
+    const summary = within(await screen.findByLabelText('Credential details'));
+    expect(summary.getByText('Secret Provider')).toBeVisible();
+    expect(summary.getAllByRole('term').map((term) => term.textContent)).toEqual([
+      'Resource type',
+      'Method',
+      'Destination',
+      ...labels,
+    ]);
+    for (const value of Object.values(scope)) expect(summary.getByText(value)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Collapse resource header' }));
+    expect(screen.getByRole('button', { name: 'Test connection' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Replace credential material' })).toBeVisible();
+  },
+);
 
 it('uses the saved version for rotation and clears the local secret without caching it', async () => {
   let payload: unknown;
@@ -156,6 +227,7 @@ it('removes material controls on access loss and requires target write for tests
   expect(screen.getByLabelText('Access token')).toBeInTheDocument();
   rerender(<CredentialForm mode="edit" resource={{ ...resource, canReplace: false }} />);
   expect(await screen.findByRole('link', { name: 'project' })).toHaveAttribute('href', '/git-repos/edit/repo');
+  expect(screen.getByText('Git Repository')).toBeVisible();
   expect(screen.queryByLabelText('Access token')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Test read access' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Replace credential material' })).toBeNull();
@@ -214,7 +286,8 @@ it('lists disabled registries without offering an unavailable read check', async
   renderCitadel(
     <CredentialForm mode="edit" resource={{ ...resource, usage: 'Registry', method: CredentialMethod.GitHub }} />,
   );
-  expect(await screen.findByRole('link', { name: 'disabled' })).toBeVisible();
+  expect(await screen.findByRole('link', { name: 'disabled' })).toHaveAttribute('href', '/registries/edit/disabled');
+  expect(screen.getAllByText('Container Registry')).toHaveLength(2);
   expect(screen.getAllByRole('button', { name: 'Test read access' })).toHaveLength(1);
 });
 
@@ -585,7 +658,7 @@ it('shows GitHub package scopes in the inline registry and replacement dialogs',
   server.use(
     http.get('*/api/v1/credentials', () => HttpResponse.json({ credentials: [], capabilities: resource.capabilities })),
   );
-  const { user, rerender } = renderCitadel(
+  const { user, unmount } = renderCitadel(
     <CredentialPicker usage="Registry" provider={RegistryKind.GitHub} target="ghcr.io" onChange={vi.fn()} />,
     { groups: { realtimeTransport: 'Disabled' } },
   );
@@ -607,16 +680,18 @@ it('shows GitHub package scopes in the inline registry and replacement dialogs',
   await user.type(username, 'octocat');
   expect(submit).toBeEnabled();
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
-  rerender(
-    <CredentialForm
-      mode="edit"
-      resource={{ ...resource, method: CredentialMethod.GitHub, usage: 'Registry', destination: 'ghcr.io' }}
-    />,
+  unmount();
+  server.use(
+    http.get('*/api/v1/credentials/login-1/_cfg', () =>
+      HttpResponse.json({ ...resource, method: CredentialMethod.GitHub, usage: 'Registry', destination: 'ghcr.io' }),
+    ),
   );
-  expect(screen.getByText('Container Registry')).toBeVisible();
-  expect(screen.getByRole('heading', { name: 'GitHub Container Registry' })).toBeVisible();
-  expect(screen.getByText('ghcr.io')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Replace credential material' }));
+  const page = renderCredentialPage();
+  const summary = within(await screen.findByLabelText('Credential details'));
+  expect(summary.getByText('Container Registry')).toBeVisible();
+  expect(summary.getByText('GitHub Container Registry')).toBeVisible();
+  expect(summary.getByText('ghcr.io')).toBeVisible();
+  await page.user.click(screen.getByRole('button', { name: 'Replace credential material' }));
   expect(screen.getByLabelText('Login username')).toHaveAccessibleDescription(/account that created the token/);
   expect(token()).toHaveAccessibleDescription(/read:packages.*write:packages/);
   expect(token()).toHaveValue('');

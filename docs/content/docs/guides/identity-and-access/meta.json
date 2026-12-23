@@ -1,0 +1,10 @@
+{
+  "title": "Identity and access",
+  "pages": [
+    "[Profile and sessions](/guides/profile-and-sessions)",
+    "[Two-factor authentication](/guides/two-factor-authentication)",
+    "[OIDC providers](/guides/oidc-providers)",
+    "[Access control](/guides/access-control)",
+    "[Service Accounts](/guides/service-accounts)"
+  ]
+}

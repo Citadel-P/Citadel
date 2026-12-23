@@ -565,6 +565,11 @@ impl ApplicationGroupReader {
                     },
                     None => self.credentials.list(actor, admin).await.map_err(failure)?,
                 };
+                let revisions = resources
+                    .iter()
+                    .filter(|c| c.scope.method.is_secret_provider())
+                    .map(|c| (c.id.to_string(), c.usage_revision.clone()))
+                    .collect();
                 let views = crate::api::resources::credentials::views::authorized_credentials(
                     &self.identity,
                     p,
@@ -572,11 +577,16 @@ impl ApplicationGroupReader {
                 )
                 .await
                 .map_err(failure)?;
-                return rows(
-                    "CredentialInfoUpdated",
-                    views,
-                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch),
-                );
+                let style = if e.is_some_and(|event| {
+                    consumer_changed(event) || event.event_kind == "credentialUsageChanged"
+                }) {
+                    RowStyle::UpdatePatch
+                } else {
+                    owner.map_or(RowStyle::Update, RowStyle::OwnerPatch)
+                };
+                let mut snapshot = rows("CredentialInfoUpdated", views, style)?;
+                snapshot.scope = Some(SnapshotScope::CredentialUsage(revisions));
+                return Ok(snapshot);
             }
             Topic::Registries => {
                 let owner = e.and_then(|event| event.changed_owner("Registry"));
