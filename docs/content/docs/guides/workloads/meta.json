@@ -1,0 +1,9 @@
+{
+  "title": "Workloads",
+  "pages": [
+    "[Adopt existing workloads](/guides/adopting-existing-workloads)",
+    "[Advanced Stack configuration](/guides/advanced-stack-configuration)",
+    "[Update applications](/guides/application-updates)",
+    "[Webhooks](/guides/webhooks)"
+  ]
+}

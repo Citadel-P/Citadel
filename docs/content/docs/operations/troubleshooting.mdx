@@ -40,6 +40,7 @@ changes. Never remove update settings to bypass maintenance.
 
 - Open **http://localhost:18000** on the Docker host or use your configured HTTPS address. If sign-in or sign-out shows a permission error, check that the scheme, hostname and port match [the public URL](/getting-started/configuration#settings-most-installations-need). With the defaults, use `localhost` even though Docker binds to `127.0.0.1`.
 - If port `18000` is busy, [choose a different browser port](/getting-started/install#custom-settings) and retry startup.
+- If Core reports a PostgreSQL connection timeout after a reboot, check whether `pg_db` has finished starting. Docker retries Core automatically. If both services become healthy, no action is needed. If the error repeats, check the database logs and the configured host and port.
 - If PostgreSQL cannot start, check `PG_PASSWORD` and persistent storage. Changing its initial password in `.env` does not reset an existing database password.
 - If an image download fails, check registry access and any image overrides in `.env`.
 

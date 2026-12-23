@@ -31,15 +31,19 @@ The **Add Credential** page saves a draft in this browser for your account and C
 
 ## Connect Vault or OpenBao
 
+For a read-only token policy and a working Stack example, see [Use Vault or OpenBao secrets in a Stack](/guides/vault).
+
 Select **Add Credential → Resource type → Secret Provider**. Choose **Vault / OpenBao · KV v2**. Enter the base URL, including any reverse proxy prefix, the mount path (for example `secret`) and a token with read access to the required records. Configure a separate credential for each mount.
 
 **Test connection** checks token lookup when available. A reachable server may restrict token lookup. Use **Test access** in [Bindings](/guides/variables-and-secrets) to check a particular reference. Saving does not require the server to be online.
 
-The usage count represents visible secret definitions. A single definition can serve several workloads. Changing the endpoint requires a new token. A mount change can reuse the token on the same endpoint. Review the impact on every consuming workload before confirming either change.
+Review **Linked resources** before changing the endpoint or mount. Other workloads may also use this credential if you don't have permission to see them. Changing the endpoint requires a new token. A mount change can reuse the token on the same endpoint.
 
 If an active or archived backup repository uses a secret from this credential, Citadel blocks endpoint and mount changes. You can still rotate the token. Make sure the new token can read the same secrets.
 
 ## Connect Infisical or Doppler
+
+For a complete example, [connect Infisical to a Deployment](/guides/infisical) or [connect Doppler to a Stack](/guides/doppler).
 
 Select **Add Credential → Resource type → Secret Provider** and choose the method. You can also use **Connect secret provider** from a binding. Saving validates the settings locally, even when the provider is offline.
 
@@ -56,6 +60,8 @@ Testing a new login requires global Credential Write and Manage Credentials. Tes
 
 A scoped Doppler token may not support identity lookup. Use **Test access** on a [binding](/guides/variables-and-secrets) to check a specific key and its scope. Neither test saves changes or displays a value.
 
+If Doppler reports a scope mismatch, check that **Project** and **Config** match the token's `DOPPLER_PROJECT` and `DOPPLER_CONFIG` exactly. For example, a config named `dev_local` can belong to the `dev` environment. Enter `dev_local` in **Config**. Citadel ignores the optional `DOPPLER_ENVIRONMENT` value when resolving the binding.
+
 Use **Replace credential material** to rotate a login within the same scope. For Infisical, provide both login fields. To change the endpoint, project, environment or config, create another credential and explicitly switch the reference. Verify every consumer before retiring the old login.
 
 ## Access and delegation
@@ -70,11 +76,17 @@ Admin has both Use and Manage Credentials. Operator can create, edit and use cre
 
 Open a credential and select its name or description in the header to edit it. Save each field separately, or press Escape to cancel. Changing a Git or registry destination requires a new credential.
 
-In **Config**, **Linked resources** lists the Git repositories, container registries or secret definitions visible to you. Each secret definition counts once, even when multiple workloads use it.
+**Config → Linked resources** counts each visible resource once. A Stack that uses two secrets appears in one row with both Citadel secret names. The copy button copies only the definition's name. Secret values remain hidden.
+
+- Select a Stack, Deployment or Swarm Service to open its **Bindings** tab. Direct bindings appear as soon as you save them. Inherited global secrets reflect the last successful apply.
+- **Global bindings** opens the shared catalog and counts as one entry, including saved global secrets awaiting their first use.
+- Select a Git repository, container registry, Build project or backup repository to open it. Build and backup links require Write access and exclude archived resources.
+
+The list reflects your permissions. An empty list doesn't guarantee that the credential is unused.
 
 A read check requires Read and Use on the credential and Write on the linked resource. Git checks remote references. Docker Hub checks login and GitHub checks package listing. Disabled and custom registries appear in the list without a read check. A successful read does not establish push access. If the login, target or your access changes during the check, reload the page and test again.
 
-Under **Authentication**, review the destination and current revision, then choose **Replace credential material**. For Git and registries, supply the complete new login. Citadel keeps the destination and method fixed for these logins. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
+Expand the credential header to verify the resource type, method, destination and any provider-specific details. Under **Config → Authentication**, review the current revision, then choose **Replace credential material**. For Git and registries, supply the complete new login. Citadel keeps the destination and method fixed for these logins. Changing the SSH username requires a new credential. A replacement affects future operations across all linked resources, including resources you cannot see. An operation already dispatched can still use its previous login.
 
 Verify the new login on each intended execution path before revoking the old one. If another user edited the credential, reload and review the current revision before retrying.
 

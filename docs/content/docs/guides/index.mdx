@@ -3,26 +3,46 @@ title: "Guides"
 description: "Configure shared features and complete tasks across Citadel resources."
 ---
 
-These guides cover permissions, shared configuration, integrations, and tasks
-that involve several resources. For an individual resource's setup and everyday
-operations, start with [Resources](/resources).
+[Explore the demo](/guides/demo) to try Citadel without installing it.
+For setup instructions and everyday tasks for a specific resource, see [Resources](/resources).
 
-| I want to… | Guide |
-| --- | --- |
-| Try Citadel without installing it | [Explore the read-only demo](/guides/demo) |
-| Find a resource or investigate an operation | [Search and activity](/guides/finding-resources) |
-| Change my password or sign out another browser | [Profile and sessions](/guides/profile-and-sessions) |
-| Review and apply application updates | [Update applications](/guides/application-updates) |
-| Back up a Docker volume and test a restore | [Backblaze B2 backups](/guides/backblaze-b2) |
-| Give users and Teams access | [Access control](/guides/access-control) |
-| Create credentials for an integration | [Service Accounts](/guides/service-accounts) |
-| Supply shared configuration and protected values | [Variables and secrets](/guides/variables-and-secrets) |
-| Configure a Stack with environment files, a secret and a mounted page | [Advanced Stack configuration](/guides/advanced-stack-configuration) |
-| Organize and find resources | [Resource tags](/guides/resource-tags) |
-| Manage an application already running | [Adopt existing workloads](/guides/adopting-existing-workloads) |
-| Trigger operations from another service | [Webhooks](/guides/webhooks) |
-| Use company sign-in | [OIDC providers](/guides/oidc-providers) |
-| Protect sign-in with a second factor | [Two-factor authentication](/guides/two-factor-authentication) |
+## Find and organize
+
+- [Search and activity](/guides/finding-resources) — Find a resource or investigate an operation.
+- [Resource tags](/guides/resource-tags) — Group related resources and filter lists by tag.
+
+## Workloads
+
+- [Adopt existing workloads](/guides/adopting-existing-workloads) — Bring existing containers, Compose projects, and Swarm workloads into Citadel.
+- [Advanced Stack configuration](/guides/advanced-stack-configuration) — Configure an Nginx Stack with an environment file, a secret, and a mounted page.
+- [Update applications](/guides/application-updates) — Review image and Git changes, deploy updates, and roll back if needed.
+- [Webhooks](/guides/webhooks) — Trigger operations from another service.
+
+## Variables and secrets
+
+Use [variables and secrets](/guides/variables-and-secrets) to share configuration
+and supply protected values to workloads through bindings.
+
+## Secret providers
+
+- [Infisical](/guides/infisical) — Bind a secret to a Deployment and verify rotation.
+- [Doppler](/guides/doppler) — Supply a secret to a Compose service in a Stack and recover from a failed lookup.
+- [Vault / OpenBao](/guides/vault) — Rotate a KV v2 secret in a Stack and pin a previous version.
+
+## Identity and access
+
+- [Profile and sessions](/guides/profile-and-sessions) — Change your password or sign out another browser.
+- [Two-factor authentication](/guides/two-factor-authentication) — Set up a second sign-in factor and learn how to recover access.
+- [OIDC providers](/guides/oidc-providers) — Let users sign in with your organization's identity provider.
+- [Access control](/guides/access-control) — Assign roles and manage permissions for users and Teams.
+- [Service Accounts](/guides/service-accounts) — Create scoped tokens for integrations and scripts.
+
+## Back up to Backblaze B2
+
+[Back up a Docker volume to Backblaze B2](/guides/backblaze-b2), then restore
+a file to a separate volume and check its contents.
+
+---
 
 For installing and maintaining Citadel itself, use
 [installation](/getting-started/quick-start), [upgrade and rollback](/operations/upgrade-and-rollback),

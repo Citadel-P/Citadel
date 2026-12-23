@@ -8,7 +8,7 @@ pub mod test_support;
 mod version;
 pub use catalog::AppliedMigration;
 pub use connection::{PostgresTls, connection_options};
-pub use version::{admit_database, server_version};
+pub use version::{admit_database, admit_database_at_startup, server_version};
 
 pub use runner::{MigrationError, MigrationOutcome, MigrationRunner, expected_checksums};
 

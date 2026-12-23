@@ -3308,10 +3308,15 @@ export interface CredentialTestInput {
 
 export interface CredentialUseView {
   canWrite: boolean;
-  /** @format uuid */
+  /**
+   * Resource ID, or the nil UUID for Global bindings.
+   * @format uuid
+   */
   id: string;
   name: string;
   resourceType: string;
+  /** Citadel secret definition names used by this resource. Empty for direct logins. */
+  secretNames: string[];
   /** Target availability only. A test also requires target Write and Credential Use. */
   supportsReadCheck: boolean;
 }
@@ -3340,7 +3345,10 @@ export interface CredentialView {
   /** @format date-time */
   updatedAt: string;
   usage: string;
-  /** @format int64 */
+  /**
+   * Distinct visible resources, counting Global bindings as one shared scope.
+   * @format int64
+   */
   visibleUses: number;
 }
 
@@ -14258,7 +14266,7 @@ export class Api<
      *
      * @tags Credentials
      * @name GetCredentialUsage
-     * @summary List visible credential uses
+     * @summary List visible resources and secret names linked to a credential
      * @request GET:/api/v1/credentials/{id}/usage
      * @secure
      * @response `200` `(CredentialUseView)[]` Success

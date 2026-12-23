@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -41,6 +41,8 @@ import {
   isReferenceComplete,
   EXTERNAL_SECRET_INPUT,
   savedSecretOptions,
+  type ExternalDraft,
+  toExternalSecretInput,
   toExternalSecretTestInput,
 } from '@/lib/resource-binding-input';
 import { ExternalSecretFields, useExternalSecretTest } from './secret-fields';
@@ -106,9 +108,8 @@ export function BindingEditor({
   const variable = kind === ResourceBindingKind.Variable;
   const [name, setName] = useState(entry?.name ?? '');
   const [value, setValue] = useState(edit?.value ?? '');
-  const [source, setSource] = useState(edit?.secretId || draft.selected ? 'existing' : 'local');
+  const [choice, setChoice] = useState<'local' | 'existing' | ExternalDraft>();
   const [existing, setExisting] = useState(edit?.secretId ?? draft.selected);
-  const [reference, setReference] = useState(EXTERNAL_SECRET_INPUT);
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmed, setConfirmed] = useState('');
@@ -130,6 +131,22 @@ export function BindingEditor({
     })),
     ...(canChoose && !isError && capabilities?.canWrite ? [{ id: 'connect', name: '+ Connect secret provider' }] : []),
   ];
+  // Definitions and credentials load independently. Only an explicit edit overrides the saved source.
+  const original = secrets.find((s) => s.id === edit?.secretId);
+  const staleSource = !!(original && edit?.secretRevision && original.revision !== edit.secretRevision);
+  const initialReference = useMemo(
+    () => (original?.credentialId && !staleSource ? toExternalSecretInput(original) : undefined),
+    [original, staleSource],
+  );
+  const shared = original && (original.global || entries.some((e) => e.id !== edit?.id && e.secretId === original.id));
+  const encrypted = original?.providerType === 'InternalEncrypted' && !shared;
+  const fallback = (edit?.secretId && !encrypted) || draft.selected ? 'existing' : 'local';
+  const initialSource =
+    initialReference && providers.some((p) => p.id === initialReference.credentialId) ? initialReference : fallback;
+  const active = choice ?? initialSource;
+  const external = typeof active !== 'string';
+  const reference = external ? active : EXTERNAL_SECRET_INPUT;
+  const source = external ? reference.credentialId : active;
   const selected = options.find((o) => o.id === source);
   const saved = secrets.find((s) => s.id === existing);
   const key = name.trim().toLowerCase();
@@ -140,7 +157,8 @@ export function BindingEditor({
     entry &&
     (!current
       ? 'deleted'
-      : current.revision !== entry.revision ||
+      : staleSource ||
+          current.revision !== entry.revision ||
           current.inheritedRevision !== entry.inheritedRevision ||
           current.value !== entry.value
         ? 'changed'
@@ -153,9 +171,8 @@ export function BindingEditor({
   const unmask = edit?.inheritedRevision && key !== edit.name.toLowerCase();
   const confirmation =
     incoming || unmask || (global && edit) ? JSON.stringify([key, incoming?.revision, edit?.revision]) : '';
-  const external = source !== 'local' && source !== 'existing';
   const validRef = !!selected && isReferenceComplete(reference);
-  const ready = variable || (source === 'local' ? hasValue : source === 'existing' ? !!saved : validRef);
+  const ready = variable || (source === 'local' ? encrypted || hasValue : source === 'existing' ? !!saved : validRef);
   const blocked = disabled || saving || isTesting || !!conflict;
   function select(id: string, method = providers.find((p) => p.id === id)?.method) {
     if (id === 'connect') {
@@ -163,19 +180,33 @@ export function BindingEditor({
       return;
     }
     if (source === id) return;
-    setSource(id);
-    setExisting(undefined);
+    setChoice(
+      id === 'local' || id === 'existing'
+        ? id
+        : initialReference?.credentialId === id
+          ? initialReference
+          : emptyReference(id, method),
+    );
+    setExisting(edit?.secretId ?? draft.selected);
     setHasValue(false);
-    setReference(emptyReference(id, method));
   }
   async function save() {
-    const data: BindingSourceInput = variable
-      ? { kind: 'Variable', value }
-      : source === 'local'
-        ? { kind: 'Encrypted', value: secret.current?.value ?? '' }
-        : source === 'existing'
-          ? { kind: 'Existing', secretId: saved!.id }
-          : { kind: 'External', reference: toExternalSecretTestInput(reference) };
+    let data: BindingSourceInput;
+    if (variable) data = { kind: 'Variable', value };
+    else if (active === 'existing' && saved) data = { kind: 'Existing', secretId: saved.id };
+    else if (active === 'local') {
+      const replacement = hasValue && secret.current?.value;
+      if (replacement) data = { kind: 'Encrypted', value: replacement };
+      else if (encrypted) data = { kind: 'Existing', secretId: original.id };
+      else return;
+    } else if (external) {
+      // An External write creates a new definition. Keep the existing ID for renames and reverted edits.
+      const next = toExternalSecretTestInput(reference);
+      const unchanged =
+        initialReference && JSON.stringify(next) === JSON.stringify(toExternalSecretTestInput(initialReference));
+      data =
+        original && unchanged ? { kind: 'Existing', secretId: original.id } : { kind: 'External', reference: next };
+    } else return;
     setSaving(true);
     try {
       await onSave({
@@ -262,6 +293,7 @@ export function BindingEditor({
                   <Input
                     type="password"
                     autoComplete="new-password"
+                    placeholder={encrypted ? 'Saved secret — enter a replacement' : undefined}
                     ref={secret}
                     onChange={(e) => setHasValue(!!e.target.value)}
                   />
@@ -276,11 +308,31 @@ export function BindingEditor({
                     selected={saved?.id}
                     placeholder="Choose a secret"
                     allowClear={false}
-                    onSelect={(s) => setExisting(s?.id)}
+                    onSelect={(s) => {
+                      setChoice('existing');
+                      setExisting(s?.id);
+                    }}
                   />
                 </div>
               ) : (
-                <ExternalSecretFields inline input={reference} providers={providers} onInputChange={setReference} />
+                <>
+                  {shared && !choice && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                      This reference is shared.
+                      <Button type="button" size="sm" variant="outline" onClick={() => setChoice(reference)}>
+                        Change for this binding
+                      </Button>
+                    </div>
+                  )}
+                  <fieldset disabled={shared && !choice} className="min-w-0">
+                    <ExternalSecretFields
+                      inline
+                      input={reference}
+                      providers={providers}
+                      onInputChange={(change) => setChoice(typeof change === 'function' ? change(reference) : change)}
+                    />
+                  </fieldset>
+                </>
               )}
             </>
           )}

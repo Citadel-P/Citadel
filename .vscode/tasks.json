@@ -124,7 +124,7 @@
       "detail": "Starts Vite without the API; use the Debug application launch configuration instead for breakpoints.",
       "type": "process",
       "command": "bash",
-      "args": ["${workspaceFolder}/src/tools/dev/dev.sh", "exec", "npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173", "--strictPort"],
+      "args": ["${workspaceFolder}/src/tools/dev/dev.sh", "exec", "npm", "run", "dev", "--", "--host", "localhost", "--port", "5173", "--strictPort"],
       "options": {
         "cwd": "${workspaceFolder}/src/frontend"
       },

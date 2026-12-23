@@ -4,11 +4,13 @@ import { CheckCheck, Clipboard } from 'lucide-react';
 
 export const CopyToClipboard = ({
   textToCopy,
+  copyLabel,
   transform,
   groupClassName,
   textClassName,
 }: {
   textToCopy: string;
+  copyLabel?: string;
   transform?: (text: string) => string;
   groupClassName?: string;
   textClassName?: string;
@@ -23,7 +25,8 @@ export const CopyToClipboard = ({
 
       <button
         type="button"
-        aria-label="Copy to clipboard"
+        aria-label={copyLabel ?? 'Copy to clipboard'}
+        title={copyLabel}
         className={cn(
           'shrink-0 rounded-full p-1.5 max-md:p-2.5 hover:bg-foreground/10',
           copyCmd

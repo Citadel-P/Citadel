@@ -14,11 +14,14 @@ pub struct Credential {
     pub updated_at: DateTime<Utc>,
     pub tags: Vec<citadel_tags::TagSummary>,
     pub visible_uses: i64,
+    /// Actor-specific change marker for linked resources. Never sent to clients.
+    pub usage_revision: Option<Vec<u8>>,
 }
 
 pub struct CredentialUse {
     pub id: Uuid,
     pub resource_type: String,
+    pub secret_names: Vec<String>,
     pub can_write: bool,
     pub supports_read_check: bool,
     pub name: String,

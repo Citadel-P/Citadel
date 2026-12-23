@@ -162,11 +162,22 @@ impl RemoteReader {
                 .await?;
                 let mut entries = result.secrets.0;
                 for (id, expected) in MANAGED.into_iter().zip([project, config]) {
-                    let Object(entry) = entries.remove(id).ok_or_else(invalid)?;
+                    let Object(entry) = entries.remove(id).ok_or_else(|| {
+                        Error::External(
+                            "Doppler omitted the project or config required to verify access."
+                                .into(),
+                        )
+                    })?;
                     if entry.computed.0.as_str() != expected {
-                        return Err(invalid());
+                        return Err(Error::External(
+                            "The Doppler Service Token does not match the saved project or config."
+                                .into(),
+                        ));
                     }
                 }
+                // Managed metadata can include the environment even on filtered reads.
+                // Several configs can share it, so it cannot establish the credential scope.
+                entries.remove("DOPPLER_ENVIRONMENT");
                 let values = keys[range.clone()]
                     .iter()
                     .map(|k| {
@@ -181,7 +192,9 @@ impl RemoteReader {
                     })
                     .collect::<Result<Values, _>>()?;
                 if !entries.is_empty() {
-                    return Err(invalid());
+                    return Err(Error::External(
+                        "Doppler returned unrequested secrets. The response was rejected.".into(),
+                    ));
                 }
                 Ok((range.start, values))
             }

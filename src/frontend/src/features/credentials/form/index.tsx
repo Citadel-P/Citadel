@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useMutate } from '@/lib/hooks';
 import { requestErrorStatus } from '@/lib/request-error';
 import { CredentialForm, validateCredentialName, validateCredentialDescription } from './form';
+import { CredentialSummary } from './details';
 import { CredentialActions } from './actions';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { invalidateCredentials, useCredentialConfig } from '../queries';
@@ -23,6 +24,7 @@ export const CredentialFormComponents: RequiredFormComponents = {
       ),
       ActionButtons: resourceActions(CredentialActions),
       Tags: resourceTags('Credential'),
+      Footer: CredentialSummary,
     },
     Tabs: [configTab<AuthorizedCredentialView>(CredentialForm), activitiesTab('Credential')],
     useData: function (id?: string): ResourceFormDataHookResult {

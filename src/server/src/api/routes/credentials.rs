@@ -548,7 +548,7 @@ fn publish(state: &CredentialsHttpState, id: Uuid) {
     path = "/api/v1/credentials/{id}/usage",
     operation_id = "getCredentialUsage",
     tag = "Credentials",
-    summary = "List visible credential uses",
+    summary = "List visible resources and secret names linked to a credential",
     responses(
         (status = 200, description = "Success", body = [CredentialUseView], content_type = "application/json"),
         crate::openapi::errors::ResourceErrors
@@ -589,6 +589,7 @@ async fn usage(
                 .map(|v| CredentialUseView {
                     id: v.id,
                     resource_type: v.resource_type,
+                    secret_names: v.secret_names,
                     can_write: v.can_write,
                     supports_read_check: v.supports_read_check,
                     name: v.name,

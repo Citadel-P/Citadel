@@ -30,6 +30,7 @@ class UpdateSetupTests(unittest.TestCase):
         self.env.chmod(0o600)
         self.compose = self.directory / 'docker-compose.yml'
         self.compose.write_text('services: {}\n')
+        self.compose.chmod(0o600)
         self.state = self.root / 'update-state'
         self.socket = f'/run/user/{os.geteuid()}/docker.sock'
         self.args = argparse.Namespace(directory=str(self.directory), project='existing-project',
@@ -182,6 +183,7 @@ class UpdateSetupTests(unittest.TestCase):
     def test_preserves_overlay_order_and_existing_project(self):
         overlay = self.directory / 'compose.edge.yml'
         overlay.write_text('services: {}\n')
+        overlay.chmod(0o600)
         self.args.compose_file = [str(self.compose), str(overlay)]
         setup.enable(self.args)
         register = next(args for args, step, _ in self.calls if step == 'Installation registration')

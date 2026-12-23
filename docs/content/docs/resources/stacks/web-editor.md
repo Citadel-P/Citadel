@@ -19,8 +19,8 @@ again during onboarding, see [Adopt existing workloads](/guides/adopting-existin
 1. Open **Stacks** and select **Add Stack**.
 2. Choose a name, an online Platform, **Web Editor** as the source, and a Registry such as **Docker Hub**.
 3. Paste the application's Compose file and fix any reported errors.
-4. Add referenced variables and secrets on the **Bindings** tab.
-5. Select **Create Stack**, then **Deploy**. Check the result on the **Services** tab.
+4. Select **Create Stack**. On the saved Stack's **Bindings** tab, add any referenced variables and secrets. See the [Doppler](/guides/doppler) and [Vault / OpenBao](/guides/vault) examples.
+5. Select **Deploy**. Check the result on the **Services** tab.
 
 Unsaved settings and Compose content are restored after a reload in the same
 browser and account. Use secret bindings such as

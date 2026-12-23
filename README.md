@@ -23,7 +23,7 @@
   <a href="docs/public/screenshots/dashboard-dark.png"><img src="docs/public/screenshots/dashboard-dark.png" alt="Compact Storefront dashboard with production filters, CPU and memory trends, deployment health, alerts and recent activity in dark mode" width="400"></a>
 </p>
 
-**Already running Docker?** [Adopt containers or import Compose and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/) without restarting them. Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
+**Already running Docker?** [Adopt running containers or import Compose and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/). Some update checks require a first deployment through Citadel, which can recreate containers. Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
 
 **Citadel Community is free** for personal and internal business use, with no license limits on hosts or workloads. [Compare editions](https://docs.citadelplane.com/overview/licensing/#edition-comparison) · [Community commitment](https://docs.citadelplane.com/overview/community-commitment/)
 

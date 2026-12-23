@@ -7810,6 +7810,7 @@
             "type": "boolean"
           },
           "id": {
+            "description": "Resource ID, or the nil UUID for Global bindings.",
             "format": "uuid",
             "type": "string"
           },
@@ -7818,6 +7819,13 @@
           },
           "resourceType": {
             "type": "string"
+          },
+          "secretNames": {
+            "description": "Citadel secret definition names used by this resource. Empty for direct logins.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "supportsReadCheck": {
             "description": "Target availability only. A test also requires target Write and Credential Use.",
@@ -7828,6 +7836,7 @@
           "id",
           "name",
           "resourceType",
+          "secretNames",
           "canWrite",
           "supportsReadCheck"
         ],
@@ -7911,6 +7920,7 @@
             "type": "string"
           },
           "visibleUses": {
+            "description": "Distinct visible resources, counting Global bindings as one shared scope.",
             "format": "int64",
             "type": "integer"
           }
@@ -49523,7 +49533,7 @@
             "Bearer": []
           }
         ],
-        "summary": "List visible credential uses",
+        "summary": "List visible resources and secret names linked to a credential",
         "tags": [
           "Credentials"
         ],

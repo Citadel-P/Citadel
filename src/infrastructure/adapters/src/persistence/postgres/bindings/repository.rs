@@ -23,6 +23,8 @@ impl BindingRepository for PostgresBindingRepository {
                     .await;
             let rows = sqlx::query(concat!(
                 include_str!("../enabled_actor_scope.sql"),
+                ", consumer_scope AS (SELECT $2::uuid AS owner_id, false AS admin)",
+                include_str!("consumers.sql"),
                 include_str!("usage.sql")
             ))
             .bind(actor.value())

@@ -134,8 +134,14 @@ essential instructions in text. Standard Markdown images receive accessible zoom
 do not wrap them in links to the original files.
 
 Every PNG must be at least 1660 pixels wide. Use a 1660px viewport, 4x density for
-narrow guide crops, and 1x for README images. The screenshot writer enforces width;
-do not upscale small bitmaps.
+narrow guide crops, 1x for desktop README captures and 5x for the 390px mobile
+viewport. The screenshot writer enforces the minimum width. Do not upscale
+small bitmaps.
+
+The docs renderer treats local images wider than 1660 pixels as 4x guide
+captures. It centers the preview and limits it to the captured UI width and
+the available article width. Tall previews scale down proportionally. Zoom
+uses the original image.
 
 Start the frontend development server, then run from the repository root:
 
@@ -145,12 +151,15 @@ npm exec --prefix test/e2e -- playwright install --with-deps chromium
 node docs/scripts/capture-guide-screenshots.mjs
 # README captures or selected guide groups:
 node docs/scripts/capture-guide-screenshots.mjs readme
+node docs/scripts/capture-guide-screenshots.mjs mobile
 node docs/scripts/capture-guide-screenshots.mjs stats
 node docs/scripts/capture-guide-screenshots.mjs restore access failure
 node docs/scripts/capture-guide-screenshots.mjs network health volume
 node docs/scripts/capture-guide-screenshots.mjs files stack-tutorial security deployment
 node docs/scripts/capture-guide-screenshots.mjs git backup restore
 node docs/scripts/capture-guide-screenshots.mjs backblaze
+node docs/scripts/capture-guide-screenshots.mjs infisical
+node docs/scripts/capture-guide-screenshots.mjs doppler vault
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
 node docs/scripts/capture-guide-screenshots.mjs upgrade
 ```
@@ -160,7 +169,12 @@ a fresh browser context, fixed clock, Blue accent and intercepted API/realtime
 fixtures; no backend or login is needed. Writes and unknown API requests are
 blocked. Refresh the public capability fixture when permissions change.
 
-The last five commands capture both themes. The `stack-tutorial` group reads
+For the website, set `CITADEL_SCREENSHOT_OUTPUT` to a temporary directory and
+run the `portal` and `mobile` groups separately. Both export light and dark
+WebP previews at 960px and 1920px. The `mobile` group also writes the six phone
+screenshots for the README.
+
+The `stack-tutorial` group reads
 the four file examples from the advanced Stack guide and renders the sample
 HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.

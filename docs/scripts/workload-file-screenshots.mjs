@@ -8,7 +8,7 @@ export function registerFiles(routes, stackId, files) {
   };
 }
 
-function project({ routes, stack, platform }, stackId, composeFile, files) {
+export function project({ routes, stack, platform }, stackId, composeFile, files) {
   const path = `/stacks/${stackId}`;
   routes[path] = routes[path + "/_cfg"] = {
     ...stack, id: stackId, stackSource: "WebEditor", status: "Healthy", controlState: "Idle",

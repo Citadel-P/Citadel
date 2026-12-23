@@ -1,4 +1,5 @@
 export const MIN_SCREENSHOT_WIDTH = 1660;
+export const GUIDE_SCREENSHOT_SCALE = 4;
 
 // Render at the requested resolution; never enlarge an existing bitmap.
 export async function saveScreenshot(target, options) {
