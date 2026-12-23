@@ -261,6 +261,7 @@ pub(super) struct GitSource {
     pub(super) syncs: std::sync::atomic::AtomicUsize,
     pub(super) lookup_failures: std::sync::atomic::AtomicUsize,
     pub(super) materialized: Mutex<Vec<Option<String>>>,
+    pub(super) ignore_next_pin: std::sync::atomic::AtomicBool,
     pub(super) pause_after_selection: std::sync::atomic::AtomicBool,
     pub(super) pause_after_lookup: std::sync::atomic::AtomicBool,
     pub(super) looked_up: tokio::sync::Notify,
@@ -275,6 +276,7 @@ impl Default for GitSource {
             syncs: Default::default(),
             lookup_failures: Default::default(),
             materialized: Mutex::default(),
+            ignore_next_pin: Default::default(),
             pause_after_selection: Default::default(),
             pause_after_lookup: Default::default(),
             looked_up: Default::default(),
@@ -319,7 +321,9 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
             if pinned.is_none() {
                 self.syncs.fetch_add(1, Ordering::SeqCst);
             }
-            let selected = pinned.unwrap_or_else(|| self.head.lock().unwrap().clone());
+            let selected = pinned
+                .filter(|_| !self.ignore_next_pin.swap(false, Ordering::SeqCst))
+                .unwrap_or_else(|| self.head.lock().unwrap().clone());
             if self.pause_after_selection.swap(false, Ordering::SeqCst) {
                 self.looked_up.notify_one();
                 self.resume.notified().await;

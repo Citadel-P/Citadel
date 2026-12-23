@@ -182,7 +182,14 @@ impl PostgresStackRepository {
                 sqlx::query("SELECT id FROM platforms WHERE id=$2 OR id=(SELECT r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1) ORDER BY id FOR NO KEY UPDATE")
                     .bind(id).bind(destination).fetch_all(&mut *tx).await.map_err(storage)?;
             }
-            let row=sqlx::query("SELECT s.*,r.platformid,r.status release_status,r.version,r.spec release_spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+            let row=sqlx::query(
+                "SELECT s.*,r.platformid,r.status release_status,r.version,r.spec release_spec,
+                        (r.resourcebindings IS NOT NULL AND
+                         lower(COALESCE(r.source->>'ResolvedCommitSha',r.source->>'resolvedCommitSha'))
+                         = lower(s.lastappliedgitcommitsha)) IS TRUE AS applied_git_release
+                 FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+                 WHERE s.id=$1 FOR NO KEY UPDATE OF s,r",
+            )
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
             ensure_idle(&row)?;
             if row.try_get::<i64, _>("rowversion").map_err(storage)? != expected_row_version {
@@ -282,7 +289,14 @@ impl PostgresStackRepository {
             // Start/Stop can change the release status without deploying the draft.
             // A failed or scoped Apply clears the health evidence but retains
             // lastappliedspec, which may already belong to a previous release.
+            // After a failed Git rollout the previous full release is already
+            // in history. Never pair its spec with the failed draft's source.
+            let git = matches!(old_spec, StackSpec::Git { .. });
             if changed_definition
+                && (!git
+                    || row
+                        .try_get::<bool, _>("applied_git_release")
+                        .map_err(storage)?)
                 && let Some(applied) = row
                     .try_get::<Option<Value>, _>("lastappliedspec")
                     .map_err(storage)?
@@ -295,10 +309,13 @@ impl PostgresStackRepository {
                         .clone()
                         .unwrap_or_else(|| normalize_project_name(&old_name, id))
                 });
-                let current_applied = row
-                    .try_get::<Option<Uuid>, _>("healthappliedplatformid")
-                    .map_err(storage)?
-                    == Some(old_platform);
+                // Identical Git specs can represent different deployed commits.
+                // Once the source matches, only a snapshot of this version counts.
+                let current_applied = git
+                    || row
+                        .try_get::<Option<Uuid>, _>("healthappliedplatformid")
+                        .map_err(storage)?
+                        == Some(old_platform);
                 let stored = snapshot.to_storage_value()?;
                 if !self
                     .snapshot_exists(&mut tx, id, release_id, &stored, current_applied)

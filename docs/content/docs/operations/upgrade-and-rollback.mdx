@@ -78,6 +78,24 @@ select **Check now** to refresh **Available updates** without installing anythin
 
 ## Install an update
 
+For an in-app Core update, keep the exported backup from your
+[pre-upgrade checks](#before-an-upgrade). The updater also creates a
+local checkpoint before replacing Core.
+
+```mermaid
+flowchart LR
+    accTitle: Check the recorded outcome of an in-app Core update
+    accDescr: Prepare a backup before approving the update. The updater checkpoints and replaces Core. On success verify the installation. On failure check the recorded status. If operator recovery is required, review the recovery options before changing the installation.
+    Prepare[Export backup] -->|Approve| Checkpoint[Checkpoint]
+    Checkpoint --> Replace[Replace Core]
+    Replace -->|Success| Verify[Verify upgrade]
+    Replace -->|Failure| Review[Check status and<br/>recovery options]
+```
+
+If the portal disconnects, wait for the recorded outcome before taking
+action. The [failure status](#if-an-update-fails) determines whether you
+need [operator recovery](#rollback).
+
 1. Complete the [pre-upgrade checks](#before-an-upgrade).
 2. Select **Review and update**. If Citadel offers several components, choose
    **Citadel Core**. Opening the review does not install the update.

@@ -292,7 +292,7 @@ impl StackRepository for PostgresStackRepository {
 
     fn record_apply_source<'a>(
         &'a self,
-        claim: &'a StackOperationClaim,
+        claim: &'a mut StackOperationClaim,
         source: &'a StackReleaseSource,
     ) -> BoxFuture<'a, Result<(), StackError>> {
         self.record_apply_source_impl(claim, source)

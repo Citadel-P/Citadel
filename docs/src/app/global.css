@@ -48,6 +48,27 @@ html {
   color: var(--citadel-action-text);
 }
 
+/* Zoomed SVGs are mounted outside the article. */
+svg.pele {
+  --pele-bg: var(--citadel-canvas);
+  --pele-fg: var(--citadel-text);
+  --pele-muted: var(--citadel-text-muted);
+  --pele-line: var(--citadel-control-border);
+  --pele-surface: color-mix(in srgb, var(--citadel-accent) 7%, var(--citadel-surface));
+  --pele-surface-alt: var(--citadel-accent-soft);
+  --pele-border: color-mix(in srgb, var(--citadel-accent) 20%, var(--citadel-rule));
+  --pele-accent: var(--citadel-accent);
+  --pele-font: Inter, ui-sans-serif, system-ui, sans-serif;
+  --pele-radius: 9px;
+  display: block;
+  margin-inline: auto;
+}
+
+.pele-node .pele-label {
+  fill: var(--citadel-accent);
+  font-weight: 500;
+}
+
 /* Neutral's sidebar has local overrides; keep these in the shared palette too. */
 .dark #nd-sidebar {
   --color-fd-muted: var(--citadel-surface-soft);

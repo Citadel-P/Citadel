@@ -6,6 +6,7 @@ import type { ImgHTMLAttributes } from 'react';
 import { GUIDE_SCREENSHOT_SCALE, MIN_SCREENSHOT_WIDTH } from '../../scripts/screenshot-output.mjs';
 import { docsAssetUrl } from '@/lib/shared';
 import { DocumentationCodeBlock, InstallationStep } from './installation-commands';
+import { Mermaid } from './mermaid';
 
 function DocumentationImage(props: ImgHTMLAttributes<HTMLImageElement>) {
   const Image = defaultMdxComponents.img;
@@ -34,6 +35,7 @@ export function getMDXComponents(components?: MDXComponents) {
     ...defaultMdxComponents,
     pre: DocumentationCodeBlock,
     InstallationStep,
+    Mermaid,
     Tab,
     Tabs,
     img: DocumentationImage,

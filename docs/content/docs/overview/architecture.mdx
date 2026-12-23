@@ -3,10 +3,20 @@ title: "How Citadel works"
 description: "Understand the parts of your installation and where your data lives."
 ---
 
-Citadel provides centralized management for Docker Standalone and Swarm
-environments. It stores application configuration, coordinates deployments,
-and monitors workloads through a web interface and API. Docker remains
-responsible for running the containers.
+Citadel Core manages your Docker Standalone and Swarm environments. Core
+stores your settings and sends instructions to Docker, which runs the containers.
+
+```mermaid
+flowchart LR
+    accTitle: How Citadel Core manages Docker and stores its own data
+    accDescr: The web interface and API reach Core. Core stores settings in PostgreSQL and keys in citadel_data. It manages Docker locally or through an Agent.
+    UI[Web interface] --> Core[Citadel Core]
+    Client[API client] --> Core
+    Core -->|Settings| DB[(PostgreSQL)]
+    Core -->|Keys and files| Volume[(citadel_data)]
+    Core -->|Local or Agent| Docker[Docker]
+    Docker --> App[Containers]
+```
 
 ## The main parts
 

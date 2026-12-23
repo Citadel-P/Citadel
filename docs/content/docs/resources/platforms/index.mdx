@@ -7,6 +7,8 @@ A Platform is a Docker host or Swarm cluster that Citadel manages. It supplies
 the runtime for your applications and access to Docker inventory, logs, and
 monitoring. Adding a Platform connects to existing infrastructure.
 
+See [how to manage local, cloud and branch office Docker servers](/use-cases/multiple-docker-servers) with all three connectors.
+
 ## Choose a Platform type
 
 | Type | What it connects to | Managed workloads |
@@ -18,6 +20,18 @@ Citadel does not initialize or join a Swarm cluster. Connect to its manager
 after creating the cluster.
 
 ## Choose a connector
+
+For a remote host, check which side can open the network connection.
+The arrows show who connects first. Once connected, both Agents accept
+instructions from Core.
+
+```mermaid
+flowchart LR
+    accTitle: Connection direction for remote Docker hosts
+    accDescr: An Edge Agent connects out to Core. For a regular Agent, Core opens the connection to the Docker host.
+    Edge[Edge Agent] -->|Connects to| Core[Citadel Core]
+    Core -->|Connects to| Direct[Regular Agent]
+```
 
 | Connector | Use it when |
 | --- | --- |

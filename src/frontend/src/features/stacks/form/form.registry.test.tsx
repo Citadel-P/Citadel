@@ -152,6 +152,18 @@ describe('Stack Registry requirements', () => {
     expect(updateStack.mock.calls[0][0].data.spec.registryId).toBeUndefined();
   });
 
+  it.each([40, 64])('clears a %i-character rollback pin and saves branch tracking', async (length) => {
+    fixture.config.spec.commitSha = 'a'.repeat(length);
+    const { user } = renderForm();
+    expect(screen.getByText('pinned aaaaaaaaaaaa')).toBeInTheDocument();
+    await user.clear(screen.getByPlaceholderText('Optional commit SHA'));
+    expect(screen.queryByText('pinned aaaaaaaaaaaa')).not.toBeInTheDocument();
+    await waitFor(() => expect(saveButtons()[0]).toBeEnabled());
+    await user.click(saveButtons()[0]);
+    await waitFor(() => expect(updateStack).toHaveBeenCalled());
+    expect(updateStack.mock.calls[0][0].data.spec.commitSha).toBeNull();
+  });
+
   it('requires a Registry for Web Editor notifications', async () => {
     fixture.config.stackSource = StackSource.WebEditor;
     fixture.config.spec = {

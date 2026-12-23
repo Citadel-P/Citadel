@@ -55,13 +55,17 @@ services:
 
 ## Secrets
 
-Use a secret for sensitive values.
+Use a secret for passwords, API keys and signing keys. The workload references
+the binding name whether Citadel stores the value or reads it from a provider.
 
-Examples:
-
-- `POSTGRES_PASSWORD`
-- `API_KEY`
-- `JWT_SIGNING_KEY`
+```mermaid
+flowchart LR
+    accTitle: Two ways to supply a database password
+    accDescr: Choose an encrypted Citadel secret or an external provider as the source for POSTGRES_PASSWORD. Citadel reads the chosen value during deployment and supplies it to the database container.
+    Local[Citadel secret] --> Name[POSTGRES_PASSWORD]
+    Provider[External provider] --> Name
+    Name -->|Deploy| Database[Database container]
+```
 
 In **Bindings**, create a secret named `POSTGRES_PASSWORD`. The table shows variable values and masks secrets.
 
@@ -342,21 +346,22 @@ for credentials; an older release does not restore an old secret value.
 
 ## Scope And Overrides
 
-Variables and secrets can be defined globally or on a resource.
+A Stack with a local `APP_ENV=staging` uses `staging` even if the global
+value is `production`. For a secret defined globally, Citadel checks for
+a local override before reading the value.
 
-Resource values override global values with the same name.
-
-Example:
-
-```text
-Global:
-  APP_ENV=production
-
-Stack:
-  APP_ENV=staging
+```mermaid
+flowchart LR
+    accTitle: Which secret does a workload use?
+    accDescr: When a global secret exists, Citadel reads it only if the workload has no local override. A failed read of the local secret blocks deployment without retrying the global secret.
+    Key{Local override?} -->|No| Global[Read global<br/>secret]
+    Key -->|Yes| Local[Read local<br/>secret]
+    Local -->|Success| Use[Use value]
+    Local -->|Failure| Stop[Block<br/>deployment]
 ```
 
-For that stack, `${APP_ENV}` resolves to `staging`.
+If a local secret fails to resolve, deployment stops. To use the global
+secret again, explicitly [restore the inherited value](#where-to-configure-them).
 
 ## Where To Configure Them
 
@@ -366,7 +371,7 @@ For local values and overrides, open **Bindings** on a Stack, Deployment or mana
 
 The **Bindings** tab opens on **Local**. Choose **Inherited** to see global bindings that this workload has not overridden, or **All** to see the effective bindings. The counts show how many bindings each view contains. If you have access, **Global Bindings** opens the shared list.
 
-Open the **⋯** menu on an inherited binding and choose **Override** to supply a local value. To return to the global source, open the same menu on the override, choose **Restore inherited value** and confirm. Names are case-insensitive. A local secret that fails to resolve blocks deployment even if a global value exists.
+Open the **⋯** menu on an inherited binding and choose **Override** to supply a local value. To return to the global source, open the same menu on the override, choose **Restore inherited value** and confirm. Names are case-insensitive.
 
 Use the stack `Config` tab to reference keys in compose content, for example `${IMAGE_TAG}` or `${POSTGRES_PASSWORD}`.
 

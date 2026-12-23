@@ -199,9 +199,11 @@ pub trait StackRepository: Send + Sync {
         version: i64,
         reason: &'a str,
     ) -> BoxFuture<'a, Result<(), StackError>>;
+    /// Persist the resolved Git revision and update the claim's release ID
+    /// before generating runtime ownership labels.
     fn record_apply_source<'a>(
         &'a self,
-        claim: &'a StackOperationClaim,
+        claim: &'a mut StackOperationClaim,
         source: &'a crate::StackReleaseSource,
     ) -> BoxFuture<'a, Result<(), StackError>>;
     fn complete_apply<'a>(

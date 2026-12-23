@@ -6,6 +6,29 @@ description: "Configure provider and shared-secret webhooks for supported Citade
 Configure each webhook on the resource it triggers. The sender needs access
 to the listener URL on your Citadel instance.
 
+For a Git push, choose one of these listeners based on what you want
+Citadel to do. The Stack example assumes an unpinned branch and a
+change to a watched file.
+
+```mermaid
+flowchart LR
+    accTitle: Choose a webhook listener for a Git push
+    accDescr: A repository listener queues a sync. On an unpinned Git Stack, Notify Only requests a sync and Auto Deploy Stack queues an Apply check. A Build Project listener queues a build.
+    Push[Git push] --> Repo[Git<br/>Repository]
+    Push --> Stack[Git Stack]
+    Push --> Build[Build<br/>Project]
+    Repo --> Sync[Sync]
+    Stack -->|Notify Only| Sync
+    Stack -->|Auto Deploy Stack| Apply[Apply<br/>check]
+    Build --> Run[Build<br/>run]
+```
+
+A [repository sync](#git-repository-webhooks) can affect several Stacks.
+A [Stack webhook](#git-stack-webhooks) follows that Stack's update policy.
+A [Build webhook](#build-webhooks) queues a run for one project. The project
+controls whether to publish the image. Each linked workload controls
+whether to redeploy it automatically.
+
 ## Connect an external trigger
 
 1. Open the target Git repository, Stack, Build Project, Script, backup policy or managed Swarm Service.

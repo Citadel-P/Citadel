@@ -6,6 +6,8 @@ description: "Monitor platform health, capacity, statistics, and stale data."
 Citadel reports CPU, memory, network, and Docker storage filesystem usage for
 Local, regular Agent, and Platform Edge Agent connections.
 
+See [how to compare host capacity and monitor Docker across locations](/use-cases/multiple-docker-servers).
+
 Open the Platform's **Stats** tab for host history, or a
 [container's **Stats** tab](/resources/docker/containers#inspect-a-container)
 for an individual workload. If the header reports interrupted live updates,
@@ -95,7 +97,20 @@ a missed reading alone does not mean its workload failed.
 
 ## History across deployments
 
-Deployment statistics follow the Deployment ID across container replacements.
+A redeploy can replace a container without resetting the Deployment
+chart. Here two containers ran in succession under the same Deployment ID.
+
+```mermaid
+flowchart LR
+    accTitle: One Deployment history across a container replacement
+    accDescr: The old and new containers have separate container histories. Their samples contribute to the same Deployment history because the Deployment ID stayed the same.
+    Old[Old container] -->|Before redeploy| History[Deployment history]
+    New[New container] -->|After redeploy| History
+```
+
+Open the Deployment chart to compare usage before and after the release.
+For a spike during one container's lifetime, open that container's chart.
+
 Stack charts group history by Compose service within the Stack, and Swarm
 service history survives task replacement and scaling. Replacements in the same
 known replica slot share a time bucket; separate replicas contribute to the

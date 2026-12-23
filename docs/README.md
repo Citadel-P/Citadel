@@ -59,6 +59,12 @@ Use shared navigation, search, code blocks and theme controls. Keep user pages
 task-focused: prerequisites, short steps, expected results, then detailed controls.
 Use current UI labels and descriptive screenshot captions.
 
+Use fenced `mermaid` blocks for diagrams in Markdown and MDX. Include an
+`accTitle` and an `accDescr` explaining the relationship or decision for
+screen readers. Keep labels short and place links in the surrounding text.
+Fumadocs converts the blocks to SVG with Pele during the static build.
+Check the exported page at both desktop and phone widths.
+
 ## Static export configuration
 
 ### Optional documentation analytics
@@ -158,6 +164,9 @@ node docs/scripts/capture-guide-screenshots.mjs network health volume
 node docs/scripts/capture-guide-screenshots.mjs files stack-tutorial security deployment
 node docs/scripts/capture-guide-screenshots.mjs git backup restore
 node docs/scripts/capture-guide-screenshots.mjs backblaze
+node docs/scripts/capture-guide-screenshots.mjs registry
+node docs/scripts/capture-guide-screenshots.mjs fleet
+node docs/scripts/capture-guide-screenshots.mjs build teamAccess edgeSecurity
 node docs/scripts/capture-guide-screenshots.mjs infisical
 node docs/scripts/capture-guide-screenshots.mjs doppler vault
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
@@ -179,7 +188,13 @@ the four file examples from the advanced Stack guide and renders the sample
 HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
 The `upgrade` group uses local Core and Agent reviews and cancels both dialogs.
-The `dashboard` group captures the editor. Run `readme` for the main dashboard,
+The `fleet` group captures the Platforms list and connectivity alert with demo
+data. For the two Kuma captures, use the disposable Stack from
+`content/docs/use-cases/multiple-docker-servers.md` in light and dark modes.
+Capture the monitor heading through its heartbeat bar while Up, then the
+history table after the website recovers. Use a fresh demo account and keep
+production addresses, credentials and unrelated monitors out of the frame.
+Run `dashboard` for the editor and `readme` for the main dashboard,
 Stack files, network map, security, containers and statistics. Use `stats` to
 refresh just the container and platform charts in both themes. The gallery also uses the
 `rollback` and `backup` guide images. Capture those separately at guide density.

@@ -9,6 +9,8 @@ The shield lists active rules by group and shows CPU and memory limits per conta
 
 Platform readers can view the Security tab. Administrators can change the Platform policy. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
 
+See how to [verify Agent connections and introduce workload policies](/use-cases/secure-docker-environment) across two remote hosts.
+
 ## Connection security
 
 Connection details are available even when workload protections are disabled.
@@ -16,8 +18,10 @@ Connection details are available even when workload protections are disabled.
 - **Local** shows **Connection → Unix socket** under **Host & daemon**.
   Host permissions control access to the Docker socket.
 - **Direct Agent** shows the configured endpoint scheme and request signing.
-  Signed requests over HTTP still travel in cleartext. The client does not
-  expose the negotiated key exchange. Verify proxy upstreams separately.
+  Signed requests over HTTP still travel in cleartext. The default signed
+  request mode does not report the negotiated key exchange. For an active
+  [connection-bound session](/operations/tls-and-secure-agent-transport#connection-bound-direct-sessions),
+  check **Agent Setup** for the session's key exchange.
 - **Edge Agent** shows the authenticated Platform session on the responding
   Core. Citadel checks the session when you open Security, when the Platform
   comes back online and when the browser reconnects. **Authenticated since**
@@ -122,9 +126,28 @@ CPU and memory restrictions start off. To enable them, turn on **Restrict resour
 
 With Team custom access control, open **Workload overrides → Add override**, then choose a Deployment, Stack, or managed Swarm Service on this Platform. Administrators can edit overrides. Delegates need Platform Write, **Manage Platform security**, and Read access to the workload.
 
-- **Inherit** follows the Platform, including future changes.
-- **On** pins a protection on or sets a CPU or memory ceiling per container or replica. The workload still needs a hard limit within that ceiling.
-- **Off** skips that configurable check or removes that metric’s ceiling. CPU and memory inherit independently.
+For each configurable protection, the override determines which rule
+the Platform evaluates or enforces. Only **Inherit** follows future
+changes to the Platform rule.
+
+```mermaid
+flowchart LR
+    accTitle: How one workload gets its effective protection
+    accDescr: Inherit takes the current Platform rule. On and Off pin the workload's choice. The Platform mode controls how Citadel applies that effective rule.
+    Override{Override?} -->|Inherit| Rule[Follow<br/>Platform]
+    Override -->|On| Enabled[Pin rule<br/>on]
+    Override -->|Off| Disabled[Pin rule<br/>off]
+    Rule --> Mode[Platform mode]
+    Enabled --> Mode
+    Disabled --> Mode
+```
+
+The Platform mode still applies. A pinned rule cannot turn **Evaluate**
+into **Enforced** or activate checks while the policy is **Disabled**.
+
+For CPU and memory, **On** sets a ceiling per container or replica.
+The workload still needs a hard limit within that ceiling. **Off** removes
+that metric's ceiling. The two limits inherit independently.
 
 For example, the Swarm Platform above leaves **Require no-new-privileges** off. Select **On** for the Storefront API Service to check that rule for this Service alone. Compare **Platform** and **Effective** to see what the override changes.
 

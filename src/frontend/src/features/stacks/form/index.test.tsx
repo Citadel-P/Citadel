@@ -12,6 +12,8 @@ import {
   StackDriftMode,
   StackDriftReport,
   StackReleaseStatus,
+  StackReleaseView,
+  StackReleasesView,
   StackView,
   StackSource,
   StackGitChange,
@@ -23,7 +25,10 @@ import { StackFormComponents } from '.';
 
 const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(() => ({
   useReadMock: vi.fn(
-    (): { data?: { data: StackDriftReport | { policy: { mode: PlatformPolicyMode } } }; error: unknown } => ({
+    (): {
+      data?: { data: StackDriftReport | StackReleasesView | { policy: { mode: PlatformPolicyMode } } };
+      error: unknown;
+    } => ({
       data: undefined,
       error: undefined,
     }),
@@ -605,6 +610,37 @@ describe('Stack subheader', () => {
 
 describe('Stack tabs', () => {
   const servicesTab = StackFormComponents.EditForm!.Tabs!.find((tab) => tab.label === 'Services')!;
+  const Releases = StackFormComponents.EditForm!.Tabs!.find((tab) => tab.label === 'Releases')!.Content;
+
+  it('distinguishes a release query failure from an empty history', () => {
+    useReadMock.mockReturnValue({ error: { status: 403 } });
+    renderCitadel(<Releases resource={stack(PlatformType.Docker)} />);
+    expect(screen.getByText('Could not load Stack releases')).toBeVisible();
+    expect(screen.queryByText(/No rollback targets/)).toBeNull();
+  });
+
+  it.each([
+    ['repo', 'a'.repeat(40), true],
+    ['repo', 'b'.repeat(64), true],
+    ['repo', 'abc1234', false],
+    ['other', 'a'.repeat(40), false],
+    ['repo', '', false],
+  ] as const)(
+    'checks the recorded Git revision before rollback (%s, %s)',
+    (gitRepositoryId, resolvedCommitSha, allowed) => {
+      const release = {
+        id: 'release',
+        version: '1',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: StackReleaseStatus.Healthy,
+        spec: { $type: 'Git', gitRepoId: 'repo', branch: 'main', updateBehavior: StackUpdateBehavior.Disabled },
+        source: resolvedCommitSha ? { sourceType: StackSource.Git, gitRepositoryId, resolvedCommitSha } : null,
+      } as StackReleaseView;
+      useReadMock.mockReturnValue({ data: { data: { releases: [release] } }, error: undefined });
+      renderCitadel(<Releases resource={stack(PlatformType.Docker)} />);
+      expect(screen.getByRole('button', { name: 'Rollback' }).hasAttribute('disabled')).toBe(!allowed);
+    },
+  );
 
   beforeEach(() => {
     useServicesGroupMock.mockReturnValue({ items: [], isLoading: false });

@@ -293,7 +293,37 @@ const fn default_destroy_before_deploy() -> bool {
     true
 }
 
+fn is_full_commit_sha(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 impl StackSpec {
+    /// A historical branch name is not a reproducible rollback target.
+    pub fn pin_rollback_source(
+        &mut self,
+        source: Option<&StackReleaseSource>,
+    ) -> Result<(), StackError> {
+        let Self::Git {
+            git_repo_id,
+            commit_sha,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let Some(source) = source.filter(|s| {
+            s.source_type == StackSource::Git
+                && s.git_repository_id == Some(*git_repo_id)
+                && is_full_commit_sha(&s.resolved_commit_sha)
+        }) else {
+            return Err(StackError::Validation(
+                "This release has no verified Git revision. Pin a known-good commit in Config and deploy it.".into(),
+            ));
+        };
+        *commit_sha = Some(source.resolved_commit_sha.clone());
+        Ok(())
+    }
+
     /// Only changes to the comparison inputs invalidate a Git observation.
     /// Switching notification policy, for example, leaves the diff valid.
     #[must_use]
@@ -457,6 +487,7 @@ impl StackSpec {
             Self::Git {
                 git_repo_id,
                 branch,
+                commit_sha,
                 compose_paths,
                 working_directory,
                 compose_env_files_from_repo,
@@ -467,6 +498,15 @@ impl StackSpec {
             } => {
                 if git_repo_id.is_nil() || branch.trim().is_empty() || branch.len() > 255 {
                     return Err(validation("A Git repository and branch are required."));
+                }
+                // The Git cache treats a short revision as a branch name.
+                if commit_sha
+                    .as_deref()
+                    .is_some_and(|sha| !sha.is_empty() && !is_full_commit_sha(sha))
+                {
+                    return Err(validation(
+                        "Enter a full 40- or 64-character Git commit SHA.",
+                    ));
                 }
                 if compose_paths.is_empty() || compose_paths.len() > 20 {
                     return Err(validation("Git Stacks require 1 to 20 Compose paths."));
@@ -954,6 +994,25 @@ pub(crate) fn normalize_tags(values: &[Uuid]) -> Vec<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_pins_require_full_object_ids_and_can_be_cleared() {
+        for (sha, valid) in [
+            (None, true),
+            (Some(String::new()), true),
+            (Some("a".repeat(40)), true),
+            (Some("A".repeat(64)), true),
+            (Some("deadbee".into()), false),
+            (Some("z".repeat(40)), false),
+        ] {
+            let spec: StackSpec = serde_json::from_value(serde_json::json!({
+                "$type": "Git", "gitRepoId": Uuid::from_u128(456),
+                "branch": "main", "composePaths": ["compose.yml"], "commitSha": sha
+            }))
+            .unwrap();
+            assert_eq!(spec.validate().is_ok(), valid, "{sha:?}");
+        }
+    }
 
     #[test]
     fn image_update_behaviors_require_registry_but_git_updates_do_not() {

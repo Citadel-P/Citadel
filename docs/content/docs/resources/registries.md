@@ -5,6 +5,9 @@ description: "Configure image registries used by Deployments, Stacks, Services, 
 
 Registries let Citadel pull container images, check image updates, and push images created by builds.
 
+If you host your own registry, see how to [rehearse a registry restore on a separate server](/use-cases/registry-recovery)
+and verify a pull from a clean host.
+
 Use registries when:
 
 - a deployment pulls an external image

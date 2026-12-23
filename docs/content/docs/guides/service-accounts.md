@@ -218,14 +218,22 @@ Action should use stable non-human permissions.
 This requires the **Custom access control** capability. Scheduled and
 webhook-triggered Actions also require **Automated Operations**.
 
-Citadel distinguishes:
+For example, a CI account can trigger an existing Action that runs as a
+separate maintenance account. Check both identities in the run record.
 
-- **Triggered by**: the User or Service Account that requested the run;
-- **Ran as**: the configured identity whose permissions the Action used.
+```mermaid
+flowchart LR
+    accTitle: Who requests a script run and whose permissions it uses
+    accDescr: The CI account needs Execute access to trigger the Action. The maintenance account selected under Run As supplies permissions for the script's operations.
+    CI[CI account] -->|Triggers| Run[Action run]
+    Service[Maintenance account] -->|Provides permissions| Run
+    Run -->|Calls| API[Citadel API]
+```
 
-A CI/CD Service Account may trigger an existing Action when it has Execute
-permission on that Action. The Action still runs as its configured identity;
-the caller cannot replace the code or run-as account in the run request.
+**Triggered by** identifies the caller with Execute permission on the
+Action. **Ran as** identifies the account whose permissions the script
+uses. The caller cannot replace the saved code or run-as identity in
+the run request.
 
 Citadel creates a short-lived internal token for each Action run. It does not
 copy or expose the Service Account's persistent API token to the script.

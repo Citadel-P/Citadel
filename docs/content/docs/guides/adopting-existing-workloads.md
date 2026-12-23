@@ -7,14 +7,25 @@ Citadel can bring existing Docker Standalone containers, Compose projects,
 individual Docker Swarm Services, and complete Docker Stack namespaces under
 management without changing them during adoption or import.
 
-Use:
+Start with the Docker object that owns the workload. On Standalone,
+check for a Compose project. On Swarm, check for a Docker Stack namespace.
 
-- **Adopt Container** for one standalone container
-- **Import Stack** for containers started by Docker Compose
-- **Adopt Service** for one unmanaged Docker Swarm Service
-- **Import Stack** for every Service in one external Docker Stack namespace
+```mermaid
+flowchart LR
+    accTitle: Choose how to bring a running workload into Citadel
+    accDescr: Import a Compose project or Docker Stack as a Stack. For an independent workload, adopt the container on Standalone or the Service on Swarm.
+    Host{Platform?} -->|Standalone| Compose{In Compose?}
+    Host -->|Swarm| Swarm{In a Stack?}
+    Compose -->|No| Container[Adopt<br/>Container]
+    Compose -->|Yes| Import[Import<br/>Stack]
+    Swarm -->|Yes| Import
+    Swarm -->|No| Service[Adopt<br/>Service]
+```
 
-Adoption is available in every Citadel edition.
+[Adopt Container](#adopt-a-standalone-container) and [Adopt Service](#adopt-a-docker-swarm-service)
+manage one workload. **Import Stack** brings in the whole [Compose
+project](#import-a-compose-project) or [Swarm Stack](#import-a-docker-swarm-stack).
+All four paths are available in every Citadel edition.
 
 Individual Docker Swarm Task containers cannot be adopted. Use their owning
 Service or Stack for lifecycle changes; covered Tasks still support inspect,

@@ -47,9 +47,22 @@ existing repository allows editing that repository, not creating another one.
 | Docker Standalone via Direct Agent or Edge Agent | Platform filesystem on the same host or S3-compatible |
 | Docker Swarm via any connector, including Local | S3-compatible only |
 
-Use an **S3-compatible repository** if you need to restore a workload on a
-different Platform. Filesystem repositories restrict restores to the original
-Platform.
+Choose storage based on where the restore must run. For a Standalone
+volume, only the S3 path below lets you recover on a replacement Platform.
+
+```mermaid
+flowchart LR
+    accTitle: Where a Standalone volume backup can be restored
+    accDescr: A filesystem repository limits a Standalone restore to the original Platform. An S3-compatible repository also allows restoring onto a different Platform.
+    Data[Standalone volume] --> FS[Filesystem]
+    Data --> S3[S3 repository]
+    FS --> Original[Original Platform]
+    S3 --> Original
+    S3 --> Other[Another Platform]
+```
+
+For a complete cross-host example, see [registry recovery](/use-cases/registry-recovery).
+Swarm backups always require S3 and have [additional restore requirements](#restores).
 
 The S3 endpoint must be reachable from the target's backup helper, not just your
 browser or Core. Keep the repository password separately accessible for recovery;
@@ -130,9 +143,14 @@ application consistency separately, for example with an application-native dump.
 
 For Standalone workloads that require downtime, stop the relevant application
 through its normal controls before starting the backup and restart it afterward.
-For databases, follow the application's backup procedure and include its dump in
-the protected volume. Swarm workload backups require running, stable Tasks and
-support Live consistency only; see [Swarm requirements](#docker-swarm).
+Swarm workload backups require running, stable Tasks and support Live
+consistency only. See [Swarm requirements](#docker-swarm).
+
+A volume backup can copy an existing database export, even if the latest
+export failed and the file is stale. Check the export separately. [Native
+database backup and restore for applications](https://github.com/Citadel-P/Citadel/issues/90)
+is on the roadmap. See how to [verify a file restore for a Git Stack](/use-cases/git-application-deployment#what-the-file-backup-can-recover)
+while keeping PostgreSQL recovery separate.
 
 ## Restores
 
@@ -263,6 +281,19 @@ Use application-consistent backups for databases and related services; see
 
 ### Restore a separate copy
 
+Restore to a new volume so you can test the snapshot while the live
+application keeps using its original data.
+
+```mermaid
+flowchart LR
+    accTitle: Test a volume restore without overwriting live data
+    accDescr: The running application keeps its live volume. Restore a repository snapshot to a new volume and attach that copy to an isolated test instance.
+    Live[(Live volume)] --> App[Running application]
+    Live -->|Backup| Snapshot[(Snapshot)]
+    Snapshot -->|Restore| Copy[(New volume)]
+    Copy --> Test[Test instance]
+```
+
 Named-volume restores preserve numeric ownership and permissions of both the
 volume root directory and its contents.
 
@@ -311,6 +342,9 @@ untouched and reports when cleanup cannot be verified, so you can inspect the
 destination before retrying.
 
 Restore history is shown in the same **Runs** tab under **Restore runs**. Use the log action on a restore run to inspect the restore output after the progress sheet is closed.
+
+See how to [restore a private registry on a replacement Docker host](/use-cases/registry-recovery)
+and check the recovered images.
 
 Repository and platform rules for restore:
 

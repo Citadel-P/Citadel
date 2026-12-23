@@ -51,17 +51,23 @@ The provider setup below explains where to obtain each destination URL. See
 5. Select **Resolve** if the event remains open after recovery. Turn off
    **Unresolved only** to find resolved events later.
 
-| Status | Meaning |
-| --- | --- |
-| Active | The event is open and has not been acknowledged. |
-| Acknowledged | Someone has acknowledged it; investigation or recovery may still be needed. |
-| Resolved | The event was closed manually, by a recovery observation, or by a superseding update alert. |
+An alert can close before anyone acknowledges it. Both **Active** and
+**Acknowledged** alerts appear under **Unresolved only**.
 
-Acknowledge and Resolve update the alert record; they do not restart workloads,
-retry failed jobs, or change a rule. For monitored conditions such as Platform
-availability, resource pressure, and Build Pool availability, Citadel can resolve
-the incident when it observes recovery. A historical failed operation can still
-need manual resolution after a successful retry.
+```mermaid
+flowchart LR
+    accTitle: An alert can resolve with or without acknowledgement
+    accDescr: An active alert stays open when acknowledged. Either an active or an acknowledged alert can resolve manually or through an applicable recovery or superseding event.
+    Active[Active] -->|Acknowledge| Investigating[Acknowledged]
+    Active -->|Resolve| Resolved[Resolved]
+    Investigating -->|Resolve| Resolved
+```
+
+**Acknowledge** and **Resolve** update the record without changing the
+workload or retrying failed jobs. Citadel can close an alert when it
+observes recovery, for example when a Platform comes back online, or
+when a newer update alert supersedes it. A historical failed operation
+can still need manual resolution after a successful retry.
 
 Stack and Deployment **update available** alerts resolve when Citadel verifies
 that the advertised image or Git commit has been applied. An image check can

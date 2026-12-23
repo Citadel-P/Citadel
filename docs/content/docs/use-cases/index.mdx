@@ -1,0 +1,71 @@
+---
+title: "Use Cases"
+description: "Build and release Docker applications, protect remote hosts, share access, plan recovery and operate services across servers with Citadel."
+---
+
+## Run a Docker application with GitOps
+
+Your bookmark library runs on a VPS. You want to review changes in Git,
+keep passwords out of the repository and know exactly which revision
+is running. See how a [Git Stack for Linkding and PostgreSQL](/use-cases/git-application-deployment)
+combines Compose files, Vault secrets, release history and S3 file backups.
+
+**Community** includes manual deployment and rollback. **Team** adds
+automatic deployments and scheduled file backups. PostgreSQL recovery
+needs its own backup plan.
+
+## Build and deploy Docker images from source
+
+A maintenance announcement needs approval before it goes live. With
+[one Build Project and two Deployments](/use-cases/build-and-deploy-from-source),
+you can check the image on preview and choose when to release it to production.
+
+**Community** includes manual builds on a Docker Platform. **Team** adds
+webhook builds, automatic redeployment and execution on external Build Pools.
+
+## Build a disaster recovery plan for Docker applications
+
+A new Docker host needs to pull the same images as your existing servers.
+A [private registry recovery rehearsal](/use-cases/registry-recovery)
+shows how to protect the data off-host, restore a second copy and verify
+an image by digest before you depend on it.
+
+**Community** includes on-demand backups and cross-host restores from S3.
+**Team** adds backup schedules.
+
+## Manage Docker infrastructure across multiple locations
+
+Your development machine, a cloud VPS and a server behind an office router
+can share [one Citadel Core](/use-cases/multiple-docker-servers). Compare
+capacity, try an update locally and choose when to deploy it at each site.
+
+**Community** includes all three connectors and built-in alerts. **Team**
+adds continuous drift monitoring and access grants for individual Stacks.
+
+## Secure a Docker environment across remote hosts
+
+A VPS and an office Swarm manager connect to Core in different ways. See
+[where post-quantum cryptography protects Agent connections](/use-cases/secure-docker-environment)
+and how to evaluate a workload policy before enforcing it.
+
+**Community** includes Agent authentication and Platform policies.
+**Team** adds overrides for individual workloads.
+
+## Share access to Docker applications across teams
+
+Support needs one application's logs. Operations needs an inventory of
+servers and applications. [Set up both views](/use-cases/team-access)
+and check what each account can see.
+
+**Community** includes Teams and built-in Roles. The custom Role and
+single-Stack grant in this example require **Team**.
+
+## Roll out updates and maintain a Docker Swarm cluster
+
+A storefront needs more capacity for a sale. See how to
+[scale the Service, roll out a new page and drain a worker](/use-cases/operate-docker-swarm)
+while checking the experience customers receive.
+
+**Community** includes the manual rollout and node operations in this example.
+
+For instructions on a single task, browse the [Guides](/guides).

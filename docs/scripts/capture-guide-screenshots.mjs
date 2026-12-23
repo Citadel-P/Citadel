@@ -440,7 +440,7 @@ const context = await browser.newContext({
 await context.addInitScript(() => {
   if (location.protocol === "about:") return;
   // Start each theme with an empty creation form, without the previous capture's draft.
-  if (["/deployments/add", "/credentials/add"].includes(location.pathname)) {
+  if (["/deployments/add", "/credentials/add", "/registries/add"].includes(location.pathname)) {
     localStorage.clear();
     sessionStorage.clear();
   }
@@ -697,7 +697,7 @@ try {
     const { captureStackTutorial } = await import("./workload-file-screenshots.mjs");
     await captureStackTutorial({ page, expect, captureThemes, routes, lookups, stack, platform: recoveryPlatform, id });
   }
-  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard", "backblaze", "upgrade", "infisical", "doppler", "vault"];
+  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard", "backblaze", "upgrade", "infisical", "doppler", "vault", "registry", "fleet", "build", "teamAccess", "edgeSecurity"];
   for (const name of workflows) {
     if (process.argv.length > 2 && !process.argv.includes(name)) continue;
     const guides = await import("./workflow-screenshots.mjs");

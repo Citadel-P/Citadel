@@ -277,9 +277,10 @@ impl StackService {
                             Vec::new()
                         };
                     batch = new_batch();
+                    let (reply, mut committed) = tokio::sync::oneshot::channel();
                     let applied = async {
                         let mut output = self
-                            .start_apply_versioned(
+                            .start_apply_with_permit(
                                 actor,
                                 true,
                                 id,
@@ -293,6 +294,8 @@ impl StackService {
                                     image_observation: checked.image_observation.clone(),
                                     service_names,
                                 },
+                                self.reserve_apply_capacity()?,
+                                Some(reply),
                             )
                             .await?;
                         let mut success = false;
@@ -322,21 +325,8 @@ impl StackService {
                         (_, _, true) => "StackAutoUpdated",
                         _ => "StackAutoDeployFailed",
                     };
-                    // The branch may advance between the check and Apply. Report
-                    // the committed release, not the earlier candidate commit.
                     let applied_commit = if success && git {
-                        self.store
-                            .get_authorized(actor, true, id)
-                            .await
-                            .ok()
-                            .filter(|view| {
-                                view.current_stack_release_id == checked.current_stack_release_id
-                            })
-                            .and_then(|view| {
-                                view.resource
-                                    .source
-                                    .map(|source| source.resolved_commit_sha)
-                            })
+                        committed.try_recv().ok()
                     } else {
                         None
                     };

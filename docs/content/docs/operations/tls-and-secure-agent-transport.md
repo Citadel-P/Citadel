@@ -103,12 +103,22 @@ Preserve API error responses through the proxy so Citadel can display their
 details. For nginx, use `proxy_intercept_errors off;` in the Citadel proxy
 location. Do not replace API failures with a maintenance page or an HTML fallback.
 
-The topology is:
+In this setup TLS ends at the proxy. The proxy routes the two protocols
+to separate Core listeners on a private network.
 
-```text
-Browser    -> HTTPS proxy -> Core HTTP/1 port 8000
-Edge Agent -> HTTPS proxy -> Core HTTP/2 port 8001
+```mermaid
+flowchart LR
+    accTitle: TLS termination and the two Core listeners
+    accDescr: The browser and Edge Agent reach the proxy over HTTPS. The proxy forwards browser requests to Core over HTTP/1 on port 8000 and Edge gRPC over HTTP/2 on port 8001.
+    Browser[Browser] -->|HTTPS| Proxy[TLS proxy]
+    Edge[Edge Agent] -->|gRPC over TLS| Proxy
+    Proxy -->|HTTP/1| API[Core API · 8000]
+    Proxy -->|HTTP/2| GRPC[Core Edge · 8001]
 ```
+
+To verify whether the public connection negotiated a [hybrid key exchange](#hybrid-tls-key-exchange),
+check the proxy. Core sees only the upstream connection. [Direct Agents](#secure-a-regular-agent) use a separate
+connection initiated by Core.
 
 Set the Core environment:
 
@@ -532,10 +542,12 @@ https://citadel.example.com/api/v1/authentication/oidc/<provider-id>/callback
 ## Agent authentication
 
 Use the same build of Core and Agent. Citadel requires both Ed25519 and
-ML-DSA-44 signatures on Direct requests and on Edge challenges during
-enrollment and reconnect.
-This applies independently of TLS key exchange. Keep TLS enabled to protect
-the contents of requests, replies and streams.
+ML-DSA-44 signatures on requests in the default Direct mode and on Edge
+challenges during enrollment and reconnect. [Connection-bound Direct
+sessions](#connection-bound-direct-sessions) authenticate the connection
+during setup and require hybrid TLS key exchange. With default signed
+requests, keep TLS enabled to protect the contents of requests, replies
+and streams.
 
 - **Direct Agents and inbound Build Pools** use the complete
   `CITADEL_CORE_PUBLIC_KEY` from Core setup. When replacing an Ed25519-only
@@ -568,8 +580,9 @@ Check **Instance → Config → Control plane security → Technical details** f
 the current API connection and **Platform → Security** for an authenticated
 Edge session. A hybrid label describes only the handshake Core observed.
 A terminating proxy negotiates each hop independently. Check the proxy for
-the public connection and verify Direct Agent handshakes separately, since
-Core cannot report their negotiated group.
+the public connection. Default signed Direct requests do not report the
+negotiated group. For an active connection-bound Direct session, **Agent
+Setup** shows the negotiated group. This mode requires `X25519MLKEM768`.
 
 ## Certificate renewal
 

@@ -56,13 +56,22 @@ report the same Cluster ID.
 
 ## Understand Cluster Node Coverage
 
-Swarm cluster resources and node-local Docker resources come from different
-Docker APIs:
+A task can appear in the manager's inventory even when its logs are
+unavailable. Citadel gets the task's placement from the manager and its
+container data from the node running it.
 
-- Nodes, Services, Tasks, Secrets, Configs, and overlay Networks are available
-  through an active manager;
-- Containers, live container statistics, exec sessions, local Images, local
-  Volumes, and local Networks belong to the Node running or storing them.
+```mermaid
+flowchart LR
+    accTitle: Two sources of information about a Swarm task
+    accDescr: The manager supplies cluster inventory, including task placement. For a task on a worker, the worker's node Agent supplies local container logs and statistics to Core.
+    Manager[Swarm manager] -->|Nodes, Services, Tasks| Core[Citadel Core]
+    Worker[Worker container] --> Agent[Node Agent]
+    Agent -->|Task logs and stats| Core
+```
+
+The manager also supplies Secrets, Configs and overlay Networks. Containers,
+exec sessions, local Images, Volumes and local Networks belong to the node
+running or storing them.
 
 Without node agents, the **Containers**, **Images**, **Volumes**, and local
 **Networks** views describe the connected manager rather than every Node. A
