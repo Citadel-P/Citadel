@@ -15,7 +15,7 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
     let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();
     let pool = PgPool::connect(&url).await.unwrap();
-    let catalog = PostgresSchedules(pool.clone());
+    let catalog = PostgresSchedules::new(pool.clone(), Default::default());
     let scripts = PostgresScriptRepository::new(pool.clone());
     let actor = citadel_identity::SYSTEM_ACTOR_ID;
     let owner = Uuid::now_v7();
@@ -154,6 +154,39 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
         .unwrap();
     assert!(backup().await.active_run_status.is_none());
 
+    let service_account = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,type) VALUES($1,'ServiceAccount')")
+        .bind(service_account)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE backuppolicies SET runasactorid=$1 WHERE id=$2")
+        .bind(service_account)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(backup().await.blocker.unwrap().contains("Service Account"));
+    let access = citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess::new(std::sync::Arc::new(
+        citadel_adapters::persistence::postgres::identity::authentication::store::StaticEntitlementService::new(true)
+    ));
+    let licensed = PostgresSchedules::new(pool.clone(), access);
+    assert!(
+        licensed
+            .one(Purpose::Backup, owner)
+            .await
+            .unwrap()
+            .unwrap()
+            .blocker
+            .is_none()
+    );
+    sqlx::query("UPDATE backuppolicies SET runasactorid=$1 WHERE id=$2")
+        .bind(actor)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // Filter before applying the page size, across both selected purpose families.
     let policy = citadel_instance::ScheduleCatalogPolicy {
         max_script_timeout: 30,
@@ -286,7 +319,7 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
     );
     filter.blockers.insert(
         Purpose::Backup,
-        citadel_instance::SchedulePolicyBlocker::Blocked("Requires Automated Operations."),
+        citadel_instance::SchedulePolicyBlocker::Blocked("Backups are disabled in Core settings."),
     );
     assert_eq!(
         catalog

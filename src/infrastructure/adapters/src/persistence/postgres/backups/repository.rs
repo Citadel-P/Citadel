@@ -2,6 +2,7 @@
 pub struct PostgresBackupPersistence {
     pub(super) protector: Option<std::sync::Arc<dyn citadel_identity::SecretProtector>>,
     pub(super) pool: PgPool,
+    pub(super) schedule_access: super::scheduling::BackupScheduleAccess,
     pub(super) repository_lease_seconds: i32,
     pub(super) source_lease_seconds: i32,
 }
@@ -19,9 +20,14 @@ impl PostgresBackupPersistence {
         Self {
             pool,
             protector: None,
+            schedule_access: Default::default(),
             repository_lease_seconds: 300,
             source_lease_seconds: 300,
         }
+    }
+    pub fn with_schedule_access(mut self, access: super::scheduling::BackupScheduleAccess) -> Self {
+        self.schedule_access = access;
+        self
     }
     pub fn with_lease_options(mut self, repository_seconds: i32, source_seconds: i32) -> Self {
         self.repository_lease_seconds = repository_seconds.max(90);

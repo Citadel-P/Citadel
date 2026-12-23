@@ -86,6 +86,7 @@ pub(super) struct Planner {
     pub queue: Queues,
     calendar: BTreeMap<(Purpose, Uuid), Calendar>,
     generation: u64,
+    rebuild_due: Instant,
     pages: BTreeMap<Purpose, Uuid>,
     stale: BTreeMap<Purpose, BTreeSet<Uuid>>,
     edited: BTreeSet<(Purpose, Uuid)>,
@@ -126,6 +127,7 @@ impl Planner {
             queue,
             calendar: Default::default(),
             generation: 0,
+            rebuild_due: clock.elapsed,
             pages: Default::default(),
             stale: Default::default(),
             edited: Default::default(),
@@ -150,10 +152,16 @@ impl Planner {
                 clock,
             );
         }
+        self.refresh_eligibility();
+    }
+
+    pub fn refresh_eligibility(&mut self) {
+        self.rebuild_due = Instant::now();
         self.queue.wake(Key::Eligibility);
     }
 
     fn rebuild(&mut self) {
+        self.rebuild_due = Instant::now() + Elapsed::from_secs(15 * 60);
         self.generation = self.generation.wrapping_add(1);
         self.pages.clear();
         self.edited.clear();
@@ -176,7 +184,7 @@ impl Planner {
             for p in purposes(ScheduleMode::PersistedDeadline) {
                 self.queue.wake(Key::Discover(p));
             }
-            self.queue.wake(Key::Eligibility);
+            self.refresh_eligibility();
             return;
         };
         let (name, id) = payload
@@ -284,6 +292,11 @@ impl Planner {
                 None
             }
             (_, Err(e)) => {
+                // Keep free calendars current on resync and periodic reconciliation
+                // without scanning all definitions on each license retry.
+                if key == Key::Eligibility && Instant::now() >= self.rebuild_due {
+                    self.rebuild();
+                }
                 tracing::warn!(%e,?key,"Schedule reconciliation will retry");
                 Some(Deadline::after(match key {
                     Key::Batch(Purpose::Git | Purpose::Image) => 60,
@@ -318,7 +331,7 @@ impl Planner {
             }
             (Key::Eligibility, Ok(Output::Eligibility)) => {
                 self.rebuild();
-                Some(Deadline::after(15 * 60))
+                Some(Deadline::Elapsed(self.rebuild_due))
             }
             (Key::Batch(p), Ok(Output::BatchFinished)) => {
                 self.queue
@@ -342,7 +355,7 @@ impl Planner {
         }
         if self.overflow && self.pending_reads.len() < 128 {
             self.overflow = false;
-            self.queue.wake(Key::Eligibility);
+            self.refresh_eligibility();
         }
     }
 }

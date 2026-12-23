@@ -542,9 +542,7 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
     assert_backup_alert_count(&pool, first_claim.run.id, 0).await;
     use citadel_backups::{coverage::CoverageReader, runs::read_models::VolumeCoverageReader};
     let coverage_reader =
-        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(
-            pool.clone(),
-        );
+        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default());
     let keys = vec![(plan.items[0].volume_name.clone(), None)];
     let coverage = coverage_reader
         .volume_coverage(actor, true, platform, &keys, true)
@@ -823,11 +821,13 @@ async fn backup_claims_are_repository_exclusive_and_late_results_do_not_overwrit
     let mut after = None;
     loop {
         use citadel_instance::{SchedulePurpose, ScheduleReader};
-        let page =
-            citadel_adapters::persistence::postgres::instance::PostgresSchedules(pool.clone())
-                .discover(SchedulePurpose::Backup, after, 64)
-                .await
-                .unwrap();
+        let page = citadel_adapters::persistence::postgres::instance::PostgresSchedules::new(
+            pool.clone(),
+            Default::default(),
+        )
+        .discover(SchedulePurpose::Backup, after, 64)
+        .await
+        .unwrap();
         assert!(page.len() <= 64);
         if page.is_empty() {
             break;

@@ -3468,7 +3468,7 @@ async fn backup_coverage_uses_persisted_mounts_and_preserves_observation_fences(
     );
     let store = PostgresInventoryProjectionStore::new(pool.clone());
     store.persist(&inventory).await.unwrap();
-    let reader = PostgresVolumeCoverageReader(pool.clone());
+    let reader = PostgresVolumeCoverageReader::new(pool.clone(), Default::default());
     // Empty-policy coverage still needs inventory, but must not touch history.
     let mut history_lock = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE backupruns, backuprunitems IN ACCESS EXCLUSIVE MODE")

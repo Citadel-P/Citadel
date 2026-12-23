@@ -307,9 +307,7 @@ async fn stack_preview_and_execution_discover_owned_physical_mounts_without_save
     }
     use citadel_backups::coverage::CoverageReader;
     let coverage =
-        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(
-            pool.clone(),
-        )
+        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default())
         .snapshot(actor, true, &[platform], None)
         .await
         .unwrap();
@@ -324,9 +322,7 @@ async fn stack_preview_and_execution_discover_owned_physical_mounts_without_save
         ..Default::default()
     };
     let reader =
-        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(
-            pool.clone(),
-        );
+        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default());
     let scoped = reader
         .snapshot(actor, true, &[platform], Some(&selected))
         .await

@@ -397,6 +397,9 @@ async fn create_policy(
     )
     .await?;
     result(i.validate(p.actor_id), &h)?;
+    if i.enabled && i.webhook.as_ref().is_some_and(|webhook| webhook.enabled) {
+        result(s.backups.ensure_automated_operations().await, &h)?;
+    }
     authorize_policy_dependencies(&s, &p, &i, &h).await?;
     api_result(
         s.identity
@@ -518,7 +521,7 @@ async fn update_policy(
     if citadel_backups::policies::patch::changes_paid_trigger(&current, &input) {
         result(s.backups.ensure_automated_operations().await, &h)?;
     }
-    if citadel_backups::policies::patch::changes_execution(&patch) {
+    if citadel_backups::policies::patch::requires_run_as_check(&patch) {
         api_result(
             s.identity
                 .ensure_run_as_allowed(
@@ -1805,9 +1808,6 @@ async fn enqueue_backup(
         return api_result(Err(ApiError::Forbidden), h);
     }
     let trigger = input.trigger.unwrap_or_default().as_str();
-    if trigger != "Manual" {
-        result(s.backups.ensure_automated_operations().await, h)?;
-    }
     let run = result(
         s.backups
             .store()

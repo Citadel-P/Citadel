@@ -28,8 +28,8 @@ flowchart LR
     Kit[Config and credentials] --> Replacement
 ```
 
-**Community** includes on-demand backup and cross-host restore from S3.
-**Team** adds [scheduled backups](/resources/backups#scheduled-backups).
+**Community** includes on-demand and [scheduled backups](/resources/backups#scheduled-backups)
+and cross-host restores from S3.
 
 ## Defining a useful recovery target
 
@@ -166,7 +166,7 @@ you run the policy and check **Runs** for a successful backup with an
 Record the snapshot ID and time alongside the digest. Start the Stack
 and check the known image before allowing writes again. If the run
 failed, keep the previous recovery record and arrange another window.
-When using **Team → Automated Operations**, a schedule starts the backup
+A schedule starts the backup
 only. You still need to coordinate the pause in writes for the entire run.
 
 The snapshot timestamp now has a practical meaning. Comparing it with

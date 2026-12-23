@@ -6,12 +6,13 @@ pub(super) async fn verify(pool: &sqlx::PgPool, admin: &ActorPrincipal, policy: 
     let platform = Uuid::parse_str(policy["source"]["platformId"].as_str().unwrap()).unwrap();
     let reader = seed_regular_user(pool).await;
     let store = PostgresBackupPersistence::new(pool.clone());
+    let coverage = citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(),Default::default());
     let volumes = vec![
         ("data".into(), None),
         ("data".into(), Some("other-node".into())),
     ];
     use citadel_adapters::persistence::postgres::backups::coverage::volume_coverage;
-    let visible = volume_coverage(pool, admin.actor_id, true, platform, &volumes, true)
+    let visible = volume_coverage(&coverage, admin.actor_id, true, platform, &volumes, true)
         .await
         .unwrap();
     let data = visible.iter().find(|v| v.docker_node_id.is_none()).unwrap();
@@ -26,7 +27,7 @@ pub(super) async fn verify(pool: &sqlx::PgPool, admin: &ActorPrincipal, policy: 
         citadel_backups::BackupCoverageStatus::Unprotected
     );
     assert!(
-        volume_coverage(pool, reader.actor_id, false, platform, &volumes, true)
+        volume_coverage(&coverage, reader.actor_id, false, platform, &volumes, true)
             .await
             .unwrap()
             .iter()
@@ -88,7 +89,7 @@ pub(super) async fn verify(pool: &sqlx::PgPool, admin: &ActorPrincipal, policy: 
         .unwrap();
     assert_eq!(renamed.latest_run.as_ref().unwrap().id, run);
     assert!(renamed.tags.iter().any(|v| v.id == tag));
-    let covered = volume_coverage(pool, admin.actor_id, true, platform, &volumes, true)
+    let covered = volume_coverage(&coverage, admin.actor_id, true, platform, &volumes, true)
         .await
         .unwrap();
     let covered = covered.iter().find(|v| v.docker_node_id.is_none()).unwrap();
@@ -106,7 +107,7 @@ pub(super) async fn verify(pool: &sqlx::PgPool, admin: &ActorPrincipal, policy: 
     // Another visible policy for this volume remains manual-only and has no run.
     // Its configuration warning must not be hidden by this scheduled success.
     assert_eq!(
-        volume_coverage(pool, admin.actor_id, true, platform, &volumes, true)
+        volume_coverage(&coverage, admin.actor_id, true, platform, &volumes, true)
             .await
             .unwrap()
             .iter()
@@ -126,7 +127,7 @@ pub(super) async fn verify(pool: &sqlx::PgPool, admin: &ActorPrincipal, policy: 
         .await
         .unwrap();
     assert_eq!(
-        volume_coverage(pool, admin.actor_id, true, platform, &volumes, true)
+        volume_coverage(&coverage, admin.actor_id, true, platform, &volumes, true)
             .await
             .unwrap()
             .iter()

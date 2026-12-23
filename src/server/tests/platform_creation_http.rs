@@ -219,7 +219,7 @@ async fn create_platform_enforces_authorization_and_commits_metadata_before_inve
         runtime: Arc::new(citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter::new(pool.clone(), DockerClient::new(&socket, StdDuration::from_secs(1)).unwrap(), None, citadel_adapters::connectors::edge::EdgeRegistry::default())),
         tasks: citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
-    volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(pool.clone())),
+    volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default())),
     registry_browser: Arc::new(citadel_adapters::connectors::registries::browser::DefaultRegistryBrowser::default()),
     volume_content: Arc::new(citadel_adapters::connectors::routing::volumes::content::VolumeContentAdapter::new(
             pool.clone(),
@@ -954,7 +954,7 @@ async fn harness(inventory: StaticInfo) -> TestHarness {
         runtime: Arc::new(citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter::new(pool.clone(), DockerClient::new(&socket, StdDuration::from_secs(1)).unwrap(), None, edge.clone())),
         tasks: citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
-    volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(pool.clone())),
+    volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default())),
     registry_browser: Arc::new(citadel_adapters::connectors::registries::browser::DefaultRegistryBrowser::default()),
     volume_content: Arc::new(citadel_adapters::connectors::routing::volumes::content::VolumeContentAdapter::new(
             pool.clone(),

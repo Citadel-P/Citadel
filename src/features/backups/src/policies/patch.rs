@@ -112,36 +112,50 @@ pub fn guard(current: &BackupPolicy, input: &BackupPolicyConfiguration) -> Resul
 }
 
 pub fn changes_paid_trigger(current: &BackupPolicy, input: &BackupPolicyConfiguration) -> bool {
-    let webhook =
-        |v: &Option<citadel_primitives::WebhookConfig>| v.as_ref().is_some_and(|v| v.enabled);
     input.enabled
-        && ((!current.enabled && (input.cron.is_some() || webhook(&input.webhook)))
-            || (input.cron.is_some()
-                && (input.cron != current.cron || input.time_zone != current.time_zone))
-            || (webhook(&input.webhook) && input.webhook != current.webhook))
+        && input
+            .webhook
+            .as_ref()
+            .is_some_and(|webhook| webhook.enabled)
+        && (!current.enabled || input.webhook != current.webhook)
 }
 
-pub fn changes_execution(patch: &Value) -> bool {
-    [
-        "source",
-        "backupRepositoryId",
-        "enabled",
-        "cron",
-        "timeZone",
-        "webhook",
-        "keepLastSuccessful",
-        "timeoutSeconds",
-        "alertOnFailure",
-        "runAsActorId",
-    ]
-    .iter()
-    .any(|field| patch.get(field).is_some())
+/// Writers can turn off existing triggers even when the previous run-as
+/// identity is no longer available. All other execution edits need approval.
+pub fn requires_run_as_check(patch: &Value) -> bool {
+    patch.as_object().is_some_and(|fields| {
+        fields.iter().any(|(key, value)| match key.as_str() {
+            "description" => false,
+            "enabled" => value != &false,
+            "cron" | "timeZone" => !value.is_null(),
+            "webhook" => !value.is_null() && value != &json!({"enabled":false}),
+            _ => true,
+        })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn only_deactivation_and_metadata_skip_run_as_validation() {
+        assert!(!requires_run_as_check(
+            &json!({"description":"paused","cron":null,"timeZone":null,"enabled":false,"webhook":{"enabled":false}})
+        ));
+        assert!(!requires_run_as_check(&json!({"webhook":null})));
+        for patch in [
+            json!({"enabled":true}),
+            json!({"enabled":false,"runAsActorId":Uuid::now_v7()}),
+            json!({"cron":"0 2 * * *","timeZone":"UTC"}),
+            json!({"cron":null,"keepLastSuccessful":1}),
+            json!({"webhook":{"enabled":true}}),
+            json!({"webhook":{"enabled":false,"secret":"changed"}}),
+        ] {
+            assert!(requires_run_as_check(&patch));
+        }
+    }
 
     #[test]
     fn unsupported_consistency_can_be_disabled_but_not_created_or_reenabled() {
@@ -293,10 +307,18 @@ mod tests {
         assert!(merge(&current, &json!({"description":"ok"})).is_ok());
     }
     #[test]
-    fn paid_trigger_gating_allows_disabled_and_unchanged_schedules() {
+    fn schedules_are_free_but_enabling_or_changing_a_webhook_requires_automation() {
         let current = policy();
         let scheduled = merge(&current, &json!({"cron":"0 2 * * *","timeZone":"UTC"})).unwrap();
-        assert!(changes_paid_trigger(&current, &scheduled));
+        assert!(!changes_paid_trigger(&current, &scheduled));
+        let webhook = merge(&current, &json!({"webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"backup-webhook-test"}})).unwrap();
+        assert!(changes_paid_trigger(&current, &webhook));
+        let mut existing = current.clone();
+        existing.webhook = webhook.webhook.clone();
+        let rescheduled = merge(&existing, &json!({"cron":"0 2 * * *","timeZone":"UTC"})).unwrap();
+        assert!(!changes_paid_trigger(&existing, &rescheduled));
+        existing.enabled = false;
+        assert!(changes_paid_trigger(&existing, &rescheduled));
         let disabled = merge(
             &current,
             &json!({"enabled":false,"cron":"0 2 * * *","timeZone":"UTC"}),

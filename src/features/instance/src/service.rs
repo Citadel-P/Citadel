@@ -54,7 +54,7 @@ impl InstanceService {
             Install | Release if !policy.update_checks_allowed => {
                 Some(Blocked("Updates are disabled in Core settings."))
             }
-            Script | Backup | Install => match *self.automation.borrow() {
+            Script | Install => match *self.automation.borrow() {
                 Some(true) => None,
                 Some(false) => Some(Blocked("Requires Automated Operations.")),
                 None => Some(EligibilityUnknown),

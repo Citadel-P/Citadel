@@ -134,7 +134,7 @@ the application should still be using `app_uploads`.
 
 ## Next steps
 
-- With Team's **Automated Operations**, [schedule a daily backup](/resources/backups#scheduled-backups)
+- [Schedule a daily backup](/resources/backups#scheduled-backups)
   after the restore check. Confirm the **Run as** identity has access to the source and repository.
 - Use Citadel retention and **Prune** to manage repository data. Avoid bucket
   rules that expire live files by age. New snapshots can depend on old data.

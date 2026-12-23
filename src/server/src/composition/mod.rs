@@ -141,8 +141,6 @@ impl ServerComponents {
         config: &Config,
     ) -> Result<(Self, background::BackgroundServices), Box<dyn std::error::Error>> {
         let pool = connect_database(config).await?;
-        let (instance, jobs) = instance::build(config, &pool);
-        let restart = crate::restart::RestartControl::new(instance.restart().cloned());
         let database_health = Arc::new(postgres_runtime::PostgresDatabaseHealth(pool.clone()));
         let docker = DockerClient::with_host_root(
             &config.docker_socket,
@@ -165,6 +163,12 @@ impl ServerComponents {
             license_transition_monitor,
             license_realtime_hub,
         } = licensing::build(&pool, &realtime_hub);
+        let schedule_access =
+            citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess::new(
+                entitlements.clone(),
+            );
+        let (instance, jobs) = instance::build(config, &pool, schedule_access.clone());
+        let restart = crate::restart::RestartControl::new(instance.restart().cloned());
         let identity::IdentityComponents {
             identity,
             mfa,
@@ -287,7 +291,7 @@ impl ServerComponents {
             mut platform_state,
             platform_reads,
             volume_content,
-        } = platforms::build(config, &runtime, &identity, &registries);
+        } = platforms::build(config, &runtime, &identity, &registries, schedule_access);
         let backup_coverage = Arc::new(
             citadel_server::api::resources::backups::coverage::BackupCoverageService {
                 backups: backups.clone(),

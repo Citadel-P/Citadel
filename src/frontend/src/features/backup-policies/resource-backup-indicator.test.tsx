@@ -187,17 +187,22 @@ it.each([
   expect(screen.getByRole('button', { name: 'Backups: All volumes protected' })).toHaveClass('text-status-success');
 });
 
-it('uses the server aggregate even when successful volumes are present', () => {
-  renderCitadel(
-    <ResourceBackupIndicator
-      source={source}
-      coverage={{
-        ...coverage,
-        status: Status.Warning,
-        reasons: [BackupCoverageReason.SchedulingUnavailable],
-        volumes: [{ ...coverage.volumes[0], status: Status.Protected }],
-      }}
-    />,
-  );
-  expect(screen.getByRole('button', { name: 'Backups: Automatic backups paused' })).toHaveClass('text-status-warning');
-});
+it.each([BackupCoverageReason.SchedulingUnavailable, BackupCoverageReason.ServiceAccountPaused])(
+  'shows a paused schedule for %s even with successful volumes',
+  (reason) => {
+    renderCitadel(
+      <ResourceBackupIndicator
+        source={source}
+        coverage={{
+          ...coverage,
+          status: Status.Warning,
+          reasons: [reason],
+          volumes: [{ ...coverage.volumes[0], status: Status.Protected }],
+        }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Backups: Automatic backups paused' })).toHaveClass(
+      'text-status-warning',
+    );
+  },
+);

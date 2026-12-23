@@ -18,6 +18,7 @@ pub enum BackupCoverageReason {
     InventoryUnavailable,
     InventoryIncomplete,
     SchedulingUnavailable,
+    ServiceAccountPaused,
 }
 impl From<CoverageReason> for BackupCoverageReason {
     fn from(value: CoverageReason) -> Self {
@@ -25,6 +26,7 @@ impl From<CoverageReason> for BackupCoverageReason {
             CoverageReason::InventoryUnavailable => Self::InventoryUnavailable,
             CoverageReason::InventoryIncomplete => Self::InventoryIncomplete,
             CoverageReason::SchedulingUnavailable => Self::SchedulingUnavailable,
+            CoverageReason::ServiceAccountPaused => Self::ServiceAccountPaused,
         }
     }
 }
@@ -175,7 +177,7 @@ impl BackupCoverageService {
                 )
                 .await
                 .ok()?;
-            let scheduling_available = self.backups.scheduling_available().await.ok()?;
+            let scheduling_available = self.backups.scheduling_available();
             let ids = snapshot.policies.iter().map(|p| p.id).collect::<Vec<_>>();
             let permissions = self
                 .identity

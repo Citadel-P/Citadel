@@ -469,14 +469,10 @@ pub(super) async fn attach_volume_coverage(
             principal,
             platform_id,
             volumes,
-            match &state.backup_coverage {
-                Some(service) => service
-                    .backups
-                    .scheduling_available()
-                    .await
-                    .unwrap_or(false),
-                None => false,
-            },
+            state
+                .backup_coverage
+                .as_ref()
+                .is_some_and(|service| service.backups.scheduling_available()),
         )
         .await
         .map_err(ApiError::internal),

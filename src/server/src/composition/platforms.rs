@@ -24,6 +24,7 @@ pub(super) fn build(
     runtime: &RuntimeContext,
     identity: &Arc<IdentityService>,
     registries: &Arc<dyn citadel_registries::RegistryRepository>,
+    schedule_access: citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess,
 ) -> PlatformComponents {
     let RuntimeContext {
         pool,
@@ -163,7 +164,7 @@ pub(super) fn build(
         runtime: Arc::new(container_runtime.runtime_router()),
         tasks: runtime.dynamic_tasks.clone(),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
-    volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(pool.clone())),
+    volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), schedule_access)),
     registry_browser: runtime.registry_browser.clone(),
     volume_content: volume_content.clone(),
         containers: container_mutations.clone(),

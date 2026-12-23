@@ -1028,8 +1028,6 @@ export enum BackupRepositoryStatus {
 
 export enum BackupQueueTrigger {
   Manual = "Manual",
-  Schedule = "Schedule",
-  Webhook = "Webhook",
 }
 
 export enum BackupExecutionLocation {
@@ -1049,6 +1047,7 @@ export enum BackupCoverageReason {
   InventoryUnavailable = "InventoryUnavailable",
   InventoryIncomplete = "InventoryIncomplete",
   SchedulingUnavailable = "SchedulingUnavailable",
+  ServiceAccountPaused = "ServiceAccountPaused",
 }
 
 export enum AutoUpdateStatus {

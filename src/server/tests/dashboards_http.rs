@@ -927,7 +927,7 @@ async fn widget_sources_enforce_access_and_upcoming_orders_enabled_schedules() {
     ] {
         sqlx::query("INSERT INTO scripts(id,name,alertonfailure,code,createdbyactorid,runasactorid,enabled,scheduleenabled,schedulecron,scheduletimezone,timeoutseconds) VALUES($1,$2,false,'',$3,$3,$4,true,$5,'UTC',30)").bind(Uuid::now_v7()).bind(name).bind(viewer.actor_id.value()).bind(enabled).bind(cron).execute(&pool).await.unwrap();
     }
-    let store = PostgresSchedules(pool);
+    let store = PostgresSchedules::new(pool, Default::default());
     let fixed = SchedulePurpose::ALL
         .into_iter()
         .filter(|p| p.fixed_interval().is_some())

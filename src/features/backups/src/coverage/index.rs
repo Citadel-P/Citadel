@@ -192,6 +192,12 @@ impl IndexedCoverage {
                 if !scheduling_available && matched.iter().any(|p| p.enabled && p.scheduled()) {
                     reasons.insert(CoverageReason::SchedulingUnavailable);
                 }
+                if matched
+                    .iter()
+                    .any(|p| p.enabled && p.scheduled() && p.service_account_paused)
+                {
+                    reasons.insert(CoverageReason::ServiceAccountPaused);
+                }
                 let status = if !v.target.supported() {
                     Some(Status::NotApplicable)
                 } else if matched.is_empty() {

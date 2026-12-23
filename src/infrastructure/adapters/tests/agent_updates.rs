@@ -55,7 +55,7 @@ async fn claims_replay_progress_and_schedule_are_transactional() {
         .unwrap();
     sqlx::query("UPDATE instancesetupstates SET initializedat=now(),initialadministratoractorid=$1 WHERE id=1").bind(actor.actor_id.value()).execute(&pool).await.unwrap();
     let repo = PostgresUpdateRepository::new(pool.clone());
-    let catalog = PostgresSchedules(pool.clone());
+    let catalog = PostgresSchedules::new(pool.clone(), Default::default());
     let definition = catalog
         .one(SchedulePurpose::Install, Uuid::nil())
         .await

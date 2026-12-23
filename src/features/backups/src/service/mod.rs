@@ -203,15 +203,8 @@ impl BackupService {
         self
     }
 
-    pub async fn scheduling_available(&self) -> Result<bool, BackupError> {
-        if !self.scheduling_enabled {
-            return Ok(false);
-        }
-        match self.ensure_automated_operations().await {
-            Ok(()) => Ok(true),
-            Err(BackupError::LicenseRequired) => Ok(false),
-            Err(error) => Err(error),
-        }
+    pub fn scheduling_available(&self) -> bool {
+        self.scheduling_enabled
     }
 
     pub async fn ensure_automated_operations(&self) -> Result<(), BackupError> {

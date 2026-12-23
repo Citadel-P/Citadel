@@ -27,8 +27,7 @@ limits are security safeguards.
 The permissions assigned to an account still follow normal licensing:
 
 - built-in and custom roles and resource-specific access require Custom Access Control;
-- schedules, webhooks, and other unattended operations still require the
-  relevant Automated Operations capability;
+- scheduled Scripts and webhook-triggered Scripts and backups require Automated Operations;
 - every API operation enforces its own Citadel permission and feature rules.
 
 If the capability becomes unavailable, Citadel keeps the accounts, access
@@ -247,11 +246,13 @@ Select a Service Account as the Backup Policy's **Run As** identity for
 scheduled and webhook-triggered backups. Assign only the permissions needed to
 read the protected source and use the configured repository.
 
-This requires the **Custom access control** capability. Scheduled and
-webhook-triggered backups also require **Automated Operations**.
+Running as a Service Account requires **Custom access control**. A backup
+schedule can also use an authorized User in Community. Webhook-triggered
+backups additionally require **Automated Operations**.
 
-Manual backups use the authenticated caller. Backups requested from a
-Script use that run's identity.
+For a manual run, Citadel checks the caller's permission to start the
+policy. The worker also checks the policy's **Run as** identity before
+accessing the source and repository.
 
 See [Backups](/resources/backups) for source, repository, scheduling, and restore
 behavior.

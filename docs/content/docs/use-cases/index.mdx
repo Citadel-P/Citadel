@@ -10,8 +10,7 @@ keep passwords out of the repository and know exactly which revision
 is running. See how a [Git Stack for Linkding and PostgreSQL](/use-cases/git-application-deployment)
 combines Compose files, Vault secrets, release history and S3 file backups.
 
-**Community** includes manual deployment and rollback. **Team** adds
-automatic deployments and scheduled file backups. PostgreSQL recovery
+**Community** includes manual deployment, rollback and [scheduled file backups](/resources/backups#scheduled-backups). **Team** adds automatic deployments. PostgreSQL recovery
 needs its own backup plan.
 
 ## Build and deploy Docker images from source
@@ -30,8 +29,7 @@ A [private registry recovery rehearsal](/use-cases/registry-recovery)
 shows how to protect the data off-host, restore a second copy and verify
 an image by digest before you depend on it.
 
-**Community** includes on-demand backups and cross-host restores from S3.
-**Team** adds backup schedules.
+**Community** includes on-demand and [scheduled backups](/resources/backups#scheduled-backups) and cross-host restores from S3.
 
 ## Manage Docker infrastructure across multiple locations
 

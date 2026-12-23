@@ -115,7 +115,6 @@ export function scheduleSection({
         navigation: { icon: CalendarClock },
         label: 'Schedule',
         description: 'Run this policy automatically from a cron expression.',
-        requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
         items: [
           defineField<BackupPolicyFormValue, 'scheduleEnabled'>({
             key: 'scheduleEnabled',
@@ -124,7 +123,7 @@ export function scheduleSection({
               <FieldSwitch
                 checked={value ?? false}
                 id="backup-policy-schedule-enabled"
-                disabled={disabled || (!value && !automatedOperationsEnabled)}
+                disabled={disabled}
                 onChange={(scheduleEnabled) => set({ scheduleEnabled })}
               />
             ),
@@ -142,7 +141,7 @@ export function scheduleSection({
               <FieldInput
                 value={value ?? ''}
                 placeholder="0 2 * * *"
-                disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
+                disabled={disabled || !currentScheduleEnabled}
                 onChange={(cron) => set({ cron })}
               />
             ),
@@ -155,7 +154,7 @@ export function scheduleSection({
             render: (value, set) => (
               <TimezoneSelectField
                 value={value ?? 'UTC'}
-                disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
+                disabled={disabled || !currentScheduleEnabled}
                 onChange={(timeZone) => set({ timeZone })}
                 className="w-full max-w-lg"
               />

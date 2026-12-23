@@ -49,7 +49,7 @@ async fn runtime_checks_preserve_evidence_and_fence_delayed_results() {
         .await
         .unwrap();
     assert!(store.due(platform).await.unwrap().contains(&workload));
-    let catalog = PostgresSchedules(pool.clone());
+    let catalog = PostgresSchedules::new(pool.clone(), Default::default());
     let schedule = catalog
         .one(SchedulePurpose::PlatformSecurity, platform)
         .await

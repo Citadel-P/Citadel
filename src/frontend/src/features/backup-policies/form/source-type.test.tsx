@@ -3,11 +3,11 @@ import { BackupPolicyView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { BackupPolicyForm } from './form';
 
-const profile = vi.hoisted(() => ({ isAdministrator: true as boolean | undefined }));
+const profile = vi.hoisted(() => ({ isAdministrator: true as boolean | undefined, automatedOperations: true }));
 
 vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null }));
 vi.mock('@/features/license/use-license-entitlements', () => ({
-  useLicenseEntitlements: () => ({ hasCapability: () => true }),
+  useLicenseEntitlements: () => ({ hasCapability: () => profile.automatedOperations }),
 }));
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),
@@ -24,6 +24,37 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
 
 beforeEach(() => {
   profile.isAdministrator = true;
+  profile.automatedOperations = true;
+});
+
+it('allows Community to schedule backups while webhook activation requires Team', async () => {
+  profile.automatedOperations = false;
+  const { user } = renderCitadel(<BackupPolicyForm mode="add" />, { groups: { realtimeTransport: 'None' } });
+  const schedule = within(document.getElementById('schedule')!);
+  await user.click(schedule.getByRole('switch'));
+  expect(schedule.getByRole('textbox', { name: 'Cron' })).toBeEnabled();
+  expect(schedule.getByRole('combobox')).toBeEnabled();
+  expect(within(document.getElementById('webhook')!).getByRole('switch')).toBeDisabled();
+});
+
+it('lets Community turn off a previously enabled webhook and keep the schedule', async () => {
+  profile.automatedOperations = false;
+  const resource = {
+    id: 'policy',
+    source: { $type: 'Deployment', deploymentId: 'deployment' },
+    cron: '0 2 * * *',
+    timeZone: 'UTC',
+    webhook: { enabled: true, hasSecret: true },
+  } as BackupPolicyView;
+  const { user } = renderCitadel(<BackupPolicyForm mode="edit" resource={resource} />, {
+    groups: { realtimeTransport: 'None' },
+  });
+  const webhook = within(document.getElementById('webhook')!).getByRole('switch');
+  expect(webhook).toBeChecked();
+  await user.click(webhook);
+  expect(webhook).not.toBeChecked();
+  expect(webhook).toBeDisabled();
+  expect(within(document.getElementById('schedule')!).getByRole('switch')).toBeChecked();
 });
 
 it.each([false, undefined])(

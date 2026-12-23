@@ -612,11 +612,7 @@ pub(super) async fn enrich_volumes(
             principal,
             platform,
             &mut volumes,
-            service
-                .backups
-                .scheduling_available()
-                .await
-                .unwrap_or(false),
+            service.backups.scheduling_available(),
         )
         .await
         .map_err(failure)?;

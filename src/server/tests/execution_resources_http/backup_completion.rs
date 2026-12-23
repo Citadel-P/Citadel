@@ -11,6 +11,23 @@ pub(super) async fn verify_policy(
     let id = policy["id"].as_str().unwrap();
     let uuid = Uuid::parse_str(id).unwrap();
     let path = format!("/api/v1/backupPolicies/{id}");
+    for suffix in ["run", "runs"] {
+        for trigger in ["Schedule", "Webhook"] {
+            let response = request(
+                app,
+                Method::POST,
+                &format!("{path}/{suffix}"),
+                Some(admin.clone()),
+                Some(json!({"trigger": trigger})),
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{suffix}: {trigger}"
+            );
+        }
+    }
     let regular = seed_regular_user(pool).await;
     for (actor, status) in [
         (None, StatusCode::UNAUTHORIZED),
@@ -58,7 +75,7 @@ pub(super) async fn verify_policy(
             .await
             .unwrap();
     assert_eq!(stored, 3);
-    let licensed = request(
+    let scheduled = request(
         app,
         Method::PATCH,
         &path,
@@ -66,7 +83,15 @@ pub(super) async fn verify_policy(
         Some(json!({"cron":"0 2 * * *","timeZone":"UTC"})),
     )
     .await;
-    assert_eq!(licensed.status(), StatusCode::FORBIDDEN);
+    assert_eq!(scheduled.status(), StatusCode::OK);
+    let scheduled = response_json(scheduled).await;
+    assert_eq!(scheduled["cron"], "0 2 * * *");
+    assert_eq!(scheduled["timeZone"], "UTC");
+    let webhook = request(
+        app, Method::PATCH, &path, Some(admin.clone()),
+        Some(json!({"webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"backup-webhook-test"}})),
+    ).await;
+    assert_eq!(webhook.status(), StatusCode::FORBIDDEN);
     sqlx::query("UPDATE backuppolicies SET controlstate='Processing' WHERE id=$1")
         .bind(uuid)
         .execute(pool)
@@ -133,6 +158,94 @@ pub(super) async fn verify_policy(
     let activity: Value = serde_json::from_str(&activity).unwrap();
     assert_eq!(activity["$type"], "BackupPolicyUpdated");
     assert!(activity["NewPolicy"].get("Webhook").is_none());
+}
+
+pub(super) async fn verify_community_schedule(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    backups: &BackupService,
+    scheduled_id: Uuid,
+) {
+    let minute = "2026-12-24T02:00:00Z".parse().unwrap();
+    // Simulate an existing policy whose Service Account is no longer available.
+    let account = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,type) VALUES($1,'ServiceAccount')")
+        .bind(account)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE backuppolicies SET runasactorid=$1 WHERE id=$2")
+        .bind(account)
+        .bind(scheduled_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        !backups
+            .accept_occurrence(scheduled_id, minute)
+            .await
+            .unwrap()
+    );
+    let path = format!("/api/v1/backupPolicies/{scheduled_id}");
+    for patch in [
+        json!({"webhook":{"enabled":false}}),
+        json!({"cron":null,"timeZone":null}),
+        json!({"enabled":false}),
+    ] {
+        let response = request(
+            app,
+            Method::PATCH,
+            &path,
+            Some(admin.clone()),
+            Some(patch.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{patch}");
+    }
+    let enable = request(
+        app,
+        Method::PATCH,
+        &path,
+        Some(admin.clone()),
+        Some(json!({"enabled":true})),
+    )
+    .await;
+    assert!(!enable.status().is_success());
+    let resume = request(app, Method::PATCH, &path, Some(admin.clone()), Some(json!({"enabled":true,"runAsActorId":admin.actor_id,"cron":"0 2 * * *","timeZone":"UTC"}))).await;
+    assert_eq!(resume.status(), StatusCode::OK);
+    assert!(
+        backups
+            .accept_occurrence(scheduled_id, minute)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !backups
+            .accept_occurrence(scheduled_id, minute)
+            .await
+            .unwrap()
+    );
+    let scheduled_run = backups
+        .store()
+        .get_policy(scheduled_id)
+        .await
+        .unwrap()
+        .current_run_id
+        .unwrap();
+    assert!(
+        backups
+            .process_backup(&CancellationToken::new())
+            .await
+            .unwrap()
+    );
+    let completed = backups.store().get_run(scheduled_run).await.unwrap();
+    assert_eq!(completed.trigger, "Schedule");
+    assert_eq!(
+        completed.status,
+        citadel_backups::BackupRunStatus::Succeeded,
+        "{completed:?}"
+    );
 }
 
 pub(super) async fn verify_previews(

@@ -154,9 +154,10 @@ impl PostgresBackupPersistence {
             {
                 return Ok(false);
             }
+            let service_accounts = self.schedule_access.service_accounts_enabled().await;
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let Some(policy) = sqlx::query("SELECT p.cron,COALESCE(p.timezone,'UTC') AS zone,p.name,p.source,p.backuprepositoryid,p.controlstate,p.lastscheduledrunat,p.runasactorid,r.type FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid WHERE p.id=$1 AND p.enabled=true AND p.archivedat IS NULL AND p.cron IS NOT NULL AND r.archivedat IS NULL FOR UPDATE OF p,r")
-                .bind(policy_id)
+            let Some(policy) = sqlx::query("SELECT p.cron,COALESCE(p.timezone,'UTC') AS zone,p.name,p.source,p.backuprepositoryid,p.controlstate,p.lastscheduledrunat,p.runasactorid,r.type FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid JOIN actors a ON a.id=p.runasactorid WHERE p.id=$1 AND ($2 OR a.type<>'ServiceAccount') AND p.enabled=true AND p.archivedat IS NULL AND p.cron IS NOT NULL AND r.archivedat IS NULL FOR UPDATE OF p,r")
+                .bind(policy_id).bind(service_accounts)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(storage)?

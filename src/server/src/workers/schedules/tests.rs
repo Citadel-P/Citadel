@@ -265,6 +265,37 @@ async fn expired_busy_retry_cannot_create_a_late_execution() {
 }
 
 #[test]
+fn unavailable_license_does_not_delay_backup_discovery_or_resync() {
+    use super::planner::{Key, Planner};
+    use super::queue::Queues;
+
+    let store = Store::new(0, 1);
+    let mut planner = Planner::new(&store);
+    planner.queue = Queues::default();
+    planner.queue.wake(Key::Eligibility);
+    let (key, _) = planner.queue.start(tokio::time::Instant::now()).unwrap();
+    planner.finish(key, Err("license read failed".into()), &store);
+    assert!(planner.queue.contains(Key::Discover(Purpose::Backup)));
+    assert!(planner.queue.contains(Key::Eligibility));
+    planner.queue = Queues::default();
+    planner.queue.wake(Key::Eligibility);
+    let (key, _) = planner.queue.start(tokio::time::Instant::now()).unwrap();
+    planner.finish(key, Err("retry".into()), &store);
+    assert!(!planner.queue.contains(Key::Discover(Purpose::Backup)));
+    planner.notification(RuntimeNotification::Resync, &store);
+    loop {
+        let (key, _) = planner.queue.start(tokio::time::Instant::now()).unwrap();
+        if key == Key::Eligibility {
+            planner.finish(key, Err("still unavailable".into()), &store);
+            break;
+        }
+        // Release discovery slots as the coordinator does when each read finishes.
+        planner.queue.finish(key, None);
+    }
+    assert!(planner.queue.contains(Key::Discover(Purpose::Backup)));
+}
+
+#[test]
 fn rebuild_pages_cannot_override_edits_or_leak_a_removed_deadline() {
     use super::planner::{Key, Output, Planner};
     use super::queue::Queues;

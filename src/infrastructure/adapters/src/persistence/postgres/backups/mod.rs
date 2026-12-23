@@ -2,6 +2,7 @@ use crate::persistence::postgres::authorization::AUTHORIZED_BY_LEVELS_CTE as AUT
 use citadel_backups::runs::read_models as summaries;
 mod repository;
 mod rows;
+pub mod scheduling;
 use rows::*;
 pub mod data_admission;
 mod data_helpers;

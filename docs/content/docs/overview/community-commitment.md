@@ -47,13 +47,17 @@ must not be used to turn the protected baseline into a paid feature.
 The [edition comparison](/overview/licensing#edition-comparison) remains
 the reference for implemented behavior in each version.
 
-**Scheduled backups and webhook-triggered deployments still require Team.**
-So do other scheduled/webhook-triggered operations, custom access control,
-advanced alerting, continuous operational guardrails and external build-pool
-execution, as described in that guide. This policy does not unlock them or
-change signed entitlements. Considering a more generous free tier is not the
-same as shipping one; changes need implementation, tests and release notes
-before documentation presents them as available.
+### Backup schedules
+
+**24 December 2026**
+
+Community includes built-in backup schedules. Choose a User under
+**Runtime → Run as** to [schedule a backup](/resources/backups#scheduled-backups)
+without a paid license.
+
+Webhook-triggered backups and deployments still require Team. Scheduled
+Scripts, Service Accounts, custom access control, advanced alerting,
+continuous operational guardrails and external build pools also remain paid.
 
 ## Changes without surprises
 

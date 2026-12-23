@@ -17,7 +17,7 @@ impl BackupService {
         id: Uuid,
         minute: DateTime<Utc>,
     ) -> Result<bool, BackupError> {
-        if !self.scheduling_available().await? {
+        if !self.scheduling_available() {
             return Ok(false);
         }
         let accepted = self.store.enqueue_scheduled_backup(id, minute).await?;

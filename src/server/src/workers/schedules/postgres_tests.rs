@@ -101,7 +101,7 @@ async fn committed_stack_edits_wake_git_and_the_authorized_schedule_catalog() {
         sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,createdbyactorid,spec,status,version) VALUES($1,$2,$3,$4,$5,'Healthy','1')")
         .bind(id).bind(stack).bind(platform).bind(SYSTEM_ACTOR_ID).bind(spec(first,"main","")).execute(&pool).await.unwrap();
     }
-    let rows = Arc::new(PostgresSchedules(pool.clone()));
+    let rows = Arc::new(PostgresSchedules::new(pool.clone(), Default::default()));
     let instance = Arc::new(
         InstanceService::new(
             Arc::new(PostgresInstanceRepository::new(pool.clone())),
@@ -109,6 +109,10 @@ async fn committed_stack_edits_wake_git_and_the_authorized_schedule_catalog() {
         )
         .with_schedules(rows.clone()),
     );
+    assert!(instance.schedule_blocker(Purpose::Backup).is_none());
+    instance.observe_automated_operations(Some(false));
+    assert!(instance.schedule_blocker(Purpose::Backup).is_none());
+    assert!(instance.schedule_blocker(Purpose::Script).is_some());
     let mut admin = ActorPrincipal {
         subject_id: Uuid::now_v7(),
         actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
