@@ -73,7 +73,7 @@ In another terminal:
 
 ```bash
 cd src/frontend
-bash ../tools/dev/dev.sh exec npm run dev -- --host 0.0.0.0 --port 5173 --strictPort
+bash ../tools/dev/dev.sh exec npm run dev -- --host localhost --port 5173 --strictPort
 ```
 
 For Compose Core alone, run `bash src/tools/dev/dev.sh compose-up`. Plain Cargo or

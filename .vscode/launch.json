@@ -30,7 +30,7 @@
       "type": "node-terminal",
       "request": "launch",
       "preLaunchTask": "Citadel: Prepare development environment",
-      "command": "bash \"${workspaceFolder}/src/tools/dev/dev.sh\" exec npm run dev -- --host 0.0.0.0 --port 5173 --strictPort",
+      "command": "bash \"${workspaceFolder}/src/tools/dev/dev.sh\" exec npm run dev -- --host localhost --port 5173 --strictPort",
       "cwd": "${workspaceFolder}/src/frontend"
     }
   ],
