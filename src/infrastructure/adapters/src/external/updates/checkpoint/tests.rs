@@ -22,6 +22,7 @@ impl Fixture {
         fs::set_permissions(&state_path, fs::Permissions::from_mode(0o700)).unwrap();
         let inputs = root.path().join("installer");
         fs::create_dir(&inputs).unwrap();
+        fs::set_permissions(&inputs, fs::Permissions::from_mode(0o700)).unwrap();
         let compose = inputs.join("custom.yml");
         let edge = inputs.join("edge.yml");
         fs::write(
@@ -35,7 +36,9 @@ impl Fixture {
             b"PG_PASSWORD=private-checkpoint-fixture\n",
         )
         .unwrap();
-        fs::set_permissions(inputs.join(".env"), fs::Permissions::from_mode(0o600)).unwrap();
+        for file in [&compose, &edge, &inputs.join(".env")] {
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let state = JournalDirectory::open(state_path.clone()).unwrap();
         let owner = state.lock().unwrap();
         let mut registration = RegisteredComposeInstallation {

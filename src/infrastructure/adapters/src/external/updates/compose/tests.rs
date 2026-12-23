@@ -21,6 +21,12 @@ fn template(name: &str) -> Vec<u8> {
     .unwrap()
 }
 
+// Installer files must not be group-writable, even with a developer umask of 0002.
+pub(super) fn write_compose(path: &std::path::Path, contents: impl AsRef<[u8]>) {
+    fs::write(path, contents).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 const ENV: &str = "PG_PASSWORD=private-fixture-password\nCITADEL_HTTP_PORT=19000\n";
 
 pub(super) struct Fixture {
@@ -36,12 +42,9 @@ impl Fixture {
             .tempdir()
             .unwrap();
         let path = directory.path();
-        fs::write(
-            path.join("docker-compose.yml"),
-            template("docker-compose.yml"),
-        )
-        .unwrap();
-        fs::write(path.join("compose.edge.yml"), template("compose.edge.yml")).unwrap();
+        for name in ["docker-compose.yml", "compose.edge.yml"] {
+            write_compose(&path.join(name), template(name));
+        }
         fs::write(path.join(".env"), ENV).unwrap();
         fs::set_permissions(path.join(".env"), fs::Permissions::from_mode(0o600)).unwrap();
         let mut compose_files = vec![path.join("docker-compose.yml")];
@@ -580,14 +583,13 @@ async fn actual_compose_accepts_compatible_customization_without_embedded_templa
     config["volumes"]["citadel_data"]["name"] = json!("custom_core");
     config["volumes"]["postgres_data"]["name"] = json!("custom_database");
     config["networks"] = json!({"default": {"name":"custom_network"}});
-    fs::write(
+    write_compose(
         &base,
         format!(
             "# Installation-specific comments and resource names\n{}",
             serde_yaml_ng::to_string(&config).unwrap()
         ),
-    )
-    .unwrap();
+    );
     fs::rename(&fixture.inputs.compose_files[1], &overlay).unwrap();
     fixture.inputs.compose_files = vec![base, overlay];
     let checked = fixture
@@ -622,7 +624,7 @@ async fn actual_compose_resolves_official_base_and_edge_without_a_daemon() {
 async fn actual_compose_accepts_rootless_packagekit_with_automatic_registration() {
     let mut fixture = Fixture::new(false);
     let overlay = fixture.inputs.directory.join("rootless.yml");
-    fs::write(
+    write_compose(
         &overlay,
         r#"
 services:
@@ -639,8 +641,7 @@ services:
           create_host_path: false
       - /home/demo/.local/share/docker:/host/home/demo/.local/share/docker:ro
 "#,
-    )
-    .unwrap();
+    );
     fixture.inputs.compose_files.push(overlay);
     fs::write(
         fixture.inputs.directory.join(".env"),

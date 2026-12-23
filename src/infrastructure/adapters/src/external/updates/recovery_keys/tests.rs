@@ -2,7 +2,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::Path,
 };
 
@@ -13,7 +13,11 @@ fn write(path: &Path, bytes: impl AsRef<[u8]>) {
 
 fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir(root.path().join("agent")).unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(root.path().join("agent"))
+        .unwrap();
     write(
         &root.path().join("jwtsecret"),
         "fixture-jwt-key-material-1234567890",

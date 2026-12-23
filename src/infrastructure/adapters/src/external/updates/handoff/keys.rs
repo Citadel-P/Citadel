@@ -132,7 +132,7 @@ fn digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     #[test]
     fn checkpoint_key_identity_rejects_replacement_and_stale_loaded_material() {
@@ -140,7 +140,10 @@ mod tests {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()
             .unwrap();
-        std::fs::create_dir(root.path().join("agent")).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root.path().join("agent"))
+            .unwrap();
         let jwt = b"original-jwt-material-at-least-32-bytes";
         let encryption = [7; 32];
         let encoded = STANDARD.encode(encryption);

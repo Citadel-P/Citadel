@@ -167,9 +167,7 @@ export function LinkedResources({ resource }: Props) {
               </div>
             </div>
             {item.secretNames?.length > 0 && (
-              <ul
-                aria-label={`Secrets used by ${item.name}`}
-                className="flex min-w-0 flex-wrap gap-1.5 @max-sm:pl-6.5">
+              <ul aria-label={`Secrets used by ${item.name}`} className="flex min-w-0 flex-wrap gap-1.5 @max-sm:pl-6.5">
                 {item.secretNames.map((name) => (
                   <li key={name} className="min-w-0 rounded-sm bg-muted pl-2">
                     <CopyToClipboard

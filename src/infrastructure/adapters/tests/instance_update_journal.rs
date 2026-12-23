@@ -158,7 +158,9 @@ fn registration_fingerprint_detects_changed_inputs_and_requires_private_environm
     fs::write(&base, "services: {}\n").unwrap();
     fs::write(&overlay, "services: {}\n").unwrap();
     fs::write(&environment, "COMPOSE_PROJECT_NAME=citadel-test\n").unwrap();
-    fs::set_permissions(&environment, fs::Permissions::from_mode(0o600)).unwrap();
+    for file in [&base, &overlay, &environment] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let mut registration = RegisteredComposeInstallation {
         format: 1,
         kind: citadel_updates::InstallationKind::DockerCompose,
