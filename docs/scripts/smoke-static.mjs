@@ -144,6 +144,9 @@ for (const route of canonicalRoutes) {
       }
     }
   }
+  if (route === '/resources/backups') {
+    checkScreenshots('backup', ['policy-source-destination', 'policy-settings', 'schedule']);
+  }
   if (route === '/guides/backblaze-b2') {
     checkScreenshots('backblaze', ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']);
   }

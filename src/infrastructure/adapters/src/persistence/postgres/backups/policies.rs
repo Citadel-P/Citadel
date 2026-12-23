@@ -189,6 +189,13 @@ impl PostgresBackupPersistence {
                 .bind(id).bind(&input.description).bind(sqlx::types::Json(&input.source)).bind(input.backup_repository_id).bind(input.enabled).bind(&input.cron).bind(&input.time_zone).bind(seal_webhook(self.protector.as_deref(), input.webhook.as_ref()).map_err(storage)?).bind(input.keep_last_successful).bind(input.timeout_seconds).bind(input.alert_on_failure).bind(input.run_as_actor_id)
                 .fetch_one(&mut *tx).await.map_err(storage)?;
             let policy = map_policy(self.protector.as_deref(), row)?;
+            if old.run_as_actor_id != policy.run_as_actor_id {
+                sqlx::query("SELECT pg_notify('citadel_schedules', $1)")
+                    .bind(format!("Backup:{}", policy.id))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
             let activity = citadel_activities::ActivityEvent::new_backup_policy_event(
                 policy.id,
                 policy.name.clone(),
@@ -235,6 +242,13 @@ impl PostgresBackupPersistence {
             let row = sqlx::query("UPDATE backuppolicies SET description=$2,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1 RETURNING *")
                 .bind(id).bind(description).fetch_one(&mut *tx).await.map_err(storage)?;
             let policy = map_policy(self.protector.as_deref(), row)?;
+            if old.run_as_actor_id != policy.run_as_actor_id {
+                sqlx::query("SELECT pg_notify('citadel_schedules', $1)")
+                    .bind(format!("Backup:{}", policy.id))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+            }
             let activity = citadel_activities::ActivityEvent::new_backup_policy_event(
                 policy.id,
                 policy.name.clone(),

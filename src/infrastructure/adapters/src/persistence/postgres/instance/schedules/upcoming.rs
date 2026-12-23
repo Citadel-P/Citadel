@@ -50,7 +50,10 @@ pub(super) async fn read(
             String::new()
         };
         let name = p.name();
-        let base = projection(p);
+        let base = projection(
+            p,
+            p == SchedulePurpose::Backup && store.access.service_accounts_enabled().await,
+        );
         let timeout = if p == SchedulePurpose::Script {
             "timeoutseconds"
         } else {
@@ -101,7 +104,7 @@ pub(super) async fn read(
         .bind(tags)
         .bind(limit as i64)
         .bind(serde_json::Value::Object(deadlines))
-        .fetch(&store.0);
+        .fetch(&store.pool);
     let mut best = Vec::with_capacity(limit + 1);
     while let Some(row) = rows.try_next().await.map_err(storage)? {
         let p = SchedulePurpose::parse(row.try_get("purpose").map_err(storage)?)

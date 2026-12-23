@@ -877,7 +877,9 @@ function toUpdateInput(
   if ('timeoutSeconds' in update) next.timeoutSeconds = payload.timeoutSeconds ?? 1800;
   if ('alertOnFailure' in update) next.alertOnFailure = payload.alertOnFailure ?? true;
   if ('runAsActorId' in update) next.runAsActorId = payload.runAsActorId || null;
-  if ('webhook' in update) next.webhook = normalizeRunWebhook(payload.webhook);
+  if ('webhook' in update) {
+    next.webhook = payload.webhook?.enabled === false ? { enabled: false } : normalizeRunWebhook(payload.webhook);
+  }
 
   if ('scheduleEnabled' in update || 'cron' in update || 'timeZone' in update) {
     next.cron = payload.scheduleEnabled ? payload.cron || null : null;

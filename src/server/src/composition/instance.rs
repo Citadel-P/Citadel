@@ -8,13 +8,17 @@ use std::sync::Arc;
 pub(super) fn build(
     config: &Config,
     pool: &PgPool,
+    schedule_access: citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess,
 ) -> (Arc<InstanceService>, citadel_runtime::jobs::JobCatalog) {
     let service = InstanceService::new(
         Arc::new(PostgresInstanceRepository::new(pool.clone())),
         Arc::new(SystemClock),
     )
     .with_schedules(Arc::new(
-        citadel_adapters::persistence::postgres::instance::PostgresSchedules(pool.clone()),
+        citadel_adapters::persistence::postgres::instance::PostgresSchedules::new(
+            pool.clone(),
+            schedule_access,
+        ),
     ))
     .with_job_history(Arc::new(
         citadel_adapters::persistence::postgres::instance::PostgresJobHistory(pool.clone()),

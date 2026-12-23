@@ -853,23 +853,30 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
     .await
     .unwrap();
     assert_eq!(persisted_validation, 1);
-    let policy = response_json(
+    let mut policy_input = json!({
+        "name":format!("policy-{suffix}"),"description":null,
+        "source":{"$type":"DockerVolume","platformId":fixture.platform,"volumeName":"data"},
+        "backupRepositoryId":repository_id,"enabled":true,"cron":"0 1 * * *","timeZone":"UTC",
+        "webhook":{"enabled":true,"provider":"Generic","authScheme":"BearerToken","secret":"backup-webhook-test"},
+        "keepLastSuccessful":2,"timeoutSeconds":60,"alertOnFailure":true,
+        "runAsActorId":principal.actor_id.value(),"tagIds":[]
+    });
+    let create_policy = |input| {
         request(
             &app,
             Method::POST,
             "/api/v1/backupPolicies",
             Some(principal.clone()),
-            Some(json!({
-                "name":format!("policy-{suffix}"),"description":null,
-                "source":{"$type":"DockerVolume","platformId":fixture.platform,"volumeName":"data"},
-                "backupRepositoryId":repository_id,"enabled":true,"cron":null,"timeZone":"UTC",
-                "webhook":null,"keepLastSuccessful":2,"timeoutSeconds":60,"alertOnFailure":true,
-                "runAsActorId":principal.actor_id.value(),"tagIds":[]
-            })),
+            Some(input),
         )
-        .await,
-    )
-    .await;
+    };
+    assert_eq!(
+        create_policy(policy_input.clone()).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    policy_input["webhook"] = Value::Null;
+    let policy = response_json(create_policy(policy_input).await).await;
+    assert_eq!(policy["cron"], "0 1 * * *");
     let policy_id = policy["id"].as_str().unwrap();
     validation::verify_policy(&app, &principal, &policy).await;
     backup_policy_metadata::verify(&app, &pool, &principal, &policy).await;
@@ -966,6 +973,14 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
         &pool,
         &backups,
         &backup_entitlement,
+        Uuid::parse_str(policy_id).unwrap(),
+    )
+    .await;
+    backup_completion::verify_community_schedule(
+        &app,
+        &pool,
+        &principal,
+        &backups,
         Uuid::parse_str(policy_id).unwrap(),
     )
     .await;

@@ -68,14 +68,14 @@ not revoked.
 | Area | Community | Team | Enterprise |
 | --- | --- | --- | --- |
 | Availability | Included without a paid product key | Paid license | Not currently generally available |
-| Intended for | Personal self-hosting and internal business production use with manual operation | Teams needing unattended operations or advanced collaboration | Future organizational governance, resilience, and formal assurance |
+| Intended for | Personal self-hosting and internal business production use | Teams needing unattended operations or advanced collaboration | Future organizational governance, resilience, and formal assurance |
 | Resource counts | No license-enforced limits | No license-enforced limits | No license-enforced limits |
 | Users and teams | Included | Included | Included |
 | Workload security | Platform policies, findings and periodic checks. Administrators can remove retained overrides. | Pin individual protections and CPU or memory ceilings per workload | Team capability |
 | Custom access control | Existing custom access and retained Service Accounts remain visible and removable after downgrade, but expansion, machine authentication, and run-as use are unavailable | Custom roles, scoped access, non-human identities, API tokens, and run-as execution | Team capability plus future organizational identity and access governance |
 | Authentication | Local authentication, MFA, and existing OIDC | Same as Community | Future enterprise identity lifecycle, such as SCIM and enforced organizational SSO |
 | Scripts | Define, test, and run manually on Core or a specific Agent | Automatic Agent selection plus manual, scheduled, and webhook-triggered execution | Team capabilities plus future approval and change-control policies |
-| Backups | Define policies, run on demand, and restore | On-demand, scheduled, and webhook-triggered backups | Team capabilities plus future governed and validated recovery workflows |
+| Backups | Run on demand or on a schedule, manage policies and restore | Community plus webhook-triggered backups and Service Account execution | Team capabilities plus future governed and validated recovery workflows |
 | Webhooks and GitOps | Receive and authenticate repository webhooks, synchronize source, and show pending updates | Automatically build, deploy, apply, run an action, or start a backup from a webhook | Future approval and organization-wide deployment policy |
 | Build execution | Manual builds on existing Local, Agent, and Edge Agent platforms; build-pool configuration remains manageable | Execute builds through external build pools | Future governed elastic capacity and organizational build policy |
 | Alerts | Seeded system rules, in-app notifications, external channels, and external delivery | Custom rules, quiet hours, cooldowns, thresholds, required matches, severity, and resource scoping | Future escalation, immutable delivery, and compliance integration |
@@ -96,9 +96,6 @@ The [Community commitment](/overview/community-commitment) records the
 protected baseline, change-notice rules, security and upstream-retirement
 qualifications, and portability limitations. It is a separate product policy;
 it does not amend ELv2 or promise future open-source conversion.
-
-Scheduled backups and webhook-triggered deployments still require Team.
-The commitment does not change those entitlements.
 
 ## How Citadel Decides Access
 
@@ -125,7 +122,7 @@ Consider Team when you need any of the following:
   Policies
 - custom roles instead of only Admin, Operator, and Viewer
 - different permissions for particular resources or teams
-- backups that run without an administrator starting them
+- backups triggered by webhooks
 - scripts triggered by a schedule or webhook
 - webhook-triggered builds, deployments, and stack applies
 - builds that execute through an external build pool
@@ -152,7 +149,7 @@ Before removing the Team license, review:
 
 - custom roles and resource overrides that remain assigned
 - script schedules and webhook triggers that will pause
-- backup schedules and webhook triggers that will pause
+- backup webhooks that will pause and policies that rely on a Service Account
 - webhook-triggered builds, deployments, and stack applies that will pause
 - queued external build-pool runs that will not start
 - custom alert rules that will pause; notification channels and seeded-rule
@@ -185,7 +182,7 @@ Community includes the core Citadel product:
 - local authentication, MFA, and OIDC login
 - users, teams, and the built-in Admin, Operator, and Viewer roles
 - backup repositories and backup policy definitions
-- on-demand backup and restore
+- on-demand and scheduled backups with a User, and restores
 - script definitions, testing, and manual execution
 - built-in alerts, notification channels, and external delivery from seeded
   system rules
@@ -207,7 +204,7 @@ collaboration.
 | Capability | What Team Adds |
 | --- | --- |
 | Custom access control | Custom roles, custom permissions, resource overrides, scoped access grants, Service Accounts, API credentials, and Service Account run-as execution |
-| Automated operations | Schedules and webhooks that execute scripts, backups, builds, deployments, or stack applies |
+| Automated operations | Scheduled Scripts, scheduled Citadel updates and webhooks that run scripts, backups, builds, deployments, or stack applies |
 | Advanced alerting | Custom alert rules and advanced conditions including quiet hours, cooldowns, thresholds, required matches, severity, and resource scoping |
 | Operational guardrails | Continuous drift monitoring, opt-in automatic reconciliation, and resource auto-update safeguards |
 | Elastic build execution | Builds dispatched through external build pools that provide dedicated, remote, or ephemeral builder compute |
@@ -246,7 +243,7 @@ The following operations remain available regardless of license status:
 - routing seeded system alert rules to notification channels
 - disabling or deleting resources
 - removing custom access assignments
-- manually starting a backup
+- starting a backup manually or on a schedule with a User
 - restoring a backup
 - manually rolling back or reconciling a resource
 - completing an operation that was already running when the license changed
@@ -346,7 +343,7 @@ shows when the grace period ends.
 
 After the grace period:
 
-- paid schedules stop creating new runs
+- paid schedules stop creating new runs. Backup schedules using an authorized User continue
 - paid webhooks may still be received and authenticated, but they cannot start a
   mutating operation
 - queued paid-trigger runs that have not started do not begin
@@ -447,7 +444,7 @@ Check:
 - whether `Automated Operations` is included
 - whether the individual schedule or webhook is configured and enabled
 
-Manual scripts on Core or a specific Agent, on-demand backups, and restores
+Manual scripts on Core or a specific Agent, on-demand backups, scheduled backups using a User, and restores
 remain available. Automatic Agent selection requires Automated Operations.
 
 ### A Webhook Is Accepted But Does Not Execute

@@ -26,7 +26,7 @@ function coverageAppearance(coverage?: ResourceBackupSummaryView | null): Status
     return {
       Icon: DatabaseBackup,
       className: 'text-status-warning',
-      label: coverage.reasons?.some((reason) => reason === 'SchedulingUnavailable')
+      label: coverage.reasons?.some((reason) => reason === 'SchedulingUnavailable' || reason === 'ServiceAccountPaused')
         ? 'Automatic backups paused'
         : (backupConfigurationIssue(coverage.policies) ?? 'Needs attention'),
     };

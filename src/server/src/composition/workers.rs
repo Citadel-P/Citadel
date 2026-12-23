@@ -41,6 +41,8 @@ pub struct WorkerSettings {
 }
 
 pub struct WorkerDependencies {
+    pub schedule_access:
+        citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess,
     pub license_changes: tokio::sync::watch::Receiver<()>,
     pub instance: Arc<citadel_instance::InstanceService>,
     pub checker: citadel_updates::ReleaseCheckService,
@@ -158,6 +160,7 @@ pub async fn register(
             .run(Box::new(target_listener), cancellation.child_token()),
     );
     let WorkerDependencies {
+        schedule_access,
         license_changes,
         instance,
         checker,
@@ -187,7 +190,7 @@ pub async fn register(
     } = dependencies;
     let handlers = crate::workers::schedules::Handlers {
         reader: Arc::new(
-            citadel_adapters::persistence::postgres::instance::PostgresSchedules(pool.clone()),
+            citadel_adapters::persistence::postgres::instance::PostgresSchedules::new(pool.clone(), schedule_access),
         ),
         admission: admission.clone(),
         git: git.clone(),

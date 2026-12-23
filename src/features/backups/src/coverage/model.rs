@@ -16,6 +16,7 @@ pub enum CoverageReason {
     InventoryUnavailable,
     InventoryIncomplete,
     SchedulingUnavailable,
+    ServiceAccountPaused,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StorageTarget {
@@ -61,6 +62,7 @@ pub struct CoveragePolicy {
     pub cron: Option<String>,
     pub source: BackupSourceSpec,
     pub repository_ready: bool,
+    pub service_account_paused: bool,
     pub latest_run: Option<BackupRun>,
 }
 impl CoveragePolicy {
@@ -164,6 +166,7 @@ pub fn policy_status(
     if policy.enabled
         && policy.scheduled()
         && scheduling_available
+        && !policy.service_account_paused
         && policy.repository_ready
         && run.is_some_and(|r| {
             r.source_snapshot == policy.source

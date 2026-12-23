@@ -121,6 +121,7 @@ pub async fn spawn_all(
         &mut supervisor,
         cancellation,
         workers::WorkerDependencies {
+            schedule_access: citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess::new(state.entitlements.clone()),
             license_changes,
             instance: state.instance.clone(),
             checker: state.updates.clone(),

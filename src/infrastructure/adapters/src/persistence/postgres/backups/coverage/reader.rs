@@ -1,8 +1,17 @@
 //! Authorized, batched coverage inputs. No runtime calls or status decisions.
 use super::super::*;
 use super::inventory;
+use crate::persistence::postgres::backups::scheduling::BackupScheduleAccess;
 use citadel_backups::coverage::*;
-pub struct PostgresVolumeCoverageReader(pub PgPool);
+pub struct PostgresVolumeCoverageReader {
+    pool: PgPool,
+    access: BackupScheduleAccess,
+}
+impl PostgresVolumeCoverageReader {
+    pub fn new(pool: PgPool, access: BackupScheduleAccess) -> Self {
+        Self { pool, access }
+    }
+}
 impl CoverageReader for PostgresVolumeCoverageReader {
     fn snapshot<'a>(
         &'a self,
@@ -18,8 +27,8 @@ impl CoverageReader for PostgresVolumeCoverageReader {
             let mut snapshot = CoverageSnapshot::default();
             let query = format!(
                 r#"{AUTHORIZED_CTE}
-                SELECT p.id,p.name,p.enabled,p.cron,p.source, (br.archivedat IS NULL AND br.status='Ready') AS ready
-                FROM backuppolicies p JOIN backuprepositories br ON br.id=p.backuprepositoryid
+                SELECT p.id,p.name,p.enabled,p.cron,p.source, a.type='ServiceAccount' AS service_account, (br.archivedat IS NULL AND br.status='Ready') AS ready
+                FROM backuppolicies p JOIN backuprepositories br ON br.id=p.backuprepositoryid JOIN actors a ON a.id=p.runasactorid
                 WHERE p.archivedat IS NULL
                 AND (
                     COALESCE(p.source->>'platformId',p.source->>'PlatformId')=ANY(SELECT unnest($5::uuid[])::text)
@@ -37,10 +46,12 @@ impl CoverageReader for PostgresVolumeCoverageReader {
                 .bind(citadel_primitives::PermissionLevel::Read.accepted_database_levels())
                 .bind(administrator)
                 .bind(platforms)
-                .fetch_all(&self.0)
+                .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?;
             let mut inventory_selection = selection.cloned().unwrap_or_default();
+            let service_accounts = rows.iter().any(|row| row.get::<bool, _>("service_account"))
+                && self.access.service_accounts_enabled().await;
             for row in rows {
                 let source: sqlx::types::Json<spec::BackupSourceSpec> =
                     row.try_get("source").map_err(storage)?;
@@ -58,6 +69,8 @@ impl CoverageReader for PostgresVolumeCoverageReader {
                     enabled: row.try_get("enabled").map_err(storage)?,
                     cron: row.try_get("cron").map_err(storage)?,
                     source: source.0,
+                    service_account_paused: !service_accounts
+                        && row.try_get::<bool, _>("service_account").map_err(storage)?,
                     repository_ready: row.try_get("ready").map_err(storage)?,
                     latest_run: None,
                 });
@@ -71,7 +84,7 @@ impl CoverageReader for PostgresVolumeCoverageReader {
                 ids.dedup();
             }
             inventory::read(
-                &self.0,
+                &self.pool,
                 platforms,
                 selection.map(|_| &inventory_selection),
                 &mut snapshot,
@@ -114,7 +127,7 @@ impl CoverageReader for PostgresVolumeCoverageReader {
             }
             let ids = relevant.into_iter().collect::<Vec<_>>();
             let runs = sqlx::query("SELECT latest.* FROM unnest($1::uuid[]) policy_id CROSS JOIN LATERAL (SELECT * FROM backupruns WHERE backuppolicyid=policy_id ORDER BY queuedat DESC,id DESC LIMIT 1) latest")
-                .bind(&ids).fetch_all(&self.0).await.map_err(storage)?.into_iter().map(map_run).collect::<Result<Vec<_>,_>>()?;
+                .bind(&ids).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(map_run).collect::<Result<Vec<_>,_>>()?;
             let run_ids = runs.iter().map(|r| r.id).collect::<Vec<_>>();
             let target_platforms: Vec<_> = targets.iter().map(|t| t.target.platform_id).collect();
             let names: Vec<_> = targets.iter().map(|t| t.target.name.as_str()).collect();
@@ -128,7 +141,7 @@ impl CoverageReader for PostgresVolumeCoverageReader {
                 .collect();
             let items = sqlx::query("SELECT i.* FROM backuprunitems i WHERE backuprunid=ANY($1) AND ($6 OR EXISTS(SELECT 1 FROM unnest($2::uuid[],$3::text[],$4::text[],$5::text[]) t(platformid,name,hostpath,nodeid) WHERE t.platformid=i.platformid AND t.hostpath IS NOT DISTINCT FROM i.hostpath AND t.nodeid IS NOT DISTINCT FROM i.dockernodeid AND (t.hostpath IS NOT NULL OR t.name=i.volumename)))")
                 .bind(&run_ids).bind(&target_platforms).bind(&names).bind(&paths).bind(&nodes).bind(selection.is_none())
-                .fetch_all(&self.0)
+                .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?
                 .into_iter()
@@ -144,7 +157,7 @@ impl CoverageReader for PostgresVolumeCoverageReader {
             }
             let ids: Vec<_> = snapshot.policies.iter().map(|p| p.id).collect();
             let rows=sqlx::query("SELECT i.platformid,i.volumename,i.hostpath,i.dockernodeid,MAX(COALESCE(i.completedat,r.completedat,r.queuedat)) AS at FROM backuprunitems i JOIN backupruns r ON r.id=i.backuprunid WHERE r.backuppolicyid=ANY($1) AND i.platformid=ANY($2) AND i.status='Succeeded' AND i.resticsnapshotid IS NOT NULL AND r.snapshotavailability='Available' AND ($7 OR EXISTS(SELECT 1 FROM unnest($3::uuid[],$4::text[],$5::text[],$6::text[]) t(platformid,name,hostpath,nodeid) WHERE t.platformid=i.platformid AND t.hostpath IS NOT DISTINCT FROM i.hostpath AND t.nodeid IS NOT DISTINCT FROM i.dockernodeid AND (t.hostpath IS NOT NULL OR t.name=i.volumename))) GROUP BY i.platformid,i.volumename,i.hostpath,i.dockernodeid")
-                .bind(&ids).bind(platforms).bind(&target_platforms).bind(&names).bind(&paths).bind(&nodes).bind(selection.is_none()).fetch_all(&self.0).await.map_err(storage)?;
+                .bind(&ids).bind(platforms).bind(&target_platforms).bind(&names).bind(&paths).bind(&nodes).bind(selection.is_none()).fetch_all(&self.pool).await.map_err(storage)?;
             for r in rows {
                 let host: Option<String> = r.try_get("hostpath").map_err(storage)?;
                 snapshot.record_success(
@@ -165,7 +178,7 @@ impl CoverageReader for PostgresVolumeCoverageReader {
 }
 
 pub async fn volume_coverage(
-    pool: &PgPool,
+    reader: &PostgresVolumeCoverageReader,
     actor: ActorId,
     administrator: bool,
     platform: Uuid,
@@ -188,7 +201,7 @@ pub async fn volume_coverage(
         volumes: targets.iter().map(|t| t.target.clone()).collect(),
         ..Default::default()
     };
-    let snapshot = PostgresVolumeCoverageReader(pool.clone())
+    let snapshot = reader
         .snapshot(actor, administrator, &[platform], Some(&selection))
         .await?;
     Ok(targets
@@ -242,7 +255,7 @@ impl summaries::VolumeCoverageReader for PostgresVolumeCoverageReader {
         scheduling_available: bool,
     ) -> BoxFuture<'a, Result<Vec<summaries::VolumeBackupCoverage>, BackupError>> {
         Box::pin(volume_coverage(
-            &self.0,
+            self,
             actor,
             administrator,
             platform,

@@ -77,6 +77,7 @@ fn fixture() -> (CoverageSnapshot, ObservedStorage) {
                 enabled: true,
                 cron: Some("0 0 * * *".into()),
                 source,
+                service_account_paused: false,
                 repository_ready: true,
                 latest_run: Some(run),
             }],
@@ -104,6 +105,17 @@ fn green_requires_runnable_schedule_and_matching_available_snapshot() {
         false,
     );
     assert_eq!(summary.reasons, vec![CoverageReason::SchedulingUnavailable]);
+    snapshot.policies[0].service_account_paused = true;
+    let summary = snapshot.clone().indexed().evaluate(
+        target.target.platform_id,
+        std::slice::from_ref(&target),
+        None,
+        true,
+        true,
+    );
+    assert_eq!(summary.status, Some(Status::Warning));
+    assert_eq!(summary.reasons, vec![CoverageReason::ServiceAccountPaused]);
+    snapshot.policies[0].service_account_paused = false;
     snapshot.policies[0].cron = None;
     assert_eq!(
         policy_status(&snapshot.policies[0], &target.target, true),
@@ -259,6 +271,12 @@ impl CoverageSnapshot {
                 if !scheduling_available && matched.iter().any(|p| p.enabled && p.scheduled()) {
                     reasons.insert(CoverageReason::SchedulingUnavailable);
                 }
+                if matched
+                    .iter()
+                    .any(|p| p.enabled && p.scheduled() && p.service_account_paused)
+                {
+                    reasons.insert(CoverageReason::ServiceAccountPaused);
+                }
                 let status = if !v.target.supported() {
                     Some(Status::NotApplicable)
                 } else if matched.is_empty() {
@@ -330,6 +348,7 @@ fn compare_index_with_scan(count: usize) {
             enabled: true,
             cron: None,
             source: BackupSourceSpec::Stack { stack_id: id },
+            service_account_paused: false,
             repository_ready: true,
             latest_run: None,
         });

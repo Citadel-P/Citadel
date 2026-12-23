@@ -257,6 +257,7 @@ const routes = {
   [`/backupPolicies/${id(6)}`]: policy,
   "/backupPolicies/platform-summaries": { platforms: [] },
   [`/stacks/${id(2)}/backup-source-preview`]: {
+    stackId: stack.id,
     stackName: "Storefront",
     platformId: id(1),
     platformName: platform.name,
@@ -595,15 +596,40 @@ try {
           exact: true,
         }),
       );
-    if (name === "backup") await captureThemes(path, async (capture) => {
-      await capture(
-        "backup-policy-source-destination",
-        page.locator("#source"),
-        page.locator("#destination"),
-      );
-      await expect(page.locator("#schedule input").first()).toHaveValue("0 2 * * *");
-      await capture("backup-schedule", page.locator("#schedule"));
-    });
+    if (name === "backup") {
+      const license = routes["/license/entitlements"];
+      routes["/license/entitlements"] = {
+        effectiveEdition: "Community", status: "Community", capabilities: [],
+      };
+      await captureThemes(path, async (capture) => {
+        await expect(page.locator("#source")).toContainText("storefront_data");
+        await expect(page.locator("#destination")).toContainText(backupRepo.name);
+        await capture("backup-policy-source-destination", page.locator("#source"), page.locator("#destination"));
+        const cron = page.locator("#schedule input").first();
+        await expect(cron).toBeEnabled();
+        await expect(cron).toHaveValue("0 2 * * *");
+        await capture("backup-schedule", page.locator("#schedule"));
+      });
+      const latestRun = {
+        ...backupRun, backupPolicyId: policy.id, policyNameSnapshot: policy.name,
+        sourceSnapshot: policy.source, trigger: "Schedule", items: [],
+        queuedAt: "2026-10-18T02:00:00Z", startedAt: "2026-10-18T02:00:00Z",
+        completedAt: "2026-10-18T02:01:14Z",
+      };
+      await page.goto("about:blank");
+      routes[`/backupPolicies/${policy.id}`] = {
+        ...policy, firstSuccessfulRunAt: latestRun.completedAt, latestRun,
+      };
+      await captureThemes(path, async (capture) => {
+        const details = page.getByLabel("Backup details");
+        await expect(details).toContainText(backupRepo.name);
+        await expect(details).toContainText(stack.name);
+        await expect(details).toContainText("1m 14s");
+        await capture("backup-policy-settings", page.locator("header").filter({ has: details }), page.locator("#backup-settings"));
+      });
+      routes[`/backupPolicies/${policy.id}`] = policy;
+      routes["/license/entitlements"] = license;
+    }
     if (name === "scripts") {
       await expect(page.locator("#runtime")).toContainText("Operations runner");
       await capture(

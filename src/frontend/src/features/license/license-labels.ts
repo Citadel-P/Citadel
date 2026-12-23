@@ -10,7 +10,7 @@ export const LICENSE_CAPABILITY_LABELS: Record<LicenseCapability, string> = {
 
 export const LICENSE_CAPABILITY_DESCRIPTIONS: Record<LicenseCapability, string> = {
   [LicenseCapability.CustomAccessControl]: 'Custom roles, scoped grants, resource overrides, and Service Accounts.',
-  [LicenseCapability.AutomatedOperations]: 'Scheduled and webhook-triggered mutating workflows.',
+  [LicenseCapability.AutomatedOperations]: 'Scheduled scripts, webhook-triggered operations and automated deployments.',
   [LicenseCapability.AdvancedAlerting]: 'Custom alert rules, conditions, thresholds, and scoping.',
   [LicenseCapability.OperationalGuardrails]: 'Continuous drift checks, reconciliation, and automatic image updates.',
   [LicenseCapability.ElasticBuildExecution]: 'Build execution through external build-agent pools.',

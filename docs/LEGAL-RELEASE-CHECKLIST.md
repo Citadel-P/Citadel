@@ -77,11 +77,8 @@ copies. The scope and effect of any previous grants require legal review.
   where feasible. Do not turn deprecation into a paid-only replacement of a
   protected Community workflow.
 
-The [packaging review](COMMUNITY-PACKAGING-REVIEW.md) is a separate proposal.
-Basic backup schedules and webhook-triggered deployments remain Team features
-until an independently reviewed implementation and release change that.
-Documentation-policy tests do not prove the runtime respects this commitment;
-behavioral regressions need the appropriate existing feature tests.
+- [ ] Verify [Community backup schedules](COMMUNITY-PACKAGING-REVIEW.md) with
+  a User. Confirm webhook-triggered backups and deployments require Team.
 
 ## Product and partner agreements
 

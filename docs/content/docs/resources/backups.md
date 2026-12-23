@@ -488,15 +488,16 @@ green for success, red for failure, and orange for success with warnings. Hover
 over the run icon to read its status. Policies that have never run show
 **No runs**.
 
-The policy's **Run As** identity supplies permissions for scheduled and
-webhook-triggered runs. Choose an enabled User or, preferably for unattended
-operation, a least-privileged Service Account. Manual runs use the
-authenticated caller; runs started by a Script use that Action
-run's identity.
+Under **Runtime → Run as**, select an active User or Service Account.
+The worker checks this identity when the backup starts. It needs **Execute**
+on the policy and repository, plus access to the source. For a manual run,
+Citadel also checks the caller's permission to start the policy.
 
 A Service Account run-as identity requires Team's **Custom access control**
-capability. Scheduled and webhook-triggered policies additionally require
-**Automated Operations**. If the Custom access control capability becomes
+capability. Without it, Core pauses scheduled runs for that Service Account.
+Choose an active User under **Runtime → Run as** to resume in Community.
+You can also turn off the schedule, webhook or policy without replacing the identity.
+Webhook triggers require **Automated Operations**. If the Custom access control capability becomes
 unavailable, Citadel preserves the binding as `Paused by license` and does not
 start new runs under it.
 
@@ -521,6 +522,13 @@ Example policy using demo resources. Review the resolved volume and Node under
 The example keeps 14 successful runs. **Volume policy configured** in the
 source preview means a direct volume policy exists; it does not confirm a
 successful backup. Inspect completed runs to verify snapshots.
+
+After the first successful run, Citadel locks the source and repository.
+Expand the policy header to see them alongside the last run and duration.
+Use **Backup settings** to review storage and adjust retention.
+
+![Saved policy with the Platform, Stack and repository in the expanded header](../../../public/screenshots/backup-policy-settings.png)
+![Saved policy with the Platform, Stack and repository in the expanded header](../../../public/screenshots/backup-policy-settings-dark.png)
 
 ### Coverage on resource pages
 
@@ -549,8 +557,7 @@ storage, warnings and failures remain visible even if another policy has succeed
 
 Backup indicators use synchronized storage inventory. Apply the workload and
 synchronize its platform if coverage reports incomplete or unavailable inventory.
-A configured schedule is active only when Automated Operations is available and
-backup workers are enabled; otherwise the indicator reports that automatic
+When Core's backup workers are disabled, the indicator reports that automatic
 backups are paused.
 
 Deployment, stack, Swarm Service, and container tables display a **Backup** column
@@ -780,7 +787,8 @@ archival actions, and backup runs being queued, started, and completed. Use
 
 ## Scheduled Backups
 
-Scheduled backups require Team's `Automated Operations` capability.
+Community includes cron schedules and time zone selection. Choose an active
+User under **Runtime → Run as**. Service Accounts require Team.
 
 To run a backup every day at 02:00 UTC, open the policy’s **Config → Schedule**,
 turn on **Enabled**, enter `0 2 * * *` in **Cron**, and choose **Coordinated
@@ -789,9 +797,17 @@ Universal Time** under **Time Zone**. Save the policy.
 ![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](../../../public/screenshots/backup-schedule.png)
 ![Backup schedule enabled with a daily 02:00 cron expression and UTC selected](../../../public/screenshots/backup-schedule-dark.png)
 
-If the capability becomes unavailable, Citadel preserves
-the schedule but does not queue new scheduled runs. Manual backup and restore
-remain available.
+Keep the policy enabled under **Runtime**. After 02:00 UTC, check **Runs**
+for a successful scheduled run and an available snapshot.
+
+If there is no run, check the time zone, the policy and schedule switches, and whether Core's backup workers
+are enabled. Check [Instance → Schedules](/operations/instance-settings#resource-schedules) for the next run and any blockers.
+
+To pause the schedule without disabling the policy, turn off **Schedule → Enabled**.
+
+The policy API endpoints ending in `/run` and `/runs` accept only manual
+requests. Omit the `trigger` field or set it to `"Manual"`. Core assigns
+`Schedule` and `Webhook` when those triggers fire.
 
 ## Webhook Triggers
 
@@ -864,14 +880,15 @@ Community can:
 
 - create and manage backup repositories
 - create backup policy definitions
-- start backups manually
+- start backups manually or on a schedule with a User
 - restore Docker volume backups
 - view backup and restore history and logs
 
-Backup schedules and webhook-triggered backup execution require Team's
-`Automated Operations` capability. If the capability becomes unavailable,
-configured triggers remain stored but pause. Manual backup and restore remain
-available.
+Webhook-triggered backups require Team's `Automated Operations` capability.
+If it expires, the webhook pauses and its configuration stays saved.
+Scheduled runs using an authorized User continue. To re-enable a disabled
+policy in Community, turn off its webhook first. Service Account execution
+requires **Custom access control**.
 
 Citadel system backups export control-plane data and recovery keys. Creating,
 changing or manually queueing a system backup requires an administrator. Workers

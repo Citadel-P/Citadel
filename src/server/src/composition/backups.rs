@@ -36,7 +36,7 @@ pub(super) fn build(
     let backups = Arc::new(
         BackupService::new(
             Arc::new(
-                PostgresBackupPersistence::new(pool.clone())
+                PostgresBackupPersistence::new(pool.clone()).with_schedule_access(citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess::new(entitlements.clone()))
                     .with_protector(runtime.secret_protector.clone())
                     .with_lease_options(
                         options.repository_lease_seconds,

@@ -24,15 +24,11 @@ pub enum BackupRunTrigger {
 pub enum BackupQueueTrigger {
     #[default]
     Manual,
-    Schedule,
-    Webhook,
 }
 impl BackupQueueTrigger {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Manual => "Manual",
-            Self::Schedule => "Schedule",
-            Self::Webhook => "Webhook",
         }
     }
 }

@@ -83,8 +83,10 @@ export function backupCoverageMessages(coverage: ResourceBackupSummaryView): str
           return 'Storage inventory is incomplete. Apply the workload and synchronize its inventory to confirm coverage.';
         case 'InventoryUnavailable':
           return 'Storage inventory is unavailable. Synchronize the platform to confirm coverage.';
+        case 'ServiceAccountPaused':
+          return 'Scheduled backups using a Service Account are paused. Choose an active user under Runtime → Run as or restore Custom access control.';
         case 'SchedulingUnavailable':
-          return 'Automatic backups are paused. Scheduling requires Automated Operations and enabled backup workers.';
+          return 'Automatic backups are paused. Enable backup workers in Core settings.';
       }
     })
     .filter((message) => message !== undefined);

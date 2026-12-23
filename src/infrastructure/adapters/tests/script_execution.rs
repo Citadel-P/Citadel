@@ -329,11 +329,13 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
     let mut after = None;
     loop {
         use citadel_instance::{SchedulePurpose, ScheduleReader};
-        let page =
-            citadel_adapters::persistence::postgres::instance::PostgresSchedules(pool.clone())
-                .discover(SchedulePurpose::Script, after, 64)
-                .await
-                .unwrap();
+        let page = citadel_adapters::persistence::postgres::instance::PostgresSchedules::new(
+            pool.clone(),
+            Default::default(),
+        )
+        .discover(SchedulePurpose::Script, after, 64)
+        .await
+        .unwrap();
         assert!(page.len() <= 64);
         if page.is_empty() {
             break;

@@ -34,9 +34,7 @@ async fn swarm_backup_preview_resolves_legacy_namespace_and_apply_records_reserv
     }).await.unwrap();
     use citadel_backups::coverage::CoverageReader;
     let workloads =
-        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader(
-            pool.clone(),
-        )
+        citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default())
         .snapshot(actor, true, &[platform], None)
         .await
         .unwrap();

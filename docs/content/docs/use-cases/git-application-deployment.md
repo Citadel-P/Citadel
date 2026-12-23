@@ -32,8 +32,8 @@ flowchart LR
 ```
 
 **Community** includes Git update alerts, manual deployment, rollback and
-on-demand file backups. **Team** adds automatic deployment and scheduled
-backups. The backup covers Linkding's files only. Bookmarks and accounts
+on-demand and [scheduled file backups](/resources/backups#scheduled-backups).
+**Team** adds automatic deployment. The backup covers Linkding's files only. Bookmarks and accounts
 live in PostgreSQL and need a separate [recovery plan](#what-the-file-backup-can-recover).
 
 ## What belongs in Git?
@@ -261,8 +261,7 @@ a pause in writes.
 ![Docker volume policy with one source volume, a repository and retention of 14 runs](../../../public/screenshots/backblaze-policy.png)
 ![Docker volume policy with one source volume, a repository and retention of 14 runs](../../../public/screenshots/backblaze-policy-dark.png)
 
-For a daily copy, **Team** with **Automated Operations** enables the
-policy's **Schedule**. Set `0 2 * * *` in **Coordinated Universal Time**
+For a daily copy, enable **Schedule** on the policy. Set `0 2 * * *` in **Coordinated Universal Time**
 and select an enabled **Run As** user with access to the source and
 repository. A [Service Account](/guides/service-accounts) also requires
 **Custom access control**. After 02:00 UTC, check **Runs** for a scheduled
@@ -272,8 +271,8 @@ unscheduled volume **Protected** status.
 ![Daily backup scheduled for 02:00 UTC](../../../public/screenshots/backup-schedule.png)
 ![Daily backup scheduled for 02:00 UTC](../../../public/screenshots/backup-schedule-dark.png)
 
-If **Automated Operations** becomes unavailable, new scheduled runs pause.
-You can still run the policy manually and restore existing snapshots.
+If a Service Account loses its license or permissions, switch **Run As** to
+an authorized User and verify the next scheduled run.
 
 ### Verifying a file restore
 

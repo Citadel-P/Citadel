@@ -2103,7 +2103,8 @@
         "enum": [
           "InventoryUnavailable",
           "InventoryIncomplete",
-          "SchedulingUnavailable"
+          "SchedulingUnavailable",
+          "ServiceAccountPaused"
         ],
         "type": "string"
       },
@@ -2640,9 +2641,7 @@
       },
       "BackupQueueTrigger": {
         "enum": [
-          "Manual",
-          "Schedule",
-          "Webhook"
+          "Manual"
         ],
         "type": "string"
       },

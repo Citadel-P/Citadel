@@ -46,7 +46,7 @@ impl BackupService {
             .map_err(poison)?
             .insert(claim.run.id, token.clone());
         let execution = async {
-            let authorization = if matches!(claim.run.trigger.as_str(), "Schedule" | "Webhook") {
+            let authorization = if claim.run.trigger == "Webhook" {
                 self.ensure_automated_operations().await
             } else {
                 Ok(())

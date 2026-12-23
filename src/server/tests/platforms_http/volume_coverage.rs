@@ -384,13 +384,6 @@ async fn volume_realtime_preserves_actor_scoped_coverage_on_join_deltas_and_back
     super::realtime_groups::cleanup(f).await;
 }
 
-struct ScheduledBackups;
-impl BackupEntitlements for ScheduledBackups {
-    fn automated_operations(&self) -> BoxFuture<'_, Result<bool, BackupError>> {
-        Box::pin(async { Ok(true) })
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
 async fn committed_container_deletion_recomputes_authorized_surviving_stack_coverage() {
@@ -402,7 +395,7 @@ async fn committed_container_deletion_recomputes_authorized_surviving_stack_cove
             Arc::new(citadel_adapters::persistence::postgres::backups::source_planner::PostgresBackupSourcePlanner::new(f.pool.clone())),
             Duration::minutes(5),
             Arc::new(citadel_adapters::security::identity::backup_authorization::IdentityBackupRunAuthorizer::new(reader.identity.clone())),
-        ).with_entitlements(Arc::new(ScheduledBackups))),
+        )),
         identity: reader.identity.clone(),
         volume_coverage: f.lookup_state.platforms.volume_coverage.clone(),
     }));

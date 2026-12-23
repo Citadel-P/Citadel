@@ -187,7 +187,7 @@ pub(crate) async fn drive(
                 }
                 planner.notification(msg,h);
             }
-            Ok(())=licensing.changed()=>planner.queue.wake(Key::Eligibility),
+            Ok(())=licensing.changed()=>planner.refresh_eligibility(),
             Ok(())=git.changed()=>{
                 let (sequence,reference) = *git.borrow_and_update();
                 if sequence == git_sequence.wrapping_add(1) { planner.wake_ref(reference); }

@@ -27,10 +27,9 @@ customer-facing hosted services. The source license alone does not supply a
 paid entitlement. Subscription scope, duration, support and renewal terms must
 be specified in the applicable order or agreement; none are invented here.
 
-A separate [packaging review](docs/COMMUNITY-PACKAGING-REVIEW.md) considers basic
-backup schedules and Git-triggered deployments. Those remain Team capabilities
-today. A proposal or product-policy document is not an implemented entitlement
-change, a price quote or a release announcement.
+Community includes [scheduled backups](docs/COMMUNITY-PACKAGING-REVIEW.md)
+that run under a User account.
+Webhook-triggered backups and deployments remain Team capabilities.
 
 ## Source rights and restrictions
 

@@ -29,8 +29,10 @@ class CommunityCommitmentTests(unittest.TestCase):
         self.assertIn("dated public notice before the affected release", self.normalized)
         self.assertIn("Paid-license expiry must not delete configuration", self.normalized)
 
-    def test_proposed_free_script_is_not_described_as_shipped(self):
-        self.assertIn("Scheduled backups and webhook-triggered deployments still require Team.", self.normalized)
+    def test_community_backup_schedules_keep_webhook_deployments_paid(self):
+        self.assertIn("/resources/backups#scheduled-backups", self.policy)
+        self.assertIn("Community includes built-in backup schedules", self.normalized)
+        self.assertIn("Webhook-triggered backups and deployments still require Team.", self.normalized)
         review = (ROOT / "docs/COMMUNITY-PACKAGING-REVIEW.md").read_text(encoding="utf-8")
         self.assertIn("not an approved entitlement change", review)
         self.assertIn("Do not advertise proposed free features", review)

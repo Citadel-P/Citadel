@@ -8,14 +8,23 @@ use futures_util::future::BoxFuture;
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
 
-pub struct PostgresSchedules(pub PgPool);
+use crate::persistence::postgres::backups::scheduling::BackupScheduleAccess;
+pub struct PostgresSchedules {
+    pool: PgPool,
+    access: BackupScheduleAccess,
+}
+impl PostgresSchedules {
+    pub fn new(pool: PgPool, access: BackupScheduleAccess) -> Self {
+        Self { pool, access }
+    }
+}
 
 fn storage(e: sqlx::Error) -> InstanceError {
     InstanceError::Storage(e.to_string())
 }
 // These projections share one result shape. Filtering and ordering stay inside one
 // resource at a time so PostgreSQL can stop at the page limit on its primary key.
-fn projection(kind: SchedulePurpose) -> &'static str {
+fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow<'static, str> {
     use SchedulePurpose::*;
     match kind {
         Script => "SELECT id, name, NULL::uuid, enabled AND scheduleenabled, schedulecron,
@@ -25,15 +34,17 @@ fn projection(kind: SchedulePurpose) -> &'static str {
                             (SELECT status FROM scriptruns WHERE id=scripts.currentrunid AND trigger='Schedule'
                              AND status IN ('Queued','Running')) END AS activerunstatus
                    FROM scripts WHERE schedulecron IS NOT NULL",
-        Backup => "SELECT p.id, p.name, NULL::uuid, p.enabled, p.cron, COALESCE(p.timezone,'UTC'),
+        Backup => return format!("SELECT p.id, p.name, NULL::uuid, p.enabled, p.cron, COALESCE(p.timezone,'UTC'),
                           NULL::bigint, p.lastscheduledrunat, NULL::text,
-                          CASE WHEN r.archivedat IS NOT NULL THEN 'The backup repository is archived.' END,
+                          CASE WHEN r.archivedat IS NOT NULL THEN 'The backup repository is archived.'
+                               WHEN NOT {service_accounts} AND a.type='ServiceAccount' THEN 'Service Account paused. Choose a User or restore Custom access control.' END,
                           CASE WHEN p.enabled THEN 'Enabled' ELSE 'Disabled' END AS resourcestatus,
                           CASE WHEN p.currentrunid IS NOT NULL THEN
                             (SELECT status FROM backupruns WHERE id=p.currentrunid AND trigger='Schedule'
                              AND status IN ('Queued','Preparing','Running','ApplyingRetention','Processing')) END AS activerunstatus
                    FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid
-                   WHERE p.archivedat IS NULL AND p.cron IS NOT NULL",
+                   JOIN actors a ON a.id=p.runasactorid
+                   WHERE p.archivedat IS NULL AND p.cron IS NOT NULL").into(),
         Install => "SELECT singleton.id, 'Core and Agent installation'::text, NULL::uuid,
                            COALESCE((a.schedule->>'enabled')::boolean,false),
                            COALESCE(a.schedule->>'cron','0 3 * * *'), COALESCE(a.schedule->>'timeZone','UTC'),
@@ -104,7 +115,7 @@ fn projection(kind: SchedulePurpose) -> &'static str {
                               THEN 'Requires a standalone Docker platform.' END,
                          CASE WHEN i.containers > 0 THEN 'In use' ELSE 'Unused' END AS resourcestatus
                   FROM images i JOIN platforms p ON p.id=i.platformid WHERE json_array_length(i.tags)>0",
-    }
+    }.into()
 }
 fn definition(purpose: SchedulePurpose, row: PgRow) -> Result<ScheduleDefinition, InstanceError> {
     Ok(ScheduleDefinition {
@@ -183,9 +194,10 @@ impl ScheduleReader for PostgresSchedules {
             } else {
                 " WHERE strpos(lower(name),lower($1)) > 0"
             };
+            let service_accounts = self.access.service_accounts_enabled().await;
             let branches = SchedulePurpose::ALL.map(|purpose| format!(
                 "SELECT '{}' AS purpose, count(*) AS total, count(*) FILTER (WHERE {}) AS attention FROM ({}) AS schedule{COLUMNS}{filter} HAVING count(*) > 0",
-                purpose.name(), attention(purpose,policy), projection(purpose)
+                purpose.name(), attention(purpose,policy), projection(purpose, service_accounts)
             ));
             let sql = branches.join(" UNION ALL ");
             let mut query =
@@ -193,7 +205,7 @@ impl ScheduleReader for PostgresSchedules {
             if !search.is_empty() {
                 query = query.bind(search);
             }
-            let rows = query.fetch_all(&self.0).await.map_err(storage)?;
+            let rows = query.fetch_all(&self.pool).await.map_err(storage)?;
             Ok(rows
                 .into_iter()
                 .map(|(purpose, total, attention)| ScheduleCount {
@@ -223,6 +235,8 @@ impl ScheduleReader for PostgresSchedules {
             };
             let mut branches = Vec::new();
             let mut runs = Vec::new();
+            let service_accounts = purposes.contains(&SchedulePurpose::Backup)
+                && self.access.service_accounts_enabled().await;
             for &p in purposes {
                 let blocker = attention(p, policy);
                 let filter = if policy.attention_only {
@@ -240,7 +254,7 @@ impl ScheduleReader for PostgresSchedules {
                 } else {
                     "NULL::text"
                 };
-                let base = projection(p);
+                let base = projection(p, service_accounts);
                 let purpose = p.name();
                 let purpose_order = p as i32;
                 branches.push(format!("SELECT {purpose_order} AS purposeorder, '{purpose}'::text AS purpose, ownerid,name,platformid,enabled,cron,zone,seconds,anchor,dockerimageid,blocker,resourcestatus,
@@ -277,7 +291,7 @@ impl ScheduleReader for PostgresSchedules {
                 query = query.bind(search);
             }
             query
-                .fetch_all(&self.0)
+                .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?
                 .into_iter()
@@ -306,14 +320,17 @@ impl ScheduleReader for PostgresSchedules {
         limit: i64,
     ) -> BoxFuture<'_, Result<Vec<ScheduleDefinition>, InstanceError>> {
         Box::pin(async move {
-            let base = projection(p);
+            let base = projection(
+                p,
+                p == SchedulePurpose::Backup && self.access.service_accounts_enabled().await,
+            );
             let (op, lower) = after.map_or((">=", Uuid::nil()), |id| (">", id));
             let sql = format!("SELECT *, false AS needsattention, NULL::uuid AS latestrunid, NULL::text AS latestrunstatus
                 FROM ({base}) AS schedule{COLUMNS} WHERE ownerid {op} $1 ORDER BY ownerid LIMIT $2");
             sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(lower)
                 .bind(limit.clamp(1, 129))
-                .fetch_all(&self.0)
+                .fetch_all(&self.pool)
                 .await
                 .map_err(storage)?
                 .into_iter()
@@ -327,13 +344,16 @@ impl ScheduleReader for PostgresSchedules {
         owner: Uuid,
     ) -> BoxFuture<'_, Result<Option<ScheduleDefinition>, InstanceError>> {
         Box::pin(async move {
-            let base = projection(p);
+            let base = projection(
+                p,
+                p == SchedulePurpose::Backup && self.access.service_accounts_enabled().await,
+            );
             let query = format!(
                 "SELECT *, false AS needsattention, NULL::uuid AS latestrunid, NULL::text AS latestrunstatus FROM ({base}) AS schedule{COLUMNS} WHERE ownerid=$1"
             );
             sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(owner)
-                .fetch_optional(&self.0)
+                .fetch_optional(&self.pool)
                 .await
                 .map_err(storage)?
                 .map(|row| definition(p, row))
@@ -362,7 +382,7 @@ impl ScheduleReader for PostgresSchedules {
                 }
             };
             sqlx::query_scalar(query)
-                .fetch_optional(&self.0)
+                .fetch_optional(&self.pool)
                 .await
                 .map_err(storage)
         })
