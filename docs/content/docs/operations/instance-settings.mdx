@@ -26,7 +26,7 @@ describe the last read.
 
 Expand a row for guidance or select its guide link to open the relevant steps
 in a new tab. The overview lists settings that need attention first. Each
-badge names the condition, such as **TLS disabled** or **HTTP allowed**.
+badge names the condition, such as **TLS disabled** or **HTTPS optional**.
 **Unknown** means Core lacks evidence for that connection.
 
 The Direct and Edge rows appear for online Platforms using those connectors.
@@ -42,29 +42,47 @@ connections return.
 - **PostgreSQL** compares Core's TLS policy with one backend session.
   [Verify an external PostgreSQL server](../reference/environment-variables.mdx#verify-an-external-postgresql-server)
   when Core connects across a network. The bundled database can stay on its
-  private network. A pooler can use different TLS settings on either side.
-- **API connection** shows the handshake for the request to Core.
+  private network. Core cannot verify network isolation, so **TLS disabled**
+  still prompts a review. A pooler can use different TLS settings on either side.
+- **API connection** distinguishes the configured public URL from the last
+  request to Core. **HTTPS via proxy** means a trusted proxy reported HTTPS
+  for that request. Core observes the cleartext hop from the proxy, while
+  the browser's TLS key exchange remains **Unknown**. Without a trusted
+  report, an HTTPS URL alone cannot establish how the request arrived.
   [Plan an HTTPS change](tls-and-secure-agent-transport.md#plan-an-https-change)
   for HTTP access. With a [reverse proxy](tls-and-secure-agent-transport.md#recommended-reverse-proxy),
   inspect public TLS at the proxy. With [Direct Core TLS](tls-and-secure-agent-transport.md#direct-core-tls),
   the handshake describes the connection that reaches Core.
-- **Direct Agents** shows the running policy. [Secure each regular Agent](tls-and-secure-agent-transport.md#secure-a-regular-agent)
+- **Direct Agents** shows the running policy alongside counts of configured
+  HTTP and HTTPS addresses for online Platforms. [Secure each regular Agent](tls-and-secure-agent-transport.md#secure-a-regular-agent)
   before requiring HTTPS in **Runtime**. The policy alone cannot confirm
   which connections use HTTP.
 - **Edge Agent endpoint** shows the advertised URL scheme.
   [Configure Edge HTTPS](tls-and-secure-agent-transport.md#secure-an-edge-agent)
   and review [Platform security](../resources/platforms/security.mdx#connection-security)
   for session details.
-- **Encryption and signing keys** identifies the sources of Core's encryption
-  and JWT signing keys. Preserve the [required recovery inputs](control-plane-recovery.md#required-inputs)
-  separately. The snapshot does not test your backup.
+- **Cryptographic keys** covers three keys. **Citadel-managed** means Core
+  loads all three from its data directory. **Mixed sources** means some
+  keys come from outside that directory's default key files. **Externally
+  supplied** means all three use explicit settings. Open **Technical details
+  → Key sources** to see which [recovery inputs](control-plane-recovery.md#required-inputs)
+  you need to preserve separately. The snapshot does not test your backup.
+
+| Purpose | Default file under `CITADEL_DATA_ROOT` | Explicit source |
+| --- | --- | --- |
+| Secret encryption (AES-256-GCM) | `secret-encryption-key` | `CITADEL_SECRETS_ENCRYPTION_KEY` |
+| JWT signing (HS256) | `jwtsecret` | `CITADEL_JWT_KEY` |
+| Direct Agent signing (Ed25519 + ML-DSA-44) | `agent/signing-key` | [Custom signing file](control-plane-recovery.md#custom-key-sources) |
 
 Open **Technical details** to inspect running settings and the source of each
-connection measurement. **Observed** comes from Core's socket and **Reported**
-comes from PostgreSQL. A client certificate alone cannot establish how the database
+connection measurement. **Configured** describes a running setting.
+**Observed** comes from Core's socket and **Reported** comes from a trusted
+proxy or PostgreSQL. A client certificate alone cannot establish how the database
 authenticated Core. This check does not cover backup and restore tools.
 
-The hybrid label applies to the observed key exchange on that connection.
+**Hybrid (PQC)** under **Agent policy** describes the signature algorithms
+used for Agent authentication. Check **Platform → Security** for a verified
+Edge session. **Hybrid key exchange** describes an observed TLS handshake.
 A TLS version alone cannot establish post-quantum protection. See
 [Hybrid TLS key exchange](tls-and-secure-agent-transport.md#hybrid-tls-key-exchange) for negotiation and fallback.
 

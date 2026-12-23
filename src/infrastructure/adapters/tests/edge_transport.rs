@@ -1427,6 +1427,10 @@ async fn grpc_enrollment_reconnect_command_and_revocation_lifecycle() {
     assert_eq!(accepted.platform_id, target.platform_id.to_string());
     let previous = registry.get(&target).unwrap();
     let observed = runtime.edge_connection(target.platform_id).unwrap();
+    assert_eq!(
+        observed.protocol_version,
+        citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION
+    );
     assert_eq!(observed.transport, IngressTransport::Cleartext);
     assert_eq!(observed.connected_at, previous.connected_at);
     let mut old_events = previous

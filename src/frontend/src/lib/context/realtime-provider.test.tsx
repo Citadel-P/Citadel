@@ -551,32 +551,66 @@ describe('RealtimeProvider', () => {
     }
   });
 
-  it('refreshes an active live-backed query once after reconnecting', async () => {
-    const fake = new FakeRealtimeConnection();
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-        mutations: { retry: false },
-      },
-    });
-    const queryFn = vi.fn().mockResolvedValueOnce('initial').mockResolvedValueOnce('caught-up');
+  it.each(['listStacks', 'getEdgeAgentStatus', 'getBuildAgentPoolEdgeStatus'])(
+    'refreshes active %s once after reconnecting',
+    async (queryKey) => {
+      const fake = new FakeRealtimeConnection();
+      const queryClient = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      const queryFn = vi.fn().mockResolvedValueOnce('initial').mockResolvedValueOnce('caught-up');
 
+      render(
+        <RealtimeTestRoot fake={fake} queryClient={queryClient}>
+          <LiveQuerySubscriber queryFn={queryFn} queryKey={queryKey} />
+        </RealtimeTestRoot>,
+      );
+
+      expect(await screen.findByText('initial')).toBeInTheDocument();
+      expect(queryFn).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        fake.reconnecting();
+        fake.reconnected();
+      });
+
+      expect(await screen.findByText('caught-up')).toBeInTheDocument();
+      expect(queryFn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    'getPlatformSecurity',
+    'getInstanceSecurity',
+    'getAgentSetup',
+    'getBuildAgentPoolAgentSetup',
+    'getEdgeAgentStatus',
+    'getBuildAgentPoolEdgeStatus',
+  ])('does not reuse a pending first %s read across a reconnect', async (queryKey) => {
+    const fake = new FakeRealtimeConnection();
+    const first = deferred<string>();
+    const read = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue('new session');
     render(
-      <RealtimeTestRoot fake={fake} queryClient={queryClient}>
-        <LiveQuerySubscriber queryFn={queryFn} queryKey="listStacks" />
+      <RealtimeTestRoot fake={fake}>
+        <GroupSubscriber name="platforms" />
+        <LiveQuerySubscriber queryFn={read} queryKey={queryKey} />
       </RealtimeTestRoot>,
     );
-
-    expect(await screen.findByText('initial')).toBeInTheDocument();
-    expect(queryFn).toHaveBeenCalledTimes(1);
-
-    act(() => {
+    await screen.findByText('connected');
+    expect(read).toHaveBeenCalledOnce();
+    const join = deferred<void>();
+    fake.invoke.mockImplementationOnce(() => join.promise);
+    await act(async () => {
       fake.reconnecting();
       fake.reconnected();
     });
-
-    expect(await screen.findByText('caught-up')).toBeInTheDocument();
-    expect(queryFn).toHaveBeenCalledTimes(2);
+    await act(async () => first.resolve('old session'));
+    expect(await screen.findByText('new session')).toBeVisible();
+    await act(async () => join.resolve());
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('refreshes service-account limits on connection and after Core restarts', async () => {

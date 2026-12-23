@@ -557,6 +557,7 @@ fn router_with_instance(
                 edge_https: true,
                 external_encryption_key: false,
                 external_signing_key: true,
+                custom_agent_signing_key: true,
             },
         },
     ))

@@ -103,7 +103,8 @@ it('reconciles security on InstallationSettingsChanged without overwriting the C
   const sections = [...document.querySelectorAll('main section[id]')].map((section) => section.id);
   expect(sections.slice(-2)).toEqual(['database-connections', 'control-plane-security']);
   await user.click(details);
-  expect(screen.getByText('HTTP permitted')).toBeVisible();
+  expect(screen.getByRole('button', { name: /Direct Agents/ })).toHaveTextContent('HTTPS optional');
+  expect(screen.getByText('Direct Agent policy').nextElementSibling).toHaveTextContent('HTTPS optional');
   expect(screen.getByText('TLSv1.3')).toBeVisible();
   expect(screen.getByText(/How Citadel protects its API/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Control plane security' })).toHaveAttribute(
@@ -120,7 +121,7 @@ it('reconciles security on InstallationSettingsChanged without overwriting the C
   );
   act(() => fake.emit('InstallationSettingsChanged'));
   await waitFor(() => expect(screen.queryByText('TLSv1.3')).not.toBeInTheDocument());
-  expect(screen.getByText('HTTP permitted')).toBeVisible();
+  expect(screen.getByText('Direct Agent policy').nextElementSibling).toHaveTextContent('HTTPS optional');
   expect(minimum).toHaveValue(20);
   expect(localStorage.getItem(draftKey)).not.toBeNull();
 });

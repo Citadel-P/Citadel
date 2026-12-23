@@ -54,6 +54,7 @@ async fn instance_configuration_patches_are_atomic_audited_and_deployment_restri
     );
     assert_eq!(security["configuration"]["externalEncryptionKey"], false);
     assert_eq!(security["configuration"]["externalSigningKey"], true);
+    assert_eq!(security["configuration"]["customAgentSigningKey"], true);
     let (encrypted, certificate): (bool, bool) = sqlx::query_as(
         "SELECT ssl, client_dn IS NOT NULL FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()",
     )

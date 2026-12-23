@@ -1,6 +1,7 @@
 import type { EdgeEnrollmentView, EdgeStatusView } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { KeyRound, Loader2 } from 'lucide-react';
+import { edgeSignatureAlgorithms, useAgentStatusInterrupted } from './agent-authentication';
 
 export function EdgeEnrollment({
   edgeStatus,
@@ -19,7 +20,9 @@ export function EdgeEnrollment({
   onRegenerate?: () => void;
   target: 'platform' | 'build pool';
 }) {
-  const status = edgeStatus?.connectionStatus;
+  const interrupted = useAgentStatusInterrupted();
+  const status = interrupted && edgeStatus?.connectionStatus === 'Connected' ? undefined : edgeStatus?.connectionStatus;
+  const algorithms = edgeSignatureAlgorithms(edgeStatus?.protocolVersion);
   const pending = status === 'PendingEnrollment';
   const recovering = pending && Boolean(edgeStatus?.agentFingerprint);
   const expiry = enrollment?.expiresAtUtc ?? edgeStatus?.enrollmentExpiresAtUtc;
@@ -49,6 +52,12 @@ export function EdgeEnrollment({
               <p>Generate a one-time token and run the Docker command on the target host.</p>
             ) : status === 'Revoked' ? (
               <p>Create a new {target} to enroll a fresh Agent.</p>
+            ) : status === 'Connected' ? (
+              algorithms && (
+                <p>
+                  Last connection · Protocol v{edgeStatus?.protocolVersion} · Hybrid authentication (PQC) · {algorithms}
+                </p>
+              )
             ) : status ? (
               <p>Reconnect using the Agent’s saved identity and key.</p>
             ) : null}

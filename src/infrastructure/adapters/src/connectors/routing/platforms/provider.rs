@@ -5,14 +5,11 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 impl PlatformRuntimeProvider for PlatformRuntimeRouter {
     fn edge_connection(&self, platform: Uuid) -> Option<edge_management::EdgeConnection> {
-        let session = self
-            .edge
+        self.edge
             .get(&edge_management::EdgeTarget::platform(platform))
-            .ok()?;
-        Some(edge_management::EdgeConnection {
-            connected_at: session.connected_at,
-            transport: session.transport.get()?.clone(),
-        })
+            .ok()?
+            .connection
+            .clone()
     }
 
     fn request_host_update_check<'a>(

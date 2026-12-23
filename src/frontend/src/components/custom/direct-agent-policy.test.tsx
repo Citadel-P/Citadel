@@ -1,6 +1,7 @@
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { http, HttpResponse } from 'msw';
 import { DirectAgentPolicy } from './direct-agent-policy';
 
@@ -18,8 +19,27 @@ const agentId = '7fb4c244-485a-4b80-9611-b29e456adf65';
 it('displays verified session evidence and keeps file-managed policies read-only', () => {
   renderCitadel(<DirectAgentPolicy agentId={agentId} status={{ ...status, managedByFile: true }} />);
   expect(screen.getByText(/Verified TLS 1.3 · X25519MLKEM768/)).toBeVisible();
+  expect(screen.getByText(/Ed25519 \+ ML-DSA-44/)).toBeVisible();
   expect(screen.getByText(/Managed by the Core enrollment file/)).toBeVisible();
   expect(screen.queryByText('Manage Direct identity')).toBeNull();
+});
+
+it('withholds verified session details during an interruption and the following refresh', async () => {
+  const fake = new FakeRealtimeConnection();
+  const policy = (refreshing: boolean) => (
+    <DirectAgentPolicy agentId={agentId} status={status} refreshing={refreshing} />
+  );
+  const { rerender } = renderCitadel(policy(false), {
+    groups: { connectionFactory: () => fake, startConnection: (connection) => connection.start() },
+  });
+  expect(await screen.findByText(/Verified TLS/)).toBeVisible();
+  act(() => fake.reconnecting());
+  expect(screen.queryByText(/Verified TLS/)).not.toBeInTheDocument();
+  rerender(policy(true));
+  act(() => fake.reconnected());
+  expect(screen.queryByText(/Verified TLS/)).not.toBeInTheDocument();
+  rerender(policy(false));
+  expect(screen.getByText(/Verified TLS/)).toBeVisible();
 });
 
 it.each([true, false])('confirms revocation against the displayed revision for buildPool=%s', async (buildPool) => {

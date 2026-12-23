@@ -8647,12 +8647,18 @@
             "format": "date-time",
             "type": "string"
           },
+          "protocolVersion": {
+            "description": "Protocol of the authenticated session on the responding Core.",
+            "format": "int32",
+            "type": "integer"
+          },
           "transport": {
             "$ref": "#/components/schemas/IngressTransportView"
           }
         },
         "required": [
           "connectedAt",
+          "protocolVersion",
           "transport"
         ],
         "type": "object"
@@ -11404,6 +11410,10 @@
           },
           {
             "properties": {
+              "httpsReported": {
+                "description": "A trusted proxy reported HTTPS for this request. The public TLS handshake is not visible.",
+                "type": "boolean"
+              },
               "kind": {
                 "enum": [
                   "ReverseProxy"
@@ -11412,6 +11422,7 @@
               }
             },
             "required": [
+              "httpsReported",
               "kind"
             ],
             "type": "object"

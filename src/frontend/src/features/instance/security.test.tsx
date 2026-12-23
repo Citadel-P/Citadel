@@ -8,7 +8,13 @@ import type { PlatformView } from '@/api/generated/api.types';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { InstanceSecurity } from './security';
 
-const direct = { id: 'direct', name: 'East', connectorType: 'Agent', status: 'Online' } as PlatformView;
+const direct = {
+  id: 'direct',
+  name: 'East',
+  connectorType: 'Agent',
+  address: 'https://east.example.test',
+  status: 'Online',
+} as PlatformView;
 const edge = { id: 'edge', name: 'West', connectorType: 'EdgeAgent', status: 'Online' } as PlatformView;
 const local = { id: 'local', name: 'Local', connectorType: 'Local', status: 'Online' } as PlatformView;
 
@@ -45,15 +51,76 @@ it('separates negotiated API evidence, running policy, backend TLS and key sourc
   expect(screen.getByText('TLSv1.3')).toBeVisible();
   expect(screen.getByText('Presented')).toBeVisible();
   expect(screen.getAllByText('HTTPS required')).toHaveLength(2);
-  expect(screen.queryByText('Configured')).not.toBeInTheDocument();
-  expect(screen.getByText('Environment')).toBeVisible();
-  expect(screen.getByText('Data directory')).toBeVisible();
+  expect(screen.getByText('Hybrid (PQC)').parentElement).toHaveTextContent('Configured');
+  expect(screen.getByText('Direct Agent policy').nextElementSibling).toHaveTextContent('Configured');
+  expect(screen.getByRole('button', { name: /Cryptographic keys/ })).toHaveTextContent('Mixed sources');
+  expect(screen.getByText('AES-256-GCM').closest('dt')!.nextElementSibling).toHaveTextContent('Environment');
+  expect(screen.getByText('HS256').closest('dt')!.nextElementSibling).toHaveTextContent('Data directory');
+  expect(screen.getByText('Ed25519 + ML-DSA-44').closest('dt')!.nextElementSibling).toHaveTextContent('Data directory');
 });
+
+it('distinguishes proxy-reported HTTPS from the observed socket without inferring the public TLS group', async () => {
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...snapshot,
+        ingress: { kind: 'ReverseProxy', httpsReported: true },
+        databaseSslMode: 'disable',
+        databaseBackend: { encrypted: false, clientCertificate: false },
+      }),
+    ),
+  );
+  const { user } = renderCitadel(withInventory([edge]));
+  expect(await screen.findByText('1 setting needs attention')).toBeVisible();
+  expect(screen.queryByText(/check unavailable/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /API connection/ })).toHaveTextContent('HTTPS via proxy');
+  expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent(
+    'Check that the database network is private',
+  );
+  await user.click(screen.getByRole('button', { name: 'Technical details' }));
+  expect(screen.getByText('Browser → proxy').nextElementSibling).toHaveTextContent(/HTTPS\s*Reported/);
+  expect(screen.getByText('Proxy → Core').nextElementSibling).toHaveTextContent(/Cleartext\s*Observed/);
+  expect(screen.getByText('TLS key exchange').nextElementSibling).toHaveTextContent('Unknown');
+  expect(screen.queryByText(/Hybrid key exchange|Verified/)).not.toBeInTheDocument();
+});
+
+it.each([false, true])(
+  'reports a custom signer independently of the JWT and encryption environment settings (%s)',
+  async (external) => {
+    server.use(
+      http.get(endpoint, () =>
+        HttpResponse.json({
+          ...snapshot,
+          configuration: {
+            ...snapshot.configuration,
+            customAgentSigningKey: true,
+            externalEncryptionKey: external,
+            externalSigningKey: external,
+          },
+        }),
+      ),
+    );
+    const { user } = renderCitadel(withInventory([]));
+    const keys = await screen.findByRole('button', { name: /Cryptographic keys/ });
+    expect(keys).toHaveTextContent(external ? 'Externally supplied' : 'Mixed sources');
+    await user.click(keys);
+    expect(screen.getByText(/custom signing file separately/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Technical details' }));
+    expect(screen.getByText('Direct Agent signing').nextElementSibling).toHaveTextContent('Custom file');
+    expect(screen.getByText('JWT signing').nextElementSibling).toHaveTextContent(
+      external ? 'Environment' : 'Data directory',
+    );
+  },
+);
 
 it('keeps an unseen proxy hop and an unavailable database sample unknown, then clears denied data', async () => {
   server.use(
     http.get(endpoint, () =>
-      HttpResponse.json({ ...snapshot, ingress: { kind: 'ReverseProxy' }, databaseBackend: null }),
+      HttpResponse.json({
+        ...snapshot,
+        ingress: { kind: 'ReverseProxy', httpsReported: false },
+        databaseBackend: null,
+      }),
     ),
   );
   const fake = new FakeRealtimeConnection();
@@ -69,7 +136,7 @@ it('keeps an unseen proxy hop and an unavailable database sample unknown, then c
   expect(screen.getByText(/Keep the cleartext connection/)).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Technical details' }));
   expect(await screen.findByText('Cleartext')).toBeVisible();
-  for (const label of ['Client to proxy', 'Database session']) {
+  for (const label of ['Browser → proxy', 'Database session']) {
     expect(within(screen.getByText(label).parentElement!).getByText('Unknown')).toBeVisible();
   }
   expect(screen.queryByText('No TLS')).not.toBeInTheDocument();
@@ -101,14 +168,16 @@ it('links each check directly to its guide and explains how to change the runnin
     'API connection': tls + '#plan-an-https-change',
     'Direct Agents': tls + '#secure-a-regular-agent',
     'Edge Agent endpoint': tls + '#secure-an-edge-agent',
-    'Encryption and signing keys': 'operations/control-plane-recovery/#required-inputs',
+    'Cryptographic keys': 'operations/control-plane-recovery/#required-inputs',
   })) {
     const link = screen.getByRole('link', { name: title + ' guide' });
     expect(link).toHaveAttribute('href', 'https://docs.citadelplane.com/' + page);
     expect(link).toHaveAttribute('target', '_blank');
   }
   expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('Hostname unverified');
-  expect(screen.getByRole('button', { name: /Direct Agents/ })).toHaveTextContent('HTTP allowed');
+  expect(screen.getByRole('button', { name: /Direct Agents/ })).toHaveTextContent('HTTPS optional');
+  expect(screen.getByRole('button', { name: /Direct Agents/ })).toHaveTextContent('1 HTTPS URL');
+  expect(screen.queryByText(/east\.example\.test/)).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Edge Agent endpoint/ })).toHaveTextContent('HTTP');
   expect(screen.queryByText('Review')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /PostgreSQL/ }));
@@ -135,7 +204,7 @@ it('keeps a classical handshake and file-backed keys informational when the data
   expect(await screen.findByText(/1 setting needs attention/)).toBeVisible();
   expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('without TLS');
   expect(screen.getByRole('button', { name: /API connection/ })).toHaveTextContent('TLS 1.3 · X25519');
-  expect(screen.getByRole('button', { name: /Encryption and signing keys/ })).toHaveTextContent('Data directory');
+  expect(screen.getByRole('button', { name: /Cryptographic keys/ })).toHaveTextContent('Citadel-managed');
 });
 
 it('keeps unused policies in details and out of the overview and its count', async () => {
@@ -153,7 +222,7 @@ it('keeps unused policies in details and out of the overview and its count', asy
   expect(screen.getByRole('button', { name: /PostgreSQL/ })).toHaveTextContent('TLS disabled');
   expect(screen.queryByRole('button', { name: /Direct Agents|Edge Agent endpoint/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Technical details' }));
-  expect(screen.getByText('HTTP permitted')).toBeVisible();
+  expect(screen.getByText('HTTPS optional')).toBeVisible();
   expect(screen.getByText('Edge public URL')).toBeVisible();
   rerender(withInventory([local, { ...direct, status: 'Offline' } as PlatformView]));
   expect(screen.getByText('1 setting needs attention')).toBeVisible();

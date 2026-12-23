@@ -1073,12 +1073,23 @@ it('shows the local socket under Host & daemon and keeps the Direct connection s
   rerender(<PlatformSecurityTab platform={direct} canCheck={false} />);
   expect(await screen.findByRole('heading', { name: 'Direct Agent connection' })).toBeVisible();
   expect(screen.queryByText('Unix socket')).not.toBeInTheDocument();
+
+  rerender(
+    <PlatformSecurityTab platform={{ ...platform, connectorType: PlatformConnectorType.EdgeAgent }} canCheck={false} />,
+  );
+  expect(
+    screen
+      .getAllByRole('heading', { name: /^(Host updates|Edge Agent connection|Host & daemon)$/ })
+      .map((heading) => heading.textContent),
+  ).toEqual(['Host updates', 'Edge Agent connection', 'Host & daemon']);
 });
 
 it('shows only the configured Direct scheme and keeps the negotiated key exchange unknown', () => {
   const platform = { connectorType: 'Agent', address: 'https://user:token@private.example:9000' } as PlatformView;
   const { rerender } = renderCitadel(<PlatformTransport platform={platform} />);
   expect(screen.getByText('Ed25519 + ML-DSA-44')).toBeVisible();
+  expect(screen.getByText('Hybrid (PQC)').parentElement).toHaveTextContent('Configured');
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
   expect(screen.getByText('HTTPS')).toBeVisible();
   expect(screen.getByText('Unknown')).toBeVisible();
   expect(screen.queryByText(/private\.example/)).not.toBeInTheDocument();
@@ -1105,7 +1116,11 @@ it('drops Edge session evidence offline and refetches the replacement session', 
     http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get(path, () =>
       HttpResponse.json({
-        edgeConnection: { connectedAt, transport: { kind: 'Tls', version: 'TLS 1.3', keyExchange } },
+        edgeConnection: {
+          connectedAt,
+          protocolVersion: 3,
+          transport: { kind: 'Tls', version: 'TLS 1.3', keyExchange },
+        },
       }),
     ),
   );
@@ -1116,23 +1131,33 @@ it('drops Edge session evidence offline and refetches the replacement session', 
   expect(screen.queryByRole('button', { name: 'Refresh Edge connection' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Snapshot from/)).not.toBeInTheDocument();
   expect(screen.getByText('Authenticated since')).toBeVisible();
+  expect(screen.getByText('Hybrid (PQC)').parentElement).toHaveTextContent('Verified');
+  expect(screen.getByText('Ed25519 + ML-DSA-44')).toBeVisible();
+  expect(screen.getByText('v3')).toBeVisible();
   expect(screen.getByText('Classical key exchange')).toBeVisible();
   keyExchange = 'X25519MLKEM768';
-  act(() => {
-    fake.reconnecting();
-    fake.reconnected();
-  });
+  act(() => fake.reconnecting());
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+  expect(screen.queryByText('X25519')).not.toBeInTheDocument();
+  act(() => fake.reconnected());
   expect(await screen.findByText('X25519MLKEM768')).toBeVisible();
   expect(screen.getByText('Hybrid key exchange')).toBeVisible();
   expect(screen.queryByText('Classical key exchange')).not.toBeInTheDocument();
   act(() => fake.emit('PlatformUpdated', { ...platform, status: PlatformStatus.Offline }));
   expect(screen.queryByText('X25519MLKEM768')).not.toBeInTheDocument();
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
   server.use(
-    http.get(path, () => HttpResponse.json({ edgeConnection: { connectedAt, transport: { kind: 'ReverseProxy' } } })),
+    http.get(path, () =>
+      HttpResponse.json({
+        edgeConnection: { connectedAt, protocolVersion: 3, transport: { kind: 'ReverseProxy', httpsReported: true } },
+      }),
+    ),
   );
   act(() => fake.emit('PlatformUpdated', platform));
-  expect(await screen.findByText('Core listener')).toBeVisible();
-  expect(screen.getByText('Cleartext')).toBeVisible();
+  expect((await screen.findByText('Proxy → Core')).nextElementSibling).toHaveTextContent('CleartextObserved');
+  expect(screen.getByText('Agent → proxy').nextElementSibling).toHaveTextContent('HTTPSReported');
+  expect(screen.getByText('TLS key exchange').nextElementSibling).toHaveTextContent('Unknown');
+  expect(screen.getByText('Hybrid (PQC)').parentElement).toHaveTextContent('Verified');
   expect(screen.queryByText('X25519MLKEM768')).not.toBeInTheDocument();
 
   server.use(http.get(path, () => HttpResponse.json({ edgeConnection: null })));
@@ -1142,4 +1167,24 @@ it('drops Edge session evidence offline and refetches the replacement session', 
   });
   expect(await screen.findByText(/No transport evidence/)).toBeVisible();
   expect(screen.queryByText('Cleartext')).not.toBeInTheDocument();
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+});
+
+it('does not infer hybrid authentication from a session with an unrecognized protocol', async () => {
+  server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('http://localhost/api/v1/platforms/unknown-edge/security', () =>
+      HttpResponse.json({
+        edgeConnection: { connectedAt: '2026-12-20T12:00:00Z', protocolVersion: 99, transport: { kind: 'Cleartext' } },
+      }),
+    ),
+  );
+  renderCitadel(
+    <PlatformTransport
+      platform={{ id: 'unknown-edge', connectorType: 'EdgeAgent', status: 'Online' } as PlatformView}
+    />,
+  );
+  expect(await screen.findByText('Cleartext')).toBeVisible();
+  expect(screen.getByText('v99')).toBeVisible();
+  expect(screen.queryByText(/Verified|Hybrid|ML-DSA/)).not.toBeInTheDocument();
 });
