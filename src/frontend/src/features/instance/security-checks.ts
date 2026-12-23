@@ -1,4 +1,5 @@
 import type { InstanceSecurityView, PlatformView } from '@/api/generated/api.types';
+import { agentEndpointScheme } from '@/components/custom/agent-authentication';
 
 const transportGuide = 'https://docs.citadelplane.com/operations/tls-and-secure-agent-transport/';
 
@@ -24,7 +25,10 @@ function databaseCheck({ databaseSslMode: mode, databaseBackend: backend }: Inst
       ...database,
       status: 'Review',
       label: mode === 'disable' ? 'TLS disabled' : 'Hostname unverified',
-      summary: mode === 'disable' ? 'Core connects without TLS.' : 'Core does not verify the server name.',
+      summary:
+        mode === 'disable'
+          ? 'Core connects without TLS. Check that the database network is private.'
+          : 'Core does not verify the server name.',
       guidance:
         'For an external database, set sslmode=verify-full in CITADEL_DATABASE_URL. Use a matching hostname and trusted CA before restarting Core. The bundled database can stay on its private network.',
     };
@@ -75,14 +79,25 @@ function apiCheck({ configuration, ingress }: InstanceSecurityView): SecurityChe
     };
   }
   const proxy = ingress?.kind === 'ReverseProxy';
+  if (proxy && ingress.httpsReported) {
+    return {
+      title,
+      status: 'HTTPS',
+      label: 'HTTPS via proxy',
+      summary: 'The trusted proxy reports HTTPS for this request.',
+      guidance:
+        'Check the public certificate and TLS key exchange at the proxy. Keep the cleartext connection from the proxy to Core on a private network.',
+      guide: transportGuide + '#recommended-reverse-proxy',
+    };
+  }
   return {
     title,
     status: 'Unknown',
     summary: proxy
-      ? 'Core cannot see the public TLS handshake at the proxy.'
+      ? 'Core received no trusted HTTPS report for this request.'
       : 'No listener details are available for this request.',
     guidance: proxy
-      ? 'Check the certificate at the public endpoint. Keep the cleartext connection from the trusted proxy to Core on a private network.'
+      ? 'Check the trusted proxy and its X-Forwarded-For and X-Forwarded-Proto headers. Keep the cleartext connection to Core on a private network.'
       : 'Verify HTTPS at the endpoint that accepts client connections.',
     guide: transportGuide + (proxy ? '#recommended-reverse-proxy' : '#before-you-start'),
   };
@@ -92,19 +107,30 @@ type OnlineAgents = { direct: PlatformView[]; edge: PlatformView[]; edgePools: s
 
 export function securityChecks(snapshot: InstanceSecurityView, agents: OnlineAgents): SecurityCheck[] {
   const { configuration, requireDirectAgentHttps } = snapshot;
-  const { edgeHttps, externalEncryptionKey, externalSigningKey } = configuration;
+  const { edgeHttps, externalEncryptionKey, externalSigningKey, customAgentSigningKey } = configuration;
   const checks = [databaseCheck(snapshot), apiCheck(snapshot)];
   if (agents.direct.length) {
+    const schemes = agents.direct.map((agent) => agentEndpointScheme(agent.address));
+    const http = schemes.filter((scheme) => scheme === 'HTTP').length;
+    const https = schemes.filter((scheme) => scheme === 'HTTPS').length;
+    const unknown = schemes.length - http - https;
     checks.push({
       title: 'Direct Agents',
       platforms: agents.direct,
       showRuntimeLink: !requireDirectAgentHttps,
       status: requireDirectAgentHttps ? 'Required' : 'Review',
-      label: requireDirectAgentHttps ? 'HTTPS required' : 'HTTP allowed',
-      summary: platformCount(agents.direct.length),
+      label: requireDirectAgentHttps ? 'HTTPS required' : 'HTTPS optional',
+      summary: [
+        platformCount(agents.direct.length),
+        http && (http === 1 ? '1 HTTP URL' : http + ' HTTP URLs'),
+        https && (https === 1 ? '1 HTTPS URL' : https + ' HTTPS URLs'),
+        unknown && (unknown === 1 ? '1 unknown scheme' : unknown + ' unknown schemes'),
+      ]
+        .filter(Boolean)
+        .join(' · '),
       guidance: requireDirectAgentHttps
         ? 'Core requires HTTPS for Direct Agents and inbound Build Pool Agents. Check each Agent’s address and certificate separately.'
-        : 'Move all Direct Agents and inbound Build Pool Agents to HTTPS before enabling Require HTTPS for Direct Agents. Restart Core to apply the policy.',
+        : 'This policy allows HTTP even if every Agent uses HTTPS. Move all Direct Agents and inbound Build Pool Agents to HTTPS before enabling Require HTTPS for Direct Agents. Restart Core to apply the policy.',
       guide: transportGuide + '#secure-a-regular-agent',
     });
   }
@@ -130,20 +156,16 @@ export function securityChecks(snapshot: InstanceSecurityView, agents: OnlineAge
       guide: transportGuide + '#secure-an-edge-agent',
     });
   }
-  const mixed = externalEncryptionKey !== externalSigningKey;
+  const externalKeys = [externalEncryptionKey, externalSigningKey, customAgentSigningKey].filter(Boolean).length;
   checks.push({
-    title: 'Encryption and signing keys',
+    title: 'Cryptographic keys',
     status: 'Information',
-    label: mixed ? 'Mixed sources' : externalEncryptionKey ? 'Environment' : 'Data directory',
-    summary: mixed
-      ? externalEncryptionKey
-        ? 'Encryption key in the environment, signing key in the data directory.'
-        : 'Encryption key in the data directory, signing key in the environment.'
-      : externalEncryptionKey
-        ? 'Back up both keys separately from the data volume.'
-        : 'Keep both keys with your data volume backup.',
+    label: externalKeys === 0 ? 'Citadel-managed' : externalKeys === 3 ? 'Externally supplied' : 'Mixed sources',
+    summary: 'Secret encryption, JWT signing and hybrid Agent signing (PQC).',
     guidance:
-      'Preserve the original encryption and JWT signing keys for recovery. Back up external values separately from the data volume and rehearse a restore.',
+      externalKeys === 0
+        ? 'Core stores all three keys in its data directory. Preserve that directory with your database backup and test recovery.'
+        : 'Check Key sources in Technical details. Preserve the data directory and back up any environment keys and custom signing file separately.',
     guide: 'https://docs.citadelplane.com/operations/control-plane-recovery/#required-inputs',
   });
   return checks.sort((a, b) => Number(b.status === 'Review') - Number(a.status === 'Review'));

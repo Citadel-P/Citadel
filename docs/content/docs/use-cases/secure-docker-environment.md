@@ -79,8 +79,10 @@ keys that TLS uses to keep a connection private.
 ### Reading the evidence for one connection
 
 On the office Platform, **Security → Edge Agent connection** shows the
-authenticated session observed by the responding Core. In this example,
-the **Hybrid key exchange** row confirms `X25519MLKEM768`. The **Authenticated
+authenticated session observed by the responding Core. **Hybrid (PQC)**
+with **Verified** confirms that Core checked both Agent signatures.
+In this example, **Hybrid key exchange** separately confirms that TLS
+negotiated `X25519MLKEM768`. The **Authenticated
 since** timestamp helps you check that you're looking at the new session
 after a reconnect.
 

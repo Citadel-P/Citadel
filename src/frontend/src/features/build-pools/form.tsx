@@ -225,14 +225,16 @@ function BuildPoolForm({
   const isEdgePool =
     provider === BuildAgentPoolProvider.SelfManagedVm &&
     vmSpec.connectionMode === BuildAgentPoolConnectionMode.EdgeAgent;
-  const { data: edgeStatusData, isLoading: isEdgeStatusLoading } = useRead(
+  const edgeStatusQuery = useRead(
     'getBuildAgentPoolEdgeStatus',
     { id: id ?? '' },
     {
       enabled: mode === 'edit' && Boolean(id) && isEdgePool,
     },
   );
-  const edgeStatus = edgeStatusData?.data;
+  const isEdgeStatusLoading = edgeStatusQuery.isFetching;
+  const edgeStatus =
+    edgeStatusQuery.isSuccess && edgeStatusQuery.fetchStatus === 'idle' ? edgeStatusQuery.data.data : undefined;
   const {
     data: setupData,
     error: setupError,
@@ -391,6 +393,7 @@ function BuildPoolForm({
                                       key={`${directSetup.data.agentId}-${directSetup.data.direct.revision}`}
                                       agentId={directSetup.data.agentId}
                                       status={directSetup.data.direct}
+                                      refreshing={checkingSetup}
                                       disabled={disabled}
                                       buildPool
                                     />

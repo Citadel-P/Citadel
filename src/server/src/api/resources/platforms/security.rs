@@ -21,6 +21,8 @@ pub struct PlatformSecurityView {
 #[serde(rename_all = "camelCase")]
 pub struct EdgeConnectionView {
     pub connected_at: chrono::DateTime<chrono::Utc>,
+    /// Protocol of the authenticated session on the responding Core.
+    pub protocol_version: i32,
     pub transport: super::super::common::IngressTransportView,
 }
 
@@ -45,6 +47,7 @@ pub(crate) fn policy_view(
         can_manage,
         edge_connection: edge.map(|session| EdgeConnectionView {
             connected_at: session.connected_at,
+            protocol_version: session.protocol_version,
             transport: session.transport.into(),
         }),
     }

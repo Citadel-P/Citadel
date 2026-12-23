@@ -315,7 +315,9 @@ pub async fn serve_with_handle(
         }
         TransportMode::ReverseProxy | TransportMode::Disabled => {
             let evidence = if transport.mode == TransportMode::ReverseProxy {
-                IngressTransport::ReverseProxy
+                IngressTransport::ReverseProxy {
+                    https_reported: false,
+                }
             } else {
                 IngressTransport::Cleartext
             };
@@ -340,7 +342,7 @@ pub async fn serve_with_handle(
 
 async fn security_middleware(
     axum::extract::State(state): axum::extract::State<SecurityState>,
-    request: Request<Body>,
+    mut request: Request<Body>,
     next: Next,
 ) -> Response {
     let request_id = request
@@ -370,11 +372,11 @@ async fn security_middleware(
     }
     // The Edge listener in ReverseProxy mode is a private h2c upstream.
     // Headerless local probes on the separate HTTP listener remain valid.
-    if state.require_edge_proxy
+    let forwarded_pair = state.transport.mode == TransportMode::ReverseProxy
         && ["x-forwarded-for", "x-forwarded-proto"]
             .iter()
-            .any(|name| request.headers().get_all(*name).iter().count() != 1)
-    {
+            .all(|name| request.headers().get_all(*name).iter().count() == 1);
+    if state.require_edge_proxy && !forwarded_pair {
         return problem(
             StatusCode::BAD_REQUEST,
             "Invalid Edge proxy headers",
@@ -389,6 +391,14 @@ async fn security_middleware(
             "Forwarded headers were supplied by an untrusted peer or exceeded the configured limit.",
             request_id,
         );
+    }
+    // Only the validated, unambiguous pair attests to HTTPS. Headerless API
+    // requests are allowed and carry no evidence of the preceding hop.
+    if forwarded_pair
+        && let Some(IngressTransport::ReverseProxy { https_reported }) =
+            request.extensions_mut().get_mut::<IngressTransport>()
+    {
+        *https_reported = true;
     }
     // Liveness must not fail because public HTTP traffic exhausted its budget.
     let health_probe = request.uri().path() == "/health";
@@ -1034,6 +1044,67 @@ mod tests {
         assert_eq!(headers[REFERRER_POLICY], "strict-origin-when-cross-origin");
         assert!(headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY));
         assert!(!headers.contains_key(axum::http::header::CONTENT_SECURITY_POLICY));
+    }
+
+    #[tokio::test]
+    async fn api_proxy_evidence_is_per_request_and_requires_one_trusted_https_report() {
+        let mut transport = fixture_transport();
+        transport.mode = TransportMode::ReverseProxy;
+        transport.allowed_hosts = vec!["api.example.test".into()];
+        transport.known_proxies = vec!["10.0.0.2".parse().unwrap()];
+        let readiness = Arc::new(Readiness::default());
+        readiness.set(true, true);
+        readiness.set_setup(true);
+        let path = "/api/v1/instance/security";
+        let routes = Router::new().route(
+            path,
+            axum::routing::get(
+                |axum::Extension(ingress): axum::Extension<IngressTransport>| async move {
+                    axum::Json(crate::api::resources::common::IngressTransportView::from(
+                        ingress,
+                    ))
+                },
+            ),
+        );
+        let app = secure_router(routes, &transport, readiness)
+            .unwrap()
+            .layer(axum::Extension(IngressTransport::ReverseProxy {
+                https_reported: false,
+            }));
+        for (peer, protocols, expected) in [
+            (2, &["https"][..], Some(true)),
+            (2, &[], Some(false)),
+            (2, &["https", "http"], Some(false)),
+            (2, &["http"], None),
+            (3, &["https"], None),
+        ] {
+            let mut request = Request::get(path)
+                .header(HOST, "api.example.test")
+                .extension(ConnectInfo(SocketAddr::from(([10, 0, 0, peer], 1234))));
+            if !protocols.is_empty() {
+                request = request.header("x-forwarded-for", "192.0.2.2");
+            }
+            for protocol in protocols {
+                request = request.header("x-forwarded-proto", *protocol);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let Some(reported) = expected else {
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+                continue;
+            };
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                serde_json::json!({"kind": "ReverseProxy", "httpsReported": reported}),
+            );
+        }
     }
 
     #[tokio::test]

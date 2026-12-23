@@ -850,6 +850,7 @@ export async function edgeSecurity({ page, routes, platform, id, capturedAt, exp
     revision: 1, canManage: true, policy: { mode: "Disabled", protections: [], restrictLimits: false },
     edgeConnection: {
       connectedAt: new Date(capturedAt - 3600000).toISOString(),
+      protocolVersion: 3,
       transport: { kind: "Tls", version: "TLS 1.3", keyExchange: "X25519MLKEM768", cipher: "TLS_AES_256_GCM_SHA384" },
     },
   };
@@ -858,6 +859,7 @@ export async function edgeSecurity({ page, routes, platform, id, capturedAt, exp
   await captureThemes(`platforms/edit/${edge.id}#security`, async (capture) => {
     const group = page.getByText("X25519MLKEM768", { exact: true });
     await expect(group).toBeVisible();
+    await expect(page.getByText("Hybrid (PQC)", { exact: true })).toBeVisible();
     await capture("edge-hybrid-tls", group.locator("xpath=ancestor::section[1]"));
   });
 }

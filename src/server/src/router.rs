@@ -147,6 +147,7 @@ pub fn router(
                 edge_https: config.transport.edge_agent_public_url.scheme() == "https",
                 external_encryption_key: config.identity.encryption_key_is_external,
                 external_signing_key: config.identity.jwt_key_is_external,
+                custom_agent_signing_key: config.agent.is_some(),
             },
         },
     ))

@@ -13,7 +13,7 @@ See how to [verify Agent connections and introduce workload policies](/use-cases
 
 ## Connection security
 
-Connection details are available even when workload protections are disabled.
+Look below **Host updates** for connection details, even when workload protections are disabled.
 
 - **Local** shows **Connection → Unix socket** under **Host & daemon**.
   Host permissions control access to the Docker socket.
@@ -23,7 +23,9 @@ Connection details are available even when workload protections are disabled.
   [connection-bound session](/operations/tls-and-secure-agent-transport#connection-bound-direct-sessions),
   check **Agent Setup** for the session's key exchange.
 - **Edge Agent** shows the authenticated Platform session on the responding
-  Core. Citadel checks the session when you open Security, when the Platform
+  Core. For protocol v3, **Hybrid (PQC) · Verified** means Core verified
+  both the Ed25519 and ML-DSA-44 signatures on the Agent's challenge response.
+  Citadel checks the session when you open Security, when the Platform
   comes back online and when the browser reconnects. **Authenticated since**
   shows when the session began. If the Platform is offline or this Core has
   no session evidence, the connection is **Unknown**. Node Agents and Build
@@ -31,8 +33,11 @@ Connection details are available even when workload protections are disabled.
 
 With TLS passthrough, Core observes the handshake with the Agent. If a proxy
 terminates TLS and opens a second TLS connection, Core sees only that second
-handshake. In **ReverseProxy** mode the upstream to Core is cleartext HTTP/2.
-Trusted HTTPS forwarding cannot reveal the client’s negotiated key exchange.
+handshake. In **ReverseProxy** mode, **Agent → proxy** shows HTTPS as
+reported by the trusted proxy. **Proxy → Core** shows the cleartext HTTP/2
+connection Core observes. **TLS key exchange** stays **Unknown** because
+only the proxy sees the Agent's TLS handshake. Check the proxy's TLS logs
+to confirm which group was negotiated.
 See [Hybrid TLS key exchange](../../operations/tls-and-secure-agent-transport.md#hybrid-tls-key-exchange) for negotiation and fallback.
 
 ## Choose a policy mode

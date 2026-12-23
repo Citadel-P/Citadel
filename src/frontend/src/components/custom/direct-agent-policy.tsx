@@ -8,19 +8,23 @@ import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useMutate } from '@/lib/hooks';
 import { Input } from '@/components/ui/input';
 import { ActionWithDialog } from './action-with-dialog';
+import { hybridSignatureAlgorithms, useAgentStatusInterrupted } from './agent-authentication';
 
 export function DirectAgentPolicy({
   agentId,
   status,
   buildPool = false,
+  refreshing = false,
   disabled,
 }: {
   agentId: string;
   status: DirectAgentStatusView;
   buildPool?: boolean;
+  refreshing?: boolean;
   disabled?: boolean;
 }) {
   const [key, setKey] = useState('');
+  const interrupted = useAgentStatusInterrupted();
   const client = useQueryClient();
   const format = useProfileDateTimeFormatter();
   const queryKey = buildPool
@@ -62,10 +66,13 @@ export function DirectAgentPolicy({
           <RefreshCw className="size-3.5" />
         </Button>
       </div>
+      {status.policy !== 'Revoked' && (
+        <p className="text-xs text-muted-foreground">Hybrid authentication (PQC) · {hybridSignatureAlgorithms}</p>
+      )}
       {status.fingerprint && (
         <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 {status.fingerprint}</p>
       )}
-      {status.policy === 'Bound' && (
+      {status.policy === 'Bound' && !interrupted && !refreshing && (
         <p className="text-xs text-muted-foreground">
           {status.active ? `Verified TLS 1.3 · ${status.negotiatedGroup}` : 'No active session'}
           {status.authenticatedAt ? ` · ${format(new Date(status.authenticatedAt * 1000).toISOString(), 'exact')}` : ''}

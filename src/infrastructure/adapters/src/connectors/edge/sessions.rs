@@ -7,6 +7,7 @@ use std::{
 use citadel_contracts::citadel::edge::v1::{
     CancelCommand, CoreEnvelope, EdgeCommand, EdgeCommandKind, core_envelope,
 };
+use citadel_platforms::edge_management::{EdgeConnection, IngressTransport};
 use citadel_runtime::runtime_metrics::{BufferedBytes, RuntimeWork};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -191,7 +192,7 @@ impl EdgeRegistry {
         target: EdgeTarget,
         agent_id: Uuid,
     ) -> Result<(Arc<EdgeSession>, EdgeOutbound), EdgeError> {
-        let (session, outbound) = self.prepare(target, agent_id)?;
+        let (session, outbound) = self.prepare(target, agent_id, None)?;
         self.activate(&session)?;
         Ok((session, outbound))
     }
@@ -200,6 +201,7 @@ impl EdgeRegistry {
         &self,
         target: EdgeTarget,
         agent_id: Uuid,
+        authenticated: Option<(i32, IngressTransport)>,
     ) -> Result<(Arc<EdgeSession>, EdgeOutbound), EdgeError> {
         let mut sessions = self.sessions.lock().expect("Edge registry lock poisoned");
         if sessions.accepting.contains_key(&target) {
@@ -227,13 +229,18 @@ impl EdgeRegistry {
                     .max(previous.connected_at.timestamp_micros() + 1)
             },
         );
+        let connected_at = chrono::DateTime::from_timestamp_micros(connected_micros)
+            .expect("current UTC timestamp");
         let session = Arc::new(EdgeSession {
             target: target.clone(),
-            transport: Default::default(),
+            connection: authenticated.map(|(protocol_version, transport)| EdgeConnection {
+                connected_at,
+                protocol_version,
+                transport,
+            }),
             agent_id,
             id: Uuid::now_v7(),
-            connected_at: chrono::DateTime::from_timestamp_micros(connected_micros)
-                .expect("current UTC timestamp"),
+            connected_at,
             outbound,
             closed: CancellationToken::new(),
             pending: Mutex::new(HashMap::new()),
@@ -372,7 +379,7 @@ struct Pending {
 }
 
 pub struct EdgeSession {
-    pub(crate) transport: std::sync::OnceLock<citadel_platforms::edge_management::IngressTransport>,
+    pub(crate) connection: Option<EdgeConnection>,
     pub target: EdgeTarget,
     pub agent_id: Uuid,
     pub id: Uuid,
@@ -771,29 +778,44 @@ impl citadel_platforms::edge_management::EdgeSessionControl for EdgeRegistry {
 #[cfg(test)]
 mod transport_tests {
     use super::*;
-    use citadel_platforms::edge_management::IngressTransport;
 
     #[test]
     fn only_the_current_authenticated_target_supplies_transport_evidence() {
         let registry = EdgeRegistry::default();
         let target = EdgeTarget::platform(Uuid::now_v7());
         let agent = Uuid::now_v7();
-        let (first, _outbound) = registry.register(target.clone(), agent).unwrap();
-        assert!(registry.get(&target).unwrap().transport.get().is_none());
-        first.transport.set(IngressTransport::ReverseProxy).unwrap();
+        let protocol_version = citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION;
+        let transport = IngressTransport::ReverseProxy {
+            https_reported: true,
+        };
+        let (first, _outbound) = registry
+            .prepare(
+                target.clone(),
+                agent,
+                Some((protocol_version, transport.clone())),
+            )
+            .unwrap();
+        assert!(registry.get(&target).is_err());
+        registry.activate(&first).unwrap();
         assert_eq!(
-            registry.get(&target).unwrap().transport.get(),
-            Some(&IngressTransport::ReverseProxy)
+            registry.get(&target).unwrap().connection,
+            Some(EdgeConnection {
+                connected_at: first.connected_at,
+                protocol_version,
+                transport
+            })
         );
         assert!(
             registry
                 .get(&EdgeTarget::node(target.platform_id, "worker".into()))
                 .is_err()
         );
-        let (second, _outbound) = registry.register(target.clone(), agent).unwrap();
+        let (second, _outbound) = registry.prepare(target.clone(), agent, None).unwrap();
+        assert_eq!(registry.get(&target).unwrap().id, first.id);
+        registry.activate(&second).unwrap();
         assert!(first.is_closed());
         assert!(!registry.remove(&first));
-        assert!(registry.get(&target).unwrap().transport.get().is_none());
+        assert!(registry.get(&target).unwrap().connection.is_none());
         second.close();
         assert!(registry.get(&target).is_err());
     }

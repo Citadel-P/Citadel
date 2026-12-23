@@ -4,7 +4,7 @@ import { OpenWorkload, RuntimeFindings } from './runtime-findings';
 import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
 import { dockerSecurityOption, HostUpdatesSection, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useContext, useId, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useId, useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
@@ -795,23 +795,12 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
           {query.isLoading ? (
             <Loader />
           ) : settings ? (
-            <>
-              <Protections
-                key={platform.id}
-                platformId={platform.id}
-                settings={settings}
-                swarm={swarm}
-                capacity={capacity}
-              />
+            <Fragment key={platform.id}>
+              <Protections platformId={platform.id} settings={settings} swarm={swarm} capacity={capacity} />
               {settings.canManage && (
-                <WorkloadOverridesSection
-                  capacity={capacity}
-                  key={platform.id}
-                  platformId={platform.id}
-                  swarm={swarm}
-                />
+                <WorkloadOverridesSection capacity={capacity} platformId={platform.id} swarm={swarm} />
               )}
-            </>
+            </Fragment>
           ) : (
             <AlertMessage title="Platform protections unavailable" type="error">
               {query.error && requestErrorMessage(query.error)}
@@ -819,8 +808,8 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
           )}
         </div>
         <div className="min-w-0 space-y-4">
-          <PlatformTransport platform={platform} />
           <HostUpdatesSection platform={platform} canCheck={canCheck} updates={hostUpdates} />
+          <PlatformTransport platform={platform} />
           <DetailSection
             title="Host & daemon"
             icon={Server}

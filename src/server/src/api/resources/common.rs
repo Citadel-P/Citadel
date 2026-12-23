@@ -73,7 +73,11 @@ pub enum IngressTransportView {
         #[serde(rename = "keyExchange")]
         key_exchange: Option<&'static str>,
     },
-    ReverseProxy,
+    ReverseProxy {
+        /// A trusted proxy reported HTTPS for this request. The public TLS handshake is not visible.
+        #[serde(rename = "httpsReported")]
+        https_reported: bool,
+    },
     Cleartext,
 }
 
@@ -90,7 +94,9 @@ impl From<citadel_platforms::edge_management::IngressTransport> for IngressTrans
                 cipher,
                 key_exchange,
             },
-            IngressTransport::ReverseProxy => Self::ReverseProxy,
+            IngressTransport::ReverseProxy { https_reported } => {
+                Self::ReverseProxy { https_reported }
+            }
             IngressTransport::Cleartext => Self::Cleartext,
         }
     }

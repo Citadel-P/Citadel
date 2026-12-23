@@ -74,6 +74,8 @@ pub struct InstanceSecurityConfig {
     pub edge_https: bool,
     pub external_encryption_key: bool,
     pub external_signing_key: bool,
+    /// Core uses a custom Direct Agent signing file instead of the managed signing root.
+    pub custom_agent_signing_key: bool,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

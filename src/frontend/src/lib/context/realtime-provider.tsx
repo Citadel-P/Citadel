@@ -32,6 +32,15 @@ type GroupState = {
 
 type CancellationRef = { current: boolean };
 
+const securitySnapshotKeys = new Set([
+  'getInstanceSecurity',
+  'getPlatformSecurity',
+  'getAgentSetup',
+  'getBuildAgentPoolAgentSetup',
+  'getEdgeAgentStatus',
+  'getBuildAgentPoolEdgeStatus',
+]);
+
 // Details with full realtime snapshots refresh when their groups rejoin.
 // Refetching them here can request a resource just deleted by the user.
 const liveBackedQueryKeys = new Set([
@@ -45,7 +54,6 @@ const liveBackedQueryKeys = new Set([
   'getInstallationSettings',
   'getInstanceRestart',
   'getDatabaseConnections',
-  'getInstanceSecurity',
   'getActivity',
   'getAlertEvent',
   'getProfileMfaStatus',
@@ -61,7 +69,6 @@ const liveBackedQueryKeys = new Set([
   'getContainerStats',
   'getDeploymentStats',
   'getPlatformStats',
-  'getPlatformSecurity',
   'getWorkloadProtections',
   'getHostUpdates',
   'getPlatformFindings',
@@ -186,15 +193,6 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       setInterruptedAt((current) => current ?? Date.now());
     },
     [],
-  );
-
-  const reconcileLiveQueries = useCallback(
-    () =>
-      queryClient.invalidateQueries({
-        predicate: (query) => liveBackedQueryKeys.has(String(query.queryKey[0])),
-        refetchType: 'active',
-      }),
-    [queryClient],
   );
 
   const buildConnection = useCallback(
@@ -352,11 +350,29 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
         }
       };
 
+      const refreshQueries = (keys: ReadonlySet<string>) =>
+        queryClient.invalidateQueries({
+          predicate: (query) => keys.has(String(query.queryKey[0])),
+          refetchType: 'active',
+        });
+
+      const refreshSecuritySnapshots = () => {
+        // Invalidation alone reuses a pending first read from the previous session.
+        void queryClient.cancelQueries({
+          type: 'active',
+          fetchStatus: 'fetching',
+          predicate: (query) => query.state.data === undefined && securitySnapshotKeys.has(String(query.queryKey[0])),
+        });
+        return refreshQueries(securitySnapshotKeys);
+      };
+
       conn.onreconnected(async () => {
         if (activeConnectionRef.current !== conn) {
           return;
         }
 
+        // Don't expose the previous session's evidence while waiting for unrelated groups.
+        const security = refreshSecuritySnapshots();
         setConnection(conn);
         markConnected();
 
@@ -364,7 +380,7 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
           await rejoinGroup(groupName);
         }
 
-        await reconcileLiveQueries();
+        await Promise.all([security, refreshQueries(liveBackedQueryKeys)]);
       });
 
       conn.onclose(() => {
@@ -399,7 +415,7 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
           markConnected();
 
           if (reconcileAfterConnect) {
-            await reconcileLiveQueries();
+            await Promise.all([refreshSecuritySnapshots(), refreshQueries(liveBackedQueryKeys)]);
           } else {
             // Cover changes between the initial HTTP read and the live subscription.
             await Promise.all(
@@ -455,7 +471,6 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       markCapacity,
       requestGroupJoin,
       queryClient,
-      reconcileLiveQueries,
       realtimeEnabled,
       startConnection,
     ],

@@ -15,6 +15,7 @@ import { RealtimeContext } from '@/lib/context/realtime-context';
 import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { PlatformConnectorType, PlatformStatus, type InstanceSecurityView } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { hybridSignatureAlgorithms } from '@/components/custom/agent-authentication';
 import { IngressFacts, SecurityFact } from '@/components/custom/transport-security';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -30,7 +31,7 @@ function SecurityGroup({ title, icon: Icon, children }: { title: string; icon: L
         <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
         {title}
       </h4>
-      <dl className="divide-y text-sm [&>div]:py-2">{children}</dl>
+      <dl className="@container divide-y text-sm">{children}</dl>
     </section>
   );
 }
@@ -179,16 +180,26 @@ function SecurityOverview({
   );
 }
 
+function keyLabel(purpose: string, algorithm: string) {
+  return (
+    <>
+      {purpose}
+      <span className="hidden @min-[25rem]:inline"> · </span>
+      <span className="block text-xs @min-[25rem]:inline @min-[25rem]:text-sm">{algorithm}</span>
+    </>
+  );
+}
+
 function TechnicalDetails({ snapshot }: { snapshot: InstanceSecurityView }) {
   const { configuration, databaseBackend: backend, ingress } = snapshot;
   return (
     <div className="mt-2 grid gap-x-8 gap-y-5 rounded-md border bg-sidebar p-4 @min-[48rem]:grid-cols-2">
       <SecurityGroup title="API connection" icon={Network}>
-        <SecurityFact source={null} label="Public URL" value={configuration.apiHttps ? 'HTTPS' : 'HTTP'} />
-        <IngressFacts transport={ingress} label="Connection to Core" />
+        <SecurityFact label="Public URL" value={configuration.apiHttps ? 'HTTPS' : 'HTTP'} />
+        <IngressFacts transport={ingress} client="Browser" />
       </SecurityGroup>
       <SecurityGroup title="PostgreSQL" icon={Database}>
-        <SecurityFact source={null} label="Core TLS mode" value={snapshot.databaseSslMode} />
+        <SecurityFact label="Core TLS mode" value={snapshot.databaseSslMode} />
         <SecurityFact
           label="Database session"
           value={backend ? (backend.encrypted ? (backend.version ?? 'TLS') : 'No TLS') : null}
@@ -207,23 +218,28 @@ function TechnicalDetails({ snapshot }: { snapshot: InstanceSecurityView }) {
         )}
       </SecurityGroup>
       <SecurityGroup title="Agent policy" icon={ShieldCheck}>
+        <SecurityFact label="Authentication" value="Hybrid (PQC)" />
         <SecurityFact
-          source={null}
-          label="Direct Agent"
-          value={snapshot.requireDirectAgentHttps ? 'HTTPS required' : 'HTTP permitted'}
+          label="Direct Agent policy"
+          value={snapshot.requireDirectAgentHttps ? 'HTTPS required' : 'HTTPS optional'}
         />
-        <SecurityFact source={null} label="Edge public URL" value={configuration.edgeHttps ? 'HTTPS' : 'HTTP'} />
+        <SecurityFact label="Edge public URL" value={configuration.edgeHttps ? 'HTTPS' : 'HTTP'} />
       </SecurityGroup>
       <SecurityGroup title="Key sources" icon={KeyRound}>
         <SecurityFact
           source={null}
-          label="Secret encryption"
+          label={keyLabel('Secret encryption', 'AES-256-GCM')}
           value={configuration.externalEncryptionKey ? 'Environment' : 'Data directory'}
         />
         <SecurityFact
           source={null}
-          label="JWT signing"
+          label={keyLabel('JWT signing', 'HS256')}
           value={configuration.externalSigningKey ? 'Environment' : 'Data directory'}
+        />
+        <SecurityFact
+          source={null}
+          label={keyLabel('Direct Agent signing', hybridSignatureAlgorithms)}
+          value={configuration.customAgentSigningKey ? 'Custom file' : 'Data directory'}
         />
       </SecurityGroup>
     </div>

@@ -1,4 +1,5 @@
-import { PlatformConnectorType, PlatformType } from '@/api/generated/api.types';
+import { PlatformConnectorType, PlatformStatus, PlatformType } from '@/api/generated/api.types';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { useHTTPErrorHandler } from '@/lib/hooks';
 import { createPlatform } from '@/test/factories/resources';
 import { renderCitadel } from '@/test/render-citadel';
@@ -54,6 +55,61 @@ it.each([PlatformType.Docker, PlatformType.DockerSwarm])(
     expect(errorToast).not.toHaveBeenCalled();
   },
 );
+
+it('retires the one-time command when the newly created Edge Platform comes online', async () => {
+  const platform = createPlatform({ connectorType: PlatformConnectorType.EdgeAgent, status: PlatformStatus.Offline });
+  const url = 'http://localhost/api/v1/platforms';
+  const status = vi
+    .fn()
+    .mockReturnValueOnce(HttpResponse.json({ connectionStatus: 'PendingEnrollment' }))
+    .mockReturnValueOnce(HttpResponse.json({ connectionStatus: 'Connected', protocolVersion: 3 }));
+  server.use(
+    http.get(url, () => HttpResponse.json({ platforms: [] })),
+    http.get('http://localhost/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.post(url, () => HttpResponse.json(platform)),
+    http.get(url + '/' + platform.id + '/edge/status', status),
+    http.post(url + '/' + platform.id + '/edge/enrollments', () =>
+      HttpResponse.json({
+        instructions: {
+          coreUrl: 'https://core.test',
+          dockerRunCommand: "docker run -e 'CITADEL_CORE_URL=https://core.test' agent",
+        },
+      }),
+    ),
+  );
+  const form = (online: boolean) => (
+    <PlatformInventoryContext.Provider
+      value={{
+        platforms: online ? [{ ...platform, status: PlatformStatus.Online }] : [],
+        platformsLive: true,
+        isLoading: false,
+      }}>
+      <PlatformForm mode="add" />
+    </PlatformInventoryContext.Provider>
+  );
+  const { user, rerender } = renderCitadel(form(false));
+  await user.type(await screen.findByRole('textbox', { name: /Name/ }), 'edge-test');
+  await user.click(screen.getByText('Edge Agent'));
+  await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0]);
+  expect(await screen.findByTestId('agent-install-command')).toBeVisible();
+  rerender(form(true));
+  expect(await screen.findByText(/Protocol v3/)).toBeVisible();
+  expect(screen.queryByTestId('agent-install-command')).not.toBeInTheDocument();
+  expect(status).toHaveBeenCalledTimes(2);
+});
+
+it('keeps enrollment read-only without Platform Write', async () => {
+  const platform = createPlatform({ connectorType: PlatformConnectorType.EdgeAgent });
+  const url = 'http://localhost/api/v1/platforms';
+  server.use(
+    http.get(url, () => HttpResponse.json({ platforms: [platform] })),
+    http.get(url + '/' + platform.id + '/edge/status', () =>
+      HttpResponse.json({ connectionStatus: 'PendingEnrollment' }),
+    ),
+  );
+  renderCitadel(<PlatformForm mode="edit" resource={platform} disabled />);
+  expect(await screen.findByRole('button', { name: 'Generate Enrollment Token' })).toBeDisabled();
+});
 
 it('keeps the automatically generated Agent ID in the install command, restored draft and create request', async () => {
   const local = createPlatform({ connectorType: PlatformConnectorType.Local });

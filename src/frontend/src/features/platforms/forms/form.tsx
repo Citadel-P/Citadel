@@ -29,10 +29,11 @@ import {
 } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
+import { PlatformInventoryContext } from '@/lib/context/app-context';
 import { useMutate, useRead } from '@/lib/hooks';
 import { MonacoEditor } from '@/lib/monaco';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { use, useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   createAgentId,
@@ -107,15 +108,22 @@ export const PlatformForm = ({
     resource,
   );
 
-  const enrollmentPlatform = createdPlatform ?? resource;
-  const { data: edgeStatusData, isLoading: isEdgeStatusLoading } = useRead(
+  // The add form stays open for enrollment. Its creation response never receives status updates.
+  const inventory =
+    createdPlatform?.connectorType === PlatformConnectorType.EdgeAgent ? use(PlatformInventoryContext) : undefined;
+  const enrollmentPlatform =
+    inventory?.platforms?.find((platform) => platform.id === createdPlatform?.id) ?? createdPlatform ?? resource;
+  const edgeStatusQuery = useRead(
     'getEdgeAgentStatus',
     { id: enrollmentPlatform?.id ?? '' },
     {
       enabled: Boolean(enrollmentPlatform?.id) && enrollmentPlatform?.connectorType === PlatformConnectorType.EdgeAgent,
+      cacheRevision: enrollmentPlatform?.status,
     },
   );
-  const edgeStatus = edgeStatusData?.data;
+  const isEdgeStatusLoading = edgeStatusQuery.isFetching;
+  const edgeStatus =
+    edgeStatusQuery.isSuccess && edgeStatusQuery.fetchStatus === 'idle' ? edgeStatusQuery.data.data : undefined;
   const connectorType =
     createdPlatform?.connectorType ?? update.connectorType ?? original.connectorType ?? PlatformConnectorType.Local;
   const isAgent = connectorType === PlatformConnectorType.Agent;
@@ -329,6 +337,7 @@ export const PlatformForm = ({
                                 key={`${agentSetup.agentId}-${agentSetup.direct.revision}`}
                                 agentId={agentSetup.agentId}
                                 status={agentSetup.direct}
+                                refreshing={isAgentSetupLoading}
                                 disabled={disabled}
                               />
                             )}

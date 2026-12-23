@@ -5,6 +5,7 @@ use citadel_contracts::citadel::edge::v1::{
     AgentEnvelope, AuthChallenge, CoreEnvelope, SessionAccepted, SessionRejected, agent_envelope,
     core_envelope, edge_agent_service_server::EdgeAgentService,
 };
+use citadel_platforms::edge_management::IngressTransport;
 use futures_util::{Stream, future::Either};
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -45,10 +46,7 @@ impl EdgeAgentService for EdgeIntake {
             .clone()
             .try_acquire_owned()
             .map_err(|_| Status::resource_exhausted("Edge connection limit reached."))?;
-        let transport = request
-            .extensions()
-            .get::<citadel_platforms::edge_management::IngressTransport>()
-            .cloned();
+        let transport = request.extensions().get::<IngressTransport>().cloned();
         let mut inbound = request.into_inner();
         let store = self.store.clone();
         let registry = self.registry.clone();
@@ -97,7 +95,9 @@ impl EdgeAgentService for EdgeIntake {
                     return;
                 }
             };
-            let (session, mut outbound) = registry.prepare(binding.target.clone(), binding.agent_id).map_err(|error| Status::already_exists(error.to_string()))?;
+            let (session, mut outbound) = registry.prepare(
+                binding.target.clone(), binding.agent_id, transport.map(|transport| (protocol, transport)),
+            ).map_err(|error| Status::already_exists(error.to_string()))?;
             let at = session.connected_at;
             let _lease = SessionLease { registry: registry.clone(), session: session.clone(), store: store.clone(), at };
             // Pending sessions are visible to revocation, never to command routing.
@@ -110,9 +110,6 @@ impl EdgeAgentService for EdgeIntake {
                 EdgeStoreError::Storage(_) => Status::unavailable("Could not persist Edge session."),
                 _ => Status::unauthenticated("Edge binding is no longer active."),
               })?;
-            if let Some(transport) = transport {
-                session.transport.get_or_init(|| transport);
-            }
             registry.activate(&session).map_err(|error| error.status())?;
             yield CoreEnvelope {
                 envelope_id: Uuid::now_v7().to_string(), session_id: session.id.to_string(), command_id: String::new(),

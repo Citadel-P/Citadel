@@ -49,7 +49,13 @@ export const instanceSettings = (): InstallationSettingsView => ({
 
 export const instanceSecurity: InstanceSecurityView = {
   observedAt: '2026-12-20T12:00:00Z',
-  configuration: { apiHttps: true, edgeHttps: true, externalEncryptionKey: true, externalSigningKey: false },
+  configuration: {
+    apiHttps: true,
+    edgeHttps: true,
+    externalEncryptionKey: true,
+    externalSigningKey: false,
+    customAgentSigningKey: false,
+  },
   ingress: { kind: 'Tls', version: 'TLS 1.3', keyExchange: 'X25519MLKEM768', cipher: 'TLS_AES_256_GCM_SHA384' },
   databaseSslMode: 'verify-full',
   databaseBackend: { encrypted: true, version: 'TLSv1.3', cipher: 'TLS_AES_128_GCM_SHA256', clientCertificate: true },

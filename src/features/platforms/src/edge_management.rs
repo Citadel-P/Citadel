@@ -9,12 +9,16 @@ pub enum IngressTransport {
         cipher: Option<&'static str>,
         key_exchange: Option<&'static str>,
     },
-    ReverseProxy,
+    ReverseProxy {
+        https_reported: bool,
+    },
     Cleartext,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EdgeConnection {
     pub connected_at: DateTime<Utc>,
+    pub protocol_version: i32,
     pub transport: IngressTransport,
 }
 

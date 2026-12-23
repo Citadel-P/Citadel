@@ -578,7 +578,10 @@ verification and Agent signatures unchanged.
 
 Check **Instance → Config → Control plane security → Technical details** for
 the current API connection and **Platform → Security** for an authenticated
-Edge session. A hybrid label describes only the handshake Core observed.
+Edge session. **Hybrid key exchange** describes only the handshake Core observed.
+**Hybrid (PQC)** under Agent authentication refers to signatures. With
+**HTTPS via proxy**, the trusted proxy reported HTTPS for the request,
+and Core cannot see the public key exchange.
 A terminating proxy negotiates each hop independently. Check the proxy for
 the public connection. Default signed Direct requests do not report the
 negotiated group. For an active connection-bound Direct session, **Agent

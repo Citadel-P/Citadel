@@ -4029,6 +4029,11 @@ export interface DuplicateWarning {
 export interface EdgeConnectionView {
   /** @format date-time */
   connectedAt: string;
+  /**
+   * Protocol of the authenticated session on the responding Core.
+   * @format int32
+   */
+  protocolVersion: number;
   /** Core's end of one connection. No claim about TLS beyond a proxy. */
   transport: IngressTransportView;
 }
@@ -4782,6 +4787,8 @@ export type IngressTransportView =
       version: string;
     }
   | {
+      /** A trusted proxy reported HTTPS for this request. The public TLS handshake is not visible. */
+      httpsReported: boolean;
       kind: "ReverseProxy";
     }
   | {
@@ -4979,6 +4986,8 @@ export interface InstanceRestartView {
 
 export interface InstanceSecurityConfig {
   apiHttps: boolean;
+  /** Core uses a custom Direct Agent signing file instead of the managed signing root. */
+  customAgentSigningKey: boolean;
   edgeHttps: boolean;
   externalEncryptionKey: boolean;
   externalSigningKey: boolean;
