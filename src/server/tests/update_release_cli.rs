@@ -69,6 +69,7 @@ fn recovery_key_diagnostic_is_read_only_and_needs_no_database() {
     assert!(missing.stdout.is_empty());
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
     fs::create_dir(root.join("agent")).unwrap();
+    fs::set_permissions(root.join("agent"), fs::Permissions::from_mode(0o700)).unwrap();
     for (file, bytes) in [
         (
             "jwtsecret",

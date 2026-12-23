@@ -1,4 +1,4 @@
-use super::tests::{Fixture, resolved};
+use super::tests::{Fixture, resolved, write_compose};
 use citadel_execution::{ProcessError, ProcessOutput, ProcessRequest, ProcessRunner};
 use futures_util::future::BoxFuture;
 use serde_json::json;
@@ -174,14 +174,13 @@ async fn actual_compose_replacement_preserves_the_installer_and_edge_overlay() {
 async fn actual_compose_review_reports_a_pinned_core_override_without_editing_inputs() {
     let mut fixture = Fixture::new(false);
     let pinned = fixture.inputs.directory.join("pinned.yaml");
-    std::fs::write(
+    write_compose(
         &pinned,
         format!(
             "services:\n  server:\n    image: ghcr.io/citadel-p/citadel@sha256:{}\n",
             "a".repeat(64)
         ),
-    )
-    .unwrap();
+    );
     fixture.inputs.compose_files.push(pinned);
     let before = fixture.inputs.capture().unwrap();
     let target = format!("ghcr.io/citadel-p/citadel@sha256:{}", "b".repeat(64));
