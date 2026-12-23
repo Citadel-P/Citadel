@@ -15,6 +15,7 @@ import {
   GitDiscoveredPathsField,
 } from './git-source-fields';
 import { deploymentFields } from './deployment-fields';
+import { getDeployedStackCommit } from '../update-status';
 import { StackBuildImageBindingsField, validateStackBuildImageBindings } from './build-image-bindings';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
@@ -414,7 +415,13 @@ export const StackForm = ({
   );
   const currentGitRepoId = (update as any)?.spec?.gitRepoId ?? (original.spec as any)?.gitRepoId ?? null;
   const currentGitBranch = (update as any)?.spec?.branch ?? (original.spec as any)?.branch ?? null;
-  const currentPinnedCommit = (update as any)?.spec?.commitSha ?? (original.spec as any)?.commitSha ?? null;
+  // An explicit null clears the saved rollback pin.
+  const currentPinnedCommit =
+    update.spec && 'commitSha' in update.spec
+      ? update.spec.commitSha
+      : original.spec?.$type === 'Git'
+        ? original.spec.commitSha
+        : null;
   const { data: gitRepositoryData, isFetching: isGitRepositoryLoading } = useRead(
     'getGitRepository',
     { id: currentGitRepoId ?? '' },
@@ -430,7 +437,7 @@ export const StackForm = ({
   const selectedBranchRef = gitRefs.find((ref) => ref.branch === currentGitBranch);
   const deployedCommit =
     currentGitRepository && stackView?.source?.gitRepositoryId === currentGitRepository.id
-      ? stackView.source.resolvedCommitSha
+      ? getDeployedStackCommit(stackView)
       : undefined;
   const synchronizedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
   const canDiscoverGitPaths = currentStackSource === StackSource.Git && !!currentGitRepoId && !!currentGitBranch;
@@ -865,7 +872,7 @@ export const StackForm = ({
                       key: 'spec.commitSha',
                       label: 'Pin Commit SHA',
                       description:
-                        'Optional commit from the selected branch. When set, deploys stay on this commit and Git push webhooks are ignored.',
+                        'Enter a full commit SHA to stay on that revision. Clear it to resume branch updates and Git push webhooks.',
                       validate: validateCommitSha,
                       render: (value, set) => (
                         <div className="flex flex-col gap-2">

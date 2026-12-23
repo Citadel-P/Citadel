@@ -7,6 +7,9 @@ Build Projects turn source from a Git repository into Docker images. A project
 defines the source, builder, image tags, and optional Registry destination;
 each run records its commit, output, and logs.
 
+See how to [publish one build to preview and production](/use-cases/build-and-deploy-from-source)
+with separate release decisions.
+
 Use a Build Project for Dockerfile builds. Use
 [Scripts](/resources/scripts) for scripts that call
 Citadel APIs or coordinate operational tasks.
@@ -248,6 +251,25 @@ references, but another Platform cannot pull those images automatically. Builder
 cleanup can remove them, especially on ephemeral infrastructure. Deployments and Stacks that use a Build Project as their image source require a published image. Enable **Push to registry** and run the build again before deploying.
 
 ## Using Build Output
+
+Enable **Push to registry** to make the image available to linked workloads.
+The same project can supply images to several workloads.
+
+```mermaid
+flowchart LR
+    accTitle: Where a successful build puts its image
+    accDescr: The builder uses a Git commit. Without a push, the image stays on the builder. A push publishes the image for linked Deployments and Stack services.
+    Source[Git commit] --> Builder[Builder]
+    Builder -->|Push off| Local[Local image]
+    Builder -->|Push on| Registry[Registry]
+    Registry --> Deploy[Deployment]
+    Registry --> Stack[Stack service]
+```
+
+Publication updates the desired image for linked workloads. A workload
+starts using that image after a successful deployment. The [preview and
+production example](/use-cases/build-and-deploy-from-source#preview-and-production-on-separate-schedules)
+shows how to check both versions.
 
 If an error names a specific Build Run, check its published image. Citadel keeps the saved selection even when another build is available. To update the desired image, publish a new build from the linked project.
 

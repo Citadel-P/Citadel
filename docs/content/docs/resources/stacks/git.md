@@ -31,10 +31,12 @@ You need a connected Platform and a repository that has synced successfully in
 4. Select the application's Compose paths in order: base file first, then
    overrides. Select any repository environment files it requires. The
    [simple repository](#simple-repository) example below shows the minimum setup.
-5. Review missing variables and secrets on **Bindings** and fix reported errors.
-   Keep update behavior **Disabled** or **Notify Only** while validating the first deployment.
-6. Select **Create Stack**, then **Deploy**. Wait for the operation to finish and check
-   the **Services** tab, application logs, and application endpoint.
+5. Set **Auto Update** to **Disabled** or **Notify Only** for the first deployment.
+   Select **Create Stack**, then open **Bindings** and add any required variables
+   and secrets. In the [Linkding example](/use-cases/git-application-deployment#the-stack-and-its-credentials),
+   a single Vault binding supplies the password to both Compose services.
+6. Select **Deploy**. Wait for the operation to finish and check the **Services**
+   tab, application logs and application endpoint.
 7. Record the deployed commit from **Config → Source files** or the release's
    source details. This is the revision to use if you need to return to this deployment.
 
@@ -49,6 +51,22 @@ Both Compose paths and the environment file path start at the repository root.
 
 ## Review and deploy an update
 
+Imagine the Stack is running commit A and a change to a watched file
+lands in commit B. With **Notify Only**, B can be ready for review
+while A continues to serve traffic.
+
+```mermaid
+flowchart LR
+    accTitle: From a Git update to a release and rollback
+    accDescr: The Stack runs A until you review B and redeploy. A successful deployment makes B current. Rolling back to the earlier healthy release pins the Stack to A.
+    A[Running A] -->|Sync| Review[Review B]
+    Review -->|Redeploy succeeds| B[Running B]
+    B -->|Rollback| Pin[Pinned to A]
+```
+
+A [rollback](#rollback) to A pins the Stack to that commit. Review the
+corrected branch before clearing the pin to resume tracking.
+
 Use this workflow with **Disabled** or **Notify Only** update behavior and no
 deploy webhook. Repository sync executes configured
 [On Clone / On Pull hooks](/resources/git-repositories#clone-and-pull-hooks)
@@ -61,16 +79,19 @@ It can trigger other Stacks whose automatic deployment policies are enabled.
    Stack. The check itself does not deploy or run repository hooks.
 3. In **Config → Source files**, compare the deployed and latest synchronized
    source. **Compare** and source browsing also require Git Repository Read access.
-4. Review changed Compose paths, bindings, and images. Save any Stack configuration
+4. Record the deployed image digests for recovery. A Git commit can refer to
+   a mutable tag that now points to a different image.
+5. Review changed Compose paths, bindings, and images. Save any Stack configuration
    edits, then select **Deploy** or **Redeploy** when ready.
-5. Check the operation result, service health, and application behavior. Confirm
+6. Check the operation result, service health, and application behavior. Confirm
    the deployed commit in source details after the operation succeeds.
 
 A branch can advance between the check and deployment. To apply precisely the
-revision you reviewed, set **Pin Commit SHA** to its SHA and save before deploying.
+revision you reviewed, enter the full 40- or 64-character hexadecimal commit ID
+in **Pin Commit SHA** and save before deploying. Copy it from Git with
+`git rev-parse HEAD` while the reviewed commit is checked out.
 A pinned Stack does not track later branch updates until you clear **Pin Commit SHA**.
-For recovery, follow [Rollback](#rollback); a saved release alone does not pin
-an otherwise unpinned branch to its historical commit.
+For recovery, see [Rollback](#rollback).
 
 ## Simple Repository
 
@@ -94,7 +115,15 @@ Recommended stack configuration:
 - Working directory: empty, or `.`
 - Watch paths: empty
 
-With watch paths empty, Citadel watches the compose file, repo env files, and the inferred compose working directory. When the repository branch moves to a new commit, Citadel compares the running release commit with the branch head and marks the stack outdated only when relevant files changed.
+With **Watch Paths** empty, Citadel tracks the Compose paths, repository
+environment files and changes under the Compose working directory when
+that directory is a subfolder. A Compose file at the repository root
+doesn't automatically include every other file in the repository.
+
+Explicit watch paths replace the defaults. For example, if a root-level
+`compose.yml` loads `app.json` and either file should trigger an update,
+list both paths on separate lines. Citadel compares the deployed commit
+with the branch head and marks the Stack outdated when relevant files change.
 
 After an update check, **Redeploy** pulses when a configured Compose file or repository environment file has changed within the watched paths. Other watched file changes and image updates highlight **Redeploy** without the pulse. Use **View changes** to review the Git diff before redeploying.
 
@@ -347,33 +376,45 @@ Citadel accepts GitHub `X-Hub-Signature-256` signatures and the GitHub-compatibl
 
 ## Rollback
 
-Open **Releases** to compare previous healthy configurations. Each Git release
-shows its branch and a shortened commit SHA. Use the eye icon (**Preview Config**)
-beside a release to check its source files before choosing **Rollback**.
+When a full deployment advances the Git commit, Citadel keeps the previous
+healthy release in **Releases**, even if you changed nothing in **Config**.
+Redeploying the same commit with unchanged settings reuses the current version.
+Deploying a single service leaves the Stack's recorded revision unchanged.
+A failed deployment does not qualify as a healthy rollback target.
+
+**Rollback** applies the selected configuration and sets **Pin Commit SHA** to
+the commit that release actually deployed. The Stack stays pinned, even if the
+original release tracked a branch. Branch pushes won't replace the recovered
+revision while you investigate.
+
+Before rolling back, check that the earlier application version can read the
+current database schema. Rollback leaves application volumes and current secret
+values in place. Review image tags, bindings, and external Docker Secrets and
+Configs separately.
+
+Open **Releases** to compare previous healthy configurations.
 
 ![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases.png)
 ![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases-dark.png)
 
-**Rollback** restores the saved configuration. If **Pin Commit SHA** was empty,
-the branch may now point to a newer commit. To recover the exact code from v3,
-check its commit in the preview and pin that revision explicitly.
+Use the eye icon (**Preview Config**) to check the branch, commit and source files.
 
 ![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source.png)
 ![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source-dark.png)
 
-1. Hover over the short commit in the release details to see the full SHA.
-   Match it to the commit in your repository and copy the full SHA.
-2. In **Config**, set **Pin Commit SHA** to that SHA. Review the repository,
-   Compose paths, environment files, and bindings, then save.
-3. Select **Deploy** or **Redeploy**. The commit must still be available to Citadel.
-4. Verify service health and confirm the deployed commit in **Source files**.
+1. Select **Rollback** beside the release and confirm. The recorded commit must
+   still be available to Citadel. If Git history was rewritten or the release
+   lacks a usable commit, Citadel won't substitute the current branch head.
+2. Confirm the deployed SHA in **Config → Source files** and check service health.
+   Repeat the user action that failed. For example, sign in and open a record
+   created before the update. A container can be healthy while login is broken.
+3. Fix or revert the change in Git. Verify the branch and review the restored
+   update policy and webhook settings. The selected release may predate those
+   settings. Clear **Pin Commit SHA** and save to resume branch tracking.
 
-Keep the commit pinned while diagnosing the regression. Clear it and save only
-when you intend to resume branch tracking and the configured update policy.
-
-Rollback does not restore application volumes or historical secret values.
-Review bindings, image references, and external Docker Secrets or Configs
-before deploying an older revision.
+If a revision is missing from **Releases**, find its full SHA in Git, set
+**Pin Commit SHA** in **Config**, review the current Stack settings and deploy.
+This selects the source revision while keeping the current settings.
 
 Automatic-update activity reports the commit actually applied. If the branch
 advances between an update check and deployment, this can be newer than the commit

@@ -287,7 +287,7 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         );
         assert!(store.ready_webhooks(10).await.unwrap().is_empty());
     }
-    // A later failure can record a new source on the same release. It must not
+    // A later failure can record a new source. It must not
     // erase the commit that a full Apply actually installed.
     let failed_commit = "b".repeat(40);
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
@@ -296,20 +296,27 @@ async fn stack_webhook_queue_is_fenced_atomic_bounded_and_settled_with_apply() {
         .await
         .unwrap();
     let new_job = store.ready_webhooks(10).await.unwrap().remove(0);
-    let claim = store
+    let mut claim = store
         .claim_apply(actor, true, stack.id, None, Some(new_job.id))
         .await
         .unwrap();
     let mut attempted_source = source.clone();
     attempted_source.resolved_commit_sha = failed_commit;
     store
-        .record_apply_source(&claim, &attempted_source)
+        .record_apply_source(&mut claim, &attempted_source)
         .await
         .unwrap();
     store
         .fail_apply(actor, &claim, "rollout failed", false)
         .await
         .unwrap();
+    let history = store.releases(actor, true, stack.id).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0].source.as_ref().unwrap().resolved_commit_sha,
+        commit
+    );
+    assert_ne!(history[0].id, claim.release_id);
     let current = store.get_authorized(actor, true, stack.id).await.unwrap();
     store
         .enqueue_webhook(&current, Some(&commit.to_uppercase()), false)

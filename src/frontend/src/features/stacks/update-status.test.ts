@@ -8,6 +8,8 @@ import {
 } from '@/api/generated/api.types';
 import {
   canCheckStackUpdates,
+  getDeployedStackCommit,
+  getStackGitUpdateState,
   getStackUpdateCheckDisabledReason,
   getStackImageUpdateCheckMessage,
   getStackUpdateStatus,
@@ -15,6 +17,19 @@ import {
 } from './update-status';
 
 describe('Stack update status', () => {
+  it.each([StackReleaseStatus.Applying, StackReleaseStatus.Failed, StackReleaseStatus.TimedOut])(
+    'does not treat an attempted revision as deployed when the release is %s',
+    (status) => {
+      const stack = createGitStack('new-commit');
+      stack.status = status;
+      stack.stackSource = StackSource.Git;
+      stack.source = { sourceType: StackSource.Git, resolvedCommitSha: 'new-commit' };
+      expect(getDeployedStackCommit(stack)).toBeUndefined();
+      expect(getStackGitUpdateState(stack)?.currentCommitSha).toBe('current-commit');
+      expect(hasStackUpdateAvailable(stack)).toBe(true);
+    },
+  );
+
   it('does not allow update checks before the stack is applied', () => {
     expect(canCheckStackUpdates({ status: StackReleaseStatus.Created } as StackView)).toBe(false);
     expect(

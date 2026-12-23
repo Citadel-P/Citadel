@@ -127,7 +127,7 @@ impl PostgresStackRepository {
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
             let mut rollback_update_state = None;
             let operation = if let Some(selected) = rollback_release_id {
-                let rollback=sqlx::query("SELECT platformid,spec FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
+                let rollback=sqlx::query("SELECT platformid,spec,source FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
                     .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
                 platform_id = rollback.try_get("platformid").map_err(storage)?;
                 if !platforms.contains(&platform_id) {
@@ -139,6 +139,14 @@ impl PostgresStackRepository {
                     self.protector.as_deref(),
                     rollback.try_get("spec").map_err(storage)?,
                 )?;
+                if matches!(restored, StackSpec::Git { .. }) {
+                    let source = rollback
+                        .try_get::<Option<Value>, _>("source")
+                        .map_err(storage)?
+                        .map(StackReleaseSource::from_storage_value)
+                        .transpose()?;
+                    restored.pin_rollback_source(source.as_ref())?;
+                }
                 if restored.common().project_name.is_none() {
                     // Implicit historical releases belong to the deployed project, even after Rename.
                     restored.common_mut().project_name = sqlx::query_scalar(
@@ -335,24 +343,6 @@ impl PostgresStackRepository {
                 .map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             Ok(claim)
-        })
-    }
-}
-impl PostgresStackRepository {
-    pub(super) fn record_apply_source_impl<'a>(
-        &'a self,
-        claim: &'a StackOperationClaim,
-        source: &'a StackReleaseSource,
-    ) -> BoxFuture<'a, Result<(), StackError>> {
-        Box::pin(async move {
-            let changed=sqlx::query("UPDATE stackreleases r SET source=$4 FROM stacks s WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.rowversion=$3 AND s.controlstate='Processing' AND r.id=$2 AND r.stackid=s.id AND r.status='Applying'")
-                .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version).bind(source.to_storage_value()?).execute(&self.pool).await.map_err(storage)?.rows_affected();
-            if changed != 1 {
-                return Err(StackError::Conflict(
-                    "The Stack changed before its source could be recorded.".into(),
-                ));
-            }
-            Ok(())
         })
     }
 }

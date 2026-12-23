@@ -655,3 +655,209 @@ export async function vault(context) {
   });
   await page.setViewportSize(size);
 }
+
+export async function registry({ page, routes, lookups, platform, id, fixture, expect, captureThemes }) {
+  const size = page.viewportSize();
+  const host = "registry.example.com:5000";
+  const writable = routes["/profile"].authorization.writableResourceTypes;
+  if (!writable.includes("Registry")) writable.push("Registry");
+  const credential = {
+    id: id(910), name: "registry-drill", usage: "Registry", method: "Custom", destination: host, canUse: true,
+  };
+  routes["/credentials"] = { credentials: [credential], capabilities: platform.capabilities };
+  await page.setViewportSize({ ...size, width: 940 });
+  await captureThemes("registries/add", async (capture) => {
+    await page.getByRole("combobox", { name: "Provider" }).click();
+    await page.getByRole("option", { name: "Custom" }).click();
+    await page.getByRole("textbox", { name: "Registry host" }).fill(host);
+    await page.getByLabel("Credential", { exact: true }).click();
+    await page.getByRole("option", { name: /registry-drill/ }).click();
+    await expect(page.locator("#authentication")).toContainText(credential.name);
+    await capture("registry-connection", page.locator('[id="configuration.$type"]'), page.locator("#authentication"));
+  });
+
+  const replacement = { ...platform, id: id(911), name: "Recovery Docker", address: "https://recovery.example.com:7443" };
+  routes[`/platforms/${replacement.id}`] = replacement;
+  routes["/platforms"].platforms.push(replacement);
+  lookups.Platform.push(replacement);
+  const repository = { ...routes["/backupRepositories"].repositories[0], name: "Registry backups" };
+  routes["/backupRepositories"].repositories = [repository];
+  lookups.BackupRepository = [repository];
+  const source = { $type: "DockerVolume", consistency: "Live", platformId: platform.id, volumeName: "registry_data" };
+  const policy = {
+    ...routes[`/backupPolicies/${id(21)}`],
+    id: id(912), name: "Registry data", backupRepositoryId: repository.id, source,
+    controlState: "Idle", cron: null, timeZone: null,
+  };
+  routes[`/backupPolicies/${policy.id}`] = policy;
+  routes[`/volumes/${platform.id}`] = {
+    volumes: [fixture("VolumeView", { name: source.volumeName, driver: "local", platformId: platform.id })],
+  };
+  const run = {
+    ...routes["/backupRuns"].runs[0], id: id(913), backupPolicyId: policy.id, backupRepositoryId: repository.id,
+    policyNameSnapshot: policy.name, sourceSnapshot: source, items: [], resticSnapshotId: "2577d098",
+  };
+  routes["/backupRuns"] = { runs: [run] };
+  await captureThemes(`backup-policies/edit/${policy.id}#config`, async (capture) => {
+    await expect(page.locator("#source")).toContainText(source.volumeName);
+    await expect(page.locator("#destination")).toContainText(repository.name);
+    await capture("registry-policy", page.locator("#source"), page.locator("#destination"));
+    await page.getByRole("tab", { name: "Runs" }).click();
+    await page.getByTitle("Restore backup", { exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Restore Volume" });
+    await dialog.getByLabel("Target Platform").click();
+    await page.getByRole("option", { name: replacement.name }).click();
+    await dialog.getByLabel("Target Volume", { exact: true }).fill("registry_data_recovered");
+    await expect(dialog.getByRole("switch")).not.toBeChecked();
+    await expect(dialog.getByRole("button", { name: "Restore", exact: true })).toBeEnabled();
+    await capture("registry-restore", dialog);
+  });
+  await page.setViewportSize(size);
+}
+
+export async function fleet({ page, routes, platform, id, fixture, capturedAt, expect, captureThemes }) {
+  const size = page.viewportSize();
+  const sites = [
+    {
+      name: "branch-office", connectorType: "EdgeAgent", address: "", tag: "Office", color: "#ede9fe",
+      cpuUsage: 6, memoryUsage: 24, diskUsage: 37,
+    },
+    {
+      name: "dev-local", connectorType: "Local", address: "unix:///var/run/docker.sock",
+      tag: "Development", color: "#dcfce7", cpuUsage: 9, memoryUsage: 18, diskUsage: 22,
+    },
+    {
+      name: "prod-vps", connectorType: "Agent", address: "https://prod.example.com:9000",
+      tag: "Production", color: "#dbeafe", cpuUsage: 14, memoryUsage: 31, diskUsage: 43,
+    },
+  ];
+  const tags = sites.map(({ tag: name, color }, i) => fixture("AuthorizedTagView", {
+    id: id(920 + i), name, color, normalizedName: name.toLowerCase(),
+  }));
+  const platforms = sites.map(({ name, connectorType, address, cpuUsage, memoryUsage, diskUsage }, i) => ({
+    ...platform, id: id(930 + i), name, connectorType, address, tags: [tags[i]],
+    serverVersion: "29.8.1", agentVersion: connectorType === "Local" ? null : routes["/application/info"].version,
+    imageCount: 6, networkCount: 4, volumeCount: 2, stackCount: 1,
+    stackStatusCounts: fixture("WorkloadStatusCounts", { total: 1, healthy: 1 }),
+    platformDescriptor: {
+      $type: "Docker", daemonId: id(940 + i), operatingSystem: "Ubuntu 24.04 LTS",
+      architecture: "x86_64", containerCount: 3, containersRunning: 3, containersStopped: 0, containersPaused: 0,
+    },
+    stats: [fixture("PlatformStatView", {
+      cpuUsage, memoryUsage, diskUsage, diskTotalBytes: 100 * 1024 ** 3, diskUsedBytes: diskUsage * 1024 ** 3,
+      created: capturedAt / 1000,
+    })],
+  }));
+  routes["/tags"] = { tags, capabilities: platform.capabilities };
+  routes["/platforms"] = { platforms, capabilities: platform.capabilities };
+  await page.setViewportSize({ ...size, width: 1360 });
+  await captureThemes("platforms", async (capture) => {
+    const card = (name) => page.getByRole("link", { name, exact: true }).locator("xpath=ancestor::section[1]");
+    const prod = card("prod-vps");
+    // Pinning persists in this browser when the second theme loads.
+    const menu = prod.getByRole("button", { name: "Open menu" });
+    await menu.click();
+    await page.getByRole("menuitem", { name: /Pin to top|Unpin/ }).waitFor();
+    const pin = page.getByRole("menuitem", { name: "Pin to top" });
+    if (await pin.isVisible()) await pin.click();
+    else await page.keyboard.press("Escape");
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+    await menu.blur();
+    await expect(page.locator('a[href^="/platforms/edit/"]').first()).toHaveText("prod-vps");
+    await capture("fleet-platforms", prod, card("dev-local"));
+  });
+
+  const branch = platforms[0];
+  const alert = fixture("AlertEventView", {
+    id: id(950), alertRuleId: id(951), type: "PlatformUnreachable", severity: "Critical", status: "Active",
+    resourceType: "Platform", resourceId: branch.id, resourceName: branch.name, resourcePath: `/platforms/edit/${branch.id}`,
+    message: "Could not synchronize platform 'branch-office': Unavailable: Platform health checks failed",
+    createdAt: new Date(capturedAt - 60000).toISOString(), updatedAt: new Date(capturedAt - 60000).toISOString(),
+  });
+  routes["/alertEvents"] = { pagedResult: { items: [alert], totalCount: 1, page: 1, pageSize: 20 } };
+  await captureThemes("alerts", async (capture) => {
+    const table = page.locator('[data-slot="data-table"]');
+    await expect(table).toContainText(branch.name);
+    await capture("fleet-alert", table);
+  });
+  await page.setViewportSize(size);
+}
+
+export async function build({ page, routes, lookups, platform, id, fixture, expect, captureThemes }) {
+  const builder = { ...platform, id: id(954), name: "Build Docker", connectorType: "Local", address: "", agentVersion: null };
+  routes["/platforms"].platforms.push(builder);
+  const registry = { id: id(950), name: "private-images" };
+  lookups.Registry.push(registry);
+  const project = fixture("AuthorizedProject", {
+    id: id(951), name: "maintenance-page", enabled: true, gitRepositoryId: id(3),
+    branch: "main", contextPath: ".", dockerfilePath: "Dockerfile",
+    builderKind: "Platform", platformId: builder.id, pushToRegistry: true,
+    registryId: registry.id, imageRepository: "ops/maintenance", tagTemplates: ["{branch}-{shortSha}"],
+    timeoutSeconds: 1800, retentionRunCount: 20, controlState: "Idle", capabilities: platform.capabilities,
+  });
+  const sha = "a1b2c3d4e5f6789012345678901234567890abcd";
+  const run = fixture("BuildRunView", {
+    id: id(952), buildProjectId: project.id, projectNameSnapshot: project.name,
+    branch: project.branch, resolvedCommitSha: sha, status: "Succeeded", trigger: "Manual",
+    registryHost: "registry.example.com:5000", imageRepository: project.imageRepository,
+    imageReferences: [`registry.example.com:5000/${project.imageRepository}:main-${sha.slice(0, 12)}`],
+    queuedAt: "2026-10-18T11:54:00Z", startedAt: "2026-10-18T11:54:01Z",
+    completedAt: "2026-10-18T11:54:25Z", exitCode: 0,
+  });
+  routes[`/buildProjects/${project.id}`] = { ...project, latestRun: run };
+  routes["/buildAgentPools"] = { pools: [] };
+  routes["/resourceBindings/secrets"] = { secrets: [] };
+  routes[`/gitRepositories/${project.gitRepositoryId}/branches`] = {
+    branches: [{ branch: project.branch, commitSha: sha }],
+  };
+  routes["/buildRuns"] = { runs: [run] };
+  await captureThemes(`builds/edit/${project.id}#config`, async (capture) => {
+    await expect(page.locator("#runner")).toContainText(registry.name);
+    await capture("build-output", page.locator("#runner"));
+    await page.getByRole("tab", { name: "Runs" }).click();
+    const runs = page.getByRole("tabpanel", { name: "Runs" });
+    await expect(runs).toContainText(sha.slice(0, 12));
+    await capture("build-run", runs);
+  });
+}
+
+export async function teamAccess({ page, routes, stack, id, fixture, expect, captureThemes }) {
+  const team = fixture("TeamView", {
+    id: id(953), name: "Storefront support", isEnabled: true,
+    resourceAccesses: [{
+      resourceType: "Stack", resourceId: stack.id, resourceName: stack.name,
+      permissionLevel: "Read", specificPermissions: ["Logs"],
+    }],
+  });
+  routes[`/teams/${team.id}`] = team;
+  await captureThemes(`access/teams/edit/${team.id}#config`, async (capture) => {
+    await page.getByRole("button", { name: "Grant Access", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Resource Overrides" });
+    await dialog.getByRole("combobox").first().click();
+    await page.getByRole("option", { name: "Stack", exact: true }).click();
+    const row = dialog.getByRole("row").filter({ hasText: stack.name });
+    await expect(row).toContainText("Read");
+    await expect(row).toContainText("Logs");
+    await capture("team-stack-logs", dialog);
+  });
+}
+
+export async function edgeSecurity({ page, routes, platform, id, capturedAt, expect, captureThemes }) {
+  const edge = { ...platform, id: id(955), name: "Office", connectorType: "EdgeAgent", address: "" };
+  const path = `/platforms/${edge.id}`;
+  routes[path] = edge;
+  routes[path + "/security"] = {
+    revision: 1, canManage: true, policy: { mode: "Disabled", protections: [], restrictLimits: false },
+    edgeConnection: {
+      connectedAt: new Date(capturedAt - 3600000).toISOString(),
+      transport: { kind: "Tls", version: "TLS 1.3", keyExchange: "X25519MLKEM768", cipher: "TLS_AES_256_GCM_SHA384" },
+    },
+  };
+  routes[path + "/security/hostUpdates"] = null;
+  routes[path + "/security/overrides"] = { canEdit: true, items: [] };
+  await captureThemes(`platforms/edit/${edge.id}#security`, async (capture) => {
+    const group = page.getByText("X25519MLKEM768", { exact: true });
+    await expect(group).toBeVisible();
+    await capture("edge-hybrid-tls", group.locator("xpath=ancestor::section[1]"));
+  });
+}

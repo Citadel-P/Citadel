@@ -9,6 +9,13 @@ const requiredFiles = [
   'out/getting-started/quick-start/index.html',
   'out/getting-started/install/index.html',
   'out/resources/index.html',
+  'out/use-cases/git-application-deployment/index.html',
+  'out/use-cases/registry-recovery/index.html',
+  'out/use-cases/multiple-docker-servers/index.html',
+  'out/use-cases/build-and-deploy-from-source/index.html',
+  'out/use-cases/secure-docker-environment/index.html',
+  'out/use-cases/team-access/index.html',
+  'out/use-cases/operate-docker-swarm/index.html',
   'out/resources/platforms/docker-swarm/index.html',
   'out/resources/stacks/swarm/index.html',
   'out/resources/swarm-services/index.html',
@@ -67,10 +74,58 @@ const canonicalRoutes = canonicalUrls.map((url) => {
   assert(route !== '/docs' && !route.startsWith('/docs/'), `Legacy URL in sitemap: ${url}`);
   return route;
 });
-// Fumadocs imports relative Markdown images as hashed assets. Check the
-// published URLs, including any project prefix, against the static export.
+const diagramCounts = new Map([
+  ['/use-cases/git-application-deployment', 3],
+  ['/use-cases/registry-recovery', 2],
+  ['/use-cases/multiple-docker-servers', 2],
+  ['/use-cases/build-and-deploy-from-source', 1],
+  ['/use-cases/secure-docker-environment', 1],
+  ['/use-cases/team-access', 1],
+  ['/use-cases/operate-docker-swarm', 1],
+  ['/overview/architecture', 1],
+  ['/guides/access-control', 1],
+  ['/guides/adopting-existing-workloads', 1],
+  ['/guides/oidc-providers', 1],
+  ['/guides/service-accounts', 1],
+  ['/guides/variables-and-secrets', 2],
+  ['/guides/webhooks', 1],
+  ['/operations/control-plane-recovery', 1],
+  ['/operations/platform-monitoring', 1],
+  ['/operations/tls-and-secure-agent-transport', 1],
+  ['/operations/upgrade-and-rollback', 1],
+  ['/resources', 1],
+  ['/resources/alert-rules', 1],
+  ['/resources/backups', 2],
+  ['/resources/builds', 1],
+  ['/resources/deployments', 1],
+  ['/resources/platforms', 1],
+  ['/resources/platforms/docker-swarm', 1],
+  ['/resources/platforms/security', 1],
+  ['/resources/stacks/git', 1],
+]);
+for (const route of diagramCounts.keys()) {
+  assert(canonicalRoutes.includes(route), `Missing diagram page in sitemap: ${route}`);
+}
 for (const route of canonicalRoutes) {
   const html = await readFile(path.join('out', route, 'index.html'), 'utf8');
+  const diagrams = [...html.matchAll(/<figure data-diagram="mermaid"[^>]*>([\s\S]*?)<\/figure>/g)];
+  if (diagramCounts.has(route)) {
+    assert.equal(diagrams.length, diagramCounts.get(route), `${route}: unexpected diagram count.`);
+  }
+  const diagramIds = new Set();
+  for (const [, figure] of diagrams) {
+    const layouts = figure.match(/<svg\b[\s\S]*?<\/svg>/g);
+    assert(layouts, `${route}: missing exported diagram.`);
+    for (const svg of layouts) {
+      for (const tag of ['title', 'desc']) {
+        const id = svg.match(new RegExp(`<${tag} id="([^"]+)">[^<]+</${tag}>`))?.[1];
+        assert(id && !diagramIds.has(id), `${route}: missing or duplicate diagram ${tag} ID.`);
+        diagramIds.add(id);
+      }
+    }
+  }
+  // Fumadocs imports relative Markdown images as hashed assets. Check the
+  // published URLs, including any project prefix, against the static export.
   const images = [...html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map((match) => match[1]);
   for (const src of images) {
     if (/^https?:|^data:/.test(src)) continue;

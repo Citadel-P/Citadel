@@ -7,6 +7,26 @@ Explore Citadel's resources, their configuration options, and supported
 operations. Each reference covers the resource's role and how to manage it
 throughout its lifecycle.
 
+A Git repository can supply a Compose file, source code for a Docker
+image, or both. These two examples end on the same Docker Standalone
+Platform.
+
+```mermaid
+flowchart LR
+    accTitle: Two paths from Git to a Docker host
+    accDescr: A Stack uses Compose files from Git. A Build Project publishes an image to a Registry for a Deployment. Both workloads run on the chosen Platform.
+    Git[Git repository] -->|Compose| Stack[Stack]
+    Git -->|Source| Build[Build Project]
+    Build -->|Push| Registry[Registry]
+    Registry -->|Image| Deploy[Deployment]
+    Stack --> Host[Platform]
+    Deploy --> Host
+```
+
+The [Stack](/resources/stacks/git) follows a Compose project. The
+[Deployment](/resources/deployments) runs one container from a published
+[Build](/resources/builds). Each workload has its own release settings.
+
 | Resource | Use it to |
 | --- | --- |
 | [Platforms](/resources/platforms) | Connect Docker Standalone hosts and Swarm clusters |

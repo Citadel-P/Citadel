@@ -315,7 +315,24 @@ Use **Deploy** for the first apply of a created deployment.
 
 Docker uses the Deployment name for the container. If Docker reports that another container already uses the name, choose an unused name and select **Redeploy**. Renaming saves the new name without changing any running container. The previous failure stays visible until another operation replaces it.
 
-Use **Redeploy** when you want Citadel to recreate the container from the saved deployment definition. Redeploy is useful after changing image, ports, volumes, variables, lifecycle, resources, command, or labels.
+Use **Redeploy** to recreate the container from the saved image, ports,
+mounts and other settings. Saving alone leaves the existing container
+in place.
+
+```mermaid
+flowchart LR
+    accTitle: Saved changes and the container serving traffic
+    accDescr: With container A running, saving a change leaves it pending. A successful redeploy creates B. If a secret lookup fails before replacement, A continues to run.
+    Old[Container A] -->|Save changes| Pending[Pending changes]
+    Pending -->|Redeploy succeeds| New[Container B]
+    Pending -->|Secret read fails| Same[A still running]
+```
+
+For example, if a [secret lookup](/guides/variables-and-secrets#scope-and-overrides)
+fails before Docker replaces container A, **Activities** can show a failed
+redeploy while **Health** still describes A. Check the current container
+after a failure. A later failure during replacement can leave a different
+runtime state.
 
 When you save a change that needs a new container, the save notification reminds you to redeploy. **Redeploy** pulses in the header until you apply or revert the change. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding). An available image update also highlights **Redeploy**.
 

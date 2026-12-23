@@ -1,0 +1,14 @@
+{
+  "title": "Use Cases",
+  "pages": [
+    "!index",
+    "[Overview](/use-cases)",
+    "[GitOps deployments](/use-cases/git-application-deployment)",
+    "[Builds from source](/use-cases/build-and-deploy-from-source)",
+    "[Disaster recovery planning](/use-cases/registry-recovery)",
+    "[Multi-site Docker management](/use-cases/multiple-docker-servers)",
+    "[Docker security](/use-cases/secure-docker-environment)",
+    "[Shared access](/use-cases/team-access)",
+    "[Swarm operations](/use-cases/operate-docker-swarm)"
+  ]
+}

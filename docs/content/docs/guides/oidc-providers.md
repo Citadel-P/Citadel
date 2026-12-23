@@ -113,25 +113,36 @@ When a user clicks a provider:
 1. Citadel redirects them to the provider.
 2. The provider authenticates the user.
 3. The provider redirects back to Citadel.
-4. Citadel validates the provider response.
-5. Citadel creates its normal session.
+4. Citadel validates the provider response and resolves the local account.
+5. If the account is eligible, Citadel creates its normal session.
 6. The user lands in the Citadel app.
 
 The local username/password form remains available.
 
 ## User Matching
 
-Citadel identifies OIDC users by provider plus the provider's stable subject claim.
+After the provider's sign-in checks pass, Citadel looks up the provider
+and its stable subject claim together. This pair identifies the account
+even when the email changes.
 
-Citadel does not use email as the permanent identity. Email can change, but the provider subject should stay stable.
-
-When a user signs in, Citadel checks:
-
-```text
-Provider + subject
+```mermaid
+flowchart LR
+    accTitle: How Citadel chooses an account for an OIDC login
+    accDescr: Citadel first looks for a provider and subject link. Otherwise it checks for an eligible email link, then for permission to create a new account. If none applies, sign-in fails.
+    Known{Already linked?} -->|Yes| User[Existing user]
+    Known -->|No| Match{Can link email?}
+    Match -->|Yes| User
+    Match -->|No| Create{Can provision?}
+    Create -->|Yes| New[New user]
+    Create -->|No| Stop[Sign-in denied]
 ```
 
-If that external identity is already linked, Citadel signs in the linked local user.
+An existing link requires an enabled Citadel user. For a new identity,
+Citadel can [link by email](#email-auto-link) only when auto-linking is
+on and a verified email matches exactly one account. Creating a user
+requires [auto-provisioning](#auto-provision-users) and an unused email.
+An ambiguous match or a disabled account blocks sign-in. Only a newly
+created account receives the [default Role](#default-role).
 
 ## Auto-Provision Users
 

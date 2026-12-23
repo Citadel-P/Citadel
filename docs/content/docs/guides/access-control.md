@@ -12,8 +12,25 @@ and Service Accounts only the permissions they need.
 - **Roles** define reusable permission sets.
 - **Resource access** grants additional access to a specific resource.
 
-Permissions are additive. Prefer a purpose-specific Role and narrowly scoped
-resource access instead of assigning the built-in Admin Role.
+When checking someone's access to a Stack, look at both their account
+and every enabled Team they belong to.
+
+```mermaid
+flowchart LR
+    accTitle: How a User or Service Account gets access
+    accDescr: Direct Roles and resource grants combine with the Roles and resource grants of all enabled Teams. A grant from one source cannot remove access granted by another.
+    Direct[Direct Roles] --> Access[Effective access]
+    Grant[Direct resource<br/>grants] --> Access
+    Teams[Team Roles] --> Access
+    Scoped[Team resource<br/>grants] --> Access
+```
+
+Permissions add up. Removing a direct grant leaves any access inherited
+through a Team in place. Check the [required level and capabilities](/reference/permissions)
+for the operation you want to allow.
+
+For an example with two groups, see [sharing access between support
+and operations](/use-cases/team-access).
 
 ## Add a teammate
 

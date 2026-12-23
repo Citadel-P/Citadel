@@ -10,6 +10,17 @@ import {
   StackView,
 } from '@/api/generated/api.types';
 
+const appliedStatuses = [
+  StackReleaseStatus.Healthy,
+  StackReleaseStatus.Degraded,
+  StackReleaseStatus.Stopped,
+  StackReleaseStatus.Paused,
+];
+
+// Source is recorded before Docker runs and may describe an unsuccessful attempt.
+export const getDeployedStackCommit = (stack: StackView) =>
+  appliedStatuses.includes(stack.status) ? stack.source?.resolvedCommitSha : undefined;
+
 export const canCheckStackUpdates = (stack: StackView | null | undefined): boolean =>
   getStackUpdateCheckDisabledReason(stack) === undefined;
 
@@ -22,13 +33,7 @@ export const getStackUpdateCheckDisabledReason = (stack: StackView | null | unde
     return 'Wait for the current stack operation to finish.';
   }
 
-  const allowedStatuses = [
-    StackReleaseStatus.Healthy,
-    StackReleaseStatus.Degraded,
-    StackReleaseStatus.Stopped,
-    StackReleaseStatus.Paused,
-  ];
-  if (!allowedStatuses.includes(stack.status)) {
+  if (!appliedStatuses.includes(stack.status)) {
     return 'The current stack state does not support update checks.';
   }
 
@@ -114,7 +119,7 @@ export const getStackGitUpdateState = (stack: StackView): RecreateStackOnNewComm
   if (!state || !('recreateStackOnNewCommitState' in state)) return null;
 
   const gitState = state.recreateStackOnNewCommitState;
-  const currentCommitSha = stack.source?.resolvedCommitSha || gitState?.currentCommitSha;
+  const currentCommitSha = getDeployedStackCommit(stack) || gitState?.currentCommitSha;
   if (!gitState || !currentCommitSha) return null;
   if (!gitState.remoteCommitSha && !parseCitadelDate(gitState.lastCheckedAt)) return null;
   // A file comparison only describes the revision it was made against.

@@ -383,6 +383,258 @@ async fn create_webhook_stack(
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn editing_after_a_failed_git_rollout_never_promotes_the_failed_commit() {
+    let (pool, repository, _, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    let id = stack.id;
+    let deploy = |sha: String| {
+        branch.set_head(&sha);
+        async {
+            let mut events = service
+                .apply(
+                    actor,
+                    true,
+                    citadel_stacks::ApplyStack { id, recreate: None },
+                )
+                .await
+                .unwrap();
+            while events.recv().await.is_some() {}
+            assert_eq!(
+                repository
+                    .get_authorized(actor, true, id)
+                    .await
+                    .unwrap()
+                    .status,
+                StackReleaseStatus::Healthy
+            );
+        }
+    };
+    deploy("a".repeat(40)).await;
+    let mut source = repository
+        .get_authorized(actor, true, id)
+        .await
+        .unwrap()
+        .resource
+        .source
+        .unwrap();
+    source.resolved_commit_sha = "b".repeat(40);
+    let mut claim = repository
+        .claim_apply(actor, true, id, None, None)
+        .await
+        .unwrap();
+    repository
+        .record_apply_source(&mut claim, &source)
+        .await
+        .unwrap();
+    repository
+        .fail_apply(actor, &claim, "runtime failed", false)
+        .await
+        .unwrap();
+    service
+        .update(
+            actor,
+            true,
+            id,
+            citadel_stacks::UpdateStack {
+                name: None,
+                platform_id: None,
+                description: None,
+                stack_source: None,
+                spec: Some(json!({"branch":"release"})),
+                drift_policy: None,
+                row_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    deploy("c".repeat(40)).await;
+    let history = repository.releases(actor, true, id).await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, stack.current_stack_release_id);
+    assert_eq!(
+        history[0].source.as_ref().unwrap().resolved_commit_sha,
+        "a".repeat(40)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn git_only_releases_preserve_history_and_rollback_pins_the_deployed_revision() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let branch = Arc::new(super::updates::GitSource::default());
+    let service = service.with_source_materializer(branch.clone());
+    let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
+    for kind in ["Docker", "DockerSwarm"] {
+        let stack = create_webhook_stack(&pool, &repository, actor, git, kind).await;
+        let id = stack.id;
+        let current = || repository.get_authorized(actor, true, id);
+        let history = || repository.releases(actor, true, id);
+        let apply = || async {
+            let mut events = service
+                .apply(
+                    actor,
+                    true,
+                    citadel_stacks::ApplyStack { id, recreate: None },
+                )
+                .await
+                .unwrap();
+            while events.recv().await.is_some() {}
+        };
+        branch.set_head(&a);
+        apply().await;
+        apply().await;
+        let first = current().await.unwrap();
+        assert_eq!(first.status, StackReleaseStatus::Healthy);
+        assert_eq!(
+            first.current_stack_release_id,
+            stack.current_stack_release_id
+        );
+        assert!(history().await.unwrap().is_empty());
+
+        branch.set_head(&b);
+        if kind == "Docker" {
+            // A build can redeploy just one service while the branch advances.
+            // That is not evidence that the full Stack runs the new revision.
+            let mut events = service
+                .apply_selected(
+                    actor,
+                    true,
+                    id,
+                    citadel_stacks::StackApplyOptions {
+                        service_names: vec!["web".into()],
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            while events.recv().await.is_some() {}
+            let partial = current().await.unwrap();
+            assert_eq!(partial.status, StackReleaseStatus::Healthy);
+            assert_eq!(
+                partial.current_stack_release_id,
+                first.current_stack_release_id
+            );
+            assert_eq!(partial.source.as_ref().unwrap().resolved_commit_sha, a);
+            assert!(history().await.unwrap().is_empty());
+        }
+        service
+            .queue_webhook(&current().await.unwrap(), None, false)
+            .await
+            .unwrap();
+        drain_webhooks(&service).await;
+        let second = current().await.unwrap();
+        assert_eq!(second.version.as_deref(), Some("2"));
+        assert_ne!(
+            second.current_stack_release_id,
+            first.current_stack_release_id
+        );
+        assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&b));
+        assert!(queued_webhooks(&pool, id).await.is_empty());
+        assert!(
+            runtime
+                .apply_calls
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .compose
+                .contains(&second.current_stack_release_id.to_string())
+        );
+        let releases = history().await.unwrap();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].id, first.current_stack_release_id);
+        assert_eq!(releases[0].source.as_ref().unwrap().resolved_commit_sha, a);
+
+        branch.set_head(&c);
+        let mut events = service
+            .rollback(
+                actor,
+                true,
+                citadel_stacks::RollbackStack {
+                    stack_id: id,
+                    release_id: releases[0].id,
+                },
+            )
+            .await
+            .unwrap();
+        while events.recv().await.is_some() {}
+        let rolled = current().await.unwrap();
+        assert_eq!(rolled.status, StackReleaseStatus::Healthy);
+        assert_eq!(rolled.version.as_deref(), Some("3"));
+        assert!(
+            matches!(rolled.spec.as_ref(), Some(citadel_stacks::StackSpec::Git {commit_sha: Some(pin), ..}) if pin == &a)
+        );
+        assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&a));
+        assert_eq!(
+            history().await.unwrap()[0].id,
+            second.current_stack_release_id
+        );
+        apply().await;
+        assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&a));
+        assert_eq!(
+            current().await.unwrap().current_stack_release_id,
+            rolled.current_stack_release_id
+        );
+
+        // A missing historical source must never fall back to today's branch.
+        sqlx::query("UPDATE stackreleases SET source=NULL WHERE id=$1")
+            .bind(first.current_stack_release_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .rollback(
+                    actor,
+                    true,
+                    citadel_stacks::RollbackStack {
+                        stack_id: id,
+                        release_id: first.current_stack_release_id,
+                    }
+                )
+                .await,
+            Err(StackError::Validation(_))
+        ));
+        assert_eq!(
+            current().await.unwrap().current_stack_release_id,
+            rolled.current_stack_release_id
+        );
+
+        // Even a successful source lookup must return the pinned revision.
+        let calls = runtime.apply_calls.lock().unwrap().len();
+        branch.ignore_next_pin.store(true, Ordering::SeqCst);
+        apply().await;
+        assert_eq!(current().await.unwrap().status, StackReleaseStatus::Failed);
+        assert_eq!(runtime.apply_calls.lock().unwrap().len(), calls);
+        assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&a));
+
+        service
+            .update(
+                actor,
+                true,
+                id,
+                citadel_stacks::UpdateStack {
+                    name: None,
+                    platform_id: None,
+                    description: None,
+                    stack_source: None,
+                    spec: Some(json!({"commitSha":null})),
+                    drift_policy: None,
+                    row_version: None,
+                },
+            )
+            .await
+            .unwrap();
+        apply().await;
+        assert_eq!(current().await.unwrap().status, StackReleaseStatus::Healthy);
+        assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&c));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn initial_apply_locks_platform_before_stack() {
     let (pool, repository, _, _, actor, git) = webhook_worker_fixture().await;
     for kind in ["Docker", "DockerSwarm"] {
@@ -1280,7 +1532,7 @@ async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
                 .into_iter()
                 .find(|job| job.stack_id == stack.id)
                 .unwrap();
-            let claim = repository
+            let mut claim = repository
                 .claim_apply(actor, true, stack.id, None, Some(job.id))
                 .await
                 .unwrap();
@@ -1292,7 +1544,7 @@ async fn webhook_worker_does_not_readmit_unconfirmed_compose_or_swarm_apply() {
             }))
             .unwrap();
             repository
-                .record_apply_source(&claim, &source)
+                .record_apply_source(&mut claim, &source)
                 .await
                 .unwrap();
             let previous = runtime.observation_calls.load(Ordering::Relaxed);

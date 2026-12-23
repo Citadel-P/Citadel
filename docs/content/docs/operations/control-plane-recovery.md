@@ -4,8 +4,23 @@ description: "Back up and recover the Citadel database, keys, and control-plane 
 ---
 
 Citadel workload backups and recovery of Citadel itself are separate
-operations. A complete recovery requires the bundle and any separately
-managed keys. Keep these items available together for each snapshot.
+operations. To recover Core, match the exported bundle to the keys and
+installation settings used when the snapshot was taken.
+
+```mermaid
+flowchart LR
+    accTitle: Inputs for an offline Core restore
+    accDescr: Export the system snapshot as a bundle. Combine it with the original image, settings and any external keys to restore Core offline in a clean environment.
+    Snapshot[(System<br/>snapshot)] -->|Export| Bundle[Recovery<br/>bundle]
+    Keys[External keys<br/>if needed] --> Inputs[Separate inputs]
+    Config[Image and<br/>settings] --> Inputs
+    Bundle --> Restore[Offline restore]
+    Inputs --> Restore
+    Restore --> Target[Clean installation]
+```
+
+Check the bundle manifest for keys you must supply separately. Account
+for each of the following items before starting a restore.
 
 - a PostgreSQL logical dump created with `pg_dump --format=custom`;
 - the JWT signing key;

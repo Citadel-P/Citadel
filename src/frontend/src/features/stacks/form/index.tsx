@@ -14,6 +14,7 @@ import { ResourceCopyKind } from '@/api/generated/api.types';
 import { requestErrorMessage } from '@/lib/request-error';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { StackForm } from './form';
+import { isFullCommitSha } from './git-source-fields';
 import { StackActions } from './actions';
 import { useStackGroup } from './hooks/useStackGroup';
 import {
@@ -450,7 +451,7 @@ const StackContainersRuntime = ({
 
 const StackReleasesTab = ({ stack }: { stack: StackView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
-  const { data, isLoading } = useRead('listStackReleases', { stackId: stack.id });
+  const { data, isLoading, error } = useRead('listStackReleases', { stackId: stack.id });
   const { open: openSheet } = useTaskSheet('Stack');
   const [previewRelease, setPreviewRelease] = useState<StackReleaseView | null>(null);
   const releases = data?.data.releases ?? [];
@@ -484,6 +485,8 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => {
           const release = row.original;
+          const git = release.spec.$type === StackSource.Git;
+          const commit = rollbackCommit(release);
           const canRollbackRelease = canRollback && isRollbackCandidateRelease(release);
 
           return (
@@ -499,10 +502,18 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
               <ActionWithDialog
                 name={stack.name}
                 title="Rollback"
+                description={
+                  git && commit
+                    ? `This will deploy commit ${formatId(commit)} and keep the Stack pinned to it. Clear Pin Commit SHA in Config to resume branch updates.`
+                    : undefined
+                }
                 icon={<RotateCcw className="size-3 " />}
                 iconPosition="left"
                 variant="outline"
-                disabled={!canRollbackRelease}
+                disabled={!canRollbackRelease || (git && !commit)}
+                disabledReason={
+                  git && !commit ? 'This release has no verified Git commit for this repository.' : undefined
+                }
                 targetClassName="h-8 max-w-none flex-none px-3 font-normal "
                 onClick={() =>
                   openSheet({
@@ -524,6 +535,14 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
     [canRollback, openSheet, stack.id, stack.name, formatDateTime],
   );
 
+  if (error) {
+    return (
+      <AlertMessage type="warning" title="Could not load Stack releases">
+        {requestErrorMessage(error)}
+      </AlertMessage>
+    );
+  }
+
   return (
     <div className="flex w-full flex-col gap-3">
       {releases.length === 0 && !isLoading ? (
@@ -544,7 +563,11 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           <SheetHeader>
             <SheetTitle>Release v{previewRelease?.version} configuration</SheetTitle>
             <SheetDescription>
-              Snapshot captured from a previously healthy stack release. Rollback applies this configuration.
+              {previewRelease?.spec.$type === StackSource.Git
+                ? rollbackCommit(previewRelease)
+                  ? 'Rollback applies these settings and pins the recorded Git commit.'
+                  : 'Rollback is unavailable because the Git commit could not be verified.'
+                : 'Snapshot captured from a previously healthy stack release. Rollback applies this configuration.'}
             </SheetDescription>
           </SheetHeader>
           {previewRelease && (
@@ -716,6 +739,12 @@ const SourceBadge = ({ value, title }: { value: string; title?: string }) => (
     {value}
   </span>
 );
+
+function rollbackCommit({ spec, source }: StackReleaseView) {
+  if (spec.$type !== 'Git' || source?.sourceType !== StackSource.Git || source.gitRepositoryId !== spec.gitRepoId)
+    return undefined;
+  return isFullCommitSha(source.resolvedCommitSha) ? source.resolvedCommitSha : undefined;
+}
 
 const isRollbackCandidateRelease = (release: StackReleaseView) => release.status === StackReleaseStatus.Healthy;
 

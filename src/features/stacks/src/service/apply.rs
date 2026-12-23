@@ -184,6 +184,7 @@ impl StackService {
             webhook_job_id,
             options,
             permit,
+            None,
         )
         .await
     }
@@ -206,6 +207,7 @@ impl StackService {
         webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
         permit: tokio::sync::OwnedSemaphorePermit,
+        applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
         let source_commit = options.source_commit.clone();
         let claim = self
@@ -245,6 +247,7 @@ impl StackService {
                     cancellation,
                     timeout,
                     sender,
+                    applied_commit,
                 )
                 .await
             }),
@@ -402,6 +405,7 @@ pub(super) async fn execute_apply(
     cancellation: CancellationToken,
     timeout: Duration,
     sender: mpsc::Sender<StackProgressItem>,
+    applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
 ) -> Result<(), StackError> {
     let _ = sender
         .send(StackProgressItem::system(
@@ -442,7 +446,7 @@ pub(super) async fn execute_apply(
             {
                 *commit_sha = Some(commit.clone());
             }
-            match materializer.materialize(&source_claim, &cancellation).await {
+            let source = match materializer.materialize(&source_claim, &cancellation).await {
                 Ok(source) => source,
                 Err(error) => {
                     return fail_apply_before_runtime(
@@ -454,7 +458,27 @@ pub(super) async fn execute_apply(
                     )
                     .await;
                 }
+            };
+            if let StackSpec::Git {
+                commit_sha: Some(pin),
+                ..
+            } = &source_claim.spec
+                && !pin.is_empty()
+                && !source
+                    .resolved_commit_sha
+                    .as_deref()
+                    .is_some_and(|sha| sha.eq_ignore_ascii_case(pin))
+            {
+                return fail_apply_before_runtime(
+                    &store,
+                    actor,
+                    &claim,
+                    &sender,
+                    "The Git source did not resolve to the requested commit.",
+                )
+                .await;
             }
+            source
         }
     };
     if let (Some(job), Some(commit)) = (webhook_job_id, source.resolved_commit_sha.as_deref())
@@ -678,6 +702,14 @@ pub(super) async fn execute_apply(
             ),
         ))
         .await;
+    // A build may redeploy just one service from a newer branch head.
+    // Only a full Apply can advance the Stack's release and source.
+    if claim.service_names.is_empty()
+        && let Some(source) = release_source.as_ref()
+        && let Err(error) = store.record_apply_source(&mut claim, source).await
+    {
+        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+    }
     let labels_override = match create_ownership_labels_override(
         &compose_files,
         claim.stack_id,
@@ -738,11 +770,6 @@ pub(super) async fn execute_apply(
             "Submitting Stack deployment to Docker...",
         ))
         .await;
-    if let Some(source) = release_source.as_ref()
-        && let Err(error) = store.record_apply_source(&claim, source).await
-    {
-        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
-    }
     if let Err(error) = bindings.verify(claim.stack_id, &resolved.evidence).await {
         return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
     }
@@ -842,6 +869,11 @@ pub(super) async fn execute_apply(
                             return Err(error);
                         }
                     }
+                }
+                // Report this operation's committed SHA even if another Apply
+                // changes the current release before the scheduler reads it.
+                if let (Some(reply), Some(revision)) = (applied_commit, release_source) {
+                    let _ = reply.send(revision.resolved_commit_sha);
                 }
                 if let Err(error) = super::update_checks::refresh_applied_images(
                     store.as_ref(),

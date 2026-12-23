@@ -52,12 +52,10 @@ export const validateGitPathItem =
     return error ? `${path}: ${error}` : null;
   };
 
-export const validateCommitSha = (value?: string | null) => {
-  const commitSha = value?.trim();
-  if (!commitSha) return null;
+export const isFullCommitSha = (value: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value);
 
-  return /^[0-9a-f]{7,40}$/i.test(commitSha) ? null : 'Use a 7 to 40 character Git commit SHA.';
-};
+export const validateCommitSha = (value?: string | null) =>
+  !value || isFullCommitSha(value) ? null : 'Enter a full 40- or 64-character Git commit SHA.';
 
 export const duplicatePathMessage = (path: string) => `${path}: duplicate path.`;
 
