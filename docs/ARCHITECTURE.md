@@ -4,6 +4,9 @@ This is the reference for ownership, dependencies and lifecycle invariants. Keep
 about the current design; individual fixes, benchmark results and work in progress
 belong in change descriptions or investigation reports.
 
+The [engineering specifications](specifications/README.md) connect cross-feature
+behavior and recovery guarantees to implementations and regression tests.
+The [decision records](decisions/README.md) explain why those boundaries exist.
 For commands, use [Development](DEVELOPMENT.md) and [Tests](../test/README.md).
 For wire contracts, use [Agent protocol](agent-protocol.md). Installation and
 recovery procedures live in the [operator guide](content/docs/operations/upgrade-and-rollback.mdx).

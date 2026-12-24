@@ -5,7 +5,9 @@ its embedded API reference, and `docs/api-out` for a standalone ReDoc reference.
 They share dependencies but can be hosted separately. Edit pages in `content/docs`
 and the matching `meta.json` when navigation changes.
 
-Contributor references: [Architecture](ARCHITECTURE.md),
+Contributor references: [Engineering specifications](specifications/README.md),
+[Decision records](decisions/README.md),
+[Architecture](ARCHITECTURE.md),
 [Development](DEVELOPMENT.md), [Tests](../test/README.md),
 [Agent protocol](agent-protocol.md), [CI](CI.md), and
 [release publication](release-publication.md). Keep these references about current
@@ -38,6 +40,11 @@ npm run test:static --prefix docs
 npm run build:api --prefix docs
 npm run test:api --prefix docs
 ```
+
+`validate` also checks repository links and Markdown heading anchors in
+`docs/specifications/` and `docs/decisions/`. Link each new page from its
+section's `README.md`. External URLs and source line numbers are outside
+the check. Run from a full checkout so source links can resolve.
 
 `build:api` renders the committed Rust-generated `schema/public-v1.json`; never edit
 or copy that schema manually. Follow [API generation](DEVELOPMENT.md#api-changes)

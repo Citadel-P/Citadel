@@ -11,12 +11,12 @@
     "types:check": "next typegen && tsc --noEmit",
     "lint": "eslint",
     "lint:api": "redocly lint ../schema/public-v1.json",
-    "validate": "node scripts/validate-content.mjs && node scripts/validate-links.mjs",
+    "validate": "node scripts/validate-content.mjs && node scripts/validate-links.mjs && node scripts/validate-engineering.mjs",
     "validate:api": "node scripts/validate-api-schema.mjs && npm run lint:api",
     "test:static": "node scripts/smoke-static.mjs",
     "test:api": "node scripts/smoke-api-static.mjs",
     "test:analytics": "node --test scripts/analytics.test.mjs",
-    "test:config": "node --test scripts/site-config.test.mjs scripts/validate-links.test.mjs scripts/doc-redirects.test.mjs scripts/analytics-client.test.mjs"
+    "test:config": "node --test scripts/site-config.test.mjs scripts/validate-links.test.mjs scripts/validate-engineering.test.mjs scripts/doc-redirects.test.mjs scripts/analytics-client.test.mjs"
   },
   "dependencies": {
     "cnfast": "0.2.0",
@@ -41,10 +41,16 @@
     "@types/react-dom": "19.3.0",
     "eslint": "9.39.5",
     "eslint-config-next": "16.4.6",
+    "github-slugger": "2.0.0",
+    "mdast-util-to-string": "4.0.0",
     "postcss": "8.5.31",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
     "serve": "14.2.6",
     "tailwindcss": "4.3.3",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "unified": "11.0.5",
+    "unist-util-visit": "5.1.0"
   },
   "overrides": {
     "compression": "1.8.2"

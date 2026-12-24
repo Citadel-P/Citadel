@@ -1,0 +1,53 @@
+# Monitoring and alerting
+
+A live reading, a plotted average and an alert evaluation answer different
+questions. A short spike may be visible in one and absent from another.
+Changing a chart range or display mode must not change rule evaluation.
+
+## From samples to history
+
+- [Telemetry workers](../../src/server/src/workers/statistics/) separate
+  ingestion from bounded, batched writes. Retries and discarded telemetry are
+  accounted for. Operation state and durable alert observations must survive
+  independently of the telemetry queue.
+- Keep source identity when combining samples. Compute network and block I/O
+  changes per source before aggregating. A reset or a new container needs
+  its own baseline. A missing counter cannot establish zero I/O.
+- [History storage](../../src/infrastructure/adapters/src/persistence/postgres/platforms/statistics/)
+  combines recent raw data and sealed summaries. Preserve weights, missing
+  values and counter resets. Keep data needed by pending alert observations.
+  Use coarser summaries only for compatible complete intervals.
+- Current values can be newer than a chart bucket. Missing containers can make
+  Platform totals incomplete. Leave gaps where history is unavailable.
+  The [monitoring guide](../content/docs/operations/platform-monitoring.md)
+  defines display intervals, retention and available views.
+
+## Why an alert might stay quiet
+
+| Signal | Evaluation |
+| --- | --- |
+| CPU, RAM or disk threshold | Count consecutive qualifying evaluations. CPU and RAM use smoothed samples. A below-threshold result resets the count. Chart points are not evaluations. |
+| Multiple matching rules | Select the highest-severity match for the type and resource. Waiting for its required count or cooldown does not promote a lower-severity rule. |
+| Existing incident | An open incident prevents duplicates. Cooldown limits new events and does not schedule reminders. |
+| Host security packages | A fresh positive security count matches. A fresh zero clears the condition. A stale or unknown count produces no security observation, even if ordinary updates are available. |
+| Stale package checks | The timer starts with a recorded successful check. The result becomes stale twelve hours after the earlier of the query and metadata refresh. A host with no recorded check has no deadline. |
+
+The [host update store](../../src/infrastructure/adapters/src/persistence/postgres/alerts/host_updates.rs)
+ignores replays, checks in progress and unavailable results. The
+[host evaluator](../../src/features/alerts/src/host_updates.rs) separates
+freshness from package classification. [Host alert tests](../../src/infrastructure/adapters/tests/platform_inventory_persistence/host_updates.rs)
+cover incident recovery and separate Swarm nodes. Trace [statistics evaluation](../../src/server/src/workers/stats_alerts.rs),
+[persisted incidents](../../src/infrastructure/adapters/tests/alert_persistence.rs)
+and [delivery settings](../content/docs/resources/alert-rules.md) separately.
+Test missing data and counter resets with the [batch persistence suite](../../src/infrastructure/adapters/tests/stats_batch_persistence.rs).
+
+## Container memory
+
+Use the [working set](../content/docs/operations/platform-monitoring.md#container-memory)
+for table values, sorting and alerts. It includes active file cache and excludes
+inactive file cache. The [chart](../../src/frontend/src/features/docker-resources/containers/container-info/stats/memory-usage.tsx)
+defaults to Working set and remembers the viewer's choice of Breakdown.
+[Breakdown calculations](../../src/frontend/src/lib/memory-stats.ts) leave
+incomplete or inconsistent splits unknown. Even with complete counters,
+non-cache memory includes shared memory and kernel charges. A single reading
+cannot establish a heap leak.

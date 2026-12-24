@@ -1,0 +1,67 @@
+# Realtime synchronization
+
+A resource page must converge on the latest state the viewer can read, including
+when the viewer navigates away and back during an update. A successful empty
+collection, a pending read and a failed subscription are distinct states.
+
+## Choose the owner of the data
+
+| Example | Baseline and subsequent updates |
+| --- | --- |
+| [Deployments list](../../src/frontend/src/features/deployments/hooks/useDeploymentsGroup.ts) | The authorized list query supplies rows and capabilities. The scoped group can deliver a collection snapshot and named row events. |
+| [Global Bindings](../../src/server/src/realtime_groups/reader/application.rs) | Joining and relevant changes signal `GlobalBindingsChanged`. The client reads authorized content over HTTP. The signal carries no secret values. |
+| Container statistics | Live observations update the chart. Retained history comes from the statistics store. Gaps in telemetry do not establish an operation or alert outcome. |
+
+For persisted resources, commit the change before publishing a scoped
+notification. The [group reader](../../src/server/src/realtime_groups/reader/)
+builds the viewer's projection. A shared event must never grant the recipient
+access to another actor's data. An invalidation can prompt a read even when no
+row payload is safe to broadcast.
+
+## A list read races with an update
+
+Consider a Deployment list containing A and B. While the browser opens the
+page, B changes. Showing B alone would silently hide A. Installing the old HTTP
+response last could undo the change to B.
+
+1. Derive the query arguments and group name from the same
+   [collection scope](../../src/frontend/src/hooks/useCollectionScope.ts).
+   Wait for stored filters to be ready. Changing a membership filter starts
+   a new scope, even when the user later returns to a previous filter.
+   The `catalog` flag changes the HTTP projection only. It does not select
+   a different realtime group.
+2. [Read the collection](../../src/frontend/src/hooks/useQueryReconciliation.ts).
+   The synchronous `currentRead()` lookup reads the React Query cache and any
+   in-flight promise. It issues no network request. This covers the interval
+   between cache publication and React notifying the component.
+3. [Subscribe](../../src/frontend/src/hooks/useCollectionSubscription.ts) and
+   [reconcile rows](../../src/frontend/src/hooks/useCollectionRows.ts) by ID.
+   Preserve overlapping changes and deletion markers when applying a baseline.
+   Ignore callbacks from a released scope. An authoritative live collection
+   snapshot takes precedence over a late HTTP baseline.
+4. Preserve omitted fields in partial updates where the resource requires it.
+   A capabilities-only cache write must not consume pending row changes.
+   A failed read cannot establish that the collection is empty.
+
+## Losing synchronization
+
+- **Connection or group unavailable.** Core advertises realtime capability.
+  Check current group membership when a mutation settles. The shared query
+  reconciliation path cancels stale reads and invalidates affected queries
+  without an active subscription. A connected socket alone is insufficient.
+- **Slow consumer.** A lagged broadcast receiver forces resynchronization.
+  An oversized group snapshot can instead produce a group capacity error.
+  [Group handling](../../src/server/src/realtime/groups.rs) distinguishes the two.
+  On reconnect, rejoin and reconcile instead of assuming uninterrupted delivery.
+- **Access changes.** [Subscription authorization](../../src/server/src/realtime/subscription.rs)
+  watches the actor's authorization generation. Revocation can close a
+  connection without another resource event. New reads and joins must pass
+  [current authorization](authorization-and-licensing.md).
+
+## Regression coverage
+
+Exercise [row reconciliation](../../src/frontend/src/hooks/useCollectionRows.test.ts)
+and [resource navigation](../../src/frontend/src/lib/context/realtime-resources.test.tsx)
+with overlapping reads, updates, deletes and retries. The
+[server subscription suite](../../src/server/tests/realtime_subscription.rs)
+covers reconnects, capacity, lag, revoked actors and invalidations.

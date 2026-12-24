@@ -1,0 +1,37 @@
+# Architecture and product decisions
+
+Each record explains a choice that affects several features or would be costly
+to reverse. The [specifications](../specifications/README.md) describe what the
+current system guarantees. [Architecture](../ARCHITECTURE.md) defines ownership.
+
+The initial records are retrospective. **Accepted** means the choice is in
+effect in this repository. Evidence links identify the implementation, tests
+or published policy. Trade-offs are a present-day assessment. They do not
+imply that every alternative was prototyped or that a historical vote occurred.
+
+| Record | Decision |
+| --- | --- |
+| [0001](0001-realtime.md) | Reconcile HTTP reads and realtime events in shared code |
+| [0002](0002-execution-boundary.md) | Keep orchestration in Core and execution at the target |
+| [0003](0003-hybrid-cryptography.md) | Separate hybrid signatures from negotiated TLS |
+| [0004](0004-direct-sessions.md) | Bind optional Direct sessions to one physical connection |
+| [0005](0005-durable-operations.md) | Give accepted operations a lifetime independent of the client |
+| [0006](0006-secret-resolution.md) | Resolve external secret values during execution |
+| [0007](0007-generated-contracts.md) | Generate reviewed HTTP models and keep policy in adapters |
+| [0008](0008-workload-health.md) | Report runtime health separately from operation results |
+| [0009](0009-postgresql.md) | Support PostgreSQL 19 for the control plane |
+| [0010](0010-release-compatibility.md) | Target one current Core, Agent and frontend build |
+| [0011](0011-community-capabilities.md) | Preserve established Community capabilities, including backup schedules |
+| [0012](0012-backup-consistency.md) | Define workload backups by storage and consistency boundary |
+
+## Recording a decision
+
+Use the next number and a short filename. Start from the [template](template.md).
+Describe the constraint, chosen behavior, trade-off and evidence. If the
+historical rationale is unknown, say so. Keep proposals in the issue or review
+until adopted. Update this index and the affected specification together.
+
+When a decision changes, add a new record, mark the previous one
+**Superseded by** with a link, and link back from the new record.
+Preserve the earlier reasoning. A routine bug fix, experiment or visual
+preference usually belongs in tests, a design note or a change review.
