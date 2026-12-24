@@ -53,13 +53,19 @@ fn backup_configuration_roundtrips_supported_variants() {
 }
 
 #[test]
-fn queue_contract_matches_accepted_triggers() {
-    for trigger in ["Manual", "Schedule", "Webhook"] {
-        let input: QueueInput = serde_json::from_value(json!({"trigger":trigger})).unwrap();
-        assert_eq!(input.trigger.unwrap().as_str(), trigger);
+fn queue_accepts_only_manual_triggers_but_history_includes_automated_runs() {
+    for body in [
+        json!({}),
+        json!({"trigger":null}),
+        json!({"trigger":"Manual"}),
+    ] {
+        let input: QueueInput = serde_json::from_value(body).unwrap();
+        assert_eq!(input.trigger.unwrap_or_default().as_str(), "Manual");
     }
-    assert!(serde_json::from_value::<QueueInput>(json!({"trigger":"Script"})).is_err());
-    assert!(serde_json::from_value::<BackupRunTrigger>(json!("Script")).is_ok());
+    for trigger in ["Schedule", "Webhook", "Script"] {
+        assert!(serde_json::from_value::<QueueInput>(json!({"trigger":trigger})).is_err());
+        assert!(serde_json::from_value::<BackupRunTrigger>(json!(trigger)).is_ok());
+    }
 }
 
 #[test]

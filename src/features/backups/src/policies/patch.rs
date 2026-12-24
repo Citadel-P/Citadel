@@ -126,7 +126,7 @@ pub fn requires_run_as_check(patch: &Value) -> bool {
     patch.as_object().is_some_and(|fields| {
         fields.iter().any(|(key, value)| match key.as_str() {
             "description" => false,
-            "enabled" => value != &false,
+            "enabled" => value != false,
             "cron" | "timeZone" => !value.is_null(),
             "webhook" => !value.is_null() && value != &json!({"enabled":false}),
             _ => true,
