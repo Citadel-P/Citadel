@@ -1496,7 +1496,7 @@ async fn oversized_catalog_is_scoped_for_initial_join_rejoin_and_growth() {
                     scope: None,
                     rows: vec![GroupRows {
                         target: "FixtureRow",
-                        style: RowStyle::Notification,
+                        style: RowStyle::Notification { announce: true },
                         rows: (0..self.0.load(Ordering::Acquire))
                             .map(|i| json!({"id":i.to_string()}))
                             .collect(),

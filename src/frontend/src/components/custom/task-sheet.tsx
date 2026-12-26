@@ -1,3 +1,5 @@
+import { canManageAlertEvents } from '@/lib/resource-capabilities';
+import { canShowCachedResource } from '@/lib/request-error';
 import { serializeData } from '@/lib/serialize-data';
 import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -256,20 +258,22 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
 }
 
 function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
-  const { data, isLoading } = useRead('getAlertEvent', { id: alertEventId });
+  const { data, isLoading, error } = useRead('getAlertEvent', { id: alertEventId });
   const { liveAlertEvents } = useAlertFeed();
+  const profile = useRead('getCurrentProfile');
   const { mutateAsync: acknowledgeAlertEvents, isPending: isAcknowledging } = useMutate('acknowledgeAlertEvents');
   const { mutateAsync: resolveAlertEvents, isPending: isResolving } = useMutate('resolveAlertEvents');
 
   if (isLoading) return <Loader />;
 
-  const event = data?.data ? (liveAlertEvents[data.data.id] ?? data.data) : undefined;
+  const event = data?.data && canShowCachedResource(error) ? (liveAlertEvents[data.data.id] ?? data.data) : undefined;
   if (!event) {
     return <div className="p-8 text-center text-muted-foreground">Alert event not found.</div>;
   }
 
-  const canAcknowledge = event.status === AlertEventStatus.Active;
-  const canResolve = event.status !== AlertEventStatus.Resolved;
+  const canManage = canManageAlertEvents(profile.data?.data.authorization, event);
+  const canAcknowledge = canManage && event.status === AlertEventStatus.Active;
+  const canResolve = canManage && event.status !== AlertEventStatus.Resolved;
 
   const handleAcknowledge = async () => {
     const input: Ids = { ids: [event.id] };

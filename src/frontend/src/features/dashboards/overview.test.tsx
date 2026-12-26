@@ -1305,3 +1305,28 @@ it('keeps the existing minute fallback while the dashboard subscription is disco
     vi.useRealTimers();
   }
 });
+
+it('opens host security from a platform even with policy checks disabled and no open alert', async () => {
+  const { user } = renderAttention({
+    securityState: 'Disabled',
+    total: 1,
+    security: 1,
+    rows: [
+      {
+        kind: 'Platform',
+        id: 'local',
+        name: 'Host',
+        state: 'Online',
+        reasons: [{ code: 'Host security updates', occurrences: 1, evidence: '3' }],
+      },
+    ],
+  });
+  await user.click(await screen.findByRole('radio', { name: 'Security 1' }));
+  await user.click(await screen.findByRole('button', { name: /Host.*3 host security updates/ }));
+  const drawer = within(await screen.findByRole('dialog', { name: 'Host' }));
+  expect(drawer.getByRole('link', { name: 'Open host updates' })).toHaveAttribute(
+    'href',
+    '/platforms/edit/local#security',
+  );
+  expect(drawer.queryByRole('button', { name: 'Open alert' })).toBeNull();
+});

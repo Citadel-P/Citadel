@@ -13,7 +13,7 @@ vi.mock('@/lib/use-profile-date-time', () => ({
   useProfileDateTimeFormatter: () => (value: unknown) => String(value),
 }));
 
-it('links alert targets and sorts by their displayed names instead of resource paths', async () => {
+it.each([false, true])('links and sorts alert targets by displayed name with canManage=%s', async (canManage) => {
   const items: AlertEventView[] = [
     {
       resourceType: AlertResourceType.Platform,
@@ -46,12 +46,14 @@ it('links alert targets and sorts by their displayed names instead of resource p
   }));
   const { user } = renderCitadel(
     <AlertEventsTable
+      canManage={canManage}
       pagedResult={{ items, totalCount: items.length, page: 1, pageSize: 20 }}
       actions={{}}
       isLoading={false}
     />,
   );
 
+  expect(screen.queryAllByRole('checkbox').length > 0).toBe(canManage);
   expect(screen.getByRole('link', { name: 'Zulu' })).toHaveAttribute('href', '/platforms/edit/resource-0#security');
   expect(screen.getByRole('link', { name: 'Daily backup' })).toHaveAttribute(
     'href',

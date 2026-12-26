@@ -279,5 +279,6 @@ pub struct HostUpdatesSummary {
     pub unavailable: bool,
     pub queried_at: Option<chrono::DateTime<chrono::Utc>>,
     pub refreshed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub security_count: Option<u32>,
     pub total: u32,
 }

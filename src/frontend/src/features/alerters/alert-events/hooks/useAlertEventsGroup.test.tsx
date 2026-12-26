@@ -34,6 +34,83 @@ function AlertEventsProbe() {
 }
 
 describe('useAlertEventsGroup', () => {
+  it('drops alerts for a removed owner from both the bell and the open list', async () => {
+    const fake = new FakeRealtimeConnection();
+    const [removed, retained] = [createAlert(1), createAlert(2)];
+    let items = [removed, retained];
+    server.use(
+      http.get('*/api/v1/alertEvents', () =>
+        HttpResponse.json({ pagedResult: { items, totalCount: items.length, page: 1, pageSize: 5 } }),
+      ),
+    );
+    function List() {
+      const { pagedAlertEvents } = useAlertEventsList();
+      return <span data-testid="page">{pagedAlertEvents?.items.map((event) => event.id).join(',')}</span>;
+    }
+    function Feed() {
+      const live = useAlertEventsGroup();
+      return (
+        <AlertFeedContext value={live}>
+          <span data-testid="bell">{Object.keys(live.liveAlertEvents).join(',')}</span>
+          <List />
+        </AlertFeedContext>
+      );
+    }
+    renderCitadel(<Feed />, {
+      groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: (c) => c.start() },
+    });
+    await waitFor(() => expect(screen.getByTestId('page')).toHaveTextContent(removed.id));
+    await waitFor(() => expect(screen.getByTestId('bell')).toHaveTextContent(removed.id));
+    act(() => fake.emit('AlertEventsUpdated', items));
+    items = [retained];
+    act(() => {
+      fake.emit('AlertEventsUpdated', items, true);
+      fake.emit('UnresolvedAlertCount', { count: 1 });
+    });
+    for (const id of ['bell', 'page']) {
+      await waitFor(() => expect(screen.getByTestId(id)).not.toHaveTextContent(removed.id));
+      expect(screen.getByTestId(id)).toHaveTextContent(retained.id);
+    }
+  });
+
+  it('lets an authorization refresh remove old bell entries when the live window overlaps', async () => {
+    const fake = new FakeRealtimeConnection();
+    const removed = createAlert(1);
+    const retained = createAlert(2);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let requests = 0;
+    server.use(
+      http.get('*/api/v1/alertEvents', async () => {
+        const items = requests++ ? [retained] : [removed, retained];
+        if (items.length === 1) await pending;
+        return HttpResponse.json({ pagedResult: { items, totalCount: items.length, page: 1, pageSize: 5 } });
+      }),
+    );
+    const { queryClient } = renderCitadel(<AlertEventsProbe />, {
+      groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: (c) => c.start() },
+    });
+    await waitFor(() => expect(screen.getByTestId('alert-ids')).toHaveTextContent(removed.id));
+    act(() => {
+      fake.reconnecting();
+      fake.reconnected();
+    });
+    await waitFor(() => expect(requests).toBe(2));
+    act(() => {
+      fake.emit('AlertEventsUpdated', [retained], false);
+      fake.emit('UnresolvedAlertCount', { count: 1 });
+      release();
+    });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(
+      queryClient.getQueryData(['listAlertEvents', { query: { UnresolvedOnly: true, Page: 1, PageSize: 5 } }]),
+    ).toMatchObject({ data: { pagedResult: { totalCount: 1, items: [retained] } } });
+    await waitFor(() => expect(screen.getByTestId('alert-ids')).not.toHaveTextContent(removed.id));
+    expect(screen.getByTestId('alert-ids')).toHaveTextContent(retained.id);
+  });
+
   it('bounds payloads and IDs, replaces replay windows, and keeps an open detail current after eviction', async () => {
     const fake = new FakeRealtimeConnection();
     const first = createAlert(1);

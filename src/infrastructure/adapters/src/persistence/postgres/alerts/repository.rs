@@ -151,6 +151,15 @@ impl AlertRepository for PostgresAlertRepository {
         self.events_require_administrator_impl(ids)
     }
 
+    fn visible_event(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+    ) -> BoxFuture<'_, Result<Option<AlertEvent>, AlertError>> {
+        self.visible_event_impl(actor, administrator, id)
+    }
+
     fn get_event(&self, id: Uuid) -> BoxFuture<'_, Result<AlertEvent, AlertError>> {
         self.get_event_impl(id)
     }

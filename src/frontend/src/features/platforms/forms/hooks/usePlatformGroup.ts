@@ -5,8 +5,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { PlatformView } from '@/api/generated/api.types';
 import { PlatformStatsBatchView } from '@/api/types';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
+import { useQueryClient } from '@tanstack/react-query';
 
 export const usePlatformGroup = (id: string, refetchOnMount = true) => {
+  const client = useQueryClient();
   const args = useMemo(() => ({ id }), [id]);
   const { data, isLoading, error, refetch, isFetching } = useRead('getPlatfom', args, {
     enabled: Boolean(id),
@@ -24,9 +26,15 @@ export const usePlatformGroup = (id: string, refetchOnMount = true) => {
 
   const handlePlatformUpdated = useCallback(
     (updated: PlatformView) => {
-      if (updated.id === id) setPlatform(updated);
+      if (updated.id !== id) return;
+      // PlatformUpdated carries the full authorized detail. A pending HTTP
+      // read must not overwrite the report or reintroduce an earlier count.
+      const queryKey = ['getPlatfom', args];
+      void client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, { data: updated });
+      setPlatform(updated);
     },
-    [id],
+    [args, client, id],
   );
 
   const handlePlatformStatsUpdated = useCallback(

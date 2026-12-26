@@ -1,7 +1,7 @@
 import { additionalOperationFindings, deploymentSecurityPath, FindingList } from '@/components/custom/finding-list';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ArrowUpRight, ChevronDown, CircleCheck, Clock, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, ClipboardList, Clock, Play } from 'lucide-react';
 import {
   ActivityResourceType,
   type RuntimeScanFinding,
@@ -11,7 +11,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { TargetCell, targetPath } from '@/components/custom/common';
-import { statusIconClass } from '@/components/custom/status-tone';
+import { DetailSection } from '@/components/custom/resource-detail';
+import { SecurityCheckSummary } from './security-check-summary';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useMutate } from '@/lib/hooks';
@@ -80,6 +81,7 @@ export function RuntimeFindings({
   platformId,
   canCheck,
   online,
+  children,
 }: {
   runtime: RuntimeScanSummary;
   issues: RuntimeScanFinding[];
@@ -88,6 +90,7 @@ export function RuntimeFindings({
   platformId: string;
   canCheck: boolean;
   online: boolean;
+  children?: ReactNode;
 }) {
   const formatDateTime = useProfileDateTimeFormatter();
   const request = useMutate('scanPlatformWorkloads');
@@ -114,12 +117,6 @@ export function RuntimeFindings({
     deviations === 0 &&
     issues.length === 0 &&
     operations.length === 0;
-  const counts = [
-    online && deviations > 0 && `${deviations} with current deviations`,
-    checked < eligible && `${eligible - checked} awaiting verification`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
   const next = !online
     ? runtime.queued
       ? 'Queued until the platform reconnects'
@@ -133,73 +130,76 @@ export function RuntimeFindings({
           : minutes === 0
             ? 'Check due'
             : `Next run in ${minutes} min`;
-  const scanDetails = (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      {runtime.latest && (
-        <span>
-          Last completed check <Timestamp value={runtime.latest} formatDateTime={formatDateTime} className="text-xs" />
-        </span>
-      )}
-      {runtime.drafts > 0 && <span>{runtime.drafts} not deployed</span>}
-      {runtime.unmanaged !== 0 && (
-        <Link className="table-link" to={`/platforms/${platformId}/containers?unmanaged=true`}>
-          {runtime.unmanaged == null
-            ? 'Unmanaged containers'
-            : `${runtime.unmanaged} unmanaged ${runtime.unmanaged === 1 ? 'container' : 'containers'}`}{' '}
-          outside scan scope
-        </Link>
-      )}
-    </div>
-  );
+  const attention = online && !coverageExpired && deviations > 0;
+  const coverage = `Checked ${checked} of ${eligible} deployed managed workloads.`;
+  const title = clean
+    ? eligible === 1
+      ? 'No findings in 1 managed workload'
+      : `No findings across ${eligible} managed workloads`
+    : eligible === 0
+      ? 'No deployed managed workloads you can view.'
+      : coverageExpired
+        ? 'Some observations have expired. Awaiting current coverage.'
+        : attention
+          ? `${deviations} ${deviations === 1 ? 'workload' : 'workloads'} with current findings`
+          : coverage;
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {clean ? (
-          <div className="flex-1 basis-72 space-y-1">
-            <p className="flex items-center gap-2 text-sm font-medium">
-              <CircleCheck aria-hidden="true" className={cn('size-4 shrink-0', statusIconClass.success)} />
-              {eligible === 1
-                ? 'No findings in 1 managed workload'
-                : `No findings across ${eligible} managed workloads`}
-            </p>
-            {scanDetails}
-          </div>
-        ) : (
-          <div className="space-y-1">
-            <p className="text-sm">
-              {eligible === 0
-                ? 'No deployed managed workloads you can view.'
-                : coverageExpired
-                  ? 'Some observations have expired. Awaiting current coverage.'
-                  : `Checked ${checked} of ${eligible} deployed managed workloads.`}
-            </p>
-            {!coverageExpired && counts && <p className="text-xs text-muted-foreground">{counts}</p>}
-          </div>
+    <DetailSection
+      title="Policy findings"
+      icon={ClipboardList}
+      actions={
+        canCheck && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() => request.mutate({ id: platformId })}>
+            <Play />
+            Run now
+          </Button>
+        )
+      }>
+      <SecurityCheckSummary
+        tone={clean ? 'success' : attention ? 'warning' : pending && online ? 'info' : 'unknown'}
+        title={title}>
+        {attention && <span>{coverage}</span>}
+        {!coverageExpired && checked < eligible && <span>{eligible - checked} awaiting verification</span>}
+        {runtime.latest && (
+          <span>
+            Last completed check{' '}
+            <Timestamp value={runtime.latest} formatDateTime={formatDateTime} className="text-xs" />
+          </span>
         )}
-        {(next || canCheck) && (
-          <div className="flex items-center gap-3">
-            {next && (
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Clock aria-hidden="true" className="size-3" />
-                {next}
-              </p>
-            )}
-            {canCheck && (
-              <Button variant="outline" size="sm" disabled={pending} onClick={() => request.mutate({ id: platformId })}>
-                <Play />
-                Run now
-              </Button>
-            )}
-          </div>
+        {next && (
+          <span className="inline-flex items-center gap-1">
+            <Clock aria-hidden className="size-3.5" />
+            {next}
+          </span>
         )}
-      </div>
+      </SecurityCheckSummary>
+      {(runtime.drafts > 0 || runtime.unmanaged !== 0) && (
+        <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-xs text-muted-foreground">
+          {runtime.drafts > 0 && <span>{runtime.drafts} not deployed</span>}
+          {runtime.unmanaged !== 0 && (
+            <Link
+              className="table-link inline-flex min-h-7 items-center gap-1"
+              to={`/platforms/${platformId}/containers?unmanaged=true`}>
+              {runtime.unmanaged == null
+                ? 'Unmanaged containers'
+                : `${runtime.unmanaged} unmanaged ${runtime.unmanaged === 1 ? 'container' : 'containers'}`}{' '}
+              outside scan scope <ArrowUpRight aria-hidden className="size-3.5" />
+            </Link>
+          )}
+        </div>
+      )}
       {request.error && (
         <p role="alert" className="text-xs text-destructive">
           {requestErrorMessage(request.error)}
         </p>
       )}
       {issues.length > 0 && (
-        <ul className="divide-y border-y">
+        <ul className="divide-y border-y @min-[54rem]:max-h-96 @min-[54rem]:overflow-y-auto">
           {issues.map((row) => {
             const op = operations.find(
               (item) => item.resourceId === row.resourceId && item.resourceType === row.resourceType,
@@ -277,7 +277,7 @@ export function RuntimeFindings({
           Showing 50 workloads. Coverage includes all managed workloads you can view.
         </p>
       )}
-      {!clean && scanDetails}
-    </div>
+      {children}
+    </DetailSection>
   );
 }

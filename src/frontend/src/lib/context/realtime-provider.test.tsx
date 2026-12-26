@@ -584,6 +584,11 @@ describe('RealtimeProvider', () => {
 
   it.each([
     'getPlatformSecurity',
+    'getHostUpdates',
+    'getSwarmNodeAgentCoverage',
+    'getAlertEvent',
+    'listAlertEvents',
+    'getCurrentProfile',
     'getInstanceSecurity',
     'getAgentSetup',
     'getBuildAgentPoolAgentSetup',
@@ -651,6 +656,27 @@ describe('RealtimeProvider', () => {
     act(() => fake.reconnected());
     expect(await screen.findByText('restarted limits')).toBeVisible();
     expect(queryFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('replaces an in-flight host package read when a security count arrives', async () => {
+    const fake = new FakeRealtimeConnection();
+    const first = deferred<string>();
+    const read = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue('new count');
+    render(
+      <RealtimeTestRoot fake={fake}>
+        <GroupSubscriber name="platforms" />
+        <LiveQuerySubscriber queryFn={read} queryKey="getHostUpdates" />
+      </RealtimeTestRoot>,
+    );
+    await screen.findByText('connected');
+    act(() =>
+      fake.emit('PlatformUpdated', {
+        id: 'resource-1',
+        platformDescriptor: { $type: 'Docker', hostUpdates: { securityCount: 2 } },
+      }),
+    );
+    await act(async () => first.resolve('old count'));
+    expect(await screen.findByText('new count')).toBeVisible();
   });
 
   it('refreshes an open override list only when the Platform policy revision advances', async () => {

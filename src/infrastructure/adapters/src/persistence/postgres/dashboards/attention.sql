@@ -59,6 +59,39 @@
     FROM policies p WHERE p.id IN (
         SELECT platformid FROM security_checks UNION SELECT id FROM owners WHERE kind='Platform'
     )
+), host_reports AS (
+    -- Read only the saved observations for visible platforms. The connector
+    -- owns the manager result even when a node projection exists for it.
+    SELECT p.id, (p.platformdescriptor->'hostUpdates')::jsonb AS report, NULL::timestamptz AS heartbeat_expiry
+    FROM owners o JOIN platforms p ON p.id=o.id
+    WHERE o.kind='Platform' AND o.state='Online'
+      AND (p.platformdescriptor->>'$type' IS DISTINCT FROM 'DockerSwarm' OR EXISTS (
+          SELECT FROM swarmnodeprojections n WHERE n.platformid=p.id
+          AND n.dockernodeid=p.platformdescriptor->>'nodeID' AND NOT n.isstale))
+    UNION ALL
+    -- Match NodeCoverageInput::evaluate using the persisted session state.
+    SELECT p.id, r.hostupdates, b.lastheartbeatatutc + interval '2 minutes'
+    FROM owners o JOIN platforms p ON p.id=o.id
+    JOIN swarmnodeprojections n ON n.platformid=p.id AND NOT n.isstale
+    JOIN swarmnoderuntimeprojectionstates r ON r.platformid=n.platformid AND r.dockernodeid=n.dockernodeid
+    JOIN edgeagentbindings b ON b.resourcetype='Platform' AND b.resourceid=p.id
+        AND b.platformid=p.id AND b.dockernodeid=n.dockernodeid AND b.revokedatutc IS NULL
+    WHERE o.kind='Platform' AND o.state='Online' AND p.platformdescriptor->>'$type'='DockerSwarm'
+      AND n.dockernodeid<>p.platformdescriptor->>'nodeID'
+      AND b.connectionstatus='Connected' AND b.protocolversion=$9
+      AND b.lastheartbeatatutc>now()-interval '2 minutes'
+      AND NOT r.isstale AND r.lastsuccessfulreconciliationat IS NOT NULL
+), host_security AS (
+    SELECT id, sum((report->>'securityCount')::bigint) AS pending,
+           min((report->>'queriedAt')::timestamptz) AS checked,
+           least(min(heartbeat_expiry),
+                 min(least((report->>'queriedAt')::timestamptz,(report->>'refreshedAt')::timestamptz)) + interval '6 hours') AS expires
+    FROM host_reports
+    WHERE (report->>'securityCount')::bigint>0
+      AND NOT (report->>'unavailable')::boolean AND NOT (report->>'checking')::boolean
+      AND (report->>'queriedAt')::timestamptz>now()-interval '6 hours'
+      AND (report->>'refreshedAt')::timestamptz>now()-interval '6 hours'
+    GROUP BY id
 ), coverage AS (
     SELECT CASE
         WHEN count(*)=0 THEN CASE WHEN (SELECT bool_and(disabled) FROM security_platforms)
@@ -67,9 +100,9 @@
         WHEN bool_and(state='Current') THEN 'Checked'
         ELSE 'Incomplete' END AS state,
         -- Once coverage is incomplete, only expiring findings change the result.
-        CASE WHEN bool_and(state='Current') THEN min(validuntil)
+        least((SELECT min(expires) FROM host_security), CASE WHEN bool_and(state='Current') THEN min(validuntil)
              ELSE min(validuntil) FILTER (WHERE state='Current' AND has_findings)
-        END AS valid_until
+        END) AS valid_until
     FROM security_checks WHERE state<>'Disabled'
 ), configurable AS (
     SELECT p.id FROM security_platforms p WHERE (SELECT state FROM coverage)='Disabled' AND (
@@ -92,6 +125,9 @@
     SELECT o.kind,o.id,1,3,'Backup '||r.status,r.id,r.completedat,NULL,NULL,NULL,NULL FROM owners o JOIN backuppolicies p ON p.id=o.id AND o.kind='BackupPolicy' AND p.enabled
     CROSS JOIN LATERAL (SELECT id,status,completedat FROM backupruns WHERE backuppolicyid=p.id AND completedat IS NOT NULL AND status<>'Cancelled' ORDER BY completedat DESC,id DESC LIMIT 1) r
     WHERE r.status IN ('Failed','TimedOut','Rejected','Interrupted','SucceededWithWarnings')
+    UNION ALL
+    SELECT 'Platform',id,2,0,'Host security updates',NULL,checked,pending::text,NULL,NULL,NULL
+    FROM host_security
     UNION ALL
     SELECT kind,id,2,CASE WHEN state='Current' THEN 0 ELSE 1 END,
            CASE WHEN state='Current' THEN 'Policy findings' ELSE 'Security check unverified' END,NULL,
@@ -156,7 +192,7 @@
     END
     LEFT JOIN LATERAL (
         SELECT findings,truncated,attemptissue FROM workloadsecuritychecks
-        WHERE r.priority=2 AND id=r.id LIMIT 1
+        WHERE r.code IN ('Policy findings','Security check unverified') AND id=r.id LIMIT 1
     ) sc ON true
     -- Enrich only the authorized page. Do not rank by diagnostic time or
     -- include configuration snapshots in the dashboard response.

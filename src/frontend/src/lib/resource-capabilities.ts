@@ -1,3 +1,12 @@
+import { ResourceType, type CurrentProfileAuthorizationView, type AlertEventView } from '@/api/generated/api.types';
+
+export function canManageAlertEvents(auth?: CurrentProfileAuthorizationView | null, event?: AlertEventView) {
+  return !!(
+    auth?.isAdministrator ||
+    (auth?.writableResourceTypes?.includes(ResourceType.Alert) && event?.resourceType !== 'Updates')
+  );
+}
+
 export type CapabilityKey =
   | 'canRead'
   | 'canWrite'

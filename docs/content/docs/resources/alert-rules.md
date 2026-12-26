@@ -41,6 +41,16 @@ The provider setup below explains where to obtain each destination URL. See
 
 ## Respond to an alert
 
+The built-in **Viewer** role can read alert events for resources the viewer
+can currently open. This applies to **Alerts**, the notification bell and
+dashboard alerts. The bell counts unresolved events, including acknowledged
+ones. Removed resources and instance-wide events have no readable owner
+through this role. Core and Agent update notices require an administrator.
+
+Viewer alone cannot acknowledge or resolve events, inspect or edit alert rules,
+or manage delivery channels. [Other grants](/guides/access-control) can add
+permissions.
+
 1. Open **Alerts**, leave **Unresolved only** enabled, and select the alert type
    in a row to open its details.
 2. Read the affected resource, recorded time, and **Info**. Follow the resource

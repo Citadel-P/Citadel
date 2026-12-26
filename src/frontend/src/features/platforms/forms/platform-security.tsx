@@ -2,12 +2,13 @@ import { PlatformTransport } from './platform-transport';
 import { FindingList } from '@/components/custom/finding-list';
 import { OpenWorkload, RuntimeFindings } from './runtime-findings';
 import { WorkloadOverridesSection, ceilingText } from './workload-overrides';
-import { dockerSecurityOption, HostUpdatesSection, useHostUpdates } from './host-updates';
+import { dockerSecurityOption, HostUpdatesSection, useHostSecurityCount, useHostUpdates } from './host-updates';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Fragment, useContext, useId, useState, type ReactNode } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
+  Box,
   Check,
   LockKeyhole,
   Minus,
@@ -15,6 +16,7 @@ import {
   ClipboardList,
   Cpu,
   MemoryStick,
+  Package,
   ShieldHalf,
   Server,
   Shield,
@@ -41,6 +43,7 @@ import {
 import { useRead, useMutate } from '@/lib/hooks';
 import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { statusBadgeClass } from '@/components/custom/status-tone';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { limitCeilingErrors, ResourceLimitInput, SecurityRuleRow } from './security-fields';
@@ -83,7 +86,7 @@ const modeOptions: DescribedOption<PlatformPolicyMode>[] = [
     value: PlatformPolicyMode.Disabled,
     label: 'Disabled',
     icon: ShieldOff,
-    description: 'Skips configurable rules. Built-in safeguards still apply.',
+    description: 'Pauses configurable rules and resource limits. Built-in safeguards still apply.',
   },
 ];
 
@@ -378,47 +381,11 @@ function Protections({
     <DetailSection
       title="Workload protections"
       icon={ShieldCheck}
-      actions={
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="flex items-center gap-2">
-            <span aria-hidden="true" className="text-xs text-muted-foreground">
-              Policy mode
-            </span>
-            <DescribedSelect
-              value={policy.mode}
-              onValueChange={(mode) => change({ mode })}
-              options={modeOptions}
-              disabled={locked}
-              aria-label="Policy mode"
-              aria-describedby="platform-security-mode-description"
-              className="w-36 shadow-none"
-              contentClassName="w-96"
-              align="end"
-            />
-          </div>
-          <span aria-hidden="true" className="hidden h-5 w-px bg-border sm:block" />
-          <div className="flex flex-wrap items-center gap-2">
-            <span id="security-baseline-label" className="text-xs text-muted-foreground">
-              Baseline
-            </span>
-            {!baseline && <StateBadge value="Custom" tone="neutral" className="font-normal" />}
-            <SegmentedControl
-              aria-labelledby="security-baseline-label"
-              options={baselines}
-              value={baseline}
-              disabled={locked}
-              className="h-(--control-height) p-0.5 *:px-3 *:text-xs"
-              onValueChange={(value) =>
-                change({ protections: [lockedProtection, ...(value === 'strict' ? strict : standard)] })
-              }
-            />
-          </div>
-        </div>
-      }
+      actions={draft && <StateBadge value="Unsaved changes" tone="info" />}
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">Changes apply to subsequent workload operations.</p>
-          {settings.canManage && (
+        settings.canManage && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">Changes apply to subsequent workload operations.</p>
             <div className="flex flex-wrap items-center gap-2">
               {draft && (
                 <Button
@@ -435,17 +402,76 @@ function Protections({
                 Save protections
               </Button>
             </div>
-          )}
-        </div>
+          </div>
+        )
       }>
-      <div className="min-w-0 space-y-3">
-        <p id="platform-security-mode-description" className="sr-only">
-          {selectedMode?.description ?? modeDescription[policy.mode]}
-        </p>
-        {baseline === 'strict' && (
-          <p className="text-xs text-muted-foreground">
-            The Strict baseline also requires a non-root user and a read-only root filesystem.
-          </p>
+      <div className="@container min-w-0 space-y-4">
+        {settings.canManage ? (
+          <div className="grid gap-4 @min-[30rem]:grid-cols-2">
+            <div className="space-y-1.5">
+              <span aria-hidden className="block min-h-5 text-sm font-medium">
+                Policy mode
+              </span>
+              <DescribedSelect
+                value={policy.mode}
+                onValueChange={(mode) => change({ mode })}
+                options={modeOptions}
+                disabled={locked}
+                aria-label="Policy mode"
+                aria-describedby="platform-security-mode-description"
+                className="w-full shadow-none"
+                contentClassName="w-96"
+                align="start"
+              />
+
+              <p id="platform-security-mode-description" className="text-xs leading-relaxed text-muted-foreground">
+                {selectedMode?.description ?? modeDescription[policy.mode]}
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex min-h-5 items-center gap-2">
+                <span id="security-baseline-label" className="text-sm font-medium">
+                  Baseline
+                </span>
+                {!baseline && <StateBadge value="Custom" tone="neutral" className="min-h-5 font-normal" />}
+              </div>
+              <SegmentedControl
+                aria-labelledby="security-baseline-label"
+                options={baselines}
+                value={baseline}
+                disabled={locked}
+                size="form"
+                className="w-full *:flex-1"
+                onValueChange={(value) =>
+                  change({ protections: [lockedProtection, ...(value === 'strict' ? strict : standard)] })
+                }
+              />
+
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {baseline === 'strict'
+                  ? 'The Strict baseline also requires a non-root user and a read-only root filesystem.'
+                  : baseline === 'standard'
+                    ? 'Default rules for host access and container privileges.'
+                    : 'Selecting a baseline replaces your custom rule selection.'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+              <div className="flex items-center gap-2">
+                <dt className="text-muted-foreground">Policy mode</dt>
+                <dd>
+                  <StateBadge value={policy.mode} tone={modeAppearance[policy.mode].badgeTone} />
+                </dd>
+              </div>
+              <div className="flex items-center gap-2">
+                <dt className="text-muted-foreground">Baseline</dt>
+                <dd className="font-medium">{baselines.find(({ value }) => value === baseline)?.label ?? 'Custom'}</dd>
+              </div>
+            </dl>
+            <p className="text-xs text-muted-foreground">{selectedMode?.description ?? modeDescription[policy.mode]}</p>
+          </div>
         )}
         <div className="space-y-2">
           {protectionGroups.map((group) => (
@@ -456,19 +482,20 @@ function Protections({
                 group.rules.filter((rule) => rule === lockedProtection || policy.protections.includes(rule)).length
               }
               total={group.rules.length}
+              inactive={policy.mode === PlatformPolicyMode.Disabled}
               disabled={locked}>
               {group.rules.map((rule) => (
                 <SecurityRuleRow
                   key={rule}
                   label={rules[rule]}
+                  readOnly={!settings.canManage || rule === lockedProtection}
                   description={ruleDescriptions[rule]}
-                  className={cn(
-                    ruleRowClassName,
-                    rule === lockedProtection ? 'bg-muted/40' : 'flex-col items-start gap-2',
-                  )}>
+                  className={cn(ruleRowClassName, rule === lockedProtection && 'bg-muted/40')}>
                   {(id, descriptionId) =>
                     rule === lockedProtection ? (
                       <StateBadge value="Always on" tone="neutral" className="shrink-0 font-normal" />
+                    ) : !settings.canManage ? (
+                      <span className="text-xs font-medium">{policy.protections.includes(rule) ? 'On' : 'Off'}</span>
                     ) : (
                       <Switch
                         id={id}
@@ -502,19 +529,28 @@ function Protections({
             <div className={ruleListClassName}>
               <SecurityRuleRow
                 label="Restrict resource limits"
-                description="Per-container CPU and memory ceilings. Workloads inherit these ceilings by default."
-                className="flex-col items-start gap-2 px-3 py-2.5">
-                {(id, descriptionId) => (
-                  <Switch
-                    id={id}
-                    aria-describedby={descriptionId}
-                    className="shrink-0"
-                    checked={policy.restrictLimits}
-                    onCheckedChange={(restrictLimits) => change({ restrictLimits })}
-                  />
-                )}
+                readOnly={!settings.canManage}
+                description={
+                  !settings.canManage && policy.restrictLimits
+                    ? `Per container · CPU ${ceilingText(policy, 'cpu')} · Memory ${ceilingText(policy, 'memory')}`
+                    : 'Per-container CPU and memory ceilings. Workloads inherit these ceilings by default.'
+                }
+                className="px-3 py-3">
+                {(id, descriptionId) =>
+                  !settings.canManage ? (
+                    <span className="text-xs font-medium">{policy.restrictLimits ? 'On' : 'Off'}</span>
+                  ) : (
+                    <Switch
+                      id={id}
+                      aria-describedby={descriptionId}
+                      className="shrink-0"
+                      checked={policy.restrictLimits}
+                      onCheckedChange={(restrictLimits) => change({ restrictLimits })}
+                    />
+                  )
+                }
               </SecurityRuleRow>
-              {policy.restrictLimits && (
+              {settings.canManage && policy.restrictLimits && (
                 <div className="grid gap-3 border-t bg-muted/20 px-3 py-3 sm:grid-cols-2">
                   <ResourceLimitInput
                     metric="Cpu"
@@ -567,24 +603,39 @@ function ProtectionGroup({
   title,
   enabled,
   total,
+  inactive,
   disabled,
   children,
 }: {
   title: string;
   enabled: number;
   total: number;
+  inactive: boolean;
   disabled: boolean;
   children: ReactNode;
 }) {
   const titleId = useId();
+  const Icon = title === 'Host access' ? Server : Box;
   return (
     <Collapsible role="group" aria-labelledby={titleId} className={ruleListClassName}>
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:border-b data-[state=open]:bg-muted/20">
-        <span id={titleId} className="min-w-0 flex-1">
+      <CollapsibleTrigger className="group flex w-full items-center gap-3 px-3 py-3.5 text-left text-sm hover:bg-muted/30 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:border-b data-[state=open]:bg-muted/20">
+        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span id={titleId} className="min-w-0 flex-1 font-medium">
           {title}
         </span>{' '}
+        <span aria-hidden className="hidden w-20 gap-0.5 @min-[26rem]:flex">
+          {Array.from({ length: total }, (_, index) => (
+            <span
+              key={index}
+              className={cn(
+                'h-1.5 flex-1 rounded-xs',
+                index >= enabled ? 'bg-muted' : inactive ? 'bg-muted-foreground' : 'bg-primary',
+              )}
+            />
+          ))}
+        </span>
         <span className="text-xs text-muted-foreground tabular-nums">
-          {enabled} of {total} on
+          {enabled} of {total} {inactive ? 'selected' : 'on'}
         </span>
         <ChevronDown
           aria-hidden="true"
@@ -622,33 +673,8 @@ function PolicyFindings({
       (op) => !runtimeIssues.some((row) => row.resourceId === op.resourceId && row.resourceType === op.resourceType),
     ) ?? [];
   const count = operations.length;
-  return (
-    <DetailSection
-      title="Policy findings"
-      icon={ClipboardList}
-      actions={
-        findings &&
-        !findings.runtime &&
-        count > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {count}
-            {findings.truncated ? '+' : ''} {count === 1 ? 'workload' : 'workloads'}
-            {' · Current mode is '}
-            {mode}
-          </span>
-        )
-      }>
-      {findings?.runtime && (
-        <RuntimeFindings
-          runtime={findings.runtime}
-          issues={runtimeIssues}
-          operations={findings.items}
-          revision={revision}
-          platformId={platform.id}
-          canCheck={canCheck}
-          online={platform.status === 'Online'}
-        />
-      )}
+  const history = (
+    <>
       {findings?.runtime && count > 0 && (
         <p className="border-t pt-3 text-xs text-muted-foreground">
           Last operation check · May include proposed configuration.
@@ -673,7 +699,7 @@ function PolicyFindings({
           </div>
         </div>
       ) : (
-        <ul className="divide-y">
+        <ul className="divide-y @min-[54rem]:max-h-96 @min-[54rem]:overflow-y-auto">
           {operations.map((row) => (
             <Collapsible asChild key={row.resourceType + row.resourceId}>
               <li className="space-y-1.5 py-2.5 text-sm first:pt-0 last:pb-0">
@@ -732,6 +758,38 @@ function PolicyFindings({
       {findings?.truncated && (
         <p className="text-xs text-muted-foreground">Showing the latest 50 affected workloads.</p>
       )}
+    </>
+  );
+  if (findings?.runtime) {
+    return (
+      <RuntimeFindings
+        runtime={findings.runtime}
+        issues={runtimeIssues}
+        operations={findings.items}
+        revision={revision}
+        platformId={platform.id}
+        canCheck={canCheck}
+        online={platform.status === 'Online'}>
+        {history}
+      </RuntimeFindings>
+    );
+  }
+  return (
+    <DetailSection
+      title="Policy findings"
+      icon={ClipboardList}
+      actions={
+        findings &&
+        count > 0 && (
+          <span className="text-xs text-muted-foreground">
+            {count}
+            {findings.truncated ? '+' : ''} {count === 1 ? 'workload' : 'workloads'}
+            {' · Current mode is '}
+            {mode}
+          </span>
+        )
+      }>
+      {history}
     </DetailSection>
   );
 }
@@ -754,12 +812,40 @@ function usePlatformFindings(id: string) {
 export function PlatformSecurityCount({ resource }: { resource: PlatformView }) {
   const { findings } = usePlatformFindings(resource.id);
   const count = findings?.isSuccess ? findings.data.data.affected : 0;
-  if (!count) return null;
+  const packages = useHostSecurityCount(resource);
+  if (!count && !packages) return null;
+  const policyLabel = `${count === 1 ? 'workload' : 'workloads'} with recorded policy findings`;
+  const packageLabel = `pending host security ${packages === 1 ? 'update' : 'updates'}`;
   return (
-    <Badge variant="secondary" className="tabular-nums">
-      {count}
-      <span className="sr-only"> {count === 1 ? 'workload' : 'workloads'} with recorded policy findings</span>
-    </Badge>
+    <span className="inline-flex items-center gap-1 tabular-nums">
+      {count > 0 && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Badge variant="secondary">
+              {count}
+              <span className="sr-only"> {policyLabel}</span>
+            </Badge>
+          </TooltipTrigger>
+          <TooltipContent>
+            {count} {policyLabel}
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {packages > 0 && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Badge variant="outline" className={statusBadgeClass.warning}>
+              <Package aria-hidden />
+              {packages}
+              <span className="sr-only"> {packageLabel}</span>
+            </Badge>
+          </TooltipTrigger>
+          <TooltipContent>
+            {packages} {packageLabel}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </span>
   );
 }
 
@@ -780,23 +866,34 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
     ? undefined
     : { cpuCores: platform.cpuCount ?? undefined, memoryBytes: platform.memTotal ?? undefined };
   return (
-    <div className="@container space-y-4">
-      <div className="grid items-start gap-4 @min-[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="min-w-0 space-y-4">
-          {findings && settings && (
-            <PolicyFindings
-              platform={platform}
-              canCheck={canCheck}
-              query={findings}
-              revision={settings.revision}
-              mode={settings.policy.mode}
-            />
-          )}
+    <div className="@container">
+      <div className="grid grid-cols-1 items-start gap-(--section-gap) @min-[54rem]:grid-rows-[auto_1fr] @min-[54rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        {findings && settings && (
+          <PolicyFindings
+            platform={platform}
+            canCheck={canCheck}
+            query={findings}
+            revision={settings.revision}
+            mode={settings.policy.mode}
+          />
+        )}
+        <HostUpdatesSection key={platform.id} platform={platform} canCheck={canCheck} updates={hostUpdates} />
+        <div
+          className={cn(
+            'min-w-0 space-y-(--section-gap)',
+            !findings && '@min-[54rem]:col-start-1 @min-[54rem]:row-span-2 @min-[54rem]:row-start-1',
+          )}>
           {query.isLoading ? (
             <Loader />
           ) : settings ? (
             <Fragment key={platform.id}>
-              <Protections platformId={platform.id} settings={settings} swarm={swarm} capacity={capacity} />
+              <Protections
+                key={String(settings.canManage)}
+                platformId={platform.id}
+                settings={settings}
+                swarm={swarm}
+                capacity={capacity}
+              />
               {settings.canManage && (
                 <WorkloadOverridesSection capacity={capacity} platformId={platform.id} swarm={swarm} />
               )}
@@ -807,8 +904,7 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
             </AlertMessage>
           )}
         </div>
-        <div className="min-w-0 space-y-4">
-          <HostUpdatesSection platform={platform} canCheck={canCheck} updates={hostUpdates} />
+        <div className="min-w-0 space-y-(--section-gap)">
           <PlatformTransport platform={platform} />
           <DetailSection
             title="Host & daemon"
@@ -839,9 +935,9 @@ export function PlatformSecurityTab({ platform, canCheck }: { platform: Platform
               }).map(([label, value]) => (
                 <div
                   key={label}
-                  className="grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-center gap-2 py-1.5 first:pt-0 last:pb-0">
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5 first:pt-0 last:pb-0">
                   <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="min-w-0 text-end [overflow-wrap:anywhere]">
+                  <dd className="ml-auto min-w-0 text-end wrap-anywhere">
                     {value === '' ? 'None reported' : (value ?? 'Unknown')}
                   </dd>
                 </div>

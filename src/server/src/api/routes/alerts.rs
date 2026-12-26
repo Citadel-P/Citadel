@@ -531,16 +531,27 @@ async fn get_event(
     h: HeaderMap,
 ) -> HttpResult {
     let p = actor(p, &h)?;
-    auth(
-        &s,
-        &p,
-        ResourceType::Alert,
-        PermissionLevel::Read,
-        Some(id),
+    let Some(event) = result(
+        s.store
+            .visible_event(p.actor_id, p.is_administrator(), id)
+            .await,
         &h,
-    )
-    .await?;
-    let event = result(s.store.get_event(id).await, &h)?;
+    )?
+    else {
+        // Only callers with independent Alert access may distinguish a missing
+        // event from an inaccessible owner. Preserve the update notice guard.
+        auth(
+            &s,
+            &p,
+            ResourceType::Alert,
+            PermissionLevel::Read,
+            Some(id),
+            &h,
+        )
+        .await?;
+        authorize_update_events(&s, &p, &[id], &h).await?;
+        return api_result(Err(ApiError::NotFound), &h);
+    };
     if event.resource_type == "Updates" {
         api_result(
             crate::api::resource_access::require_human_administrator(Some(Extension(p))),

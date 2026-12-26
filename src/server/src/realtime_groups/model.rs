@@ -28,7 +28,10 @@ pub(super) fn consumer_changed(event: &PublishedRuntimeEvent) -> bool {
                 | "ownerChanged"
         ),
         "Build" | "BackupRepository" => {
-            matches!(event.event_kind, "ownerChanged" | "resourceChanged")
+            matches!(
+                event.event_kind,
+                "ownerChanged" | "resourceChanged" | "deleted"
+            )
         }
         _ => false,
     }
@@ -105,6 +108,24 @@ impl Group {
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
         if let Some(dashboard) = &self.dashboard {
             return dashboard.affected_by(event);
+        }
+        // Viewer event history depends on current owners, including archived
+        // resources and workload deletions that also carry a Platform ID.
+        if matches!(self.topic(), Topic::AlertEvents) {
+            return event.resource_type == "Alert"
+                || (event.event_kind == "deleted"
+                    && matches!(
+                        event.resource_type,
+                        "Platform"
+                            | "Deployment"
+                            | "Stack"
+                            | "SwarmService"
+                            | "GitRepository"
+                            | "Build"
+                            | "BuildAgentPool"
+                            | "BackupPolicy"
+                            | "Script"
+                    ));
         }
         if event.resource_type == "PlatformFindings" {
             return matches!(self.topic(), Topic::Platforms);
@@ -468,7 +489,6 @@ impl Group {
             Topic::BuildAgentPool(..) | Topic::BuildAgentPools => {
                 event.resource_type == "BuildAgentPool" && event.affects_resource(self.id())
             }
-            Topic::AlertEvents => event.resource_type == "Alert",
             _ => false,
         }
     }
@@ -528,7 +548,7 @@ pub enum RowStyle {
     DockerResourcePatch(String),
     DaemonPatch(String),
     Activity,
-    Notification,
+    Notification { announce: bool },
     Platforms,
     PlatformPatch(Uuid),
 }
@@ -939,7 +959,7 @@ impl GroupSubscription {
                     RowStyle::Platforms => {
                         events.push(ClientEvent::new("PlatformsDeleted", vec![json!(removed)]))
                     }
-                    RowStyle::Activity | RowStyle::Notification => {}
+                    RowStyle::Activity | RowStyle::Notification { .. } => {}
                     RowStyle::DockerResource => {
                         if let Some(row) = self
                             .tombstones
@@ -1001,8 +1021,8 @@ impl GroupSubscription {
                         }
                         vec![row]
                     }
-                    RowStyle::Notification => {
-                        if initial || previous.contains(id) {
+                    RowStyle::Notification { announce } => {
+                        if !announce || initial || previous.contains(id) {
                             continue;
                         }
                         vec![row]
@@ -1676,7 +1696,7 @@ mod tests {
             rows: vec![GroupRows {
                 target: "AlertEventReceived",
                 rows: ids.iter().map(|id| json!({"id":id})).collect(),
-                style: RowStyle::Notification,
+                style: RowStyle::Notification { announce: true },
             }],
             events: vec![],
         };
@@ -1695,7 +1715,45 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        let mut backfill = snapshot(&["old", "older"]);
+        backfill.rows[0].style = RowStyle::Notification { announce: false };
+        assert!(subscription.apply(backfill, 100).unwrap().is_empty());
+        assert!(
+            subscription
+                .apply(snapshot(&["old", "older"]), 100)
+                .unwrap()
+                .is_empty()
+        );
         assert!(subscription.apply(snapshot(&[]), 100).unwrap().is_empty());
+    }
+
+    #[test]
+    fn alert_feed_rechecks_owner_deletions_only() {
+        let group = Group::parse("alert-events").unwrap();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: Some(Uuid::now_v7()),
+            resource_type: "Deployment",
+            resource_id: Uuid::now_v7(),
+            event_kind: "deleted",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        assert!(group.affected_by(&event));
+        event.platform_id = None;
+        event.resource_type = "Build";
+        assert_eq!(event.changed_build_project(), Some(event.resource_id));
+        assert!(group.affected_by(&event));
+        event.resource_type = "Script";
+        assert_eq!(event.changed_owner("Script"), Some(event.resource_id));
+        assert!(group.affected_by(&event));
+        event.resource_type = "Credential";
+        assert!(!group.affected_by(&event));
+        event.resource_type = "Platform";
+        assert!(group.affected_by(&event));
+        event.event_kind = "runtimeChanged";
+        assert!(!group.affected_by(&event));
     }
     #[test]
     fn alert_rule_activity_follows_committed_alert_invalidations_only() {

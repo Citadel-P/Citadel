@@ -657,6 +657,7 @@ impl ApplicationGroupReader {
             }
             Topic::Activity { .. } => return self.activities(p, g, lease).await,
             Topic::AlertEvents => {
+                let owner_removed = e.is_some_and(|change| change.event_kind == "deleted");
                 let filter = citadel_alerts::AlertEventFilter {
                     tags: vec![],
                     page: 1,
@@ -683,12 +684,18 @@ impl ApplicationGroupReader {
                             .map(serde_json::to_value)
                             .collect::<Result<_, _>>()
                             .map_err(failure)?,
-                        style: RowStyle::Notification,
+                        // History moving into the window after a removal is not new.
+                        style: RowStyle::Notification {
+                            announce: !owner_removed,
+                        },
                     }],
                     events: vec![
                         ClientEvent::new(
                             "AlertEventsUpdated",
-                            vec![serde_json::to_value(events.items).map_err(failure)?],
+                            vec![
+                                serde_json::to_value(events.items).map_err(failure)?,
+                                json!(owner_removed),
+                            ],
                         ),
                         ClientEvent::new(
                             "UnresolvedAlertCount",

@@ -99,6 +99,17 @@ pub(super) async fn verify(
                 2,
                 "only claim and completion should refresh the pool"
             );
+        } else {
+            // Idle is committed just before the completion notification. Wait for
+            // both events so the next subscriber cannot count this completion.
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                for _ in 0..2 {
+                    while changes.recv().await.unwrap().resource_type() != "BuildAgentPool" {}
+                }
+            })
+            .await
+            .expect("an aborted caller still gets a claim and completion");
+            assert_eq!(drain_resource_changes(&mut changes, "BuildAgentPool"), 0);
         }
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {

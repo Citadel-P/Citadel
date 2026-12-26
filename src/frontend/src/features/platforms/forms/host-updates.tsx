@@ -3,17 +3,11 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { DetailSection } from '@/components/custom/resource-detail';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { SecurityCheckSummary } from './security-check-summary';
 import { SearchField } from '@/components/custom/search-field';
-import {
-  ArrowUpRight,
-  ChevronDown,
-  CircleCheck,
-  CircleHelp,
-  Clock,
-  PackageSearch,
-  RefreshCw,
-  TriangleAlert,
-} from 'lucide-react';
+import { ArrowUpRight, ChevronDown, CircleHelp, Package, PackageSearch, RefreshCw, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { ownsErrorFeedback } from '@/lib/action-feedback';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -53,9 +47,44 @@ export function hostUpdateStatus(observation?: HostUpdatesSummary | null, online
   if (online && observation.checking) return 'Checking';
   if (!online || observation.unavailable) return observation.queriedAt ? 'Last known' : 'Unavailable';
   if (!observation.queriedAt || !observation.refreshedAt) return 'Awaiting check';
-  const oldest = Math.min(Date.parse(observation.queriedAt), Date.parse(observation.refreshedAt));
-  if (!Number.isFinite(oldest) || Date.now() - oldest >= freshnessMs) return 'Last known';
+  if (!isCurrent(observation, online)) return 'Last known';
   return observation.total ? `${observation.total} available` : 'Up to date';
+}
+
+// The form owns the subscription so the badge stays current on every tab.
+export function useSwarmHostUpdateChanges(platformId?: string) {
+  const client = useQueryClient();
+  const reconcile = (updatedId: string) => {
+    if (!platformId || updatedId !== platformId) return;
+    for (const resource of ['getSwarmNodeAgentCoverage', 'getHostUpdates']) {
+      const queryKey = [resource, { id: platformId }];
+      void client.cancelQueries({
+        queryKey,
+        fetchStatus: 'fetching',
+        predicate: ({ state }) => state.data === undefined,
+      });
+      void client.invalidateQueries({ queryKey });
+    }
+  };
+  useDockerDaemonGroup(platformId, {
+    onSwarmInventoryUpdated: (inventory) => reconcile(inventory.platformId),
+    onSwarmNodeAgentCoverageChanged: reconcile,
+  });
+}
+
+export function useHostSecurityCount(platform: PlatformView) {
+  const descriptor = platform.platformDescriptor;
+  const swarm = descriptor?.$type === 'DockerSwarm';
+  const cluster = useRead('getSwarmNodeAgentCoverage', { id: platform.id }, { enabled: swarm });
+  const coverage = useCoverageSummary(platform, cluster.data?.data.nodes ?? []);
+  const report = descriptor?.$type === 'Docker' ? descriptor.hostUpdates : undefined;
+  useExpiryClock([expiry(report)]);
+  if (swarm) return cluster.isSuccess ? coverage.securityCount : 0;
+  return isCurrent(report, platform.status === 'Online') ? (report?.securityCount ?? 0) : 0;
+}
+
+function isCurrent(report: HostUpdatesSummary | null | undefined, online: boolean) {
+  return online && !!report && !report.unavailable && !report.checking && expiry(report) > Date.now();
 }
 
 export function useHostUpdates(platform: PlatformView) {
@@ -63,15 +92,6 @@ export function useHostUpdates(platform: PlatformView) {
   const args = { id: platform.id };
   const host = useRead('getHostUpdates', args, { enabled: !swarm });
   const cluster = useRead('getSwarmNodeAgentCoverage', args, { enabled: swarm });
-  const client = useQueryClient();
-  const reconcile = () => {
-    void client.invalidateQueries({ queryKey: ['getSwarmNodeAgentCoverage', args] });
-    void client.invalidateQueries({ queryKey: ['getHostUpdates', args] });
-  };
-  useDockerDaemonGroup(swarm ? platform.id : undefined, {
-    onSwarmInventoryUpdated: reconcile,
-    onSwarmNodeAgentCoverageChanged: reconcile,
-  });
   const observation = host.data?.data;
   useExpiryClock([expiry(observation)]);
   const coverage = useCoverageSummary(platform, cluster.data?.data.nodes ?? []);
@@ -105,7 +125,6 @@ export function HostUpdatesSection({
           <Button
             size="sm"
             variant="outline"
-            className="font-normal"
             disabled={checking || platform.status !== 'Online'}
             onClick={() => refresh.mutate({ id: platform.id })}>
             <RefreshCw className={checking ? 'motion-safe:animate-spin' : undefined} />
@@ -223,36 +242,39 @@ function HostUpdateDetails({
   }
   const stale = status === 'Last known';
   const fresh = !stale && !current.checking && status !== 'Awaiting check';
-  const count = `${current.total} ${current.total === 1 ? 'update' : 'updates'}`;
+  const tone = !fresh
+    ? status === 'Checking'
+      ? 'info'
+      : 'unknown'
+    : current.securityCount
+      ? 'warning'
+      : current.securityCount === 0
+        ? 'success'
+        : 'unknown';
   return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm">
-          <div className="flex items-center gap-2">
-            {fresh ? (
-              current.total ? (
-                `${count} available`
-              ) : (
-                <>
-                  <CircleCheck className={'size-4 ' + statusIconClass.success} aria-hidden="true" />
-                  Up to date
-                </>
-              )
-            ) : (
+    <div className="space-y-4">
+      <SecurityCheckSummary
+        tone={tone}
+        title={
+          <>
+            {!fresh && <StateBadge value={status} tone={stale ? 'unknown' : current.checking ? 'info' : 'queued'} />}
+            {current.queriedAt && (
               <>
-                <StateBadge value={status} tone={stale ? 'unknown' : current.checking ? 'info' : 'queued'} />
-                {current.queriedAt && count}
+                <span>
+                  {fresh && !current.total && current.securityCount === 0
+                    ? 'Up to date'
+                    : securityLabel(current.securityCount)}
+                </span>
+                <HostAlertHelp current={current} fmt={fmt} />
               </>
             )}
-          </div>
-          {current.queriedAt && <HostAlertSummary current={current} fmt={fmt} />}
-        </div>
+          </>
+        }>
+        {fresh && !current.total && current.securityCount == null && <span>0 updates available</span>}
         {current.queriedAt && (
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-            <Clock aria-hidden="true" className="size-3.5" />
-            Last successful check
-            <Timestamp value={current.queriedAt} formatDateTime={fmt} className="text-xs" />
-          </div>
+          <span>
+            Last successful check <Timestamp value={current.queriedAt} formatDateTime={fmt} className="text-xs" />
+          </span>
         )}
         {stale && (
           <p className="text-xs leading-relaxed text-muted-foreground">
@@ -265,66 +287,99 @@ function HostUpdateDetails({
           </p>
         )}
         {stale && online && current.unavailable && <SetupGuide href={guideUrl} />}
-      </div>
-      {current.total > 0 && <PackageList current={current} />}
+      </SecurityCheckSummary>
+      {current.total > 0 && <PackageDisclosure current={current} fresh={fresh} />}
     </div>
   );
 }
 
-function HostAlertSummary({ current, fmt }: { current: HostUpdatesView; fmt: DateTimeFormatter }) {
-  const { securityCount: count, refreshedAt } = current;
+function securityLabel(count?: number | null) {
+  return count == null ? 'Security count unavailable' : `${count} security ${count === 1 ? 'update' : 'updates'}`;
+}
+
+function HostAlertHelp({ current: { refreshedAt }, fmt }: { current: HostUpdatesView; fmt: DateTimeFormatter }) {
   return (
-    <div className="flex items-center gap-1">
-      {count ? (
-        <StateBadge value={`${count} security ${count === 1 ? 'update' : 'updates'}`} tone="warning" />
-      ) : (
-        <span className="text-xs text-muted-foreground">
-          {count === 0 ? '0 security updates' : 'Security count unavailable'}
-        </span>
-      )}
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-6 text-muted-foreground"
-            aria-label="How host update alerts work">
-            <CircleHelp className="size-3.5" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="space-y-2 text-xs leading-relaxed" aria-label="Host update alerts">
-          <p>
-            Only updates marked <strong>Security</strong> by PackageKit count toward the security alert.
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-6 text-muted-foreground"
+          aria-label="How host update alerts work">
+          <CircleHelp className="size-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="space-y-2 text-xs leading-relaxed" aria-label="Host update alerts">
+        <p>
+          Only updates marked <strong>Security</strong> by PackageKit count toward the security alert.
+        </p>
+        <p>
+          Citadel refreshes metadata every 6 hours. If enabled, the stale check alert warns when either the last refresh
+          or the last package check is 12 hours old.
+        </p>
+        {refreshedAt && (
+          <p className="text-muted-foreground">
+            Metadata refreshed <Timestamp value={refreshedAt} formatDateTime={fmt} className="text-xs" />
           </p>
-          <p>
-            Citadel refreshes metadata every 6 hours. If enabled, the stale check alert warns when either the last
-            refresh or the last package check is 12 hours old.
-          </p>
-          {refreshedAt && (
-            <p className="text-muted-foreground">
-              Metadata refreshed <Timestamp value={refreshedAt} formatDateTime={fmt} className="text-xs" />
-            </p>
-          )}
-        </PopoverContent>
-      </Popover>
-    </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
-function PackageList({ current }: { current: HostUpdatesView }) {
+function PackageDisclosure({ current, fresh }: { current: HostUpdatesView; fresh: boolean }) {
+  const hasSecurity = current.packages.some((pkg) => pkg.classification === 'Security');
+  const mixed = hasSecurity && current.packages.some((pkg) => pkg.classification !== 'Security');
+  return (
+    <Collapsible key={hasSecurity ? 'security' : 'other'} defaultOpen={hasSecurity} className="border-t pt-2">
+      <CollapsibleTrigger className="group flex min-h-7 w-full items-center gap-2 rounded-sm text-left text-sm hover:text-primary focus-visible:ring-2 focus-visible:ring-ring">
+        <Package aria-hidden className="size-4 text-muted-foreground" />
+        {current.total} {current.total === 1 ? 'update' : 'updates'} {fresh ? 'available' : 'at last check'}
+        <ChevronDown aria-hidden className="ml-auto size-4 text-muted-foreground group-data-[state=open]:rotate-180" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2">
+        <PackageList current={current} mixed={mixed} />
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+function PackageList({ current, mixed }: { current: HostUpdatesView; mixed: boolean }) {
+  const [filter, setFilter] = useState('security');
   const [search, setSearch] = useState('');
   const term = search.trim().toLowerCase();
-  const packages = current.packages.filter((pkg) =>
-    [pkg.name, pkg.version, pkg.architecture, pkg.classification ?? 'Unclassified'].some((field) =>
-      field.toLowerCase().includes(term),
-    ),
+  const securityOnly = mixed && filter === 'security';
+  const packages = current.packages.filter(
+    (pkg) =>
+      (!securityOnly || pkg.classification === 'Security') &&
+      [pkg.name, pkg.version, pkg.architecture, pkg.classification ?? 'Unclassified'].some((field) =>
+        field.toLowerCase().includes(term),
+      ),
   );
   return (
     <div className="space-y-2">
-      {(current.packages.length > 6 || search.length > 0) && (
-        <SearchField onSearch={setSearch} placeholder="Filter packages…" ariaLabel="Filter displayed packages" />
-      )}
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+        {mixed && (
+          <SegmentedControl
+            aria-label="Package classification"
+            value={filter}
+            onValueChange={setFilter}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'security', label: 'Security only' },
+            ]}
+          />
+        )}
+        {(current.packages.length > 6 || search.length > 0) && (
+          <SearchField
+            className="mb-0 min-w-0 flex-1 basis-40"
+            onSearch={setSearch}
+            placeholder="Filter packages…"
+            ariaLabel="Filter displayed packages"
+          />
+        )}
+      </div>
       {packages.length > 0 ? (
         <ul aria-label="Available packages" className="max-h-64 divide-y overflow-y-auto">
           {packages.map((pkg, index) => (
@@ -360,28 +415,35 @@ function useCoverageSummary(platform: PlatformView, nodes: NodeAgentCoverage[]) 
   useExpiryClock(nodes.map((node) => expiry(node.hostUpdates)));
   const items = nodes.map((node) => {
     const online = platform.status === 'Online' && node.dockerReachable && node.compatible && !node.projectionStale;
-    return { node, online, label: hostUpdateStatus(node.hostUpdates, online) };
+    const security = isCurrent(node.hostUpdates, online) ? node.hostUpdates?.securityCount : undefined;
+    return { node, online, security, label: hostUpdateStatus(node.hostUpdates, online) };
   });
-  const fresh = items.filter(({ label }) => label === 'Up to date' || label.endsWith(' available'));
+  const fresh = items.filter(({ node, online }) => isCurrent(node.hostUpdates, online));
+  const securityCount = fresh.reduce((total, { node }) => total + (node.hostUpdates?.securityCount ?? 0), 0);
   const affected = fresh.filter(({ node }) => (node.hostUpdates?.total ?? 0) > 0).length;
   const status = affected
     ? `${affected} ${affected === 1 ? 'node has' : 'nodes have'} updates`
     : nodes.length > 0 && fresh.length === nodes.length
       ? 'All nodes up to date'
       : 'Update status incomplete';
-  return { items, status, checked: `${fresh.length}/${nodes.length} nodes checked` };
+  const complete = nodes.length > 0 && fresh.length === nodes.length && fresh.every(({ security }) => security != null);
+  return { items, status, securityCount, complete, checked: `${fresh.length}/${nodes.length} nodes checked` };
 }
 
 function ClusterUpdates({
   platform,
   query,
-  coverage: { items, status, checked },
+  coverage: { items, status, checked, securityCount, complete },
 }: {
   platform: PlatformView;
   query: ReturnType<typeof useHostUpdates>['cluster'];
   coverage: ReturnType<typeof useCoverageSummary>;
 }) {
   const [expanded, setExpanded] = useState<string>();
+  const [showAll, setShowAll] = useState(false);
+  const priority = items.filter(({ security }) => security);
+  const ordered = [...priority, ...items.filter(({ security }) => !security)];
+  const visible = showAll ? ordered : ordered.slice(0, 3);
   return (
     <>
       {query.isLoading ? (
@@ -392,22 +454,32 @@ function ClusterUpdates({
         </AlertMessage>
       ) : (
         <>
-          <p className="text-sm">
-            {status} · {checked}
-          </p>
-          <ul className="divide-y">
-            {items.map(({ node, online, label }) => (
+          <SecurityCheckSummary
+            tone={securityCount ? 'warning' : complete ? 'success' : 'unknown'}
+            title={securityCount || complete ? securityLabel(securityCount) : 'Security coverage incomplete'}>
+            <span>
+              {status} · {checked}
+            </span>
+            {!!securityCount && !complete && <span>Security coverage incomplete</span>}
+          </SecurityCheckSummary>
+          <ul className="divide-y border-t @min-[54rem]:max-h-96 @min-[54rem]:overflow-y-auto">
+            {visible.map(({ node, online, label, security }) => (
               <li key={node.dockerNodeId}>
                 <button
                   type="button"
-                  className="group flex w-full items-center gap-2 py-2 text-left text-sm hover:text-primary"
+                  className="group flex w-full flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-sm hover:text-primary"
                   aria-expanded={expanded === node.dockerNodeId}
                   onClick={() => setExpanded(expanded === node.dockerNodeId ? undefined : node.dockerNodeId)}>
-                  <span className="min-w-0 flex-1 truncate">{node.hostname || node.dockerNodeId}</span>
-                  <span className="text-xs text-muted-foreground">{label}</span>
+                  <span className="min-w-0 flex-1 basis-24 truncate font-medium">
+                    {node.hostname || node.dockerNodeId}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    {!!security && <StateBadge tone="warning" value={securityLabel(security)} />}
+                    {label}
+                  </span>
                   <ChevronDown
                     aria-hidden="true"
-                    className="size-3.5 text-muted-foreground group-aria-expanded:rotate-180"
+                    className="ml-auto size-4 text-muted-foreground group-aria-expanded:rotate-180"
                   />
                 </button>
                 {expanded === node.dockerNodeId && (
@@ -418,6 +490,17 @@ function ClusterUpdates({
               </li>
             ))}
           </ul>
+          {items.length > 3 && (
+            <Button
+              type="button"
+              className="w-full"
+              variant="outline"
+              size="sm"
+              aria-expanded={showAll}
+              onClick={() => setShowAll(!showAll)}>
+              {showAll ? 'Show fewer nodes' : `Show all ${items.length} nodes`}
+            </Button>
+          )}
         </>
       )}
     </>

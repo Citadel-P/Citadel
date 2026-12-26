@@ -917,7 +917,7 @@ async fn delete_git_repositories(
     if let Some(hub) = &state.realtime {
         hub.publish_resource_change("Credential", Uuid::nil(), "credentialChanged");
         for id in input.ids {
-            hub.publish_resource_change("GitRepository", id, "ownerChanged");
+            hub.publish_resource_change("GitRepository", id, "deleted");
         }
     }
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
