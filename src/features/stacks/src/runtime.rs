@@ -4,6 +4,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub trait StackRuntime: Send + Sync {
+    fn host_sources(&self) -> Result<&dyn crate::host::HostRuntime, StackError> {
+        Err(StackError::Forbidden)
+    }
     fn apply<'a>(
         &'a self,
         claim: &'a StackOperationClaim,

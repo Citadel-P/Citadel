@@ -204,6 +204,7 @@ export enum StackUpdateBehavior {
 export enum StackSource {
   WebEditor = "WebEditor",
   Git = "Git",
+  Host = "Host",
 }
 
 export enum StackReleaseStatus {
@@ -277,6 +278,9 @@ export enum SpecificPermission {
   ManageCredentials = "ManageCredentials",
   ManagePlatformSecurity = "ManagePlatformSecurity",
   RevealPrivateEnvFiles = "RevealPrivateEnvFiles",
+  HostStackSources = "HostStackSources",
+  ManageHostStackSources = "ManageHostStackSources",
+  DeployHostStack = "DeployHostStack",
 }
 
 export enum SecretProviderType {
@@ -651,6 +655,29 @@ export enum ImageRelationship {
   SavedLocalImage = "SavedLocalImage",
   SavedDigest = "SavedDigest",
   SavedTag = "SavedTag",
+}
+
+export enum HostSourceState {
+  Unchanged = "Unchanged",
+  Changed = "Changed",
+  Missing = "Missing",
+  Invalid = "Invalid",
+  AccessDenied = "AccessDenied",
+  Unavailable = "Unavailable",
+}
+
+export enum HostEnvironment {
+  Default = "Default",
+  Explicit = "Explicit",
+  None = "None",
+}
+
+export enum HostBindChangeKind {
+  Added = "Added",
+  Removed = "Removed",
+  SourceChanged = "SourceChanged",
+  OptionsChanged = "OptionsChanged",
+  Replaced = "Replaced",
 }
 
 export enum HealthStatus {
@@ -1288,6 +1315,7 @@ export enum ActivityEventType {
   StackUpdated = "StackUpdated",
   StackRenamed = "StackRenamed",
   StackDeleted = "StackDeleted",
+  StackUnmanaged = "StackUnmanaged",
   StackStarted = "StackStarted",
   StackStopped = "StackStopped",
   StackPaused = "StackPaused",
@@ -3222,6 +3250,8 @@ export interface CreateStackInput {
   description?: string | null;
   driftPolicy?: StackDriftPolicy | null;
   duplicateSource?: DuplicateSourceInput | null;
+  /** @format uuid */
+  hostReviewId?: string | null;
   name: string;
   /** @format uuid */
   platformId: string;
@@ -4517,6 +4547,30 @@ export interface HistoryPlatformStatSnapshot {
   }[];
 }
 
+export interface HostBindChange {
+  kind: HostBindChangeKind;
+  service: string;
+  target: string;
+}
+
+export interface HostBindView {
+  createHostPath?: boolean | null;
+  directory: boolean;
+  readOnly: boolean;
+  service: string;
+  target: string;
+}
+
+export interface HostComparisonView {
+  automaticMembership: boolean;
+  bindChanges: HostBindChange[];
+  bindSourcesChanged: boolean;
+  binds: HostBindView[];
+  changedFiles: string[];
+  deploymentAuthorized: boolean;
+  selection: HostSelection;
+}
+
 export interface HostPackageView {
   architecture: string;
   classification?: string | null;
@@ -4527,6 +4581,44 @@ export interface HostPackageView {
 export interface HostPortBinding {
   hostIP?: string | null;
   hostPort?: string | null;
+}
+
+export interface HostProjectView {
+  directory: string;
+  files: string[];
+}
+
+export interface HostProjectsInput {
+  rootId: string;
+  selection?: StackSpec | null;
+}
+
+export interface HostProjectsView {
+  binds: HostBindView[];
+  candidates: HostProjectView[];
+  incomplete: boolean;
+  /** @format uuid */
+  linkReviewId?: string | null;
+}
+
+export interface HostRootView {
+  canDeploy: boolean;
+  canEdit: boolean;
+  canLink: boolean;
+  id: string;
+}
+
+export interface HostSelection {
+  composePaths: string[];
+  destroyBeforeDeploy: boolean;
+  envFilePaths: string[];
+  envMode: HostEnvironment;
+  profiles: string[];
+  projectDirectory: string;
+  projectName: string;
+  rootId: string;
+  /** Omit for the first Compose file's parent. Use "." for the project root. */
+  workingDirectory?: string | null;
 }
 
 export interface HostUpdatesSummary {
@@ -7050,6 +7142,10 @@ export type PublicActivityEventInfo =
       stack: StackActivitySnapshot;
     }
   | {
+      $type: "StackUnmanaged";
+      stack: StackActivitySnapshot;
+    }
+  | {
       $type: "StackStarted";
       containerIds: string[];
     }
@@ -8598,6 +8694,8 @@ export interface StackCapabilities {
   canPull: boolean;
   canRead: boolean;
   canRevealPrivateEnvFiles: boolean;
+  canReviewHostSource: boolean;
+  canUnmanage: boolean;
   canViewLogs: boolean;
   canViewReleases: boolean;
   canViewResourceBindings: boolean;
@@ -8797,6 +8895,9 @@ export interface StackServiceHistory {
 }
 
 export type StackSpec =
+  | (HostSelection & {
+      $type: "Host";
+    })
   | (StackSpecCommon & {
       composeFile: string;
       updateBehavior?: StackUpdateBehavior;
@@ -8834,6 +8935,9 @@ export interface StackSpecCommon {
 }
 
 export type StackSpecView =
+  | {
+      $type: "Host";
+    }
   | (StackSpecCommon & {
       composeFile: string;
       updateBehavior: StackUpdateBehavior;
@@ -8868,6 +8972,12 @@ export interface StackStreamItem {
 }
 
 export type StackUpdateState =
+  | {
+      $type: "Host";
+      /** @format date-time */
+      lastSuccessfulCheck?: string | null;
+      sourceState: HostSourceState;
+    }
   | {
       $type: "WebEditor";
       recreateStackOnNewImageState: RecreateStackOnNewImageState;
@@ -9709,6 +9819,12 @@ export type TestSecretProviderInput =
       material: CredentialMaterial;
       vaultScope?: ProviderSettings | null;
     };
+
+export interface UnmanageStackInput {
+  projectName: string;
+  /** @format int64 */
+  rowVersion: number;
+}
 
 export interface UpdateBackupPolicyInput {
   alertOnFailure?: boolean | null;
@@ -18080,6 +18196,66 @@ export class Api<
      * No description
      *
      * @tags Platforms
+     * @name ReviewHostStackProjects
+     * @summary Discover or review an unlinked Host project
+     * @request POST:/api/v1/platforms/{platformId}/host-stack-projects
+     * @secure
+     * @response `200` `HostProjectsView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostStackProjects: (
+      platformId: string,
+      data: HostProjectsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostProjectsView, ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-projects`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name GetHostStackRoots
+     * @summary List eligible Host Stack roots
+     * @request GET:/api/v1/platforms/{platformId}/host-stack-roots
+     * @secure
+     * @response `200` `(HostRootView)[]` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getHostStackRoots: (platformId: string, params: RequestParams = {}) =>
+      this.request<HostRootView[], ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-roots`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
      * @name GetSwarmOverview
      * @summary Get Swarm inventory health and quorum
      * @request GET:/api/v1/platforms/{platformId}/swarm
@@ -22737,6 +22913,33 @@ export class Api<
      * No description
      *
      * @tags Stacks
+     * @name ReviewHostStackSource
+     * @summary Compare selected Host files with the link baseline
+     * @request POST:/api/v1/stacks/{stackId}/host-source/review
+     * @secure
+     * @response `200` `HostComparisonView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostStackSource: (stackId: string, params: RequestParams = {}) =>
+      this.request<HostComparisonView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/review`,
+        method: "POST",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
      * @name ReconcileStack
      * @summary Reconcile safe Stack drift
      * @request POST:/api/v1/stacks/{stackId}/reconcile
@@ -22890,6 +23093,38 @@ export class Api<
         secure: true,
         type: ContentType.Json,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name UnmanageHostStack
+     * @summary Remove a Host Stack link without changing Docker or files
+     * @request POST:/api/v1/stacks/{stackId}/unmanage
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    unmanageHostStack: (
+      stackId: string,
+      data: UnmanageStackInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/unmanage`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 

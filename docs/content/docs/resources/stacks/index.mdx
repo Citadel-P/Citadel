@@ -141,9 +141,11 @@ project name can also change which named volumes Compose uses.
 | --- | --- |
 | [Web Editor](/resources/stacks/web-editor) | You want to store and edit Compose content in Citadel |
 | [Git](/resources/stacks/git) | Your Compose files belong in a versioned repository |
+| [Host](/resources/stacks/host) | You want to link files before a Local project has Docker resources |
 
-Both sources support Standalone and Swarm Platforms. Source selection controls
-where Citadel gets the configuration; the Platform determines how it deploys it.
+Web Editor and Git support Standalone and Swarm Platforms. [Host](/resources/stacks/host)
+supports read-only comparison on native Local Linux with Docker Standalone.
+Deployment and lifecycle instructions on this page apply to Web Editor and Git.
 
 ## Choose the deployment target
 

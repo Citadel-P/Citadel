@@ -242,7 +242,8 @@ and replace affected secrets and MFA factors.
    each older backup or checkpoint paired with its own key.
 2. Finish any managed update. Stop Core and all other database writers. Leave
    PostgreSQL running. Allow space for a transaction that rewrites all protected
-   fields, including retained Stack revisions, and the resulting PostgreSQL WAL.
+   fields, including retained Stack revisions, Host link baselines and pending
+   Host reviews, and the resulting PostgreSQL WAL.
 3. Generate a new random key in a private directory outside the installation.
    Preserve both keys until you have tested the result. For the standard Compose
    installation, run the following from the directory containing the Compose file.

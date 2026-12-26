@@ -37,6 +37,11 @@ impl StackService {
         if input.platform_id.is_nil() {
             return Err(validation("A Platform must be selected."));
         }
+        if input.stack_source == crate::StackSource::Host {
+            return Err(validation(
+                "Link a Host project with a fresh source review.",
+            ));
+        }
         if input.stack_source != input.spec.source() {
             return Err(validation(
                 "Stack source and specification type must match.",
@@ -83,6 +88,9 @@ impl StackService {
             normalize_description(description)?;
         }
         let current = self.store.get_authorized(actor, administrator, id).await?;
+        if current.stack_source == crate::StackSource::Host {
+            return Err(validation("Host changes require a source review."));
+        }
         if input
             .spec
             .as_ref()

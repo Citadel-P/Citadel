@@ -63,6 +63,9 @@ impl PostgresBackupSourcePlanner {
         cancellation: &tokio_util::sync::CancellationToken,
     ) -> Result<Vec<String>, BackupError> {
         match spec {
+            StackSpec::Host(_) => Err(BackupError::Validation(
+                "Host sources cannot be materialized as managed backup files.".into(),
+            )),
             StackSpec::WebEditor { compose_file, .. } => Ok(vec![compose_file.clone()]),
             StackSpec::Git {
                 git_repo_id,

@@ -1,5 +1,7 @@
 #[path = "stacks_http/contracts.rs"]
 mod contracts;
+#[path = "stacks_http/host.rs"]
+mod host;
 #[path = "support/tag_filters.rs"]
 mod tag_filters;
 use axum::{
@@ -96,6 +98,9 @@ struct CompletingStackRuntime {
 }
 
 impl StackRuntime for CompletingStackRuntime {
+    fn host_sources(&self) -> Result<&dyn citadel_stacks::host::HostRuntime, StackError> {
+        Ok(self)
+    }
     fn apply<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -557,6 +562,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         roles: vec!["Admin".to_owned()],
     };
 
+    host::verify(&app, &pool, &admin, &runtime).await;
     preflight::verify(&app, &pool, &admin, swarm_platform_id).await;
     capabilities::verify(&app, &pool, &admin).await;
     import_authorization::verify(

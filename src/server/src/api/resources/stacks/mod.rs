@@ -1,4 +1,5 @@
 pub mod capabilities;
+pub mod host;
 pub mod requests;
 pub mod spec;
 pub mod views;

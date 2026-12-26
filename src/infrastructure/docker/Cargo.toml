@@ -44,7 +44,7 @@ citadel-runtime = { path = "../runtime" }
 zbus = { version = "=5.13.2", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix.workspace = true
+rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

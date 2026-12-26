@@ -401,6 +401,9 @@ const fn resource_label(resource: ResourceType) -> &'static str {
 
 const fn permission_name(permission: SpecificPermission) -> &'static str {
     match permission {
+        SpecificPermission::HostStackSources => "HostStackSources",
+        SpecificPermission::ManageHostStackSources => "ManageHostStackSources",
+        SpecificPermission::DeployHostStack => "DeployHostStack",
         SpecificPermission::RevealPrivateEnvFiles => "RevealPrivateEnvFiles",
         SpecificPermission::Logs => "Logs",
         SpecificPermission::Inspect => "Inspect",
@@ -421,6 +424,9 @@ const fn permission_name(permission: SpecificPermission) -> &'static str {
 
 const fn specific_permission_label(permission: SpecificPermission) -> &'static str {
     match permission {
+        SpecificPermission::HostStackSources => "View host Stack sources",
+        SpecificPermission::ManageHostStackSources => "Manage host Stack sources",
+        SpecificPermission::DeployHostStack => "Deploy host Stacks",
         SpecificPermission::RevealPrivateEnvFiles => "Reveal private env files",
         SpecificPermission::ResourceBindings => "Resource Bindings",
         SpecificPermission::ManagePlatformSecurity => "Manage Platform security",

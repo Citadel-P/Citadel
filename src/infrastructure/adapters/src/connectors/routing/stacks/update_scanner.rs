@@ -467,7 +467,12 @@ impl StackUpdateRuntime {
             }
             | StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state,
-            }) = &stack.stack_update_state;
+            }) = &stack.stack_update_state
+            else {
+                return Err(StackError::Validation(
+                    "Host Stacks do not support image update checks.".into(),
+                ));
+            };
             let prior = &recreate_stack_on_new_image_state.auto_update_states;
             let mut content_changes = BTreeMap::new();
             for check in &checks {
@@ -619,7 +624,12 @@ pub(crate) async fn stack_image_checks(
     }
     | StackSpec::WebEditor {
         update_behavior, ..
-    }) = spec;
+    }) = spec
+    else {
+        return Err(StackError::Validation(
+            "Host Stacks do not support image update checks.".into(),
+        ));
+    };
     if scheduled && *update_behavior == citadel_stacks::StackUpdateBehavior::Disabled {
         return Ok(Vec::new());
     }
@@ -639,6 +649,11 @@ pub(crate) async fn applied_compose_files(
     cancel: &CancellationToken,
 ) -> Result<Vec<String>, StackError> {
     let files = match spec {
+        StackSpec::Host(_) => {
+            return Err(StackError::Validation(
+                "Host Stacks do not support image update checks.".into(),
+            ));
+        }
         StackSpec::WebEditor { compose_file, .. } => vec![compose_file.clone()],
         StackSpec::Git {
             git_repo_id,

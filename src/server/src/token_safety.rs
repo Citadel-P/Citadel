@@ -37,7 +37,10 @@ pub(crate) fn authorize_http(auth: &AuthenticatedBearer, path: &str) -> Result<(
 }
 
 pub(crate) fn secret_operation(lower_path: &str) -> bool {
-    starts_with_segments(lower_path, "/api/v1/resourcebindings/secrets")
+    lower_path.contains("/host-stack-")
+        || lower_path.contains("/host-source/")
+        || lower_path.ends_with("/unmanage")
+        || starts_with_segments(lower_path, "/api/v1/resourcebindings/secrets")
         || starts_with_segments(lower_path, "/api/v1/credentials/secret-provider")
 }
 

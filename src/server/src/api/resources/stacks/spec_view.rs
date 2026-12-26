@@ -4,6 +4,8 @@ use uuid::Uuid;
 // Public specification preserves the native shape while excluding webhook credentials.
 #[allow(clippy::large_enum_variant)]
 pub enum StackSpecView {
+    // Selectors require a separate Platform source authorization.
+    Host,
     WebEditor {
         #[serde(rename = "composeFile")]
         compose_file: String,
@@ -51,6 +53,7 @@ pub enum StackSpecView {
 impl From<citadel_stacks::StackSpec> for StackSpecView {
     fn from(value: citadel_stacks::StackSpec) -> Self {
         match value {
+            citadel_stacks::StackSpec::Host(_) => Self::Host,
             citadel_stacks::StackSpec::WebEditor {
                 compose_file,
                 update_behavior,

@@ -111,6 +111,7 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
         platform_type: citadel_platforms::PlatformKind::Docker,
         platform_id: Some(Uuid::now_v7()),
         has_copied_storage: false,
+        host_source_access: Default::default(),
         version: Some("1".to_owned()),
         spec: Some(StackSpec::WebEditor {
             compose_file: "services:\n  api:\n    image: nginx\n".to_owned(),

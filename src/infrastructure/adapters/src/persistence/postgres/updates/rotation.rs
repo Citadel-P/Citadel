@@ -40,7 +40,8 @@ pub async fn rotate_encryption_key(
          public.oidcproviders, public.mfasetupsessions, public.usermfasettings,
          public.alertchannels, public.scripts, public.backuppolicies, public.buildprojects,
          public.gitrepositories, public.stackreleases, public.stacks, public.swarmservices,
-         public.stackfilerevisions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+         public.stackfilerevisions, public.hoststacklinks, public.hoststackreviews
+         IN SHARE ROW EXCLUSIVE MODE NOWAIT",
     )
     .execute(&mut *tx)
     .await
@@ -148,6 +149,12 @@ pub(super) async fn replace(
         }
         16 => {
             "UPDATE public.swarmservices SET lastappliedspec=jsonb_set(lastappliedspec, '{Webhook,Secret}', to_jsonb(batch.sealed), false) FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        17 => {
+            "UPDATE public.hoststacklinks SET sealedbaseline=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE stackid=batch.row_id"
+        }
+        18 => {
+            "UPDATE public.hoststackreviews SET sealedevidence=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
         }
         _ => return Err(failed()),
     };

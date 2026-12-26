@@ -72,7 +72,10 @@ pub(crate) fn stack_images(state: &citadel_stacks::StackUpdateState) -> Verified
     }
     | citadel_stacks::StackUpdateState::WebEditor {
         recreate_stack_on_new_image_state,
-    }) = state;
+    }) = state
+    else {
+        return VerifiedUpdate::StackImages(Vec::new());
+    };
     VerifiedUpdate::StackImages(
         recreate_stack_on_new_image_state
             .auto_update_states

@@ -79,6 +79,11 @@ const SERVICE_ACCOUNT: &[(SpecificPermission, PermissionLevel)] = &[
 
 const PLATFORM: &[(SpecificPermission, PermissionLevel)] = &[
     (
+        SpecificPermission::ManageHostStackSources,
+        PermissionLevel::Write,
+    ),
+    (SpecificPermission::HostStackSources, PermissionLevel::Read),
+    (
         SpecificPermission::ManagePlatformSecurity,
         PermissionLevel::Write,
     ),
@@ -108,6 +113,10 @@ const SWARM_SERVICE: &[(SpecificPermission, PermissionLevel)] = &[
 ];
 
 const STACK: &[(SpecificPermission, PermissionLevel)] = &[
+    (
+        SpecificPermission::DeployHostStack,
+        PermissionLevel::Execute,
+    ),
     (SpecificPermission::Apply, PermissionLevel::Read),
     (SpecificPermission::Terminal, PermissionLevel::Read),
     (SpecificPermission::Pull, PermissionLevel::Read),

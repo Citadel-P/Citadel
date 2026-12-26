@@ -9,6 +9,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateStackInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_review_id: Option<Uuid>,
     pub name: String,
     pub platform_id: Uuid,
     pub description: Option<String>,
@@ -28,6 +30,7 @@ pub struct CreateStackInput {
 impl From<citadel_stacks::CreateStack> for CreateStackInput {
     fn from(value: citadel_stacks::CreateStack) -> Self {
         Self {
+            host_review_id: None,
             name: value.name,
             platform_id: value.platform_id,
             description: value.description,

@@ -2,6 +2,8 @@
 pub(crate) mod config_files;
 mod engine_access;
 mod environment;
+#[cfg(target_os = "linux")]
+pub mod host_mounts;
 mod source_access;
 pub use engine_access::{exposes_socket, swarm_volume_mount};
 mod protections;

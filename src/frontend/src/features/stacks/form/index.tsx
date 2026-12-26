@@ -1,11 +1,7 @@
+import { HostSourcePanel } from './host-source';
 import { StackSummary } from './stack-summary';
-import {
-  WorkloadStatus,
-  WorkloadDiagnostics,
-  bindingsTab,
-  workloadConfigTab,
-} from '@/components/custom/workload-form-parts';
-import { activitiesTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
+import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadContainerHealthCard } from '@/features/workload-health/card';
@@ -112,19 +108,35 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       PrimaryAction: StackActions.deployToggle,
       ActionButtons: resourceActions(StackActions, ['checkUpdates']),
       Tags: resourceTags('Stack'),
-      SecondaryActions: ({ resource }: { resource: StackView }) => (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
-          <StackActions.checkUpdates resource={resource} />
-        </div>
-      ),
+      SecondaryActions: ({ resource }: { resource: StackView }) =>
+        resource.stackSource === StackSource.Host ? null : (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
+            <StackActions.checkUpdates resource={resource} />
+          </div>
+        ),
     },
     SubHeader: ({ resource }: { resource: StackView }) => {
       return <StackSubHeader latestActivity={resource.latestActivityView ?? null} stack={resource} />;
     },
-    TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="Stack" />,
+    TabActions: ({ resource }) =>
+      resource.stackSource === StackSource.Host ? null : <WorkloadDiagnostics resource={resource} kind="Stack" />,
     Tabs: [
-      workloadConfigTab(StackForm),
+      configTab<StackView>(({ resource, ...props }) =>
+        resource.stackSource === StackSource.Host ? (
+          <HostSourcePanel
+            key={[
+              resource.id,
+              resource.rowVersion,
+              resource.capabilities?.canReviewHostSource,
+              resource.capabilities?.canUnmanage,
+            ].join('-')}
+            stack={resource}
+          />
+        ) : (
+          <StackForm {...props} bindingNotice={!!resource.bindingStatus} />
+        ),
+      ),
       {
         label: 'Services',
         Icon: Boxes,
@@ -136,7 +148,8 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       {
         label: 'Releases',
         Icon: History,
-        disabled: (resource: StackView): boolean => !hasCapability(resource, 'canViewReleases'),
+        disabled: (resource: StackView): boolean =>
+          resource.stackSource === StackSource.Host || !hasCapability(resource, 'canViewReleases'),
         Content: ({ resource }: { resource: StackView }) => {
           return <StackReleasesTab stack={resource} />;
         },
@@ -155,9 +168,13 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
   return (
     <>
       <StackLatestActivity latestActivity={latestActivity} stack={stack} />
-      <WorkloadBindingNotice resource={stack} />
-      <StackUpdateNotice stack={stack} />
-      <StackDriftPanel stack={stack} />
+      {stack.stackSource !== StackSource.Host && (
+        <>
+          <WorkloadBindingNotice resource={stack} />
+          <StackUpdateNotice stack={stack} />
+          <StackDriftPanel stack={stack} />
+        </>
+      )}
     </>
   );
 };

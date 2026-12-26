@@ -122,6 +122,19 @@ pub(super) fn map_stack(
             .map_err(storage)?,
             platform_id: Some(row.try_get("platformid").map_err(storage)?),
             has_copied_storage: row.try_get("has_copied_storage").map_err(storage)?,
+            host_source_access: if let Some(level) = row.try_get("host_level").map_err(storage)? {
+                let platform = decode_permission(
+                    row.try_get("permission_administrator").map_err(storage)?,
+                    level,
+                    row.try_get("host_specific").map_err(storage)?,
+                )?;
+                citadel_stacks::host::HostSourceAccess {
+                    review: platform.allows(policy::HostStackSources::REQUIREMENT),
+                    manage: platform.allows(policy::ManageHostStackSources::REQUIREMENT),
+                }
+            } else {
+                Default::default()
+            },
             version: Some(row.try_get("version").map_err(storage)?),
             spec: row
                 .try_get::<Option<Value>, _>("spec")
@@ -196,6 +209,11 @@ pub(super) fn map_release(key: Protector<'_>, row: PgRow) -> Result<StackRelease
     })
 }
 pub(super) fn ensure_idle(row: &PgRow) -> Result<(), StackError> {
+    if row.try_get::<&str, _>("stacksource").map_err(storage)? == "Host" {
+        return Err(StackError::Validation(
+            "Use the reviewed Host operation. To detach this Stack, use Stop managing.".into(),
+        ));
+    }
     if row
         .try_get::<Option<String>, _>("controlstate")
         .map_err(storage)?
@@ -212,6 +230,7 @@ pub(super) fn parse_stack_source(value: &str) -> Result<StackSource, StackError>
     match value {
         "WebEditor" => Ok(StackSource::WebEditor),
         "Git" => Ok(StackSource::Git),
+        "Host" => Ok(StackSource::Host),
         _ => Err(StackError::Storage(format!(
             "invalid Stack source '{value}'"
         ))),

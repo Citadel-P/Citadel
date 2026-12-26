@@ -199,9 +199,11 @@ describe('Stack update status', () => {
   });
 });
 
-const createStack = (stackUpdateState: StackView['stackUpdateState']): StackView => ({ stackUpdateState }) as StackView;
+type ImageTrackingState = Exclude<StackView['stackUpdateState'], { $type: 'Host' }>;
+const createStack = (stackUpdateState: ImageTrackingState) =>
+  ({ stackUpdateState }) as StackView & { stackUpdateState: ImageTrackingState };
 
-const createGitStack = (remoteCommitSha: string | null): StackView =>
+const createGitStack = (remoteCommitSha: string | null) =>
   createStack({
     $type: 'Git',
     recreateStackOnNewImageState: { autoUpdateStates: [] },

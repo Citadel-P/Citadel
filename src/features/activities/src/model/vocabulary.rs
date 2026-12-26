@@ -146,6 +146,7 @@ database_string_enum! {
         StackUpdated,
         StackRenamed,
         StackDeleted,
+        StackUnmanaged,
         StackStarted,
         StackStopped,
         StackPaused,
@@ -324,6 +325,7 @@ impl ActivityEventType {
             | Self::StackUpdated
             | Self::StackRenamed
             | Self::StackDeleted
+            | Self::StackUnmanaged
             | Self::StackStarted
             | Self::StackStopped
             | Self::StackPaused

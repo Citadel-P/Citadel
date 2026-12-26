@@ -100,9 +100,52 @@ pub(super) async fn process_credentials(
                 .execute(&mut **tx)
                 .await
                 .map_err(|_| failed())?;
-            return process_stack_revisions(tx, protector, replacement, cancellation).await;
+            process_stack_revisions(tx, protector, replacement, cancellation).await?;
+            return process_host_sources(tx, protector, replacement, cancellation).await;
         }
     }
+}
+
+// A single encrypted Host capture can contain an entire project. Stream
+// one at a time in the same snapshot as the other protected Stack fields.
+async fn process_host_sources(
+    tx: &mut Transaction<'_, Postgres>,
+    protector: &AesGcmSecretProtector,
+    replacement: Option<&AesGcmSecretProtector>,
+    cancellation: &CancellationToken,
+) -> Result<(), UpdateError> {
+    sqlx::query(
+        "DECLARE host_envelopes NO SCROLL CURSOR FOR
+         SELECT 17, stackid, sealedbaseline FROM public.hoststacklinks
+         UNION ALL SELECT 18, id, sealedevidence FROM public.hoststackreviews",
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(|_| failed())?;
+    loop {
+        if cancellation.is_cancelled() {
+            return Err(UpdateError::Cancelled);
+        }
+        let Some((kind, id, envelope)) =
+            sqlx::query_as::<_, (i32, Uuid, String)>("FETCH FORWARD 1 FROM host_envelopes")
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|_| failed())?
+        else {
+            break;
+        };
+        let plaintext = protector.unprotect(&envelope).map_err(|_| failed())?;
+        serde_json::from_slice::<serde::de::IgnoredAny>(&plaintext).map_err(|_| failed())?;
+        if let Some(next) = replacement {
+            let sealed = next.protect(&plaintext).map_err(|_| failed())?;
+            super::rotation::replace(tx, kind, vec![(id, sealed)]).await?;
+        }
+    }
+    sqlx::query("CLOSE host_envelopes")
+        .execute(&mut **tx)
+        .await
+        .map_err(|_| failed())?;
+    Ok(())
 }
 
 async fn process_stack_revisions(

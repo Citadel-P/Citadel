@@ -500,7 +500,7 @@ impl PostgresStackRepository {
                 policy::WriteStack::REQUIREMENT,
             )
             .await?;
-            let row=sqlx::query("SELECT s.name,s.controlstate,r.platformid,r.spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+            let row=sqlx::query("SELECT s.name,s.stacksource,s.controlstate,r.platformid,r.spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
             ensure_idle(&row)?;
             let old_name: String = row.try_get("name").map_err(storage)?;
@@ -837,7 +837,7 @@ pub(super) fn stack_snapshot(
         description,
         stack_source: source.as_str().to_owned(),
         drift_policy: drift.to_storage_value().unwrap_or_else(|_| json!({})),
-        stack_release: Some(
+        stack_release: (source != StackSource::Host).then(||
             json!({"PlatformId":platform_id,"Spec":spec.to_storage_value().unwrap_or_else(|_|json!({})),"CreatedByActorId":actor.value(),"Version":version,"Source":null,"ResourceBindings":null}),
         ),
     }
@@ -858,11 +858,13 @@ pub(super) async fn copy_duplicate(
         policy::ReadStackBindings::REQUIREMENT,
     )
     .await?;
-    if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM stacks WHERE id=$1)")
-        .bind(id)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(storage)?
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM stacks WHERE id=$1 AND stacksource<>'Host' FOR SHARE)",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?
     {
         return Err(StackError::NotFound);
     }
@@ -881,9 +883,30 @@ pub(crate) async fn create_in_transaction(
     id: Uuid,
     input: &CreateStack,
 ) -> Result<(), StackError> {
+    if input.stack_source == StackSource::Host || input.spec.source() == StackSource::Host {
+        return Err(StackError::Forbidden);
+    }
     let platform_kind = ensure_platform(tx, actor, administrator, input.platform_id).await?;
     authorize_host_commands(tx, actor, administrator, &input.spec).await?;
     input.spec.validate_update_behavior(platform_kind)?;
+    let project = input
+        .spec
+        .common()
+        .project_name
+        .clone()
+        .unwrap_or_else(|| normalize_project_name(&input.name, id));
+    ensure_project_identity(tx, id, input.platform_id, &project).await?;
+    insert_stack(key, tx, actor, administrator, id, input).await
+}
+
+pub(super) async fn insert_stack(
+    key: Protector<'_>,
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    administrator: bool,
+    id: Uuid,
+    input: &CreateStack,
+) -> Result<(), StackError> {
     validate_references(tx, &input.spec).await?;
     lock_name(tx, &input.name).await?;
     ensure_name_available(tx, &input.name, None).await?;
@@ -939,6 +962,19 @@ pub(super) async fn ensure_project_identity(
     platform: Uuid,
     project: &str,
 ) -> Result<(), StackError> {
+    let daemon:Option<String>=sqlx::query_scalar("SELECT COALESCE(platformdescriptor->>'daemonId',platformdescriptor->>'DaemonId') FROM platforms WHERE id=$1 FOR SHARE")
+        .bind(platform).fetch_optional(&mut **tx).await.map_err(storage)?.flatten();
+    if let Some(daemon) = daemon.filter(|s| !s.is_empty()) {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,213))")
+            .bind(format!("{daemon}/{project}"))
+            .execute(&mut **tx)
+            .await
+            .map_err(storage)?;
+        if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM hoststacklinks WHERE daemonid=$1 AND project=$2 AND stackid<>$3)")
+            .bind(daemon).bind(project).bind(stack).fetch_one(&mut **tx).await.map_err(storage)? {
+            return Err(StackError::ProjectInUse);
+        }
+    }
     let changed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM stackswarmnamespacereservations
         WHERE stackid=$1 AND applyingreleaseid IS NULL AND (platformid,namespace)<>($2,$3))",

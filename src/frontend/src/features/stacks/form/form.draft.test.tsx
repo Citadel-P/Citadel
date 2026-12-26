@@ -10,13 +10,22 @@ import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
 const live = { version: 12, loading: false, saving: false };
-const reader = { active: false, reveal: false };
+const reader = { active: false, reveal: false, rootErrorStatus: 0 };
+const retryRoots = vi.hoisted(() => vi.fn());
 const savePrivate = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),
   useMutate: () => ({ mutateAsync: vi.fn(), savePrivate, isPending: false }),
-  useSaveResource: ({ onUpdate }: { onUpdate: () => Promise<void> }) => ({ save: onUpdate, isPending: live.saving }),
+  useSaveResource: ({
+    mode,
+    onCreate,
+    onUpdate,
+  }: {
+    mode: string;
+    onCreate: () => Promise<void>;
+    onUpdate: () => Promise<void>;
+  }) => ({ save: mode === 'add' ? onCreate : onUpdate, isPending: live.saving }),
   useRead: (key: string, params: { stackId?: string } = {}) => {
     if (key.startsWith('getStack') && !params?.stackId) return { data: undefined };
     if (params.stackId === 'shared' && key === 'getStackFiles') {
@@ -55,14 +64,29 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
       listPlatforms: {
         platforms: [
           { id: '019f0000-0000-7000-8000-000000000010', name: 'Production Swarm', type: PlatformType.DockerSwarm },
-          { id: '019f0000-0000-7000-8000-000000000011', name: 'Local Docker', type: PlatformType.Docker },
+          {
+            id: '019f0000-0000-7000-8000-000000000011',
+            name: 'Local Docker',
+            type: PlatformType.Docker,
+            connectorType: 'Local',
+          },
         ],
       },
+      getHostStackRoots: [{ id: 'apps', canLink: true, canEdit: false, canDeploy: false }],
       listBuildProjects: { projects: [] },
       lookup: [],
     };
     const data = values[key];
-    return { data: data ? { data } : undefined, isFetching: false };
+    return {
+      data: data ? { data } : undefined,
+      isFetching: false,
+      refetch: key === 'getHostStackRoots' ? retryRoots : undefined,
+      isError: key === 'getHostStackRoots' && reader.rootErrorStatus !== 0,
+      error:
+        key === 'getHostStackRoots' && reader.rootErrorStatus
+          ? { status: reader.rootErrorStatus, error: { detail: 'Check the Local Docker socket.' } }
+          : null,
+    };
   },
 }));
 vi.mock('@/features/license/use-license-entitlements', () => ({
@@ -709,4 +733,84 @@ it.each([false, true])('lets a reader browse configs with Reveal permission %s',
     reader.active = false;
     reader.reveal = false;
   }
+});
+
+it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', async (status) => {
+  reader.rootErrorStatus = status;
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    if (status === 409) {
+      expect(screen.getByText('Check the Local Docker socket.')).toBeVisible();
+      const retry = screen.getByRole('button', { name: 'Retry Host discovery' });
+      expect(retry).toHaveAttribute('type', 'button');
+      retryRoots.mockClear();
+      await user.click(retry);
+      expect(retryRoots).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByRole('button', { name: 'Retry Host discovery' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Host sources unavailable')).not.toBeInTheDocument();
+      expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    expect(screen.queryByRole('option', { name: /Host/ })).not.toBeInTheDocument();
+  } finally {
+    reader.rootErrorStatus = 0;
+  }
+});
+
+it('discards Host input when the root refresh fails with cached roots', async () => {
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Host/ }));
+  await user.type(screen.getByLabelText('Project directory'), 'photos');
+  const name = screen.getByPlaceholderText('stack-name');
+  try {
+    reader.rootErrorStatus = 409;
+    fireEvent.change(name, { target: { value: 'family' } });
+    expect(screen.getByText('Check the Local Docker socket.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Project directory')).not.toBeInTheDocument();
+    expect(screen.queryByText('No eligible Host sources on this Platform.')).not.toBeInTheDocument();
+  } finally {
+    reader.rootErrorStatus = 0;
+  }
+  fireEvent.change(name, { target: { value: 'family2' } });
+  expect(screen.getByLabelText('Project directory')).toHaveValue('');
+});
+
+it('links only a reviewed Host selection and keeps private inputs out of Stack drafts', async () => {
+  savePrivate.mockReset();
+  savePrivate
+    .mockResolvedValueOnce({
+      data: { candidates: [{ directory: 'private-photos', files: ['compose.yaml'] }], incomplete: false },
+    })
+    .mockResolvedValueOnce({ data: { linkReviewId: 'review-1', candidates: [], incomplete: false, binds: [] } })
+    .mockResolvedValueOnce({ data: { id: 'linked' } });
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await user.type(screen.getByPlaceholderText('stack-name'), 'family');
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Host/ }));
+  expect(screen.queryByRole('textbox', { name: 'Compose editor' })).not.toBeInTheDocument();
+  const links = screen.getAllByRole('button', { name: 'Link Stack' });
+  for (const link of links) expect(link).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Find projects' }));
+  await user.click(await screen.findByRole('button', { name: /private-photos/ }));
+  await user.click(screen.getByRole('button', { name: 'Review selection' }));
+  await screen.findByText('Ready to link');
+  for (const link of links) expect(link).toBeEnabled();
+  expect(JSON.stringify(localStorage)).not.toContain('private-photos');
+  await user.click(links[0]);
+  expect(savePrivate).toHaveBeenLastCalledWith({
+    data: expect.objectContaining({
+      name: 'family',
+      stackSource: 'Host',
+      hostReviewId: 'review-1',
+      spec: expect.objectContaining({ $type: 'Host', projectDirectory: 'private-photos' }),
+    }),
+  });
 });

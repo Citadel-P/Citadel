@@ -305,7 +305,7 @@ impl PostgresStackRepository {
         let value: Value = sqlx::query_scalar(
             "SELECT r.spec FROM stacks s
              JOIN stackreleases r ON r.stackid=s.id AND r.id=s.currentstackreleaseid
-             WHERE s.id=$1 FOR SHARE OF s,r",
+             WHERE s.id=$1 AND s.stacksource<>'Host' FOR SHARE OF s,r",
         )
         .bind(id)
         .fetch_optional(&mut *tx)

@@ -31,6 +31,11 @@ pub(super) async fn authorize_host_commands(
     administrator: bool,
     spec: &StackSpec,
 ) -> Result<(), StackError> {
+    if matches!(spec, StackSpec::Host(_)) {
+        return Err(StackError::Validation(
+            "Host sources require a separate review.".into(),
+        ));
+    }
     if !spec.has_host_commands() {
         return Ok(());
     }

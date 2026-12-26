@@ -75,3 +75,21 @@ permission_policy!(
     PermissionLevel::Execute,
     SpecificPermission::Apply
 );
+permission_policy!(
+    HostStackSources,
+    ResourceType::Platform,
+    PermissionLevel::Read,
+    SpecificPermission::HostStackSources
+);
+permission_policy!(
+    ManageHostStackSources,
+    ResourceType::Platform,
+    PermissionLevel::Write,
+    SpecificPermission::ManageHostStackSources
+);
+permission_policy!(
+    DeployHostStack,
+    ResourceType::Stack,
+    PermissionLevel::Execute,
+    SpecificPermission::DeployHostStack
+);

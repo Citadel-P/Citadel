@@ -17,6 +17,9 @@ impl StackService {
         spec: &StackSpec,
         drift_policy: Option<&crate::StackDriftPolicy>,
     ) -> Result<crate::SwarmStackCompatibilityReport, StackError> {
+        if stack_source == crate::StackSource::Host {
+            return Err(validation("Host projects require a dedicated link review."));
+        }
         if spec.source() != stack_source {
             return Err(validation(
                 "Stack source and specification type must match.",
@@ -144,6 +147,9 @@ impl StackService {
     ) -> Result<ComposeProjectImportValidation, StackError> {
         let mut name = name.to_owned();
         normalize_name(&mut name)?;
+        if stack_source == crate::StackSource::Host {
+            return Err(validation("Host projects require a dedicated link review."));
+        }
         if spec.source() != stack_source {
             return Err(validation(
                 "Stack source and specification type must match.",
@@ -256,6 +262,11 @@ impl StackService {
         let actor = caller.actor();
         normalize_name(&mut input.name)?;
         normalize_description(&mut input.description)?;
+        if matches!(input.spec, StackSpec::Host(_)) {
+            return Err(validation(
+                "Host projects cannot use managed Compose import.",
+            ));
+        }
         caller.authorize_commands(&input.spec)?;
         set_import_project(&mut input.spec, &input.project_name)?;
         input.spec.validate()?;
@@ -337,6 +348,9 @@ impl StackService {
         import_kind: crate::StackImportKind,
     ) -> Result<crate::StackApplySource, StackError> {
         match spec {
+            StackSpec::Host(_) => Err(validation(
+                "Host projects cannot use managed Compose inputs.",
+            )),
             StackSpec::WebEditor { compose_file, .. } => Ok(crate::StackApplySource {
                 config_volumes: Default::default(),
                 private_environment: false,

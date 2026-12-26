@@ -138,6 +138,11 @@ impl TryFrom<Stack> for StackUpdateAction {
         let spec = stack.spec.ok_or(StackError::NotFound)?;
         let service_only_supported = spec.supports_service_auto_deploy(stack.platform_type);
         let (behavior, branch) = match spec {
+            StackSpec::Host(_) => {
+                return Err(StackError::Validation(
+                    "Host Stacks do not support automatic updates.".into(),
+                ));
+            }
             StackSpec::Git {
                 update_behavior,
                 branch,

@@ -38,7 +38,7 @@ it('uses the live Stack snapshot and reads file metadata only when the file set 
     const { stack: snapshot } = useStackGroup('s1');
     const reconcile = useWorkloadReconciliation('Stack', 's1');
     const { data } = useRead('getStackConfig', { stackId: 's1' });
-    const revision = data?.data.spec.fileSetId;
+    const revision = data?.data.spec.$type === 'Host' ? undefined : data?.data.spec.fileSetId;
     const metadata = useRead(
       'getStackFiles',
       { stackId: 's1' },

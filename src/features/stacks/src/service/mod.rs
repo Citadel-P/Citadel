@@ -174,6 +174,7 @@ mod apply;
 mod delete;
 
 mod adoption;
+mod host;
 
 #[cfg(test)]
 mod tests;

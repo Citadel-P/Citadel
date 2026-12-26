@@ -49,6 +49,9 @@ impl StackService {
         id: Uuid,
     ) -> Result<StackDriftReport, StackError> {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
+        if stack.stack_source == crate::StackSource::Host {
+            return Err(validation("Use the Host source comparison for this Stack."));
+        }
         let context = stack.resource.into();
         let report = self.inspect_drift(&context, actor).await?;
         self.observe_drift(&context, &report).await;
@@ -117,6 +120,9 @@ impl StackService {
         policy: crate::StackDriftPolicy,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let current = self.store.get_authorized(actor, administrator, id).await?;
+        if current.stack_source == crate::StackSource::Host {
+            return Err(validation("Host Stacks do not support drift automation."));
+        }
         let spec = current.spec.clone().ok_or(StackError::NotFound)?;
         let input = UpdateStack {
             name: None,
@@ -160,6 +166,9 @@ impl StackService {
         manual: bool,
     ) -> Result<crate::StackReconciliationResult, StackError> {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
+        if stack.stack_source == crate::StackSource::Host {
+            return Err(validation("Use the Host source comparison for this Stack."));
+        }
         if !self.operational_guardrails_enabled().await? {
             return Err(StackError::LicenseRequired("OperationalGuardrails"));
         }

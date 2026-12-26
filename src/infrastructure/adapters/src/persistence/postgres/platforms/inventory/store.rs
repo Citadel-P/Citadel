@@ -715,6 +715,7 @@ WITH incoming AS (
       ON stack.id = CASE WHEN incoming.labels->>'com.citadel.stack-id'
           ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
           THEN (incoming.labels->>'com.citadel.stack-id')::uuid END
+     AND stack.stacksource <> 'Host'
      AND incoming.labels->>'com.citadel.managed' = 'true'
      AND NOT (incoming.labels ? 'com.citadel.deployment-id')
     LEFT JOIN stackreleases release
@@ -987,7 +988,7 @@ FROM jsonb_to_recordset($2::jsonb) AS value(
 LEFT JOIN swarmservices adopted ON adopted.platformid=$1 AND adopted.dockerserviceid=value.id
     AND value.stack_id IS NULL AND value.ownership='Unmanaged'
     AND NOT EXISTS (SELECT FROM swarmserviceprojections p WHERE p.platformid=$1 AND p.dockerserviceid=value.id AND p.stackid IS NOT NULL)
-LEFT JOIN stacks owner ON owner.id=value.stack_id
+LEFT JOIN stacks owner ON owner.id=value.stack_id AND owner.stacksource<>'Host'
     AND EXISTS(SELECT 1 FROM stackreleases release WHERE release.id=owner.currentstackreleaseid AND release.platformid=$1)
 WHERE TRUE
 ON CONFLICT (platformid, dockerserviceid) DO UPDATE SET
@@ -1040,7 +1041,7 @@ WHERE (swarmserviceprojections.configids, swarmserviceprojections.desiredtaskcou
 
     // Docker labels can outlive their Citadel owner. Preserve real imported
     // associations, but never keep a deleted Stack as the owner of a Service.
-    sqlx::query("UPDATE swarmserviceprojections p SET ownership=CASE WHEN dockerstacknamespace IS NULL THEN 'Unmanaged' ELSE 'DockerStackExternal' END,stackid=NULL,ownershipdiagnostic='Orphaned Citadel Stack ownership' WHERE p.platformid=$1 AND p.stackid IS NOT NULL AND NOT EXISTS(SELECT 1 FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=p.stackid AND r.platformid=p.platformid)")
+    sqlx::query("UPDATE swarmserviceprojections p SET ownership=CASE WHEN dockerstacknamespace IS NULL THEN 'Unmanaged' ELSE 'DockerStackExternal' END,stackid=NULL,ownershipdiagnostic='Orphaned Citadel Stack ownership' WHERE p.platformid=$1 AND p.stackid IS NOT NULL AND NOT EXISTS(SELECT 1 FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=p.stackid AND r.platformid=p.platformid AND s.stacksource<>'Host')")
         .bind(snapshot.platform_id).execute(&mut **transaction).await.map_err(storage)?;
 
     sqlx::query("UPDATE swarmserviceprojections p SET ownership='OwnershipConflict',ownershipdiagnostic='Multiple Docker identities claim the Citadel Service.' WHERE p.platformid=$1 AND NOT p.isstale AND p.swarmserviceid IS NOT NULL AND (EXISTS(SELECT 1 FROM swarmserviceprojections other WHERE other.platformid=p.platformid AND other.swarmserviceid=p.swarmserviceid AND other.dockerserviceid<>p.dockerserviceid AND NOT other.isstale) OR EXISTS(SELECT 1 FROM swarmservices owner WHERE owner.id=p.swarmserviceid AND owner.platformid=p.platformid AND owner.dockerserviceid IS NOT NULL AND owner.dockerserviceid<>p.dockerserviceid))")

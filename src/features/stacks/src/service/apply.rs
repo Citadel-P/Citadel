@@ -413,6 +413,11 @@ pub(super) async fn execute_apply(
         ))
         .await;
     let mut source = match &claim.spec {
+        StackSpec::Host(_) => {
+            return Err(validation(
+                "Host deployments require a manual project review.",
+            ));
+        }
         StackSpec::WebEditor { compose_file, .. } => crate::StackApplySource {
             config_volumes: Default::default(),
             private_environment: false,

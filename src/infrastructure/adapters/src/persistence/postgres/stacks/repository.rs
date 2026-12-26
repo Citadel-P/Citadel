@@ -25,6 +25,9 @@ impl PostgresStackRepository {
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn host_sources(&self) -> Result<&dyn citadel_stacks::host::HostRepository, StackError> {
+        Ok(self)
+    }
     fn files(
         &self,
         actor: ActorId,

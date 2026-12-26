@@ -15,6 +15,8 @@ use tokio::sync::{Mutex, RwLock};
 
 mod binary_exec;
 mod health;
+#[cfg(target_os = "linux")]
+mod local_identity;
 mod owned_exec;
 mod sampling;
 mod swarm_inventory;

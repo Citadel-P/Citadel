@@ -20,6 +20,8 @@ use crate::connectors::agent::client::AgentStackRegistry;
 use crate::persistence::postgres::stacks::release_resources;
 use citadel_docker::client::DockerClient;
 mod drift_observation;
+#[cfg(target_os = "linux")]
+mod host;
 mod image_inventory;
 mod import;
 mod project_ownership;
@@ -287,6 +289,10 @@ impl StackRuntimeRouter {
 }
 
 impl StackRuntime for StackRuntimeRouter {
+    #[cfg(target_os = "linux")]
+    fn host_sources(&self) -> Result<&dyn citadel_stacks::host::HostRuntime, StackError> {
+        Ok(self)
+    }
     fn apply<'a>(
         &'a self,
         claim: &'a StackOperationClaim,

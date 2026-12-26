@@ -80,6 +80,8 @@ pub struct StackCapabilities {
     pub can_write: bool,
     pub can_execute: bool,
     pub can_delete: bool,
+    pub can_unmanage: bool,
+    pub can_review_host_source: bool,
     pub can_view_logs: bool,
     pub can_inspect: bool,
     pub can_open_terminal: bool,
@@ -198,9 +200,26 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
             platform_name: value.platform_name,
             tags: value.tags.into_iter().map(|item| item.into()).collect(),
             latest_activity_view: value.latest_activity.map(LatestActivityView::from),
-            capabilities: Some(crate::api::resources::stacks::capabilities::capabilities(
-                permission,
-            )),
+            capabilities: Some({
+                let mut caps =
+                    crate::api::resources::stacks::capabilities::capabilities(permission);
+                if value.stack_source == StackSource::Host {
+                    caps.can_apply = false;
+                    caps.can_execute = false;
+                    caps.can_write = false;
+                    caps.can_review_host_source = caps.can_read && value.host_source_access.review;
+                    caps.can_unmanage = caps.can_delete && value.host_source_access.manage;
+                    caps.can_view_releases = false;
+                    caps.can_delete = false;
+                    caps.can_write_files = false;
+                    caps.can_reveal_private_env_files = false;
+                    caps.can_pull = false;
+                    caps.can_view_logs = false;
+                    caps.can_inspect = false;
+                    caps.can_open_terminal = false;
+                }
+                caps
+            }),
             row_version: value.row_version,
         })
     }
@@ -329,6 +348,7 @@ impl From<citadel_stacks::StackDuplicateDraft> for StackDuplicateDraftView {
     fn from(value: citadel_stacks::StackDuplicateDraft) -> Self {
         Self {
             draft: CreateStackInput {
+                host_review_id: None,
                 name: value.draft.name,
                 platform_id: value.draft.platform_id,
                 description: value.draft.description,

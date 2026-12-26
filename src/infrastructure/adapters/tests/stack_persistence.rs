@@ -3861,3 +3861,476 @@ async fn stack_applied_file_sources_survive_service_only_apply_and_detect_replac
     );
     pool.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete() {
+    use citadel_stacks::host::{Capture, Input, SourceAction, SourceCaller, SourceState};
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    let store = PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
+    let host = store.host_sources().unwrap();
+    let platform = Uuid::now_v7();
+    let actor = Uuid::now_v7();
+    let suffix = actor.simple().to_string();
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,TRUE,'User')")
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO users(id,actorid,createdat,createdbyactorid,email,name) VALUES($1,$2,CURRENT_TIMESTAMP,$3,$4,$5)")
+        .bind(Uuid::now_v7()).bind(actor).bind(SYSTEM_ACTOR_ID).bind(format!("host-{suffix}@example.test")).bind(format!("host-{suffix}"))
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES($1,$2,'Local',1,0,1,$3,0,$4,'Online',0)")
+        .bind(platform).bind(format!("local-{suffix}")).bind(format!("platform-{suffix}"))
+        .bind(json!({"$type":"Docker","daemonId":suffix})).execute(&pool).await.unwrap();
+    let caller = SourceCaller {
+        actor: ActorId::new(actor),
+        credential: Uuid::now_v7(),
+        administrator: true,
+    };
+    assert!(
+        host.authorize_source(caller, platform, SourceAction::Link)
+            .await
+            .is_err()
+    );
+    // Stack Create and even legacy Apply do not confer source access. A
+    // grant on a second Platform must never fill a missing bit here.
+    use citadel_primitives::{ResourceType, SpecificPermission};
+    let role = Uuid::now_v7();
+    let user = SourceCaller {
+        administrator: false,
+        ..caller
+    };
+    let alias = Uuid::now_v7();
+    sqlx::query("INSERT INTO roles(id,name,roletype) VALUES($1,$1::text,'Custom')")
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES($1,$2)")
+        .bind(actor)
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO permissions(id,permissionlevel,resourcetype,roleid,specificpermissions) VALUES($1,4,$2,$3,$4)")
+        .bind(Uuid::now_v7()).bind(ResourceType::Stack as i32).bind(role)
+        .bind(SpecificPermission::Apply as i32).execute(&pool).await.unwrap();
+    let read = SpecificPermission::HostStackSources as i32;
+    let manage = SpecificPermission::ManageHostStackSources as i32;
+    for (id, bits) in [(platform, 0), (alias, read | manage)] {
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES($1,$2,2,$3,$4,$5)")
+            .bind(Uuid::now_v7()).bind(actor).bind(id).bind(ResourceType::Platform as i32)
+            .bind(bits).execute(&pool).await.unwrap();
+    }
+    assert!(matches!(
+        host.authorize_source(user, platform, SourceAction::Discover)
+            .await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
+    for bits in [read, read | manage, 0] {
+        sqlx::query(
+            "UPDATE resourceaccesses SET specificpermissions=$1 WHERE actorid=$2 AND resourceid=$3",
+        )
+        .bind(bits)
+        .bind(actor)
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            host.authorize_source(user, platform, SourceAction::Discover)
+                .await
+                .is_ok(),
+            bits != 0
+        );
+        assert_eq!(
+            host.authorize_source(user, platform, SourceAction::Link)
+                .await
+                .is_ok(),
+            bits == read | manage
+        );
+    }
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES($1,$2)")
+        .bind(actor)
+        .bind(citadel_identity::ADMIN_ROLE_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let spec:StackSpec=serde_json::from_value(json!({"$type":"Host","rootId":"apps","projectDirectory":"photos","projectName":"family_photos","composePaths":["compose.yaml"],"envMode":"None"})).unwrap();
+    let StackSpec::Host(selection) = spec.clone() else {
+        panic!()
+    };
+    let capture = |text: &str| Capture {
+        verified_project_mapping: None,
+        binds: vec![citadel_stacks::host::BindEvidence {
+            source: "data".into(),
+            target: "/data".into(),
+            directory: true,
+            read_only: false,
+            creation: Some(true),
+            effective: true,
+            service: "web".into(),
+            identities: vec!["1:4".into()],
+        }],
+        tree: "1:2".into(),
+        mapping: "1:1".into(),
+        selection: selection.clone(),
+        inputs: vec![Input {
+            optional: false,
+            role: "compose".into(),
+            path: "compose.yaml".into(),
+            identity: "1:3".into(),
+            contents: Some(text.into()),
+        }],
+    };
+    let input = CreateStack {
+        name: format!("Host-{suffix}"),
+        platform_id: platform,
+        description: None,
+        stack_source: StackSource::Host,
+        spec,
+        tag_ids: vec![],
+        duplicate_source: None,
+        drift_policy: Some(
+            StackDriftPolicy {
+                mode: citadel_stacks::StackDriftMode::Disabled,
+                ..Default::default()
+            }
+            .normalized(),
+        ),
+    };
+    let target = || host.authorize_source(caller, platform, SourceAction::Link);
+    let review = host
+        .preview_link(caller, target().await.unwrap(), capture("secret-canary"))
+        .await
+        .unwrap();
+    assert!(store.create(caller.actor, true, &input).await.is_err());
+    assert!(
+        host.link(
+            caller,
+            target().await.unwrap(),
+            input.clone(),
+            capture("changed"),
+            review
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        host.link(
+            SourceCaller {
+                credential: Uuid::now_v7(),
+                ..caller
+            },
+            target().await.unwrap(),
+            input.clone(),
+            capture("secret-canary"),
+            review
+        )
+        .await
+        .is_err()
+    );
+    let id = host
+        .link(
+            caller,
+            target().await.unwrap(),
+            input.clone(),
+            capture("secret-canary"),
+            review,
+        )
+        .await
+        .unwrap();
+    let linked = store.get_authorized(caller.actor, true, id).await.unwrap();
+    assert_eq!(linked.status, StackReleaseStatus::Created);
+    assert_eq!(linked.spec.as_ref(), Some(&input.spec));
+    assert!(linked.host_source_access.review && linked.host_source_access.manage);
+    // Already has Stack Execute and grants on an unrelated Platform.
+    sqlx::query("DELETE FROM actorroles WHERE actorid=$1 AND roleid=$2")
+        .bind(actor)
+        .bind(citadel_identity::ADMIN_ROLE_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for bits in [0, read, manage, read | manage] {
+        sqlx::query(
+            "UPDATE resourceaccesses SET specificpermissions=$1 WHERE actorid=$2 AND resourceid=$3",
+        )
+        .bind(bits)
+        .bind(actor)
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let scoped = store.get_authorized(user.actor, false, id).await.unwrap();
+        assert_eq!(scoped.host_source_access.review, bits & read != 0);
+        assert_eq!(scoped.host_source_access.manage, bits & manage != 0);
+        for (action, required) in [
+            (SourceAction::Review(id), read),
+            (SourceAction::Unmanage(id), manage),
+        ] {
+            assert_eq!(
+                host.authorize_source(user, platform, action).await.is_ok(),
+                bits & required != 0
+            );
+        }
+    }
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES($1,$2)")
+        .bind(actor)
+        .bind(citadel_identity::ADMIN_ROLE_ID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let duplicate = CreateStack {
+        name: format!("duplicate-{suffix}"),
+        stack_source: StackSource::WebEditor,
+        spec: self::spec("test", None),
+        duplicate_source: Some(citadel_stacks::DuplicateStackSource {
+            id,
+            name: input.name.clone(),
+        }),
+        ..input.clone()
+    };
+    assert!(matches!(
+        store.create(caller.actor, true, &duplicate).await,
+        Err(citadel_stacks::StackError::NotFound)
+    ));
+    assert!(
+        store
+            .claim_apply(caller.actor, true, id, None, None)
+            .await
+            .is_err()
+    );
+    assert!(store.claim_delete(caller.actor, true, &[id]).await.is_err());
+    assert!(
+        store
+            .claim_state(
+                caller.actor,
+                true,
+                &[id],
+                citadel_stacks::StackAction::Start
+            )
+            .await
+            .is_err()
+    );
+    let due = || async {
+        sqlx::query("UPDATE hoststacklinks SET nextsourcecheck=now() WHERE stackid=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        host.next_observation().await.unwrap().unwrap()
+    };
+    let initial = due().await;
+    assert_eq!(initial.stack, id);
+    assert!(initial.baseline.as_ref() == Some(&capture("secret-canary")));
+    assert!(host.next_observation().await.unwrap().is_none());
+    assert!(
+        !host
+            .finish_observation(initial, SourceState::Unchanged)
+            .await
+            .unwrap()
+    );
+    let missing = due().await;
+    assert!(
+        host.finish_observation(missing, SourceState::Missing)
+            .await
+            .unwrap()
+    );
+    let replacement_target = host
+        .authorize_source(caller, platform, SourceAction::Review(id))
+        .await
+        .unwrap();
+    let mut replaced = capture("secret-canary");
+    replaced.binds[0].identities = vec!["1:5".into()];
+    let replacement = host
+        .compare(caller, replacement_target, id, replaced)
+        .await
+        .unwrap();
+    assert!(replacement.bind_sources_changed && replacement.changed.is_empty());
+    use citadel_stacks::host::BindChangeKind;
+    assert_eq!(replacement.bind_changes[0].kind, BindChangeKind::Replaced);
+    let stale = due().await;
+    let earlier = host
+        .authorize_source(caller, platform, SourceAction::Review(id))
+        .await
+        .unwrap();
+    let current = host
+        .authorize_source(caller, platform, SourceAction::Review(id))
+        .await
+        .unwrap();
+    let diff = host
+        .compare(caller, current, id, capture("new"))
+        .await
+        .unwrap();
+    assert_eq!(diff.changed, ["compose.yaml"]);
+    assert!(diff.status_changed);
+    assert!(!diff.bind_sources_changed);
+    assert!(matches!(
+        host.compare(caller, earlier, id, capture("secret-canary"))
+            .await,
+        Err(citadel_stacks::StackError::ProjectIdentityChanged)
+    ));
+    assert!(
+        !host
+            .finish_observation(stale, SourceState::Unchanged)
+            .await
+            .unwrap()
+    );
+    // A changed winning override must be visible even when the target,
+    // service, kind and permissions match. The shadowed path is irrelevant.
+    let mut switched = capture("new");
+    let mut shadowed = switched.binds[0].clone();
+    shadowed.effective = false;
+    shadowed.identities = vec!["inactive".into()];
+    switched.binds[0].source = "archive".into();
+    switched.binds.push(shadowed);
+    let fresh = || host.authorize_source(caller, platform, SourceAction::Review(id));
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, switched)
+        .await
+        .unwrap();
+    assert!(!comparison.status_changed && !comparison.bind_sources_changed);
+    assert_eq!(comparison.bind_changes.len(), 1);
+    assert_eq!(
+        comparison.bind_changes[0].kind,
+        BindChangeKind::SourceChanged
+    );
+    assert_eq!(comparison.bind_changes[0].target, "/data");
+    assert!(
+        !serde_json::to_string(&comparison.bind_changes)
+            .unwrap()
+            .contains("archive")
+    );
+    assert!(
+        !host
+            .finish_observation(due().await, SourceState::Changed)
+            .await
+            .unwrap()
+    );
+    let mut changed_options = capture("new");
+    changed_options.binds[0].creation = Some(false);
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, changed_options)
+        .await
+        .unwrap();
+    assert!(!comparison.status_changed && !comparison.bind_sources_changed);
+    assert_eq!(
+        comparison.bind_changes[0].kind,
+        BindChangeKind::OptionsChanged
+    );
+    let mut moved = capture("new");
+    moved.binds[0].target = "/other".into();
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, moved)
+        .await
+        .unwrap();
+    assert_eq!(
+        comparison
+            .bind_changes
+            .iter()
+            .map(|b| b.kind)
+            .collect::<Vec<_>>(),
+        [BindChangeKind::Added, BindChangeKind::Removed]
+    );
+    // A remapped destination must not mask replacement of a registered
+    // object that the new configuration still mounts.
+    let mut relocated = capture("new");
+    relocated.binds[0].target = "/other".into();
+    relocated.binds[0].identities = vec!["replaced".into()];
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, relocated)
+        .await
+        .unwrap();
+    assert!(comparison.bind_sources_changed);
+    assert!(
+        comparison
+            .bind_changes
+            .iter()
+            .any(|change| change.target == "/other" && change.kind == BindChangeKind::Replaced)
+    );
+    let mut scoped = capture("new");
+    scoped.verified_project_mapping = Some("project-only".into());
+    let upgraded = host
+        .compare(caller, fresh().await.unwrap(), id, scoped)
+        .await
+        .unwrap();
+    assert!(!upgraded.status_changed);
+    let upgraded = due().await;
+    let mut original = capture("secret-canary");
+    original.mapping = "project-only".into();
+    assert!(upgraded.baseline.as_ref() == Some(&original));
+    assert!(
+        !host
+            .finish_observation(upgraded, SourceState::Changed)
+            .await
+            .unwrap()
+    );
+    let observed = store.get_authorized(caller.actor, true, id).await.unwrap();
+    assert_eq!(observed.row_version, linked.row_version);
+    assert!(matches!(
+        observed.stack_update_state,
+        citadel_stacks::StackUpdateState::Host {
+            source_state: SourceState::Changed,
+            last_successful_check: Some(_)
+        }
+    ));
+    let private:bool=sqlx::query_scalar("SELECT sealedbaseline NOT LIKE '%secret-canary%' AND confirmedreleaseid IS NULL AND NOT EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=l.generation) FROM hoststacklinks l WHERE stackid=$1")
+        .bind(id).fetch_one(&pool).await.unwrap();
+    assert!(private);
+    sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let offline = due().await;
+    assert!(offline.baseline.is_none());
+    assert!(
+        host.finish_observation(offline, SourceState::Unavailable)
+            .await
+            .unwrap()
+    );
+    let retired = due().await;
+    assert!(
+        host.unmanage(caller, id, linked.row_version, "wrong".into())
+            .await
+            .is_err()
+    );
+    host.unmanage(caller, id, linked.row_version, "family_photos".into())
+        .await
+        .unwrap();
+    assert!(
+        !host
+            .finish_observation(retired, SourceState::Unavailable)
+            .await
+            .unwrap()
+    );
+    let gone:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM stacks WHERE id=$1) AND NOT EXISTS(SELECT FROM stackswarmnamespacereservations WHERE stackid=$1) AND EXISTS(SELECT FROM activityevents WHERE resourceid=$1 AND eventtype='StackUnmanaged')").bind(id).fetch_one(&pool).await.unwrap();
+    assert!(gone);
+    sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        host.link(
+            caller,
+            target().await.unwrap(),
+            input,
+            capture("secret-canary"),
+            review
+        )
+        .await
+        .is_err()
+    );
+}

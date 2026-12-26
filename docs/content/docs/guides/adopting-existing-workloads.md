@@ -3,6 +3,10 @@ title: "Adopt existing workloads"
 description: "Bring supported Docker containers, Compose projects, Swarm Services, and Swarm Stacks under Citadel management."
 ---
 
+For files on a native Linux host with no Docker containers, networks or volumes
+yet, see [Host Stack sources](/resources/stacks/host). Linking files leaves
+container access and deployments disabled.
+
 Citadel can bring existing Docker Standalone containers, Compose projects,
 individual Docker Swarm Services, and complete Docker Stack namespaces under
 management without changing them during adoption or import.
