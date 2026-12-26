@@ -114,6 +114,18 @@ async fn host_alerts_use_fresh_results_and_isolate_swarm_nodes() {
     store.persist_resource(&report(0, 2, false)).await.unwrap();
     evaluate(&alerts).await;
     assert!(open_hosts(&pool, platform, STALE).await.is_empty());
+    let notes: Vec<String> = sqlx::query_scalar("SELECT resolutionnote FROM alertevents WHERE resourceid=$1 AND resolvedat IS NOT NULL AND info->>'DockerNodeId'='node-1'")
+        .bind(platform).fetch_all(&pool).await.unwrap();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("zero pending security updates"))
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("within the last 12 hours"))
+    );
     assert_eq!(open_hosts(&pool, platform, SECURITY).await, ["node-2"]);
 
     store.mark_swarm_stale(platform, Utc::now()).await.unwrap();

@@ -1,5 +1,5 @@
 import type { HostUpdatesSummary, PlatformView } from '@/api/generated/api.types';
-import { reconcileTaggedEventPages } from '../collection-scope';
+import { reconcileEventPages } from '../collection-scope';
 import {
   GROUP_CAPACITY_ERROR,
   RealtimeConnection,
@@ -254,11 +254,11 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
 
       conn.on('TagCatalogChanged', () => {
         void queryClient.invalidateQueries({ queryKey: ['listTags'] });
-        void reconcileTaggedEventPages(queryClient, 'listAlertEvents');
-        void reconcileTaggedEventPages(queryClient, 'listRecentActivities');
-        void reconcileTaggedEventPages(queryClient, 'listDashboardSources');
-        void reconcileTaggedEventPages(queryClient, 'getDashboardFleet');
-        void reconcileTaggedEventPages(queryClient, 'getUpcomingSchedules');
+        void reconcileEventPages(queryClient, 'listAlertEvents');
+        void reconcileEventPages(queryClient, 'listRecentActivities');
+        void reconcileEventPages(queryClient, 'listDashboardSources');
+        void reconcileEventPages(queryClient, 'getDashboardFleet');
+        void reconcileEventPages(queryClient, 'getUpcomingSchedules');
       });
 
       conn.on('PlatformFindingsChanged', (id: string) => {

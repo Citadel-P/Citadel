@@ -1,6 +1,6 @@
 # 0013 · Show Viewers alert events for readable resources
 
-**Status** · Accepted
+**Status** · Accepted. [0014](0014-operator-alerts.md) extends this decision to Operators.
 
 ## Context
 
@@ -24,6 +24,6 @@ finding when nobody has configured an alert for it.
 
 ## Evidence
 
-See the [authorization specification](../specifications/authorization-and-licensing.md#viewer-alert-visibility),
+See the [authorization specification](../specifications/authorization-and-licensing.md#viewer-and-operator-alert-visibility),
 [alert queries](../../src/infrastructure/adapters/src/persistence/postgres/alerts/events.rs)
 and [HTTP tests](../../src/server/tests/execution_resources_http/update_alerts.rs).

@@ -92,12 +92,16 @@ pub struct CoverageSelection {
 impl CoverageSelection {
     pub fn workload(kind: BackupPreviewKind, id: Uuid) -> Self {
         let mut selected = Self::default();
-        match kind {
-            BackupPreviewKind::Deployment => selected.deployments.push(id),
-            BackupPreviewKind::Stack => selected.stacks.push(id),
-            BackupPreviewKind::SwarmService => selected.services.push(id),
-        }
+        selected.add_workload(kind, id);
         selected
+    }
+
+    pub fn add_workload(&mut self, kind: BackupPreviewKind, id: Uuid) {
+        match kind {
+            BackupPreviewKind::Deployment => self.deployments.push(id),
+            BackupPreviewKind::Stack => self.stacks.push(id),
+            BackupPreviewKind::SwarmService => self.services.push(id),
+        }
     }
 }
 pub trait CoverageReader: Send + Sync {

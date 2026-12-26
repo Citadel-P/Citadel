@@ -45,10 +45,35 @@ and shows package and workload counts separately. Display expiry cannot resolve
 an incident. [Dashboard tests](../../src/server/tests/dashboards_http/attention.rs)
 cover disabled policies, tag scope, expiry, binding changes and Swarm aggregation.
 
+Coverage counts each authorized owner once for unavailable, stale or
+unclassified host reports, unreachable nodes and incomplete workload checks.
+An offline Platform in scope represents the outage for its workloads.
+Unverified checks also remain visible under Security. Disabled workload
+checks contribute no gaps. A clean workload assessment requires complete
+host coverage for Platforms in scope. Include zero-count host reports in
+the clean assessment deadline. An unknown count becomes stale when the
+report expires. The six-hour display deadline is independent
+of the twelve-hour stale-check alert.
+
+The [backup attention read](../../src/infrastructure/adapters/src/persistence/postgres/dashboards/backup_attention.rs)
+shares a repeatable-read snapshot with ranking and pagination. Evaluate
+enabled idle schedules with the policy cron and time zone after the later
+of the policy update and last scheduled run. Allow one minute to start.
+Exclude archived policies and repositories and respect service account
+entitlements. Overdue schedules and problematic latest completed runs also
+count as Problems. Require global policy visibility and complete workload
+inventory before reporting unprotected storage. Use the same mount matching
+as backup coverage, including separate volume policies. Do not return mount
+paths or policy sources through this filter.
+
 The [host update store](../../src/infrastructure/adapters/src/persistence/postgres/alerts/host_updates.rs)
 ignores replays, checks in progress and unavailable results. The
 [host evaluator](../../src/features/alerts/src/host_updates.rs) separates
-freshness from package classification. [Host alert tests](../../src/infrastructure/adapters/tests/platform_inventory_persistence/host_updates.rs)
+freshness from package classification. Record the observed recovery reason
+when the incident resolves. The alert history shows the original trigger,
+distinct acknowledgement and resolution timestamps, and the persisted note.
+Do not infer installations from a later zero or rewrite historical notes.
+[Host alert tests](../../src/infrastructure/adapters/tests/platform_inventory_persistence/host_updates.rs)
 cover incident recovery and separate Swarm nodes. Trace [statistics evaluation](../../src/server/src/workers/stats_alerts.rs),
 [persisted incidents](../../src/infrastructure/adapters/tests/alert_persistence.rs)
 and [delivery settings](../content/docs/resources/alert-rules.md) separately.

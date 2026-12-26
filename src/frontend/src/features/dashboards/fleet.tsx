@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Bell,
   Clock3,
+  DatabaseBackup,
   GitCommitHorizontal,
   Package,
   Shield,
@@ -95,17 +96,35 @@ function useFleetRead(query: Filter, enabled = true) {
 }
 
 function attentionCounts(data: DashboardFleetPage) {
-  return { All: data.total, Problems: data.problems, Security: data.security, Updates: data.updates };
+  return {
+    All: data.total,
+    Problems: data.problems,
+    Security: data.security,
+    Updates: data.updates,
+    Backups: data.backups,
+    Coverage: data.coverage,
+  };
 }
+
+const emptyAttention = {
+  All: 'No matching resource issues or updates.',
+  Problems: 'No matching resource issues.',
+  Updates: 'No known updates.',
+  Backups: 'No matching backup issues.',
+  Coverage: 'No matching monitoring gaps.',
+};
 
 function SecurityEmpty({ data }: { data: DashboardFleetPage }) {
   const state = data.securityState;
   const Icon = state === 'Disabled' ? ShieldOff : state === 'Checked' ? CircleCheck : Shield;
   const messages = {
-    Disabled: 'Security checks are disabled on all matching platforms.',
+    Disabled: 'Workload security checks are disabled on all matching platforms.',
     NoWorkloads: 'No deployed workloads to check.',
     Pending: 'Waiting for the first security check.',
-    Incomplete: 'Some security checks are pending or out of date.',
+    Incomplete:
+      data.coverage > 0
+        ? 'Some security checks are incomplete. See Coverage for details.'
+        : 'Some security checks are pending or out of date.',
     Checked: 'No security findings.',
   };
   return (
@@ -131,6 +150,34 @@ function isSecurityReason(reason: DashboardFleetReason) {
   return reason.code === 'Host security updates' || !!reason.findings;
 }
 
+const coverageGuidance: Record<string, string> = {
+  'Host checks unavailable': 'Citadel has no usable package update report for this host.',
+  'Host checks stale': 'The last package query or metadata refresh is at least six hours old.',
+  'Host security count unknown': 'The host did not report how many updates are security updates.',
+  'Swarm node unavailable': 'Citadel cannot verify the current host update status of a Swarm node.',
+  'Security check pending': 'Citadel is waiting for the first completed workload security check.',
+  'Security check stale':
+    'The last workload security check has expired or no longer applies to the current configuration.',
+  'Security check offline': 'The platform is offline. Citadel cannot verify this workload until it reconnects.',
+};
+
+function primaryReason(reasons: DashboardFleetReason[], tab?: DashboardAttentionTab) {
+  switch (tab) {
+    case 'Security':
+      return reasons.find(isSecurityReason);
+    case 'Backups':
+      return reasons.find(({ code }) => code.startsWith('Backup ') || code === 'Unprotected storage');
+    case 'Coverage':
+      return reasons.find(
+        ({ code }) => code === 'Offline' || code === 'Security check unverified' || coverageGuidance[code],
+      );
+    case 'Updates':
+      return reasons.find(({ code }) => updateCodes.includes(code));
+    default:
+      return reasons[0];
+  }
+}
+
 function hostUpdateLabel(reason: DashboardFleetReason) {
   return `${reason.evidence} host security ${reason.evidence === '1' ? 'update' : 'updates'}`;
 }
@@ -138,6 +185,8 @@ function hostUpdateLabel(reason: DashboardFleetReason) {
 function Reason({ reason }: { reason: DashboardFleetReason }) {
   const { code, findings, truncated } = reason;
   if (code === 'Host security updates') return <StateBadge tone="warning" value={hostUpdateLabel(reason)} />;
+  if (code === 'Backup overdue' || code === 'Unprotected storage' || coverageGuidance[code])
+    return <StateBadge tone="warning" value={code} />;
   if (findings) {
     const label =
       code === 'Policy findings'
@@ -179,19 +228,27 @@ const shortHash = (value: string) => {
 function Observed({ reason, checked }: { reason: DashboardFleetReason; checked?: boolean }) {
   const format = useProfileDateTimeFormatter();
   if (!reason.observedAt && reason.occurrences <= 1) return null;
+  const label =
+    reason.code === 'Backup overdue'
+      ? 'Scheduled for'
+      : checked
+        ? 'Checked'
+        : reason.occurrences > 1
+          ? 'First observed'
+          : 'Observed';
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
       <Clock3 aria-hidden="true" className="size-3.5" />
       {reason.observedAt && (
         <>
-          {checked ? 'Checked' : reason.occurrences > 1 ? 'First observed' : 'Observed'}
+          {label}
           <Timestamp value={reason.observedAt} formatDateTime={format} className="text-xs text-inherit" />
         </>
       )}
       {reason.occurrences > 1 && (
         <span>
           {reason.observedAt && '· '}
-          {reason.occurrences} observations
+          {reason.occurrences} {coverageGuidance[reason.code] ? 'nodes' : 'observations'}
         </span>
       )}
     </p>
@@ -271,9 +328,9 @@ function ProblemReason({ kind, reason }: { kind: string; reason: DashboardFleetR
 
 function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAttentionTab }) {
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
-  const first = tab === 'Security' ? row.reasons.find(isSecurityReason) : row.reasons[0];
+  const first = primaryReason(row.reasons, tab);
   const second =
-    tab !== 'Security' &&
+    (tab === 'All' || tab === 'Problems' || tab === 'Updates') &&
     row.reasons.find(
       (r) => r.code !== first?.code && (updateCodes.includes(r.code) || (tab === 'All' && isSecurityReason(r))),
     );
@@ -308,6 +365,7 @@ function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAtt
 // The sheet mounts its children on open. Keep grouping and the alert subscription inside it.
 function AttentionDetails({ row }: { row: DashboardFleetRow }) {
   const openAlert = useOpenAlertEventSheet();
+  const firstHostGap = row.kind === 'Platform' && row.reasons.find((reason) => coverageGuidance[reason.code]);
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
   const kind = formatActivityEvent(row.kind);
   const href =
@@ -337,6 +395,27 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {groupReasons(row.reasons).map((reasons) => {
           const reason = reasons[0];
+          const gap = coverageGuidance[reason.code];
+          if (gap || reason.code === 'Backup overdue' || reason.code === 'Unprotected storage') {
+            return (
+              <DetailSection key={reason.code} title={reason.code} icon={gap ? Shield : DatabaseBackup}>
+                <p className="text-sm">
+                  {gap ||
+                    (reason.code === 'Backup overdue'
+                      ? 'Citadel has no record of a scheduled run starting for this time. Check the policy schedule and run history.'
+                      : 'At least one storage mount on this workload has no matching backup policy.')}
+                </p>
+                <Observed reason={reason} checked={!!gap} />
+                {reason === firstHostGap && (
+                  <Button asChild size="sm" variant="outline" className="font-normal">
+                    <Link to={`/platforms/edit/${row.id}#security`}>
+                      Review host checks <ArrowUpRight aria-hidden />
+                    </Link>
+                  </Button>
+                )}
+              </DetailSection>
+            );
+          }
           if (reason.code === 'Host security updates') {
             return (
               <DetailSection key={reason.code} title={hostUpdateLabel(reason)} icon={Package}>
@@ -875,14 +954,8 @@ export function FleetTile({
                 <CircleCheck />
               </span>
               <div>
-                <p className="font-medium text-foreground">
-                  {tab === 'Updates'
-                    ? 'No known updates.'
-                    : tab === 'All'
-                      ? 'No matching resource issues or updates.'
-                      : 'No matching resource issues.'}
-                </p>
-                {tab !== 'Updates' && <ReviewOpenAlerts tags={tags} hasSummary={hasSummary} />}
+                <p className="font-medium text-foreground">{emptyAttention[tab]}</p>
+                {(tab === 'All' || tab === 'Problems') && <ReviewOpenAlerts tags={tags} hasSummary={hasSummary} />}
               </div>
             </div>
           )}

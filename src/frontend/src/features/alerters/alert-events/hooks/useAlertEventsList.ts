@@ -3,6 +3,7 @@ import { AlertEventStatus, AlertEventView, type AlertResourceType } from '@/api/
 import { useRead } from '@/lib/hooks';
 import { useAlertEventQuery, type AlertEventQueryState } from '@/lib/atoms';
 import { useAlertFeed } from '@/lib/context/app-context';
+import { latestAlertEvent, newestAlertFirst } from '@/lib/alert-events';
 
 export const useAlertEventsList = (resourceId?: string, resourceType?: AlertResourceType, pageSize?: number) => {
   const [query] = useAlertEventQuery();
@@ -50,8 +51,6 @@ export const useAlertPage = (
 
     const pageSizeValue = Number(serverPagedAlertEvents.pageSize ?? 0) || serverPagedAlertEvents.items.length || 1;
 
-    const seen = new Set<string>();
-
     const matchesFilters = (alertEvent: AlertEventView) => {
       const targetResourceType = query.resourceType;
       const targetResourceId = query.resourceId;
@@ -64,40 +63,27 @@ export const useAlertPage = (
       return true;
     };
 
-    const receivedItems = receivedAlertEventIds
+    const pageById = new Map(
+      serverPagedAlertEvents.items.map((event) => [event.id, latestAlertEvent(event, liveAlertEvents[event.id])]),
+    );
+    // Merge new rows only on page one. Once a full server page has advanced
+    // past a notification, that row already counts toward its total.
+    const boundary = serverPagedAlertEvents.items[pageSizeValue - 1];
+    const receivedItems = (query.page === 1 ? receivedAlertEventIds : [])
+      .filter((id) => !pageById.has(id))
       .map((id) => liveAlertEvents[id])
-      .filter((a): a is AlertEventView => !!a)
-      .filter(matchesFilters)
-      .filter((a) => {
-        if (seen.has(a.id)) return false;
-        seen.add(a.id);
-        return true;
-      });
-
-    const baseItems = (serverPagedAlertEvents.items ?? [])
-      .map((item) => liveAlertEvents[item.id] ?? item)
-      .filter(matchesFilters)
-      .filter((a) => {
-        if (seen.has(a.id)) return false;
-        seen.add(a.id);
-        return true;
-      });
-
-    const removedVisibleItems = (serverPagedAlertEvents.items ?? []).filter((item) => {
-      const alertEvent = liveAlertEvents[item.id] ?? item;
-      return !matchesFilters(alertEvent);
-    }).length;
-
-    const addedReceivedItems = receivedItems.filter(
-      (a) => !(serverPagedAlertEvents.items ?? []).some((item) => item.id === a.id),
-    ).length;
+      .filter((event): event is AlertEventView => !!event && matchesFilters(event))
+      .filter((event) => !boundary || newestAlertFirst(event, boundary) < 0);
+    const baseItems = [...pageById.values()].filter(matchesFilters);
+    const removedVisibleItems = pageById.size - baseItems.length;
+    const items = receivedItems.length ? [...receivedItems, ...baseItems].sort(newestAlertFirst) : baseItems;
 
     return {
       ...serverPagedAlertEvents,
-      items: [...receivedItems, ...baseItems].slice(0, pageSizeValue),
+      items: items.slice(0, pageSizeValue),
       totalCount: Math.max(
         0,
-        Number(serverPagedAlertEvents.totalCount ?? 0) - removedVisibleItems + addedReceivedItems,
+        Number(serverPagedAlertEvents.totalCount ?? 0) - removedVisibleItems + receivedItems.length,
       ),
     };
   }, [serverPagedAlertEvents, receivedAlertEventIds, liveAlertEvents, query, tags, alertFeedConnected]);

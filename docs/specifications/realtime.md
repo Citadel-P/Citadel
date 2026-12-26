@@ -18,7 +18,7 @@ builds the viewer's projection. A shared event must never grant the recipient
 access to another actor's data. An invalidation can prompt a read even when no
 row payload is safe to broadcast.
 
-## Viewer alerts and package checks
+## Viewer and Operator alerts and package checks
 
 The [alert snapshot](../../src/server/src/realtime_groups/reader/application.rs)
 contains the latest 100 authorized events. The second argument to
@@ -27,12 +27,29 @@ contains the latest 100 authorized events. The second argument to
 discards cached pages and rechecks open details outside the window. An older
 event entering the window after a deletion does not trigger a new notification.
 An access denial hides any earlier detail, including a cached live copy.
+For the same authorized event, an acknowledgement takes precedence over
+an active status and a resolution takes precedence over both. Apply this
+ordering to the bell, cached list rows and open details when HTTP reads
+and realtime snapshots arrive out of order. An older status must never
+restore an action or hide the resolution note.
+
+Merge new notifications into the first untagged page in descending creation
+time and event ID order. A refreshed page already counts notifications that
+have moved past its last row. Refresh later pages from the server when the
+live window changes so each page keeps its own rows and total.
 
 On reconnect, cancel pending first reads of the profile, alerts, host package
 details and Swarm node coverage before refreshing them. A complete authorized
 `PlatformUpdated` snapshot supersedes an older pending Platform read. See the
 [reconnect tests](../../src/frontend/src/lib/context/realtime-provider.test.tsx)
 and [alert feed tests](../../src/frontend/src/features/alerters/alert-events/hooks/useAlertEventsGroup.test.tsx).
+
+For Needs attention, refresh relevant scopes on backup coverage, policy,
+repository, entitlement and node coverage changes. The next timed snapshot
+also accounts for future schedule deadlines, current workload checks, host
+checks and node heartbeats across the authorized scope. Keep this deadline
+separate from the public security assessment expiry. A clean check can
+expire and add a Coverage row when the assessment is already incomplete.
 
 ## A list read races with an update
 

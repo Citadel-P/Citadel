@@ -10,7 +10,7 @@ import {
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { AlertFeedContext } from '@/lib/context/app-context';
-import { useAlertEventsList } from './useAlertEventsList';
+import { useAlertEventsList, useAlertPage } from './useAlertEventsList';
 import { useRead } from '@/lib/hooks';
 import { server } from '@/test/server';
 import { useAlertEventsGroup } from './useAlertEventsGroup';
@@ -34,6 +34,69 @@ function AlertEventsProbe() {
 }
 
 describe('useAlertEventsGroup', () => {
+  it('keeps new alerts in order on page one and refetches shifted history on page two', async () => {
+    const fake = new FakeRealtimeConnection();
+    const newest = createAlert(1);
+    const events = [createAlert(2), createAlert(3), createAlert(4)];
+    server.use(
+      http.get('*/api/v1/alertEvents', ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('Page'));
+        const items = events.slice((page - 1) * 2, page * 2);
+        return HttpResponse.json({ pagedResult: { items, totalCount: events.length, page, pageSize: 2 } });
+      }),
+    );
+    function History({ page }: { page: number }) {
+      const { pagedAlertEvents } = useAlertPage({
+        resourceType: 'All',
+        resourceId: undefined,
+        alertType: 'All',
+        unresolvedOnly: false,
+        page,
+        pageSize: 2,
+      });
+      return (
+        <span data-testid={`page-${page}`}>
+          {pagedAlertEvents?.totalCount} / {pagedAlertEvents?.items.map((event) => event.message).join(', ')}
+        </span>
+      );
+    }
+    function Feed() {
+      const live = useAlertEventsGroup();
+      return (
+        <AlertFeedContext value={live}>
+          <History page={1} />
+          <History page={2} />
+        </AlertFeedContext>
+      );
+    }
+    const { queryClient } = renderCitadel(<Feed />, {
+      groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: (c) => c.start() },
+    });
+    await screen.findByText('3 / Alert 4');
+    await screen.findByText('3 / Alert 2, Alert 3');
+    await waitFor(() => expect(fake.listenerCount('AlertEventsUpdated')).toBe(1));
+    events.unshift(newest);
+    act(() => fake.emit('AlertEventReceived', newest));
+    expect(screen.getByTestId('page-2')).not.toHaveTextContent(newest.message);
+    act(() => fake.emit('AlertEventsUpdated', events));
+    await screen.findByText('4 / Alert 3, Alert 4');
+    // One snapshot announces several new rows newest first. A refreshed page
+    // already counts the older notification that has moved to page two.
+    const batch = [createAlert(5), createAlert(6)].map((event, index) => ({
+      ...event,
+      createdAt: new Date(Date.parse(newest.createdAt) + (2 - index) * 1000).toISOString(),
+    }));
+    events.unshift(...batch);
+    act(() => {
+      batch.forEach((event) => fake.emit('AlertEventReceived', event));
+      fake.emit('AlertEventsUpdated', events);
+    });
+    expect(screen.getByTestId('page-1')).toHaveTextContent('6 / Alert 5, Alert 6');
+    await act(() => queryClient.invalidateQueries({ queryKey: ['listAlertEvents'] }));
+    await screen.findByText('6 / Alert 1, Alert 2');
+    expect(screen.getByTestId('page-1')).toHaveTextContent('6 / Alert 5, Alert 6');
+  });
+
   it('drops alerts for a removed owner from both the bell and the open list', async () => {
     const fake = new FakeRealtimeConnection();
     const [removed, retained] = [createAlert(1), createAlert(2)];
@@ -197,6 +260,84 @@ describe('useAlertEventsGroup', () => {
     act(() => unrelated.forEach((event) => fake.emit('AlertEventReceived', event)));
     expectStatus(AlertEventStatus.Acknowledged);
     expect(requests).toBe(2);
+  });
+
+  it('keeps an acknowledgement across late event snapshots, notifications and cache updates', async () => {
+    const fake = new FakeRealtimeConnection();
+    const active = createAlert(1);
+    const acknowledged = { ...active, status: AlertEventStatus.Acknowledged };
+    server.use(
+      http.get('*/api/v1/alertEvents', () =>
+        HttpResponse.json({
+          pagedResult: { items: [acknowledged], totalCount: 1, page: 1, pageSize: 5 },
+        }),
+      ),
+      http.get('*/api/v1/alertEvents/:id', () => HttpResponse.json(acknowledged)),
+    );
+    function List() {
+      const { pagedAlertEvents } = useAlertEventsList(active.resourceId!);
+      const { data } = useRead('getAlertEvent', { id: active.id });
+      return (
+        <>
+          <span data-testid="page">{pagedAlertEvents?.items[0]?.status}</span>
+          <span data-testid="detail">{data?.data.status}</span>
+        </>
+      );
+    }
+    function MountedAlerts() {
+      const live = useAlertEventsGroup();
+      return (
+        <AlertFeedContext value={live}>
+          <List />
+          <span data-testid="bell">{live.liveAlertEvents[active.id]?.status}</span>
+        </AlertFeedContext>
+      );
+    }
+    renderCitadel(<MountedAlerts />, {
+      groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: (c) => c.start() },
+    });
+    const check = () => {
+      for (const id of ['page', 'detail', 'bell'])
+        expect(screen.getByTestId(id)).toHaveTextContent(AlertEventStatus.Acknowledged);
+    };
+    await waitFor(check);
+    await waitFor(() => expect(fake.listenerCount('AlertEventsUpdated')).toBe(1));
+    act(() => {
+      fake.emit('AlertEventsUpdated', [active]);
+      fake.emit('UnresolvedAlertCount', { count: 1 });
+      fake.emit('AlertEventReceived', active);
+    });
+    check();
+  });
+
+  it('does not clear a denied detail read when an old snapshot arrives', async () => {
+    const fake = new FakeRealtimeConnection();
+    const event = createAlert(1);
+    server.use(
+      http.get('*/api/v1/alertEvents', () => HttpResponse.json({ pagedResult: { items: [], totalCount: 0 } })),
+      http.get('*/api/v1/alertEvents/:id', () => HttpResponse.json(event)),
+    );
+    function Detail() {
+      const { data, error } = useRead('getAlertEvent', { id: event.id });
+      return <span>{error ? 'Denied' : data?.data.status}</span>;
+    }
+    const { queryClient } = renderCitadel(
+      <>
+        <AlertEventsProbe />
+        <Detail />
+      </>,
+      {
+        groups: { connectionFactory: () => fake.asRealtimeConnection(), startConnection: (c) => c.start() },
+      },
+    );
+    await screen.findByText('Active');
+    await waitFor(() => expect(fake.listenerCount('AlertEventsUpdated')).toBe(1));
+    server.use(http.get('*/api/v1/alertEvents/:id', () => HttpResponse.json({}, { status: 403 })));
+    await act(() => queryClient.invalidateQueries({ queryKey: ['getAlertEvent'] }));
+    await screen.findByText('Denied');
+    act(() => fake.emit('AlertEventsUpdated', [event]));
+    expect(queryClient.getQueryState(['getAlertEvent', { id: event.id }])?.status).toBe('error');
+    expect(screen.getByText('Denied')).toBeVisible();
   });
 
   it('refills the unresolved alert list after a visible alert is resolved', async () => {

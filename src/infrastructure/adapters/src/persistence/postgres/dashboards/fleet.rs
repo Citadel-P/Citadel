@@ -21,6 +21,7 @@ fn image_comparison(alias: &str, applied: &str) -> String {
 // backup history, or update evidence. Authorization and scope precede every aggregation.
 pub(super) async fn read(
     pool: &PgPool,
+    schedules: &super::super::backups::scheduling::BackupScheduleAccess,
     viewer: DashboardViewer,
     f: FleetFilter,
 ) -> Result<FleetPage, DashboardError> {
@@ -148,6 +149,21 @@ pub(super) async fn read(
     ), owners AS (
        SELECT r.* FROM visible r WHERE (cardinality($3::text[])=0 OR (r.kind,r.id) IN (SELECT kind,id FROM tagged))
     )"#);
+    let storage = |e: sqlx::Error| DashboardError::Storage(e.to_string());
+    let mut transaction = None;
+    let mut backup = super::backup_attention::BackupAttention::default();
+    if f.includes_backup_attention() {
+        // Resolve licensing before acquiring a connection, including on a one-connection pool.
+        let service_accounts = schedules.service_accounts_enabled().await;
+        let mut tx = pool.begin().await.map_err(storage)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        backup =
+            super::backup_attention::read(&mut tx, &sql, viewer, &f.tags, service_accounts).await?;
+        transaction = Some(tx);
+    }
     if matches!(
         f.read,
         FleetRead::Summary | FleetRead::Attention | FleetRead::OpenAlerts
@@ -189,18 +205,28 @@ pub(super) async fn read(
                     AttentionTab::Problems => "Problems",
                     AttentionTab::Security => "Security",
                     AttentionTab::Updates => "Updates",
+                    AttentionTab::Backups => "Backups",
+                    AttentionTab::Coverage => "Coverage",
                 })
                 .bind(f.limit)
                 .bind(f.offset)
                 .bind(ResourceType::Platform as i32)
                 .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
                 .bind(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION)
+                .bind(backup.policies)
+                .bind(backup.due)
+                .bind(backup.unprotected.deployments)
+                .bind(backup.unprotected.stacks)
+                .bind(backup.unprotected.services)
         }
         _ => {}
     }
-    query
-        .fetch_one(pool)
-        .await
-        .map(|v| v.0)
-        .map_err(|e| DashboardError::Storage(e.to_string()))
+    let page = if let Some(mut tx) = transaction {
+        let page = query.fetch_one(&mut *tx).await.map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
+        page
+    } else {
+        query.fetch_one(pool).await.map_err(storage)?
+    };
+    Ok(page.0)
 }

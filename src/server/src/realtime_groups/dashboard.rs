@@ -106,6 +106,21 @@ impl Projection {
         if e.event_kind == "buildLogs" {
             return false;
         }
+        if let Self::Fleet(f) = self
+            && f.read == FleetRead::Attention
+        {
+            if matches!(
+                kind,
+                "BackupCoverage" | "BackupPolicy" | "BackupRepository" | "License"
+            ) {
+                return f.includes_backup_attention();
+            }
+            if e.event_kind == "runtimeChanged"
+                && e.payload["dockerResourceType"] == "nodeAgentCoverage"
+            {
+                return f.kinds.is_empty() || f.kinds.iter().any(|k| k == "Platform");
+            }
+        }
         if e.event_kind == "runtimeChanged"
             && !matches!(
                 e.payload["dockerResourceType"].as_str(),
@@ -286,6 +301,29 @@ mod tests {
         assert!(group.affected_by(&e));
         let summary = parse(&scope("getDashboardFleet", json!({"read":"Summary"}))).unwrap();
         assert!(!summary.affected_by(&e));
+        let platforms = parse(&scope(
+            "getDashboardFleet",
+            json!({"read":"Attention","kinds":"Platform","tab":"Coverage"}),
+        ))
+        .unwrap();
+        e.event_kind = "resourceChanged";
+        for kind in [
+            "BackupCoverage",
+            "BackupPolicy",
+            "BackupRepository",
+            "License",
+        ] {
+            e.resource_type = kind;
+            assert!(group.affected_by(&e));
+            assert!(!platforms.affected_by(&e));
+        }
+        e.resource_type = "Platform";
+        e.event_kind = "runtimeChanged";
+        e.payload = json!({"dockerResourceType":"nodeAgentCoverage"});
+        assert!(platforms.affected_by(&e));
+        assert!(!group.affected_by(&e));
+        assert!(!summary.affected_by(&e));
+        e.event_kind = "resourceChanged";
         e.resource_type = "Script";
         assert!(!group.affected_by(&e));
         let recent = parse(&scope("listRecentActivities", json!({"limit":5}))).unwrap();

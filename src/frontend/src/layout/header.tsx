@@ -13,6 +13,7 @@ import { Separator } from '@/components/ui/separator';
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
 import { useAuthContext } from '@/features/auth/auth-context';
 import { getInitials } from '@/features/profile/utils';
+import { newestAlertFirst } from '@/lib/alert-events';
 import { useRead } from '@/lib/hooks';
 import { useAlertFeed } from '@/lib/context/app-context';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
@@ -108,7 +109,7 @@ export function AlertBell() {
     () =>
       Object.values(liveAlertEvents)
         .filter((event) => event.status !== AlertEventStatus.Resolved)
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .sort(newestAlertFirst)
         .slice(0, 5),
     [liveAlertEvents],
   );

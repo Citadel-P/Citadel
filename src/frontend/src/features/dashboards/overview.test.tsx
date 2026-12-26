@@ -895,7 +895,17 @@ it.each([false, true])(
   },
 );
 
-const emptyFleet = { states: [], rows: [], total: 0, security: 0, alerts: 0, updates: 0, problems: 0 };
+const emptyFleet = {
+  states: [],
+  rows: [],
+  total: 0,
+  security: 0,
+  alerts: 0,
+  updates: 0,
+  problems: 0,
+  backups: 0,
+  coverage: 0,
+};
 const securityScope = JSON.stringify({
   group: 'dashboard',
   projection: 'getDashboardFleet',
@@ -931,7 +941,7 @@ function renderAttention(page: Record<string, unknown>, live = false, onRead = v
 }
 
 it.each([
-  ['Disabled', 'Security checks are disabled on all matching platforms.'],
+  ['Disabled', 'Workload security checks are disabled on all matching platforms.'],
   ['Pending', 'Waiting for the first security check.'],
   ['Incomplete', 'Some security checks are pending or out of date.'],
   ['NoWorkloads', 'No deployed workloads to check.'],
@@ -942,6 +952,58 @@ it.each([
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Configure security' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Review open alerts/ })).toBeNull();
+});
+
+it.each([
+  ['Backups', 'Deployment', 'Unprotected storage', 'At least one storage mount'],
+  ['Backups', 'BackupPolicy', 'Backup overdue', 'Scheduled for'],
+  ['Coverage', 'Platform', 'Host checks stale', 'at least six hours old'],
+  ['Coverage', 'Deployment', 'Security check pending', 'first completed workload security check'],
+])('prioritizes the %s reason on a %s with %s', async (tab, kind, code, detail) => {
+  const { user } = renderAttention({
+    total: 1,
+    [tab.toLowerCase()]: 1,
+    rows: [
+      {
+        id: 'owner',
+        name: 'Production',
+        kind,
+        state: 'Online',
+        reasons: [
+          { code: 'Warning alert', occurrences: 1 },
+          { code, observedAt: '2026-12-01T10:00:00Z', occurrences: 1 },
+        ],
+      },
+    ],
+  });
+  await user.click(await screen.findByRole('radio', { name: tab + ' 1' }));
+  await user.click(await screen.findByRole('button', { name: new RegExp('Production.*' + code) }));
+  const sheet = await screen.findByRole('dialog', { name: 'Production' });
+  expect(sheet).toHaveTextContent(detail);
+  if (kind === 'Platform')
+    expect(within(sheet).getByRole('link', { name: 'Review host checks' })).toHaveAttribute(
+      'href',
+      '/platforms/edit/owner#security',
+    );
+  expect(within(sheet).queryByRole('link', { name: 'Open backup run' })).toBeNull();
+});
+
+it.each([
+  ['Backups', 'No matching backup issues.'],
+  ['Coverage', 'No matching monitoring gaps.'],
+])('does not imply a clean security check for an empty %s filter', async (tab, message) => {
+  const { user } = renderAttention({});
+  await user.click(await screen.findByRole('radio', { name: tab + ' 0' }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Review open alerts/ })).toBeNull();
+});
+
+it('points to missing coverage when there are no confirmed security findings', async () => {
+  const { user } = renderAttention({ securityState: 'Incomplete', coverage: 1 });
+  await user.click(await screen.findByRole('radio', { name: 'Security' }));
+  expect(await screen.findByText('Some security checks are incomplete. See Coverage for details.')).toBeVisible();
+  expect(screen.getByRole('radio', { name: 'Coverage 1' })).toBeVisible();
+  expect(screen.queryByText('No security findings.')).toBeNull();
 });
 
 it('links directly to a configurable disabled platform', async () => {

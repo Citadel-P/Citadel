@@ -26,10 +26,10 @@ See the [permission model](../../src/features/identity/src/permissions.rs),
 [resource access validation](../../src/features/identity/src/resource_access.rs)
 and [access examples](../content/docs/guides/access-control.md).
 
-## Viewer alert visibility
+## Viewer and Operator alert visibility
 
-The [Viewer event decision](../decisions/0013-viewer-alerts.md) applies to direct
-and enabled Team assignments. Use the current owner kind and ID for the event
+The [owner-based event decision](../decisions/0014-operator-alerts.md) applies to direct
+and enabled Team assignments of either built-in role. Use the current owner kind and ID for the event
 list, direct detail, unresolved count, bell snapshots and dashboard. Apply
 authorization before tag filters, pagination and aggregation. A repository sync
 webhook uses its Git repository owner. A missing owner or an instance-wide event

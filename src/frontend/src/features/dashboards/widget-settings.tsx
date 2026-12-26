@@ -230,15 +230,12 @@ export function WidgetSettings({
       )}
       {s.kind === 'NeedsAttention' && (
         <>
-          <div className="grid gap-1.5 text-sm">
-            <span>Default tab</span>
-            <SegmentedControl
-              aria-label="Default tab"
-              value={s.tab}
-              options={Object.values(DashboardAttentionTab).map((value) => ({ value, label: value }))}
-              onValueChange={(tab) => settings({ ...s, tab: tab as DashboardAttentionTab })}
-            />
-          </div>
+          <Choice
+            label="Default tab"
+            value={s.tab}
+            options={Object.values(DashboardAttentionTab)}
+            change={(tab) => settings({ ...s, tab })}
+          />
           <ResourceMultiFilter
             label="Resource type"
             icon={CitadelIcons.Dashboard}

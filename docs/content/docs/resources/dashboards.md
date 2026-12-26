@@ -31,6 +31,8 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 | --- | --- |
 | Find an unhealthy resource | In **Needs attention**, select **Problems**, then a resource. For a failed or degraded workload, the panel shows the recorded diagnostic and observation time when available. For deployments and stacks, edits, renames, and security checks leave the last operation message in place. A successful retry clears it. A resource can also appear under **Updates** if a new image or revision is available. |
 | Investigate a security finding | Open **Needs attention → Security**. Select a workload to see its runtime findings by service or why its check could not finish. |
+| Find missing checks | Open **Needs attention → Coverage** to review stale or unavailable host reports and incomplete workload checks. |
+| Check backup protection | Open **Needs attention → Backups** to find policies with run or schedule problems and workloads with unprotected storage. |
 | Review an available update | In **Needs attention**, select **Updates**, then a resource. Each image is listed with its stack service, the running and available digests, and when Citadel last checked the registry. For a Git stack, the deployed and latest commits are shown. To go to the resource, use the button at the top of the panel, such as **Open stack**. |
 | See which resources make up a count | In **Resource state**, choose a resource type and select a state count. Search the resulting list by name, image, or platform, then open a resource for details. |
 | Understand an alert | Select **Open alerts** in **Fleet summary**, review each alert’s severity, then select an alert in the timeline. This also lets you investigate open alerts when **Needs attention** has no matching resource issues. |
@@ -53,7 +55,15 @@ For a Deployment with a shared cgroup namespace or missing privilege protection,
 
 The widget uses [runtime checks](/resources/platforms/security#check-deployed-workloads). A rejected configuration alone does not add a finding. After applying a fix, wait for the next check or select **Run now** under **Platform → Security** if you have permission.
 
-Platforms with disabled workload checks are excluded from workload coverage. If all matching platforms have checks disabled and no host finding is shown, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message. When the first check expires, the widget stops showing **No security findings**. Citadel sends the updated assessment over the dashboard’s realtime connection. While coverage is incomplete, only expiring findings trigger further timed updates. Both rules include workloads outside the preview. If realtime is unavailable, the dashboard checks for updates once a minute.
+Platforms with disabled workload checks are excluded from workload coverage. If all matching platforms have workload checks disabled and no host finding is shown, the tab stays visible and shows **Configure security** to users who can manage the policy. A missing, stale or unclassified host report prevents a clean result even if the workload checks passed. When the first host or workload check expires, the widget stops showing **No security findings**. Citadel updates the counts over the dashboard’s realtime connection, including checks outside the preview. If realtime is unavailable, the dashboard checks for updates once a minute.
+
+### Find gaps in monitoring and backups
+
+**Coverage** lists offline Platforms, unavailable Swarm nodes, missing or stale host reports and unknown host security counts. It also lists workloads with pending, outdated or unverified security checks. An unverified check appears in both **Security** and **Coverage**. When an offline Platform is in scope, Citadel shows the outage once. If you filter to workloads, you can see which checks it affects.
+
+**Backups** lists enabled policies whose latest completed, non-cancelled run failed, timed out, was rejected or interrupted, or finished with warnings. **Backup overdue** means an idle policy is at least one minute past its scheduled time. Citadel uses the policy’s time zone and checks the next occurrence after the later of the policy update and the last scheduled run.
+
+**Unprotected storage** identifies a Deployment, Stack or Swarm Service with at least one eligible mount that lacks a matching policy. A separate policy for the same volume counts as a match. Citadel only lists this issue when it has complete workload inventory and you can read all backup policies. An empty list cannot confirm that every volume has a restorable backup.
 
 ### Read a maintenance dashboard
 

@@ -1,4 +1,5 @@
 import { canManageAlertEvents } from '@/lib/resource-capabilities';
+import { latestAlertEvent } from '@/lib/alert-events';
 import { canShowCachedResource } from '@/lib/request-error';
 import { serializeData } from '@/lib/serialize-data';
 import { EmptyValue } from '@/features/tags/components';
@@ -32,6 +33,7 @@ import {
   ActivityView,
   AlertEventStatus,
   AlertEventView,
+  AlertType,
   ApplyDeploymentInput,
   Ids,
   DeploymentStreamItem,
@@ -257,6 +259,51 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
   );
 }
 
+function AlertHistory({ event }: { event: AlertEventView }) {
+  const format = useProfileDateTimeFormatter();
+  const explainPackageCheck =
+    event.resolvedAt &&
+    event.actorType === 'System' &&
+    event.type === AlertType.PlatformHostSecurityUpdatesAvailable &&
+    (!event.resolutionNote || event.resolutionNote === 'Condition returned to normal.');
+  const entries = [{ title: 'Triggered', at: event.createdAt, text: event.message }];
+  // Resolving an active event can also set acknowledgedAt in the same operation.
+  if (event.acknowledgedAt && event.acknowledgedAt !== event.resolvedAt)
+    entries.push({ title: 'Acknowledged', at: event.acknowledgedAt, text: '' });
+  if (event.resolvedAt)
+    entries.push({
+      title: event.actorType === 'System' ? 'Resolved automatically' : 'Resolved',
+      at: event.resolvedAt,
+      text: event.resolutionNote || 'No resolution note was recorded.',
+    });
+
+  return (
+    <DetailSection title="Alert history" icon={Clock}>
+      <ol aria-label="Alert history" className="ms-1.5">
+        {entries.map(({ title, at, text }) => (
+          <li key={title} className="group/entry relative border-s ps-4 pb-4 last:border-transparent last:pb-0">
+            <span
+              aria-hidden
+              className="absolute -start-1 top-1.5 size-2 rounded-full bg-muted-foreground ring-4 ring-background group-last/entry:bg-primary"
+            />
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <span className="text-sm font-medium">{title}</span>
+              <Timestamp value={at} formatDateTime={format} className="max-w-full text-xs text-muted-foreground" />
+            </div>
+            {text && <p className="mt-1 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>}
+          </li>
+        ))}
+      </ol>
+      {explainPackageCheck && (
+        <p className="text-xs text-muted-foreground">
+          Citadel can close this alert when PackageKit reports zero pending security updates. Check the host’s package
+          history to confirm whether an update was installed.
+        </p>
+      )}
+    </DetailSection>
+  );
+}
+
 function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   const { data, isLoading, error } = useRead('getAlertEvent', { id: alertEventId });
   const { liveAlertEvents } = useAlertFeed();
@@ -266,7 +313,8 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
 
   if (isLoading) return <Loader />;
 
-  const event = data?.data && canShowCachedResource(error) ? (liveAlertEvents[data.data.id] ?? data.data) : undefined;
+  const event =
+    data?.data && canShowCachedResource(error) ? latestAlertEvent(data.data, liveAlertEvents[data.data.id]) : undefined;
   if (!event) {
     return <div className="p-8 text-center text-muted-foreground">Alert event not found.</div>;
   }
@@ -315,18 +363,12 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
 
               {event.actorType && event.actorName && <ActorCell type={event.actorType} name={event.actorName} />}
             </div>
-
-            <RecordedAtCell createdAt={event.createdAt} />
           </div>
         </SheetDescription>
       </SheetHeader>
 
       <div className="space-y-4 p-4 pt-0 pb-2">
-        {event.resolutionNote && (
-          <DetailSection title="Resolution" icon={NotepadText}>
-            <p className="text-sm whitespace-pre-wrap break-words">{event.resolutionNote}</p>
-          </DetailSection>
-        )}
+        <AlertHistory event={event} />
         <MonacoEditor
           value={serializeData(event.info)}
           filename={`alert-event-info-${event.id}.json`}

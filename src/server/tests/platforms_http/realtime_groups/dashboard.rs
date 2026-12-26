@@ -179,11 +179,17 @@ async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_fi
     .execute(&f.pool)
     .await
     .unwrap();
+    // The host and the two workloads expire separately. The host has zero
+    // findings, but losing its report must still end the clean assessment.
+    sqlx::query("UPDATE platforms SET platformdescriptor=json_build_object('$type','Docker',
+        'hostUpdates',json_build_object('checking',false,'unavailable',false,'securityCount',0,
+            'queriedAt',now(),'refreshedAt',now()-interval '6 hours'+interval '2 seconds')) WHERE id=$1")
+        .bind(f.platform_id).execute(&f.pool).await.unwrap();
     sqlx::query(
         "UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,
         acknowledged=c.generation,observedat=now(),completedat=now(),
         findings=CASE WHEN c.id=$1 THEN ARRAY['Missing limit'] ELSE '{}' END,
-        validuntil=now()+CASE WHEN c.id=$1 THEN interval '4 seconds' ELSE interval '2 seconds' END
+        validuntil=now()+CASE WHEN c.id=$1 THEN interval '6 seconds' ELSE interval '4 seconds' END
         FROM platforms p WHERE c.platformid=p.id",
     )
     .bind(finding)
@@ -202,6 +208,7 @@ async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_fi
         let initial = receive(socket).await;
         let page = &initial["arguments"][0];
         assert!(page.get("securityValidForMs").is_none());
+        assert_eq!(page["coverage"], 0);
         assert_eq!(page["security"], if index == 3 { 0 } else { 1 });
         if index != 3 {
             assert_eq!(page["securityState"], "Checked");
@@ -212,14 +219,16 @@ async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_fi
         }
     }
     assert_eq!(reads.take().len(), 4);
-    // No runtime event occurs. The first deadline changes coverage, the second removes the finding.
-    for count in [1, 0] {
+    // No runtime event occurs. Each expiry must rearm the next deadline,
+    // including the clean workload that expires while already incomplete.
+    for (gaps, count) in [(1, 1), (2, 1), (3, 0)] {
         for (id, socket) in &mut clients[..2] {
             let update = receive(socket).await;
             assert_eq!(update["target"], "DashboardSnapshot");
             assert_eq!(update["subscriptionId"], json!(id));
             let page = &update["arguments"][0];
             assert_eq!(page["securityState"], "Incomplete");
+            assert_eq!(page["coverage"], gaps);
             assert_eq!(page["security"], count);
             assert_eq!(page["securityValidUntil"].is_string(), count == 1);
         }
@@ -230,14 +239,14 @@ async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_fi
         socket.close(None).await.unwrap();
     }
     let expired = reads.take();
-    assert_eq!(expired.len(), 4);
+    assert_eq!(expired.len(), 6);
     for (id, _) in &clients[..2] {
         assert_eq!(
             expired
                 .iter()
                 .filter(|name| **name == id.to_string())
                 .count(),
-            2
+            3
         );
     }
     cancel.cancel();

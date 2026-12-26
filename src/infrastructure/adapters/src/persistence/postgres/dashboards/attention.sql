@@ -60,50 +60,76 @@
         SELECT platformid FROM security_checks UNION SELECT id FROM owners WHERE kind='Platform'
     )
 ), host_reports AS (
-    -- Read only the saved observations for visible platforms. The connector
-    -- owns the manager result even when a node projection exists for it.
-    SELECT p.id, (p.platformdescriptor->'hostUpdates')::jsonb AS report, NULL::timestamptz AS heartbeat_expiry
+    -- The connector owns the manager result even when a node projection exists for it.
+    SELECT p.id, (p.platformdescriptor->'hostUpdates')::jsonb AS report, NULL::timestamptz AS heartbeat_expiry,
+        (p.platformdescriptor->>'$type' IS DISTINCT FROM 'DockerSwarm' OR EXISTS (
+          SELECT FROM swarmnodeprojections n WHERE n.platformid=p.id
+          AND n.dockernodeid=p.platformdescriptor->>'nodeID' AND NOT n.isstale)) AS reachable
     FROM owners o JOIN platforms p ON p.id=o.id
     WHERE o.kind='Platform' AND o.state='Online'
-      AND (p.platformdescriptor->>'$type' IS DISTINCT FROM 'DockerSwarm' OR EXISTS (
-          SELECT FROM swarmnodeprojections n WHERE n.platformid=p.id
-          AND n.dockernodeid=p.platformdescriptor->>'nodeID' AND NOT n.isstale))
+      AND (p.platformdescriptor->>'$type' IN ('Docker','DockerSwarm') OR p.platformdescriptor->>'hostUpdates' IS NOT NULL)
     UNION ALL
-    -- Match NodeCoverageInput::evaluate using the persisted session state.
-    SELECT p.id, r.hostupdates, b.lastheartbeatatutc + interval '2 minutes'
+    -- Keep missing or expired worker reports for Coverage, never as current findings.
+    SELECT p.id, r.hostupdates, b.lastheartbeatatutc + interval '2 minutes',
+           NOT n.isstale AND b.connectionstatus='Connected' AND b.protocolversion=$9
+           AND b.lastheartbeatatutc>now()-interval '2 minutes'
+           AND NOT r.isstale AND r.lastsuccessfulreconciliationat IS NOT NULL
     FROM owners o JOIN platforms p ON p.id=o.id
-    JOIN swarmnodeprojections n ON n.platformid=p.id AND NOT n.isstale
-    JOIN swarmnoderuntimeprojectionstates r ON r.platformid=n.platformid AND r.dockernodeid=n.dockernodeid
-    JOIN edgeagentbindings b ON b.resourcetype='Platform' AND b.resourceid=p.id
+    JOIN swarmnodeprojections n ON n.platformid=p.id
+    LEFT JOIN swarmnoderuntimeprojectionstates r ON r.platformid=n.platformid AND r.dockernodeid=n.dockernodeid
+    LEFT JOIN edgeagentbindings b ON b.resourcetype='Platform' AND b.resourceid=p.id
         AND b.platformid=p.id AND b.dockernodeid=n.dockernodeid AND b.revokedatutc IS NULL
     WHERE o.kind='Platform' AND o.state='Online' AND p.platformdescriptor->>'$type'='DockerSwarm'
       AND n.dockernodeid<>p.platformdescriptor->>'nodeID'
-      AND b.connectionstatus='Connected' AND b.protocolversion=$9
-      AND b.lastheartbeatatutc>now()-interval '2 minutes'
-      AND NOT r.isstale AND r.lastsuccessfulreconciliationat IS NOT NULL
-), host_security AS (
-    SELECT id, sum((report->>'securityCount')::bigint) AS pending,
-           min((report->>'queriedAt')::timestamptz) AS checked,
-           least(min(heartbeat_expiry),
-                 min(least((report->>'queriedAt')::timestamptz,(report->>'refreshedAt')::timestamptz)) + interval '6 hours') AS expires
+), host_checks AS (
+    SELECT id, (report->>'securityCount')::bigint AS pending, (report->>'queriedAt')::timestamptz AS checked,
+        least(heartbeat_expiry,least((report->>'queriedAt')::timestamptz,(report->>'refreshedAt')::timestamptz) + interval '6 hours') AS expires,
+        heartbeat_expiry, (report->>'checking')::boolean AS checking,
+        CASE WHEN reachable IS NOT TRUE THEN 'Swarm node unavailable'
+             WHEN (report->>'unavailable')::boolean IS NOT FALSE OR report->>'queriedAt' IS NULL
+               OR report->>'refreshedAt' IS NULL THEN 'Host checks unavailable'
+             WHEN least((report->>'queriedAt')::timestamptz,(report->>'refreshedAt')::timestamptz)<=now()-interval '6 hours'
+               THEN 'Host checks stale'
+             WHEN report->>'securityCount' IS NULL THEN 'Host security count unknown'
+        END AS gap
     FROM host_reports
-    WHERE (report->>'securityCount')::bigint>0
-      AND NOT (report->>'unavailable')::boolean AND NOT (report->>'checking')::boolean
-      AND (report->>'queriedAt')::timestamptz>now()-interval '6 hours'
-      AND (report->>'refreshedAt')::timestamptz>now()-interval '6 hours'
-    GROUP BY id
+), host_security AS (
+    SELECT id,sum(pending) AS pending,min(checked) AS checked,min(expires) AS expires
+    FROM host_checks WHERE gap IS NULL AND NOT checking AND pending>0 GROUP BY id
+), host_coverage AS (
+    SELECT NOT EXISTS (SELECT FROM owners WHERE kind='Platform' AND state='Offline')
+           AND NOT EXISTS (SELECT FROM host_checks WHERE gap IS NOT NULL OR checking IS NOT FALSE) AS complete,
+           min(expires) AS valid_until
+    FROM host_checks
+), schedules AS (
+    SELECT id,due,due+interval '1 minute' AS expires
+    FROM unnest($10::uuid[], $11::timestamptz[]) AS schedule(id,due)
 ), coverage AS (
     SELECT CASE
-        WHEN count(*)=0 THEN CASE WHEN (SELECT bool_and(disabled) FROM security_platforms)
-                                  THEN 'Disabled' ELSE 'NoWorkloads' END
+        WHEN count(*)=0 AND (SELECT bool_and(disabled) FROM security_platforms) THEN 'Disabled'
+        WHEN NOT (SELECT complete FROM host_coverage) THEN 'Incomplete'
+        WHEN count(*)=0 THEN 'NoWorkloads'
         WHEN bool_and(state='Pending') THEN 'Pending'
         WHEN bool_and(state='Current') THEN 'Checked'
         ELSE 'Incomplete' END AS state,
-        -- Once coverage is incomplete, only expiring findings change the result.
-        least((SELECT min(expires) FROM host_security), CASE WHEN bool_and(state='Current') THEN min(validuntil)
-             ELSE min(validuntil) FILTER (WHERE state='Current' AND has_findings)
-        END) AS valid_until
+        -- A clean result lasts only as long as every contributing check. An
+        -- incomplete assessment still expires its outstanding findings.
+        CASE WHEN bool_and(state='Current') AND (SELECT complete FROM host_coverage)
+             THEN least(min(validuntil),(SELECT valid_until FROM host_coverage))
+             ELSE least(min(validuntil) FILTER (WHERE state='Current' AND has_findings),
+                        (SELECT min(expires) FROM host_security))
+        END AS valid_until
     FROM security_checks WHERE state<>'Disabled'
+), attention_deadline AS (
+    -- Coverage changes even when a clean check expires outside the current page.
+    SELECT least(
+        (SELECT min(validuntil) FROM security_checks WHERE state='Current'),
+        -- A fresh report without a security count can itself become stale.
+        (SELECT min(expires) FROM host_checks WHERE expires>now()
+            AND (gap IS NULL OR gap='Host security count unknown')),
+        (SELECT min(heartbeat_expiry) FROM host_checks WHERE heartbeat_expiry>now()),
+        (SELECT min(expires) FROM schedules WHERE expires>now())
+    ) AS valid_until
 ), configurable AS (
     SELECT p.id FROM security_platforms p WHERE (SELECT state FROM coverage)='Disabled' AND (
         $2 OR (SELECT max(level)>=2 AND (bit_or(specifics) & $8::integer)<>0 FROM (
@@ -125,6 +151,22 @@
     SELECT o.kind,o.id,1,3,'Backup '||r.status,r.id,r.completedat,NULL,NULL,NULL,NULL FROM owners o JOIN backuppolicies p ON p.id=o.id AND o.kind='BackupPolicy' AND p.enabled
     CROSS JOIN LATERAL (SELECT id,status,completedat FROM backupruns WHERE backuppolicyid=p.id AND completedat IS NOT NULL AND status<>'Cancelled' ORDER BY completedat DESC,id DESC LIMIT 1) r
     WHERE r.status IN ('Failed','TimedOut','Rejected','Interrupted','SucceededWithWarnings')
+    UNION ALL
+    SELECT 'BackupPolicy',id,1,4,'Backup overdue',NULL,due,NULL,NULL,NULL,NULL
+    FROM schedules WHERE expires<=now()
+    UNION ALL
+    SELECT kind,id,4,0,'Unprotected storage',NULL,NULL,NULL,NULL,NULL,NULL
+    FROM workload_owners WHERE (kind='Deployment' AND id=ANY($12::uuid[]))
+        OR (kind='Stack' AND id=ANY($13::uuid[]))
+        OR (kind='SwarmService' AND id=ANY($14::uuid[]))
+    UNION ALL
+    SELECT 'Platform',id,5,0,gap,NULL,checked,NULL,NULL,NULL,NULL
+    FROM host_checks WHERE gap IS NOT NULL
+    UNION ALL
+    SELECT kind,id,5,1,'Security check '||lower(state),NULL,observedat,NULL,NULL,NULL,NULL
+    FROM security_checks WHERE state IN ('Pending','Stale')
+        -- Show a single outage when its platform is also in the visible scope.
+        OR (state='Offline' AND platformid NOT IN (SELECT id FROM owners WHERE kind='Platform'))
     UNION ALL
     SELECT 'Platform',id,2,0,'Host security updates',NULL,checked,pending::text,NULL,NULL,NULL
     FROM host_security
@@ -155,10 +197,14 @@
 ), first_reason AS (
     SELECT DISTINCT ON (kind,id) kind,id,priority,rank,at FROM reasons ORDER BY kind,id,priority,rank,at NULLS LAST,target
 ), classified AS (
-    SELECT kind,id,bool_or(priority<2) AS problem,bool_or(priority=2) AS security,bool_or(priority=3) AS update FROM reasons GROUP BY kind,id
+    SELECT kind,id,bool_or(priority<2) AS problem,bool_or(priority=2) AS security,bool_or(priority=3) AS update,
+        bool_or(priority=4 OR code LIKE 'Backup %') AS backup,
+        bool_or(priority=5 OR code IN ('Offline','Security check unverified')) AS gap
+    FROM reasons GROUP BY kind,id
 ), page AS (
     SELECT f.* FROM first_reason f JOIN classified c USING(kind,id)
     WHERE $4='All' OR ($4='Problems' AND c.problem) OR ($4='Security' AND c.security) OR ($4='Updates' AND c.update)
+       OR ($4='Backups' AND c.backup) OR ($4='Coverage' AND c.gap)
     ORDER BY priority,rank,at NULLS LAST,kind,id LIMIT $5 OFFSET $6
 ), preview_reasons AS (
     SELECT DISTINCT ON (r.kind,r.id,r.code,r.service,r.image) r.*,
@@ -245,9 +291,10 @@ SELECT jsonb_build_object('states','[]'::jsonb,'alerts',0,
     -- Classify at the transaction snapshot, but subtract time already spent
     -- reading it. An expiry during the read needs an immediate refresh.
     'securityValidForMs',(SELECT greatest(0,ceil(extract(epoch FROM valid_until-clock_timestamp())*1000)::bigint)
-                          FROM coverage WHERE valid_until IS NOT NULL),
+                          FROM attention_deadline WHERE valid_until IS NOT NULL),
     'canConfigureSecurity',EXISTS(SELECT FROM configurable),
     'securityPlatformId',(SELECT min(id::text) FROM configurable HAVING count(*)=1),
+    'backups',count(*) FILTER(WHERE backup),'coverage',count(*) FILTER(WHERE gap),
     'total',count(*),'problems',count(*) FILTER(WHERE problem),'updates',count(*) FILTER(WHERE update),
     'rows',coalesce((SELECT jsonb_agg(to_jsonb(d)-'priority'-'rank'-'at' ORDER BY priority,rank,at NULLS LAST,kind,id) FROM detail d),'[]'))
 FROM classified
