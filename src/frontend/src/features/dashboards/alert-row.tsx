@@ -1,3 +1,4 @@
+import { canManageAlertEvents } from '@/lib/resource-capabilities';
 import { Sheet, SheetTrigger, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { PaginationControls } from '@/components/custom/common';
@@ -9,12 +10,7 @@ import { useOpenAlertEventSheet } from '@/features/alerters/alert-events/alert-t
 import { Link } from 'react-router';
 import { useQueryClient, useIsMutating } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import {
-  AlertEventStatus,
-  ResourceType,
-  type CurrentProfileAuthorizationView,
-  type AlertEventView,
-} from '@/api/generated/api.types';
+import { AlertEventStatus, type CurrentProfileAuthorizationView, type AlertEventView } from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
 import { TimelineItem } from './timeline';
 import { DropdownActions } from '@/components/custom/dropdown-with-dialog';
@@ -36,9 +32,7 @@ export function AlertRow({
 }) {
   const paused = useContext(ViewOnlyContext);
   const client = useQueryClient();
-  const can =
-    auth?.isAdministrator ||
-    (auth?.writableResourceTypes?.includes(ResourceType.Alert) && row.resourceType !== 'Updates');
+  const can = canManageAlertEvents(auth, row);
   const key = { mutationKey: ['acknowledgeAlertEvents', row.id] };
   const pending = useIsMutating(key);
   const ack = useMutate('acknowledgeAlertEvents', {

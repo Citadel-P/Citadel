@@ -1,4 +1,5 @@
 import { resourceTags, resourceActions } from '@/components/custom/resource-form-parts';
+import { useSwarmHostUpdateChanges } from './host-updates';
 import { PlatformSecurityCount, PlatformSecurityTab } from './platform-security';
 import { Activity, Boxes, Shield, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -139,6 +140,7 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
     useData: function (id: string): ResourceFormDataHookResult {
       const { platformId } = useParams();
       const { platform, isLoading, error, refetch, isFetching } = usePlatformGroup(id, !platformId);
+      useSwarmHostUpdateChanges(platform?.type === PlatformType.DockerSwarm ? platform.id : undefined);
       return { error, refetch, isFetching, item: platform ? toFormResource(platform) : undefined, isLoading };
     },
   },

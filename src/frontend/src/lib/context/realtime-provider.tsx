@@ -35,6 +35,11 @@ type CancellationRef = { current: boolean };
 const securitySnapshotKeys = new Set([
   'getInstanceSecurity',
   'getPlatformSecurity',
+  'getHostUpdates',
+  'getSwarmNodeAgentCoverage',
+  'getAlertEvent',
+  'listAlertEvents',
+  'getCurrentProfile',
   'getAgentSetup',
   'getBuildAgentPoolAgentSetup',
   'getEdgeAgentStatus',
@@ -55,7 +60,6 @@ const liveBackedQueryKeys = new Set([
   'getInstanceRestart',
   'getDatabaseConnections',
   'getActivity',
-  'getAlertEvent',
   'getProfileMfaStatus',
   'getBackupRepository',
   'getBuildRun',
@@ -70,7 +74,6 @@ const liveBackedQueryKeys = new Set([
   'getDeploymentStats',
   'getPlatformStats',
   'getWorkloadProtections',
-  'getHostUpdates',
   'getPlatformFindings',
   'getWorkloadOverrides',
   'listPlatformWorkloadOverrides',
@@ -81,11 +84,9 @@ const liveBackedQueryKeys = new Set([
   'listRecentActivities',
   'getDashboard',
   'getDashboardDefault',
-  'getCurrentProfile',
   'listDashboardSources',
   'getDashboardFleet',
   'getUpcomingSchedules',
-  'listAlertEvents',
   'listScripts',
   'listBackupPolicies',
   'listBackupRepositories',
@@ -268,16 +269,26 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
         const descriptor = platform.platformDescriptor;
         if (descriptor && descriptor.$type !== 'Kubernetes') {
           const next = descriptor.hostUpdates;
+          const queryKey = ['getHostUpdates', { id: platform.id }];
+          // A first read started before the host report can finish after this event.
+          void queryClient.cancelQueries({
+            queryKey,
+            exact: true,
+            fetchStatus: 'fetching',
+            predicate: ({ state }) => state.data === undefined,
+          });
           void queryClient.invalidateQueries({
-            queryKey: ['getHostUpdates', { id: platform.id }],
+            queryKey,
             predicate: ({ state, queryKey }) => {
               if ((queryKey[1] as { query?: { dockerNodeId?: string } })?.query?.dockerNodeId) return false;
               const previous = (state.data as { data?: HostUpdatesSummary | null } | undefined)?.data;
               return (
+                state.data === undefined ||
                 previous?.checking !== next?.checking ||
                 previous?.queriedAt !== next?.queriedAt ||
                 previous?.refreshedAt !== next?.refreshedAt ||
                 previous?.unavailable !== next?.unavailable ||
+                previous?.securityCount !== next?.securityCount ||
                 previous?.total !== next?.total
               );
             },

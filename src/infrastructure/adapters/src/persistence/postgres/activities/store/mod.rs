@@ -157,9 +157,9 @@ impl ActivityQueryStore for PostgresActivityStore {
             let (owners, predicate) = if tags.is_empty() {
                 (String::new(), "")
             } else {
-                (crate::persistence::postgres::authorization::tagged_event_owners("$8", "$5"),
+                (crate::persistence::postgres::authorization::readable_event_owners(Some("$8"), "$5"),
                  "WHERE (CASE WHEN resourcetype='Volume' THEN 'Platform' ELSE resourcetype END, resourceid)
-                     IN (SELECT kind,id FROM tagged_event_owners)")
+                     IN (SELECT kind,id FROM readable_event_owners)")
             };
             let query = format!(
                 "{AUTHORIZED_ACTIVITY_CTES}{owners} SELECT id, resourcename, resourcetype, eventtype, status, createdat

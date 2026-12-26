@@ -85,6 +85,11 @@ it('distinguishes ordinary updates from security alerts and filters the displaye
   await user.click(screen.getByRole('button', { name: 'How host update alerts work' }));
   expect(screen.getByRole('dialog', { name: 'Host update alerts' })).toHaveTextContent('12 hours');
   await user.keyboard('{Escape}');
+  const showPackages = screen.getByRole('button', { name: '8 updates available' });
+  expect(showPackages).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('list', { name: 'Available packages' })).toBeNull();
+  await user.click(showPackages);
+  expect(showPackages).toHaveAttribute('aria-expanded', 'true');
   const search = screen.getByRole('searchbox', { name: 'Filter displayed packages' });
   await user.type(search, 'Security');
   expect(await screen.findByText('No matching packages in this list.')).toBeVisible();
@@ -226,4 +231,104 @@ it.each([
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByText(/unreachable|Reconnect the host|Up to date/i)).toBeNull();
   if (saved) expect(screen.getByText('Last successful check')).toBeVisible();
+});
+
+it('opens mixed updates on security packages and lets the user inspect the full list', async () => {
+  const time = new Date().toISOString();
+  const packages = ['openssl', 'git'].map((name, index) => ({
+    name,
+    architecture: 'amd64',
+    version: '1.2',
+    classification: index ? 'Bug fix' : 'Security',
+  }));
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        total: 2,
+        securityCount: 1,
+        checking: false,
+        unavailable: false,
+        queriedAt: time,
+        refreshedAt: time,
+        packages,
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<HostUpdates />);
+  expect(await screen.findByText('1 security update')).toBeVisible();
+  expect(screen.getByRole('button', { name: '2 updates available' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('radio', { name: 'Security only' })).toBeChecked();
+  expect(screen.getByText('openssl')).toBeVisible();
+  expect(screen.queryByText('git')).toBeNull();
+  await user.click(screen.getByRole('radio', { name: 'All' }));
+  expect(screen.getByText('git')).toBeVisible();
+  await user.click(screen.getByRole('radio', { name: 'Security only' }));
+  expect(screen.queryByText('git')).toBeNull();
+});
+
+it('highlights only current Swarm security updates and identifies incomplete coverage', async () => {
+  const time = new Date().toISOString();
+  const nodes = [true, false].map((dockerReachable) => ({
+    dockerNodeId: dockerReachable ? 'live' : 'offline',
+    dockerReachable,
+    compatible: true,
+    projectionStale: false,
+    hostUpdates: {
+      total: 4,
+      securityCount: 2,
+      checking: false,
+      unavailable: false,
+      queriedAt: time,
+      refreshedAt: time,
+    },
+  }));
+  server.use(http.get('http://localhost/api/v1/platforms/:id/node-agent-coverage', () => HttpResponse.json({ nodes })));
+  const target = { ...platform, platformDescriptor: { $type: 'DockerSwarm' } } as PlatformView;
+  renderCitadel(<HostUpdates target={target} />);
+  expect(await screen.findByText('1 node has updates · 1/2 nodes checked')).toBeVisible();
+  expect(screen.getByText('Security coverage incomplete')).toBeVisible();
+  expect(screen.getByRole('button', { name: /live/ })).toHaveTextContent('2 security updates');
+  expect(screen.getByRole('button', { name: /offline/ })).not.toHaveTextContent('security updates');
+  expect(screen.queryByText('4 security updates')).toBeNull();
+});
+
+it('keeps an unknown security count distinct from a confirmed zero', async () => {
+  const time = new Date().toISOString();
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        total: 0,
+        checking: false,
+        unavailable: false,
+        queriedAt: time,
+        refreshedAt: time,
+        packages: [],
+      }),
+    ),
+  );
+  renderCitadel(<HostUpdates />);
+  expect(await screen.findByText('Security count unavailable')).toBeVisible();
+  expect(screen.getByText('0 updates available')).toBeVisible();
+  expect(screen.queryByText('Up to date')).toBeNull();
+});
+
+it('prioritizes nodes with security updates and lets readers expand the remaining nodes', async () => {
+  const time = new Date().toISOString();
+  const nodes = [0, 0, 0, 1].map((securityCount, i) => ({
+    dockerNodeId: 'node-' + i,
+    dockerReachable: true,
+    compatible: true,
+    projectionStale: false,
+    hostUpdates: { total: 2, securityCount, checking: false, unavailable: false, queriedAt: time, refreshedAt: time },
+  }));
+  server.use(http.get('http://localhost/api/v1/platforms/:id/node-agent-coverage', () => HttpResponse.json({ nodes })));
+  const target = { ...platform, platformDescriptor: { $type: 'DockerSwarm' } } as PlatformView;
+  const { user } = renderCitadel(<HostUpdates target={target} />);
+  const show = await screen.findByRole('button', { name: 'Show all 4 nodes' });
+  expect(screen.getAllByRole('button', { name: /node-/ })[0]).toHaveTextContent('node-3');
+  expect(screen.queryByText('node-2')).toBeNull();
+  await user.click(show);
+  expect(screen.getByText('node-2')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Show fewer nodes' }));
+  expect(screen.queryByText('node-2')).toBeNull();
 });

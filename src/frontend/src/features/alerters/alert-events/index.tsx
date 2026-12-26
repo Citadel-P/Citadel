@@ -1,3 +1,5 @@
+import { canManageAlertEvents } from '@/lib/resource-capabilities';
+import { useRead } from '@/lib/hooks';
 import { filterByText } from '@/lib/resource-search';
 import { SwitchFilter } from '@/features/tags/components';
 import { SquareStack } from 'lucide-react';
@@ -47,7 +49,16 @@ export const AlertEventComponents: RequiredComponents = {
 function AlertEventsContent({ actions }: { actions: RequiredComponents['DropdownActions'] }) {
   const { pagedAlertEvents, isLoading } = useAlertEventsList();
 
-  return <AlertEventsTable pagedResult={pagedAlertEvents as any} actions={actions as any} isLoading={isLoading} />;
+  const profile = useRead('getCurrentProfile');
+  const canManage = canManageAlertEvents(profile.data?.data.authorization);
+  return (
+    <AlertEventsTable
+      canManage={canManage}
+      pagedResult={pagedAlertEvents as any}
+      actions={actions as any}
+      isLoading={isLoading}
+    />
+  );
 }
 
 const resourceOptions = Object.values(AlertResourceType).map((value) => ({

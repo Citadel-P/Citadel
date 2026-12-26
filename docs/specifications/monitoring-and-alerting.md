@@ -32,6 +32,19 @@ Changing a chart range or display mode must not change rule evaluation.
 | Host security packages | A fresh positive security count matches. A fresh zero clears the condition. A stale or unknown count produces no security observation, even if ordinary updates are available. |
 | Stale package checks | The timer starts with a recorded successful check. The result becomes stale twelve hours after the earlier of the query and metadata refresh. A host with no recorded check has no deadline. |
 
+The [dashboard Security filter](../../src/infrastructure/adapters/src/persistence/postgres/dashboards/attention.sql)
+uses Platform Read and stored PackageKit reports independently of incident
+visibility. Count each matching Platform once and sum positive security counts
+across current reports. Ignore unavailable or in-progress results, offline
+Platforms, stale projections, and checks whose query or refresh is six hours old.
+Use the connector for the manager. A worker also needs a connected, unrevoked
+binding with the current protocol, a heartbeat within two minutes and a successful
+runtime reconciliation. Include the earliest matching report or heartbeat expiry
+in the dashboard subscription deadline. The Security tab uses live node coverage
+and shows package and workload counts separately. Display expiry cannot resolve
+an incident. [Dashboard tests](../../src/server/tests/dashboards_http/attention.rs)
+cover disabled policies, tag scope, expiry, binding changes and Swarm aggregation.
+
 The [host update store](../../src/infrastructure/adapters/src/persistence/postgres/alerts/host_updates.rs)
 ignores replays, checks in progress and unavailable results. The
 [host evaluator](../../src/features/alerts/src/host_updates.rs) separates

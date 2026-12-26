@@ -23,6 +23,7 @@ imply that every alternative was prototyped or that a historical vote occurred.
 | [0010](0010-release-compatibility.md) | Target one current Core, Agent and frontend build |
 | [0011](0011-community-capabilities.md) | Preserve established Community capabilities, including backup schedules |
 | [0012](0012-backup-consistency.md) | Define workload backups by storage and consistency boundary |
+| [0013](0013-viewer-alerts.md) | Show Viewers alert events for readable resources |
 
 ## Recording a decision
 

@@ -152,6 +152,7 @@ pub(super) async fn read(
         f.read,
         FleetRead::Summary | FleetRead::Attention | FleetRead::OpenAlerts
     ) {
+        sql.push_str(include_str!("../alerts/viewer.sql"));
         sql.push_str(include_str!("fleet_alerts.sql"));
     }
     let result = match f.read {
@@ -193,6 +194,7 @@ pub(super) async fn read(
                 .bind(f.offset)
                 .bind(ResourceType::Platform as i32)
                 .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
+                .bind(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION)
         }
         _ => {}
     }

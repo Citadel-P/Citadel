@@ -7,7 +7,7 @@ Open **Platforms**, select a Platform, and choose **Security**. Its policy appli
 
 The shield lists active rules by group and shows CPU and memory limits per container. A lock marks a mandatory rule. **Override Off** keeps a disabled rule visible without counting it as active. Hover over a rule or focus it with the keyboard to read its description when available. If you have Platform read access, **View platform security** opens the full policy.
 
-Platform readers can view the Security tab. Administrators can change the Platform policy. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
+Platform readers can expand **Host access** and **Container privileges** to inspect each rule. Readers without policy management access see the saved mode, baseline, rules and resource limits as read-only values. Administrators can change the Platform policy. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
 
 See how to [verify Agent connections and introduce workload policies](/use-cases/secure-docker-environment) across two remote hosts.
 
@@ -60,7 +60,7 @@ In **Evaluate** and **Enforced**, Core schedules each deployed managed workload 
 
 Under **Policy findings**, **Next run** shows the next deadline. With Platform Write access, select **Run now** to queue an earlier check. A queued or running request uses the same worker as scheduled checks. An offline Platform waits for reconnection. **Disabled** pauses configurable checks and retains earlier evidence.
 
-While checks are disabled, the **Security** tab hides its findings count and the **Policy findings** section. Host updates remain visible. Stack and Deployment pages hide earlier policy warnings in the workload header. You can still review the original findings in **Activities**. Deployment failures remain visible.
+While checks are disabled, the **Security** tab hides its workload count and the **Policy findings** section. Host updates and their security badge remain visible. Stack and Deployment pages hide earlier policy warnings in the workload header. You can still review the original findings in **Activities**. Deployment failures remain visible.
 
 | Workload | What Citadel inspects |
 | --- | --- |
@@ -175,9 +175,20 @@ Moving a Stack, including rolling back to a release on another Platform, clears 
 
 ## Host updates
 
+The **Security** tab shows two separate counts when they are positive.
+The plain badge counts workloads with policy findings. The package badge
+counts pending security updates from fresh checks. On Swarm it adds the
+counts from reachable, compatible nodes with current inventory, including
+the manager once. A package pending on three nodes counts three times.
+
+A missing package badge can also mean the check is unavailable or out of date.
+Open **Host updates** to check coverage and the last successful check time.
+
 **Host updates** shows the last successful PackageKit result. The total includes all update candidates. The security count includes only packages that PackageKit marked **Security**. For example, 41 available updates can include zero security updates. **Security count unavailable** means the host did not report a count.
 
-Citadel lists up to 100 packages, with security updates first. Both counts cover the full result. On longer lists, filter the displayed packages by name, version, architecture or classification. On Swarm, expand a node to see its packages. Only reachable nodes with fresh results count as checked.
+Expand the update total to inspect packages. When the list includes security updates, Citadel opens it automatically. If it also includes routine updates, **Security only** is selected. Choose **All** to see both kinds. On longer lists, search the selected packages by name, version, architecture or classification.
+
+Citadel lists up to 100 packages, with security updates first. Both counts cover the full result, even when you filter the list. On Swarm, the first three nodes appear with security updates prioritized. Choose **Show all** to see the remaining nodes. Expand a node to see its packages. Only reachable nodes with fresh results count as checked. A node with a current positive security count shows it beside its update total.
 
 Opening the page reads the saved result. **Check again** requests a metadata refresh and requires Platform Write. Citadel normally refreshes metadata every six hours. **Last known** can appear after six hours, a failed check or a lost connection. The card keeps the previous result visible.
 

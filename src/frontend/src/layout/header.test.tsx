@@ -1,5 +1,5 @@
 import { AppearanceProvider } from '@/lib/appearance/appearance-provider';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
 import { Provider } from 'jotai';
@@ -8,6 +8,7 @@ import {
   AlertResourceType,
   AlertSeverity,
   AlertType,
+  ResourceType,
   type AlertEventView,
 } from '@/api/generated/api.types';
 import { AlertTaskSheet } from '@/features/alerters/alert-events/alert-task-sheet';
@@ -79,6 +80,9 @@ function LocationProbe() {
 describe('AlertBell', () => {
   beforeEach(() => {
     server.use(
+      http.get('http://localhost/api/v1/profile', () =>
+        HttpResponse.json({ authorization: { writableResourceTypes: [] } }),
+      ),
       http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
       http.get(`http://localhost/api/v1/alertEvents/${alertEvent.id}`, () => HttpResponse.json(alertEvent)),
     );
@@ -93,6 +97,8 @@ describe('AlertBell', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/platforms/example');
     await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible());
     expect(await screen.findByRole('heading', { name: 'Platform Unreachable' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Acknowledge' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resolve' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Copy alert link' }));
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/alerts/${alertEvent.id}`);
@@ -100,6 +106,26 @@ describe('AlertBell', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/platforms/example'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows alert actions for a writer', async () => {
+    server.use(
+      http.get('http://localhost/api/v1/profile', () =>
+        HttpResponse.json({ authorization: { writableResourceTypes: [ResourceType.Alert] } }),
+      ),
+    );
+    renderCitadel(<AlertTestRoot />, { route: `/alerts/${alertEvent.id}` });
+    expect(await screen.findByRole('button', { name: 'Acknowledge' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Resolve' })).toBeVisible();
+  });
+
+  it('hides an open alert after access is revoked even with a cached live event', async () => {
+    const { queryClient } = renderCitadel(<AlertTestRoot />, { route: `/alerts/${alertEvent.id}` });
+    expect(await screen.findByRole('heading', { name: 'Platform Unreachable' })).toBeVisible();
+    server.use(http.get('*/api/v1/alertEvents/:id', () => HttpResponse.json({}, { status: 403 })));
+    await act(() => queryClient.invalidateQueries({ queryKey: ['getAlertEvent'] }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Platform Unreachable' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Copy alert link' })).toBeNull();
   });
 
   it('opens the alert sheet when a shared URL is loaded', async () => {

@@ -1,5 +1,27 @@
 use super::*;
 
+// Keep list, detail, notification and count authorization identical. Tagged
+// reads also require a matching readable owner for explicit Alert grants.
+fn event_scope(admin: &'static str, tags: Option<&'static str>) -> String {
+    let viewer = include_str!("viewer.sql");
+    let owners = crate::persistence::postgres::authorization::readable_event_owners(tags, admin);
+    let owner = "(CASE WHEN event.resourcetype='Webhook' AND event.type='WebhookGitRepoSyncFailed'
+                     THEN 'GitRepository' ELSE event.resourcetype END, event.resourceid)
+                 IN (SELECT kind,id FROM readable_event_owners)";
+    let filter = if tags.is_some() { owner } else { "TRUE" };
+    format!(
+        r#"{AUTHORIZED_CTE}{viewer}{owners}, visible_events AS NOT MATERIALIZED (
+        SELECT event.* FROM alertevents event
+        WHERE ({admin} OR event.resourcetype <> 'Updates')
+          AND ({admin} OR (SELECT allowed FROM global_access) OR EXISTS (
+              SELECT FROM actor_scope scope JOIN resourceaccesses access ON access.actorid=scope.actorid
+              WHERE access.resourcetype=$2 AND access.resourceid=event.id AND access.permissionlevel=ANY($3)
+          ) OR (EXISTS (SELECT FROM alert_viewer) AND {owner}))
+          AND {filter}
+    )"#
+    )
+}
+
 impl PostgresAlertRepository {
     pub(super) fn list_events_impl<'a>(
         &'a self,
@@ -16,27 +38,16 @@ impl PostgresAlertRepository {
 AND ($5::text IS NULL OR event.type=$5)
 AND ($6::text IS NULL OR event.resourcetype=$6)
 AND (NOT $7 OR event.resolvedat IS NULL)
-AND ($8 OR event.resourcetype <> 'Updates')
-AND ($8 OR (SELECT allowed FROM global_access) OR EXISTS (
-    SELECT 1 FROM actor_scope scope
-    JOIN resourceaccesses access ON access.actorid=scope.actorid
-    WHERE access.resourcetype=$2 AND access.resourceid=event.id
-      AND access.permissionlevel = ANY($3)
-))"#;
-            let (owners, scope, paging) = if filter.tags.is_empty() {
-                (String::new(), "", "LIMIT $9 OFFSET $10")
+"#;
+            let tags = (!filter.tags.is_empty()).then_some("$9");
+            let scope = event_scope("$8", tags);
+            let paging = if tags.is_some() {
+                "LIMIT $10 OFFSET $11"
             } else {
-                (
-                    crate::persistence::postgres::authorization::tagged_event_owners("$9", "$8"),
-                    " AND (CASE WHEN event.resourcetype='Webhook' AND event.type='WebhookGitRepoSyncFailed'
-                                 THEN 'GitRepository' ELSE event.resourcetype END,
-                             event.resourceid) IN (SELECT kind,id FROM tagged_event_owners)",
-                    "LIMIT $10 OFFSET $11",
-                )
+                "LIMIT $9 OFFSET $10"
             };
-            let count_query = format!(
-                "{AUTHORIZED_CTE}{owners} SELECT COUNT(*) FROM alertevents event WHERE {predicate}{scope}"
-            );
+            let count_query =
+                format!("{scope} SELECT COUNT(*) FROM visible_events event WHERE {predicate}");
             let mut count = sqlx::query_scalar(AssertSqlSafe(count_query.as_str()))
                 .bind(actor.value())
                 .bind(ResourceType::Alert as i32)
@@ -51,8 +62,8 @@ AND ($8 OR (SELECT allowed FROM global_access) OR EXISTS (
             }
             let total_count = count.fetch_one(&self.pool).await.map_err(storage)?;
             let select_query = format!(
-                "{AUTHORIZED_CTE}{owners} {} WHERE {predicate}{scope} ORDER BY event.createdat DESC,event.id DESC {paging}",
-                super::queries::EVENT_SELECT
+                "{scope} {} WHERE {predicate} ORDER BY event.createdat DESC,event.id DESC {paging}",
+                super::queries::VISIBLE_EVENT_SELECT
             );
             let mut read = sqlx::query(AssertSqlSafe(select_query.as_str()))
                 .bind(actor.value())
@@ -94,6 +105,32 @@ impl PostgresAlertRepository {
         })
     }
 
+    pub(super) fn visible_event_impl(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+    ) -> BoxFuture<'_, Result<Option<AlertEvent>, AlertError>> {
+        Box::pin(async move {
+            let scope = event_scope("$4", None);
+            let query = format!(
+                "{scope} {} WHERE event.id=$5",
+                super::queries::VISIBLE_EVENT_SELECT
+            );
+            sqlx::query(AssertSqlSafe(query.as_str()))
+                .bind(actor.value())
+                .bind(ResourceType::Alert as i32)
+                .bind(citadel_primitives::PermissionLevel::Read.accepted_database_levels())
+                .bind(administrator)
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?
+                .map(map_event)
+                .transpose()
+        })
+    }
+
     pub(super) fn get_event_impl(&self, id: Uuid) -> BoxFuture<'_, Result<AlertEvent, AlertError>> {
         Box::pin(async move {
             let query = format!("{} WHERE event.id=$1", super::queries::EVENT_SELECT);
@@ -115,18 +152,9 @@ impl PostgresAlertRepository {
         administrator: bool,
     ) -> BoxFuture<'_, Result<i64, AlertError>> {
         Box::pin(async move {
-            let query = format!(
-                r#"{AUTHORIZED_CTE}
-SELECT COUNT(*) FROM alertevents event
-WHERE event.resolvedat IS NULL
-  AND ($4 OR event.resourcetype <> 'Updates')
-  AND ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
-      SELECT 1 FROM actor_scope scope
-      JOIN resourceaccesses access ON access.actorid=scope.actorid
-      WHERE access.resourcetype=$2 AND access.resourceid=event.id
-        AND access.permissionlevel = ANY($3)
-  ))"#
-            );
+            let scope = event_scope("$4", None);
+            let query =
+                format!("{scope} SELECT COUNT(*) FROM visible_events WHERE resolvedat IS NULL");
             sqlx::query_scalar(AssertSqlSafe(query.as_str()))
                 .bind(actor.value())
                 .bind(ResourceType::Alert as i32)

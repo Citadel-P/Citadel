@@ -6,13 +6,10 @@ import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Button } from '@/components/ui/button';
 import Loader from '@/components/ui/loader';
-import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemonGroup';
 import { useTaskSheet } from '@/lib/atoms';
 import { useRead } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
-import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
 
 type NodeAgentAction = 'install' | 'repair' | 'remove';
 
@@ -24,22 +21,12 @@ export const SwarmNodeAgentCoveragePanel = ({
   platformName: string;
 }) => {
   const formatDateTime = useProfileDateTimeFormatter();
-  const args = useMemo(() => ({ id: platformId }), [platformId]);
-  const query = useRead('getSwarmNodeAgentCoverage', args);
-  const queryClient = useQueryClient();
+  const query = useRead('getSwarmNodeAgentCoverage', { id: platformId });
   const taskSheet = useTaskSheet('Platform');
   const coverage = query.data?.data;
   const operationRunning = coverage?.operation?.state === 'Running';
   const requiresSatellites = coverage?.nodes.some((node) => node.dataSource === 'Satellite' && node.eligible);
   const installed = coverage?.isInstalled === true;
-
-  const refreshCoverage = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ['getSwarmNodeAgentCoverage', args] });
-  }, [args, queryClient]);
-  useDockerDaemonGroup(platformId, {
-    onSwarmInventoryUpdated: refreshCoverage,
-    onSwarmNodeAgentCoverageChanged: refreshCoverage,
-  });
 
   const run = (action: NodeAgentAction) =>
     taskSheet.open({ kind: 'swarmNodeAgents', payload: { platformId, name: platformName, action } });

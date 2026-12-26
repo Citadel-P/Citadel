@@ -4533,6 +4533,11 @@ export interface HostUpdatesSummary {
    * @format int32
    * @min 0
    */
+  securityCount?: number | null;
+  /**
+   * @format int32
+   * @min 0
+   */
   total: number;
   unavailable: boolean;
 }

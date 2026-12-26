@@ -10430,6 +10430,14 @@
               "null"
             ]
           },
+          "securityCount": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "total": {
             "format": "int32",
             "minimum": 0,

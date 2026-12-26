@@ -36,6 +36,20 @@ for a workload with runtime state.
   with sticky page tabs and a short viewport. On smaller screens the form
   provides inline navigation and a bottom action bar.
 
+## Platform security
+
+Lead with policy findings and host security updates. Keep the two checks and
+their actions separate. On narrow screens show both checks above the policy
+editor. Platform Write controls manual checks. Readers without policy management
+access can inspect the saved configuration, including each rule and ceiling.
+
+Use the reported security count independently of the bounded package list.
+Open lists containing security packages and initially filter mixed lists to
+security packages. Keep routine lists collapsed until requested. A stale report
+retains its last known details. A missing security count cannot imply a clean
+check. See the [host update tests](../../src/frontend/src/features/platforms/forms/host-updates.test.tsx)
+and [policy tests](../../src/frontend/src/features/platforms/forms/platform-security.test.tsx).
+
 ## Saving and updating
 
 A [draft](../../src/frontend/src/lib/form-drafts.ts) is scoped by server,

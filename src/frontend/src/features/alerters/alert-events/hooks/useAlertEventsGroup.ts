@@ -32,13 +32,14 @@ export function useAlertEventsGroup() {
     const next: Record<string, AlertEventView> = {};
 
     if (recent.items?.length === 0) return next;
-    seededEvents.slice(0, 5).forEach((alertEvent) => {
-      next[alertEvent.id] = alertEvent;
-    });
+    const unresolved = recent.items?.filter((item) => item.status !== AlertEventStatus.Resolved).length ?? 0;
+    if (liveUnresolvedAlertCount === null || unresolved < liveUnresolvedAlertCount) {
+      for (const alertEvent of seededEvents.slice(0, 5)) next[alertEvent.id] = alertEvent;
+    }
 
     for (const item of recent.items ?? []) next[item.id] = item;
     return next;
-  }, [unresolvedEventsData, recent.items]);
+  }, [unresolvedEventsData, recent.items, liveUnresolvedAlertCount]);
 
   const handleAlertEventReceived = useCallback((alertEvent: AlertEventView) => {
     setRecent((prev) => {
@@ -49,10 +50,20 @@ export function useAlertEventsGroup() {
   }, []);
 
   const handleAlertEventsUpdated = useCallback(
-    (alertEvents: AlertEventView[]) => {
+    (alertEvents: AlertEventView[], ownerRemoved = false) => {
       const items = alertEvents.slice(0, 100);
       const ids = new Set(items.map((event) => event.id));
-      setRecent((prev) => ({ items, received: prev.received.filter((id) => ids.has(id)) }));
+      setRecent((prev) => ({ items, received: ownerRemoved ? [] : prev.received.filter((id) => ids.has(id)) }));
+      if (ownerRemoved) {
+        // The affected history may be older than the live window. Drop stale
+        // pages and pending reads before fetching the active scopes again.
+        void queryClient.resetQueries({ queryKey: ['listAlertEvents'] });
+        void queryClient.resetQueries({
+          queryKey: ['getAlertEvent'],
+          predicate: ({ queryKey }) => !ids.has((queryKey[1] as { id: string }).id),
+        });
+        return;
+      }
       const byId = new Map(items.map((event) => [event.id, event]));
       // Pages (including the notification seed) outlive the bounded live window.
       // Replace only existing rows so pagination and filter membership stay intact.
@@ -61,9 +72,9 @@ export function useAlertEventsGroup() {
         const cached = queryClient.getQueryData<{ data: ServerAlertsHttpEvents }>(list.queryKey);
         const page = cached?.data?.pagedResult;
         if (!cached || !page?.items.some((row) => byId.has(row.id))) continue;
-        if (list.state.fetchStatus === 'fetching') {
-          void queryClient.cancelQueries({ queryKey: list.queryKey, exact: true }, { revert: false });
-        }
+        // A rejoin can change the authorized page even if some rows overlap.
+        // Let that read finish. The live overlay supplies newer statuses.
+        if (list.state.fetchStatus === 'fetching') continue;
         queryClient.setQueryData(list.queryKey, {
           ...cached,
           data: { ...cached.data, pagedResult: { ...page, items: page.items.map((row) => byId.get(row.id) ?? row) } },

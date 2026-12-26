@@ -117,7 +117,7 @@ impl PublishedRuntimeEvent {
         (self.resource_type == resource
             && matches!(
                 (resource, self.event_kind),
-                (_, "ownerChanged" | "resourceTagsChanged")
+                (_, "ownerChanged" | "resourceTagsChanged" | "deleted")
                     | ("BuildAgentPool", "connectionChanged")
                     | ("GitRepository", "webhookReceived")
                     | ("Registry", "registryChanged")
@@ -135,7 +135,11 @@ impl PublishedRuntimeEvent {
         (self.resource_type == "Build"
             && matches!(
                 self.event_kind,
-                "resourceChanged" | "ownerChanged" | "webhookReceived" | "resourceTagsChanged"
+                "resourceChanged"
+                    | "ownerChanged"
+                    | "deleted"
+                    | "webhookReceived"
+                    | "resourceTagsChanged"
             )
             && !self.resource_id.is_nil())
         .then_some(self.resource_id)

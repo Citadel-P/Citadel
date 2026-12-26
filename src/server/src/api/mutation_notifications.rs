@@ -38,6 +38,7 @@ async fn mutation_notification(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
+    let deleting = request.method() == axum::http::Method::DELETE;
     let hub = (!request.method().is_safe())
         .then(|| request.extensions().get::<RealtimeHub>().cloned())
         .flatten();
@@ -48,7 +49,8 @@ async fn mutation_notification(
         if let Some(change) = response.extensions().get::<citadel_backups::BackupChange>() {
             hub.publish_backup_change(*change);
         } else if let Some(owner) = response.extensions().get::<CommittedOwner>() {
-            hub.publish_resource_change(resource_type, owner.0, "ownerChanged");
+            let kind = if deleting { "deleted" } else { "ownerChanged" };
+            hub.publish_resource_change(resource_type, owner.0, kind);
         } else {
             hub.publish_resource_change(resource_type, Uuid::nil(), "resourceChanged");
         }

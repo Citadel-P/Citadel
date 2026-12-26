@@ -127,8 +127,17 @@ function SecurityEmpty({ data }: { data: DashboardFleetPage }) {
   );
 }
 
+function isSecurityReason(reason: DashboardFleetReason) {
+  return reason.code === 'Host security updates' || !!reason.findings;
+}
+
+function hostUpdateLabel(reason: DashboardFleetReason) {
+  return `${reason.evidence} host security ${reason.evidence === '1' ? 'update' : 'updates'}`;
+}
+
 function Reason({ reason }: { reason: DashboardFleetReason }) {
   const { code, findings, truncated } = reason;
+  if (code === 'Host security updates') return <StateBadge tone="warning" value={hostUpdateLabel(reason)} />;
   if (findings) {
     const label =
       code === 'Policy findings'
@@ -262,10 +271,12 @@ function ProblemReason({ kind, reason }: { kind: string; reason: DashboardFleetR
 
 function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAttentionTab }) {
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
-  const first = tab === 'Security' ? row.reasons.find((r) => r.findings) : row.reasons[0];
+  const first = tab === 'Security' ? row.reasons.find(isSecurityReason) : row.reasons[0];
   const second =
     tab !== 'Security' &&
-    row.reasons.find((r) => r.code !== first?.code && (updateCodes.includes(r.code) || (tab === 'All' && r.findings)));
+    row.reasons.find(
+      (r) => r.code !== first?.code && (updateCodes.includes(r.code) || (tab === 'All' && isSecurityReason(r))),
+    );
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -326,6 +337,18 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {groupReasons(row.reasons).map((reasons) => {
           const reason = reasons[0];
+          if (reason.code === 'Host security updates') {
+            return (
+              <DetailSection key={reason.code} title={hostUpdateLabel(reason)} icon={Package}>
+                <Observed reason={reason} checked />
+                <Button asChild size="sm" variant="outline" className="font-normal">
+                  <Link to={`/platforms/edit/${row.id}#security`}>
+                    Open host updates <ArrowUpRight aria-hidden />
+                  </Link>
+                </Button>
+              </DetailSection>
+            );
+          }
           if (reason.findings) {
             const policy = reason.code === 'Policy findings';
             const count = reason.findings.length;

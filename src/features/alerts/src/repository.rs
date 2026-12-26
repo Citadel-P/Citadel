@@ -62,6 +62,12 @@ pub trait AlertRepository: Send + Sync {
         &'a self,
         ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<bool, AlertError>>;
+    fn visible_event(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+    ) -> BoxFuture<'_, Result<Option<AlertEvent>, AlertError>>;
     fn get_event(&self, id: Uuid) -> BoxFuture<'_, Result<AlertEvent, AlertError>>;
     fn unresolved_count(
         &self,

@@ -41,13 +41,19 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 
 ### Review workload security
 
-**Security** counts affected Deployments, Stacks and Swarm Services you can view. A Stack with six findings counts once. If it also has an update, it appears in both tabs and counts once in **All**.
+**Security** counts affected Platforms, Deployments, Stacks and Swarm Services you can view. Select a Platform and choose **Open host updates** to review packages marked **Security**. Each Platform counts once, even when several Swarm nodes need updates.
+
+The package count comes from saved checks on online Platforms with current inventory and a successful query and metadata refresh within six hours. Swarm workers also need a connected, compatible Agent with a recent heartbeat. The Platform page checks live node availability, so its count can differ briefly during a disconnect.
+
+Host updates appear even when the alert rule or workload checks are disabled. An open warning can also appear under **Problems**. An expired package report drops out of **Security** without resolving any incident.
+
+A Stack with six findings counts once. If it also has an update, it appears in both tabs and counts once in **All**.
 
 For a Deployment with a shared cgroup namespace or missing privilege protection, select **Open security settings** when available. Citadel opens **Config → Advanced → Security**. Save your changes and redeploy. If the Platform enforces a setting automatically, follow the redeploy instruction in the panel.
 
 The widget uses [runtime checks](/resources/platforms/security#check-deployed-workloads). A rejected configuration alone does not add a finding. After applying a fix, wait for the next check or select **Run now** under **Platform → Security** if you have permission.
 
-Disabled platforms are excluded. If all matching platforms have checks disabled, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message. When the first check expires, the widget stops showing **No security findings**. Citadel sends the updated assessment over the dashboard’s realtime connection. While coverage is incomplete, only expiring findings trigger further timed updates. Both rules include workloads outside the preview. If realtime is unavailable, the dashboard checks for updates once a minute.
+Platforms with disabled workload checks are excluded from workload coverage. If all matching platforms have checks disabled and no host finding is shown, the tab stays visible and shows **Configure security** to users who can manage the policy. Pending or outdated checks have their own message. When the first check expires, the widget stops showing **No security findings**. Citadel sends the updated assessment over the dashboard’s realtime connection. While coverage is incomplete, only expiring findings trigger further timed updates. Both rules include workloads outside the preview. If realtime is unavailable, the dashboard checks for updates once a minute.
 
 ### Read a maintenance dashboard
 

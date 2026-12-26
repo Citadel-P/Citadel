@@ -26,6 +26,20 @@ See the [permission model](../../src/features/identity/src/permissions.rs),
 [resource access validation](../../src/features/identity/src/resource_access.rs)
 and [access examples](../content/docs/guides/access-control.md).
 
+## Viewer alert visibility
+
+The [Viewer event decision](../decisions/0013-viewer-alerts.md) applies to direct
+and enabled Team assignments. Use the current owner kind and ID for the event
+list, direct detail, unresolved count, bell snapshots and dashboard. Apply
+authorization before tag filters, pagination and aggregation. A repository sync
+webhook uses its Git repository owner. A missing owner or an instance-wide event
+does not qualify. Existing explicit Alert grants remain additive. Core and Agent
+update events still require a human administrator.
+
+[HTTP regression cases](../../src/server/tests/execution_resources_http/update_alerts.rs)
+cover event visibility, missing owners, tagged reads, team revocation, protected
+updates, rule access and denied writes.
+
 ## Revocation while a request is running
 
 A read that began before revocation could otherwise populate the cache with

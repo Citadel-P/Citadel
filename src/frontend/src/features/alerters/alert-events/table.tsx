@@ -17,10 +17,12 @@ import { useOpenAlertEventSheet } from './alert-task-sheet';
 const EMPTY_ROWS: AlertEventView[] = [];
 
 export const AlertEventsTable = ({
+  canManage,
   pagedResult,
   actions,
   isLoading,
 }: {
+  canManage: boolean;
   pagedResult: AlertEventPage;
   isLoading: boolean;
   actions: Record<string, DropdownActionComponent<AlertEventView>>;
@@ -28,7 +30,7 @@ export const AlertEventsTable = ({
   const [query, setQuery] = useAlertEventQuery();
   const setSelectedResources = useSetSelectedResources<AlertEventView>('Alert');
   const formatDateTime = useProfileDateTimeFormatter();
-  const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
+  const cols = useMemo(() => columns(actions ?? {}, formatDateTime, canManage), [actions, formatDateTime, canManage]);
 
   return (
     <PagedDataTable
@@ -47,8 +49,9 @@ export const AlertEventsTable = ({
 const columns = (
   actions: Record<string, DropdownActionComponent<AlertEventView>>,
   formatDateTime: DateTimeFormatter,
+  canManage: boolean,
 ): ColumnDef<StockFeatures, AlertEventView>[] => [
-  selectionColumn<AlertEventView>('Select alert event'),
+  ...(canManage ? [selectionColumn<AlertEventView>('Select alert event')] : []),
   {
     accessorKey: 'type',
     header: ({ column }) => <SortableCell cellName="Alert type" column={column} />,
@@ -85,7 +88,7 @@ const columns = (
     cell: ({ row }) => <Timestamp value={row.original.createdAt} formatDateTime={formatDateTime} />,
     sortFn: (rowA, rowB) => String(rowA.original.createdAt).localeCompare(String(rowB.original.createdAt)),
   },
-  actionsColumn(actions),
+  ...(canManage ? [actionsColumn(actions)] : []),
 ];
 
 function AlertTypeCell({ event }: { event: AlertEventView }) {

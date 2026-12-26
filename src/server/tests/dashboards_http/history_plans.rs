@@ -371,7 +371,8 @@ async fn execute(
     if read == FleetRead::Attention {
         q = q
             .bind(citadel_primitives::ResourceType::Platform as i32)
-            .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32);
+            .bind(citadel_primitives::SpecificPermission::ManagePlatformSecurity as i32)
+            .bind(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION);
     }
     q.fetch_one(conn).await.unwrap()
 }
