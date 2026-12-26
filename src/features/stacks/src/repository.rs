@@ -30,6 +30,9 @@ pub enum StackStateOutcome<'a> {
 }
 
 pub trait StackRepository: Send + Sync {
+    fn host_sources(&self) -> Result<&dyn crate::host::HostRepository, StackError> {
+        Err(StackError::Forbidden)
+    }
     fn can_read_platform(
         &self,
         actor: ActorId,

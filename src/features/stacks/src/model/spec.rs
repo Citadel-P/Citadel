@@ -34,6 +34,7 @@ pub enum StackSource {
     WebEditor,
     #[serde(alias = "git")]
     Git,
+    Host,
 }
 
 impl StackSource {
@@ -42,6 +43,7 @@ impl StackSource {
         match self {
             Self::WebEditor => "WebEditor",
             Self::Git => "Git",
+            Self::Host => "Host",
         }
     }
 }
@@ -225,6 +227,7 @@ pub struct StackWebhookConfig {
 // Boxing the Git fields would add heap indirection to every parse and clone.
 #[allow(clippy::large_enum_variant)]
 pub enum StackSpec {
+    Host(crate::host::HostSpec),
     WebEditor {
         #[serde(rename = "composeFile")]
         compose_file: String,
@@ -330,7 +333,7 @@ impl StackSpec {
     pub fn git_tracking_changed(&self, next: &Self) -> bool {
         fn inputs(spec: &StackSpec) -> impl PartialEq + '_ {
             match spec {
-                StackSpec::WebEditor { .. } => None,
+                StackSpec::WebEditor { .. } | StackSpec::Host(_) => None,
                 StackSpec::Git {
                     git_repo_id,
                     branch,
@@ -361,6 +364,7 @@ impl StackSpec {
         match self {
             Self::WebEditor { .. } => StackSource::WebEditor,
             Self::Git { .. } => StackSource::Git,
+            Self::Host(_) => StackSource::Host,
         }
     }
 
@@ -368,11 +372,13 @@ impl StackSpec {
     pub const fn common(&self) -> &StackSpecCommon {
         match self {
             Self::WebEditor { common, .. } | Self::Git { common, .. } => common,
+            Self::Host(host) => &host.common,
         }
     }
 
     pub fn common_mut(&mut self) -> &mut StackSpecCommon {
         match self {
+            Self::Host(host) => &mut host.common,
             Self::WebEditor { common, .. } | Self::Git { common, .. } => common,
         }
     }
@@ -381,7 +387,7 @@ impl StackSpec {
     pub fn compose_file(&self) -> Option<&str> {
         match self {
             Self::WebEditor { compose_file, .. } => Some(compose_file),
-            Self::Git { .. } => None,
+            Self::Git { .. } | Self::Host(_) => None,
         }
     }
 
@@ -407,7 +413,14 @@ impl StackSpec {
         }
         | Self::Git {
             update_behavior, ..
-        }) = self;
+        }) = self
+        else {
+            return if platform == citadel_platforms::PlatformKind::Docker {
+                Ok(())
+            } else {
+                Err(validation("Host Stacks require Docker Standalone."))
+            };
+        };
         if *update_behavior == StackUpdateBehavior::ServiceAutoDeploy
             && !self.supports_service_auto_deploy(platform)
         {
@@ -466,6 +479,7 @@ impl StackSpec {
             ));
         }
         match self {
+            Self::Host(host) => host.validate()?,
             Self::WebEditor {
                 compose_file,
                 update_behavior,
@@ -545,6 +559,7 @@ impl StackSpec {
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
         match &mut copy {
+            Self::Host(_) => return copy,
             Self::WebEditor {
                 update_behavior, ..
             } => *update_behavior = StackUpdateBehavior::Disabled,
@@ -575,7 +590,10 @@ impl StackSpec {
         }
         | Self::Git {
             update_behavior, ..
-        }) = self;
+        }) = self
+        else {
+            return Err(validation("Host Stacks cannot be duplicated."));
+        };
         let common = self.common();
         if *update_behavior != StackUpdateBehavior::Disabled
             || matches!(
@@ -626,6 +644,12 @@ pub(crate) fn camelize_stack_spec(mut value: Value) -> Value {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "$type")]
 pub enum StackUpdateState {
+    Host {
+        #[serde(rename = "sourceState")]
+        source_state: crate::host::SourceState,
+        #[serde(rename = "lastSuccessfulCheck", default)]
+        last_successful_check: Option<DateTime<Utc>>,
+    },
     WebEditor {
         #[serde(rename = "recreateStackOnNewImageState")]
         recreate_stack_on_new_image_state: RecreateStackOnNewImageState,
@@ -685,6 +709,10 @@ impl StackUpdateState {
     #[must_use]
     pub fn new(spec: &StackSpec) -> Self {
         match spec {
+            StackSpec::Host(_) => Self::Host {
+                source_state: crate::host::SourceState::Unchanged,
+                last_successful_check: None,
+            },
             StackSpec::WebEditor { .. } => Self::WebEditor {
                 recreate_stack_on_new_image_state: RecreateStackOnNewImageState::default(),
             },

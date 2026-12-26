@@ -3,10 +3,17 @@ use citadel_primitives::AuthorizedResource;
 
 pub(super) const AUTHORIZED_CTES: &str = super::super::authorization::workload_grants!(Stack, 2);
 
+const _: () = assert!(citadel_primitives::ResourceType::Platform as i32 == 0);
+
 macro_rules! stack_projection {
     ($release_fields:literal, $with_activity:literal) => { concat!(
     r#"
-SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
+SELECT s.id,s.name,s.description,s.stacksource,
+       CASE WHEN s.stacksource='Host' THEN
+          (SELECT json_build_object('$type','Host','SourceState',l.sourcestate,
+                                      'LastSuccessfulCheck',l.lastsuccessfulcheck)
+           FROM hoststacklinks l WHERE l.stackid=s.id)
+          ELSE s.stackupdatestate END stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
        workload_binding_status('Stack',s.id,s.lastappliedbindings) AS binding_status,
        (s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
@@ -48,6 +55,7 @@ SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
 
        COALESCE(tags.value,'[]'::jsonb) tags,
        activity.value latest_activity,
+       host_access.level_mask host_level,host_access.specific_mask host_specific,
        $2::boolean permission_administrator, GREATEST(COALESCE(g.level_mask,0),COALESCE(rp.level_mask,0)) permission_level,
        (COALESCE(g.specific_mask,0)|COALESCE(rp.specific_mask,0)) permission_specific
 FROM stacks s
@@ -55,6 +63,22 @@ JOIN stackreleases r ON r.id=s.currentstackreleaseid
 JOIN platforms p ON p.id=r.platformid
 LEFT JOIN global_permission g ON TRUE
 LEFT JOIN resource_permissions rp ON rp.resourceid=s.id
+-- Resolve grants on the linked Platform only. Stack rights and grants on
+-- another alias of the same daemon cannot substitute for them.
+LEFT JOIN LATERAL (
+    SELECT COALESCE(max(permissionlevel),0)::integer level_mask,
+           COALESCE(bit_or(specificpermissions),0)::integer specific_mask
+    FROM (
+        SELECT perm.permissionlevel,perm.specificpermissions FROM actor_scope a
+        JOIN actorroles ar ON ar.actorid=a.actorid JOIN permissions perm ON perm.roleid=ar.roleid
+        WHERE perm.resourcetype=0
+        UNION ALL
+        SELECT acl.permissionlevel,acl.specificpermissions FROM actor_scope a
+        JOIN resourceaccesses acl ON acl.actorid=a.actorid
+        WHERE acl.resourcetype=0 AND acl.resourceid=r.platformid
+    ) grants
+    WHERE s.stacksource='Host'
+) host_access ON s.stacksource='Host'
 LEFT JOIN LATERAL (
   SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'color',t.color) ORDER BY t.name,t.id) value
   FROM resourcetags rt JOIN tags t ON t.id=rt.tagid

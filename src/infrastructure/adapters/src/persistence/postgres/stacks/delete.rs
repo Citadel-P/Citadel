@@ -43,7 +43,7 @@ impl PostgresStackRepository {
                     policy::DeleteStack::REQUIREMENT,
                 )
                 .await?;
-                let row=sqlx::query("SELECT s.name,s.controlstate,r.platformid,COALESCE(CASE WHEN s.healthappliedplatformid=r.platformid THEN s.healthappliedspec END,r.spec) AS spec,(SELECT namespace FROM stackswarmnamespacereservations WHERE stackid=s.id AND platformid=r.platformid AND applyingreleaseid IS NULL) AS deployedproject,p.platformdescriptor,(p.status='Offline') platform_offline FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s")
+                let row=sqlx::query("SELECT s.name,s.stacksource,s.controlstate,r.platformid,COALESCE(CASE WHEN s.healthappliedplatformid=r.platformid THEN s.healthappliedspec END,r.spec) AS spec,(SELECT namespace FROM stackswarmnamespacereservations WHERE stackid=s.id AND platformid=r.platformid AND applyingreleaseid IS NULL) AS deployedproject,p.platformdescriptor,(p.status='Offline') platform_offline FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s")
                     .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
                 ensure_idle(&row)?;
                 let project = deletion_project(&row, *id)?;

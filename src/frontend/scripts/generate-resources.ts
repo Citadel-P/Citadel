@@ -122,6 +122,9 @@ function isScriptEndpointAllowed(pathStr: string, tag: string) {
     !lower.startsWith('/api/v1/scripts') &&
     !lower.startsWith('/api/v1/resourcebindings/secrets') &&
     !lower.startsWith('/api/v1/credentials/secret-provider') &&
+    !lower.includes('/host-stack-') &&
+    !lower.includes('/host-source/') &&
+    !lower.endsWith('/unmanage') &&
     !lower.includes('/terminal') &&
     !lower.includes('/exec')
   );

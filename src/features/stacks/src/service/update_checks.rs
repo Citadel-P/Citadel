@@ -209,7 +209,7 @@ impl StackService {
                     let behavior = checked.behavior;
                     let available = if images {
                         let (StackUpdateState::Git { recreate_stack_on_new_image_state, .. }
-                            | StackUpdateState::WebEditor { recreate_stack_on_new_image_state }) = &checked.stack_update_state;
+                            | StackUpdateState::WebEditor { recreate_stack_on_new_image_state }) = &checked.stack_update_state else {return Ok(())};
                         recreate_stack_on_new_image_state.auto_update_states.iter().any(|image| image.update_available)
                     } else {
                         matches!(&checked.stack_update_state, StackUpdateState::Git { recreate_stack_on_new_commit_state: commit, .. }
@@ -382,6 +382,7 @@ impl StackService {
         };
         let state = &stack.stack_update_state;
         let images = match state {
+            StackUpdateState::Host { .. } => return,
             StackUpdateState::Git {
                 recreate_stack_on_new_image_state,
                 ..

@@ -114,6 +114,7 @@
           "StackUpdated",
           "StackRenamed",
           "StackDeleted",
+          "StackUnmanaged",
           "StackStarted",
           "StackStopped",
           "StackPaused",
@@ -6758,6 +6759,13 @@
               }
             ]
           },
+          "hostReviewId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -10369,6 +10377,14 @@
         ],
         "type": "object"
       },
+      "HostEnvironment": {
+        "enum": [
+          "Default",
+          "Explicit",
+          "None"
+        ],
+        "type": "string"
+      },
       "HostPackageView": {
         "properties": {
           "architecture": {
@@ -10410,6 +10426,71 @@
           }
         },
         "type": "object"
+      },
+      "HostSelection": {
+        "properties": {
+          "composePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "destroyBeforeDeploy": {
+            "type": "boolean"
+          },
+          "envFilePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "envMode": {
+            "$ref": "#/components/schemas/HostEnvironment"
+          },
+          "profiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "projectDirectory": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "rootId": {
+            "type": "string"
+          },
+          "workingDirectory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rootId",
+          "projectDirectory",
+          "projectName",
+          "composePaths",
+          "profiles",
+          "envMode",
+          "envFilePaths",
+          "destroyBeforeDeploy"
+        ],
+        "type": "object"
+      },
+      "HostSourceState": {
+        "enum": [
+          "Unchanged",
+          "Changed",
+          "Missing",
+          "Invalid",
+          "AccessDenied",
+          "Unavailable"
+        ],
+        "type": "string"
       },
       "HostUpdatesSummary": {
         "properties": {
@@ -16931,6 +17012,24 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "StackUnmanaged"
+                ],
+                "type": "string"
+              },
+              "stack": {
+                "$ref": "#/components/schemas/StackActivitySnapshot"
+              }
+            },
+            "required": [
+              "stack",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "StackStarted"
                 ],
                 "type": "string"
@@ -21514,6 +21613,12 @@
           "canRevealPrivateEnvFiles": {
             "type": "boolean"
           },
+          "canReviewHostSource": {
+            "type": "boolean"
+          },
+          "canUnmanage": {
+            "type": "boolean"
+          },
           "canViewLogs": {
             "type": "boolean"
           },
@@ -21535,6 +21640,8 @@
           "canWrite",
           "canExecute",
           "canDelete",
+          "canUnmanage",
+          "canReviewHostSource",
           "canViewLogs",
           "canInspect",
           "canOpenTerminal",
@@ -22380,12 +22487,34 @@
       "StackSource": {
         "enum": [
           "WebEditor",
-          "Git"
+          "Git",
+          "Host"
         ],
         "type": "string"
       },
       "StackSpec": {
         "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HostSelection"
+              },
+              {
+                "properties": {
+                  "$type": {
+                    "enum": [
+                      "Host"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "$type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           {
             "allOf": [
               {
@@ -22583,6 +22712,20 @@
       "StackSpecView": {
         "oneOf": [
           {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "Host"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
             "allOf": [
               {
                 "$ref": "#/components/schemas/StackSpecCommon"
@@ -22770,6 +22913,31 @@
       },
       "StackUpdateState": {
         "oneOf": [
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "Host"
+                ],
+                "type": "string"
+              },
+              "lastSuccessfulCheck": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sourceState": {
+                "$ref": "#/components/schemas/HostSourceState"
+              }
+            },
+            "required": [
+              "sourceState",
+              "$type"
+            ],
+            "type": "object"
+          },
           {
             "properties": {
               "$type": {

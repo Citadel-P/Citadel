@@ -57,7 +57,9 @@ export const getStackUpdateCheckDisabledReason = (stack: StackView | null | unde
 };
 
 export const getStackImageUpdateStates = (stack: StackView): ImageUpdateState[] =>
-  stack.stackUpdateState?.recreateStackOnNewImageState?.autoUpdateStates ?? [];
+  stack.stackUpdateState?.$type === 'Host'
+    ? []
+    : (stack.stackUpdateState?.recreateStackOnNewImageState?.autoUpdateStates ?? []);
 
 export type StackImageUpdateCheckMessage = {
   kind: 'info' | 'success';

@@ -29,7 +29,7 @@ enum_schema!(
     StackSourceSchema,
     "StackSource",
     citadel_stacks::StackSource,
-    [WebEditor, Git]
+    [WebEditor, Git, Host]
 );
 
 enum_schema!(
@@ -131,6 +131,7 @@ schema_model! {
 // Schema-only mirror; preserve the native shape without adding boxed runtime fields.
 #[allow(clippy::large_enum_variant)]
 pub enum StackSpecSchema {
+    Host(crate::api::resources::stacks::host::HostSelection),
     WebEditor {
         #[serde(rename = "composeFile")]
         compose_file: String,
@@ -178,6 +179,7 @@ pub enum StackSpecSchema {
 impl From<citadel_stacks::StackSpec> for StackSpecSchema {
     fn from(value: citadel_stacks::StackSpec) -> Self {
         match value {
+            citadel_stacks::StackSpec::Host(spec) => Self::Host(spec.into()),
             citadel_stacks::StackSpec::WebEditor {
                 compose_file,
                 update_behavior,
@@ -247,10 +249,31 @@ schema_model! {
     }
 }
 
+enum_schema!(
+    HostSourceStateSchema,
+    "HostSourceState",
+    citadel_stacks::host::SourceState,
+    [
+        Unchanged,
+        Changed,
+        Missing,
+        Invalid,
+        AccessDenied,
+        Unavailable
+    ]
+);
+
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(tag = "$type")]
 #[schema(as = StackUpdateState)]
 pub enum StackUpdateStateSchema {
+    Host {
+        #[schema(value_type = crate::api::resources::schema_models::stacks::HostSourceStateSchema)]
+        #[serde(rename = "sourceState")]
+        source_state: citadel_stacks::host::SourceState,
+        #[serde(rename = "lastSuccessfulCheck")]
+        last_successful_check: Option<DateTime<Utc>>,
+    },
     WebEditor {
         #[serde(rename = "recreateStackOnNewImageState")]
         #[schema(value_type = crate::api::resources::schema_models::stacks::RecreateStackOnNewImageStateSchema)]
@@ -270,6 +293,13 @@ pub enum StackUpdateStateSchema {
 impl From<citadel_stacks::StackUpdateState> for StackUpdateStateSchema {
     fn from(value: citadel_stacks::StackUpdateState) -> Self {
         match value {
+            citadel_stacks::StackUpdateState::Host {
+                source_state,
+                last_successful_check,
+            } => Self::Host {
+                source_state,
+                last_successful_check,
+            },
             citadel_stacks::StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state,
             } => Self::WebEditor {

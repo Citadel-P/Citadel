@@ -70,6 +70,10 @@ the start, `ApplyDeploymentResponse` carries the container ID, the observed stat
 (including `Created`) and an optional `start_error`. Core masks resolved secrets
 before reporting or recording the failure and keeps the ID for the next redeploy.
 
+Host Stack source access has no Direct or Edge operation. A remote Platform
+cannot request Local filesystem access or reuse ordinary Stack Apply with a
+Host selection. The existing managed-file and Git transport remains unchanged.
+
 Authenticated Stack requests carry the optional `registry_namespace` field
 alongside the registry host. Core and the Agent use matching contracts. The
 executor checks resolved Compose images against the requested registry and

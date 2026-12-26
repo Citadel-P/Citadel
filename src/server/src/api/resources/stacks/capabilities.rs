@@ -15,6 +15,8 @@ pub(crate) fn capabilities(permission: EffectivePermission) -> StackCapabilities
         can_reveal_private_env_files: permission.allows(ReadStackBindings::REQUIREMENT)
             && permission.allows(RevealPrivateEnvFiles::REQUIREMENT),
         can_delete: permission.allows(DeleteStack::REQUIREMENT),
+        can_unmanage: false,
+        can_review_host_source: false,
         can_open_terminal: permission.allows(OpenStackTerminal::REQUIREMENT),
         can_pull: permission.allows(PullStack::REQUIREMENT),
         can_view_releases: permission.allows(ViewStackReleases::REQUIREMENT),

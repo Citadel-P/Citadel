@@ -55,6 +55,9 @@ impl StackService {
         id: Uuid,
     ) -> Result<crate::StackDuplicateDraft, StackError> {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
+        if stack.stack_source == crate::StackSource::Host {
+            return Err(validation("Host Stacks cannot be duplicated."));
+        }
         let spec = stack
             .spec
             .clone()

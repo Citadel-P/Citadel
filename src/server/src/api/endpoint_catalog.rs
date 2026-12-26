@@ -128,6 +128,9 @@ mod tests {
                 if path.starts_with("/api/v1/")
                     && !path.starts_with("/api/v1/resourceBindings/secrets")
                     && !path.starts_with("/api/v1/credentials/secret-provider")
+                    && !path.contains("/host-stack-")
+                    && !path.contains("/host-source/")
+                    && !path.ends_with("/unmanage")
                     && let Some(id) = operation["operationId"].as_str()
                 {
                     let group = path

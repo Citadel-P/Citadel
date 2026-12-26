@@ -2392,6 +2392,44 @@ async fn stack_namespace_claims_are_checked_and_imported_associations_are_preser
     let owner: Option<Uuid> = sqlx::query_scalar("SELECT stackid FROM swarmserviceprojections WHERE platformid=$1 AND dockerserviceid='new-namespace-claim'")
         .bind(platform).fetch_one(&pool).await.unwrap();
     assert_eq!(owner, Some(stack));
+
+    // A Host link created while standalone cannot acquire Swarm services
+    // through labels if the same Platform later joins a Swarm.
+    let host = Uuid::now_v7();
+    let host_release = Uuid::now_v7();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid)
+        VALUES($1,'Host link',$2,'Host','{}','{}',$3)")
+        .bind(host).bind(actor).bind(host_release).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version)
+        VALUES($1,$2,$3,jsonb_build_object('ProjectName','photos'),$4,'Created','1')",
+    )
+    .bind(host_release)
+    .bind(actor)
+    .bind(platform)
+    .bind(host)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let service = &mut snapshot.swarm.as_mut().unwrap().services[0];
+    service.id = "host-claim".into();
+    service
+        .labels
+        .insert("com.citadel.stack-id".into(), host.to_string());
+    service
+        .labels
+        .insert("com.citadel.release-id".into(), host_release.to_string());
+    service
+        .labels
+        .insert("com.docker.stack.namespace".into(), "photos".into());
+    *service = service.clone().normalize_ownership();
+    snapshot.observed_at += chrono::Duration::seconds(1);
+    store.persist(&snapshot).await.unwrap();
+    let (owner, ownership): (Option<Uuid>, String) = sqlx::query_as(
+        "SELECT stackid,ownership FROM swarmserviceprojections WHERE platformid=$1 AND dockerserviceid='host-claim'")
+        .bind(platform).fetch_one(&pool).await.unwrap();
+    assert_eq!(owner, None);
+    assert_ne!(ownership, "CitadelStack");
     pool.close().await;
 }
 

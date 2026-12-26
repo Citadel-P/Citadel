@@ -427,6 +427,7 @@ export type StateBadgeKind =
   | 'default'
   | 'container'
   | 'health'
+  | 'hostSource'
   | 'license'
   | 'job'
   | 'run'
@@ -503,6 +504,12 @@ export const resolveBadgeTone = (value: StateBadgeValue, kind: StateBadgeKind): 
   if (value === null || value === undefined || value === '') return 'unknown';
   if (kind === 'default' && typeof value === 'boolean') return value ? 'success' : 'neutral';
   const normalized = normalizeStatusValue(value);
+  if (kind === 'hostSource') {
+    if (normalized === 'unchanged') return 'success';
+    if (normalized === 'changed') return 'warning';
+    if (['accessdenied', 'invalid', 'missing', 'unavailable'].includes(normalized)) return 'danger';
+    return 'unknown';
+  }
   if (kind === 'license') {
     if (normalized === 'community') return 'neutral';
     if (normalized === 'valid') return 'success';

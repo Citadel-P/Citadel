@@ -4,6 +4,49 @@ A saved configuration describes the next desired deployment. A successful
 operation records what Citadel applied. Docker observations describe what is
 running now. Those three states can diverge without a data inconsistency.
 
+## Host source boundary
+
+[Host links](../content/docs/resources/stacks/host.md) are files-only. Discovery
+and capture run on the native Local executor through a bounded reader. Core
+compares two descriptor-relative captures, including optional absence, and
+checks the live project is empty before linking. A review is bound to the
+actor, credential, Platform, daemon, policy revision, mapping, tree and inputs.
+The short-lived review stores an encrypted digest of that evidence. PostgreSQL
+consumes it while creating the Stack, protected baseline and reservation.
+Key rotation and recovery verification cover both protected fields. File and Docker observations cannot form a transaction with
+PostgreSQL. An outside writer can still create an object after the check.
+The link grants no access to that object.
+
+The Created revision contains the descriptor. It is not a successful release.
+The generic Stack view omits Host selectors and the Activity omits the source
+snapshot. The Stack view computes review and removal capabilities using grants
+on the linked Platform. Recheck authorization before returning comparison
+results or source diagnostics. Stop managing
+is a versioned database transaction and cannot dispatch Docker operations.
+Generic Delete, Apply, rollback, state changes, copying and managed file access
+are denied. Project authorization, Automatic admission, save, Agent transport
+and running-project import remain disabled. The ownership and outcome rules
+in the Stack feature do not establish end-to-end Docker parity.
+
+The leased Stack monitor compares bytes only for roles and paths in the
+protected link baseline. A generation and observation sequence fence late
+results, including a manual comparison that finishes after a newer one.
+A successful manual comparison supersedes a pending scan.
+Only a state transition invalidates the Stack view. Check times leave its
+edit version alone. Offline targets back off without reading source files.
+
+The Local reader reserves exact data paths independently from input access.
+A private mount projection goes through the system Compose parser. The reader
+compares declared and merged mounts, preserves creation settings and checks
+parent and object identity without reading application data. Manual comparisons
+report a changed bind identity separately from changed input bytes. This supports
+source review only. Deployment with binds requires separate verification
+of native execution, live mounts and container continuity.
+
+Regression coverage includes the Stack feature's Host tests, the adapter
+filesystem tests, `stack_persistence`, `stacks_http`, `encryption_rotation`,
+`platform_inventory_persistence` and the [isolated Local runner](../../test/scripts/test-host-stack-source.sh).
+
 ## Choose the owner before acting
 
 | Managed resource | Runtime identity and lifecycle |

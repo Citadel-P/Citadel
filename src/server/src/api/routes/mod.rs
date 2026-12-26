@@ -9,6 +9,7 @@ pub mod credentials;
 pub mod dashboards;
 pub mod deployments;
 pub mod git_repositories;
+mod host_stacks;
 pub(crate) mod image_management;
 pub mod licensing;
 pub mod lookup;

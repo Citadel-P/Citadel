@@ -13,7 +13,7 @@ impl PostgresCopyRepository {
                 "SELECT d.name,d.description,d.platformid,d.spec,d.rowversion,p.name platformname,p.platformdescriptor,p.address,p.connectortype,p.clusterid FROM deployments d JOIN platforms p ON p.id=d.platformid WHERE d.id=$1 FOR SHARE OF d,p"
             }
             CopyKind::Stack => {
-                "SELECT s.name,s.description,r.platformid,r.spec,s.rowversion,p.name platformname,p.platformdescriptor,p.address,p.connectortype,p.clusterid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR SHARE OF s,r,p"
+                "SELECT s.name,s.description,r.platformid,r.spec,s.rowversion,p.name platformname,p.platformdescriptor,p.address,p.connectortype,p.clusterid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 AND s.stacksource<>'Host' FOR SHARE OF s,r,p"
             }
             CopyKind::SwarmService => {
                 "SELECT s.name,s.description,s.platformid,s.spec,s.rowversion,p.name platformname,p.platformdescriptor,p.address,p.connectortype,p.clusterid FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE s.id=$1 FOR SHARE OF s,p"

@@ -1,0 +1,167 @@
+//! Run via test/scripts/test-host-stack-source.sh with an isolated Docker socket
+//! and tmpfs source tree. No connection to the active CLI context.
+#![cfg(target_os = "linux")]
+use citadel_adapters::connectors::routing::stacks::StackRuntimeRouter;
+use citadel_database::MigrationRunner;
+use citadel_docker::client::DockerClient;
+use citadel_stacks::{
+    StackRuntime,
+    host::{HostSpec, Target},
+};
+use serde_json::json;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+#[tokio::test]
+#[ignore = "requires test-host-stack-source.sh private namespaces and disposable PostgreSQL"]
+async fn local_files_only_source() {
+    let daemon = std::env::var("CITADEL_HOST_TEST_DAEMON").unwrap();
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    let path = "/run/citadel-isolated.sock";
+    let client = DockerClient::new(path, Duration::from_secs(5)).unwrap();
+    let info = client.info().await.unwrap();
+    assert_eq!(info.id, daemon);
+    assert_eq!(info.containers, 0);
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let platform = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES($1,$2,'Local',1,0,1,$3,0,$4,'Online',0)")
+        .bind(platform).bind(format!("unix://{path}")).bind(format!("host-{platform}"))
+        .bind(json!({"$type":"Docker","daemonId":daemon})).execute(&pool).await.unwrap();
+    let router = StackRuntimeRouter::new(pool.clone(), client.clone(), None);
+    let source = router.host_sources().unwrap();
+    let mut target = Target {
+        daemon,
+        platform,
+        policy_revision: 0,
+        link: None,
+    };
+    let cancel = CancellationToken::new();
+    let roots = source.roots(&target, cancel.clone()).await.unwrap();
+    assert_eq!(roots, ["apps"]);
+    let page = source
+        .discover(&target, "apps", cancel.clone())
+        .await
+        .unwrap();
+    assert!(!page.incomplete);
+    assert_eq!(page.candidates.len(), 1);
+    assert_eq!(page.candidates[0].directory, "notes");
+    let selection: HostSpec = serde_json::from_value(
+        json!({"rootId":"apps","projectDirectory":"photos","projectName":"family_photos",
+        "composePaths":["deploy/compose.yaml"],"envMode":"Default"}),
+    )
+    .unwrap();
+    for case_name in ["missing", "linked", "mounted", "wrong"] {
+        let mut denied = selection.clone();
+        denied.compose_paths = vec![format!("deploy/{case_name}.yaml")];
+        let reason = source
+            .capture(&target, &denied, true, cancel.clone())
+            .await
+            .err()
+            .expect("unsafe data must block review");
+        assert!(
+            reason.to_string().contains("at /app"),
+            "{case_name}: {reason}"
+        );
+    }
+    let mut occupied = serde_json::to_value(&selection).unwrap();
+    occupied["projectName"] = json!("occupied");
+    let conflict = source
+        .capture(
+            &target,
+            &serde_json::from_value(occupied).unwrap(),
+            true,
+            cancel.clone(),
+        )
+        .await;
+    let reason = conflict
+        .err()
+        .expect("a leftover volume must block linking");
+    assert!(
+        matches!(reason, citadel_stacks::StackError::ProjectInUse),
+        "{reason}"
+    );
+    let first = source
+        .capture(&target, &selection, true, cancel.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.inputs.len(), 3);
+    assert_eq!(first.binds.len(), 4);
+    let at = |target: &str| {
+        first
+            .binds
+            .iter()
+            .find(|bind| bind.target == target)
+            .unwrap()
+    };
+    assert_eq!(at("/data").creation, Some(true));
+    assert!(at("/data").directory && !at("/data").read_only);
+    assert_eq!(at("/shared").source, "shared");
+    assert_eq!(at("/config").creation, Some(true));
+    assert!(at("/config").read_only && !at("/config").directory);
+    assert_eq!(at("/long").creation, Some(false));
+    let mut layered = selection.clone();
+    layered.compose_paths.push("overrides/prod.yaml".into());
+    let merged = source
+        .capture(&target, &layered, true, cancel.clone())
+        .await
+        .unwrap();
+    assert!(
+        merged
+            .binds
+            .iter()
+            .any(|b| b.source == "deploy/assets $one" && b.read_only)
+    );
+    assert!(
+        merged
+            .binds
+            .iter()
+            .any(|b| b.source == "shared" && b.target == "/data" && b.effective)
+    );
+    assert!(
+        merged
+            .binds
+            .iter()
+            .any(|b| b.source == "deploy/data" && b.target == "/data" && !b.effective)
+    );
+    assert!(
+        !serde_json::to_string(&merged)
+            .unwrap()
+            .contains("private-marker")
+    );
+    assert!(first.inputs[1].contents.is_none());
+    assert_eq!(first.inputs[2].path, "app.env");
+    target.link = Some(citadel_stacks::host::LinkIdentity {
+        generation: uuid::Uuid::now_v7(),
+        sequence: 0,
+        mapping: first.mapping.clone(),
+        tree: first.tree.clone(),
+    });
+    let reviewed = source
+        .capture(&target, &selection, false, cancel.clone())
+        .await
+        .unwrap();
+    assert!(first == reviewed);
+    assert_eq!(
+        source
+            .observe(&target, reviewed, cancel.clone())
+            .await
+            .unwrap(),
+        citadel_stacks::host::SourceState::Unchanged
+    );
+    target.daemon = "wrong-daemon".into();
+    assert!(
+        source
+            .capture(&target, &selection, false, cancel)
+            .await
+            .is_err()
+    );
+    assert_eq!(client.info().await.unwrap().containers, 0);
+    sqlx::query("DELETE FROM platforms WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+}

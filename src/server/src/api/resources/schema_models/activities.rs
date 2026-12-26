@@ -763,6 +763,11 @@ pub enum ActivityEventInfoSchema {
         #[schema(value_type = crate::api::resources::schema_models::activities::StackActivitySnapshotSchema)]
         stack: citadel_activities::StackActivitySnapshot,
     },
+    StackUnmanaged {
+        #[serde(rename = "Stack")]
+        #[schema(value_type = crate::api::resources::schema_models::activities::StackActivitySnapshotSchema)]
+        stack: citadel_activities::StackActivitySnapshot,
+    },
 
     StackStarted {
         #[serde(rename = "ContainerIds")]
@@ -1832,6 +1837,9 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::StackDeleted { stack } => {
                 Self::StackDeleted { stack }
             }
+            citadel_activities::ActivityEventInfo::StackUnmanaged { stack } => {
+                Self::StackUnmanaged { stack }
+            }
             citadel_activities::ActivityEventInfo::StackStarted { container_ids } => {
                 Self::StackStarted { container_ids }
             }
@@ -2372,6 +2380,7 @@ enum_schema!(
         StackUpdated,
         StackRenamed,
         StackDeleted,
+        StackUnmanaged,
         StackStarted,
         StackStopped,
         StackPaused,

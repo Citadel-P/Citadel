@@ -593,6 +593,10 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Stack")]
         stack: StackActivitySnapshot,
     },
+    StackUnmanaged {
+        #[serde(rename = "Stack")]
+        stack: StackActivitySnapshot,
+    },
     StackStarted {
         #[serde(rename = "ContainerIds")]
         container_ids: Vec<String>,
@@ -1646,6 +1650,7 @@ impl ActivityEventInfo {
             Self::StackUpdated { .. } => ActivityEventType::StackUpdated,
             Self::StackRenamed { .. } => ActivityEventType::StackRenamed,
             Self::StackDeleted { .. } => ActivityEventType::StackDeleted,
+            Self::StackUnmanaged { .. } => ActivityEventType::StackUnmanaged,
             Self::StackStarted { .. } => ActivityEventType::StackStarted,
             Self::StackStopped { .. } => ActivityEventType::StackStopped,
             Self::StackPaused { .. } => ActivityEventType::StackPaused,

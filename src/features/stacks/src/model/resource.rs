@@ -50,6 +50,7 @@ pub struct Stack {
     pub platform_id: Option<Uuid>,
     /// Data copied for this Stack is tied to its destination Platform.
     pub has_copied_storage: bool,
+    pub host_source_access: crate::host::HostSourceAccess,
     pub version: Option<String>,
     pub spec: Option<StackSpec>,
     pub source: Option<StackReleaseSource>,

@@ -836,6 +836,19 @@ describe('Stack tabs', () => {
   });
 });
 
+it('does not suggest drift repair or redeployment for a files-only Host link', () => {
+  const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+  const resource: StackView = {
+    ...stack(PlatformType.Docker),
+    stackSource: StackSource.Host,
+    status: StackReleaseStatus.Created,
+    bindingStatus: 'Changed',
+  };
+  renderCitadel(<SubHeader resource={resource} />);
+  expect(screen.queryByText('Redeployment required')).not.toBeInTheDocument();
+  expect(screen.queryByText('Drift detection disabled')).not.toBeInTheDocument();
+});
+
 it('shows the binding notice for a deployed Stack until the full Apply completes', () => {
   const SubHeader = StackFormComponents.EditForm!.SubHeader!;
   const resource = {

@@ -100,7 +100,12 @@ pub fn build_stack_image_checks(
     }
     | StackSpec::WebEditor {
         update_behavior, ..
-    }) = spec;
+    }) = spec
+    else {
+        return Err(validation(
+            "Host Stacks do not support image update checks.",
+        ));
+    };
     if scheduled && *update_behavior == StackUpdateBehavior::Disabled {
         return Err(validation(
             "Scheduled update checks are disabled for this Stack.",
@@ -173,6 +178,14 @@ pub fn evaluate_manual_stack_updates(
     content_changes: Option<&BTreeMap<String, bool>>,
 ) -> ManualStackUpdateEvaluation {
     let prior = match previous {
+        StackUpdateState::Host { .. } => {
+            return ManualStackUpdateEvaluation {
+                state: previous.clone(),
+                available_updates: vec![],
+                newly_detected_updates: vec![],
+                baselines_created: 0,
+            };
+        }
         StackUpdateState::WebEditor {
             recreate_stack_on_new_image_state,
         }
@@ -253,7 +266,10 @@ pub fn evaluate_manual_stack_updates(
     }
     | StackUpdateState::WebEditor {
         recreate_stack_on_new_image_state,
-    }) = &mut state;
+    }) = &mut state
+    else {
+        unreachable!("Host state returned above")
+    };
     *recreate_stack_on_new_image_state = RecreateStackOnNewImageState {
         auto_update_states: next,
     };
@@ -707,6 +723,7 @@ mod tests {
             platform_type: citadel_platforms::PlatformKind::Docker,
             platform_id: Some(Uuid::now_v7()),
             has_copied_storage: false,
+            host_source_access: Default::default(),
             version: Some("1".to_owned()),
             spec: Some(spec),
             source: None,

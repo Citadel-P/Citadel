@@ -144,6 +144,17 @@ pub(crate) async fn stack_drift_monitor(
                 }
             }
         }
+        // Keep the existing lease, phased schedule and shutdown owner. Source
+        // changes can invalidate the Stack view but must never trigger repair.
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Ok(()),
+            result = tokio::time::timeout(Duration::from_secs(60), stacks.monitor_host_sources(100)) => {
+                if !matches!(result, Ok(Ok(()))) {
+                    tracing::warn!("Host Stack source checks incomplete");
+                }
+            }
+        }
     }
 }
 

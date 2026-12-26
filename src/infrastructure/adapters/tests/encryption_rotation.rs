@@ -61,6 +61,19 @@ async fn rotation_is_atomic_resume_safe_and_preserves_recovery_codes() {
         sqlx::query_as::<_,(String,String)>("SELECT protectedrecoveryseed,url FROM instancesetupstates CROSS JOIN alertchannels WHERE alertchannels.id=$1").bind(id).fetch_one(&pool)
     };
     let initial = read().await.unwrap();
+    let host = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES($1,$2,'Local',0,0,0,$2,0,'{}','Offline',0)")
+        .bind(host).bind(host.to_string()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'Files',$2,'Host','{}','{}')")
+        .bind(host).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
+    let host_sealed = current.protect(br#"["private-host-input"]"#).unwrap();
+    sqlx::query("INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline)
+        VALUES($1,uuidv7(),$1,'daemon','app','project','mapping',$2)")
+        .bind(host).bind(&host_sealed).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
+        VALUES($1,$2,uuidv7(),$1,'Link',now()+interval '1 minute',$3)")
+        .bind(host).bind(SYSTEM_ACTOR_ID).bind(&host_sealed).execute(&pool).await.unwrap();
 
     let lease = CoreJobLease::acquire(&url).await.unwrap();
     assert!(
@@ -150,6 +163,22 @@ async fn rotation_is_atomic_resume_safe_and_preserves_recovery_codes() {
         next.key_id()
     );
     let rotated = read().await.unwrap();
+    let envelopes: Vec<String> = sqlx::query_scalar(
+        "SELECT sealedbaseline FROM hoststacklinks WHERE stackid=$1
+         UNION ALL SELECT sealedevidence FROM hoststackreviews WHERE id=$1",
+    )
+    .bind(host)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(envelopes.len(), 2);
+    for value in envelopes {
+        assert!(current.unprotect(&value).is_err());
+        assert_eq!(
+            &*next.unprotect(&value).unwrap(),
+            br#"["private-host-input"]"#
+        );
+    }
     assert_ne!(rotated.0, initial.0);
     assert!(current.unprotect(&rotated.1).is_err());
     assert_eq!(

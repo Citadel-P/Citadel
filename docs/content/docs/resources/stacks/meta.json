@@ -4,6 +4,7 @@
     "index",
     "web-editor",
     "git",
+    "host",
     "swarm"
   ]
 }

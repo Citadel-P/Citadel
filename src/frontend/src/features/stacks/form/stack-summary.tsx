@@ -10,6 +10,7 @@ import { WorkloadSummary, useWorkloadSnapshotTime } from '@/components/custom/wo
 import { CitadelIcons } from '@/lib/icons';
 
 function stackSource(stack: StackView) {
+  if (stack.stackSource === StackSource.Host) return 'Host';
   if (stack.stackSource === StackSource.WebEditor) return 'Web Editor';
   const git = stack.spec?.$type === 'Git' ? stack.spec : undefined;
   const branch = stack.catalogGit?.branch || git?.branch || stack.source?.branch;

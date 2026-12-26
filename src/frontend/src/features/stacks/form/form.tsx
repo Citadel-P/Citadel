@@ -1,3 +1,4 @@
+import { HostSelectionField, type LinkReview } from './host-source';
 import { CitadelIcons } from '@/lib/icons';
 import { Files, Folder, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import {
@@ -262,7 +263,7 @@ export const StackForm = ({
   const { data: platformsData } = useRead('listPlatforms', undefined, { enabled: canMoveDraftPlatform });
   const latest = resource ?? EMPTY_STACK_CONFIG;
   const [fileEpoch, setFileEpoch] = useState(0);
-  const latestSetId = latest.spec?.fileSetId;
+  const latestSetId = latest.spec?.$type === 'Host' ? undefined : latest.spec?.fileSetId;
   const {
     data: attachedFiles,
     isFetching: loadingFiles,
@@ -297,7 +298,7 @@ export const StackForm = ({
     dirty,
   );
   const original = baseline.config;
-  const fileSetId = original.spec?.fileSetId;
+  const fileSetId = original.spec?.$type === 'Host' ? undefined : original.spec?.fileSetId;
   const attachments = baseline.attachments ?? (fileSetId === latestSetId ? attachedFiles?.data : undefined);
   // FormShell resets edits when its draft key changes. Wait for the initial
   // baseline, but keep a pinned draft editable during background refreshes.
@@ -357,16 +358,37 @@ export const StackForm = ({
   );
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
   const updatesEnabled =
-    (update.spec?.updateBehavior ?? original.spec?.updateBehavior ?? StackUpdateBehavior.Disabled) !==
-    StackUpdateBehavior.Disabled;
+    (update.spec?.updateBehavior ??
+      (original.spec?.$type === 'Host' ? undefined : original.spec?.updateBehavior) ??
+      StackUpdateBehavior.Disabled) !== StackUpdateBehavior.Disabled;
   const requiresImageRegistry = currentStackSource === StackSource.WebEditor && updatesEnabled;
   const currentPlatformId = importedPlatformId ?? (update as Partial<StackInput>).platformId ?? original.platformId;
+  const [hostReview, onHostReview] = useState<LinkReview | null>(null);
   const stackPlatforms = useMemo(
     () =>
       (platformsData?.data.platforms ?? []).filter(
         (platform) => platform.type === PlatformType.Docker || platform.type === PlatformType.DockerSwarm,
       ),
     [platformsData?.data.platforms],
+  );
+  const canChooseHost =
+    mode === 'add' &&
+    !duplicateFrom &&
+    !isComposeImport &&
+    !!currentPlatformId &&
+    stackPlatforms.some((platform) => platform.id === currentPlatformId && platform.type === PlatformType.Docker);
+  const { data: rootResponse, isError: rootsUnavailable } = useRead(
+    'getHostStackRoots',
+    { platformId: currentPlatformId ?? '' },
+    { enabled: canChooseHost, retry: false, gcTime: 0, meta: { suppressErrorToast: true } },
+  );
+  const hostRoots = useMemo(
+    // A failed permission refresh can retain the previous query data.
+    () =>
+      canChooseHost && !rootsUnavailable
+        ? (rootResponse?.data ?? []).filter((root) => root.canLink).map((root) => root.id)
+        : [],
+    [canChooseHost, rootsUnavailable, rootResponse],
   );
   const lockedPlatformType =
     mode === 'edit'
@@ -404,11 +426,12 @@ export const StackForm = ({
     }
     return draft;
   }, [update, mode, currentStackSource, starter]);
+  const managedBindings = (spec?: StackSpec) => (spec?.$type === 'Host' ? undefined : spec?.buildImageBindings);
   const boundBuildServices = useMemo(
     () =>
       (
-        (formUpdate.spec as StackSpec | undefined)?.buildImageBindings ??
-        (formOriginal.spec as StackSpec | undefined)?.buildImageBindings ??
+        managedBindings(formUpdate.spec as StackSpec | undefined) ??
+        managedBindings(formOriginal.spec as StackSpec | undefined) ??
         []
       ).map((binding) => binding.serviceName),
     [formOriginal.spec, formUpdate.spec],
@@ -554,6 +577,21 @@ export const StackForm = ({
     entityName: 'Stack',
     onCreate: (payload) => {
       const createPayload = payload as CreateStackInput;
+      if (createPayload.stackSource === StackSource.Host) {
+        const review = hostReview;
+        if (!review || review.platformId !== createPayload.platformId || !hostRoots.includes(review.spec.rootId)) {
+          return Promise.reject(new Error('Review the selected Host files before linking.'));
+        }
+        return createWithFiles({
+          data: {
+            name: createPayload.name,
+            description: createPayload.description,
+            tagIds: createPayload.tagIds,
+            stackSource: StackSource.Host,
+            ...review,
+          },
+        });
+      }
       const normalizedPayload = {
         ...createPayload,
         spec: normalizeStackSpec(createPayload.spec, createPayload.stackSource),
@@ -585,6 +623,7 @@ export const StackForm = ({
         });
       }
 
+      if (normalizedPayload.spec.$type === 'Host') throw new Error('Review the Host source before linking.');
       if (update.files)
         return createWithFiles({
           data: { ...normalizedPayload, spec: { ...normalizedPayload.spec, files: files.map(fileForSave) } },
@@ -770,21 +809,45 @@ export const StackForm = ({
                     ? 'The stack source is fixed once chosen.'
                     : 'Select where the stack configuration is managed.',
                   required: true,
-                  disabled: !!currentStackSource,
+                  // Host selection fields share this fieldset. Lock only the
+                  // source picker while the rest of the selection is editable.
+                  disabled: !!currentStackSource && currentStackSource !== StackSource.Host,
                   validate: (v) => (!v ? 'Source is required' : null),
                   render: (val, set) => {
                     return (
-                      <ItemSelector
-                        collection={stack_source}
-                        value={val}
-                        disabled={disabled || !!currentStackSource}
-                        onChange={(v: StackSource) =>
-                          set((previous) => ({
-                            stackSource: v,
-                            spec: normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
-                          }))
-                        }
-                      />
+                      <div className="space-y-4">
+                        <ItemSelector
+                          collection={
+                            hostRoots.length || currentStackSource === StackSource.Host
+                              ? {
+                                  ...stack_source,
+                                  Host: { label: 'Host', description: 'Link existing files on this Docker host.' },
+                                }
+                              : stack_source
+                          }
+                          value={val}
+                          disabled={disabled || !!currentStackSource}
+                          onChange={(v: StackSource) =>
+                            set((previous) => ({
+                              stackSource: v,
+                              ...(v !== StackSource.Host && {
+                                spec: normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
+                              }),
+                            }))
+                          }
+                        />
+                        {currentStackSource === StackSource.Host &&
+                          (currentPlatformId && hostRoots.length ? (
+                            <HostSelectionField
+                              key={[currentPlatformId, ...hostRoots].join(':')}
+                              platformId={currentPlatformId}
+                              roots={hostRoots}
+                              onReview={onHostReview}
+                            />
+                          ) : (
+                            <p className="text-sm text-muted-foreground">No eligible Host sources on this Platform.</p>
+                          ))}
+                      </div>
                     );
                   },
                 }),
@@ -1106,7 +1169,7 @@ export const StackForm = ({
                 ]
               : []),
 
-          ...(currentStackSource
+          ...(currentStackSource && currentStackSource !== StackSource.Host
             ? [
                 defineField<StackInput, 'spec.registryId'>({
                   key: 'spec.registryId',
@@ -1199,7 +1262,7 @@ export const StackForm = ({
             : []),
         ],
       }),
-      ...(currentStackSource
+      ...(currentStackSource && currentStackSource !== StackSource.Host
         ? {
             Advanced: defineSection<StackInput>({
               title: 'Advanced',
@@ -1375,6 +1438,9 @@ export const StackForm = ({
       mode,
       id,
       currentStackSource,
+      currentPlatformId,
+      hostRoots,
+      onHostReview,
       requiresImageRegistry,
       updatesEnabled,
       currentGitRepoId,
@@ -1571,6 +1637,10 @@ export const StackForm = ({
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}
         saveDisabled={
+          (currentStackSource === StackSource.Host &&
+            (!hostReview ||
+              hostReview.platformId !== currentPlatformId ||
+              !hostRoots.includes(hostReview.spec.rootId))) ||
           incomplete.length > 0 ||
           conflict ||
           (!!update.files && (!!fileError || !!loadingFiles)) ||
@@ -1579,13 +1649,15 @@ export const StackForm = ({
             (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
         }
         saveLabel={
-          isComposeImport
-            ? isNativeSwarmImport
-              ? 'Import Stack'
-              : 'Import Project'
-            : duplicateFrom
-              ? 'Review & create'
-              : undefined
+          currentStackSource === StackSource.Host
+            ? 'Link Stack'
+            : isComposeImport
+              ? isNativeSwarmImport
+                ? 'Import Stack'
+                : 'Import Project'
+              : duplicateFrom
+                ? 'Review & create'
+                : undefined
         }
         confirmSave={
           duplicateFrom

@@ -214,6 +214,26 @@ conclusions.
 
 ## Docker and Agent tests
 
+### Host Stack source checks
+
+Run [test-host-stack-source.sh](scripts/test-host-stack-source.sh) as an
+unprivileged Linux user with user and mount namespaces, Docker Engine,
+the Docker CLI, Compose at `/usr/libexec/docker/cli-plugins/docker-compose`,
+Python 3 and a fresh PostgreSQL 19 database. Set `CITADEL_WORKLOAD_DATABASE_URL`
+to a Unix socket outside `/run` and `/srv`. The runner creates a private network,
+PID and mount namespace, a temporary source tree and an empty disposable
+daemon. It exercises Local discovery, source capture, native mount parsing,
+a labeled volume conflict and a wrong target. The runner compares the
+configuration and service hashes for default, read-only and explicit writable
+short binds against the long-form creation settings. The fixture checks
+missing and substituted data, a nested mount and a same-target override.
+It never uses the current Docker context. Teardown discards the namespace and its temp files.
+
+The Docker-free tests in `host_mounts` and `filesystem::stacks::host` cover
+creation semantics, invalid plans, source confinement, metadata-only checks
+and changes to the approved graph.
+The Local reader test does not qualify deployment round trips or Agent support.
+
 ### Workload regression tests
 
 The encrypted webhook subscription test uses a fresh, empty

@@ -78,7 +78,10 @@ impl StackUpdateScanner for AppliedImageScanner {
             }
             | StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state,
-            }) = &mut state;
+            }) = &mut state
+            else {
+                panic!("Expected a managed image tracking state")
+            };
             // Model a tag advancing again after Docker pulls the advertised update.
             *recreate_stack_on_new_image_state = images(
                 "sha256:pulled",
@@ -182,7 +185,10 @@ async fn successful_apply_refreshes_images_without_masking_failures_or_overwriti
                 }
                 | StackUpdateState::WebEditor {
                     recreate_stack_on_new_image_state,
-                }) = &mut old;
+                }) = &mut old
+                else {
+                    panic!("Expected a managed image tracking state")
+                };
                 *recreate_stack_on_new_image_state = images("sha256:old", "sha256:advertised");
                 sqlx::query("UPDATE stacks SET stackupdatestate=$2 WHERE id=$1")
                     .bind(created.id)
@@ -247,7 +253,10 @@ async fn successful_apply_refreshes_images_without_masking_failures_or_overwriti
                 }
                 | StackUpdateState::WebEditor {
                     recreate_stack_on_new_image_state,
-                }) = &persisted.stack_update_state;
+                }) = &persisted.stack_update_state
+                else {
+                    panic!("Expected a managed image tracking state")
+                };
                 let image = &recreate_stack_on_new_image_state.auto_update_states[0];
                 assert_eq!(
                     image.current_digest,

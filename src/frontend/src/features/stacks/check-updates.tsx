@@ -32,6 +32,7 @@ export function StackUpdateCheckButton({ resource }: { resource: StackView }) {
   const permitted = hasCapabilities(resource, ['canWrite']);
   // Unpinned Git stacks can still check their source without image credentials.
   const needsRegistry =
+    resource.spec?.$type !== 'Host' &&
     !resource.spec?.registryId &&
     (resource.stackSource === StackSource.WebEditor ||
       (resource.spec?.$type === 'Git' && !!resource.spec.commitSha?.trim()));

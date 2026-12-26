@@ -56,7 +56,7 @@ pub fn router(state: StacksHttpState) -> Router {
 }
 
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
-    utoipa_axum::router::OpenApiRouter::new()
+    super::host_stacks::routes()
         .normalized_routes(utoipa_axum::routes!(list))
         .workload_write(affects_tag_usage(utoipa_axum::routes!(create)))
         .normalized_routes(utoipa_axum::routes!(delete))
@@ -353,7 +353,7 @@ async fn actor_and_id<P: PermissionPolicy>(
     Ok((principal, id))
 }
 
-async fn authorize<P: PermissionPolicy>(
+pub(super) async fn authorize<P: PermissionPolicy>(
     state: &StacksHttpState,
     principal: &ActorPrincipal,
     id: Uuid,
@@ -369,7 +369,7 @@ async fn authorize<P: PermissionPolicy>(
         .map_err(|error| crate::api::error::HttpError::from_parts(error, headers))
 }
 
-fn stack_error(error: StackError) -> ApiError {
+pub(super) fn stack_error(error: StackError) -> ApiError {
     match error {
         StackError::Validation(message) => {
             crate::api::request_validation::validation_error(message)
@@ -391,7 +391,9 @@ fn stack_error(error: StackError) -> ApiError {
     }
 }
 
-fn require_actor(principal: Option<Extension<ActorPrincipal>>) -> Result<ActorPrincipal, ApiError> {
+pub(super) fn require_actor(
+    principal: Option<Extension<ActorPrincipal>>,
+) -> Result<ActorPrincipal, ApiError> {
     principal
         .map(|Extension(value)| value)
         .ok_or(ApiError::Unauthenticated)
@@ -709,6 +711,7 @@ async fn import(
 )]
 async fn create(
     State(state): State<StacksHttpState>,
+    connection: super::host_stacks::Connection,
     caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     headers: HeaderMap,
@@ -724,25 +727,53 @@ async fn create(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_git_source(&state, &principal, &input.spec, &headers).await?;
+    let review_id = input.host_review_id;
     let input = api_result(
         citadel_stacks::CreateStack::try_from(input).map_err(stack_error),
         &headers,
     )?;
-    let value = api_result(
-        state
-            .stacks
-            .create(
-                caller
-                    .map(|Extension(value)| value)
-                    .filter(|c| c.actor() == principal.actor_id)
-                    .unwrap_or_else(|| principal.actor_id.into()),
-                principal.is_administrator(),
-                input,
-            )
-            .await
-            .map_err(stack_error),
-        &headers,
-    )?;
+    let value = if input.stack_source == StackSource::Host {
+        let source_caller = api_result(
+            super::host_stacks::caller(&principal, &headers, caller, connection),
+            &headers,
+        )?;
+        super::host_stacks::authorize_platform(
+            &state,
+            &principal,
+            input.platform_id,
+            true,
+            &headers,
+        )
+        .await?;
+        let review = api_result(review_id.ok_or(ApiError::Forbidden), &headers)?;
+        api_result(
+            state
+                .stacks
+                .link_host(source_caller, review, input)
+                .await
+                .map_err(stack_error),
+            &headers,
+        )?
+    } else {
+        if review_id.is_some() {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        api_result(
+            state
+                .stacks
+                .create(
+                    caller
+                        .map(|Extension(value)| value)
+                        .filter(|c| c.actor() == principal.actor_id)
+                        .unwrap_or_else(|| principal.actor_id.into()),
+                    principal.is_administrator(),
+                    input,
+                )
+                .await
+                .map_err(stack_error),
+            &headers,
+        )?
+    };
     Ok(no_store(
         Json(api_result(
             StackView::try_from(value).map_err(ApiError::internal),

@@ -138,6 +138,17 @@ const StackNameRow = ({ stack }: { stack: StackView }) => {
 };
 
 const StackSourceCell = ({ stack }: { stack: StackView }) => {
+  if (stack.stackSource === StackSource.Host) {
+    return (
+      <span className="flex items-center gap-2 text-sm">
+        <FileText className="size-3.5 text-foreground/80" />
+        Host
+        {stack.stackUpdateState?.$type === 'Host' && stack.stackUpdateState.sourceState !== 'Unchanged' && (
+          <StateBadge kind="hostSource" value={stack.stackUpdateState.sourceState} />
+        )}
+      </span>
+    );
+  }
   if (stack.stackSource === StackSource.Git) {
     const repositoryName = (stack.catalogGit ?? stack.source)?.gitRepositoryName ?? 'Git repository';
     const branch = (stack.catalogGit ?? stack.source)?.branch;
@@ -266,6 +277,7 @@ const StackUpdateStateRow = ({ state }: { state: ImageUpdateState }) => {
 };
 
 const getStackSourceLabel = (stack: StackView): string => {
+  if (stack.stackSource === StackSource.Host) return 'Host';
   if (stack.stackSource !== StackSource.Git) return 'UI defined';
 
   const source = stack.catalogGit ?? stack.source;
