@@ -639,8 +639,10 @@ or restore data. Never direct those suites at a shared installation.
 npm run validate --prefix docs
 ```
 
-This validates product content and links. For repository Markdown changes, also
-check relative file/heading links in the edited guides and run `git diff --check`.
+This validates product content and links, plus the indexes and repository
+links in [specifications](../docs/specifications/README.md) and
+[decisions](../docs/decisions/README.md). Check relative links in other
+edited guides separately and run `git diff --check`.
 Documentation-only edits do not require Rust or frontend suites.
 
 ### External secret provider smoke test

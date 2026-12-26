@@ -9,6 +9,10 @@ Work from the repository root. Follow `AGENTS.md` and the relevant sections of
 `docs/ARCHITECTURE.md`; this skill supplies the comparison workflow, not a second
 architecture specification. User instructions determine scope and take precedence.
 
+Use `docs/specifications/README.md` and `docs/decisions/README.md` to locate
+the relevant guarantees and decisions. Check them against the implementation
+and tests. Resolve discrepancies before relying on a historical assumption.
+
 ## Choose an implemented reference
 
 Before editing, inspect the closest working feature through the affected layers.
@@ -79,6 +83,11 @@ inspect access or bindings.
   dark on the development-only `/design-system` page.
 
 ## Verify the integration
+
+When behavior changes, update the affected specification and regression cases
+together. For a consequential new decision, follow the decision index and
+link the supporting evidence. Preserve earlier records when superseding them.
+Routine implementation changes do not need a new decision record.
 
 Compare the finished path with the chosen reference: entry points, naming,
 ownership, authorization, persistence-before-notification and frontend cache

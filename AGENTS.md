@@ -5,6 +5,8 @@ Citadel is a self-hosted Docker Standalone and Swarm management platform built w
 This is a short working contract, **not** a second architecture specification. When touching a subsystem, first read the relevant parts of:
 
 - `docs/ARCHITECTURE.md` — ownership, dependencies, consistency, and lifecycle (authoritative design guidance).
+- [Engineering specifications](docs/specifications/README.md) — current subsystem behavior, failure handling and regression coverage.
+- [Decision records](docs/decisions/README.md) — accepted design and product choices and their trade-offs.
 - `docs/DEVELOPMENT.md` — local development, generators, and commands.
 - `docs/agent-protocol.md` — Direct/Edge Agent authentication, transport, and Swarm-node restrictions.
 - `test/README.md` — isolation requirements and targeted verification.
@@ -33,6 +35,7 @@ For nontrivial changes, provide a concise implementation plan in the conversatio
 - For release preparation, publication, recovery, or release-driven demo/preview deployment, use [the Citadel release workflow](.agents/skills/citadel-release-workflow/SKILL.md). Follow the existing version resolver and publication tooling; distinguish publication from environment deployment.
 - User-facing product docs belong in `docs/content/docs/`. Architecture and development guidance live in the repository documents listed above; keep changes aligned with those sources.
 - Update affected documentation when behavior changes. Describe implemented behavior and actual limitations; do not invent historical compatibility restrictions or infer backup coverage from a UI label.
+- Keep affected specifications and regression coverage in the same change. Record consequential decisions once and link superseding decisions without rewriting the original rationale.
 - Citadel is pre-release and targets one current Core/Agent/frontend build. Do not retain historical-version configuration aliases or mixed-version release prerequisites. Use `version.json` and the release workflow for version identity; preserve stored data, applied migration history and publication safeguards.
 - Preserve application storage during deployments. Keep credentials, private data captures and operational journals outside this repository.
 
