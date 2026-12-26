@@ -8090,7 +8090,9 @@
           "All",
           "Problems",
           "Security",
-          "Updates"
+          "Updates",
+          "Backups",
+          "Coverage"
         ],
         "type": "string"
       },
@@ -8194,8 +8196,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "backups": {
+            "format": "int64",
+            "type": "integer"
+          },
           "canConfigureSecurity": {
             "type": "boolean"
+          },
+          "coverage": {
+            "format": "int64",
+            "type": "integer"
           },
           "problems": {
             "format": "int64",
@@ -8257,6 +8267,8 @@
           "security",
           "canConfigureSecurity",
           "updates",
+          "backups",
+          "coverage",
           "rows"
         ],
         "type": "object"

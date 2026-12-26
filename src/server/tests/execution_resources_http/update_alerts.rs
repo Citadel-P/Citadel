@@ -172,7 +172,7 @@ fn alert_identity(pool: &sqlx::PgPool) -> Arc<IdentityService> {
 
 #[tokio::test]
 #[ignore = "requires a fresh disposable CITADEL_EXECUTION_DATABASE_URL"]
-async fn viewer_sees_only_alerts_with_readable_owners_and_cannot_manage_them() {
+async fn viewer_and_operator_see_only_alerts_with_readable_owners_and_cannot_manage_them() {
     let _fixture = FIXTURE_LOCK.lock().await;
     let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
     assert!(
@@ -184,30 +184,6 @@ async fn viewer_sees_only_alerts_with_readable_owners_and_cannot_manage_them() {
     MigrationRunner::migrate(&url).await.unwrap();
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     let reader = seed_regular_user(&pool).await;
-    let team = Uuid::now_v7();
-    sqlx::query("INSERT INTO actors(id,type,isenabled) VALUES ($1,'Team',true)")
-        .bind(team)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO teams(id,actorid,name) VALUES ($1,$1,'Viewers')")
-        .bind(team)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO actorteammemberships(teamid,memberactorid) VALUES ($1,$2)")
-        .bind(team)
-        .bind(reader.actor_id.value())
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO actorroles(actorid,roleid) VALUES ($1,'30000000-0000-0000-0000-000000000003')",
-    )
-    .bind(team)
-    .execute(&pool)
-    .await
-    .unwrap();
     let owner = seed_dependencies(&pool, reader.actor_id).await.platform;
     let rule: Uuid = sqlx::query_scalar(
         "SELECT id FROM alertrules WHERE type='PlatformHostSecurityUpdatesAvailable'",
@@ -225,9 +201,59 @@ async fn viewer_sees_only_alerts_with_readable_owners_and_cannot_manage_them() {
     sqlx::query("WITH tag AS (INSERT INTO tags(id,name,normalizedname,color,createdbyactorid) VALUES(gen_random_uuid(),'Ops','ops','#445566',$1) RETURNING id)
         INSERT INTO resourcetags(resourcetype,resourceid,tagid,createdbyactorid) SELECT 'Platform',$2,id,$1 FROM tag")
         .bind(SYSTEM_ACTOR_ID).bind(owner).execute(&pool).await.unwrap();
+    for (name, role) in [
+        ("Viewers", "30000000-0000-0000-0000-000000000003"),
+        ("Operators", "30000000-0000-0000-0000-000000000002"),
+    ] {
+        check_team_alert_access(
+            &pool,
+            reader.clone(),
+            name,
+            Uuid::parse_str(role).unwrap(),
+            rule,
+            visible,
+            hidden,
+        )
+        .await;
+    }
+}
+
+async fn check_team_alert_access(
+    pool: &sqlx::PgPool,
+    reader: ActorPrincipal,
+    name: &str,
+    role: Uuid,
+    rule: Uuid,
+    visible: Uuid,
+    hidden: Uuid,
+) {
+    let team = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,type,isenabled) VALUES ($1,'Team',true)")
+        .bind(team)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO teams(id,actorid,name) VALUES ($1,$1,$2)")
+        .bind(team)
+        .bind(name)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actorteammemberships(teamid,memberactorid) VALUES ($1,$2)")
+        .bind(team)
+        .bind(reader.actor_id.value())
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES ($1,$2)")
+        .bind(team)
+        .bind(role)
+        .execute(pool)
+        .await
+        .unwrap();
     let store = Arc::new(PostgresAlertRepository::new(pool.clone()));
     let app = alerts_http::router(AlertsHttpState {
-        identity: alert_identity(&pool),
+        identity: alert_identity(pool),
         store: store.clone(),
         delivery: Arc::new(FakeAlertDelivery),
     });
@@ -293,7 +319,7 @@ async fn viewer_sees_only_alerts_with_readable_owners_and_cannot_manage_them() {
     }
     sqlx::query("UPDATE actors SET isenabled=false WHERE id=$1")
         .bind(team)
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
     assert_eq!(count().await.unwrap(), 0);

@@ -24,87 +24,20 @@ impl CoverageReader for PostgresVolumeCoverageReader {
             if platforms.is_empty() {
                 return Ok(IndexedCoverage::default());
             }
-            let mut snapshot = CoverageSnapshot::default();
-            let query = format!(
-                r#"{AUTHORIZED_CTE}
-                SELECT p.id,p.name,p.enabled,p.cron,p.source, a.type='ServiceAccount' AS service_account, (br.archivedat IS NULL AND br.status='Ready') AS ready
-                FROM backuppolicies p JOIN backuprepositories br ON br.id=p.backuprepositoryid JOIN actors a ON a.id=p.runasactorid
-                WHERE p.archivedat IS NULL
-                AND (
-                    COALESCE(p.source->>'platformId',p.source->>'PlatformId')=ANY(SELECT unnest($5::uuid[])::text)
-                    OR EXISTS(SELECT 1 FROM deployments d WHERE d.platformid=ANY($5) AND d.id::text=COALESCE(p.source->>'deploymentId',p.source->>'DeploymentId'))
-                    OR EXISTS(SELECT 1 FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE r.platformid=ANY($5) AND s.id::text=COALESCE(p.source->>'stackId',p.source->>'StackId'))
-                    OR EXISTS(SELECT 1 FROM swarmservices s WHERE s.platformid=ANY($5) AND s.id::text=COALESCE(p.source->>'swarmServiceId',p.source->>'SwarmServiceId'))
-                )
-                AND ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
-                    SELECT 1 FROM actor_scope scope JOIN resourceaccesses access ON access.actorid=scope.actorid
-                    WHERE access.resourcetype=$2 AND access.resourceid=p.id AND access.permissionlevel=ANY($3)))"#
-            );
-            let rows = sqlx::query(AssertSqlSafe(query.as_str()))
-                .bind(actor.value())
-                .bind(ResourceType::BackupPolicy as i32)
-                .bind(citadel_primitives::PermissionLevel::Read.accepted_database_levels())
-                .bind(administrator)
-                .bind(platforms)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(storage)?;
-            let mut inventory_selection = selection.cloned().unwrap_or_default();
+            let rows = policy_rows(&self.pool, actor, administrator, platforms).await?;
             let service_accounts = rows.iter().any(|row| row.get::<bool, _>("service_account"))
                 && self.access.service_accounts_enabled().await;
-            for row in rows {
-                let source: sqlx::types::Json<spec::BackupSourceSpec> =
-                    row.try_get("source").map_err(storage)?;
-                if let Some((kind, id)) = source_identity(&source.0) {
-                    use citadel_backups::policies::read_models::BackupPreviewKind::*;
-                    match kind {
-                        Deployment => inventory_selection.deployments.push(id),
-                        Stack => inventory_selection.stacks.push(id),
-                        SwarmService => inventory_selection.services.push(id),
-                    }
-                }
-                snapshot.policies.push(CoveragePolicy {
-                    id: row.try_get("id").map_err(storage)?,
-                    name: row.try_get("name").map_err(storage)?,
-                    enabled: row.try_get("enabled").map_err(storage)?,
-                    cron: row.try_get("cron").map_err(storage)?,
-                    source: source.0,
-                    service_account_paused: !service_accounts
-                        && row.try_get::<bool, _>("service_account").map_err(storage)?,
-                    repository_ready: row.try_get("ready").map_err(storage)?,
-                    latest_run: None,
-                });
-            }
-            for ids in [
-                &mut inventory_selection.deployments,
-                &mut inventory_selection.stacks,
-                &mut inventory_selection.services,
-            ] {
-                ids.sort_unstable();
-                ids.dedup();
-            }
-            inventory::read(
-                &self.pool,
-                platforms,
-                selection.map(|_| &inventory_selection),
-                &mut snapshot,
-            )
-            .await?;
-            let owners = snapshot
-                .workloads
-                .iter()
-                .map(|w| (w.kind, w.id))
-                .collect::<std::collections::BTreeSet<_>>();
-            snapshot.policies.retain(|p| match &p.source {
-                spec::BackupSourceSpec::DockerVolume { platform_id, .. }
-                | spec::BackupSourceSpec::BindMount { platform_id, .. } => {
-                    platforms.contains(platform_id)
-                }
-                source => source_identity(source).is_some_and(|key| owners.contains(&key)),
-            });
-            // Preserve inventory and its completeness even without visible policies.
-            // No run or successful-history lookup can contribute in that case.
-            let mut snapshot = snapshot.indexed();
+            let mut snapshot = {
+                let mut connection = self.pool.acquire().await.map_err(storage)?;
+                indexed_inventory(
+                    &mut connection,
+                    platforms,
+                    selection,
+                    rows,
+                    service_accounts,
+                )
+                .await?
+            };
             if snapshot.policies.is_empty() {
                 return Ok(snapshot);
             }
@@ -335,4 +268,93 @@ fn selected_targets(
         .into_iter()
         .map(|(target, included)| ObservedStorage { target, included })
         .collect()
+}
+
+// The dashboard needs policy matching but no run history. Share authorization,
+// target identity and incomplete-inventory handling with the resource badges.
+pub(crate) async fn policy_rows(
+    connection: impl sqlx::PgExecutor<'_>,
+    actor: ActorId,
+    administrator: bool,
+    platforms: &[Uuid],
+) -> Result<Vec<sqlx::postgres::PgRow>, BackupError> {
+    let query = format!(
+        r#"{AUTHORIZED_CTE}
+                SELECT p.id,p.name,p.enabled,p.cron,p.source, a.type='ServiceAccount' AS service_account, (br.archivedat IS NULL AND br.status='Ready') AS ready
+                FROM backuppolicies p JOIN backuprepositories br ON br.id=p.backuprepositoryid JOIN actors a ON a.id=p.runasactorid
+                WHERE p.archivedat IS NULL
+                AND (
+                    COALESCE(p.source->>'platformId',p.source->>'PlatformId')=ANY(SELECT unnest($5::uuid[])::text)
+                    OR EXISTS(SELECT 1 FROM deployments d WHERE d.platformid=ANY($5) AND d.id::text=COALESCE(p.source->>'deploymentId',p.source->>'DeploymentId'))
+                    OR EXISTS(SELECT 1 FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE r.platformid=ANY($5) AND s.id::text=COALESCE(p.source->>'stackId',p.source->>'StackId'))
+                    OR EXISTS(SELECT 1 FROM swarmservices s WHERE s.platformid=ANY($5) AND s.id::text=COALESCE(p.source->>'swarmServiceId',p.source->>'SwarmServiceId'))
+                )
+                AND ($4 OR (SELECT allowed FROM global_access) OR EXISTS (
+                    SELECT 1 FROM actor_scope scope JOIN resourceaccesses access ON access.actorid=scope.actorid
+                    WHERE access.resourcetype=$2 AND access.resourceid=p.id AND access.permissionlevel=ANY($3)))"#
+    );
+    sqlx::query(AssertSqlSafe(query.as_str()))
+        .bind(actor.value())
+        .bind(ResourceType::BackupPolicy as i32)
+        .bind(citadel_primitives::PermissionLevel::Read.accepted_database_levels())
+        .bind(administrator)
+        .bind(platforms)
+        .fetch_all(connection)
+        .await
+        .map_err(storage)
+}
+
+pub(crate) async fn indexed_inventory(
+    connection: &mut sqlx::PgConnection,
+    platforms: &[Uuid],
+    selection: Option<&CoverageSelection>,
+    rows: Vec<sqlx::postgres::PgRow>,
+    service_accounts: bool,
+) -> Result<IndexedCoverage, BackupError> {
+    let mut snapshot = CoverageSnapshot::default();
+    let mut inventory_selection = selection.cloned().unwrap_or_default();
+    for row in rows {
+        let source: sqlx::types::Json<spec::BackupSourceSpec> =
+            row.try_get("source").map_err(storage)?;
+        if let Some((kind, id)) = source_identity(&source.0) {
+            inventory_selection.add_workload(kind, id);
+        }
+        snapshot.policies.push(CoveragePolicy {
+            id: row.try_get("id").map_err(storage)?,
+            name: row.try_get("name").map_err(storage)?,
+            enabled: row.try_get("enabled").map_err(storage)?,
+            cron: row.try_get("cron").map_err(storage)?,
+            source: source.0,
+            service_account_paused: !service_accounts
+                && row.try_get::<bool, _>("service_account").map_err(storage)?,
+            repository_ready: row.try_get("ready").map_err(storage)?,
+            latest_run: None,
+        });
+    }
+    for ids in [
+        &mut inventory_selection.deployments,
+        &mut inventory_selection.stacks,
+        &mut inventory_selection.services,
+    ] {
+        ids.sort_unstable();
+        ids.dedup();
+    }
+    inventory::read(
+        connection,
+        platforms,
+        selection.map(|_| &inventory_selection),
+        &mut snapshot,
+    )
+    .await?;
+    let owners = snapshot
+        .workloads
+        .iter()
+        .map(|w| (w.kind, w.id))
+        .collect::<std::collections::BTreeSet<_>>();
+    snapshot.policies.retain(|p| match &p.source {
+        spec::BackupSourceSpec::DockerVolume { platform_id, .. }
+        | spec::BackupSourceSpec::BindMount { platform_id, .. } => platforms.contains(platform_id),
+        source => source_identity(source).is_some_and(|key| owners.contains(&key)),
+    });
+    Ok(snapshot.indexed())
 }

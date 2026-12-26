@@ -51,6 +51,22 @@ pub fn select_observation_rules<'a>(
     (resets, winner)
 }
 
+/// Persist recovery evidence at evaluation time. Later inventory cannot explain
+/// a historical resolution, and a zero does not establish how a package changed.
+pub fn recovery_note(observation: &AlertObservation) -> &'static str {
+    match observation.alert_type.as_str() {
+        "PlatformHostSecurityUpdatesAvailable"
+            if observation.info["SecurityUpdateCount"].as_i64() == Some(0) =>
+        {
+            "A successful PackageKit check reported zero pending security updates. The check cannot tell whether a package was installed, withdrawn or reclassified."
+        }
+        "PlatformHostUpdateChecksStale" if !observation.matched => {
+            "PackageKit reported a successful check and metadata refresh within the last 12 hours."
+        }
+        _ => "Condition returned to normal.",
+    }
+}
+
 pub fn trigger_due(
     rule: &AlertRule,
     matches: i32,

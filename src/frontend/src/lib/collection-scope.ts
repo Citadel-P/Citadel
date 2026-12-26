@@ -27,22 +27,23 @@ export function hasQueryTagFilter(queryKey: readonly unknown[]) {
   return Array.isArray(tags) && tags.length > 0;
 }
 
-export async function reconcileTaggedEventPages(
+export async function reconcileEventPages(
   client: QueryClient,
   resource:
     'listAlertEvents' | 'listRecentActivities' | 'listDashboardSources' | 'getDashboardFleet' | 'getUpcomingSchedules',
+  matches = hasQueryTagFilter,
 ) {
   // Mark cached scopes stale without reading pages that have no observers.
   await client.invalidateQueries({
     queryKey: [resource],
     type: 'inactive',
-    predicate: ({ queryKey }) => hasQueryTagFilter(queryKey),
+    predicate: ({ queryKey }) => matches(queryKey),
     refetchType: 'none',
   });
   const filter = {
     queryKey: [resource],
     type: 'active' as const,
-    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => hasQueryTagFilter(queryKey),
+    predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => matches(queryKey),
   };
   // A read begun before the notification can still carry the old membership.
   const pending = { ...filter, fetchStatus: 'fetching' as const };

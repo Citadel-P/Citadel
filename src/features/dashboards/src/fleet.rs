@@ -67,6 +67,10 @@ pub struct FleetPage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_platform_id: Option<Uuid>,
     pub updates: i64,
+    #[serde(default)]
+    pub backups: i64,
+    #[serde(default)]
+    pub coverage: i64,
     pub rows: Vec<FleetRow>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,4 +99,18 @@ pub struct FleetFilter {
     pub tab: crate::AttentionTab,
     pub offset: i64,
     pub limit: i64,
+}
+
+impl FleetFilter {
+    /// Every attention tab carries the counts for the other tabs in the same scope.
+    pub fn includes_backup_attention(&self) -> bool {
+        self.read == FleetRead::Attention
+            && (self.kinds.is_empty()
+                || self.kinds.iter().any(|k| {
+                    matches!(
+                        k.as_str(),
+                        "BackupPolicy" | "Deployment" | "Stack" | "SwarmService"
+                    )
+                }))
+    }
 }

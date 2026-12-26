@@ -191,6 +191,7 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,0,1,0)").bind(reader.actor_id.value()).bind(platform).execute(&pool).await.unwrap();
     let current = get(security).await;
     assert_eq!(current["security"], 1);
+    assert_eq!(current["coverage"], 0);
     assert_eq!(
         current["rows"][0]["reasons"][0]["code"],
         "Host security updates"
@@ -207,8 +208,13 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
         json!({"unavailable":true}),
         json!({"refreshedAt":chrono::Utc::now()-chrono::Duration::hours(7)}),
     ] {
-        sqlx::query("UPDATE platforms SET platformdescriptor=json_build_object('hostUpdates',$2::jsonb || $3::jsonb) WHERE id=$1").bind(platform).bind(&report).bind(changes).execute(&pool).await.unwrap();
-        assert_eq!(get(security).await["security"], 0);
+        sqlx::query("UPDATE platforms SET platformdescriptor=json_build_object('hostUpdates',$2::jsonb || $3::jsonb) WHERE id=$1").bind(platform).bind(&report).bind(&changes).execute(&pool).await.unwrap();
+        let result = get(security).await;
+        assert_eq!(result["security"], 0);
+        assert_eq!(
+            result["coverage"],
+            if changes["securityCount"] == 0 { 0 } else { 1 }
+        );
     }
     sqlx::query("UPDATE platforms SET platformdescriptor=$2 WHERE id=$1")
         .bind(platform)
@@ -231,6 +237,9 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
         SELECT gen_random_uuid(),platformid,platformid,gen_random_uuid(),dockernodeid,'test',dockernodeid,'Connected',$2,now()
         FROM swarmnodeprojections WHERE platformid=$1 AND dockernodeid<>'manager'")
         .bind(platform).bind(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION).execute(&pool).await.unwrap();
+    let gaps = get("dashboards/fleet?read=Attention&tab=Coverage").await;
+    assert_eq!(gaps["coverage"], 1);
+    assert!(gaps.to_string().contains("Swarm node unavailable"));
     let swarm = get(security).await;
     assert_eq!(swarm["security"], 1);
     assert_eq!(swarm["rows"][0]["reasons"][0]["evidence"], "4");
@@ -274,5 +283,160 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
     .await
     .unwrap();
     assert_eq!(get(summary).await["alerts"], 1);
+    sqlx::query("UPDATE actorroles SET roleid='30000000-0000-0000-0000-000000000002' WHERE actorid=$1 AND roleid='30000000-0000-0000-0000-000000000003'")
+        .bind(reader.actor_id.value()).execute(&pool).await.unwrap();
+    assert_eq!(get(summary).await["alerts"], 1);
     assert_eq!(get(security).await["total"], 1);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_DASHBOARD_DATABASE_URL"]
+async fn backup_attention_uses_authorized_schedules_and_observed_storage() {
+    let url = std::env::var("CITADEL_DASHBOARD_DATABASE_URL").unwrap();
+    citadel_database::MigrationRunner::migrate(&url)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, true).await;
+    let reader = actor(&pool, false).await;
+    let app = router(DashboardsHttpState {
+        dashboards: Arc::new(PostgresDashboardRepository::new(pool.clone())),
+        entitlements: Arc::new(StaticEntitlementService::new(false)),
+        identity: identity(&pool, []),
+    });
+    let platform = Uuid::now_v7();
+    let deployment = Uuid::now_v7();
+    let policy = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount) VALUES($1,'Host','','Local',1,0,1024,0,'{}','Online',0)")
+        .bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO deployments(id,name,createdbyactorid,platformid,spec,status) VALUES($1,'Store',$2,$3,'{}','Healthy')")
+        .bind(deployment).bind(admin.actor_id.value()).bind(platform).execute(&pool).await.unwrap();
+    sqlx::query(r#"INSERT INTO containers(id,name,platformid,deploymentid,dockercontainerid,dockerimageid,state,created,updated,ports,mounts)
+        VALUES(gen_random_uuid(),'Store',$1,$2,'store','image','Running',0,0,'[]','[{"Type":"volume","Name":"data"}]')"#)
+        .bind(platform).bind(deployment).execute(&pool).await.unwrap();
+    sqlx::query(r#"WITH secret AS (INSERT INTO secretdefinitions(id,name,providertype) VALUES(gen_random_uuid(),'Backup password','InternalEncrypted') RETURNING id),
+        repo AS (INSERT INTO backuprepositories(id,name,normalizedname,passwordsecretid,spec,status,type,createdbyactorid)
+        SELECT gen_random_uuid(),'Repo','repo',id,'{}','Ready','Local',$1 FROM secret RETURNING id)
+        INSERT INTO backuppolicies(id,backuprepositoryid,createdbyactorid,name,normalizedname,runasactorid,source,cron,timezone,updatedat,createdat)
+        SELECT $2,id,$1,'Nightly','nightly',$1,$3,'* * * * *','Europe/Paris',now()-interval '1 hour',now()-interval '1 hour' FROM repo"#)
+        .bind(admin.actor_id.value()).bind(policy).bind(json!({"$type":"DockerVolume","platformId":platform,"volumeName":"other"})).execute(&pool).await.unwrap();
+    let path = "dashboards/fleet?read=Attention&tab=Backups";
+    let view = || {
+        call(
+            &app,
+            &reader,
+            Method::GET,
+            path,
+            Value::Null,
+            StatusCode::OK,
+        )
+    };
+    let get = || call(&app, &admin, Method::GET, path, Value::Null, StatusCode::OK);
+    assert_eq!(view().await["backups"], 0);
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,1,1,0)")
+        .bind(reader.actor_id.value()).bind(deployment).execute(&pool).await.unwrap();
+    // A workload grant alone cannot prove that a private policy is absent.
+    assert_eq!(view().await["backups"], 0);
+    // A grant for one policy can expose that policy's schedule, but still
+    // cannot establish that the workload has no other matching policy.
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,1,0)")
+        .bind(reader.actor_id.value()).bind(policy).bind(ResourceType::BackupPolicy as i32)
+        .execute(&pool).await.unwrap();
+    let scoped = view().await;
+    assert_eq!(scoped["backups"], 1);
+    assert_eq!(scoped["rows"][0]["id"], json!(policy));
+    sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
+        .bind(reader.actor_id.value())
+        .bind(policy)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for role in [
+        "30000000-0000-0000-0000-000000000003",
+        "30000000-0000-0000-0000-000000000002",
+    ] {
+        sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES($1,$2)")
+            .bind(reader.actor_id.value())
+            .bind(Uuid::parse_str(role).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let data = view().await;
+        assert_eq!(data["backups"], 2);
+        assert_eq!(data["rows"][0]["reasons"][0]["code"], "Backup overdue");
+        assert_eq!(data["rows"][1]["reasons"][0]["code"], "Unprotected storage");
+        assert!(!data.to_string().contains("other"));
+        sqlx::query("DELETE FROM actorroles WHERE actorid=$1 AND roleid=$2")
+            .bind(reader.actor_id.value())
+            .bind(Uuid::parse_str(role).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let limited = call(
+        &app,
+        &admin,
+        Method::GET,
+        "dashboards/fleet?read=Attention&tab=Backups&limit=1&offset=1",
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(limited["backups"], 2);
+    assert_eq!(limited["rows"][0]["id"], json!(deployment));
+    assert_eq!(
+        call(
+            &app,
+            &admin,
+            Method::GET,
+            "dashboards/fleet?read=Attention&tab=Backups&tags=private",
+            Value::Null,
+            StatusCode::OK
+        )
+        .await["backups"],
+        0
+    );
+    // Pick a daily occurrence thirty minutes ago in a zone whose local
+    // hour and minute both differ from UTC. An every-minute cron cannot
+    // detect a lost time zone.
+    let expected_due: Value = sqlx::query_scalar("UPDATE backuppolicies SET timezone='Asia/Kathmandu',
+        cron=to_char((now()-interval '30 minutes') AT TIME ZONE 'Asia/Kathmandu','MI HH24') || ' * * *'
+        WHERE id=$1 RETURNING to_jsonb(date_trunc('minute',now()-interval '30 minutes'))")
+        .bind(policy).fetch_one(&pool).await.unwrap();
+    let daily = get().await;
+    assert_eq!(daily["backups"], 2);
+    assert_eq!(daily["rows"][0]["reasons"][0]["observedAt"], expected_due);
+    sqlx::query("UPDATE backuprepositories SET archivedat=now() WHERE id=(SELECT backuprepositoryid FROM backuppolicies WHERE id=$1)")
+        .bind(policy).execute(&pool).await.unwrap();
+    assert_eq!(get().await["backups"], 1);
+    sqlx::query("UPDATE backuprepositories SET archivedat=NULL WHERE id=(SELECT backuprepositoryid FROM backuppolicies WHERE id=$1)")
+        .bind(policy).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE backuppolicies SET enabled=false WHERE id=$1")
+        .bind(policy)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(get().await["backups"], 1);
+    sqlx::query("UPDATE containers SET projectionstalesince=1 WHERE deploymentid=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(get().await["backups"], 0);
+    sqlx::query("UPDATE containers SET projectionstalesince=NULL WHERE deploymentid=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE backuppolicies SET enabled=true,controlstate='Processing',source=jsonb_set(source,'{volumeName}','\"data\"') WHERE id=$1")
+        .bind(policy).execute(&pool).await.unwrap();
+    assert_eq!(get().await["backups"], 0);
+    sqlx::query(
+        "UPDATE backuppolicies SET controlstate='Idle',lastscheduledrunat=now() WHERE id=$1",
+    )
+    .bind(policy)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(get().await["backups"], 0);
 }

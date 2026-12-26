@@ -101,6 +101,8 @@ for test_name in \
     dashboard_visibility_revisions_and_defaults_follow_the_viewer \
     fleet_ranks_before_limiting_and_counts_only_visible_owners \
     attention::attention_matches_image_digests_without_repository_prefixes \
+    attention::backup_attention_uses_authorized_schedules_and_observed_storage \
+    attention::host_security_uses_readable_reports_independently_of_alerts \
     attention_tracks_current_security_checks_for_visible_workloads \
     widget_sources_enforce_access_and_upcoming_orders_enabled_schedules; do
   dashboard_fixture=$((dashboard_fixture + 1))
@@ -202,6 +204,13 @@ docker exec "$container" createdb -h 127.0.0.1 -U citadel_test citadel_alert_upd
     run_cargo test --locked --workspace --test alert_persistence "$test_name" -- --ignored --exact --list | grep -Fx "$test_name: test"
   done
   run_cargo test --locked --workspace --test alert_persistence update_resolution:: -- --ignored --test-threads=1
+)
+docker exec "$container" createdb -h 127.0.0.1 -U citadel_test citadel_update_test_team_alerts
+(
+  export CITADEL_EXECUTION_DATABASE_URL="postgres://citadel_test:citadel_test@127.0.0.1:$port/citadel_update_test_team_alerts"
+  test_name=update_alerts::viewer_and_operator_see_only_alerts_with_readable_owners_and_cannot_manage_them
+  run_cargo test --locked -p citadel-server --test execution_resources_http "$test_name" -- --ignored --exact --list | grep -Fx "$test_name: test"
+  run_cargo test --locked -p citadel-server --test execution_resources_http "$test_name" -- --ignored --exact --test-threads=1
 )
 docker exec "$container" createdb -h 127.0.0.1 -U citadel_test citadel_update_test_availability
 (

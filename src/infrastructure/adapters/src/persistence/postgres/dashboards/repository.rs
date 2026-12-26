@@ -1,3 +1,4 @@
+use super::super::backups::scheduling::BackupScheduleAccess;
 use super::activity;
 use crate::persistence::postgres::identity::authorization_cache::{Impact, Mutation};
 use citadel_activities::ActivityEventInfo;
@@ -19,12 +20,21 @@ const ACCESS: &str = concat!(
 const _: () = assert!(ResourceType::Dashboard as i32 == 22);
 
 pub struct PostgresDashboardRepository {
+    schedules: BackupScheduleAccess,
     pool: PgPool,
 }
 
 impl PostgresDashboardRepository {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            schedules: BackupScheduleAccess::default(),
+        }
+    }
+
+    pub fn with_schedule_access(mut self, access: BackupScheduleAccess) -> Self {
+        self.schedules = access;
+        self
     }
 }
 
@@ -105,7 +115,12 @@ impl DashboardRepository for PostgresDashboardRepository {
         viewer: DashboardViewer,
         filter: citadel_dashboards::FleetFilter,
     ) -> ResultFuture<'_, citadel_dashboards::FleetPage> {
-        Box::pin(super::fleet::read(&self.pool, viewer, filter))
+        Box::pin(super::fleet::read(
+            &self.pool,
+            &self.schedules,
+            viewer,
+            filter,
+        ))
     }
     fn sources(
         &self,

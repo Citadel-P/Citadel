@@ -4,7 +4,7 @@ use citadel_backups::policies::read_models::BackupPreviewKind as Kind;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) async fn read(
-    pool: &PgPool,
+    connection: &mut sqlx::PgConnection,
     platforms: &[Uuid],
     selection: Option<&CoverageSelection>,
     snapshot: &mut CoverageSnapshot,
@@ -23,7 +23,7 @@ pub(super) async fn read(
         .map(|(_, _, id)| id.as_str())
         .collect();
     let rows=sqlx::query("SELECT id,platformid,'Deployment' AS kind, COALESCE(spec::jsonb->'Volumes',spec::jsonb->'volumes') AS volumes FROM deployments WHERE platformid=ANY($1) AND ($2 OR id=ANY($3)) UNION ALL SELECT s.id,r.platformid,'Stack',NULL FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE r.platformid=ANY($1) AND ($2 OR s.id=ANY($4)) UNION ALL SELECT id,platformid,'SwarmService',NULL FROM swarmservices WHERE platformid=ANY($1) AND ($2 OR id=ANY($5))")
-        .bind(platforms).bind(all).bind(&selected.deployments).bind(&selected.stacks).bind(&selected.services).fetch_all(pool).await.map_err(storage)?;
+        .bind(platforms).bind(all).bind(&selected.deployments).bind(&selected.stacks).bind(&selected.services).fetch_all(&mut *connection).await.map_err(storage)?;
     let mut declared = BTreeMap::<Uuid, BTreeSet<String>>::new();
     for row in rows {
         let id = row.try_get("id").map_err(storage)?;
@@ -74,7 +74,7 @@ pub(super) async fn read(
             OR EXISTS(SELECT 1 FROM unnest($7::uuid[],$8::text[],$9::text[]) k(platformid,nodeid,dockerid)
                 WHERE k.platformid=c.platformid AND k.nodeid IS NOT DISTINCT FROM c.dockernodeid AND k.dockerid=c.dockercontainerid))"#)
         .bind(platforms).bind(all).bind(&selected.deployments).bind(&selected.stacks).bind(&selected.services)
-        .bind(&selected.containers).bind(&key_platforms).bind(&key_nodes).bind(&key_ids).fetch_all(pool).await.map_err(storage)?;
+        .bind(&selected.containers).bind(&key_platforms).bind(&key_nodes).bind(&key_ids).fetch_all(&mut *connection).await.map_err(storage)?;
     let mut incomplete = BTreeSet::new();
     let mut deployment_counts = BTreeMap::<Uuid, usize>::new();
     for row in rows {
@@ -157,7 +157,7 @@ pub(super) async fn read(
     }
     // A missing current Swarm task must not allow the remaining node to appear fully protected.
     let missing=sqlx::query("SELECT DISTINCT s.stackid,s.swarmserviceid FROM swarmtaskprojections t JOIN swarmserviceprojections s USING(platformid,dockerserviceid) LEFT JOIN containers c ON c.platformid=t.platformid AND c.dockercontainerid=t.dockercontainerid AND c.dockernodeid=t.dockernodeid WHERE t.platformid=ANY($1) AND ($2 OR s.stackid=ANY($3) OR s.swarmserviceid=ANY($4)) AND lower(t.desiredstate)='running' AND (c.id IS NULL OR t.isstale OR s.isstale OR lower(t.state)<>'running')")
-        .bind(platforms).bind(all).bind(&selected.stacks).bind(&selected.services).fetch_all(pool).await.map_err(storage)?;
+        .bind(platforms).bind(all).bind(&selected.stacks).bind(&selected.services).fetch_all(&mut *connection).await.map_err(storage)?;
     for row in missing {
         for column in ["stackid", "swarmserviceid"] {
             if let Some(id) = row.try_get::<Option<Uuid>, _>(column).map_err(storage)? {
@@ -166,7 +166,7 @@ pub(super) async fn read(
         }
     }
     let unstable=sqlx::query("SELECT s.stackid,COALESCE(s.swarmserviceid,m.id) AS swarmserviceid FROM swarmserviceprojections s LEFT JOIN swarmservices m ON m.platformid=s.platformid AND m.dockerserviceid=s.dockerserviceid WHERE s.platformid=ANY($1) AND ($2 OR s.stackid=ANY($3) OR COALESCE(s.swarmserviceid,m.id)=ANY($4)) AND (s.isstale OR s.desiredtaskcount<=0 OR s.desiredtaskcount<>s.runningtaskcount OR s.desiredtaskcount<>(SELECT count(*) FROM swarmtaskprojections t WHERE t.platformid=s.platformid AND t.dockerserviceid=s.dockerserviceid AND lower(t.desiredstate)='running'))")
-        .bind(platforms).bind(all).bind(&selected.stacks).bind(&selected.services).fetch_all(pool).await.map_err(storage)?;
+        .bind(platforms).bind(all).bind(&selected.stacks).bind(&selected.services).fetch_all(&mut *connection).await.map_err(storage)?;
     for row in unstable {
         for column in ["stackid", "swarmserviceid"] {
             if let Some(id) = row.try_get::<Option<Uuid>, _>(column).map_err(storage)? {
@@ -177,7 +177,7 @@ pub(super) async fn read(
     let offline: Vec<Uuid> =
         sqlx::query_scalar("SELECT id FROM platforms WHERE id=ANY($1) AND status<>'Online'")
             .bind(platforms)
-            .fetch_all(pool)
+            .fetch_all(&mut *connection)
             .await
             .map_err(storage)?;
     for c in &mut snapshot.containers {

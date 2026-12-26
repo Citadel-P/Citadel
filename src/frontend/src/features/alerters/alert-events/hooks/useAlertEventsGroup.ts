@@ -1,10 +1,12 @@
-import { hasQueryTagFilter, reconcileTaggedEventPages } from '@/lib/collection-scope';
+import { hasQueryTagFilter, reconcileEventPages } from '@/lib/collection-scope';
 import { useCallback, useMemo, useState } from 'react';
 import { AlertEventStatus, AlertEventView, Count, type ServerAlertsHttpEvents } from '@/api/generated/api.types';
 import { useRead } from '@/lib/hooks';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { RealtimeConnection } from '@/lib/realtime-connection';
 import { useQueryClient } from '@tanstack/react-query';
+import { latestAlertEvent } from '@/lib/alert-events';
+import { canShowCachedResource } from '@/lib/request-error';
 
 export function useAlertEventsGroup() {
   const queryClient = useQueryClient();
@@ -37,13 +39,18 @@ export function useAlertEventsGroup() {
       for (const alertEvent of seededEvents.slice(0, 5)) next[alertEvent.id] = alertEvent;
     }
 
-    for (const item of recent.items ?? []) next[item.id] = item;
+    for (const item of recent.items ?? []) {
+      const seed = seededEvents.find((row) => row.id === item.id);
+      next[item.id] = seed ? latestAlertEvent(seed, item) : item;
+    }
     return next;
   }, [unresolvedEventsData, recent.items, liveUnresolvedAlertCount]);
 
   const handleAlertEventReceived = useCallback((alertEvent: AlertEventView) => {
     setRecent((prev) => {
-      const items = [alertEvent, ...(prev.items ?? []).filter((item) => item.id !== alertEvent.id)].slice(0, 100);
+      const existing = prev.items?.find((item) => item.id === alertEvent.id);
+      const event = existing ? latestAlertEvent(existing, alertEvent) : alertEvent;
+      const items = [event, ...(prev.items ?? []).filter((item) => item.id !== alertEvent.id)].slice(0, 100);
       const ids = new Set(items.map((item) => item.id));
       return { items, received: [alertEvent.id, ...prev.received.filter((id) => id !== alertEvent.id && ids.has(id))] };
     });
@@ -53,7 +60,13 @@ export function useAlertEventsGroup() {
     (alertEvents: AlertEventView[], ownerRemoved = false) => {
       const items = alertEvents.slice(0, 100);
       const ids = new Set(items.map((event) => event.id));
-      setRecent((prev) => ({ items, received: ownerRemoved ? [] : prev.received.filter((id) => ids.has(id)) }));
+      setRecent((prev) => {
+        const previous = new Map(prev.items?.map((row) => [row.id, row]));
+        return {
+          items: items.map((item) => latestAlertEvent(previous.get(item.id) ?? item, item)),
+          received: ownerRemoved ? [] : prev.received.filter((id) => ids.has(id)),
+        };
+      });
       if (ownerRemoved) {
         // The affected history may be older than the live window. Drop stale
         // pages and pending reads before fetching the active scopes again.
@@ -74,10 +87,13 @@ export function useAlertEventsGroup() {
         if (!cached || !page?.items.some((row) => byId.has(row.id))) continue;
         // A rejoin can change the authorized page even if some rows overlap.
         // Let that read finish. The live overlay supplies newer statuses.
-        if (list.state.fetchStatus === 'fetching') continue;
+        if (list.state.fetchStatus === 'fetching' || !canShowCachedResource(list.state.error)) continue;
         queryClient.setQueryData(list.queryKey, {
           ...cached,
-          data: { ...cached.data, pagedResult: { ...page, items: page.items.map((row) => byId.get(row.id) ?? row) } },
+          data: {
+            ...cached.data,
+            pagedResult: { ...page, items: page.items.map((row) => latestAlertEvent(row, byId.get(row.id))) },
+          },
         });
       }
       const details = queryClient.getQueryCache().findAll({ queryKey: ['getAlertEvent'], type: 'active' });
@@ -85,9 +101,10 @@ export function useAlertEventsGroup() {
         const id = (detail.queryKey[1] as { id: string }).id;
         const event = byId.get(id);
         if (event) {
+          if (!canShowCachedResource(detail.state.error)) continue;
           queryClient.setQueryData<{ data: AlertEventView }>(
             detail.queryKey,
-            (cached) => cached && { ...cached, data: event },
+            (cached) => cached && { ...cached, data: latestAlertEvent(cached.data, event) },
           );
         } else {
           // An older open detail can change outside the latest-event window.
@@ -95,13 +112,13 @@ export function useAlertEventsGroup() {
         }
       }
 
-      void reconcileTaggedEventPages(queryClient, 'listAlertEvents');
-      if (alertEvents.some((event) => event.status === AlertEventStatus.Resolved)) {
-        void queryClient.invalidateQueries({
-          queryKey: ['listAlertEvents'],
-          predicate: ({ queryKey }) => !hasQueryTagFilter(queryKey),
-        });
-      }
+      // Only the server knows which rows move across a page boundary. Refresh
+      // open history even when the new snapshot contains no resolutions.
+      const resolved = items.some((event) => event.status === AlertEventStatus.Resolved);
+      void reconcileEventPages(queryClient, 'listAlertEvents', (key) => {
+        const page = (key[1] as { query?: { Page?: number } } | undefined)?.query?.Page;
+        return resolved || hasQueryTagFilter(key) || (page ?? 1) > 1;
+      });
     },
     [queryClient],
   );

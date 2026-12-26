@@ -24,6 +24,7 @@ imply that every alternative was prototyped or that a historical vote occurred.
 | [0011](0011-community-capabilities.md) | Preserve established Community capabilities, including backup schedules |
 | [0012](0012-backup-consistency.md) | Define workload backups by storage and consistency boundary |
 | [0013](0013-viewer-alerts.md) | Show Viewers alert events for readable resources |
+| [0014](0014-operator-alerts.md) | Give Operators the same owner-based event visibility as Viewers |
 
 ## Recording a decision
 

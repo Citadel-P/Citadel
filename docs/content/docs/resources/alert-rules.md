@@ -41,24 +41,25 @@ The provider setup below explains where to obtain each destination URL. See
 
 ## Respond to an alert
 
-The built-in **Viewer** role can read alert events for resources the viewer
-can currently open. This applies to **Alerts**, the notification bell and
+Users with the built-in **Viewer** or **Operator** role can read alert events for
+resources they can currently open. This applies to **Alerts**, the notification bell and
 dashboard alerts. The bell counts unresolved events, including acknowledged
 ones. Removed resources and instance-wide events have no readable owner
-through this role. Core and Agent update notices require an administrator.
+through these roles. Core and Agent update notices require an administrator.
 
-Viewer alone cannot acknowledge or resolve events, inspect or edit alert rules,
+Neither role alone can acknowledge or resolve events, inspect or edit alert rules,
 or manage delivery channels. [Other grants](/guides/access-control) can add
 permissions.
 
 1. Open **Alerts**, leave **Unresolved only** enabled, and select the alert type
    in a row to open its details.
-2. Read the affected resource, recorded time, and **Info**. Follow the resource
+2. Read **Alert history** for the trigger, any acknowledgement and the resolution
+   time and note. **Info** contains the original alert data. Follow the resource
    link and inspect its current state, operation history, and relevant logs.
-3. Select **Acknowledge** while investigating. The event remains unresolved.
+3. If you have permission, select **Acknowledge** while investigating. The event remains unresolved.
 4. Correct the cause, then verify recovery on the resource: fresh Platform
    readings, a successful operation, or a working application endpoint.
-5. Select **Resolve** if the event remains open after recovery. Turn off
+5. If you have permission, select **Resolve** if the event remains open after recovery. Turn off
    **Unresolved only** to find resolved events later.
 
 An alert can close before anyone acknowledges it. Both **Active** and
@@ -78,6 +79,12 @@ workload or retrying failed jobs. Citadel can close an alert when it
 observes recovery, for example when a Platform comes back online, or
 when a newer update alert supersedes it. A historical failed operation
 can still need manual resolution after a successful retry.
+
+For example, a host security update alert can show **Resolved automatically**
+after a successful PackageKit check reports zero pending security updates.
+That check cannot establish whether a package was installed, withdrawn or
+reclassified. Check the host's package manager history to confirm an installation.
+Older alerts retain the resolution note recorded at the time.
 
 Stack and Deployment **update available** alerts resolve when Citadel verifies
 that the advertised image or Git commit has been applied. An image check can

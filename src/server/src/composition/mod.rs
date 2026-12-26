@@ -208,6 +208,7 @@ impl ServerComponents {
             &secret_protector,
             &realtime_hub,
             &dynamic_tasks,
+            schedule_access.clone(),
         )?;
         let connectors::ConnectorComponents {
             agent,

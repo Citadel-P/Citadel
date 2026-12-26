@@ -35,6 +35,7 @@ pub(super) fn build(
     secret_protector: &Arc<AesGcmSecretProtector>,
     realtime_hub: &Option<RealtimeHub>,
     tasks: &citadel_runtime::DynamicTasks,
+    schedules: citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess,
 ) -> Result<CatalogComponents, Box<dyn std::error::Error>> {
     let activities = Arc::new(ActivityService::new(Arc::new(PostgresActivityStore::new(
         pool.clone(),
@@ -109,7 +110,8 @@ pub(super) fn build(
         dashboards: Arc::new(
             citadel_adapters::persistence::postgres::dashboards::PostgresDashboardRepository::new(
                 pool.clone(),
-            ),
+            )
+            .with_schedule_access(schedules),
         ),
         tags,
         registries,

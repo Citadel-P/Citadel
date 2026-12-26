@@ -1085,8 +1085,14 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
                 assert_eq!(result["rows"][0]["id"], json!(problem));
                 assert_eq!(result["problems"], 1);
                 assert_eq!(result["updates"], 1);
-                assert_eq!(result["total"], 1);
-                assert_eq!(result["rows"][0]["reasons"].as_array().unwrap().len(), 2);
+                let pending = if viewer.is_administrator() { size } else { 1 };
+                assert_eq!(result["coverage"], pending);
+                assert_eq!(result["total"], pending);
+                assert_eq!(result["rows"][0]["reasons"].as_array().unwrap().len(), 3);
+                assert_eq!(
+                    result["rows"][0]["reasons"][2]["code"],
+                    "Security check pending"
+                );
             }
             let states = call(
                 &app,
@@ -1127,7 +1133,10 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(result["total"], 0);
+    assert_eq!(result["total"], 1);
+    assert_eq!(result["problems"], 0);
+    assert_eq!(result["updates"], 0);
+    assert_eq!(result["coverage"], 1);
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('fixture.actor',$1,true),set_config('fixture.platform',$2,true),set_config('fixture.deployment',$3,true)").bind(admin.actor_id.value().to_string()).bind(platform.to_string()).bind(problem.to_string()).execute(&mut *tx).await.unwrap();
     sqlx::raw_sql(include_str!("fixtures/dashboard_attention.sql"))
@@ -1138,6 +1147,8 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
     let get =
         |path: &'static str| call(&app, &admin, Method::GET, path, Value::Null, StatusCode::OK);
     let all = get("dashboards/fleet?read=Attention").await;
+    assert_eq!(all["coverage"], 1);
+    assert_eq!(all["backups"], 1);
     assert_eq!(
         (&all["total"], &all["problems"], &all["updates"]),
         (&json!(14), &json!(4), &json!(12))
@@ -1230,7 +1241,11 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
     .await;
     assert_eq!(scoped["total"], 1);
     assert!(scoped["rows"][0].get("platformName").is_none());
-    assert_eq!(scoped["rows"][0]["reasons"].as_array().unwrap().len(), 2);
+    assert_eq!(scoped["rows"][0]["reasons"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        scoped["rows"][0]["reasons"][2]["code"],
+        "Security check offline"
+    );
     sqlx::query("INSERT INTO backupruns(id,backuppolicyid,backuprepositoryid,policynamesnapshot,repositorytypesnapshot,snapshotavailability,sourcesnapshot,status,trigger,triggeredbyactorid,completedat) SELECT gen_random_uuid(),id,backuprepositoryid,name,'Local','Available','{}','Succeeded','Scheduled',runasactorid,now() FROM backuppolicies WHERE normalizedname='r4-payments-daily'").execute(&pool).await.unwrap();
     assert_eq!(
         get("dashboards/fleet?read=Attention&kinds=BackupPolicy").await["total"],
@@ -1457,7 +1472,10 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(get(security).await["securityState"], "Pending");
+    let pending = get(security).await;
+    assert_eq!(pending["securityState"], "Pending");
+    assert_eq!(pending["coverage"], 2);
+    assert_eq!(pending["security"], 0);
     sqlx::query("UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,acknowledged=c.generation,
         observedat=now(),completedat=now(),validuntil=now()+interval '30 min',findings=ARRAY['First','Second']
         FROM platforms p WHERE p.id=c.platformid").execute(&pool).await.unwrap();
@@ -1467,6 +1485,7 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     assert_eq!(all["total"], 2);
     assert_eq!(all["problems"], 1);
     assert_eq!(all["security"], 2);
+    assert_eq!(all["coverage"], 1);
     assert_eq!(all["updates"], 1);
     let page = get("dashboards/fleet?read=Attention&tab=Security&limit=1&offset=1").await;
     assert_eq!(page["rows"][0]["id"], json!(stack));
@@ -1495,13 +1514,60 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         .unwrap();
     let stale = limited().await;
     assert_eq!(stale["securityState"], "Incomplete");
+    assert_eq!(stale["coverage"], 1);
     assert!(stale["securityValidUntil"].is_null());
     assert_eq!(stale["rows"], json!([]));
     sqlx::query("UPDATE workloadsecuritychecks SET findings='{}',validuntil=now()+interval '30 min' WHERE id=$1")
         .bind(deployment).execute(&pool).await.unwrap();
     let clean = limited().await;
     assert_eq!(clean["securityState"], "Checked");
+    assert_eq!(clean["coverage"], 0);
     assert_eq!(clean["security"], 0);
+    // A clean workload is insufficient when the host result is stale, unavailable
+    // or unclassified. The host can also expire before a clean workload does.
+    let update_host = |report: Value| {
+        sqlx::query("UPDATE platforms SET platformdescriptor=json_build_object('$type','Docker','hostUpdates',$2::jsonb) WHERE id=$1")
+            .bind(platform).bind(report).execute(&pool)
+    };
+    let now = chrono::Utc::now();
+    let refresh = now - chrono::Duration::minutes(359);
+    let host = json!({"checking":false, "unavailable":false,"securityCount":0,"total":3,
+        "queriedAt":now,"refreshedAt":refresh});
+    update_host(host.clone()).await.unwrap();
+    let host_clean = limited().await;
+    assert_eq!(host_clean["securityState"], "Checked");
+    assert_eq!(host_clean["coverage"], 0);
+    let host_expiry =
+        chrono::DateTime::parse_from_rfc3339(host_clean["securityValidUntil"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(
+        host_expiry.timestamp(),
+        (refresh + chrono::Duration::hours(6)).timestamp()
+    );
+    for (field, value) in [
+        ("refreshedAt", json!(now - chrono::Duration::hours(7))),
+        ("unavailable", json!(true)),
+        ("securityCount", Value::Null),
+    ] {
+        let mut report = host.clone();
+        report[field] = value;
+        update_host(report).await.unwrap();
+        let incomplete = limited().await;
+        assert_eq!(incomplete["securityState"], "Incomplete", "{field}");
+        assert_eq!(incomplete["coverage"], 1);
+        assert_eq!(incomplete["security"], 0);
+        assert_eq!(
+            get("dashboards/fleet?read=Attention&kinds=Deployment").await["securityState"],
+            "Checked"
+        );
+    }
+    sqlx::query(
+        r#"UPDATE platforms SET platformdescriptor='{"$type":"DockerStandalone"}' WHERE id=$1"#,
+    )
+    .bind(platform)
+    .execute(&pool)
+    .await
+    .unwrap();
     // A clean Stack outside the preview still determines the deadline, but only
     // for readers with access to it and only when it matches the filter.
     assert!(clean["securityValidUntil"].is_string());
@@ -1546,12 +1612,15 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     );
     // Adding pending workloads must preserve the finding and its deadline
     // when the scope grows from three workloads to 32 and then 33.
-    let finding = get(security).await;
+    let mut finding = get(security).await;
+    assert_eq!(finding["coverage"], 1);
     for (first, last) in [(1, 29), (30, 30)] {
         sqlx::query("INSERT INTO deployments(id,createdbyactorid,name,platformid,spec,status)
             SELECT gen_random_uuid(),$1,'Pending check '||n,$2,'{}','Running' FROM generate_series($3::int,$4::int) n")
             .bind(admin.actor_id.value()).bind(platform).bind(first).bind(last)
             .execute(&pool).await.unwrap();
+        finding["coverage"] = json!(1 + last);
+        finding["total"] = json!(2 + last);
         assert_eq!(get(security).await, finding);
     }
     sqlx::query("UPDATE workloadsecuritychecks SET findings='{}' WHERE id=$1")

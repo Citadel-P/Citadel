@@ -843,6 +843,8 @@ export enum DashboardAttentionTab {
   Problems = "Problems",
   Security = "Security",
   Updates = "Updates",
+  Backups = "Backups",
+  Coverage = "Coverage",
 }
 
 export enum CurrentProfileAuthenticationType {
@@ -3412,7 +3414,11 @@ export interface DashboardDefault {
 export interface DashboardFleetPage {
   /** @format int64 */
   alerts: number;
+  /** @format int64 */
+  backups: number;
   canConfigureSecurity: boolean;
+  /** @format int64 */
+  coverage: number;
   /** @format int64 */
   problems: number;
   rows: DashboardFleetRow[];

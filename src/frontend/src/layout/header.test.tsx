@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { useLocation } from 'react-router';
 import { Provider } from 'jotai';
 import {
+  ActorType,
   AlertEventStatus,
   AlertResourceType,
   AlertSeverity,
@@ -108,6 +109,70 @@ describe('AlertBell', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('shows the recorded trigger, acknowledgement and automatic resolution in order', async () => {
+    const event = {
+      ...alertEvent,
+      status: AlertEventStatus.Resolved,
+      actorType: ActorType.System,
+      acknowledgedAt: '2026-07-28T13:00:00Z',
+      resolvedAt: '2026-07-28T14:00:00Z',
+      resolutionNote: 'A new check succeeded.',
+    };
+    renderCitadel(<AlertTestRoot event={event} />, { route: `/alerts/${event.id}` });
+    const history = within(await screen.findByRole('list', { name: 'Alert history' })).getAllByRole('listitem');
+    expect(history).toHaveLength(3);
+    expect(history[0]).toHaveTextContent(alertEvent.message);
+    expect(history[1]).toHaveTextContent('Acknowledged');
+    expect(history[2]).toHaveTextContent('Resolved automatically');
+    expect(history[2]).toHaveTextContent(event.resolutionNote);
+    expect(history[2].querySelector('time')).toHaveAttribute('datetime', new Date(event.resolvedAt).toISOString());
+  });
+
+  it('explains how a historical PackageKit alert can clear without claiming an installation', async () => {
+    const event = {
+      ...alertEvent,
+      status: AlertEventStatus.Resolved,
+      actorType: ActorType.System,
+      type: AlertType.PlatformHostSecurityUpdatesAvailable,
+      message: 'Two security updates are available.',
+      resolvedAt: '2026-07-28T14:00:00Z',
+      resolutionNote: 'Condition returned to normal.',
+    };
+    renderCitadel(<AlertTestRoot event={event} />, { route: `/alerts/${event.id}` });
+    expect(await screen.findByText(event.resolutionNote)).toBeVisible();
+    expect(screen.getByText(/can close this alert when PackageKit reports zero/)).toBeVisible();
+  });
+
+  it('keeps the resolution returned by the detail read when the bell still has an active snapshot', async () => {
+    const resolved = {
+      ...alertEvent,
+      status: AlertEventStatus.Resolved,
+      actorType: ActorType.System,
+      resolvedAt: '2026-07-28T15:00:00Z',
+      resolutionNote: 'Platform reconnected.',
+    };
+    server.use(http.get('*/api/v1/alertEvents/:id', () => HttpResponse.json(resolved)));
+    renderCitadel(<AlertTestRoot />, { route: `/alerts/${alertEvent.id}` });
+    const history = await screen.findByRole('list', { name: 'Alert history' });
+    expect(history).toHaveTextContent('Resolved automatically');
+    expect(history).toHaveTextContent(resolved.resolutionNote);
+  });
+
+  it('shows a direct manual resolution once without inventing a reason', async () => {
+    const event = {
+      ...alertEvent,
+      status: AlertEventStatus.Resolved,
+      actorType: ActorType.User,
+      acknowledgedAt: '2026-07-28T13:00:00Z',
+      resolvedAt: '2026-07-28T13:00:00Z',
+    };
+    renderCitadel(<AlertTestRoot event={event} />, { route: `/alerts/${event.id}` });
+    const history = await screen.findByRole('list', { name: 'Alert history' });
+    expect(within(history).getAllByRole('listitem')).toHaveLength(2);
+    expect(history).toHaveTextContent('No resolution note was recorded.');
+    expect(history).not.toHaveTextContent('automatically');
+  });
+
   it('shows alert actions for a writer', async () => {
     server.use(
       http.get('http://localhost/api/v1/profile', () =>
@@ -186,13 +251,13 @@ describe('Header', () => {
   );
 });
 
-function AlertTestRoot({ showBell = false }: { showBell?: boolean }) {
+function AlertTestRoot({ showBell = false, event = alertEvent }: { showBell?: boolean; event?: AlertEventView }) {
   return (
     <Provider>
       <AlertFeedContext.Provider
         value={{
           unresolvedAlertCount: 1,
-          liveAlertEvents: { [alertEvent.id]: alertEvent },
+          liveAlertEvents: { [event.id]: event },
           receivedAlertEventIds: [],
         }}>
         {showBell && <AlertBell />}
