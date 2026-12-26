@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { FileText, FolderOpen, ShieldCheck } from 'lucide-react';
 import {
+  HostBindChangeKind,
   HostEnvironment,
   type HostBindView,
   type HostProjectView,
@@ -22,6 +23,14 @@ import { useMutate } from '@/lib/hooks';
 export type LinkReview = { platformId: string; spec: HostSelection & { $type: 'Host' }; hostReviewId: string };
 const lines = (value: string) => value.split(/\r?\n/).filter(Boolean);
 const options = (values: string[]) => values.map((value) => ({ value, label: value }));
+
+const bindChangeLabels: Record<HostBindChangeKind, string> = {
+  [HostBindChangeKind.Added]: 'Bind added',
+  [HostBindChangeKind.Removed]: 'Bind removed',
+  [HostBindChangeKind.SourceChanged]: 'Source path changed',
+  [HostBindChangeKind.OptionsChanged]: 'Mount options changed',
+  [HostBindChangeKind.Replaced]: 'Source or parent replaced',
+};
 
 function BindReview({ binds }: { binds?: HostBindView[] }) {
   if (!binds?.length) return null;
@@ -229,15 +238,19 @@ export function HostSelectionField({
             placeholder={'compose.yaml\noverrides/prod.yaml'}
           />
         </label>
-        <label htmlFor={fieldId + '-3'} className="space-y-1 text-sm">
-          Working directory
+        <div className="space-y-1 text-sm">
+          <label htmlFor={fieldId + '-3'}>Working directory</label>
           <Input
             id={fieldId + '-3'}
             value={base}
             onChange={(e) => setBase(e.target.value)}
             placeholder="Parent of the first file"
+            aria-describedby={fieldId + '-base-help'}
           />
-        </label>
+          <span id={fieldId + '-base-help'} className="block text-xs text-muted-foreground">
+            Enter <code>.</code> to use the project root for relative paths and the default .env file.
+          </span>
+        </div>
         <label htmlFor={fieldId + '-4'} className="space-y-1 text-sm">
           Profiles
           <Input
@@ -370,8 +383,25 @@ export function HostSourcePanel({ stack }: { stack: StackView }) {
             <p>
               Project environment · {comparison.selection.envMode} {comparison.selection.envFilePaths.join(' → ')}
             </p>
-            <p>Working directory · {comparison.selection.workingDirectory || "First Compose file's directory"}</p>
+            <p>
+              Working directory ·{' '}
+              {comparison.selection.workingDirectory === '.'
+                ? 'Project root (.)'
+                : comparison.selection.workingDirectory || "First Compose file's directory"}
+            </p>
             <BindReview binds={comparison.binds} />
+            {comparison.bindChanges.length > 0 && (
+              <section className="space-y-1" aria-label="Mount changes since linking">
+                <h4 className="font-medium">Mount changes since linking</h4>
+                <ul>
+                  {comparison.bindChanges.map(({ service, target, kind }) => (
+                    <li className="break-all" key={JSON.stringify([service, target, kind])}>
+                      {service} · {target} · {bindChangeLabels[kind]}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {comparison.bindSourcesChanged && (
               <AlertMessage type="warning" title="A bind source or parent was replaced">
                 Verify the backing files and directories on the host before running Compose. File comparisons only cover

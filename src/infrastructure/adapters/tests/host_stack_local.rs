@@ -131,6 +131,70 @@ async fn local_files_only_source() {
             .unwrap()
             .contains("private-marker")
     );
+    use citadel_stacks::host::BindChangeKind;
+    assert!(merged.bind_changes_since(&first).iter().any(|change| {
+        change.kind == BindChangeKind::SourceChanged
+            && change.service == "web"
+            && change.target == "/data"
+    }));
+    // Ordinary data writes and an identity change on the shadowed source
+    // must not produce an identity warning for the winning override.
+    std::fs::File::create_new("/srv/compose/photos/shared/entry").unwrap();
+    let mut again = source
+        .capture(&target, &layered, true, cancel.clone())
+        .await
+        .unwrap();
+    assert!(again.bind_changes_since(&merged).is_empty());
+    let inactive = again.binds.iter_mut().find(|bind| !bind.effective).unwrap();
+    inactive.identities = vec!["different".into()];
+    assert!(again.bind_changes_since(&merged).is_empty());
+
+    let mut long = selection.clone();
+    long.compose_paths = vec!["deploy/absent-block.yaml".into()];
+    let absent = source
+        .capture(&target, &long, true, cancel.clone())
+        .await
+        .unwrap();
+    long.compose_paths = vec!["deploy/empty-block.yaml".into()];
+    let empty = source
+        .capture(&target, &long, true, cancel.clone())
+        .await
+        .unwrap();
+    assert_eq!(absent.binds[0].creation, None);
+    assert_eq!(empty.binds[0].creation, Some(true));
+    let options = empty.bind_changes_since(&absent);
+    assert_eq!(options.len(), 1);
+    assert_eq!(options[0].kind, BindChangeKind::OptionsChanged);
+    let mut legacy = source
+        .capture(&target, &long, true, cancel.clone())
+        .await
+        .unwrap();
+    legacy.binds[0].creation = None;
+    assert!(empty.bind_changes_since(&legacy).is_empty());
+
+    for (working_directory, prefix, marker, value) in [
+        (None, "nested/", "nested", "nested"),
+        (Some(".".to_owned()), "", "root", "canary"),
+    ] {
+        let mut nested = selection.clone();
+        nested.compose_paths = vec!["nested/base.yaml".into(), "overrides/base.yaml".into()];
+        nested.working_directory = working_directory;
+        let captured = source
+            .capture(&target, &nested, true, cancel.clone())
+            .await
+            .unwrap();
+        assert_eq!(captured.inputs[2].path, format!("{prefix}.env"));
+        assert_eq!(
+            captured.inputs[2].contents.as_ref().unwrap(),
+            &format!("LEVEL={marker}\n")
+        );
+        assert_eq!(captured.inputs[3].path, format!("{prefix}app.env"));
+        assert_eq!(
+            captured.inputs[3].contents.as_ref().unwrap(),
+            &format!("KEY={value}\n")
+        );
+        assert_eq!(captured.binds[0].source, format!("{prefix}data"));
+    }
     assert!(first.inputs[1].contents.is_none());
     assert_eq!(first.inputs[2].path, "app.env");
     target.link = Some(citadel_stacks::host::LinkIdentity {

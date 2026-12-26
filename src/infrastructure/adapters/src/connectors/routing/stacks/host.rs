@@ -1,10 +1,10 @@
 use super::*;
-use crate::filesystem::stacks::host::{Roots, verify_socket};
+use crate::filesystem::stacks::host::Roots;
 use citadel_docker::client::DockerEndpoint;
 use citadel_stacks::host::*;
 
 fn unavailable() -> StackError {
-    StackError::Conflict("Unable to verify the Local Host source target.".into())
+    StackError::Conflict("Cannot verify the Local Docker daemon. Check the Unix socket, access to the dockerd process in /proc and the shared mount namespace.".into())
 }
 
 impl StackRuntimeRouter {
@@ -36,30 +36,40 @@ impl StackRuntimeRouter {
         {
             return Err(StackError::Forbidden);
         }
-        let DockerEndpoint::Unix(path) = self.docker.endpoint() else {
+        let endpoint = self.docker.endpoint().clone();
+        let DockerEndpoint::Unix(_) = &endpoint else {
             return Err(unavailable());
         };
-        let permit = self
-            .local_calls
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| unavailable())?;
-        let path = path.clone();
+        let permit =
+            self.local_calls.clone().try_acquire_owned().map_err(|_| {
+                StackError::Conflict("Local Docker is busy. Try again shortly.".into())
+            })?;
         let docker_data = self.host_daemon(target).await?;
         let initial_data = docker_data.clone();
         let token = cancel.child_token();
         let _guard = token.clone().drop_guard();
         let task = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let before = verify_socket(&path)?;
             if token.is_cancelled() {
                 return Err(StackError::Cancelled);
             }
-            let result = read(Roots::load(initial_data.as_ref())?, &token)?;
+            let before = endpoint
+                .local_daemon_identity()
+                .map_err(|_| unavailable())?;
             if token.is_cancelled() {
                 return Err(StackError::Cancelled);
             }
-            if before != verify_socket(&path)? {
+            // Failed reads can return service and destination diagnostics.
+            // Verify their origin just as we do for successful reads.
+            let result = Roots::load(initial_data.as_ref()).and_then(|roots| read(roots, &token));
+            if token.is_cancelled() {
+                return Err(StackError::Cancelled);
+            }
+            if before
+                != endpoint
+                    .local_daemon_identity()
+                    .map_err(|_| unavailable())?
+            {
                 return Err(StackError::ProjectIdentityChanged);
             }
             Ok(result)
@@ -72,7 +82,7 @@ impl StackRuntimeRouter {
         if self.host_daemon(target).await? != docker_data {
             return Err(StackError::ProjectIdentityChanged);
         }
-        Ok(source)
+        source
     }
 
     async fn require_empty_project(&self, project: &str) -> Result<(), StackError> {

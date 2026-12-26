@@ -27,10 +27,18 @@ and restart Core.
 export CITADEL_STACK_HOST_ROOTS='[{"id":"apps","hostPath":"/srv/compose","executorPath":"/srv/compose","access":"read"}]'
 ```
 
-Omitting the variable disables discovery. The two paths must match. Core
-checks the local Docker Unix socket peer, mount namespace and daemon ID.
-If those checks are unavailable, leave Host disabled. Keep the packaged
-`/host` mount read-only. Containerized path translation, writable sources,
+Omitting the variable disables discovery. The two paths must match.
+Core supports a Unix socket opened by Docker or passed to it by systemd.
+Core checks the daemon ID and identifies the process that answers a Docker
+ping before and after each read. If Add Stack reports a verification error,
+check that Core connects directly to Docker, shares its mount namespace and
+can inspect its executable and namespace under `/proc`. The running executable
+must match `dockerd` installed in a `bin` or `sbin` directory under `/`,
+`/usr` or `/usr/local`. After resolving a temporary problem, select
+**Retry Host discovery** in Add Stack. Review the selection again before
+linking.
+
+Keep the packaged `/host` mount read-only. Containerized path translation, writable sources,
 Direct and Edge Agents are unavailable in this version. Configuring
 `readWrite` does not enable editing.
 
@@ -55,13 +63,16 @@ Platform grant from the table above.
 1. Open **Stacks → Add Stack**, select the Local Platform and name the Stack.
 2. Select **Host**, choose the root and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
 3. Enter the exact Compose project name. This is the name you would pass to `docker compose -p`. Enter one project-relative YAML path per line, in the order you would pass `-f`. Include overrides explicitly.
-4. Choose the working directory and profiles. An empty working directory uses the first Compose file's parent. **Default** tracks its `.env`, including absence. **Selected files** tracks the listed files in order. **None** skips project environment files. Service `env_file` inputs are tracked separately.
+4. Choose the working directory and profiles. Leave the directory blank for the first Compose file's parent or enter `.` for the project root. **Default** tracks the working directory's `.env`, including absence. **Selected files** tracks the listed files in order. **None** skips project environment files. Service `env_file` inputs are tracked separately.
 5. Click **Review selection** and save within five minutes. Changing the selection, editing a file or changing the credential requires a fresh review.
 
 For example, `photos/deploy/compose.yaml` and `photos/overrides/prod.yaml`
 share the project directory `photos`. Enter `deploy/compose.yaml` followed
 by `overrides/prod.yaml`. The default base is `deploy`. A service file
-reference to `../app.env` resolves inside `photos`.
+reference to `../app.env` resolves inside `photos`. If you normally run
+`docker compose --project-directory .` from `photos`, enter `.` instead.
+Both files then resolve `./app.env` and `./data` from `photos` and the default
+environment file is `photos/.env`.
 
 The reader supports simple services, static local environment and label
 files, ordinary named and anonymous volumes, and the bind subset below.
@@ -100,7 +111,16 @@ limits the mode a Compose declaration may request. Core checks metadata
 only. It never reads the contents of a configured data file or walks a
 data directory. Keep every application data path reserved even when it is
 temporarily absent from your YAML. Reserve data before selecting a project.
-Changing the root configuration invalidates existing mapping evidence.
+
+You can reorder entries and change another project's reservations without
+interrupting this link. Changing this project's reservations, even unused
+ones, or changing the root's location, identity or access blocks comparison.
+Restore the approved configuration to resume checks.
+
+For links created with an earlier whole-root check, run **Review changes**
+once with the original configuration and entry order before editing the
+list. This preserves the linked snapshot and scopes future checks to the
+project.
 
 Compose resolves relative sources in every file from the first file's parent
 or your explicit working directory. With `deploy/compose.yaml` use `../data`
@@ -122,6 +142,8 @@ not render or deploy the full project.
 
 **Docker can create a directory when a short bind source disappears**,
 including for a read-only mount. Keep sources and their parents stable.
+An empty `bind: {}` block has the same creation setting as short syntax.
+For long syntax without a `bind` block, the review shows **Compose default**.
 Use long syntax with explicit `bind.create_host_path: false` if you want
 to disable creation. Changing this setting can recreate a service.
 Citadel preserves the operator's syntax and leaves the original files alone.
@@ -130,16 +152,20 @@ Citadel preserves the operator's syntax and leaves the original files alone.
 
 Open **Config → Review changes** to check the selected inputs against the
 encrypted snapshot taken at link time. A changed environment file is listed
-by path. Its values stay private. The Stack monitor also checks the inputs
-recorded at link time on its five-minute schedule, with backoff while
-unavailable. The monitor never follows a newly introduced dependency.
-Use **Review changes** for the current declarations. Changes inside a data
-directory do not count as source edits. A change never triggers a deployment
-or file write.
+by path. Its values stay private. The Stack monitor checks every five
+minutes and backs off while the source is unavailable. It reads the selected
+Compose files first, skips removed references and follows the current
+required or optional setting for approved inputs. A missing working
+directory or required input shows **Missing**. New references or changes in
+a file's role show **Changed**. Only a manual review reads those new inputs.
 
-If a bind source or one of its parent directories has been replaced at the
-same path, **Review changes** shows a separate warning. Check the backing
-storage before running Compose, even when the selected files are unchanged.
+**Review changes** lists added or removed binds and changes to their source
+or options by service and container destination. It uses the mount that wins
+after overrides. A separate warning identifies a source or parent replaced
+at the same host path, even if its container destination also changed.
+Check the backing storage before running Compose, even when the selected
+files are unchanged. Writes inside a data directory do not count as source
+edits. A change never triggers a deployment or file write.
 
 A Host Stack starts in **Created** with Strict ownership and deployments off.
 It has no confirmed release or rollback target. If you run Compose yourself,

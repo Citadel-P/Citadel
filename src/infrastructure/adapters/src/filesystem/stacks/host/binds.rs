@@ -131,15 +131,51 @@ impl Root {
                 return Err(denied());
             }
         }
-        if !sources.is_empty() {
-            let revision = Sha256::digest(serde_json::to_vec(&sources).map_err(|_| denied())?);
-            use base64::Engine as _;
-            self.mapping.push(':');
-            self.mapping
-                .push_str(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(revision));
-        }
         self.data_sources = sources;
         Ok(())
+    }
+
+    /// The common prefix pins the root, directory identity and access. Include
+    /// every reservation of this project, even when no current bind uses it.
+    pub(super) fn project_mapping(&self, project: &str) -> Result<String, StackError> {
+        let mut sources: Vec<_> = self
+            .data_sources
+            .iter()
+            .filter(|s| s.project_directory == project)
+            .collect();
+        // Duplicate and overlapping paths were rejected when loading the root.
+        sources.sort_unstable_by_key(|s| &s.path);
+        self.mapping_with(&sources)
+    }
+
+    fn mapping_with(&self, sources: &[impl Serialize]) -> Result<String, StackError> {
+        use base64::Engine as _;
+        if sources.is_empty() {
+            return Ok(self.mapping.clone());
+        }
+        let revision = Sha256::digest(serde_json::to_vec(sources).map_err(|_| denied())?);
+        Ok(format!(
+            "{}:{}",
+            self.mapping,
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(revision)
+        ))
+    }
+
+    pub(super) fn checked_mapping(
+        &self,
+        project: &str,
+        expected: &str,
+    ) -> Result<Option<String>, StackError> {
+        let current = self.project_mapping(project)?;
+        if current == expected {
+            return Ok(None);
+        }
+        // Some baselines sealed the whole ordered root. Only the exact old
+        // fingerprint proves the current project policy in that case.
+        if self.mapping_with(&self.data_sources)? != expected {
+            return Err(StackError::ProjectIdentityChanged);
+        }
+        Ok(Some(current))
     }
 
     pub(super) fn base_allowed(&self, project: &str, base: &str) -> bool {

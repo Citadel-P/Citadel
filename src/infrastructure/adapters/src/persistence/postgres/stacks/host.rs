@@ -394,7 +394,7 @@ impl HostRepository for PostgresStackRepository {
             let (generation,sealed):(Uuid,String)=sqlx::query_as("SELECT generation,sealedbaseline FROM hoststacklinks WHERE stackid=$1 AND platformid=$2 AND daemonid=$3 AND treeidentity=$4 AND mappingrevision=$5 FOR SHARE")
                 .bind(stack).bind(target.platform).bind(&target.daemon).bind(&source.tree).bind(&source.mapping)
                 .fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::ProjectIdentityChanged)?;
-            let prior = open_baseline(
+            let mut prior = open_baseline(
                 self.protector.as_deref(),
                 stack,
                 generation,
@@ -404,6 +404,19 @@ impl HostRepository for PostgresStackRepository {
             if prior.selection != source.selection {
                 return Err(StackError::ProjectIdentityChanged);
             }
+            // The reader can narrow an exact, verified whole-root fingerprint
+            // to this project. Preserve the originally linked inputs and bind
+            // identities, even if the current review found edits.
+            let remapped = if let Some(mapping) = source.verified_project_mapping.as_ref() {
+                prior.mapping.clone_from(mapping);
+                let bytes = Zeroizing::new(
+                    serde_json::to_string(&(stack, generation, &target.daemon, &prior))
+                        .map_err(storage)?,
+                );
+                Some(seal(self.protector.as_deref(), &bytes).map_err(storage)?)
+            } else {
+                None
+            };
             let changed = source
                 .inputs
                 .iter()
@@ -424,19 +437,18 @@ impl HostRepository for PostgresStackRepository {
             let status_changed: bool = sqlx::query_scalar(
                 "WITH prior AS (SELECT stackid,sourcestate FROM hoststacklinks WHERE stackid=$1 FOR UPDATE)
                  UPDATE hoststacklinks l SET sourcestate=$2,lastsuccessfulcheck=now(),
+                    mappingrevision=COALESCE($3,l.mappingrevision),sealedbaseline=COALESCE($4,l.sealedbaseline),
                     sourcesequence=sourcesequence+1,nextsourcecheck=now()+interval '5 minutes'
                  FROM prior WHERE prior.stackid=l.stackid RETURNING prior.sourcestate<>$2"
-            ).bind(stack).bind(state.as_str()).fetch_one(&mut *tx).await.map_err(storage)?;
+            ).bind(stack).bind(state.as_str()).bind(&source.verified_project_mapping).bind(remapped)
+                .fetch_one(&mut *tx).await.map_err(storage)?;
             tx.commit().await.map_err(storage)?;
-            // Object replacement is independent of changes to the Compose
-            // inputs. Ordinary writes inside the same directory do not count.
-            let bind_sources_changed = source.binds.iter().any(|current| {
-                prior.binds.iter().any(|approved| {
-                    approved.source == current.source && approved.identities != current.identities
-                })
-            });
+            let bind_changes = source.bind_changes_since(&prior);
             Ok(Comparison {
-                bind_sources_changed,
+                bind_sources_changed: bind_changes
+                    .iter()
+                    .any(|change| change.kind == BindChangeKind::Replaced),
+                bind_changes,
                 binds: source.binds,
                 status_changed,
                 selection: source.selection,

@@ -250,6 +250,26 @@ schema_model! {
 }
 
 enum_schema!(
+    HostBindChangeKindSchema,
+    "HostBindChangeKind",
+    citadel_stacks::host::BindChangeKind,
+    [Added, Removed, SourceChanged, OptionsChanged, Replaced]
+);
+
+schema_model! {
+    citadel_stacks::host::BindChange =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all = "camelCase")]
+    #[schema(as = HostBindChange)]
+    pub struct HostBindChangeSchema {
+        pub service: String,
+        pub target: String,
+        #[schema(value_type = crate::api::resources::schema_models::stacks::HostBindChangeKindSchema)]
+        pub kind: citadel_stacks::host::BindChangeKind,
+    }
+}
+
+enum_schema!(
     HostSourceStateSchema,
     "HostSourceState",
     citadel_stacks::host::SourceState,

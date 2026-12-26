@@ -672,6 +672,14 @@ export enum HostEnvironment {
   None = "None",
 }
 
+export enum HostBindChangeKind {
+  Added = "Added",
+  Removed = "Removed",
+  SourceChanged = "SourceChanged",
+  OptionsChanged = "OptionsChanged",
+  Replaced = "Replaced",
+}
+
 export enum HealthStatus {
   Healthy = "Healthy",
   Unhealthy = "Unhealthy",
@@ -4539,6 +4547,12 @@ export interface HistoryPlatformStatSnapshot {
   }[];
 }
 
+export interface HostBindChange {
+  kind: HostBindChangeKind;
+  service: string;
+  target: string;
+}
+
 export interface HostBindView {
   createHostPath?: boolean | null;
   directory: boolean;
@@ -4549,6 +4563,7 @@ export interface HostBindView {
 
 export interface HostComparisonView {
   automaticMembership: boolean;
+  bindChanges: HostBindChange[];
   bindSourcesChanged: boolean;
   binds: HostBindView[];
   changedFiles: string[];
@@ -4602,6 +4617,7 @@ export interface HostSelection {
   projectDirectory: string;
   projectName: string;
   rootId: string;
+  /** Omit for the first Compose file's parent. Use "." for the project root. */
   workingDirectory?: string | null;
 }
 

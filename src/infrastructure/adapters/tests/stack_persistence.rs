@@ -3972,6 +3972,7 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         panic!()
     };
     let capture = |text: &str| Capture {
+        verified_project_mapping: None,
         binds: vec![citadel_stacks::host::BindEvidence {
             source: "data".into(),
             target: "/data".into(),
@@ -4157,6 +4158,8 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         .await
         .unwrap();
     assert!(replacement.bind_sources_changed && replacement.changed.is_empty());
+    use citadel_stacks::host::BindChangeKind;
+    assert_eq!(replacement.bind_changes[0].kind, BindChangeKind::Replaced);
     let stale = due().await;
     let earlier = host
         .authorize_source(caller, platform, SourceAction::Review(id))
@@ -4181,6 +4184,95 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
     assert!(
         !host
             .finish_observation(stale, SourceState::Unchanged)
+            .await
+            .unwrap()
+    );
+    // A changed winning override must be visible even when the target,
+    // service, kind and permissions match. The shadowed path is irrelevant.
+    let mut switched = capture("new");
+    let mut shadowed = switched.binds[0].clone();
+    shadowed.effective = false;
+    shadowed.identities = vec!["inactive".into()];
+    switched.binds[0].source = "archive".into();
+    switched.binds.push(shadowed);
+    let fresh = || host.authorize_source(caller, platform, SourceAction::Review(id));
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, switched)
+        .await
+        .unwrap();
+    assert!(!comparison.status_changed && !comparison.bind_sources_changed);
+    assert_eq!(comparison.bind_changes.len(), 1);
+    assert_eq!(
+        comparison.bind_changes[0].kind,
+        BindChangeKind::SourceChanged
+    );
+    assert_eq!(comparison.bind_changes[0].target, "/data");
+    assert!(
+        !serde_json::to_string(&comparison.bind_changes)
+            .unwrap()
+            .contains("archive")
+    );
+    assert!(
+        !host
+            .finish_observation(due().await, SourceState::Changed)
+            .await
+            .unwrap()
+    );
+    let mut changed_options = capture("new");
+    changed_options.binds[0].creation = Some(false);
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, changed_options)
+        .await
+        .unwrap();
+    assert!(!comparison.status_changed && !comparison.bind_sources_changed);
+    assert_eq!(
+        comparison.bind_changes[0].kind,
+        BindChangeKind::OptionsChanged
+    );
+    let mut moved = capture("new");
+    moved.binds[0].target = "/other".into();
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, moved)
+        .await
+        .unwrap();
+    assert_eq!(
+        comparison
+            .bind_changes
+            .iter()
+            .map(|b| b.kind)
+            .collect::<Vec<_>>(),
+        [BindChangeKind::Added, BindChangeKind::Removed]
+    );
+    // A remapped destination must not mask replacement of a registered
+    // object that the new configuration still mounts.
+    let mut relocated = capture("new");
+    relocated.binds[0].target = "/other".into();
+    relocated.binds[0].identities = vec!["replaced".into()];
+    let comparison = host
+        .compare(caller, fresh().await.unwrap(), id, relocated)
+        .await
+        .unwrap();
+    assert!(comparison.bind_sources_changed);
+    assert!(
+        comparison
+            .bind_changes
+            .iter()
+            .any(|change| change.target == "/other" && change.kind == BindChangeKind::Replaced)
+    );
+    let mut scoped = capture("new");
+    scoped.verified_project_mapping = Some("project-only".into());
+    let upgraded = host
+        .compare(caller, fresh().await.unwrap(), id, scoped)
+        .await
+        .unwrap();
+    assert!(!upgraded.status_changed);
+    let upgraded = due().await;
+    let mut original = capture("secret-canary");
+    original.mapping = "project-only".into();
+    assert!(upgraded.baseline.as_ref() == Some(&original));
+    assert!(
+        !host
+            .finish_observation(upgraded, SourceState::Changed)
             .await
             .unwrap()
     );

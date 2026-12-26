@@ -114,12 +114,15 @@ impl HostSpec {
     }
 
     pub fn base(&self) -> &str {
-        self.working_directory.as_deref().unwrap_or_else(|| {
-            self.compose_paths
+        match self.working_directory.as_deref() {
+            Some(".") => "",
+            Some(base) => base,
+            None => self
+                .compose_paths
                 .first()
                 .and_then(|p| p.rsplit_once('/'))
-                .map_or("", |(base, _)| base)
-        })
+                .map_or("", |(base, _)| base),
+        }
     }
 
     pub fn project_env(&self) -> Vec<String> {
@@ -167,7 +170,7 @@ impl HostSpec {
             || self
                 .working_directory
                 .as_deref()
-                .is_some_and(|p| !valid_selector(p))
+                .is_some_and(|p| p != "." && !valid_selector(p))
             || (self.env_mode == HostEnvMode::Explicit) == self.env_file_paths.is_empty()
         {
             return Err(validation(
@@ -242,6 +245,22 @@ mod tests {
     }
 
     #[test]
+    fn explicit_root_is_preserved_and_only_valid_as_a_working_directory() {
+        let mut input = example();
+        input["workingDirectory"] = json!(".");
+        let spec: StackSpec = serde_json::from_value(input).unwrap();
+        let stored = StackSpec::from_storage_value(spec.to_storage_value().unwrap()).unwrap();
+        assert_eq!(spec, stored);
+        let StackSpec::Host(host) = stored else {
+            panic!()
+        };
+        assert_eq!(host.working_directory.as_deref(), Some("."));
+        assert_eq!(host.base(), "");
+        assert_eq!(host.project_env(), [".env"]);
+        assert!(!valid_selector("."));
+    }
+
+    #[test]
     fn cannot_smuggle_authority_or_escape_selection() {
         for (key, value) in [
             ("projectDirectory", json!("photos/deploy")),
@@ -259,6 +278,9 @@ mod tests {
             ("composePaths", json!([".env"])),
             ("composePaths", json!(["foo.yaml", "foo.yaml"])),
             ("workingDirectory", json!("../other")),
+            ("workingDirectory", json!("./deploy")),
+            ("workingDirectory", json!("deploy/.")),
+            ("workingDirectory", json!("")),
         ] {
             let mut input = example();
             input[key] = value;

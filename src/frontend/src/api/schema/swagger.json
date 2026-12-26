@@ -12409,6 +12409,35 @@
         ],
         "type": "object"
       },
+      "HostBindChange": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/HostBindChangeKind"
+          },
+          "service": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "target",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "HostBindChangeKind": {
+        "enum": [
+          "Added",
+          "Removed",
+          "SourceChanged",
+          "OptionsChanged",
+          "Replaced"
+        ],
+        "type": "string"
+      },
       "HostBindView": {
         "properties": {
           "createHostPath": {
@@ -12443,6 +12472,12 @@
           "automaticMembership": {
             "type": "boolean"
           },
+          "bindChanges": {
+            "items": {
+              "$ref": "#/components/schemas/HostBindChange"
+            },
+            "type": "array"
+          },
           "bindSourcesChanged": {
             "type": "boolean"
           },
@@ -12469,6 +12504,7 @@
           "binds",
           "selection",
           "changedFiles",
+          "bindChanges",
           "bindSourcesChanged",
           "automaticMembership",
           "deploymentAuthorized"
@@ -12656,6 +12692,7 @@
             "type": "string"
           },
           "workingDirectory": {
+            "description": "Omit for the first Compose file's parent. Use \".\" for the project root.",
             "type": [
               "string",
               "null"

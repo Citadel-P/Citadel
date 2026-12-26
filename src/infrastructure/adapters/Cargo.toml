@@ -78,7 +78,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["net"] }
+rustix.workspace = true
 
 [dev-dependencies]
 citadel-tls = { path = "../tls" }

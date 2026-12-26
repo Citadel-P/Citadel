@@ -244,3 +244,208 @@ fn c8b_metadata_is_confined_and_tracks_objects_without_reading_data() {
         .unwrap();
     assert!(error.to_string().contains("overlap"));
 }
+
+fn link(capture: &citadel_stacks::host::Capture) -> citadel_stacks::host::LinkIdentity {
+    citadel_stacks::host::LinkIdentity {
+        generation: uuid::Uuid::now_v7(),
+        sequence: 0,
+        mapping: capture.mapping.clone(),
+        tree: capture.tree.clone(),
+    }
+}
+
+#[test]
+fn reservations_are_scoped_to_the_linked_project_and_include_unused_paths() {
+    use citadel_stacks::{StackError, host::SourceState};
+    use serde_json::json;
+    let (temp, _, photos) = fixture();
+    let mut notes = serde_json::to_value(&photos).unwrap();
+    notes["projectDirectory"] = json!("notes");
+    notes["projectName"] = json!("notes");
+    let notes: HostSpec = serde_json::from_value(notes).unwrap();
+    for name in ["photos", "notes"] {
+        let path = temp.path().join(name).join("deploy");
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("compose.yaml"),
+            "services: {web: {image: x, env_file: app.env}}",
+        )
+        .unwrap();
+        fs::write(path.join("app.env"), "A=B").unwrap();
+    }
+    let entry = |project: &str, path: &str, access: &str| {
+        json!({
+            "projectDirectory": project, "path":path, "kind":"file","access":access
+        })
+    };
+    let config = |entries| {
+        let mut root = Root::new(
+            "apps".into(),
+            File::open(temp.path()).unwrap(),
+            temp.path().into(),
+        )
+        .unwrap();
+        root.reserve_data(serde_json::from_value(entries).unwrap())
+            .unwrap();
+        root
+    };
+    let a = entry("photos", "archive", "read");
+    let b = entry("photos", "media", "readWrite");
+    let c = entry("notes", "content", "readWrite");
+    let d = entry("notes", "drafts", "read");
+    let initial = config(json!([b, c, a]));
+    let token = CancellationToken::new();
+    let baseline = initial.capture(&photos, None, &token).unwrap();
+    let other = initial.capture(&notes, None, &token).unwrap();
+
+    // A previous whole-root fingerprint can only be narrowed while the
+    // complete original policy (including order) can still be verified.
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let mut legacy = initial.capture(&photos, None, &token).unwrap();
+    let ordered = Sha256::digest(serde_json::to_vec(&initial.data_sources).unwrap());
+    legacy.mapping = format!(
+        "{}:{}",
+        initial.mapping,
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(ordered)
+    );
+    assert_eq!(
+        initial.observe(&legacy, &token).unwrap(),
+        SourceState::Unchanged
+    );
+    let verified = initial
+        .capture(&photos, Some(&link(&legacy)), &token)
+        .unwrap();
+    assert_eq!(
+        verified.verified_project_mapping.as_ref(),
+        Some(&baseline.mapping)
+    );
+    assert_eq!(verified.mapping, legacy.mapping);
+
+    let compare = |root: &Root| {
+        assert_eq!(
+            root.observe(&baseline, &token).unwrap(),
+            SourceState::Unchanged
+        );
+        assert!(
+            root.capture(&photos, Some(&link(&baseline)), &token)
+                .unwrap()
+                == baseline
+        );
+    };
+    compare(&config(json!([b, c, a, d])));
+    compare(&config(json!([d, a, c, b])));
+    compare(&config(json!([b, a])));
+    let reordered = config(json!([a, b, c]));
+    assert_eq!(
+        reordered.observe(&other, &token).unwrap(),
+        SourceState::Unchanged
+    );
+    let restricted = config(json!([a, b, entry("notes", "content", "read")]));
+    compare(&restricted);
+    assert_eq!(
+        restricted.observe(&legacy, &token).unwrap(),
+        SourceState::Unavailable
+    );
+    assert!(matches!(
+        restricted.capture(&photos, Some(&link(&legacy)), &token),
+        Err(StackError::ProjectIdentityChanged)
+    ));
+    assert_eq!(
+        restricted.observe(&other, &token).unwrap(),
+        SourceState::Unavailable
+    );
+    for changed in [
+        config(json!([a, c, entry("photos", "media", "read")])),
+        config(json!([a, b, c, entry("photos", "deploy/app.env", "read")])),
+    ] {
+        assert_eq!(
+            changed.observe(&baseline, &token).unwrap(),
+            SourceState::Unavailable
+        );
+        assert!(matches!(
+            changed.capture(&photos, Some(&link(&baseline)), &token),
+            Err(StackError::ProjectIdentityChanged)
+        ));
+    }
+}
+
+#[test]
+fn scheduled_checks_verify_the_working_directory_even_without_dependencies() {
+    use citadel_stacks::host::{HostEnvMode, SourceState};
+    for mode in [HostEnvMode::Default, HostEnvMode::None] {
+        let (temp, root, mut spec) = fixture();
+        let base = temp.path().join("photos/base");
+        fs::create_dir(&base).unwrap();
+        fs::write(
+            temp.path().join("photos/deploy/compose.yaml"),
+            "services: {web: {image: x}}",
+        )
+        .unwrap();
+        spec.working_directory = Some("base".into());
+        spec.env_mode = mode;
+        let token = CancellationToken::new();
+        let baseline = root.capture(&spec, None, &token).unwrap();
+        let observed = || root.observe(&baseline, &token).unwrap();
+        fs::remove_dir(&base).unwrap();
+        assert!(root.capture(&spec, Some(&link(&baseline)), &token).is_err());
+        assert_eq!(observed(), SourceState::Missing);
+        symlink("deploy", &base).unwrap();
+        assert_eq!(observed(), SourceState::AccessDenied);
+        fs::remove_file(&base).unwrap();
+        fs::create_dir(&base).unwrap();
+        assert_eq!(observed(), SourceState::Unchanged);
+    }
+}
+
+#[test]
+fn scheduled_checks_use_current_requiredness_only_for_approved_roles() {
+    use citadel_stacks::host::SourceState;
+    let (temp, root, spec) = fixture();
+    let base = temp.path().join("photos/deploy");
+    let path = base.join("compose.yaml");
+    let old = base.join("old.env");
+    let token = CancellationToken::new();
+    let required = "services: {web: {image: x, env_file: old.env}}";
+    let optional = "services: {web: {image: x, env_file: [{path: old.env, required: false}]}}";
+    fs::write(&path, required).unwrap();
+    fs::write(&old, "KEY=old").unwrap();
+    let baseline = root.capture(&spec, None, &token).unwrap();
+    let observed = || root.observe(&baseline, &token).unwrap();
+    fs::remove_file(&old).unwrap();
+    assert_eq!(observed(), SourceState::Missing);
+    fs::write(base.join("new.env"), "KEY=new").unwrap();
+    for doc in [
+        "services: {web: {image: x}}",
+        "services: {web: {image: x, env_file: new.env}}",
+        optional,
+    ] {
+        fs::write(&path, doc).unwrap();
+        for _ in 0..2 {
+            let manual = root.capture(&spec, Some(&link(&baseline)), &token).unwrap();
+            assert!(manual.inputs != baseline.inputs);
+            assert_eq!(observed(), SourceState::Changed);
+        }
+    }
+    let optional_baseline = root.capture(&spec, None, &token).unwrap();
+    fs::write(&path, required).unwrap();
+    assert_eq!(
+        root.observe(&optional_baseline, &token).unwrap(),
+        SourceState::Missing
+    );
+
+    // Every attempted read of an old, new or role-switched path would fail.
+    fs::remove_file(base.join("new.env")).unwrap();
+    symlink("/dev/null", &old).unwrap();
+    symlink("/dev/null", base.join("new.env")).unwrap();
+    for doc in [
+        "services: {web: {image: x}}",
+        "services: {web: {env_file: new.env}}",
+        "services: {web: {label_file: old.env}}",
+    ] {
+        fs::write(&path, doc).unwrap();
+        assert_eq!(observed(), SourceState::Changed);
+    }
+    fs::write(&path, "services: {}").unwrap();
+    assert_eq!(observed(), SourceState::Invalid);
+}

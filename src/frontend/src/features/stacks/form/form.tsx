@@ -45,6 +45,7 @@ import {
   ImportRequest,
   StackSpec,
   ComposeProjectImportValidation,
+  PlatformConnectorType,
   PlatformType,
   StackReleaseStatus,
   SwarmStackCompatibilityReport,
@@ -68,9 +69,11 @@ import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
+import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { getDriftModePreset } from './drift-policy';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -376,12 +379,29 @@ export const StackForm = ({
     !duplicateFrom &&
     !isComposeImport &&
     !!currentPlatformId &&
-    stackPlatforms.some((platform) => platform.id === currentPlatformId && platform.type === PlatformType.Docker);
-  const { data: rootResponse, isError: rootsUnavailable } = useRead(
+    stackPlatforms.some(
+      (platform) =>
+        platform.id === currentPlatformId &&
+        platform.type === PlatformType.Docker &&
+        platform.connectorType === PlatformConnectorType.Local,
+    );
+  const {
+    data: rootResponse,
+    isError: rootsUnavailable,
+    error: rootError,
+    refetch: retryHostRoots,
+    isFetching: fetchingHostRoots,
+  } = useRead(
     'getHostStackRoots',
     { platformId: currentPlatformId ?? '' },
     { enabled: canChooseHost, retry: false, gcTime: 0, meta: { suppressErrorToast: true } },
   );
+  const hostDiagnostic =
+    canChooseHost &&
+    (!currentStackSource || currentStackSource === StackSource.Host) &&
+    requestErrorStatus(rootError) === 409
+      ? requestErrorMessage(rootError)
+      : undefined;
   const hostRoots = useMemo(
     // A failed permission refresh can retain the previous query data.
     () =>
@@ -836,7 +856,26 @@ export const StackForm = ({
                             }))
                           }
                         />
-                        {currentStackSource === StackSource.Host &&
+                        {hostDiagnostic && (
+                          <AlertMessage
+                            type="warning"
+                            title="Host sources unavailable"
+                            defaultExpanded
+                            action={
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={fetchingHostRoots}
+                                onClick={() => void retryHostRoots()}>
+                                {fetchingHostRoots ? 'Retrying…' : 'Retry Host discovery'}
+                              </Button>
+                            }>
+                            {hostDiagnostic}
+                          </AlertMessage>
+                        )}
+                        {!hostDiagnostic &&
+                          currentStackSource === StackSource.Host &&
                           (currentPlatformId && hostRoots.length ? (
                             <HostSelectionField
                               key={[currentPlatformId, ...hostRoots].join(':')}
@@ -1440,6 +1479,9 @@ export const StackForm = ({
       currentStackSource,
       currentPlatformId,
       hostRoots,
+      hostDiagnostic,
+      retryHostRoots,
+      fetchingHostRoots,
       onHostReview,
       requiresImageRegistry,
       updatesEnabled,

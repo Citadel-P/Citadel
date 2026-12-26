@@ -52,6 +52,12 @@ it('binds a one-use review to the selection and clears it after an edit', async 
   expect(screen.getByText('web · /data')).toBeInTheDocument();
   expect(screen.getByText(/Docker can create a directory/)).toBeInTheDocument();
   expect(review.current?.hostReviewId).toBe('review');
+  await user.type(screen.getByRole('textbox', { name: 'Working directory' }), '.');
+  expect(review.current).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Review selection' }));
+  await screen.findByText('Ready to link');
+  expect(review.current?.spec.workingDirectory).toBe('.');
+  expect(calls[2]).toMatchObject({ selection: { workingDirectory: '.' } });
   await user.type(screen.getByLabelText('Compose project name'), '2');
   expect(review.current).toBeNull();
   expect(screen.queryByText('web · /data')).not.toBeInTheDocument();
@@ -71,8 +77,13 @@ it('shows source changes separately from deployment and sends a versioned offlin
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', () =>
       HttpResponse.json({
-        selection: project,
+        selection: { ...project, workingDirectory: '.' },
         changedFiles: ['.env'],
+        bindChanges: [
+          { service: 'web', target: '/data', kind: 'Replaced' },
+          { service: 'web', target: '/uploads', kind: 'SourceChanged' },
+          { service: 'db', target: '/cache', kind: 'Removed' },
+        ],
         bindSourcesChanged: true,
         automaticMembership: false,
         deploymentAuthorized: false,
@@ -93,6 +104,10 @@ it('shows source changes separately from deployment and sends a versioned offlin
   await screen.findByRole('heading', { name: 'Last manual review' });
   expect(screen.getByText('.env')).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['getStack', { stackId: 's1' }] });
+  expect(screen.getByText('Working directory · Project root (.)')).toBeInTheDocument();
+  expect(screen.getByText('web · /uploads · Source path changed')).toBeInTheDocument();
+  expect(screen.getByText('db · /cache · Bind removed')).toBeInTheDocument();
+  expect(screen.getByText('web · /data · Source or parent replaced')).toBeInTheDocument();
   expect(screen.getByText('A bind source or parent was replaced')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Stop managing' }));
   const remove = screen.getByRole('button', { name: 'Remove link' });

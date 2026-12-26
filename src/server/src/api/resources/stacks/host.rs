@@ -83,6 +83,7 @@ pub struct HostSelection {
     pub project_directory: String,
     pub project_name: String,
     pub compose_paths: Vec<String>,
+    /// Omit for the first Compose file's parent. Use "." for the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<String>,
     pub profiles: Vec<String>,
@@ -117,6 +118,8 @@ pub struct HostComparisonView {
     pub binds: Vec<HostBindView>,
     pub selection: HostSelection,
     pub changed_files: Vec<String>,
+    #[schema(value_type = Vec<crate::api::resources::schema_models::stacks::HostBindChangeSchema>)]
+    pub bind_changes: Vec<citadel_stacks::host::BindChange>,
     pub bind_sources_changed: bool,
     pub automatic_membership: bool,
     pub deployment_authorized: bool,

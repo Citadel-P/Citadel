@@ -250,6 +250,7 @@ async fn review(
         Json(HostComparisonView {
             selection: comparison.selection.into(),
             changed_files: comparison.changed,
+            bind_changes: comparison.bind_changes,
             bind_sources_changed: comparison.bind_sources_changed,
             binds: effective_binds(comparison.binds),
             automatic_membership: false,

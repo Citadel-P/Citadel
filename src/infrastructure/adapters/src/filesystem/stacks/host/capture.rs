@@ -34,6 +34,15 @@ fn stamp(s: &Metadata) -> String {
     )
 }
 
+// The base can be independent of every selected input. An absent optional
+// .env does not establish that its working directory exists and is safe.
+fn check_base(project: &File, selection: &HostSpec) -> std::io::Result<()> {
+    if !selection.base().is_empty() {
+        beneath(project, selection.base(), OFlags::PATH | OFlags::DIRECTORY)?;
+    }
+    Ok(())
+}
+
 fn read_input(
     dir: &File,
     path: &str,
@@ -260,7 +269,12 @@ impl Root {
     ) -> Result<SourceState, StackError> {
         let selection = &baseline.selection;
         selection.validate()?;
-        if self.id != selection.root_id || self.mapping != baseline.mapping {
+        if self.id != selection.root_id
+            || self
+                .checked_mapping(&selection.project_directory, &baseline.mapping)
+                .is_err()
+            || !self.base_allowed(&selection.project_directory, selection.base())
+        {
             return Ok(SourceState::Unavailable);
         }
         let mut last = None;
@@ -270,61 +284,105 @@ impl Root {
             if identity(&dir)? != baseline.tree {
                 return Ok(SourceState::Unavailable);
             }
+            if let Err(error) = check_base(&dir, selection) {
+                return Ok(if error.kind() == std::io::ErrorKind::NotFound {
+                    SourceState::Missing
+                } else {
+                    SourceState::AccessDenied
+                });
+            }
             let mut compose = 4 * MIB;
-            let mut budget = 12 * MIB;
             let mut state = SourceState::Unchanged;
             let mut observed = vec![];
             let mut services = 0;
             let mut deps = Dependencies::new();
             let mut mounts = Declarations::default();
-            for approved in &baseline.inputs {
+            let allowed = |path: &str| self.source_allowed(&selection.project_directory, path);
+
+            // Parse the approved documents before consulting any previously
+            // referenced files. A retired dependency is no longer an input.
+            for approved in baseline.inputs.iter().filter(|i| i.role == "compose") {
                 if cancel.is_cancelled() {
                     return Err(StackError::Cancelled);
                 }
-                let is_compose = approved.role == "compose";
-                let mut remaining = if is_compose {
-                    compose.min(budget)
-                } else {
-                    budget
+                if !allowed(&approved.path) {
+                    return Ok(SourceState::AccessDenied);
+                }
+                let Ok(input) = read_input(&dir, &approved.path, "compose", true, &mut compose)
+                else {
+                    return Ok(SourceState::AccessDenied);
                 };
-                let input =
-                    match read_input(&dir, &approved.path, &approved.role, true, &mut remaining) {
-                        Ok(input) => input,
-                        Err(_) => return Ok(SourceState::AccessDenied),
-                    };
-                if let Some(text) = &input.contents {
-                    budget -= text.len() as u64;
-                    if is_compose {
-                        compose -= text.len() as u64;
-                        match document(text, selection.base(), &mut deps, &mut mounts) {
-                            Ok(count) => services += count,
-                            Err(_) => state = SourceState::Invalid,
-                        }
-                    } else if approved.role == "label_file"
-                        && text.lines().any(|line| labels(line).is_err())
-                    {
-                        state = SourceState::Invalid;
-                    }
-                } else if !approved.optional {
-                    state = SourceState::Missing;
+                match input.contents.as_deref() {
+                    None => state = SourceState::Missing,
+                    Some(text) => match document(text, selection.base(), &mut deps, &mut mounts) {
+                        Ok(count) => services += count,
+                        Err(_) if state != SourceState::Missing => state = SourceState::Invalid,
+                        Err(_) => (),
+                    },
                 }
                 if input.contents != approved.contents && state == SourceState::Unchanged {
                     state = SourceState::Changed;
                 }
                 observed.push(input);
             }
+            let env = selection.project_env();
+            if state != SourceState::Missing
+                && self
+                    .validate_graph(selection, services, &env, &deps)
+                    .is_err()
+            {
+                state = SourceState::Invalid;
+            }
+            if matches!(state, SourceState::Unchanged | SourceState::Changed) {
+                let mut budget = 8 * MIB + compose;
+                for approved in baseline.inputs.iter().filter(|i| i.role != "compose") {
+                    if cancel.is_cancelled() {
+                        return Err(StackError::Cancelled);
+                    }
+                    // Intersect by role as well as path. New references are
+                    // changes to the YAML, never instructions to read a file.
+                    let required = if approved.role == "project" && env.contains(&approved.path) {
+                        selection.env_mode == HostEnvMode::Explicit
+                    } else if let Some((role, optional)) = deps.get(&approved.path)
+                        && *role == approved.role
+                    {
+                        !optional
+                    } else {
+                        if state == SourceState::Unchanged {
+                            state = SourceState::Changed;
+                        }
+                        continue;
+                    };
+                    if !allowed(&approved.path) {
+                        return Ok(SourceState::AccessDenied);
+                    }
+                    let Ok(input) =
+                        read_input(&dir, &approved.path, &approved.role, true, &mut budget)
+                    else {
+                        return Ok(SourceState::AccessDenied);
+                    };
+                    if required && input.contents.is_none() {
+                        state = SourceState::Missing;
+                    } else if state != SourceState::Missing
+                        && approved.role == "label_file"
+                        && input
+                            .contents
+                            .as_deref()
+                            .is_some_and(|text| text.lines().any(|line| labels(line).is_err()))
+                    {
+                        state = SourceState::Invalid;
+                    } else if state == SourceState::Unchanged && input.contents != approved.contents
+                    {
+                        state = SourceState::Changed;
+                    }
+                    observed.push(input);
+                }
+            }
             self.check()?;
             if identity(&self.project(&selection.project_directory)?)? != baseline.tree {
                 return Ok(SourceState::Unavailable);
             }
             if last.as_ref() == Some(&observed) {
-                if state != SourceState::Missing
-                    && self
-                        .validate_graph(selection, services, &selection.project_env(), &deps)
-                        .is_err()
-                {
-                    return Ok(SourceState::Invalid);
-                }
                 return Ok(state);
             }
             last = Some(observed);
@@ -342,20 +400,25 @@ impl Root {
         if self.id != s.root_id {
             return Err(denied());
         }
+        let (mapping, verified_project_mapping) = match link {
+            Some(link) => (
+                link.mapping.clone(),
+                self.checked_mapping(&s.project_directory, &link.mapping)?,
+            ),
+            None => (self.project_mapping(&s.project_directory)?, None),
+        };
         let mut last = None;
         for _ in 0..3 {
             self.check()?;
             let dir = self.project(&s.project_directory)?;
             let tree = identity(&dir)?;
-            if link.is_some_and(|link| link.mapping != self.mapping || link.tree != tree) {
+            if link.is_some_and(|link| link.tree != tree) {
                 return Err(StackError::ProjectIdentityChanged);
             }
-            if !s.base().is_empty() {
-                if !self.base_allowed(&s.project_directory, s.base()) {
-                    return Err(unsupported("data and working directory overlap"));
-                }
-                beneath(&dir, s.base(), OFlags::PATH | OFlags::DIRECTORY).map_err(|_| denied())?;
+            if !self.base_allowed(&s.project_directory, s.base()) {
+                return Err(unsupported("data and working directory overlap"));
             }
+            check_base(&dir, s).map_err(|_| denied())?;
             let mut compose = 4 * MIB;
             let mut inputs = vec![];
             let mut deps = Dependencies::new();
@@ -422,7 +485,8 @@ impl Root {
             let captured = Capture {
                 binds,
                 tree,
-                mapping: self.mapping.clone(),
+                mapping: mapping.clone(),
+                verified_project_mapping: verified_project_mapping.clone(),
                 selection: s.clone(),
                 inputs,
             };

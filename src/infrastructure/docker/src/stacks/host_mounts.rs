@@ -26,7 +26,8 @@ pub struct Bind {
     pub source: String,
     pub target: String,
     pub read_only: bool,
-    /// None means the operator omitted the setting in long syntax.
+    /// None means a long mount without a bind block. With a block,
+    /// Compose defaults an omitted create_host_path to true.
     pub creation: Option<bool>,
     pub effective: bool,
 }
@@ -317,7 +318,9 @@ impl Declarations {
                     source: m.source.unwrap_or_default().replace("$$", "$"),
                     target: m.target.replace("$$", "$"),
                     read_only: m.read_only,
-                    creation,
+                    // OptOut serialization omits true inside an empty block.
+                    // Preserve a completely absent block as a separate case.
+                    creation: creation.or(m.bind.map(|_| true)),
                     effective,
                 })
             })
@@ -375,6 +378,24 @@ mod tests {
         ro["read_only"] = json!(true);
         assert_eq!(check(&ro, &json!("./data:/data:ro")).unwrap(), Some(true));
         assert!(check(&ro, &short).is_err());
+    }
+
+    #[test]
+    fn review_distinguishes_an_empty_bind_block_from_an_absent_block() {
+        let mut raw = json!({"type":"bind", "source":"./data", "target":"/data"});
+        for expected in [None, Some(true)] {
+            if expected.is_some() {
+                raw["bind"] = json!({});
+            }
+            let mut declarations = Declarations::default();
+            declarations.file(None).unwrap();
+            declarations
+                .service("web", &serde_yaml_ng::to_value([&raw]).unwrap())
+                .unwrap();
+            let services = json!({"entry0":{"volumes":[raw]}, "service_web":{"volumes":[raw]}});
+            let binds = declarations.verify(&services).unwrap();
+            assert_eq!(binds[0].creation, expected);
+        }
     }
 
     #[test]

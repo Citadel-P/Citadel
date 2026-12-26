@@ -34,6 +34,10 @@ pub struct DirectoryPage {
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct Capture {
     pub binds: Vec<BindEvidence>,
+    /// Only returned by a manual reader that verified the entire original
+    /// root policy. Never restore this proof from persisted input.
+    #[serde(skip)]
+    pub verified_project_mapping: Option<String>,
     pub tree: String,
     pub mapping: String,
     pub selection: HostSpec,
@@ -112,6 +116,7 @@ pub struct HostSourceAccess {
 }
 
 pub struct Comparison {
+    pub bind_changes: Vec<super::BindChange>,
     pub bind_sources_changed: bool,
     pub binds: Vec<BindEvidence>,
     pub status_changed: bool,

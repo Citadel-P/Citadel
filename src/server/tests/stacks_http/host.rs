@@ -35,19 +35,34 @@ impl HostRuntime for CompletingStackRuntime {
         &'a self,
         _: &'a Target,
         selection: &'a HostSpec,
-        _: bool,
+        require_empty: bool,
         _: CancellationToken,
     ) -> SourceResult<'a, Capture> {
         Box::pin(async move {
             Ok(Capture {
-                binds: vec![],
+                verified_project_mapping: None,
+                binds: vec![citadel_stacks::host::BindEvidence {
+                    service: "web".into(),
+                    target: "/data".into(),
+                    source: if require_empty {
+                        "private-original"
+                    } else {
+                        "private-changed"
+                    }
+                    .into(),
+                    directory: true,
+                    read_only: false,
+                    creation: Some(true),
+                    identities: vec!["private-identity".into()],
+                    effective: true,
+                }],
                 selection: selection.clone(),
                 tree: "project".into(),
                 mapping: "root".into(),
                 inputs: vec![Input {
                     optional: false,
                     role: "compose".into(),
-                    path: "compose.yaml".into(),
+                    path: selection.compose_paths[0].clone(),
                     identity: "1:2".into(),
                     contents: Some("private-canary".into()),
                 }],
@@ -99,7 +114,7 @@ pub(super) async fn verify(
         .bind(platform).bind(format!("host-{platform}")).bind(format!("platform-{platform}"))
         .bind(json!({"$type":"Docker","daemonId":platform})).execute(pool).await.unwrap();
     let route = format!("/api/v1/platforms/{platform}/host-stack-projects");
-    let selection = json!({"$type":"Host","projectName":"family_photos","rootId":"apps","projectDirectory":"photos","composePaths":["compose.yaml"],"envMode":"Default"});
+    let selection = json!({"$type":"Host","projectName":"family_photos","rootId":"apps","projectDirectory":"photos","composePaths":["deploy/compose.yaml"],"workingDirectory":".","envMode":"Default"});
     let review = json!({"rootId":"apps","selection":selection});
     assert_eq!(
         request(
@@ -157,8 +172,19 @@ pub(super) async fn verify(
     assert_eq!(response.status(), StatusCode::OK);
     let comparison = response_json(response).await;
     assert_eq!(comparison["selection"]["projectDirectory"], "photos");
+    assert_eq!(comparison["selection"]["workingDirectory"], ".");
+    assert_eq!(
+        comparison["selection"]["composePaths"],
+        json!(["deploy/compose.yaml"])
+    );
     assert_eq!(comparison["changedFiles"], json!([]));
     assert_eq!(comparison["bindSourcesChanged"], false);
+    assert_eq!(
+        comparison["bindChanges"],
+        json!([{"service":"web","target":"/data","kind":"SourceChanged"}])
+    );
+    assert!(!comparison.to_string().contains("private-"));
+    assert!(!preview.to_string().contains("private-"));
     assert!(!comparison.to_string().contains("private-canary"));
     sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
         .bind(platform)

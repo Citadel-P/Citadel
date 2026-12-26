@@ -77,39 +77,6 @@ fn open_root(path: &Path) -> Result<File, StackError> {
     .map_err(|_| denied())
 }
 
-// Only native Linux with a verifiable local daemon is eligible. A Unix socket
-// forwarded by another process or a different mount namespace is insufficient.
-pub(crate) fn verify_socket(path: &Path) -> Result<String, StackError> {
-    use rustix::net::{
-        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with,
-    };
-    let address = SocketAddrUnix::new(path).map_err(|_| denied())?;
-    let socket = socket_with(
-        AddressFamily::UNIX,
-        SocketType::STREAM,
-        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
-        None,
-    )
-    .map_err(|_| denied())?;
-    connect(&socket, &address).map_err(|_| denied())?;
-    let peer = rustix::net::sockopt::socket_peercred(&socket).map_err(|_| denied())?;
-    let process = format!("/proc/{}", peer.pid.as_raw_nonzero());
-    let ns = std::fs::read_link(format!("{process}/ns/mnt")).map_err(|_| denied())?;
-    let exe = std::fs::read_link(format!("{process}/exe")).map_err(|_| denied())?;
-    if ns != std::fs::read_link("/proc/self/ns/mnt").map_err(|_| denied())?
-        || exe.file_name() != Some(std::ffi::OsStr::new("dockerd"))
-    {
-        return Err(denied());
-    }
-    let metadata = std::fs::metadata(path).map_err(|_| denied())?;
-    Ok(format!(
-        "{}:{}:{}",
-        metadata.dev(),
-        metadata.ino(),
-        peer.pid.as_raw_nonzero()
-    ))
-}
-
 impl Roots {
     pub(crate) fn load(docker_data: &Path) -> Result<Self, StackError> {
         let Some(value) = std::env::var_os("CITADEL_STACK_HOST_ROOTS") else {

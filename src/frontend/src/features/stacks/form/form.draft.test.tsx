@@ -10,7 +10,8 @@ import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
 const live = { version: 12, loading: false, saving: false };
-const reader = { active: false, reveal: false, rootsUnavailable: false };
+const reader = { active: false, reveal: false, rootErrorStatus: 0 };
+const retryRoots = vi.hoisted(() => vi.fn());
 const savePrivate = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
@@ -63,7 +64,12 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
       listPlatforms: {
         platforms: [
           { id: '019f0000-0000-7000-8000-000000000010', name: 'Production Swarm', type: PlatformType.DockerSwarm },
-          { id: '019f0000-0000-7000-8000-000000000011', name: 'Local Docker', type: PlatformType.Docker },
+          {
+            id: '019f0000-0000-7000-8000-000000000011',
+            name: 'Local Docker',
+            type: PlatformType.Docker,
+            connectorType: 'Local',
+          },
         ],
       },
       getHostStackRoots: [{ id: 'apps', canLink: true, canEdit: false, canDeploy: false }],
@@ -74,7 +80,12 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
     return {
       data: data ? { data } : undefined,
       isFetching: false,
-      isError: key === 'getHostStackRoots' && reader.rootsUnavailable,
+      refetch: key === 'getHostStackRoots' ? retryRoots : undefined,
+      isError: key === 'getHostStackRoots' && reader.rootErrorStatus !== 0,
+      error:
+        key === 'getHostStackRoots' && reader.rootErrorStatus
+          ? { status: reader.rootErrorStatus, error: { detail: 'Check the Local Docker socket.' } }
+          : null,
     };
   },
 }));
@@ -724,6 +735,31 @@ it.each([false, true])('lets a reader browse configs with Reveal permission %s',
   }
 });
 
+it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', async (status) => {
+  reader.rootErrorStatus = status;
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    if (status === 409) {
+      expect(screen.getByText('Check the Local Docker socket.')).toBeVisible();
+      const retry = screen.getByRole('button', { name: 'Retry Host discovery' });
+      expect(retry).toHaveAttribute('type', 'button');
+      retryRoots.mockClear();
+      await user.click(retry);
+      expect(retryRoots).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.queryByRole('button', { name: 'Retry Host discovery' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Host sources unavailable')).not.toBeInTheDocument();
+      expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    expect(screen.queryByRole('option', { name: /Host/ })).not.toBeInTheDocument();
+  } finally {
+    reader.rootErrorStatus = 0;
+  }
+});
+
 it('discards Host input when the root refresh fails with cached roots', async () => {
   const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
   await user.click(screen.getByRole('combobox', { name: 'Platform' }));
@@ -733,12 +769,13 @@ it('discards Host input when the root refresh fails with cached roots', async ()
   await user.type(screen.getByLabelText('Project directory'), 'photos');
   const name = screen.getByPlaceholderText('stack-name');
   try {
-    reader.rootsUnavailable = true;
+    reader.rootErrorStatus = 409;
     fireEvent.change(name, { target: { value: 'family' } });
+    expect(screen.getByText('Check the Local Docker socket.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Project directory')).not.toBeInTheDocument();
-    expect(screen.getByText('No eligible Host sources on this Platform.')).toBeInTheDocument();
+    expect(screen.queryByText('No eligible Host sources on this Platform.')).not.toBeInTheDocument();
   } finally {
-    reader.rootsUnavailable = false;
+    reader.rootErrorStatus = 0;
   }
   fireEvent.change(name, { target: { value: 'family2' } });
   expect(screen.getByLabelText('Project directory')).toHaveValue('');
