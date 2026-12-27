@@ -4,8 +4,10 @@ use super::{Read, Reply};
 use citadel_contracts::citadel::stacks::v1::{
     HostSourceAction as Action, HostSourceRequest, HostSourceResponse,
 };
-use citadel_stacks::StackError;
+use citadel_stacks::{StackError, host::HostDirectory};
 use uuid::Uuid;
+
+pub(super) const VERSION: u32 = 2;
 
 // Leave space for the request, command, routing and transport envelopes.
 pub const MAX_HOST_PAYLOAD: usize = 15 * 1024 * 1024;
@@ -38,8 +40,10 @@ impl Read {
         platform: Uuid,
         daemon: &str,
         session: &str,
+        directories: &[HostDirectory],
     ) -> Result<HostSourceRequest, StackError> {
-        let selection = serde_json::to_vec(self).map_err(|_| StackError::Forbidden)?;
+        let selection =
+            serde_json::to_vec(&(self, directories)).map_err(|_| StackError::Forbidden)?;
         if selection.len() > MAX_HOST_PAYLOAD
             || daemon.is_empty()
             || daemon.len() > 256
@@ -49,7 +53,7 @@ impl Read {
             return Err(StackError::Forbidden);
         }
         Ok(HostSourceRequest {
-            version: 1,
+            version: VERSION,
             action: self.action() as i32,
             request_id: Uuid::now_v7().to_string(),
             platform_id: platform.to_string(),
@@ -63,8 +67,8 @@ impl Read {
         request: &HostSourceRequest,
         platform: Uuid,
         session: &str,
-    ) -> Result<Self, StackError> {
-        if request.version != 1
+    ) -> Result<(Self, Vec<HostDirectory>), StackError> {
+        if request.version != VERSION
             || request.action == 0
             || request.selection.len() > MAX_HOST_PAYLOAD
             || platform.is_nil()
@@ -78,12 +82,15 @@ impl Read {
         {
             return Err(StackError::Forbidden);
         }
-        let read: Self =
+        let (read, directories): (Self, Vec<HostDirectory>) =
             serde_json::from_slice(&request.selection).map_err(|_| StackError::Forbidden)?;
-        if request.action != read.action() as i32 {
+        if request.action != read.action() as i32
+            || directories.len() > 32
+            || (!matches!(read, Self::Roots) && directories.iter().any(|d| d.identity.is_none()))
+        {
             return Err(StackError::Forbidden);
         }
-        Ok(read)
+        Ok((read, directories))
     }
 }
 
@@ -97,7 +104,7 @@ impl Reply {
             return Err(StackError::Forbidden);
         }
         Ok(HostSourceResponse {
-            version: 1,
+            version: VERSION,
             action: request.action,
             request_id: request.request_id,
             session_id: request.session_id,
@@ -111,7 +118,7 @@ impl Reply {
         request: &str,
         session: &str,
     ) -> Result<Self, StackError> {
-        if response.version != 1
+        if response.version != VERSION
             || response.action != action
             || action == 0
             || response.request_id != request
@@ -146,19 +153,45 @@ impl Reply {
 mod tests {
     use super::*;
     #[test]
+    fn host_directories_need_a_verified_identity_for_project_reads() {
+        let platform = Uuid::now_v7();
+        for session in ["", "edge-session"] {
+            let mut directory = HostDirectory {
+                approval: Uuid::now_v7(),
+                id: "apps".into(),
+                path: "/opt/stacks".into(),
+                identity: None,
+            };
+            let request = |op: Read, entry: &HostDirectory| {
+                let wire = op
+                    .to_request(platform, "engine", session, std::slice::from_ref(entry))
+                    .unwrap();
+                Read::from_request(&wire, platform, session).map(|(_, roots)| roots)
+            };
+            let discover = || Read::Discover {
+                root: "apps".into(),
+            };
+            assert!(request(Read::Roots, &directory).unwrap() == [directory.clone()]);
+            assert!(request(discover(), &directory).is_err());
+            directory.identity = Some("1:2".into());
+            assert!(request(discover(), &directory).unwrap() == [directory]);
+        }
+    }
+
+    #[test]
     fn host_read_requires_version_operation_target_and_live_session() {
         let platform = Uuid::now_v7();
         let request = Read::Roots
-            .to_request(platform, "local", "session-a")
+            .to_request(platform, "local", "session-a", &[])
             .unwrap();
         assert!(Read::from_request(&request, platform, "session-a").is_ok());
         assert!(Read::from_request(&request, platform, "session-b").is_err());
         assert!(Read::from_request(&request, Uuid::now_v7(), "session-a").is_err());
         for (version, action) in [
             (0, request.action),
-            (2, request.action),
-            (1, 0),
-            (1, Action::Review as i32),
+            (1, request.action),
+            (VERSION, 0),
+            (VERSION, Action::Review as i32),
         ] {
             let changed = HostSourceRequest {
                 version,
@@ -168,6 +201,7 @@ mod tests {
             assert!(Read::from_request(&changed, platform, "session-a").is_err());
         }
         let result = Reply::Roots(vec![citadel_stacks::host::HostRoot {
+            identity: None,
             id: "apps".into(),
             can_render: true,
             writable: false,

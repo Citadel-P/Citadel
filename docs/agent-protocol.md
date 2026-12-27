@@ -113,6 +113,13 @@ binds each mutation challenge to the authenticated socket that opened it.
 Reconnecting with the same enrollment cannot resume that challenge. Build-only and Swarm-node profiles
 cannot use these operations. There is no fallback to managed Apply.
 
+Host payload version 2 pairs the read or mutation with Core's approved
+read-only directories for this Platform and daemon. Only a Roots probe can
+carry a candidate without a verified directory identity. The executor checks
+the host mapping and identity on use. A linked operation carries only its
+directory and the mutation digest covers the directory as well as the plan.
+Installed roots and data grants remain local to the executor.
+
 `ReadHostSource` uses Edge command 135. The action, platform, daemon,
 session and request identity must match. Project inspection distinguishes
 ordinary review, verification of running effects and administrator mapping

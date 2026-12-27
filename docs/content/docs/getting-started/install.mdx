@@ -106,24 +106,17 @@ For HTTPS, continue below.
 
 ### Optional Host source mapping
 
-For [Host sources](/resources/stacks/host), keep the installation's
-read-only `/host` mount and give the Core process read access only to
-the selected project tree. For a root at `/srv/compose`, use this
-environment entry on the Core service.
+Keep the installation's read-only `/host` mount. As an administrator, open
+**Add Stack → Host files**, enter the parent directory on the Docker host
+and choose **Add directory**. For `/srv/compose/photos/compose.yaml`, enter
+`/srv/compose`. [Read-only discovery](/resources/stacks/host) takes effect
+immediately. If Citadel cannot verify the local Docker socket and host
+mount, check the installation. Do not enable host PID mode or add privileges
+to make the check pass.
 
-```yaml
-environment:
-  CITADEL_STACK_HOST_ROOTS: '[{"id":"apps","hostPath":"/srv/compose","executorPath":"/host/srv/compose","access":"read"}]'
-```
-
-Verify the mapping with **Find projects**. Leave the feature unconfigured
-if the process cannot validate its local Docker socket and host mount.
-Do not enable host PID mode or add privileges to make the check pass.
-
-For installations with the Host editor, use a dedicated writable mapping
-instead of the read-only example above. Keep the existing read-only
-`/:/host` mount and socket. Add only this bind to the executor service and
-replace the root setting.
+For editing, configure a dedicated writable mapping before linking the
+stack. Keep the existing read-only `/:/host` mount and socket. Add the
+following bind and environment setting to the executor service.
 
 ```yaml
 volumes:

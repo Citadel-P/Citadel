@@ -59,11 +59,13 @@ it('binds a one-use review to the selection and clears it after an edit', async 
     <HostSelectionField
       platformId="local"
       roots={['apps']}
+      directories={[{ id: 'approval', rootId: 'apps', path: '/opt/stacks' }]}
       onReview={(value) => {
         review.current = value;
       }}
     />,
   );
+  expect(screen.getByText('/opt/stacks')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Find projects' }));
   await user.click(await screen.findByRole('button', { name: /photos/ }));
   await user.click(screen.getByRole('button', { name: 'Review selection' }));

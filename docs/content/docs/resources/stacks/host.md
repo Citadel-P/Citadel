@@ -15,43 +15,50 @@ choose **Import Stack → Host files** on the unmanaged Compose project. See the
 
 ## Enable a source root
 
-Open **Platforms → Config → Host Compose directories** on a Linux Standalone
-platform. Select **View setup instructions** and choose the containerized or
-native example for Core, Direct Agent or Edge Agent. If your browser blocks
-automatic copying, Citadel selects the example so you can copy it manually.
-For a Local platform, configure Core. For a remote platform, configure the
-Agent on the Docker host.
+As an administrator, open Citadel locally or over HTTPS and select a Linux
+Standalone platform.
 
-Use the existing parent directory of your projects. For example, if the file is
-`/home/alex/docker/photos/compose.yaml`, authorize `/home/alex/docker` and select
-`photos` as the project. Each immediate child is a separate project.
-The examples below use `/srv/compose` as another possible parent.
+1. Go to **Stacks → Add Stack → Host files** or **Platforms → Config → Host
+   Compose directories**.
+2. Enter the parent directory on the Docker host. For
+   `/home/alex/docker/photos/compose.yaml`, enter `/home/alex/docker`.
+3. Select **Add directory**. Citadel checks the directory and makes it
+   available immediately. In Add Stack, select **Find projects** and
+   choose **photos**. If several directories are available, choose one first.
 
-Set `CITADEL_STACK_HOST_ROOTS` on the executor. The UI shows directory IDs,
-effective access and Compose availability. Only the executor configuration
-can grant access to new directories. Access defaults to `read` when omitted.
-You can configure up to 32 directories with distinct IDs and non-overlapping
-paths. Keep credentials, Docker data, Core storage, keys, journals and backup
-directories outside them. Anyone with discovery access can list projects
-under each configured ID.
+The directory stays available after restart. You can use any eligible
+directory. Citadel assigns an ID such as **apps**. People with discovery
+permission and a qualifying connection can list projects under that ID.
+Choose a dedicated folder and keep private files outside it.
 
-For example, set this environment variable on the native Core process
-and restart Core.
+Use **Add another directory** in Platform Config for more projects.
+**Remove directory** revokes discovery without changing files or workloads.
+Stop managing any linked stacks first. If a folder is replaced, Citadel
+marks it unavailable until you verify the location and add it again.
 
-```sh
-export CITADEL_STACK_HOST_ROOTS='[{"id":"apps","hostPath":"/srv/compose","executorPath":"/srv/compose","access":"read"}]'
-```
+Directories added here are read-only. **Files only** means Citadel can
+link and monitor files but could not verify the Compose plugin.
+[Bind mounts](#keep-application-data-separate), [file editing](#edit-a-selected-file)
+and deployments each require separate approval or configuration.
 
-For a containerized Core or Agent with the read-only `/:/host:ro` mount,
-the following raw environment file entry allows two directories.
+### Installation settings
+
+For automated installs, you can still define directories on Core for Local
+or on the Agent for Direct and Edge. Keep the read-only `/:/host:ro` mount
+when using Docker. For example, the following environment setting adds
+a read-only directory.
 
 ```text
-CITADEL_STACK_HOST_ROOTS=[{"id":"personal","hostPath":"/home/alex/docker","executorPath":"/host/home/alex/docker","access":"read"},{"id":"apps","hostPath":"/opt/stacks","executorPath":"/host/opt/stacks","access":"read"}]
+CITADEL_STACK_HOST_ROOTS=[{"id":"apps","hostPath":"/home/alex/docker"}]
 ```
 
-Recreate the container after updating its environment. Choose **Check again**
-in Config. **Files only** means you can link and monitor files, but the
-executor could not verify the Compose plugin.
+Changes to the environment take effect when the service starts with the
+new settings. Manage these entries through the installation. Across both
+methods, use up to 32 distinct IDs and non-overlapping directories. If an
+installation setting reuses an approved ID, both mappings for that ID stay
+unavailable until you resolve the conflict. If you
+need data grants or editing, configure the directory at installation before
+linking the stack. Remove any unused approval for that directory first.
 
 Use absolute paths to dedicated directories. Whole homes, system trees such
 as `/etc`, `/var`, `/root` and `/run`, hidden directories, symbolic links,
@@ -62,7 +69,9 @@ For example, you can configure `/mnt/storage/compose`. A project cannot
 cross another mount inside the configured directory. A missing or invalid
 mapping blocks discovery until you fix the configuration.
 
-Omitting the variable disables discovery. Use matching paths for native Core.
+For a read-only directory,
+Citadel resolves the path automatically. An explicit `executorPath` still
+selects a specific mapping. Writable directories require it.
 Core supports a Unix socket opened by Docker or passed to it by systemd.
 Core checks the daemon ID, Docker data root and the process that answers
 the versioned Docker information request before and after each read. If Add Stack reports a verification error,
@@ -84,7 +93,7 @@ mount namespace. It supports source reads, a first deployment and a no-op
 with preloaded images. Access to a socket in another namespace is insufficient.
 
 For a containerized executor keep the existing `/host` mount read-only.
-Use `/host/srv/compose` as the executor path for `/srv/compose`. The process
+Citadel checks `/srv/compose` through `/host/srv/compose` by default. The process
 must be able to verify its own running container, the local socket, the
 daemon and the effective mount flags. A directory with the right name
 alone cannot establish that mapping. The executor reads the host mount
@@ -97,14 +106,14 @@ storage after restart. A different executor image, Docker data root, host
 mount, directory identity, projection or access mode requires mapping review.
 Revoke existing decisions and review the new mapping before reapproving it.
 Review the IDs separately if a whole project changed while disconnected.
-Configure a Direct or Edge root on the Agent. It must connect over TLS.
+Direct and Edge Agents check the path on their own host and must connect over TLS.
 Build-only and Swarm-node Agents cannot act on Host sources.
 
 ## Connect to Core
 
 With a human account and discovery permission, you can see directory IDs,
 access modes, Compose availability and setup instructions over direct HTTP.
-Browsing projects, reading files, linking and deploying require HTTPS or a
+Adding directories, browsing projects, reading files, linking and deploying require HTTPS or a
 local connection. Source permissions are separate from regular Stack access.
 
 - **Local Core** — Open Citadel on `localhost` or `127.0.0.1` using the
@@ -123,6 +132,7 @@ local connection. Source permissions are separate from regular Stack access.
 
 | Action | Required access |
 | --- | --- |
+| Add or remove a directory | Administrator with discovery and management rights |
 | Discover or preview | Platform Read with HostStackSources and type-wide Stack Create |
 | Link or import | Discovery rights and Platform Write with ManageHostStackSources |
 | Compare | Stack Read and Platform Read with HostStackSources |
@@ -143,7 +153,7 @@ see the source status. **Review changes** and **Stop managing** each require the
 Platform grant from the table above.
 
 1. Open **Stacks → Add Stack**, select a Linux Standalone Platform and name the Stack.
-2. Select **Host files**, choose the root and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
+2. Select **Host files**, choose a directory if needed and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
 3. Enter the exact Compose project name. This is the name you would pass to `docker compose -p`. Enter one project-relative YAML path per line, in the order you would pass `-f`. Include overrides explicitly.
 4. Choose the working directory and profiles. Leave the directory blank for the first Compose file's parent or enter `.` for the project root. **Default** tracks the working directory's `.env`, including absence. **Selected files** tracks the listed files in order. **None** skips project environment files. Service `env_file` inputs are tracked separately.
 5. Click **Review selection** and save within five minutes. Changing the selection, editing a file or changing the credential requires a fresh review.
@@ -228,7 +238,7 @@ configuration before linking.
 
 ```sh
 export CITADEL_STACK_HOST_ROOTS='[{
-  "id":"apps", "hostPath":"/srv/compose", "executorPath":"/srv/compose", "access":"read",
+  "id":"apps", "hostPath":"/srv/compose",
   "dataSources":[
     {"projectDirectory":"photos","path":"data","kind":"directory","access":"readWrite"},
     {"projectDirectory":"photos","path":"config.yml","kind":"file","access":"read"}
@@ -351,7 +361,7 @@ For a containerized executor, use a dedicated
 access to `readWrite`. Never grant write access to `/host`. Pre-create
 `/srv/compose/.citadel-recovery` on the same filesystem with mode `0700`
 and the executor as its owner. Native Core uses matching host and executor
-paths. Set the root access to `readWrite` and grant the same file permissions. The packaged Core process normally uses UID
+paths for `hostPath` and `executorPath`. Set the root access to `readWrite` and grant the same file permissions. The packaged Core process normally uses UID
 65532 and primary GID 0. Its entrypoint adds the socket group. It needs search and write access to the project directory
 and must own the existing file with the same group. Keep the journal
 outside projects and workload mounts. Refuse an edit if preserving the

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { PlatformConnectorType, PlatformStatus, PlatformType, type PlatformView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
@@ -13,106 +13,115 @@ const platform = {
 } as PlatformView;
 const url = `http://localhost/api/v1/platforms/${platform.id}/host-stack-roots`;
 
-it.each([
-  [PlatformConnectorType.Agent, 'Direct Agent'],
-  [PlatformConnectorType.EdgeAgent, 'Edge Agent'],
-] as const)('shows setup for %s and refreshes the configured directories', async (connectorType, executor) => {
-  let configured = false;
+const input = () => screen.findByRole('textbox', { name: 'Parent directory on the Docker host' });
+const approval = { id: '019fffff-0000-7000-8000-000000000022', rootId: 'apps', path: '/home/alex/my stacks' };
+const root = { id: 'apps', canRender: true, canLink: true, writable: false, canEdit: false };
+const empty = { roots: [], managedDirectories: [], canManageDirectories: true, requiresSecureConnection: false };
+const listing = { ...empty, roots: [root], managedDirectories: [approval] };
+
+it.each([PlatformConnectorType.Local, PlatformConnectorType.Agent, PlatformConnectorType.EdgeAgent])(
+  'adds and removes a read-only directory on %s using the current platform',
+  async (connectorType) => {
+    let configured = false;
+    const mutations: unknown[] = [];
+    server.use(
+      http.get(url, () => HttpResponse.json(configured ? listing : empty)),
+      http.post(url, async ({ request }) => {
+        mutations.push(await request.json());
+        configured = !configured;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderCitadel(<PlatformHostDirectories platform={{ ...platform, connectorType }} />);
+    const directory = await input();
+    expect(screen.queryByRole('group', { name: 'Installation' })).toBeNull();
+    expect(screen.queryByText(/CITADEL_STACK_HOST_ROOTS/)).toBeNull();
+    const add = screen.getByRole('button', { name: 'Add directory' });
+    expect(add).toBeDisabled();
+    await user.type(directory, approval.path + '/');
+    await user.click(add);
+    expect(await screen.findByText('Read-only')).toBeVisible();
+    expect(mutations).toEqual([{ action: 'Add', path: approval.path }]);
+    expect(screen.getByText(/my stacks/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Remove directory' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByRole('textbox'), 'apps');
+    await user.click(dialog.getByRole('button', { name: 'Remove directory' }));
+    expect(await input()).toHaveValue('');
+    expect(mutations[1]).toEqual({ action: 'Remove', id: approval.id });
+  },
+);
+
+it('keeps entered paths on verification failure and clears the error when corrected', async () => {
   server.use(
-    http.get(url, () =>
-      HttpResponse.json(
-        configured
-          ? [
-              { id: 'media-apps', canRender: true, canLink: true, writable: true, canEdit: false },
-              { id: 'reports', canRender: false, canLink: true, writable: false, canEdit: false },
-            ]
-          : [],
-      ),
-    ),
+    http.get(url, () => HttpResponse.json(empty)),
+    http.post(url, () => HttpResponse.json({ detail: 'Directory unavailable' }, { status: 409 })),
   );
-  const { user } = renderCitadel(<PlatformHostDirectories platform={{ ...platform, connectorType }} />);
-  expect(await screen.findByText('Setup required')).toBeVisible();
-  await user.click(screen.getByText('View setup instructions'));
-  expect(screen.getByRole('button', { name: 'Containerized ' + executor })).toHaveAttribute('aria-pressed', 'true');
-  await user.click(screen.getByRole('button', { name: 'Native ' + executor }));
-  expect(screen.getByText(/export CITADEL_STACK_HOST_ROOTS/)).toBeVisible();
-  configured = true;
-  await user.click(screen.getByRole('button', { name: 'Check again' }));
-  expect(await screen.findByText('media-apps')).toBeVisible();
-  expect(screen.getByText('reports')).toBeVisible();
-  expect(screen.getByText('Read/write')).toBeVisible();
-  expect(screen.getByText('Read-only')).toBeVisible();
-  expect(screen.getByText('Files only')).toBeVisible();
-  expect(screen.queryByText('Setup required')).toBeNull();
+  const { user } = renderCitadel(<PlatformHostDirectories platform={platform} />);
+  const field = await input();
+  await user.type(field, '/opt/apps{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Directory unavailable');
+  expect(field).toHaveValue('/opt/apps');
+  await user.clear(field);
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('shows directory IDs and setup help over HTTP without promising file access', async () => {
+it('limits HTTP to metadata and hides administrative paths and actions', async () => {
   server.use(
     http.get(url, () =>
-      HttpResponse.json([
-        { id: 'media-apps', requiresSecureConnection: true, canRender: false, writable: false, canLink: false },
-      ]),
+      HttpResponse.json({
+        ...listing,
+        requiresSecureConnection: true,
+        roots: [{ ...root, canLink: false, requiresSecureConnection: true }],
+      }),
     ),
   );
   renderCitadel(<PlatformHostDirectories platform={platform} />);
-  expect(await screen.findByText('media-apps')).toBeVisible();
+  expect(await screen.findByText('apps')).toBeVisible();
   expect(screen.getByText('Connect locally or use HTTPS to link files')).toBeVisible();
-  expect(screen.getByText('View setup instructions')).toBeVisible();
-  expect(screen.queryByText('Insufficient permissions')).toBeNull();
+  expect(screen.queryByText(/my stacks/)).toBeNull();
+  expect(screen.queryByText('Add another directory')).toBeNull();
   expect(screen.queryByText(/You can link and monitor files/)).toBeNull();
 });
 
-it('selects only the configuration for manual copying when HTTP has no clipboard API', async () => {
-  server.use(http.get(url, () => HttpResponse.json([])));
-  const { user } = renderCitadel(<PlatformHostDirectories platform={platform} />);
-  await user.click(await screen.findByText('View setup instructions'));
-  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')!;
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
-  try {
-    await user.click(screen.getByRole('button', { name: 'Copy directory configuration' }));
-    expect(screen.getByText(/Automatic copying is unavailable/)).toBeVisible();
-    expect(window.getSelection()?.toString()).toBe(screen.getByText(/^CITADEL_STACK_HOST_ROOTS=/).textContent);
-    await user.click(screen.getByRole('button', { name: 'Native Direct Agent' }));
-    expect(screen.queryByText(/Automatic copying is unavailable/)).toBeNull();
-  } finally {
-    Object.defineProperty(navigator, 'clipboard', original);
-  }
+it('does not present directory setup to a non-administrator with discovery rights', async () => {
+  server.use(http.get(url, () => HttpResponse.json({ ...empty, canManageDirectories: false })));
+  renderCitadel(<PlatformHostDirectories platform={platform} />);
+  expect(await screen.findByText(/Ask an administrator to add/)).toBeVisible();
+  expect(screen.queryByText('Add directory')).toBeNull();
 });
 
-it('offers manual copying after a denied clipboard write and clears the hint on retry', async () => {
-  server.use(http.get(url, () => HttpResponse.json([])));
-  const { user } = renderCitadel(<PlatformHostDirectories platform={platform} />);
-  await user.click(await screen.findByText('View setup instructions'));
-  await user.click(screen.getByRole('button', { name: 'Native Direct Agent' }));
-  const button = screen.getByRole('button', { name: 'Copy directory configuration' });
-  const example = screen.getByText(/^export CITADEL_STACK_HOST_ROOTS=/).textContent;
-  const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new DOMException('Denied'));
-  await user.click(button);
-  expect(await screen.findByText(/Automatic copying is unavailable/)).toBeVisible();
-  expect(window.getSelection()?.toString()).toBe(example);
-  await user.click(button);
-  expect(write).toHaveBeenLastCalledWith(example);
-  expect(screen.queryByText(/Automatic copying is unavailable/)).toBeNull();
+it('shows unavailable approvals for removal without allowing removal of installed roots', async () => {
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({ ...listing, roots: [{ ...root, id: 'installed', writable: true, canRender: false }] }),
+    ),
+  );
+  renderCitadel(<PlatformHostDirectories platform={platform} />);
+  expect(await screen.findByText('Unavailable')).toBeVisible();
+  expect(screen.getByText('installed')).toBeVisible();
+  expect(screen.getByText('Read/write')).toBeVisible();
+  expect(screen.getByText('Files only')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: 'Remove directory' })).toHaveLength(1);
 });
 
-it('removes previously loaded directory IDs on access loss', async () => {
+it('removes previously loaded approvals and setup after access loss', async () => {
   let allowed = true;
   server.use(
     http.get(url, () =>
-      allowed
-        ? HttpResponse.json([{ id: 'team-projects', canRender: true, writable: true, canLink: false }])
-        : HttpResponse.json({ detail: 'private diagnostic' }, { status: 403 }),
+      allowed ? HttpResponse.json(listing) : HttpResponse.json({ detail: 'private diagnostic' }, { status: 403 }),
     ),
   );
   const { user } = renderCitadel(<PlatformHostDirectories platform={platform} />);
-  expect(await screen.findByText('team-projects')).toBeVisible();
-  expect(screen.getByText(/You can discover directories/)).toBeVisible();
+  await user.click(await screen.findByText('Add another directory'));
+  await user.type(await input(), '/opt/private');
   allowed = false;
   await user.click(screen.getByRole('button', { name: 'Check again' }));
   expect(await screen.findByText(/Ask an administrator/)).toBeVisible();
-  expect(screen.queryByText('team-projects')).toBeNull();
+  expect(screen.queryByText(/my stacks/)).toBeNull();
   expect(screen.queryByText('private diagnostic')).toBeNull();
-  expect(screen.queryByText('View setup instructions')).toBeNull();
+  expect(screen.queryByDisplayValue('/opt/private')).toBeNull();
+  expect(screen.queryByText('Add another directory')).toBeNull();
 });
 
 it('does not request directory data from an offline Agent', () => {

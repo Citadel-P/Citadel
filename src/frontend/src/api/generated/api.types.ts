@@ -1276,6 +1276,7 @@ export enum ActivityEventType {
   PlatformDisconnected = "PlatformDisconnected",
   PlatformRenamed = "PlatformRenamed",
   PlatformLimitExceptionChanged = "PlatformLimitExceptionChanged",
+  PlatformHostDirectoryChanged = "PlatformHostDirectoryChanged",
   PlatformProtectionsChanged = "PlatformProtectionsChanged",
   PlatformNodeAgentLifecycle = "PlatformNodeAgentLifecycle",
   CredentialChanged = "CredentialChanged",
@@ -4648,6 +4649,24 @@ export interface HostDeploymentPreview {
   reviewId?: string | null;
 }
 
+export type HostDirectoryInput =
+  | {
+      action: "Add";
+      path: string;
+    }
+  | {
+      action: "Remove";
+      /** @format uuid */
+      id: string;
+    };
+
+export interface HostDirectoryView {
+  /** @format uuid */
+  id: string;
+  path: string;
+  rootId: string;
+}
+
 export interface HostDocumentView {
   /** @format uuid */
   fileId: string;
@@ -4810,6 +4829,13 @@ export interface HostRootView {
   requiresSecureConnection: boolean;
   /** Effective filesystem access, independent of the current actor’s grants. */
   writable: boolean;
+}
+
+export interface HostRootsView {
+  canManageDirectories: boolean;
+  managedDirectories: HostDirectoryView[];
+  requiresSecureConnection: boolean;
+  roots: HostRootView[];
 }
 
 export interface HostSaveView {
@@ -7509,6 +7535,11 @@ export type PublicActivityEventInfo =
       /** @format uuid */
       exception_id: string;
       revoked: boolean;
+    }
+  | {
+      $type: "PlatformHostDirectoryChanged";
+      removed: boolean;
+      root: string;
     }
   | {
       $type: "PlatformProtectionsChanged";
@@ -18484,7 +18515,7 @@ export class Api<
      * @summary List eligible Host Stack roots
      * @request GET:/api/v1/platforms/{platformId}/host-stack-roots
      * @secure
-     * @response `200` `(HostRootView)[]` Success
+     * @response `200` `HostRootsView` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -18495,11 +18526,43 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     getHostStackRoots: (platformId: string, params: RequestParams = {}) =>
-      this.request<HostRootView[], ProblemDetails>({
+      this.request<HostRootsView, ProblemDetails>({
         path: `/api/v1/platforms/${platformId}/host-stack-roots`,
         method: "GET",
         secure: true,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name ChangeHostStackDirectory
+     * @summary Approve or remove a read-only Host Compose directory
+     * @request POST:/api/v1/platforms/{platformId}/host-stack-roots
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    changeHostStackDirectory: (
+      platformId: string,
+      data: HostDirectoryInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-roots`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 

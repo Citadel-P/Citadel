@@ -1,6 +1,6 @@
 use citadel_stacks::{
     StackError,
-    host::{Candidate, DirectoryPage, valid_root_id, valid_selector},
+    host::{Candidate, DirectoryPage, HostDirectory, valid_root_id, valid_selector},
 };
 use rustix::fs::{CWD, Dir, Mode, OFlags, ResolveFlags, openat2};
 use serde::Deserialize;
@@ -23,11 +23,38 @@ enum Access {
 struct Config {
     id: String,
     host_path: PathBuf,
-    executor_path: PathBuf,
+    executor_path: Option<PathBuf>,
     #[serde(default)]
     access: Access,
     #[serde(default)]
     data_sources: Vec<super::binds::DataSource>,
+}
+
+impl Config {
+    // The marker only selects which verification to run. Neither verifier
+    // falls back to the other when it cannot prove the mapping.
+    fn packaged(entries: &[Self], marker: &Path) -> Result<bool, StackError> {
+        let mut automatic = false;
+        for entry in entries {
+            match &entry.executor_path {
+                Some(path) if path != &entry.host_path => return Ok(true),
+                None => automatic = true,
+                _ => {}
+            }
+        }
+        Ok(automatic && marker.try_exists().map_err(|_| denied())?)
+    }
+
+    fn paths(&self, packaged: bool) -> Result<(&str, PathBuf), StackError> {
+        let name = source_path(&self.host_path)?;
+        let path = match &self.executor_path {
+            Some(path) => path.clone(),
+            None if self.access == Access::ReadWrite => return Err(denied()),
+            None if packaged => Path::new("/host").join(name),
+            None => self.host_path.clone(),
+        };
+        Ok((name, path))
+    }
 }
 
 pub(crate) struct Roots(Vec<Root>);
@@ -38,6 +65,7 @@ pub(crate) struct Root {
     pub(super) path: PathBuf,
     pub(super) host_path: PathBuf,
     executor_id: Option<String>,
+    approved_identity: Option<String>,
     pub(super) writable: bool,
     pub(super) live: Vec<PathBuf>,
     pub(super) data_sources: Vec<super::binds::DataSource>,
@@ -83,8 +111,8 @@ pub(super) fn open_root(path: &Path) -> Result<File, StackError> {
     .map_err(|_| denied())
 }
 
-// Only the executor's explicit configuration may name an absolute source.
-// The browser and the Agent protocol continue to use opaque root IDs.
+// Both installed and administrator-approved paths pass the same checks.
+// Ordinary project selections can only use an ID and relative paths.
 fn source_path(path: &Path) -> Result<&str, StackError> {
     let raw = path.to_str().ok_or_else(denied)?;
     let name = raw.strip_prefix('/').ok_or_else(denied)?;
@@ -133,27 +161,81 @@ fn source_path(path: &Path) -> Result<&str, StackError> {
 }
 
 impl Roots {
-    pub(super) fn packaged() -> Result<bool, StackError> {
-        let Ok(value) = std::env::var("CITADEL_STACK_HOST_ROOTS") else {
-            return Ok(false);
+    fn installed() -> Result<Vec<Config>, StackError> {
+        let Some(value) = std::env::var_os("CITADEL_STACK_HOST_ROOTS") else {
+            return Ok(vec![]);
         };
         if value.len() > 16384 {
             return Err(denied());
         }
-        let entries: Vec<Config> = serde_json::from_str(&value).map_err(|_| denied())?;
-        Ok(entries
-            .iter()
-            .any(|entry| entry.host_path != entry.executor_path))
+        serde_json::from_str(value.to_str().ok_or_else(denied)?).map_err(|_| denied())
     }
+
+    pub(super) fn packaged(managed: bool) -> Result<bool, StackError> {
+        let installed = Self::installed()?;
+        let marker = Path::new("/.dockerenv");
+        Ok(Config::packaged(&installed, marker)?
+            || (managed && marker.try_exists().map_err(|_| denied())?))
+    }
+
     pub(super) fn load(
         docker_data: &Path,
         live: Vec<PathBuf>,
         package: Option<&crate::client::PackagedDaemon>,
+        directories: &[HostDirectory],
     ) -> Result<Self, StackError> {
-        let Some(value) = std::env::var_os("CITADEL_STACK_HOST_ROOTS") else {
-            return Ok(Self(vec![]));
-        };
-        let mut roots = Self::parse(value.to_str().ok_or_else(denied)?, package, docker_data)?;
+        let mut roots = Self::parse(Self::installed()?, package, docker_data)?;
+        if directories.len() > 32 {
+            return Err(denied());
+        }
+        let mut approved_ids = std::collections::BTreeSet::new();
+        for entry in directories {
+            let path = Path::new(&entry.path);
+            if entry.approval.is_nil() || !approved_ids.insert(&entry.id) {
+                return Err(denied());
+            }
+            // Keep installed paths reserved even if an administrator later
+            // installs a conflicting ID. Neither mapping may serve that ID.
+            if roots.0.len() >= 32
+                || roots.0.iter().any(|r| r.id == entry.id)
+                || roots
+                    .0
+                    .iter()
+                    .any(|r| r.host_path.starts_with(path) || path.starts_with(&r.host_path))
+                || live.iter().any(|p| path.starts_with(p))
+            {
+                continue;
+            }
+            let config = Config {
+                id: entry.id.clone(),
+                host_path: path.into(),
+                access: Access::Read,
+                executor_path: None,
+                data_sources: vec![],
+            };
+            let Ok(mut checked) = Self::parse(vec![config], package, docker_data) else {
+                continue;
+            };
+            let mut root = checked.0.pop().ok_or_else(denied)?;
+            let current = identity(&root.dir)?;
+            if entry
+                .identity
+                .as_ref()
+                .is_some_and(|expected| *expected != current)
+            {
+                continue;
+            }
+            root.approved_identity = Some(current);
+            // A removed and re-added path cannot satisfy an older review.
+            root.mapping
+                .push_str(&format!(":approval:{}", entry.approval));
+            roots.0.push(root);
+        }
+        // Report a conflict as unavailable so the administrator can still
+        // remove an unused approval without changing unrelated directories.
+        roots
+            .0
+            .retain(|root| root.approved_identity.is_some() || !approved_ids.contains(&root.id));
         for root in &mut roots.0 {
             if live.iter().any(|p| root.host_path.starts_with(p)) {
                 return Err(denied());
@@ -167,15 +249,11 @@ impl Roots {
     }
 
     fn parse(
-        value: &str,
+        entries: Vec<Config>,
         package: Option<&crate::client::PackagedDaemon>,
         docker_data: &Path,
     ) -> Result<Self, StackError> {
-        if !docker_data.is_absolute() || value.len() > 16384 {
-            return Err(denied());
-        }
-        let entries: Vec<Config> = serde_json::from_str(value).map_err(|_| denied())?;
-        if entries.len() > 32 {
+        if !docker_data.is_absolute() || entries.len() > 32 {
             return Err(denied());
         }
         let native_data = if package.is_none() {
@@ -189,18 +267,18 @@ impl Roots {
         let mut roots: Vec<Root> = vec![];
         for item in entries {
             let path = &item.host_path;
-            let name = source_path(path)?;
+            let (name, executor_path) = item.paths(package.is_some())?;
             let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(path);
             if overlaps(docker_data)
                 || native_data.as_deref().is_some_and(overlaps)
-                || (package.is_none() && path.as_os_str() != item.executor_path.as_os_str())
+                || (package.is_none() && path.as_os_str() != executor_path.as_os_str())
                 || !valid_root_id(&item.id)
                 || roots.iter().any(|r| {
                     r.id == item.id
                         || r.host_path.starts_with(path)
                         || path.starts_with(&r.host_path)
-                        || r.path.starts_with(&item.executor_path)
-                        || item.executor_path.starts_with(&r.path)
+                        || r.path.starts_with(&executor_path)
+                        || executor_path.starts_with(&r.path)
                 })
             {
                 return Err(denied());
@@ -210,16 +288,16 @@ impl Roots {
                 let proof = installed
                     .mapping(
                         path,
-                        &item.executor_path,
+                        &executor_path,
                         item.access == Access::ReadWrite,
                         &covered,
                     )
                     .map_err(|_| denied())?;
-                let dir = open_root(&item.executor_path)?;
+                let dir = open_root(&executor_path)?;
                 if identity(&dir)? != identity(&covered)? {
                     return Err(denied());
                 }
-                let mut root = Root::new(item.id, dir, item.executor_path)?;
+                let mut root = Root::new(item.id, dir, executor_path)?;
                 root.mapping
                     .push_str(&format!(":{proof}:{}", path.display()));
                 root.host_path = item.host_path;
@@ -257,6 +335,7 @@ impl Roots {
         self.0
             .iter()
             .map(|r| citadel_stacks::host::HostRoot {
+                identity: r.approved_identity.clone(),
                 id: r.id.clone(),
                 can_render,
                 writable: r.writable,
@@ -279,6 +358,7 @@ impl Root {
             data_sources: vec![],
             live: vec![],
             executor_id: None,
+            approved_identity: None,
             host_path: path.clone(),
             path,
         })
@@ -408,6 +488,40 @@ fn regular(dir: &File, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_only_directory_uses_the_verified_installation() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join(".dockerenv");
+        let config: Config =
+            serde_json::from_str(r#"{"id":"apps","hostPath":"/home/alex/my stacks"}"#).unwrap();
+        assert!(config.access == Access::Read);
+        assert!(!Config::packaged(std::slice::from_ref(&config), &marker).unwrap());
+        assert_eq!(
+            config.paths(false).unwrap().1,
+            Path::new("/home/alex/my stacks")
+        );
+        File::create(&marker).unwrap();
+        assert!(Config::packaged(std::slice::from_ref(&config), &marker).unwrap());
+        assert_eq!(
+            config.paths(true).unwrap().1,
+            Path::new("/host/home/alex/my stacks")
+        );
+        let writable = Config {
+            access: Access::ReadWrite,
+            ..config
+        };
+        assert!(writable.paths(false).is_err());
+        assert!(writable.paths(true).is_err());
+        let explicit = Config {
+            executor_path: Some("/mnt/stack-roots/apps".into()),
+            ..writable
+        };
+        assert_eq!(
+            explicit.paths(true).unwrap().1,
+            Path::new("/mnt/stack-roots/apps")
+        );
+    }
 
     #[test]
     fn omitting_access_never_enables_writes() {

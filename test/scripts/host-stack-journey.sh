@@ -186,7 +186,24 @@ operator_session() {
 selection='{"$type":"Host","projectName":"family_photos","rootId":"apps","projectDirectory":"photos","composePaths":["compose.yaml"],"workingDirectory":".","envMode":"Default"}'
 projects=platforms/$platform/host-stack-projects
 request 200 GET "platforms/$platform/host-stack-roots"
-jq -e 'any(.[]; .id=="apps" and .canLink and .canEdit and .canDeploy and .canImport)' /run/body >/dev/null
+jq -e 'any(.roots[]; .id=="apps" and .canLink and .canEdit and .canDeploy and .canImport)' /run/body >/dev/null
+# Exercise the running Core or Agent with its existing installer mapping.
+directory_api=platforms/$platform/host-stack-roots
+mkdir -p /srv/library/photos
+printf 'services: {}\n' >/srv/library/photos/compose.yaml
+chmod 755 /srv/library /srv/library/photos
+chmod 644 /srv/library/photos/compose.yaml
+request 204 POST "$directory_api" -d '{"action":"Add","path":"/srv/library"}'
+request 200 GET "$directory_api"
+jq -e '.canManageDirectories and any(.roots[]; .id=="apps-2" and .canLink and (.writable|not) and (.canEdit|not))' /run/body >/dev/null
+approval=$(jq -er '.managedDirectories[]|select(.rootId=="apps-2" and .path=="/srv/library")|.id' /run/body)
+post "$projects" '{"rootId":"apps-2"}'
+jq -e 'any(.candidates[]; .directory=="photos")' /run/body >/dev/null
+request 204 POST "$directory_api" -d "$(jq -cn --arg id "$approval" '{action:"Remove",id:$id}')"
+request 200 GET "$directory_api"
+jq -e '(.managedDirectories|length)==0 and all(.roots[]; .id!="apps-2")' /run/body >/dev/null
+test -s /srv/library/photos/compose.yaml
+
 post "$projects" '{"rootId":"apps"}'
 post "$projects" "$(jq -cn --argjson s "$selection" '{rootId:"apps",selection:$s}')"
 link=$(jq -er .linkReviewId /run/body)
@@ -669,7 +686,7 @@ request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
 detach
 selection=$(echo "$selection" | jq -Mc '.rootId="reports"|.projectDirectory="reports"|.projectName="reports"')
 request 200 GET "platforms/$platform/host-stack-roots"
-jq -e 'any(.[]; .id=="reports" and .canLink and (.canEdit|not) and .canDeploy)' /run/body >/dev/null
+jq -e 'any(.roots[]; .id=="reports" and .canLink and (.canEdit|not) and .canDeploy)' /run/body >/dev/null
 post "$projects" "$(jq -cn --argjson s "$selection" '{rootId:"reports",selection:$s}')"
 link=$(jq -er .linkReviewId /run/body)
 post stacks "$(jq -cn --argjson s "$selection" --arg l "$link" --arg p "$platform" '{name:"reports",stackSource:"Host",spec:$s,hostReviewId:$l,platformId:$p}')"

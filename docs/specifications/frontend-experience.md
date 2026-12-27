@@ -39,12 +39,15 @@ for a workload with runtime state.
 ## Host Compose directories
 
 Platform Config and the Host files choice in Add Stack share the authorized
-directory read. Only directory IDs, effective access, Compose availability
-and action capabilities reach the client. A failed refresh must discard
-cached directory choices and the active review. An empty list offers setup
-instructions for the selected executor. When clipboard access is unavailable
-or denied, select just the current configuration example and explain how
-to copy it manually. On direct HTTP, an authorized
+directory read. Show the parent directory field directly when an administrator
+can add the first directory. Submit the path only on **Add directory** and
+refresh the authorized list after a successful change. Never include the
+path in a Stack draft, URL, mutation cache or activity. Only an administrator
+with management access on a qualifying connection can see and remove
+[approved directories](../decisions/0019-host-directory-approval.md).
+Installed entries show IDs and capabilities only. A failed refresh must
+discard cached choices, paths and the active review.
+On direct HTTP, an authorized
 metadata-only response shows the IDs and setup help and explains how to
 connect locally or over HTTPS before linking. Hide the project picker and
 keep the other sources available. A rejected request and a permission

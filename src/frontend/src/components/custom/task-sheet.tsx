@@ -977,6 +977,11 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   DeploymentSecurityOverridesChanged: overrideChanges,
   StackSecurityOverridesChanged: overrideChanges,
   SwarmServiceSecurityOverridesChanged: overrideChanges,
+  PlatformHostDirectoryChanged: (info) => (
+    <span className="text-sm">
+      {info.removed ? 'Removed' : 'Added'} Host Compose directory <b>{info.root}</b>.
+    </span>
+  ),
   PlatformProtectionsChanged: (info) => (
     <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
   ),

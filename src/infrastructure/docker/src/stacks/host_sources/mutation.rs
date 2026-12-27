@@ -1,7 +1,7 @@
 //! Two-message admission for the dedicated Host RPC. Core keeps the
 //! durable dispatch fence. Losing an Agent process also loses its pending
 //! challenges, so an execute message cannot resume after restart.
-use super::{HostCompletion, HostExecutor, HostLaunch, MAX_HOST_PAYLOAD};
+use super::{HostCompletion, HostExecutor, HostLaunch, MAX_HOST_PAYLOAD, wire::VERSION};
 use citadel_contracts::citadel::stacks::v1::{
     HostMutationAction as Action, HostMutationRequest as Request, HostMutationResponse as Response,
 };
@@ -60,12 +60,12 @@ impl Mutation {
                 plan.expires,
             ),
         };
-        let plan = serde_json::to_vec(self).map_err(|_| denied())?;
+        let plan = serde_json::to_vec(&(self, &target.directories)).map_err(|_| denied())?;
         if plan.len() > MAX_HOST_PAYLOAD {
             return Err(denied());
         }
         let request = Request {
-            version: 1,
+            version: VERSION,
             action: action as i32,
             platform_id: target.platform.to_string(),
             daemon_id: target.daemon.clone(),
@@ -84,7 +84,7 @@ impl Mutation {
     }
 }
 pub fn validate_response(request: &Request, response: &Response) -> Result<(), StackError> {
-    if response.version != 1
+    if response.version != VERSION
         || request.action != response.action
         || request.job != response.job
         || request.permit != response.permit
@@ -112,10 +112,10 @@ impl Admission {
         request: &mut Request,
         platform: Uuid,
         session: &str,
-    ) -> Result<Option<Mutation>, StackError> {
+    ) -> Result<Option<(Mutation, Vec<HostDirectory>)>, StackError> {
         let now = chrono::Utc::now().timestamp();
         let action = Action::try_from(request.action).map_err(|_| denied())?;
-        if request.version != 1
+        if request.version != VERSION
             || action == Action::Unspecified
             || platform.is_nil()
             || request.platform_id != platform.to_string()
@@ -160,7 +160,11 @@ impl Admission {
         }
         *spent = true;
         drop(tickets);
-        let mutation: Mutation = serde_json::from_slice(&bytes).map_err(|_| denied())?;
+        let (mutation, directories): (Mutation, Vec<HostDirectory>) =
+            serde_json::from_slice(&bytes).map_err(|_| denied())?;
+        if directories.len() > 1 || directories.iter().any(|d| d.identity.is_none()) {
+            return Err(denied());
+        }
         match &mutation {
             Mutation::Save {
                 permit,
@@ -197,7 +201,7 @@ impl Admission {
                     && plan.expires == request.expires => {}
             _ => return Err(denied()),
         }
-        Ok(Some(mutation))
+        Ok(Some((mutation, directories)))
     }
     pub async fn handle(
         &self,
@@ -208,7 +212,8 @@ impl Admission {
         cancel: CancellationToken,
     ) -> Result<Response, StackError> {
         let mutation = self.consume(&mut request, platform, session)?;
-        let result = if let Some(op) = mutation {
+        let result = if let Some((op, directories)) = mutation {
+            let executor = executor.clone().with_directories(directories);
             let result = match op {
                 Mutation::Save {
                     permit,
@@ -229,7 +234,7 @@ impl Admission {
             return Err(denied());
         }
         Ok(Response {
-            version: 1,
+            version: VERSION,
             action: request.action,
             job: request.job,
             permit: request.permit,
@@ -255,6 +260,12 @@ mod tests {
             mapping: "mapping".into(),
         };
         let target = Target {
+            directories: vec![HostDirectory {
+                approval: Uuid::now_v7(),
+                id: "apps".into(),
+                path: "/opt/stacks".into(),
+                identity: Some("1:2".into()),
+            }],
             platform,
             daemon: "engine".into(),
             link: Some(link.clone()),
@@ -311,7 +322,7 @@ mod tests {
         assert!(admission.consume(&mut altered, platform, "edge").is_err());
         assert!(matches!(
             admission.consume(&mut header.clone(), platform, "edge"),
-            Ok(Some(Mutation::Save { .. }))
+            Ok(Some((Mutation::Save { .. }, entries))) if entries.len() == 1 && entries[0].identity.as_deref() == Some("1:2")
         ));
         assert!(admission.consume(&mut header, platform, "edge").is_err());
     }
@@ -319,7 +330,7 @@ mod tests {
     fn host_completion_requires_nonempty_result_and_exact_job_and_challenge() {
         let (_, mut header, _) = fixture();
         let mut result = Response {
-            version: 1,
+            version: VERSION,
             action: header.action,
             session_id: header.session_id.clone(),
             job: header.job.clone(),

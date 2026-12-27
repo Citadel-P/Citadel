@@ -29,6 +29,7 @@ imply that every alternative was prototyped or that a historical vote occurred.
 | [0016](0016-host-compose-ownership.md) | Separate Host project links, container ownership and deployment approval |
 | [0017](0017-host-compose-releases.md) | Confirm Host releases against reviewed inputs and observed effects |
 | [0018](0018-host-compose-access.md) | Separate Host directory discovery from project access |
+| [0019](0019-host-directory-approval.md) | Approve read-only Host directories from Citadel |
 
 ## Recording a decision
 

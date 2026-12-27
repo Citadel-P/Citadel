@@ -72,8 +72,10 @@ Select **Host updates** to review package checks in **Security**. On Swarm, upda
 
 On Linux Standalone platforms, **Config → Host Compose directories** shows
 the directory IDs available to [Host files](/resources/stacks/host), their
-access modes and Compose availability. Choose **View setup instructions**
-for the Core or Agent configuration, then **Check again** after a change.
+access modes and Compose availability. An administrator can enter a parent
+directory on the Docker host and choose **Add directory** to enable
+[read-only discovery](/resources/stacks/host#enable-a-source-root)
+immediately. Removing a directory leaves files and workloads untouched.
 
 Use **Collapse resource header** to hide the description and host metrics.
 The platform name, status and tags stay visible. Open **More actions** for

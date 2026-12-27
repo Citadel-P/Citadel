@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 mod authority;
 mod control;
 mod deployment;
+mod directories;
 mod editor;
 mod images;
 mod members;
@@ -230,6 +231,7 @@ async fn authorize(
         ));
     }
     let mut target = Target {
+        directories: vec![],
         platform,
         daemon,
         policy_revision: row.try_get("policyrevision").map_err(storage)?,
@@ -257,6 +259,10 @@ async fn authorize(
         .map_err(storage)?
         .ok_or(StackError::ProjectIdentityChanged)?;
         target.link = Some(link_identity(&row)?);
+        target.directories =
+            directories::list(&mut **tx, platform, &target.daemon, Some(id)).await?;
+    } else if matches!(action, SourceAction::Discover | SourceAction::Link) {
+        target.directories = directories::list(&mut **tx, platform, &target.daemon, None).await?;
     }
     Ok(target)
 }
@@ -391,6 +397,16 @@ fn open_baseline(
 }
 
 impl HostRepository for PostgresStackRepository {
+    fn change_directory(
+        &self,
+        caller: SourceCaller,
+        target: Target,
+        directory: HostDirectory,
+        remove: bool,
+    ) -> SourceResult<'_, ()> {
+        Box::pin(directories::change(self, caller, target, directory, remove))
+    }
+
     fn claim_control(
         &self,
         caller: SourceCaller,
@@ -688,9 +704,12 @@ impl HostRepository for PostgresStackRepository {
             let Some(row) = row else { return Ok(None) };
             let stack = row.try_get("stackid").map_err(storage)?;
             let generation = row.try_get("generation").map_err(storage)?;
+            let platform = row.try_get("platformid").map_err(storage)?;
+            let daemon: String = row.try_get("daemonid").map_err(storage)?;
             let target = Target {
-                platform: row.try_get("platformid").map_err(storage)?,
-                daemon: row.try_get("daemonid").map_err(storage)?,
+                directories: directories::list(&self.pool, platform, &daemon, Some(stack)).await?,
+                platform,
+                daemon,
                 policy_revision: row.try_get("policyrevision").map_err(storage)?,
                 link: Some(link_identity(&row)?),
             };

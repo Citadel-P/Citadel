@@ -370,6 +370,7 @@ pub struct LinkIdentity {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Target {
+    pub directories: Vec<super::HostDirectory>,
     pub platform: Uuid,
     pub daemon: String,
     pub policy_revision: i64,
@@ -379,7 +380,7 @@ pub struct Target {
 impl Target {
     pub(crate) fn can_refresh_comparison(&self, next: &Self) -> bool {
         matches!((&self.link,&next.link), (Some(a),Some(b))
-            if self.platform == next.platform && self.daemon == next.daemon
+            if self.directories == next.directories && self.platform == next.platform && self.daemon == next.daemon
             && self.policy_revision == next.policy_revision && a.generation == b.generation
             && a.mapping == b.mapping && a.tree == b.tree && b.sequence > a.sequence)
     }
@@ -501,6 +502,7 @@ pub trait HostRuntime: Send + Sync {
                 .await?
                 .into_iter()
                 .map(|id| super::HostRoot {
+                    identity: None,
                     id,
                     can_render: false,
                     writable: false,
@@ -529,6 +531,16 @@ pub trait HostRuntime: Send + Sync {
 }
 
 pub trait HostRepository: Send + Sync {
+    fn change_directory(
+        &self,
+        _caller: SourceCaller,
+        _target: Target,
+        _directory: super::HostDirectory,
+        _remove: bool,
+    ) -> SourceResult<'_, ()> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
+
     fn claim_control(
         &self,
         _caller: SourceCaller,
@@ -790,6 +802,7 @@ mod comparison_fence_tests {
     #[test]
     fn only_a_newer_revision_of_the_same_link_permits_a_new_comparison() {
         let target = Target {
+            directories: vec![],
             platform: Uuid::now_v7(),
             daemon: "local".into(),
             policy_revision: 2,

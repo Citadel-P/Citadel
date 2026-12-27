@@ -13,7 +13,8 @@ what [confirms a release](../decisions/0017-host-compose-releases.md) and why
 [listing directories grants no project access](../decisions/0018-host-compose-access.md).
 
 The Host root list accepts an authenticated human session over direct HTTP
-after the usual discovery grants. Return only directory IDs and capabilities.
+after the usual discovery grants. Return only directory IDs and capabilities
+unless the session can manage [approved directories](../decisions/0019-host-directory-approval.md).
 Set `requiresSecureConnection` and disable all actions on nonlocal HTTP.
 All project reads and actions require TLS, HTTPS verified by the trusted
 proxy middleware for that request, or unforwarded local HTTP. The immediate
@@ -170,8 +171,25 @@ data root and Standalone mode before returning either a successful read or
 a source diagnostic. Authorized discovery errors reach the Add Stack
 form.
 
+An administrator with Host management access can add a read-only directory
+on a qualifying connection. Validate it on the target executor, then recheck
+authorization, daemon and approval set under the link transaction lock.
+Persist the approval ID, platform, daemon, root ID, path and directory device
+and inode. Require the same identity on subsequent reads and bind the approval
+ID to the reviewed mapping. Removal requires the matching approval and no
+linked Stack. Record the change with the root ID only in Platform activity.
+The installer retains control of write access and data grants.
+
 Configured source roots are dedicated absolute host directories. An omitted
-access mode means read-only. Exclude system storage, whole homes, hidden
+access mode means read-only. Read-only roots can omit `executorPath`.
+The shared Core and Agent reader uses an explicit projected mapping or
+the Docker marker to select the verification path. The marker alone grants
+no access. After verification, resolve an omitted path under `/host` in
+Docker or at the original host path on Linux. Keep explicit mappings and
+require them for writable roots. Never retry a failed verification in the
+other mode.
+
+Exclude system storage, whole homes, hidden
 directories, Docker data and Core storage. Resolve each directory without
 symlinks, verify the open descriptor against the covering mount and keep
 project operations beneath it on the same filesystem. A packaged executor

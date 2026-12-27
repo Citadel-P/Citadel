@@ -1,16 +1,18 @@
-import { useMemo, useRef, useState } from 'react';
-import { Check, Copy, FolderOpen, RefreshCw } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { FolderOpen, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
   PlatformConnectorType,
   PlatformStatus,
   PlatformType,
+  type HostDirectoryInput,
   type HostRootView,
   type PlatformView,
 } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { StateBadge } from '@/components/custom/state-badge';
-import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { useRead } from '@/lib/hooks';
+import { ActionWithDialog } from '@/components/custom/action-with-dialog';
+import { useMutate, useRead } from '@/lib/hooks';
 import { requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 
 const noRoots: HostRootView[] = [];
@@ -43,8 +45,11 @@ export function useHostDirectories(platform?: PlatformView, importing = false) {
           ? 'Edge Agent'
           : 'Direct Agent';
     // Never use a previous successful response after a rejected permission refresh.
-    const roots = supported && !offline && !isError && data ? data.data : noRoots;
-    const requiresSecureConnection = roots.some((root) => root.requiresSecureConnection);
+    const listing = supported && !offline && !isError ? data?.data : undefined;
+    const roots = listing?.roots ?? noRoots;
+    const requiresSecureConnection = listing?.requiresSecureConnection;
+    const canConfigure = !!listing?.canManageDirectories && !requiresSecureConnection;
+    const managed = canConfigure ? (listing?.managedDirectories ?? []) : [];
     const eligible = requiresSecureConnection
       ? noRoots
       : roots.filter((root) => root.canLink && (!importing || root.canImport));
@@ -80,7 +85,7 @@ export function useHostDirectories(platform?: PlatformView, importing = false) {
       if (!roots.length)
         return {
           title: 'Setup required',
-          detail: 'No host directories are configured. Allow a dedicated directory containing your Compose projects.',
+          detail: canConfigure ? '' : 'Ask an administrator to add the parent directory of your Compose projects.',
         };
       if (!roots.some((root) => root.canLink))
         return {
@@ -95,6 +100,7 @@ export function useHostDirectories(platform?: PlatformView, importing = false) {
       return undefined;
     };
     return {
+      platformId: platform?.id,
       executor,
       supported,
       roots,
@@ -103,92 +109,108 @@ export function useHostDirectories(platform?: PlatformView, importing = false) {
       isFetching,
       refetch,
       canRetry: supported && !offline && Boolean(data || isError),
-      canExplain: supported && !offline && (isError ? status === 409 : Boolean(data)),
+      canConfigure,
+      managed,
       diagnostic: supported && !offline && isError && status === 409,
     };
-  }, [platform?.connectorType, supported, offline, importing, data, error, isError, isFetching, refetch]);
+  }, [platform?.id, platform?.connectorType, supported, offline, importing, data, error, isError, isFetching, refetch]);
 }
 
 type Discovery = ReturnType<typeof useHostDirectories>;
 
-function SetupInstructions({ executor }: { executor: string }) {
-  const [native, setNative] = useState(false);
-  const [copied, copy] = useCopyToClipboard(2000);
-  const snippet = useRef<HTMLElement>(null);
-  const [manualCopy, setManualCopy] = useState(false);
-  const config = JSON.stringify([
-    { id: 'apps', hostPath: '/opt/stacks', executorPath: native ? '/opt/stacks' : '/host/opt/stacks', access: 'read' },
-  ]);
-  const example = native ? `export CITADEL_STACK_HOST_ROOTS='${config}'` : `CITADEL_STACK_HOST_ROOTS=${config}`;
-  async function copyConfiguration() {
-    const success = navigator.clipboard && (await copy(example));
-    const code = snippet.current;
-    if (!code || code.textContent !== example) return;
-    setManualCopy(!success);
-    if (!success) window.getSelection()?.selectAllChildren(code);
+const setupGuide = 'https://docs.citadelplane.com/resources/stacks/host/#enable-a-source-root';
+
+function DirectoryPanel({ discovery }: { discovery: Discovery }) {
+  const { platformId, executor, issue, roots, managed, canRetry, canConfigure, isFetching, refetch, diagnostic } =
+    discovery;
+  const field = useId();
+  const [directory, setDirectory] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const { savePrivate } = useMutate('changeHostStackDirectory', { meta: { suppressErrorToast: true } });
+  const path = directory.replace(/\/+$/, '');
+  const unavailable = managed.filter((d) => !roots.some((r) => r.id === d.rootId));
+  const firstDirectory = canConfigure && !roots.length && !managed.length;
+
+  async function change(input: HostDirectoryInput) {
+    if (!platformId || !canConfigure || saving || isFetching) return;
+    setSaving(true);
+    setError('');
+    try {
+      await savePrivate({ platformId, data: input });
+      setDirectory('');
+      await refetch();
+    } catch (reason) {
+      if (requestErrorStatus(reason) === 403) await refetch();
+      setError(requestErrorMessage(reason));
+    } finally {
+      setSaving(false);
+    }
   }
 
-  return (
-    <details className="min-w-0 border-t px-4 py-3 text-sm">
-      <summary className="cursor-pointer font-medium">View setup instructions</summary>
-      <div className="mt-3 space-y-3">
-        <p>
-          Choose the parent directory of your projects. For example,{' '}
-          <code className="break-all">/opt/stacks/photos/compose.yaml</code> appears as <strong>photos</strong> under{' '}
-          <strong>apps</strong>.
-        </p>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Installation">
-          {[false, true].map((value) => (
-            <Button
-              key={String(value)}
-              type="button"
-              size="sm"
-              variant={native === value ? 'secondary' : 'outline'}
-              aria-pressed={native === value}
-              onClick={() => {
-                setManualCopy(false);
-                setNative(value);
-              }}>
-              {value ? 'Native' : 'Containerized'} {executor}
-            </Button>
-          ))}
-        </div>
-        <p>
-          {native
-            ? `Set the variable in the environment that starts ${executor}.`
-            : `Add this line to the raw environment file for the ${executor} container. Keep the /:/host:ro mount.`}{' '}
-          Replace <code>/opt/stacks</code> in both paths. Merge entries into the existing array if you already have
-          directories.
-        </p>
-        <div className="flex min-w-0 items-start gap-2 rounded-md border bg-background p-2">
-          <code ref={snippet} className="min-w-0 flex-1 break-all text-xs select-all">
-            {example}
-          </code>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            aria-label="Copy directory configuration"
-            onClick={() => void copyConfiguration()}>
-            {copied === example && !manualCopy ? <Check /> : <Copy />}
-          </Button>
-        </div>
-        {manualCopy && (
-          <p role="status">
-            Automatic copying is unavailable. Use your browser’s Copy command to copy the configuration above.
-          </p>
-        )}
-        <p className="text-muted-foreground">
-          {native ? 'Restart' : 'Recreate'} {executor}, then check again. This example allows read-only discovery. Bind
-          mounts need separate data grants.
-        </p>
+  const setup = (
+    <div className="min-w-0 space-y-2 text-sm">
+      <label htmlFor={field} className="font-medium">
+        Parent directory on the Docker host
+      </label>
+      <p className="text-muted-foreground wrap-anywhere" id={field + '-help'}>
+        For <code>/opt/apps/web/compose.yml</code>, enter <code>/opt/apps</code>. Citadel gets read-only access to the
+        projects in this directory.
+      </p>
+      <div className="flex max-w-2xl flex-wrap items-center gap-2">
+        <Input
+          id={field}
+          className="h-(--control-height) min-w-0 flex-[1_1_16rem] bg-background font-mono"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="/opt/apps"
+          value={directory}
+          disabled={saving}
+          aria-describedby={field + '-help'}
+          onChange={(event) => {
+            setDirectory(event.target.value);
+            setError('');
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (path) void change({ action: 'Add', path });
+            }
+          }}
+        />
+        <Button
+          type="button"
+          size="sm"
+          disabled={!path || saving || isFetching}
+          onClick={() => void change({ action: 'Add', path })}>
+          <Plus /> {saving ? 'Saving…' : 'Add directory'}
+        </Button>
       </div>
-    </details>
+      <a
+        className="inline-block text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+        href={setupGuide}
+        target="_blank"
+        rel="noreferrer">
+        Bind mounts and editing
+      </a>
+    </div>
   );
-}
 
-export function HostDirectoriesPanel({ discovery }: { discovery: Discovery }) {
-  const { executor, issue, roots, canRetry, canExplain, isFetching, refetch, diagnostic } = discovery;
+  function remove(id: string, root: string) {
+    return (
+      <ActionWithDialog
+        name={root}
+        title="Remove directory"
+        icon={<Trash2 />}
+        variant="destructive"
+        targetClassName="w-fit max-w-none flex-none"
+        disabled={saving || isFetching}
+        description="This stops discovery in the directory. All files and workloads stay on the host."
+        onClick={() => change({ action: 'Remove', id })}
+      />
+    );
+  }
+
   return (
     <section className="min-w-0 overflow-hidden rounded-md border bg-sidebar" aria-label="Host Compose directories">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
@@ -196,31 +218,52 @@ export function HostDirectoriesPanel({ discovery }: { discovery: Discovery }) {
           <FolderOpen className="size-4 text-muted-foreground" />
           Host Compose directories
         </h2>
-        {canRetry && (
-          <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+        {canRetry && !firstDirectory && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={isFetching || saving}
+            onClick={() => void refetch()}>
             <RefreshCw className="size-3.5" />
             {isFetching ? 'Checking…' : diagnostic ? 'Retry Host discovery' : 'Check again'}
           </Button>
         )}
       </div>
-      {issue && (
+      {issue && !firstDirectory && (roots.length > 0 || !unavailable.length) && (
         <div role="status" className="space-y-1 px-4 pb-3 text-sm wrap-anywhere">
           <p className="font-medium">{issue.title}</p>
           {issue.detail && <p className="text-muted-foreground">{issue.detail}</p>}
         </div>
       )}
-      {roots.length > 0 && (
+      {(roots.length > 0 || unavailable.length > 0) && (
         <ul className="divide-y border-t">
-          {roots.map((root) => (
-            <li key={root.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
-              <code className="min-w-0 flex-[1_1_8rem] break-all">{root.id}</code>
-              <span className="text-muted-foreground">{root.writable ? 'Read/write' : 'Read-only'}</span>
-              <StateBadge
-                value={root.canRender ? 'Available' : 'Files only'}
-                tone={root.canRender ? 'success' : 'warning'}
-              />
+          {unavailable.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+              <code className="min-w-0 flex-1 break-all">
+                {d.rootId} · {d.path}
+              </code>
+              <StateBadge value="Unavailable" tone="warning" />
+              {remove(d.id, d.rootId)}
             </li>
           ))}
+          {roots.map((root) => {
+            const approval = managed.find((d) => d.rootId === root.id);
+            return (
+              <li key={root.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+                <code className="min-w-0 flex-[1_1_8rem] break-all">
+                  {root.id}
+                  {approval && ` · ${approval.path}`}
+                </code>
+                <span className="text-muted-foreground">{root.writable ? 'Read/write' : 'Read-only'}</span>
+                <StateBadge
+                  value={root.canRender ? 'Available' : 'Files only'}
+                  tone={root.canRender ? 'success' : 'warning'}
+                />
+                {approval && remove(approval.id, root.id)}
+              </li>
+            );
+          })}
         </ul>
       )}
       {roots.some((root) => root.canLink && !root.canRender && !root.requiresSecureConnection) && (
@@ -229,9 +272,29 @@ export function HostDirectoriesPanel({ discovery }: { discovery: Discovery }) {
           deploy.
         </p>
       )}
-      {canExplain && <SetupInstructions executor={executor} />}
+      {firstDirectory && <div className="px-4 pb-4">{setup}</div>}
+      {canConfigure && !firstDirectory && roots.length + unavailable.length < 32 && (
+        <details className="border-t px-4 py-3 text-sm">
+          <summary className="cursor-pointer font-medium">Add another directory</summary>
+          <div className="mt-3">{setup}</div>
+        </details>
+      )}
+      {error && canConfigure && (
+        <p role="alert" className="px-4 pb-3 text-sm text-status-danger-foreground">
+          {error}
+        </p>
+      )}
+      {diagnostic && (
+        <a href={setupGuide} target="_blank" rel="noreferrer" className="block px-4 pb-3 text-sm underline">
+          Check directory setup
+        </a>
+      )}
     </section>
   );
+}
+
+export function HostDirectoriesPanel({ discovery }: { discovery: Discovery }) {
+  return <DirectoryPanel key={discovery.platformId} discovery={discovery} />;
 }
 
 export function PlatformHostDirectories({ platform }: { platform: PlatformView }) {

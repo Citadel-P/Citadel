@@ -51,11 +51,11 @@ mount -t tmpfs -o size=32m,mode=755 tmpfs /mnt/storage
 mkdir /mnt/storage/compose
 for root in /opt/stacks /home/alex/docker /mnt/storage/compose; do
     cp -a /srv/compose/photos "$root/"
-    export CITADEL_STACK_HOST_ROOTS="[{\"id\":\"apps\",\"hostPath\":\"$root\",\"executorPath\":\"/host$root\",\"access\":\"read\"}]"
+    export CITADEL_STACK_HOST_ROOTS="[{\"id\":\"apps\",\"hostPath\":\"$root\"}]"
     probe
 done
 export CITADEL_STACK_HOST_ROOTS='[
-    {"id":"home","hostPath":"/home/alex/docker","executorPath":"/home/alex/docker"},
+    {"id":"home","hostPath":"/home/alex/docker"},
     {"id":"apps","hostPath":"/opt/stacks","executorPath":"/opt/stacks","access":"read"},
     {"id":"disk","hostPath":"/mnt/storage/compose","executorPath":"/mnt/storage/compose","access":"read"}
 ]'

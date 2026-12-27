@@ -79,19 +79,24 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
           },
         ],
       },
-      getHostStackRoots: reader.emptyRoots
-        ? []
-        : [
-            {
-              id: 'apps',
-              requiresSecureConnection: reader.metadataOnly,
-              canLink: !reader.metadataOnly,
-              canEdit: false,
-              canDeploy: false,
-              writable: false,
-              canRender: true,
-            },
-          ],
+      getHostStackRoots: {
+        canManageDirectories: !reader.metadataOnly,
+        managedDirectories: [],
+        requiresSecureConnection: reader.metadataOnly,
+        roots: reader.emptyRoots
+          ? []
+          : [
+              {
+                id: 'apps',
+                requiresSecureConnection: reader.metadataOnly,
+                canLink: !reader.metadataOnly,
+                canEdit: false,
+                canDeploy: false,
+                writable: false,
+                canRender: true,
+              },
+            ],
+      },
       listBuildProjects: { projects: [] },
       lookup: [],
     };
@@ -769,17 +774,24 @@ it('explains setup on an empty platform without locking the user into Host files
     expect(option).toHaveTextContent('Setup required');
     await user.click(option);
     expect(screen.queryByLabelText('Project directory')).toBeNull();
-    await user.click(screen.getByText('View setup instructions'));
-    expect(screen.getByText(/CITADEL_STACK_HOST_ROOTS=/)).toHaveTextContent('/host/opt/stacks');
-    await user.click(screen.getByRole('button', { name: 'Native Core' }));
-    expect(screen.getByText(/CITADEL_STACK_HOST_ROOTS=/)).toHaveTextContent('"executorPath":"/opt/stacks"');
+    const directory = screen.getByRole('textbox', { name: 'Parent directory on the Docker host' });
+    await user.type(directory, '/mnt/storage/compose');
+    expect(screen.queryByText(/CITADEL_STACK_HOST_ROOTS/)).toBeNull();
+    const add = screen.getByRole('button', { name: 'Add directory' });
+    expect(add).toHaveAttribute('type', 'button');
+    savePrivate.mockClear();
     retryRoots.mockClear();
-    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await user.click(add);
+    expect(savePrivate).toHaveBeenCalledWith({
+      platformId: '019f0000-0000-7000-8000-000000000011',
+      data: { action: 'Add', path: '/mnt/storage/compose' },
+    });
     expect(retryRoots).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
     await user.click(picker());
     await user.click(screen.getByRole('option', { name: /Web Editor/ }));
     expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
-    expect(screen.queryByText('View setup instructions')).toBeNull();
+    expect(screen.queryByLabelText('Parent directory on the Docker host')).toBeNull();
   } finally {
     reader.emptyRoots = false;
   }
@@ -796,7 +808,7 @@ it('keeps Host setup and Web Editor available when HTTP permits only directory d
     await user.click(screen.getByRole('option', { name: /Host files/ }));
     expect(screen.getByText('apps', { selector: 'li code' })).toBeVisible();
     expect(screen.getByText('Connect locally or use HTTPS to link files')).toBeVisible();
-    expect(screen.getByText('View setup instructions')).toBeVisible();
+    expect(screen.queryByText('Add another directory')).toBeNull();
     expect(screen.queryByLabelText('Project directory')).toBeNull();
     await user.click(picker());
     await user.click(screen.getByRole('option', { name: /Web Editor/ }));
@@ -817,7 +829,7 @@ it('distinguishes a secure connection requirement from missing permissions', asy
     await user.click(screen.getByRole('option', { name: /Host files/ }));
     expect(screen.getByText('Secure connection required')).toBeVisible();
     expect(screen.queryByText('Check the Local Docker socket.')).toBeNull();
-    expect(screen.queryByText('View setup instructions')).toBeNull();
+    expect(screen.queryByLabelText('Parent directory on the Docker host')).toBeNull();
     expect(screen.queryByLabelText('Project directory')).toBeNull();
   } finally {
     reader.rootErrorStatus = 0;
@@ -858,7 +870,7 @@ it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', asy
     if (status === 403) {
       expect(screen.getByText('Insufficient permissions')).toBeVisible();
       expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
-      expect(screen.queryByText('View setup instructions')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Parent directory on the Docker host')).not.toBeInTheDocument();
     }
     expect(screen.queryByLabelText('Project directory')).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Stack Source' })).toBeEnabled();

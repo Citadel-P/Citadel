@@ -364,9 +364,32 @@ mod tests {
     }
 }
 
+/// Private configuration. Only the executor can resolve a host path.
+/// A missing identity is allowed solely while checking a proposed directory.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostDirectory {
+    pub approval: Uuid,
+    pub id: String,
+    pub path: String,
+    pub identity: Option<String>,
+}
+
+pub struct HostDirectories {
+    pub roots: Vec<HostRoot>,
+    pub managed: Vec<HostDirectory>,
+}
+
+pub enum DirectoryChange {
+    Add(String),
+    Remove(Uuid),
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostRoot {
+    /// Only returned to Core for a verified, administrator-approved directory.
+    pub identity: Option<String>,
     pub id: String,
     /// The installed plugin has passed an isolated version probe.
     pub can_render: bool,

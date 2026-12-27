@@ -7,4 +7,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0005", name: "host_stacks", file: "0005_host_stacks.sql", sql: include_str!("0005_host_stacks.sql"), transactional: true },
     EmbeddedMigration { id: "0006", name: "host_stack_lifecycle", file: "0006_host_stack_lifecycle.sql", sql: include_str!("0006_host_stack_lifecycle.sql"), transactional: true },
     EmbeddedMigration { id: "0007", name: "host_stack_observations", file: "0007_host_stack_observations.sql", sql: include_str!("0007_host_stack_observations.sql"), transactional: true },
+    EmbeddedMigration { id: "0008", name: "host_stack_directories", file: "0008_host_stack_directories.sql", sql: include_str!("0008_host_stack_directories.sql"), transactional: true },
 ];

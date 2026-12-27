@@ -75,7 +75,7 @@ impl StackService for Runtime {
             let denied = || Status::permission_denied("Host source capability is unavailable");
             let (platform, session) = self.host_session.as_ref().ok_or_else(denied)?;
             let request = request.into_inner();
-            let operation =
+            let (operation, directories) =
                 Read::from_request(&request, *platform, session).map_err(|_| denied())?;
             if !AGENT_READ_VERIFIED {
                 return Err(denied());
@@ -83,6 +83,7 @@ impl StackService for Runtime {
             let cancel = self.shutdown.child_token();
             let _guard = cancel.clone().drop_guard();
             let reply = HostExecutor::new(self.docker.endpoint().clone(), self.heavy.clone())
+                .with_directories(directories)
                 .read(&request.daemon_id, operation, cancel)
                 .await
                 .map_err(|_| Status::failed_precondition("Cannot verify Host source"))?;

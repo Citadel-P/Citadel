@@ -34,6 +34,7 @@ export const foundationOperations = {
   cancelResourceCopy: { method: 'POST', path: '/api/v1/resource-copies/{id}/cancel' },
   cancelScriptRun: { method: 'POST', path: '/api/v1/scripts/{id}/runs/{runId}/cancel' },
   changeCurrentPassword: { method: 'POST', path: '/api/v1/profile/change-password' },
+  changeHostStackDirectory: { method: 'POST', path: '/api/v1/platforms/{platformId}/host-stack-roots' },
   checkBackupRepository: { method: 'POST', path: '/api/v1/backupRepositories/{id}/check' },
   checkDeploymentUpdates: { method: 'POST', path: '/api/v1/deployments/{deploymentId}/check-updates' },
   checkHostUpdates: { method: 'POST', path: '/api/v1/platforms/{id}/security/hostUpdates/check' },

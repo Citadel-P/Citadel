@@ -68,7 +68,9 @@ pub enum Reply {
     Observation(SourceState),
 }
 
+#[derive(Clone)]
 pub struct HostExecutor {
+    directories: Vec<HostDirectory>,
     pub(super) endpoint: DockerEndpoint,
     local_calls: Arc<tokio::sync::Semaphore>,
 }
@@ -133,9 +135,15 @@ fn capture(
 impl HostExecutor {
     pub fn new(endpoint: DockerEndpoint, local_calls: Arc<tokio::sync::Semaphore>) -> Self {
         Self {
+            directories: vec![],
             endpoint,
             local_calls,
         }
+    }
+
+    pub fn with_directories(mut self, directories: Vec<HostDirectory>) -> Self {
+        self.directories = directories;
+        self
     }
 
     pub(super) async fn image_evidence(
@@ -150,7 +158,7 @@ impl HostExecutor {
             &self.endpoint,
             daemon,
             Some(name),
-            Roots::packaged()?,
+            Roots::packaged(!self.directories.is_empty())?,
             true,
             Some((model, actual)),
         )
@@ -168,6 +176,10 @@ impl HostExecutor {
         request: Read,
         cancel: CancellationToken,
     ) -> Result<Reply, StackError> {
+        if !matches!(request, Read::Roots) && self.directories.iter().any(|d| d.identity.is_none())
+        {
+            return Err(StackError::Forbidden);
+        }
         let mut reply = self.read_inputs(daemon, request, cancel.clone()).await?;
         let source = match &mut reply {
             Reply::Capture(source) | Reply::Scan { source, .. }
@@ -359,7 +371,10 @@ impl HostExecutor {
                 })
                 .await
             }
-            Read::Roots if std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none() => {
+            Read::Roots
+                if self.directories.is_empty()
+                    && std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none() =>
+            {
                 Ok(Reply::Roots(vec![]))
             }
             Read::Roots => {
@@ -599,7 +614,7 @@ impl HostExecutor {
             self.local_calls.clone().try_acquire_owned().map_err(|_| {
                 StackError::Conflict("Local Docker is busy. Try again shortly.".into())
             })?;
-        let packaged = Roots::packaged()?;
+        let packaged = Roots::packaged(!self.directories.is_empty())?;
         let (before, empty) = tokio::select! {
             () = cancel.cancelled() => return Err(StackError::Cancelled),
             result = verify(&endpoint,daemon, vacancy,packaged,inspect,None) => result?,
@@ -624,6 +639,7 @@ impl HostExecutor {
         };
         let token = cancel.child_token();
         let _guard = token.clone().drop_guard();
+        let directories = self.directories.clone();
         let task = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             if token.is_cancelled() {
@@ -631,7 +647,7 @@ impl HostExecutor {
             }
             // Failed reads can return service and destination diagnostics.
             // Verify their origin just as we do for successful reads.
-            let result = Roots::load(&initial_data, live, installation.as_ref())
+            let result = Roots::load(&initial_data, live, installation.as_ref(), &directories)
                 .and_then(|roots| read(roots, &token, observed));
             if token.is_cancelled() {
                 return Err(StackError::Cancelled);

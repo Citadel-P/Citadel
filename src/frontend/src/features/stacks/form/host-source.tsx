@@ -16,6 +16,7 @@ import {
   type HostPolicyReviewView,
   type HostBindView,
   type HostProjectView,
+  type HostDirectoryView,
   type HostSelection,
   type HostSelectionReviewView,
   type HostComparisonView,
@@ -70,7 +71,6 @@ function projectEnvPaths(directory: string, value: string) {
   }
   return paths;
 }
-const options = (values: string[]) => values.map((value) => ({ value, label: value }));
 
 const bindChangeLabels: Record<HostBindChangeKind, string> = {
   [HostBindChangeKind.Added]: 'Bind added',
@@ -118,6 +118,7 @@ export function HostSelectionField({
   platformId,
   imageRoots,
   roots,
+  directories,
   onReview,
   importProject,
   initialSelection,
@@ -126,6 +127,7 @@ export function HostSelectionField({
 }: {
   platformId: string;
   roots: string[];
+  directories?: HostDirectoryView[];
   imageRoots?: string[];
   importProject?: string;
   initialSelection?: HostSelection;
@@ -142,6 +144,10 @@ export function HostSelectionField({
   const [images, setImages] = useState<HostSelection['images']>(prior?.images);
   const [changedFiles, setChangedFiles] = useState<string[]>([]);
   const [rootId, setRoot] = useState(prior?.rootId ?? roots[0] ?? '');
+  const directoryOptions = roots.map((value) => ({
+    value,
+    label: directories?.find((directory) => directory.rootId === value)?.path ?? value,
+  }));
   const [projects, setProjects] = useState<HostProjectView[]>([]);
   const [incomplete, setIncomplete] = useState(false);
   const [projectDirectory, setDirectory] = useState(prior?.projectDirectory ?? '');
@@ -298,18 +304,22 @@ export function HostSelectionField({
         <>
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-40 flex-1 space-y-1">
-              <span className="text-sm font-medium">Source root</span>
-              <FieldSelect
-                value={rootId}
-                options={options(roots)}
-                onChange={(value) => {
-                  setRoot(value);
-                  choose();
-                  setProjects([]);
-                  setIncomplete(false);
-                }}
-                placeholder="Select root"
-              />
+              <span className="text-sm font-medium">Host directory</span>
+              {directoryOptions.length === 1 ? (
+                <p className="break-all font-mono text-sm">{directoryOptions[0].label}</p>
+              ) : (
+                <FieldSelect
+                  value={rootId}
+                  options={directoryOptions}
+                  onChange={(value) => {
+                    setRoot(value);
+                    choose();
+                    setProjects([]);
+                    setIncomplete(false);
+                  }}
+                  placeholder="Select directory"
+                />
+              )}
             </div>
             <Button type="button" variant="outline" disabled={!rootId || busy} onClick={() => void submit(false)}>
               <FolderOpen />

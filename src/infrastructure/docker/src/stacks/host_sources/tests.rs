@@ -25,7 +25,8 @@ async fn compare_native_compose_mirror() {
     let cancel = CancellationToken::new();
     let token = cancel.clone();
     let (source, host) = tokio::task::spawn_blocking(move || {
-        let roots = super::roots::Roots::load(Path::new("/var/lib/docker"), vec![], None).unwrap();
+        let roots =
+            super::roots::Roots::load(Path::new("/var/lib/docker"), vec![], None, &[]).unwrap();
         let root = roots.get(&selection.root_id).unwrap();
         let source = root.capture(&selection, None, &token).unwrap();
         let host = root.host_path.join(&selection.project_directory);

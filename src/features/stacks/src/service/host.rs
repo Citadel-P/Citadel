@@ -6,7 +6,7 @@ impl StackService {
         &self,
         caller: SourceCaller,
         platform: Uuid,
-    ) -> Result<Vec<HostRoot>, StackError> {
+    ) -> Result<HostDirectories, StackError> {
         let store = self.store.host_sources()?;
         let target = store
             .authorize_source(caller, platform, SourceAction::Discover)
@@ -22,7 +22,95 @@ impl StackService {
         if checked != target {
             return Err(StackError::ProjectIdentityChanged);
         }
-        result
+        Ok(HostDirectories {
+            roots: result?,
+            managed: if caller.administrator {
+                target.directories
+            } else {
+                vec![]
+            },
+        })
+    }
+
+    pub async fn change_host_directory(
+        &self,
+        caller: SourceCaller,
+        platform: Uuid,
+        change: DirectoryChange,
+    ) -> Result<(), StackError> {
+        if !caller.administrator {
+            return Err(StackError::Forbidden);
+        }
+        let store = self.store.host_sources()?;
+        let target = store
+            .authorize_source(caller, platform, SourceAction::Link)
+            .await?;
+        let path = match change {
+            DirectoryChange::Remove(id) => {
+                let directory = target
+                    .directories
+                    .iter()
+                    .find(|d| d.approval == id)
+                    .cloned()
+                    .ok_or(StackError::NotFound)?;
+                return store
+                    .change_directory(caller, target, directory, true)
+                    .await;
+            }
+            DirectoryChange::Add(path) => path,
+        };
+        let path = path.trim_end_matches('/');
+        if !path.strip_prefix('/').is_some_and(valid_selector) {
+            return Err(validation(
+                "Enter an absolute path to the parent directory of your Compose projects.",
+            ));
+        }
+        if target.directories.iter().any(|d| d.path == path) {
+            return Err(StackError::Conflict(
+                "This directory has already been added.".into(),
+            ));
+        }
+        let runtime = self.runtime.host_sources()?;
+        let roots = runtime
+            .root_details(&target, self.shutdown.child_token())
+            .await?;
+        let ids = roots
+            .iter()
+            .map(|r| &r.id)
+            .chain(target.directories.iter().map(|d| &d.id))
+            .collect::<BTreeSet<_>>();
+        if ids.len() >= 32 {
+            return Err(validation("A platform can have up to 32 Host directories."));
+        }
+        let id = (1..=32)
+            .map(|n| {
+                if n == 1 {
+                    "apps".to_owned()
+                } else {
+                    format!("apps-{n}")
+                }
+            })
+            .find(|id| !ids.contains(id))
+            .ok_or(StackError::Forbidden)?;
+        let mut directory = HostDirectory {
+            approval: Uuid::now_v7(),
+            id,
+            path: path.into(),
+            identity: None,
+        };
+        let mut proposed = target.clone();
+        proposed.directories.push(directory.clone());
+        let checked = runtime
+            .root_details(&proposed, self.shutdown.child_token())
+            .await?;
+        let identity = checked.into_iter().find(|r| r.id == directory.id && !r.writable)
+            .and_then(|r| r.identity)
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or_else(|| validation("Cannot verify this directory. Choose an existing, readable project folder outside protected storage and other configured directories."))?;
+        directory.identity = Some(identity);
+        store
+            .change_directory(caller, target, directory, false)
+            .await
     }
 
     pub async fn host_projects(

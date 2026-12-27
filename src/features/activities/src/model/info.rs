@@ -745,6 +745,10 @@ pub enum ActivityEventInfo {
         exception_id: uuid::Uuid,
         revoked: bool,
     },
+    PlatformHostDirectoryChanged {
+        root: String,
+        removed: bool,
+    },
     PlatformProtectionsChanged {
         previous: serde_json::Value,
         policy: serde_json::Value,
@@ -1687,6 +1691,9 @@ impl ActivityEventInfo {
             Self::PlatformDisconnected { .. } => ActivityEventType::PlatformDisconnected,
             Self::PlatformLimitExceptionChanged { .. } => {
                 ActivityEventType::PlatformLimitExceptionChanged
+            }
+            Self::PlatformHostDirectoryChanged { .. } => {
+                ActivityEventType::PlatformHostDirectoryChanged
             }
             Self::PlatformProtectionsChanged { .. } => {
                 ActivityEventType::PlatformProtectionsChanged

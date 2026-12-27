@@ -100,6 +100,7 @@ database_string_enum! {
         PlatformDisconnected,
         PlatformRenamed,
         PlatformLimitExceptionChanged,
+        PlatformHostDirectoryChanged,
         PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
         CredentialChanged,
@@ -279,6 +280,7 @@ impl ActivityEventType {
             | Self::PlatformConnected
             | Self::PlatformDisconnected
             | Self::PlatformLimitExceptionChanged
+            | Self::PlatformHostDirectoryChanged
             | Self::PlatformProtectionsChanged
             | Self::PlatformRenamed
             | Self::PlatformNodeAgentLifecycle => ActivityResourceType::Platform,

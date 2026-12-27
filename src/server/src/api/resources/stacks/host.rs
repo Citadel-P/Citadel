@@ -6,6 +6,63 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "action", deny_unknown_fields)]
+pub enum HostDirectoryInput {
+    Add { path: String },
+    Remove { id: Uuid },
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostDirectoryView {
+    pub id: Uuid,
+    pub root_id: String,
+    pub path: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostRootsView {
+    pub roots: Vec<HostRootView>,
+    pub can_manage_directories: bool,
+    pub requires_secure_connection: bool,
+    pub managed_directories: Vec<HostDirectoryView>,
+}
+
+impl HostRootsView {
+    pub(crate) fn for_discovery(
+        listing: citadel_stacks::host::HostDirectories,
+        secure: bool,
+        can_manage: bool,
+        administrator: bool,
+    ) -> Self {
+        let can_manage_directories = secure && can_manage && administrator;
+        Self {
+            roots: listing
+                .roots
+                .into_iter()
+                .map(|root| HostRootView::for_discovery(root, secure, can_manage, administrator))
+                .collect(),
+            can_manage_directories,
+            requires_secure_connection: !secure,
+            managed_directories: if can_manage_directories {
+                listing
+                    .managed
+                    .into_iter()
+                    .map(|directory| HostDirectoryView {
+                        id: directory.approval,
+                        root_id: directory.id,
+                        path: directory.path,
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRootView {

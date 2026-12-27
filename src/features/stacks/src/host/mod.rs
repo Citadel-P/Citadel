@@ -15,8 +15,8 @@ mod source;
 
 pub use comparison::{BindChange, BindChangeKind};
 pub use selection::{
-    HostEnvMode, HostImages, HostPrebuilt, HostRoot, HostSpec, pinned, valid_root_id,
-    valid_selector,
+    DirectoryChange, HostDirectories, HostDirectory, HostEnvMode, HostImages, HostPrebuilt,
+    HostRoot, HostSpec, pinned, valid_root_id, valid_selector,
 };
 pub use source::{
     BindEvidence, Candidate, Capture, Comparison, DirectoryPage, HostDecisions, HostInstance,

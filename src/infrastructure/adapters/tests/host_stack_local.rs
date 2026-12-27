@@ -33,6 +33,7 @@ async fn local_files_only_source() {
     let router = StackRuntimeRouter::new(pool.clone(), client.clone(), None);
     let source = router.host_sources().unwrap();
     let mut target = Target {
+        directories: vec![],
         daemon,
         platform,
         policy_revision: 0,
@@ -41,6 +42,73 @@ async fn local_files_only_source() {
     let cancel = CancellationToken::new();
     let roots = source.roots(&target, cancel.clone()).await.unwrap();
     assert_eq!(roots, ["apps"]);
+    // Approve an additional directory while the executor is running. The
+    // installation's existing grant stays separate throughout.
+    let mut managed = target.clone();
+    std::fs::create_dir_all("/srv/live/photos").unwrap();
+    std::fs::write("/srv/live/photos/compose.yaml", "services: {}").unwrap();
+    managed
+        .directories
+        .push(citadel_stacks::host::HostDirectory {
+            approval: Uuid::now_v7(),
+            id: "apps-2".into(),
+            path: "/srv/live".into(),
+            identity: None,
+        });
+    let checked = source.root_details(&managed, cancel.clone()).await.unwrap();
+    let live = checked.iter().find(|r| r.id == "apps-2").unwrap();
+    assert!(!live.writable);
+    assert!(
+        source
+            .discover(&managed, "apps-2", cancel.clone())
+            .await
+            .is_err()
+    );
+    managed.directories[0].identity = Some(live.identity.clone().unwrap());
+    assert_eq!(
+        source
+            .discover(&managed, "apps-2", cancel.clone())
+            .await
+            .unwrap()
+            .candidates[0]
+            .directory,
+        "photos"
+    );
+    let mut conflicting = managed.clone();
+    conflicting.directories[0].id = "apps".into();
+    assert!(
+        source
+            .roots(&conflicting, cancel.clone())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        source
+            .discover(&conflicting, "apps", cancel.clone())
+            .await
+            .is_err()
+    );
+    std::fs::rename("/srv/live", "/srv/replaced").unwrap();
+    std::fs::create_dir("/srv/live").unwrap();
+    assert_eq!(
+        source.roots(&managed, cancel.clone()).await.unwrap(),
+        ["apps"]
+    );
+    assert!(
+        source
+            .discover(&managed, "apps-2", cancel.clone())
+            .await
+            .is_err()
+    );
+    managed.directories[0].identity = None;
+    for denied in ["/srv/compose/notes", "/etc", "/srv/missing"] {
+        managed.directories[0].path = denied.into();
+        assert_eq!(
+            source.roots(&managed, cancel.clone()).await.unwrap(),
+            ["apps"]
+        );
+    }
     let page = source
         .discover(&target, "apps", cancel.clone())
         .await

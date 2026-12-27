@@ -3916,7 +3916,14 @@ async fn host_interrupted_state_only_suspends_the_unverified_member_and_stops_th
     host_lifecycle(HostScenario::InterruptedState).await
 }
 
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_directory_approval_is_admin_scoped_and_in_use_directories_cannot_be_removed() {
+    host_lifecycle(HostScenario::Directories).await
+}
+
 enum HostScenario {
+    Directories,
     PrivateRoles,
     RestoredSave,
     LateSave,
@@ -4098,6 +4105,72 @@ async fn host_lifecycle(scenario: HostScenario) {
         ),
     };
     let target = || host.authorize_source(caller, platform, SourceAction::Link);
+    if matches!(scenario, HostScenario::Directories) {
+        use citadel_stacks::host::HostDirectory;
+        let entry = HostDirectory {
+            approval: Uuid::now_v7(),
+            id: "apps".into(),
+            path: "/opt/directory-canary".into(),
+            identity: Some("12:45".into()),
+        };
+        let empty = target().await.unwrap();
+        assert!(empty.directories.is_empty());
+        assert!(
+            host.change_directory(
+                SourceCaller {
+                    administrator: false,
+                    ..caller
+                },
+                empty.clone(),
+                entry.clone(),
+                false
+            )
+            .await
+            .is_err()
+        );
+        host.change_directory(caller, empty.clone(), entry.clone(), false)
+            .await
+            .unwrap();
+        assert!(
+            host.change_directory(caller, empty, entry.clone(), true)
+                .await
+                .is_err()
+        );
+        let approved = target().await.unwrap();
+        assert!(approved.directories == [entry.clone()]);
+        let nested = HostDirectory {
+            approval: Uuid::now_v7(),
+            id: "other".into(),
+            path: format!("{}/nested", entry.path),
+            ..entry.clone()
+        };
+        assert!(
+            host.change_directory(caller, approved.clone(), nested, false)
+                .await
+                .is_err()
+        );
+        host.change_directory(caller, approved.clone(), entry.clone(), true)
+            .await
+            .unwrap();
+        assert!(target().await.unwrap().directories.is_empty());
+        assert!(
+            host.preview_link(caller, approved, capture("stale"), false)
+                .await
+                .is_err()
+        );
+        let next = HostDirectory {
+            approval: Uuid::now_v7(),
+            ..entry.clone()
+        };
+        host.change_directory(caller, target().await.unwrap(), next, false)
+            .await
+            .unwrap();
+        assert!(
+            host.change_directory(caller, target().await.unwrap(), entry, true)
+                .await
+                .is_err()
+        );
+    }
     let review = host
         .preview_link(
             caller,
@@ -4226,6 +4299,28 @@ async fn host_lifecycle(scenario: HostScenario) {
     assert_eq!(linked.status, StackReleaseStatus::Created);
     assert_eq!(linked.spec.as_ref(), Some(&input.spec));
     assert!(linked.host_source_access.review && linked.host_source_access.manage);
+    if matches!(scenario, HostScenario::Directories) {
+        let linked_target = host
+            .authorize_source(caller, platform, SourceAction::Review(id))
+            .await
+            .unwrap();
+        assert_eq!(linked_target.directories.len(), 1);
+        let entry = linked_target.directories[0].clone();
+        assert!(
+            host.change_directory(caller, target().await.unwrap(), entry.clone(), true)
+                .await
+                .is_err()
+        );
+        host.unmanage(caller, id, linked.row_version, "family_photos".into())
+            .await
+            .unwrap();
+        host.change_directory(caller, target().await.unwrap(), entry, true)
+            .await
+            .unwrap();
+        assert!(target().await.unwrap().directories.is_empty());
+        pool.close().await;
+        return;
+    }
     if matches!(scenario, HostScenario::PrivateRoles) {
         let current = || host.authorize_source(caller, platform, SourceAction::Change(id));
         let graph = |include: bool| {

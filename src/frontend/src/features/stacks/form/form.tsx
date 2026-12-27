@@ -885,6 +885,7 @@ export const StackForm = ({
                             key={[currentPlatformId, importProject, ...hostRoots].join(':')}
                             platformId={currentPlatformId}
                             roots={hostRoots}
+                            directories={discovery.managed}
                             imageRoots={discovery.eligible.filter((root) => root.canDeploy).map((root) => root.id)}
                             importProject={isComposeImport ? importProject : undefined}
                             initialSelection={

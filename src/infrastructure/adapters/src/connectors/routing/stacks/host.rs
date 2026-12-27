@@ -54,6 +54,7 @@ impl StackRuntimeRouter {
             .map_err(|_| StackError::ProjectIdentityChanged)?;
         }
         HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+            .with_directories(target.directories.clone())
             .read(&target.daemon, request, cancel)
             .await
     }
@@ -179,6 +180,7 @@ impl HostRuntime for StackRuntimeRouter {
             }
             if platform.connector == citadel_platforms::ConnectorKind::Local {
                 return HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+                    .with_directories(target.directories.clone())
                     .control(permit, cancel)
                     .await;
             }
@@ -286,6 +288,7 @@ impl HostRuntime for StackRuntimeRouter {
             };
             let finished = if platform.connector == citadel_platforms::ConnectorKind::Local {
                 HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+                    .with_directories(target.directories.clone())
                     .launch(plan, cancel.clone())
                     .await?
             } else {
@@ -436,6 +439,7 @@ impl HostRuntime for StackRuntimeRouter {
                 };
             }
             HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+                .with_directories(target.directories.clone())
                 .save(permit, request, expected, cancel)
                 .await
         })

@@ -50,7 +50,12 @@ impl AgentExecutionClient {
             }
             _ => return Err(StackError::Forbidden),
         };
-        let request = operation.to_request(target.platform, &target.daemon, &session)?;
+        let request = operation.to_request(
+            target.platform,
+            &target.daemon,
+            &session,
+            &target.directories,
+        )?;
         let id = request.request_id.clone();
         let action = request.action;
         drop(operation);

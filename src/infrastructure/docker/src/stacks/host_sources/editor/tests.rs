@@ -136,13 +136,15 @@ fn recovery_wire_pins_the_document_scope_and_refuses_edit_payloads() {
             document,
         });
         for session in ["", "edge-1"] {
-            let wire = request.to_request(platform, "engine", session).unwrap();
+            let wire = request
+                .to_request(platform, "engine", session, &[])
+                .unwrap();
             let mut invalid = wire.clone();
             invalid.selection =
                 serde_json::to_vec(&serde_json::json!({"Recover":{"claim":claim,"file":file}}))
                     .unwrap();
             assert!(Read::from_request(&invalid, platform, session).is_err());
-            let Read::Recover(decoded) = Read::from_request(&wire, platform, session).unwrap()
+            let (Read::Recover(decoded), _) = Read::from_request(&wire, platform, session).unwrap()
             else {
                 panic!()
             };

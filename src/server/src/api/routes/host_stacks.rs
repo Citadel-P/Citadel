@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 pub(super) fn routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
-        .normalized_routes(utoipa_axum::routes!(roots))
+        .normalized_routes(utoipa_axum::routes!(roots, change_directory))
         .normalized_routes(utoipa_axum::routes!(projects))
         .normalized_routes(utoipa_axum::routes!(review))
         .normalized_routes(utoipa_axum::routes!(selection))
@@ -158,7 +158,7 @@ pub(super) async fn authorize_platform(
 #[utoipa::path(
     get, path="/api/v1/platforms/{platformId}/host-stack-roots",operation_id="getHostStackRoots",tag="Platforms",
     summary="List eligible Host Stack roots",
-    responses((status=200,description="Success",body=[HostRootView],content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    responses((status=200,description="Success",body=HostRootsView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
     params(("platformId"=uuid::Uuid,Path)),
     security(("Bearer"=[])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
@@ -193,16 +193,58 @@ async fn roots(
         .await
         .is_ok();
     Ok(no_store(
-        Json(
-            roots
-                .into_iter()
-                .map(|root| {
-                    HostRootView::for_discovery(root, secure, can_manage, actor.administrator)
-                })
-                .collect::<Vec<_>>(),
-        )
+        Json(HostRootsView::for_discovery(
+            roots,
+            secure,
+            can_manage,
+            actor.administrator,
+        ))
         .into_response(),
     ))
+}
+
+#[utoipa::path(
+    post, path="/api/v1/platforms/{platformId}/host-stack-roots",operation_id="changeHostStackDirectory",tag="Platforms",
+    summary="Approve or remove a read-only Host Compose directory",request_body=HostDirectoryInput,
+    responses((status=204,description="Success"),crate::openapi::errors::ResourceMutationErrors),
+    params(("platformId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn change_directory(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostDirectoryInput>, JsonRejection>,
+) -> HttpResult {
+    use citadel_stacks::host::DirectoryChange;
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
+    if !actor.administrator {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize_platform(&state, &principal, id, true, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let change = match input {
+        HostDirectoryInput::Add { path } => DirectoryChange::Add(path),
+        HostDirectoryInput::Remove { id } => DirectoryChange::Remove(id),
+    };
+    api_result(
+        state
+            .stacks
+            .change_host_directory(actor, id, change)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
 }
 
 #[utoipa::path(
@@ -1035,6 +1077,7 @@ mod tests {
     #[test]
     fn host_stacks_metadata_over_http_never_enables_actions() {
         let root = citadel_stacks::host::HostRoot {
+            identity: None,
             id: "apps".into(),
             writable: true,
             can_render: true,
@@ -1043,6 +1086,39 @@ mod tests {
         assert!(view.requires_secure_connection);
         assert!(view.writable && view.can_render);
         assert!(!view.can_link && !view.can_edit && !view.can_deploy && !view.can_import);
+    }
+
+    #[test]
+    fn only_a_secure_admin_session_sees_host_directory_approvals() {
+        for (secure, manage, admin) in [
+            (true, true, true),
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            let listing = citadel_stacks::host::HostDirectories {
+                roots: vec![],
+                managed: vec![citadel_stacks::host::HostDirectory {
+                    id: "apps".into(),
+                    approval: Uuid::now_v7(),
+                    path: "/opt/hidden-path".into(),
+                    identity: Some("private-identity".into()),
+                }],
+            };
+            let view = HostRootsView::for_discovery(listing, secure, manage, admin);
+            let visible = secure && manage && admin;
+            assert_eq!(view.can_manage_directories, visible);
+            assert_eq!(view.requires_secure_connection, !secure);
+            let body = serde_json::to_string(&view).unwrap();
+            assert_eq!(body.contains("hidden-path"), visible);
+            assert!(!body.contains("private-identity"));
+        }
+        for invalid in [
+            serde_json::json!({"action":"Add","path":"/opt/stacks","access":"readWrite"}),
+            serde_json::json!({"action":"Add","path":"/opt/stacks","executorPath":"/etc"}),
+        ] {
+            assert!(serde_json::from_value::<HostDirectoryInput>(invalid).is_err());
+        }
     }
 
     #[tokio::test]
