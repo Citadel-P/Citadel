@@ -190,11 +190,27 @@ async fn host_stacks_install_on_0004_with_link_and_recovery_guards() {
             INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,sourcestate,sourcesequence,desiredselection,importmapping)
             VALUES(host,uuidv7(),host,'daemon','photos','project','whole-root','original-ciphertext','Changed',32,
                 (SELECT spec FROM stackreleases WHERE id=created),'whole-root');
+            INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
+            VALUES(uuidv7(),actor,uuidv7(),host,'Link',now()+interval '5 minutes','original-review');
         END $$;
         "#,
+        include_str!("../generated/0006_host_link_reviews.sql"),
     ] {
         sqlx::raw_sql(sql).execute(&mut connection).await.unwrap();
     }
+    let retained: String = sqlx::query_scalar("SELECT sealedevidence FROM hoststackreviews")
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+    assert_eq!(retained, "original-review");
+    sqlx::query(
+        "INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
+         SELECT uuidv7(),actorid,credentialid,platformid,p,now()+interval '1 hour','session-review'
+         FROM hoststackreviews CROSS JOIN unnest(ARRAY['Link','Import']) AS p",
+    )
+    .execute(&mut connection)
+    .await
+    .unwrap();
     let paths: (bool, bool) = sqlx::query_as(
         "SELECT to_regclass('hoststackprojectpaths') IS NOT NULL, to_regclass('hoststackwatches') IS NOT NULL",
     ).fetch_one(&mut connection).await.unwrap();
@@ -217,6 +233,8 @@ async fn host_stacks_install_on_0004_with_link_and_recovery_guards() {
         SELECT uuidv7(),generation,uuidv7(),uuidv7(),uuidv7(),'Save',uuidv7(),0,0,0,'sealed','Replacing' FROM hoststacklinks")
         .execute(&mut connection).await.unwrap();
     for forbidden in [
+        "UPDATE hoststackreviews SET purpose='Apply',generation=(SELECT generation FROM hoststacklinks)
+         WHERE sealedevidence='session-review'",
         "UPDATE hoststackattempts SET settledat=now()",
         "DELETE FROM stacks WHERE stacksource='Host'",
         "UPDATE hoststacklinks SET confirmedreleaseid=(SELECT id FROM stackreleases LIMIT 1)",

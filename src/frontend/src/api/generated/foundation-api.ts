@@ -326,6 +326,7 @@ export const foundationOperations = {
   logout: { method: 'POST', path: '/api/v1/authentication/logout' },
   lookup: { method: 'GET', path: '/api/v1/lookup' },
   openHostStackFile: { method: 'POST', path: '/api/v1/stacks/{stackId}/host-source/file' },
+  openHostStackInput: { method: 'POST', path: '/api/v1/platforms/{platformId}/host-stack-input' },
   patchActorEnabled: { method: 'PATCH', path: '/api/v1/actors/{id}/enabled' },
   patchInstallationSettings: { method: 'PATCH', path: '/api/v1/installation/settings' },
   patchProfilePreferences: { method: 'PATCH', path: '/api/v1/profile/preferences' },

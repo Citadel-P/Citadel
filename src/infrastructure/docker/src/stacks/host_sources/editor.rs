@@ -46,7 +46,7 @@ fn ordinary(file: &File) -> Result<std::fs::Metadata, StackError> {
     Ok(s)
 }
 fn writable_parent(file: &File) -> Result<(), StackError> {
-    trusted_parent(file)?;
+    trusted_parent(file, "parent directory of the selected file")?;
     if flistxattr_query(file).map_err(|_| denied())? != 0 {
         return Err(denied());
     }
@@ -172,7 +172,7 @@ impl Exchange<'_> {
 
 impl Root {
     fn journal(&self) -> Result<File, StackError> {
-        if !self.writable || self.live.iter().any(|m| m.starts_with(RECOVERY)) {
+        if !self.writable || self.live.keys().any(|m| m.starts_with(RECOVERY)) {
             return Err(denied());
         }
         writable_parent(&self.dir)?;

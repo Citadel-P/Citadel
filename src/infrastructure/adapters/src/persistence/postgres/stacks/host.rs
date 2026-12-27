@@ -374,6 +374,22 @@ impl HostRepository for PostgresStackRepository {
     ) -> SourceResult<'a, ()> {
         Box::pin(control::finish(self, claim, completed, uncertain))
     }
+    fn editor_inputs(
+        &self,
+        caller: SourceCaller,
+        stack: Uuid,
+        target: Target,
+        viewed: Option<ProjectInput>,
+    ) -> SourceResult<'_, Vec<ProjectFile>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            recheck(&mut tx, caller, &target, SourceAction::Reveal(stack)).await?;
+            let files =
+                editor::inputs(&mut tx, self, stack, &target, viewed.map(|f| (caller, f))).await?;
+            tx.commit().await.map_err(storage)?;
+            Ok(files)
+        })
+    }
     fn editor_selection(
         &self,
         caller: SourceCaller,
@@ -870,8 +886,22 @@ impl HostRepository for PostgresStackRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
-            sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence) VALUES($1,$2,$3,$4,$6,now()+interval '5 minutes',$5)")
-                .bind(id).bind(caller.actor.value()).bind(caller.credential).bind(target.platform).bind(sealed).bind(purpose).execute(&mut *tx).await.map_err(storage)?;
+            sqlx::query(
+                "INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
+                 SELECT $1,$2,$3,$4,$5,least(expiresat,to_timestamp($7::bigint)),$8
+                 FROM refreshtokens WHERE id=$6 RETURNING id",
+            )
+            .bind(id)
+            .bind(caller.actor.value())
+            .bind(caller.credential)
+            .bind(target.platform)
+            .bind(purpose)
+            .bind(caller.session.id)
+            .bind(caller.session.expires)
+            .bind(sealed)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             Ok(id)
         })
@@ -1036,6 +1066,19 @@ impl HostRepository for PostgresStackRepository {
                EXISTS(SELECT FROM hoststackdecisions WHERE generation=$1 AND kind='Automatic' AND revokedat IS NULL),
                EXISTS(SELECT FROM hoststackdecisions WHERE generation=$1 AND kind='Deployment' AND revokedat IS NULL)")
                .bind(generation).fetch_one(&mut *tx).await.map_err(storage)?;
+            let inputs = if !requires_review
+                && let Ok(reveal) = access(
+                    &mut tx,
+                    caller,
+                    target.platform,
+                    SourceAction::Reveal(stack),
+                )
+                .await
+            {
+                editor::inputs(&mut tx, self, stack, &reveal, None).await?
+            } else {
+                vec![]
+            };
             tx.commit().await.map_err(storage)?;
             let bind_changes = source.bind_changes_since(&prior);
             let link = target
@@ -1046,6 +1089,7 @@ impl HostRepository for PostgresStackRepository {
                 .iter()
                 .any(|change| change.kind == BindChangeKind::Replaced);
             Ok(Comparison {
+                inputs,
                 summary: source.summary_since(&prior),
                 files: source
                     .selection

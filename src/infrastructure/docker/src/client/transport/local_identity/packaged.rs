@@ -195,7 +195,7 @@ pub(crate) struct PackagedDaemon {
     pub(crate) data_root: PathBuf,
     mounts: Vec<LocalMount>,
     pub(crate) project: Option<citadel_stacks::host::HostProject>,
-    pub(crate) live: Vec<PathBuf>,
+    pub(crate) live: std::collections::BTreeMap<PathBuf, bool>,
 }
 impl PackagedDaemon {
     pub(crate) fn executor_id(&self) -> &str {

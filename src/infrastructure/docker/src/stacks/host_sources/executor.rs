@@ -9,6 +9,11 @@ use tokio_util::sync::CancellationToken;
 #[serde(deny_unknown_fields)]
 pub enum Read {
     PreviewFile(PreviewFile),
+    Input {
+        selection: HostSpec,
+        link: Option<LinkIdentity>,
+        input: ProjectInput,
+    },
     Inventory(HostSpec),
     Admit {
         snapshot: Box<Capture>,
@@ -57,6 +62,9 @@ pub enum Read {
 #[serde(deny_unknown_fields)]
 pub enum Reply {
     FilePreview(FilePreview),
+    // A verified project can contain a binary or otherwise unpreviewable file.
+    // Send no bytes for that tab and keep the rest of the selection usable.
+    Input(Option<Input>),
     Inventory(HostProject),
     Admitted,
     CheckedMembers(Vec<super::control::MemberDecision>),
@@ -213,6 +221,18 @@ impl HostExecutor {
             return Err(unavailable());
         }
         match request {
+            Read::Input {
+                selection,
+                link,
+                input,
+            } => {
+                self.local_source(daemon, cancel, None, false, move |roots, token, _| {
+                    let root = roots.get(&selection.root_id)?;
+                    root.read_dependency(&selection, link.as_ref(), &input, token)
+                        .map(Reply::Input)
+                })
+                .await
+            }
             Read::PreviewFile(request) => {
                 let mut executor = self.clone();
                 executor.directories.push(HostDirectory {

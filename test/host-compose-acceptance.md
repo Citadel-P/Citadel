@@ -2,10 +2,26 @@
 
 The current review starts from `d8988f158bdc10e28afb6c4b2cd7bc9e9733345e`. Earlier records below start from `8cf705f`. A partial control does not pass a case. Each case applies to native Local, packaged Local, Direct and Edge unless the assertion names a specific target.
 
+## Project input preview checks
+
+Run the [Local source fixture](scripts/test-host-stack-source.sh) for
+single-input reads through both wire session formats, file bounds, aliases
+and protected roles. Run `stacks_http` against disposable PostgreSQL for
+authorization, graph membership and no-store responses. In
+`host-source.test.tsx`, check config selection, environment reveal and hide,
+private data disposal, permission loss and dirty document protection.
+These checks do not establish live Direct or Edge Agent parity.
+
 ## Current database and discovery checks
 
-Migration 0005 contains the complete Host schema. Local verification on
-disposable PostgreSQL 19 passed all 32 migration tests, 32 Stack persistence
+Migration 0005 installs the Host schema. Migration 0006 removes the
+five-minute limit on initial Link and Import reviews. Verify that an unchanged
+selection remains usable past five minutes with the same valid credential.
+Changed files or credentials still require review. Existing linked Stack
+operations retain their time limits.
+
+Earlier local verification on disposable PostgreSQL 19 passed all
+32 migration tests, 32 Stack persistence
 tests and 27 Stack HTTP tests. Loading a private project leaves discovery
 unchanged. Only `CITADEL_STACK_HOST_ROOTS` supplies shared directories.
 

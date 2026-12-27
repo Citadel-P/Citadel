@@ -62,6 +62,7 @@ import {
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
+import { canShowCachedResource, requestErrorStatus } from '@/lib/request-error';
 import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
@@ -69,7 +70,7 @@ import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { HostRootsNotice, useHostRoots } from './host-roots';
+import { HostRootsNotice, supportsHostFiles, useHostRoots } from './host-roots';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { getDriftModePreset } from './drift-policy';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -77,14 +78,14 @@ import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare
 import { GitRepositoryBrowseAction } from '@/features/git-repos/browser/browser-dialog';
 import { getSwarmComposeDiagnostics } from './swarm-compose-diagnostics';
 
-const stack_source = {
+const managedStackSources = {
   [StackSource.WebEditor]: {
     label: 'Web Editor',
-    description: 'Define and manage the stack configuration directly in the web editor.',
+    description: 'Define the stack configuration in the web editor.',
   },
   [StackSource.Git]: {
     label: 'Git',
-    description: 'Sync the stack configuration from a Git repository and track changes through version control.',
+    description: 'Sync the stack configuration from a Git repository.',
   },
 };
 
@@ -93,7 +94,7 @@ const stack_source = {
 export type StackInput = (CreateStackInput | PatchStackInput) & {
   files?: StackFileView[];
   rowVersion?: number | null;
-  hostPath?: never;
+  hostPath?: string;
   hostInvocation?: never;
 };
 
@@ -382,6 +383,7 @@ export const StackForm = ({
     ? stackPlatforms.find((platform) => platform.id === currentPlatformId)
     : undefined;
   const discovery = useHostRoots(hostPlatform, isComposeImport);
+  const hostUnsupported = !!hostPlatform && !discovery.supported;
   const hostRoots = useMemo(() => discovery.eligible.map((root) => root.id), [discovery.eligible]);
   const host = useHostSelection({
     platformId:
@@ -389,6 +391,7 @@ export const StackForm = ({
         ? currentPlatformId
         : '',
     canLoadFile: discovery.canLoadFile,
+    hostPath: update.hostPath,
     roots: hostRoots,
     imageRoots: discovery.eligible.filter((root) => root.canDeploy).map((root) => root.id),
     importProject: isComposeImport ? importProject : undefined,
@@ -419,6 +422,15 @@ export const StackForm = ({
       ? hostReview
       : null;
   const hostSetup = currentStackSource === StackSource.Host && !eligibleReview;
+  const resetHostFile = host?.resetFile;
+  const handleHostError = useCallback(
+    (error: unknown, version: number): never => {
+      if (version === hostReviewVersion.current && (!canShowCachedResource(error) || requestErrorStatus(error) === 409))
+        resetHostFile?.(error);
+      throw error;
+    },
+    [resetHostFile],
+  );
   const lockedPlatformType =
     mode === 'edit'
       ? resource?.platformType
@@ -547,7 +559,14 @@ export const StackForm = ({
 
     importDraftLoadedRef.current = draftId;
     const draft = importDraft.draft as Partial<StackInput>;
-    setUpdate(importSelection ? { ...draft, stackSource: StackSource.Host } : draft);
+    setUpdate((previous) => {
+      if (importSelection) return { ...draft, stackSource: StackSource.Host };
+      // FormBuilder can restore this project's path before the import defaults arrive.
+      if (previous.stackSource === StackSource.Host && previous.platformId === importPlatform && previous.hostPath) {
+        return { ...draft, ...previous };
+      }
+      return draft;
+    });
   }, [isComposeImport, importDraft?.draft, importPlatform, importProject, importSelection]);
 
   const setFormUpdate = useCallback(
@@ -597,6 +616,7 @@ export const StackForm = ({
       if (spec.$type !== stackSource) throw new Error('Stack source and specification type must match.');
       // Only the source and its review vary. Never spread a managed draft into a Host request.
       const stack = { name, description, tagIds, stackSource, spec };
+      const version = hostReviewVersion.current;
       if (isComposeImport) {
         const previewFingerprint = validatedImportFingerprintRef.current;
         if (!importDraft || !previewFingerprint || (review && review.spec.projectName !== importProject)) {
@@ -613,16 +633,17 @@ export const StackForm = ({
             importSensitiveEnvironmentAsSecretsRef.current,
           ...(review && { acknowledgeAutomaticHostMembership: review.automaticHostMembership }),
         };
-        return (review ? importPrivate : importComposeProject)({
-          platformId: importPlatform,
-          projectName: importProject,
-          data,
-        });
+        const request = { platformId: importPlatform, projectName: importProject, data };
+        return review
+          ? importPrivate(request).catch((error) => handleHostError(error, version))
+          : importComposeProject(request);
       }
 
       if (spec.$type === 'Host') {
         if (!review?.hostReviewId) throw new Error('Review the selected Host files before linking.');
-        return createWithFiles({ data: { ...stack, platformId, hostReviewId: review.hostReviewId } });
+        return createWithFiles({ data: { ...stack, platformId, hostReviewId: review.hostReviewId } }).catch((error) =>
+          handleHostError(error, version),
+        );
       }
       const data = { ...input, spec };
       if (update.files) return createWithFiles({ data: { ...data, spec: { ...spec, files: files.map(fileForSave) } } });
@@ -660,7 +681,7 @@ export const StackForm = ({
       )
         return false;
       const version = hostReviewVersion.current;
-      const response = await (host ? reviewPrivate : validateComposeProjectImportDraft)({
+      const request = {
         platformId: importPlatform,
         projectName: importProject,
         data: {
@@ -673,7 +694,10 @@ export const StackForm = ({
           ...(host && eligibleReview?.automaticHostMembership && { automaticHostMembership: true }),
           importKind: importDraft?.importKind,
         },
-      });
+      };
+      const response = await (host
+        ? reviewPrivate(request).catch((error) => handleHostError(error, version))
+        : validateComposeProjectImportDraft(request));
       if (host && version !== hostReviewVersion.current) return false;
       const validation = response.data;
       setImportValidation(validation);
@@ -692,6 +716,7 @@ export const StackForm = ({
     },
     [
       eligibleReview,
+      handleHostError,
       reviewPrivate,
       importDraft?.importKind,
       importPlatform,
@@ -768,6 +793,9 @@ export const StackForm = ({
                       targetType={LookupResourceType.Platform}
                       selected={importedPlatformSelection ?? value}
                       items={selectablePlatforms}
+                      isItemDisabled={(platform) =>
+                        currentStackSource === StackSource.Host && !supportsHostFiles(platform)
+                      }
                       renderItem={(platform) => (
                         <span className="flex min-w-0 items-center justify-between gap-3">
                           <span className="truncate">{platform.name}</span>
@@ -789,6 +817,7 @@ export const StackForm = ({
                             spec.composeFile === starter;
                           return {
                             platformId: platform?.id,
+                            ...(platform?.id !== currentPlatformId && { hostPath: undefined }),
                             ...(swarm && { driftPolicy: getDriftModePreset(StackDriftMode.Disabled) }),
                             ...((swarm || replaceStarter) && {
                               spec: {
@@ -819,9 +848,11 @@ export const StackForm = ({
                   navigation: { icon: CitadelIcons.Stack },
                   inlineDescription: true,
                   description:
-                    currentStackSource && !hostSetup
-                      ? 'The stack source is fixed once chosen.'
-                      : 'Select where the stack configuration is managed.',
+                    hostSetup && !hostPlatform
+                      ? 'Select a Linux Standalone platform to load Host files.'
+                      : currentStackSource && !hostSetup
+                        ? 'The stack source is fixed once chosen.'
+                        : 'Select where the stack configuration is managed.',
                   required: true,
                   disabled: !!currentStackSource && currentStackSource !== StackSource.Host,
                   validate: (v) => (!v ? 'Source is required' : null),
@@ -832,19 +863,16 @@ export const StackForm = ({
                           collection={
                             showHostOption || currentStackSource === StackSource.Host
                               ? {
-                                  ...stack_source,
-                                  Host: {
+                                  ...managedStackSources,
+                                  [StackSource.Host]: {
                                     label: 'Host files',
-                                    description: !hostPlatform
-                                      ? 'Choose a Linux Standalone platform first.'
-                                      : discovery.canLoadFile
-                                        ? 'Enter a Compose file path on the Docker host.'
-                                        : (discovery.issue?.title ??
-                                          'Link existing Compose files on this Docker host.'),
-                                    disabled: !discovery.supported,
+                                    description: hostUnsupported
+                                      ? 'Requires a Linux Standalone platform.'
+                                      : 'Link the stack to Compose files on the Docker host.',
+                                    disabled: hostUnsupported,
                                   },
                                 }
-                              : stack_source
+                              : managedStackSources
                           }
                           value={val}
                           disabled={disabled || (!!currentStackSource && !hostSetup)}
@@ -852,13 +880,22 @@ export const StackForm = ({
                             set((previous) => ({
                               stackSource: v,
                               ...(v !== StackSource.Host && {
+                                hostPath: undefined,
                                 spec: normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
                               }),
                             }))
                           }
                         />
-                        {((hostSetup && !discovery.canLoadFile) || (!currentStackSource && discovery.diagnostic)) && (
-                          <HostRootsNotice discovery={discovery} />
+                        {((hostSetup && hostPlatform && (!discovery.canLoadFile || host?.fileAccessDenied)) ||
+                          (!currentStackSource && discovery.diagnostic)) && (
+                          <HostRootsNotice
+                            discovery={discovery}
+                            clearPath={
+                              update.hostPath && (discovery.fileAccessDenied || host?.fileAccessDenied)
+                                ? () => set({ hostPath: undefined })
+                                : undefined
+                            }
+                          />
                         )}
                       </div>
                     );
@@ -1332,8 +1369,11 @@ export const StackForm = ({
       mode,
       id,
       currentStackSource,
+      currentPlatformId,
+      update.hostPath,
       discovery,
       hostPlatform,
+      hostUnsupported,
       showHostOption,
       hostSetup,
       showSettings,
@@ -1522,7 +1562,7 @@ export const StackForm = ({
           setFormUpdate({});
         }}
         onSave={async (value) => {
-          const { files: _files, ...payload } = value;
+          const { files: _files, hostPath: _hostPath, ...payload } = value;
           await handleSave(payload);
           clearFiles();
           setFileEpoch((n) => n + 1);

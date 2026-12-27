@@ -1,5 +1,65 @@
 use super::*;
 
+/// List only the last approved graph. A new reference on disk cannot grant
+/// access by itself. A successful read is audited without its path or bytes.
+pub(super) async fn inputs(
+    tx: &mut Transaction<'_, Postgres>,
+    store: &PostgresStackRepository,
+    stack: Uuid,
+    target: &Target,
+    viewed: Option<(SourceCaller, ProjectInput)>,
+) -> Result<Vec<ProjectFile>, StackError> {
+    let link = target
+        .link
+        .as_ref()
+        .ok_or(StackError::ProjectIdentityChanged)?;
+    let Some((sealed, name)) = sqlx::query_as::<_, (String, String)>(
+        "SELECT COALESCE(l.sealedgraph,l.sealedapplied,l.sealedbaseline),s.name
+         FROM hoststacklinks l JOIN stacks s ON s.id=l.stackid
+         WHERE l.stackid=$1 AND l.generation=$2 AND NOT l.requiresreview
+         AND NOT EXISTS (SELECT FROM hoststackattempts a WHERE a.generation=l.generation
+             AND a.purpose='Save' AND a.settledat IS NULL)",
+    )
+    .bind(stack)
+    .bind(link.generation)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?
+    else {
+        return if viewed.is_none() {
+            Ok(vec![])
+        } else {
+            Err(StackError::ProjectIdentityChanged)
+        };
+    };
+    let graph = open_baseline(
+        store.protector.as_deref(),
+        stack,
+        link.generation,
+        target,
+        &sealed,
+    )?;
+    let files = graph.project_files(false);
+    if let Some((caller, input)) = viewed {
+        if !input.matches(&files) {
+            return Err(StackError::Forbidden);
+        }
+        insert_stack_activity(
+            tx,
+            stack,
+            &name,
+            target.platform,
+            caller.actor,
+            ActivityEventInfo::StackHostAuthorityChanged {
+                action: "ProjectInputViewed".into(),
+            },
+            ActivityStatus::Success,
+        )
+        .await?;
+    }
+    Ok(files)
+}
+
 fn digest(value: impl serde::Serialize) -> Result<String, StackError> {
     let bytes = Zeroizing::new(serde_json::to_vec(&value).map_err(storage)?);
     serde_json::to_string(&<[u8; 32]>::from(Sha256::digest(&*bytes))).map_err(storage)

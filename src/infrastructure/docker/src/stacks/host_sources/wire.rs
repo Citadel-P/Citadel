@@ -7,7 +7,7 @@ use citadel_contracts::citadel::stacks::v1::{
 use citadel_stacks::{StackError, host::HostDirectory};
 use uuid::Uuid;
 
-pub(super) const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 4;
 
 // Leave space for the request, command, routing and transport envelopes.
 pub const MAX_HOST_PAYLOAD: usize = 15 * 1024 * 1024;
@@ -38,6 +38,7 @@ impl Read {
         match self {
             Self::Roots => Action::Roots,
             Self::PreviewFile(_) => Action::PreviewFile,
+            Self::Input { .. } => Action::ReadInput,
             Self::Inventory(_) => Action::Inventory,
             Self::Members(_) => Action::Members,
             Self::Admit { .. } => Action::Admit,
@@ -148,6 +149,7 @@ impl Reply {
             .map_err(|_| StackError::ProjectIdentityChanged)?;
         match (&reply, Action::try_from(action)) {
             (Self::FilePreview(_), Ok(Action::PreviewFile))
+            | (Self::Input(_), Ok(Action::ReadInput))
             | (Self::Inventory(_), Ok(Action::Inventory))
             | (Self::Admitted, Ok(Action::Admit))
             | (Self::Roots(_), Ok(Action::Roots))
@@ -220,6 +222,7 @@ mod tests {
             (0, request.action),
             (1, request.action),
             (2, request.action),
+            (3, request.action),
             (VERSION, 0),
             (VERSION, Action::Review as i32),
         ] {

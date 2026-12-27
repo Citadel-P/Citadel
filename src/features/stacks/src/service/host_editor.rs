@@ -93,11 +93,70 @@ impl StackService {
         Ok((target, edit))
     }
 
+    pub async fn open_host_input(
+        &self,
+        caller: SourceCaller,
+        platform: Uuid,
+        stack: Option<Uuid>,
+        selection: Option<HostSpec>,
+        input: ProjectInput,
+    ) -> Result<String, StackError> {
+        require_integration()?;
+        input.validate()?;
+        let store = self.store.host_sources()?;
+        let action = match (stack, &selection) {
+            (Some(id), None) => SourceAction::Reveal(id),
+            (None, Some(spec)) if caller.administrator => spec.selection_action(SourceAction::Link),
+            _ => return Err(StackError::Forbidden),
+        };
+        let target = store.authorize_source(caller, platform, action).await?;
+        let selection = if let Some(id) = stack {
+            let (approved, pending) = store.editor_selection(caller, id, target.clone()).await?;
+            if pending.is_some() {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            let files = store
+                .editor_inputs(caller, id, target.clone(), None)
+                .await?;
+            if !input.matches(&files) {
+                return Err(StackError::Forbidden);
+            }
+            approved.ok_or(StackError::ProjectIdentityChanged)?
+        } else {
+            selection.ok_or(StackError::Forbidden)?
+        };
+        selection.validate()?;
+        let result = self
+            .runtime
+            .host_sources()?
+            .read_input(&target, &selection, &input, self.shutdown.child_token())
+            .await;
+        if store.authorize_source(caller, platform, action).await? != target {
+            return Err(StackError::ProjectIdentityChanged);
+        }
+        let mut file = result?;
+        if file.path != input.path
+            || file.role != input.role
+            || file
+                .contents
+                .as_ref()
+                .is_none_or(|text| text.len() > 2 * 1024 * 1024 || text.contains('\0'))
+        {
+            return Err(StackError::ProjectIdentityChanged);
+        }
+        if let Some(id) = stack {
+            store.editor_inputs(caller, id, target, Some(input)).await?;
+        }
+        file.contents
+            .take()
+            .ok_or(StackError::ProjectIdentityChanged)
+    }
+
     pub async fn selected_documents(
         &self,
         caller: SourceCaller,
         stack: Uuid,
-    ) -> Result<(Vec<(Uuid, String)>, Option<Uuid>), StackError> {
+    ) -> Result<(Vec<(Uuid, String)>, Vec<ProjectFile>, Option<Uuid>), StackError> {
         require_integration()?;
         let (platform, _) = self
             .host_selection(caller, stack)
@@ -113,6 +172,14 @@ impl StackService {
             .host_sources()?
             .editor_selection(caller, stack, target.clone())
             .await?;
+        let inputs = if selection.is_some() && pending.is_none() {
+            self.store
+                .host_sources()?
+                .editor_inputs(caller, stack, target.clone(), None)
+                .await?
+        } else {
+            vec![]
+        };
         let link = target.link.ok_or(StackError::ProjectIdentityChanged)?;
         Ok((
             selection
@@ -120,6 +187,7 @@ impl StackService {
                 .flat_map(|selection| selection.compose_paths)
                 .map(|path| (link.file_id(&path), path))
                 .collect(),
+            inputs,
             pending,
         ))
     }

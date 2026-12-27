@@ -43,13 +43,20 @@ fn overlaps(a: &str, b: &str) -> bool {
     Path::new(a).starts_with(b) || Path::new(b).starts_with(a)
 }
 
-pub(super) fn trusted_parent(file: &File) -> Result<(), StackError> {
+pub(super) fn trusted_parent(file: &File, role: &'static str) -> Result<(), StackError> {
     let s = file.metadata().map_err(|_| denied())?;
-    if !s.is_dir()
-        || s.mode() & 0o022 != 0
-        || (s.uid() != 0 && s.uid() != std::fs::metadata("/proc/self").map_err(|_| denied())?.uid())
-    {
+    if !s.is_dir() {
         return Err(denied());
+    }
+    if s.mode() & 0o022 != 0 {
+        return Err(StackError::Validation(format!(
+            "The {role} is writable by its group or other users. Remove group and other write access from that directory, then try again."
+        )));
+    }
+    if s.uid() != 0 && s.uid() != std::fs::metadata("/proc/self").map_err(|_| denied())?.uid() {
+        return Err(StackError::Validation(format!(
+            "The {role} must be owned by root or the account running Core or the Agent."
+        )));
     }
     Ok(())
 }
@@ -264,23 +271,26 @@ impl Root {
         })
     }
 
-    pub(super) fn source_allowed(&self, project: &str, path: &str) -> bool {
+    pub(super) fn live_overlap(&self, project: &str, path: &str, config: bool) -> bool {
         let candidate = if self.single_project {
             Path::new(path).to_owned()
         } else {
             Path::new(project).join(path)
         };
-        if self
-            .live
-            .iter()
-            .any(|mounted| candidate.starts_with(mounted) || mounted.starts_with(&candidate))
-        {
-            return false;
-        }
-        !self
-            .data_sources
-            .iter()
-            .any(|data| data.project_directory == project && overlaps(&data.path, path))
+        self.live.iter().any(|(mounted, read_only)| {
+            if config && mounted == &candidate && *read_only {
+                return false;
+            }
+            candidate.starts_with(mounted) || mounted.starts_with(&candidate)
+        })
+    }
+
+    pub(super) fn source_allowed(&self, project: &str, path: &str) -> bool {
+        !self.live_overlap(project, path, false)
+            && !self
+                .data_sources
+                .iter()
+                .any(|data| data.project_directory == project && overlaps(&data.path, path))
     }
 
     pub(super) fn read_only_file(&self, project: &str, path: &str) -> bool {
@@ -315,7 +325,7 @@ impl Root {
             })
     }
 
-    pub(super) fn preview_installed_mount(
+    pub(super) fn preview_mount(
         &self,
         dir: &File,
         project: &str,
@@ -329,9 +339,11 @@ impl Root {
                 "Host configs and secrets need a read-only file grant.".into(),
             ));
         }
-        Ok(self
-            .data_identity(dir, project, path, grant.kind == Kind::Directory)
-            .is_ok())
+        match self.data_identity(dir, project, path, grant.kind == Kind::Directory) {
+            Ok(_) => Ok(true),
+            Err(error @ StackError::Validation(_)) => Err(error),
+            Err(_) => Ok(false),
+        }
     }
 
     pub(super) fn verify_bind(
@@ -348,10 +360,15 @@ impl Root {
         };
         let grant = self.data_grant(&spec.project_directory, &path, bind.read_only)?;
         let directory = grant.kind == Kind::Directory;
-        let identities=self.data_identity(project,&spec.project_directory,&path,directory)
-            .map_err(|_|StackError::Conflict(format!(
-                "Service {} needs an existing, approved {} at {}. Verify the source, parents and backing mount, then review again.",
-                bind.service, if directory {"directory"} else {"regular file"},bind.target)))?;
+        let identities = self
+            .data_identity(project, &spec.project_directory, &path, directory)
+            .map_err(|error| match error {
+                StackError::Validation(_) => error,
+                _ => StackError::Conflict(format!(
+                    "Service {} needs an existing host {} to mount at {} inside the container. Check the source path, type and backing mount.",
+                    bind.service, if directory { "directory" } else { "regular file" }, bind.target
+                )),
+            })?;
         Ok(BindEvidence {
             object: None,
             service: bind.service,
@@ -424,8 +441,10 @@ impl Root {
         path: &str,
         directory: bool,
     ) -> Result<Vec<String>, StackError> {
-        trusted_parent(&self.dir)?;
-        trusted_parent(project)?;
+        if !self.single_project {
+            trusted_parent(&self.dir, "shared Compose directory")?;
+        }
+        trusted_parent(project, "project directory")?;
         let mut ids = vec![identity(&self.dir)?, identity(project)?];
         // This is a separate, metadata-only namespace. Establish the exact
         // grant before inspecting even its parent. Never treat this absolute
@@ -452,7 +471,7 @@ impl Root {
                 ids.push(format!("host-mount:{mount}"));
             }
             let parent = super::roots::open_root(srv)?;
-            trusted_parent(&parent)?;
+            trusted_parent(&parent, "parent directory of the data root")?;
             let boundary = if let Some(expected) = &grant.storage_identity {
                 let storage = super::roots::open_root(&local)?;
                 if identity(&storage)? != *expected
@@ -466,7 +485,7 @@ impl Root {
                 beneath(&parent, "citadel-data", OFlags::PATH | OFlags::DIRECTORY)
                     .map_err(|_| denied())?
             };
-            trusted_parent(&boundary)?;
+            trusted_parent(&boundary, "data root directory")?;
             ids.extend([identity(&parent)?, identity(&boundary)?]);
             (boundary, local, format!("{}/{name}/{suffix}", self.id))
         } else {
@@ -485,7 +504,7 @@ impl Root {
         while let Some(part) = parts.next() {
             let item = beneath(&dir, part, OFlags::PATH).map_err(|_| denied())?;
             if parts.peek().is_some() {
-                trusted_parent(&item)?;
+                trusted_parent(&item, "parent directory of a mount source")?;
             } else {
                 let info = item.metadata().map_err(|_| denied())?;
                 if !(if directory {

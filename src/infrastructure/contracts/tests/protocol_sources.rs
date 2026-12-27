@@ -60,7 +60,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "09bfc07f5cdc42d05d09642937e2ac024c313848d323a25a95cab5a31d21fee7",
+            "600f3a00a1a4e7e690f2c1366d904bca71b60637c51a117ed6ffa38eaf69b00d",
         ),
         (
             "image_service.proto",
@@ -117,6 +117,7 @@ fn host_commands_are_distinct_and_default_envelopes_have_no_operation() {
     assert!(read.selection.is_empty() && mutation.plan.is_empty());
     assert_eq!(HostSourceAction::Inventory as i32, 14);
     assert_eq!(HostSourceAction::PreviewFile as i32, 15);
+    assert_eq!(HostSourceAction::ReadInput as i32, 16);
     assert_eq!(HostMutationAction::Apply as i32, 2);
     assert_eq!(HostMutationAction::Rollback as i32, 3);
 }

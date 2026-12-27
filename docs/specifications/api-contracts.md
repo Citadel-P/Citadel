@@ -19,6 +19,15 @@ metadata selects documentation. Handlers and middleware still enforce access.
 Keep SQL rows and Docker wire models out of public DTOs. When HTTP and
 WebSocket views carry the same resource, reuse the Server presentation mapping.
 
+The private `openHostStackInput` endpoint accepts a project-relative path,
+a role and exactly one of an administrator's Host selection or a linked
+Stack ID. Linked requests use the stored selection and document permissions.
+The response contains only the requested text and uses `no-store`.
+An unsupported text preview returns a validation error (400) without file
+contents. A changed project identity returns a conflict (409) and requires
+fresh review.
+Project lists, comparisons and document listings carry [input metadata](../decisions/0022-host-input-preview.md).
+
 Test omitted, explicitly null and provided PATCH fields independently.
 A schema can describe the legal JSON values without proving what a handler
 does when a field is omitted. Cover permission failures and redacted errors
@@ -30,6 +39,12 @@ that use it. A direct generator call runs outside that lock. Review schema
 and generated changes together. The Rust `openapi --check` is read-only.
 Finish `api:verify` before frontend checks because it temporarily regenerates
 files.
+
+Both VS Code launch tasks for development generate contracts before starting
+Vite. The combined task waits for Core to build and become healthy. The shared
+Vite task skips the npm lifecycle hook because generation has already succeeded.
+Direct `npm run dev` invocations retain the generation hook. A generator
+failure must block startup on either path.
 
 ## External integrations
 

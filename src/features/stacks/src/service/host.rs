@@ -64,6 +64,8 @@ impl StackService {
             .authorize_source(caller, platform, SourceAction::Link)
             .await?;
         let expected = (request.approval, request.directory.clone());
+        let documents = request.selection.compose_paths.clone();
+        let include_compose = request.include_compose;
         let result = self
             .runtime
             .host_sources()?
@@ -78,6 +80,17 @@ impl StackService {
         }
         let mut preview = result?;
         preview.selection.validate()?;
+        if preview.selection.compose_paths != documents
+            || preview.files.iter().any(|file| {
+                file.content.is_some()
+                    && (!include_compose
+                        || file.role != "compose"
+                        || !file.present
+                        || !documents.contains(&file.path))
+            })
+        {
+            return Err(StackError::ProjectIdentityChanged);
+        }
         if let Some(directory) = preview.directory.take() {
             if directory.approval != expected.0
                 || directory.path != expected.1
@@ -161,7 +174,11 @@ impl StackService {
         caller: SourceCaller,
         platform: Uuid,
         selection: HostSpec,
+        include_compose: bool,
     ) -> Result<LinkPreview, StackError> {
+        if include_compose && !caller.administrator {
+            return Err(StackError::Forbidden);
+        }
         selection.validate()?;
         let store = self.store.host_sources()?;
         let action = selection.selection_action(SourceAction::Discover);
@@ -171,11 +188,19 @@ impl StackService {
             .await?;
         let binds = source.binds.clone();
         let suggested_name = source.suggested_name();
+        // A shared-directory review has no separate path load. Project only
+        // the original selected YAML, never rendered values or dependencies.
+        let files = if include_compose {
+            source.project_files(true)
+        } else {
+            vec![]
+        };
         let id = store.preview_link(caller, target, source, false).await?;
         Ok(LinkPreview {
             id,
             binds,
             suggested_name,
+            files,
         })
     }
 

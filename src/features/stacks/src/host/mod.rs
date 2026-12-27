@@ -11,7 +11,7 @@ pub mod ownership;
 mod policy;
 pub use policy::{DecisionReview, HostDecision, MembershipAdmission, ObservationResult};
 mod project_file;
-pub use project_file::{FilePreview, PreviewFile, ProjectFile, ProjectGrant};
+pub use project_file::{FilePreview, PreviewFile, ProjectFile, ProjectGrant, ProjectInput};
 mod selection;
 mod source;
 

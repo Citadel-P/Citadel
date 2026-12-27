@@ -1,6 +1,7 @@
 # 0020 · Load a single Host project without sharing its parent
 
 **Status** · Accepted. Supersedes [0019](0019-host-directory-approval.md).
+[0021](0021-host-compose-preview.md) updates which documents an administrator can preview.
 
 ## Context
 

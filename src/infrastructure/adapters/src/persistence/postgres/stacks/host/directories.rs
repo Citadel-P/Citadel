@@ -52,12 +52,24 @@ pub(super) async fn stage(
     .execute(&mut *tx)
     .await
     .map_err(storage)?;
-    sqlx::query("INSERT INTO hoststackprojectpaths(id,platformid,daemonid,actorid,credentialid,sessionid,expiresat,directory)
-        VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '5 minutes',$7)")
-        .bind(directory.approval).bind(target.platform).bind(&target.daemon)
-        .bind(caller.actor.value()).bind(caller.credential).bind(caller.session.id)
-        .bind(serde_json::to_value(directory).map_err(storage)?)
-        .execute(&mut *tx).await.map_err(storage)?;
+    // Recheck holds this session row. Keep the pending path only as long
+    // as the browser session and the credential that loaded it are valid.
+    sqlx::query(
+        "INSERT INTO hoststackprojectpaths(id,platformid,daemonid,actorid,credentialid,sessionid,expiresat,directory)
+         SELECT $1,$2,$3,$4,$5,id,least(expiresat,to_timestamp($7::bigint)),$8
+         FROM refreshtokens WHERE id=$6 RETURNING id",
+    )
+    .bind(directory.approval)
+    .bind(target.platform)
+    .bind(&target.daemon)
+    .bind(caller.actor.value())
+    .bind(caller.credential)
+    .bind(caller.session.id)
+    .bind(caller.session.expires)
+    .bind(serde_json::to_value(directory).map_err(storage)?)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(storage)?;
     tx.commit().await.map_err(storage)
 }
 

@@ -54,9 +54,26 @@ bindings. A private peer address alone cannot establish local access.
 Keep the configured browser origin checks and Agent TLS policy in force.
 
 An administrator can [load one project](../decisions/0020-host-project-paths.md)
-by absolute YAML path. The preview returns only metadata. Stage the verified
+by absolute YAML path. Previews default to metadata. The
+[Compose preview decision](../decisions/0021-host-compose-preview.md)
+allows an administrator to request the selected YAML during load or
+link review. [Individual project inputs](../decisions/0022-host-input-preview.md)
+open separately. Check a linked role and path against the protected graph
+and the current Compose declarations. Recheck access after execution and
+record successful linked views without the path or contents. Keep input
+reads separate from YAML saves and deployment snapshots.
+
+For a config preview, check the exact read-only file grant and the Docker
+mount inventory, including stopped containers. Every existing attachment
+must be a read-only bind of that exact path. A mounted parent, writable
+attachment, unknown access mode or secret declaration blocks the preview.
+Recheck the inventory before returning text. An unsupported text format
+or size only prevents previewing that file. Keep identity failures distinct
+so the user must refresh a stale selection.
+
+Stage the verified
 directory identity, exact relative mount grants and a digest of the selections
-and ordered file identities outside the shared catalog for five minutes.
+and ordered file identities outside the shared catalog.
 Include absent optional inputs. Bind each preview to the actor, session,
 credential, Platform and daemon. Image choices are covered by the subsequent
 link review. Check the digest before reading the dependencies and again
@@ -69,8 +86,13 @@ and capture run through the bounded Docker Host source executor. Core
 compares two descriptor-relative captures, including optional absence, and
 checks the live project is empty before linking. A review is bound to the
 actor, credential, Platform, daemon, policy revision, mapping, tree and inputs.
-The short-lived review stores an encrypted digest of that evidence. PostgreSQL
-consumes it while creating the Stack, protected baseline and reservation.
+The review stores an encrypted digest of that evidence. Migration 0006
+removes the separate five-minute limit for Link and Import. Pending paths
+and these one-use reviews expire with the earlier of the browser session
+and the access token used to create them. Subsequent previews remove expired
+records. Core checks authorization again and recaptures the project before
+PostgreSQL consumes the review and creates the Stack, protected baseline
+and reservation in one transaction.
 Key rotation and recovery verification cover both protected fields. File and Docker observations cannot form a transaction with
 PostgreSQL. An outside writer can still create an object after the check.
 The link grants no access to that object.
@@ -107,9 +129,10 @@ exposing private values or resolving providers.
 
 Migration 0005 separates the original descriptor and baseline from the
 desired selection, approved monitor graph, deployment attempts and confirmed
-snapshots. Reviews expire after five minutes and bind the actor and credential
-to a purpose. Polling sequences fence competing observations. Changes in
-evidence invalidate incompatible reviews. Membership and deployment grants
+snapshots. Reviews for an already linked Stack expire after five minutes
+and bind the actor and credential to a purpose. Polling sequences fence
+competing observations. Changes in evidence invalidate incompatible reviews.
+Membership and deployment grants
 have independent revisions. Container projections use `verified_stack_owner`
 to recheck live decisions and exclude suspended or held slots.
 Before dispatch starts the Core job lease owner invalidates the previous
@@ -255,7 +278,10 @@ edit version alone. Offline targets back off without reading source files.
 The Local reader reserves exact data paths independently from input access.
 A private mount projection goes through the system Compose parser. The reader
 compares declared and merged mounts, preserves creation settings and checks
-parent and object identity without reading application data. An omitted
+parent and object identity without reading application data. Both private
+and shared file previews check mount metadata after resolving exact grants.
+Review repeats the checks. Distinguish unsafe parent ownership or write
+permissions from missing objects without revealing host paths. An omitted
 working directory uses the first Compose parent. Only the working directory
 accepts a literal `.` to select the project root. Manual comparisons key
 effective binds by service and container destination. An empty bind block

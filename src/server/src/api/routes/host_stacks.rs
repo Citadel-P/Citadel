@@ -29,6 +29,7 @@ pub(super) fn routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
         .normalized_routes(utoipa_axum::routes!(roots))
         .normalized_routes(utoipa_axum::routes!(projects))
         .normalized_routes(utoipa_axum::routes!(preview_file))
+        .normalized_routes(utoipa_axum::routes!(open_input))
         .normalized_routes(utoipa_axum::routes!(review))
         .normalized_routes(utoipa_axum::routes!(selection))
         .normalized_routes(utoipa_axum::routes!(read_automatic, ownership))
@@ -268,6 +269,51 @@ async fn preview_file(
 }
 
 #[utoipa::path(
+    post, path="/api/v1/platforms/{platformId}/host-stack-input",operation_id="openHostStackInput",tag="Platforms",
+    summary="Read one referenced Host environment, label or configuration file",request_body=HostInputRequest,
+    responses((status=200,description="Success",body=HostInputView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("platformId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn open_input(
+    State(state): State<StacksHttpState>,
+    HostActor(principal, actor): HostActor,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<HostInputRequest>, JsonRejection>,
+) -> HttpResult {
+    let Path(platform) = api_result(path.map_err(invalid_path), &headers)?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let selection = match (input.stack_id, input.selection) {
+        (None, Some(StackSpec::Host(selection))) if actor.administrator => {
+            authorize_platform(&state, &principal, platform, true, &headers).await?;
+            Some(selection)
+        }
+        (Some(stack), None) => {
+            authorize::<policy::WriteStack>(&state, &principal, stack, &headers).await?;
+            authorize::<policy::ReadStackBindings>(&state, &principal, stack, &headers).await?;
+            authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, stack, &headers).await?;
+            None
+        }
+        _ => return api_result(Err(ApiError::Forbidden), &headers),
+    };
+    let file = citadel_stacks::host::ProjectInput {
+        path: input.path,
+        role: input.role,
+    };
+    let contents = api_result(
+        state
+            .stacks
+            .open_host_input(actor, platform, input.stack_id, selection, file)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(Json(HostInputView { contents }).into_response()))
+}
+
+#[utoipa::path(
     post, path="/api/v1/platforms/{platformId}/host-stack-projects",operation_id="reviewHostStackProjects",tag="Platforms",
     summary="Discover or review an unlinked Host project", request_body=HostProjectsInput,
     responses((status=200,description="Success",body=HostProjectsView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
@@ -283,8 +329,11 @@ async fn projects(
     input: Result<Json<HostProjectsInput>, JsonRejection>,
 ) -> HttpResult {
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
-    authorize_platform(&state, &principal, id, false, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.include_compose && (!actor.administrator || input.selection.is_none()) {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    authorize_platform(&state, &principal, id, input.include_compose, &headers).await?;
     let view = if let Some(spec) = input.selection {
         let StackSpec::Host(selection) = spec else {
             return api_result(Err(ApiError::Forbidden), &headers);
@@ -295,7 +344,7 @@ async fn projects(
         let review_id = api_result(
             state
                 .stacks
-                .preview_host_link(actor, id, selection)
+                .preview_host_link(actor, id, selection, input.include_compose)
                 .await
                 .map_err(stack_error),
             &headers,
@@ -305,7 +354,8 @@ async fn projects(
             incomplete: false,
             link_review_id: Some(review_id.id),
             suggested_name: review_id.suggested_name,
-            binds: effective_binds(review_id.binds),
+            binds: preview_binds(review_id.binds, input.include_compose),
+            files: review_id.files.into_iter().map(Into::into).collect(),
         }
     } else {
         let page = api_result(
@@ -328,6 +378,7 @@ async fn projects(
             incomplete: page.incomplete,
             link_review_id: None,
             suggested_name: None,
+            files: vec![],
             binds: vec![],
         }
     };
@@ -378,7 +429,7 @@ async fn review(
                 }
             }
             (None, Some(true)) => {
-                let (documents, pending_save) = api_result(
+                let (documents, inputs, pending_save) = api_result(
                     state
                         .stacks
                         .selected_documents(actor, id)
@@ -387,6 +438,7 @@ async fn review(
                     &headers,
                 )?;
                 HostPreview::Documents {
+                    inputs: inputs.into_iter().map(Into::into).collect(),
                     pending_save,
                     documents: documents
                         .into_iter()
@@ -435,6 +487,7 @@ async fn review(
     )?;
     Ok(no_store(
         Json(HostPreview::Comparison(Box::new(HostComparisonView {
+            inputs: comparison.inputs.into_iter().map(Into::into).collect(),
             summary: comparison.summary,
             file_ids: comparison.files,
             selection: comparison.selection.into(),

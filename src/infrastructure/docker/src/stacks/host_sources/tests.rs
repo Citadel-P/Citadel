@@ -26,7 +26,8 @@ async fn compare_native_compose_mirror() {
     let token = cancel.clone();
     let (source, host) = tokio::task::spawn_blocking(move || {
         let roots =
-            super::roots::Roots::load(Path::new("/var/lib/docker"), vec![], None, &[]).unwrap();
+            super::roots::Roots::load(Path::new("/var/lib/docker"), Default::default(), None, &[])
+                .unwrap();
         let root = roots.get(&selection.root_id).unwrap();
         let source = root.capture(&selection, None, &token).unwrap();
         let host = root.host_project(&selection.project_directory);
@@ -189,6 +190,63 @@ fn service_inputs_respect_winning_raw_format_and_literal_dollars() {
 }
 
 #[test]
+fn config_preview_only_opens_an_exact_read_only_mount() {
+    use citadel_stacks::host::ProjectInput;
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    use std::os::unix::fs::PermissionsExt;
+    let (temp, mut root, spec) = fixture();
+    let dir = temp.path().join("photos/deploy");
+    fs::create_dir(dir.join("settings")).unwrap();
+    for parent in ["", "photos", "photos/deploy", "photos/deploy/settings"] {
+        fs::set_permissions(temp.path().join(parent), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let file = dir.join("settings/app.conf");
+    fs::write(&file, "color=blue").unwrap();
+    let yaml =
+        "services: {web: {image: x, configs: [app]}}\nconfigs: {app: {file: ./settings/app.conf}}";
+    fs::write(dir.join("compose.yaml"), yaml).unwrap();
+    root.reserve_data(
+        serde_json::from_value(serde_json::json!([
+            {"projectDirectory":"photos","path":"deploy/settings/app.conf","kind":"file","access":"read"}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let request = ProjectInput {
+        path: "deploy/settings/app.conf".into(),
+        role: "configs".into(),
+    };
+    let token = CancellationToken::new();
+    let open = |root: &Root| root.read_dependency(&spec, None, &request, &token).unwrap();
+    let events = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&events, &file, WatchFlags::OPEN | WatchFlags::ACCESS).unwrap();
+    for (mounted, read_only) in [
+        ("photos/deploy/settings/app.conf", false),
+        ("photos/deploy/settings", true),
+        ("photos/deploy/settings", false),
+    ] {
+        root.live = [(mounted.into(), read_only)].into();
+        assert!(open(&root).is_none());
+    }
+    root.live = [("photos/deploy/settings/app.conf".into(), true)].into();
+    // An unused secret alias must still keep the file private.
+    fs::write(
+        dir.join("compose.yaml"),
+        format!("{yaml}\nsecrets: {{token: {{file: settings/app.conf}}}}"),
+    )
+    .unwrap();
+    assert!(open(&root).is_none());
+    let mut buffer = [0; 1024];
+    assert_eq!(
+        rustix::io::read(&events, &mut buffer[..]),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    fs::write(dir.join("compose.yaml"), yaml).unwrap();
+    assert_eq!(open(&root).unwrap().contents.as_deref(), Some("color=blue"));
+    assert!(rustix::io::read(&events, &mut buffer[..]).unwrap() > 0);
+}
+
+#[test]
 fn live_data_is_never_opened_as_yaml_or_as_a_previously_approved_dependency() {
     use citadel_stacks::host::SourceState;
     use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
@@ -212,7 +270,7 @@ fn live_data_is_never_opened_as_yaml_or_as_a_previously_approved_dependency() {
     ] {
         // After approval an unrelated workload begins using this file or
         // directory. Even valid source text must be rejected before opening.
-        root.live = vec![live.into()];
+        root.live = [(live.into(), false)].into();
         let path = dir.join(file);
         let events = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
         inotify::add_watch(&events, &path, WatchFlags::OPEN | WatchFlags::ACCESS).unwrap();
@@ -365,7 +423,17 @@ fn c8b_metadata_is_confined_and_tracks_objects_without_reading_data() {
     let verify = |path, ro| root.verify_bind(&project, &spec, bind(path, ro));
     let first = verify("./data", false).unwrap();
     fs::set_permissions(data.parent().unwrap(), fs::Permissions::from_mode(0o770)).unwrap();
-    assert!(verify("./data", false).is_err());
+    let preview_error = root
+        .preview_mount(&project, "photos", "deploy/data", false, false)
+        .unwrap_err();
+    let review_error = verify("./data", false).err().unwrap();
+    assert_eq!(preview_error.to_string(), review_error.to_string());
+    assert!(
+        review_error
+            .to_string()
+            .contains("parent directory of a mount source")
+    );
+    assert!(!review_error.to_string().contains("deploy/data"));
     fs::set_permissions(data.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(data.join("sentinel"), "private-marker").unwrap();
     assert!(first == verify("./data", false).unwrap());

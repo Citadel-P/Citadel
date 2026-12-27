@@ -83,6 +83,9 @@ pub struct HostProjectView {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostBindView {
+    /// Only returned with an administrator's selected project preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub service: String,
     pub target: String,
     pub directory: bool,
@@ -90,10 +93,17 @@ pub struct HostBindView {
     pub create_host_path: Option<bool>,
 }
 pub fn effective_binds(binds: Vec<citadel_stacks::host::BindEvidence>) -> Vec<HostBindView> {
+    preview_binds(binds, false)
+}
+pub fn preview_binds(
+    binds: Vec<citadel_stacks::host::BindEvidence>,
+    include_source: bool,
+) -> Vec<HostBindView> {
     binds
         .into_iter()
         .filter(|v| v.effective)
         .map(|v| HostBindView {
+            source: include_source.then_some(v.source),
             service: v.service,
             target: v.target,
             directory: v.directory,
@@ -106,6 +116,8 @@ pub fn effective_binds(binds: Vec<citadel_stacks::host::BindEvidence>) -> Vec<Ho
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostProjectsView {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<HostProjectFileView>,
     pub suggested_name: Option<String>,
     pub binds: Vec<HostBindView>,
     pub candidates: Vec<HostProjectView>,
@@ -117,6 +129,9 @@ pub struct HostProjectsView {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostFilePreviewInput {
     pub path: String,
+    /// Include the original selected Compose YAML in this private response.
+    #[serde(default)]
+    pub include_compose: bool,
     pub project_name: Option<String>,
     #[serde(default)]
     pub additional_compose_paths: Vec<String>,
@@ -131,7 +146,7 @@ pub struct HostFilePreviewInput {
 impl TryFrom<HostFilePreviewInput> for citadel_stacks::host::PreviewFile {
     type Error = citadel_stacks::StackError;
     fn try_from(input: HostFilePreviewInput) -> Result<Self, Self::Error> {
-        Self::new(
+        let mut request = Self::new(
             input.path,
             input.project_name,
             input.additional_compose_paths,
@@ -143,18 +158,36 @@ impl TryFrom<HostFilePreviewInput> for citadel_stacks::host::PreviewFile {
             },
             input.env_file_paths,
             input.profiles,
-        )
+        )?;
+        request.include_compose = input.include_compose;
+        Ok(request)
     }
 }
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostProjectFileView {
+    /// Only selected Compose documents can have content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
     pub path: String,
     pub role: String,
     pub present: bool,
     pub optional: bool,
     pub read_only: bool,
+}
+
+impl From<citadel_stacks::host::ProjectFile> for HostProjectFileView {
+    fn from(file: citadel_stacks::host::ProjectFile) -> Self {
+        Self {
+            content: file.content,
+            path: file.path,
+            role: file.role,
+            present: file.present,
+            optional: file.optional,
+            read_only: file.read_only,
+        }
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -174,17 +207,7 @@ impl From<citadel_stacks::host::FilePreview> for HostFilePreviewView {
             services: value.services,
             needs_name: value.needs_name,
             can_render: value.can_render,
-            files: value
-                .files
-                .into_iter()
-                .map(|file| HostProjectFileView {
-                    path: file.path,
-                    role: file.role,
-                    present: file.present,
-                    optional: file.optional,
-                    read_only: file.read_only,
-                })
-                .collect(),
+            files: value.files.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -193,8 +216,28 @@ impl From<citadel_stacks::host::FilePreview> for HostFilePreviewView {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostProjectsInput {
     pub root_id: String,
+    /// Administrators may inspect selected YAML and mount sources during review.
+    #[serde(default)]
+    pub include_compose: bool,
     #[schema(value_type=Option<crate::api::resources::schema_models::stacks::StackSpecSchema>)]
     pub selection: Option<StackSpec>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostInputRequest {
+    /// Supply the linked Stack ID or an administrator's current Host selection.
+    pub stack_id: Option<Uuid>,
+    #[schema(value_type=Option<crate::api::resources::schema_models::stacks::StackSpecSchema>)]
+    pub selection: Option<StackSpec>,
+    pub path: String,
+    pub role: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostInputView {
+    pub contents: String,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -279,6 +322,7 @@ impl From<HostSpec> for HostSelection {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostComparisonView {
+    pub inputs: Vec<HostProjectFileView>,
     pub summary: Vec<String>,
     pub file_ids: Vec<Uuid>,
     pub binds: Vec<HostBindView>,
@@ -475,6 +519,7 @@ pub enum HostPreview {
     },
     Documents {
         documents: Vec<HostDocumentView>,
+        inputs: Vec<HostProjectFileView>,
         #[serde(rename = "pendingSave")]
         pending_save: Option<Uuid>,
     },

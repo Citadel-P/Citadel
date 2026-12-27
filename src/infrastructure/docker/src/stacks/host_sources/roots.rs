@@ -71,7 +71,7 @@ pub(crate) struct Root {
     pub(super) single_project: bool,
     pub(super) preview_revision: Option<[u8; 32]>,
     pub(super) writable: bool,
-    pub(super) live: Vec<PathBuf>,
+    pub(super) live: std::collections::BTreeMap<PathBuf, bool>,
     pub(super) data_sources: Vec<super::binds::DataSource>,
 }
 
@@ -197,7 +197,7 @@ impl Roots {
 
     pub(super) fn load(
         docker_data: &Path,
-        live: Vec<PathBuf>,
+        live: std::collections::BTreeMap<PathBuf, bool>,
         package: Option<&crate::client::PackagedDaemon>,
         directories: &[HostDirectory],
     ) -> Result<Self, StackError> {
@@ -214,7 +214,7 @@ impl Roots {
                 return Err(denied());
             }
             // An installed root remains authoritative when loading a file under it.
-            if live.iter().any(|p| path.starts_with(p))
+            if live.keys().any(|p| path.starts_with(p))
                 || roots
                     .0
                     .iter()
@@ -253,12 +253,16 @@ impl Roots {
             roots.0.push(root);
         }
         for root in &mut roots.0 {
-            if live.iter().any(|p| root.host_path.starts_with(p)) {
+            if live.keys().any(|p| root.host_path.starts_with(p)) {
                 return Err(denied());
             }
             root.live = live
                 .iter()
-                .filter_map(|p| p.strip_prefix(&root.host_path).ok().map(Path::to_owned))
+                .filter_map(|(p, read_only)| {
+                    p.strip_prefix(&root.host_path)
+                        .ok()
+                        .map(|path| (path.to_owned(), *read_only))
+                })
                 .collect();
         }
         Ok(roots)
@@ -384,7 +388,7 @@ impl Root {
             mapping,
             writable: false,
             data_sources: vec![],
-            live: vec![],
+            live: Default::default(),
             executor_id: None,
             single_project: false,
             preview_revision: None,
@@ -454,7 +458,7 @@ impl Root {
         }
         if self
             .live
-            .iter()
+            .keys()
             .any(|p| Path::new(directory).starts_with(p))
         {
             return Err(denied());

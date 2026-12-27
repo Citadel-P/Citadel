@@ -170,8 +170,9 @@ From a Compose container or unmanaged project group, follow these steps.
    [**Host files**](/resources/stacks/host).
 3. Supply the Compose file, select the repository and Compose paths or choose
    the Host root and project. For Host, match the CLI file order, environment
-   files, working directory and profiles. Select **Use selection** and
-   review included and excluded containers.
+   files, working directory and profiles. If the preview lists mounts,
+   check the access shown and select **Allow mounts and use selection**.
+   Otherwise, select **Use selection**. Review included and excluded containers.
 4. Leave **Import detected values as Citadel secrets** off. Compose import
    cannot copy secrets from running containers.
 5. Select **Import Project** to compare the source with the running services.

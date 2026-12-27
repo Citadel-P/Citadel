@@ -331,6 +331,7 @@ pub struct LinkPreview {
     pub suggested_name: Option<String>,
     pub id: Uuid,
     pub binds: Vec<BindEvidence>,
+    pub files: Vec<super::ProjectFile>,
 }
 
 /// Availability of the two independent Platform actions on this link.
@@ -343,6 +344,7 @@ pub struct HostSourceAccess {
 }
 
 pub struct Comparison {
+    pub inputs: Vec<super::ProjectFile>,
     pub summary: Vec<String>,
     pub files: Vec<Uuid>,
     pub bind_changes: Vec<super::BindChange>,
@@ -390,6 +392,15 @@ impl Target {
 pub type SourceResult<'a, T> = BoxFuture<'a, Result<T, StackError>>;
 
 pub trait HostRuntime: Send + Sync {
+    fn read_input<'a>(
+        &'a self,
+        _target: &'a Target,
+        _selection: &'a HostSpec,
+        _input: &'a super::ProjectInput,
+        _cancel: CancellationToken,
+    ) -> SourceResult<'a, Input> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
     fn inventory<'a>(
         &'a self,
         _target: &'a Target,
@@ -539,6 +550,15 @@ pub trait HostRuntime: Send + Sync {
 }
 
 pub trait HostRepository: Send + Sync {
+    fn editor_inputs(
+        &self,
+        _caller: SourceCaller,
+        _stack: Uuid,
+        _target: Target,
+        _viewed: Option<super::ProjectInput>,
+    ) -> SourceResult<'_, Vec<super::ProjectFile>> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
     fn stage_project(
         &self,
         _caller: SourceCaller,

@@ -21,7 +21,7 @@ pub struct LocalDaemon {
     version: ApiVersion,
     root: String,
     pub(crate) project: Option<citadel_stacks::host::HostProject>,
-    pub(crate) live: Vec<std::path::PathBuf>,
+    pub(crate) live: std::collections::BTreeMap<std::path::PathBuf, bool>,
 }
 
 impl LocalDaemon {
@@ -107,7 +107,7 @@ pub(super) async fn live_sources(
     sender: &mut Sender,
     version: ApiVersion,
     executor: Option<&str>,
-) -> Result<Vec<std::path::PathBuf>, DockerError> {
+) -> Result<std::collections::BTreeMap<std::path::PathBuf, bool>, DockerError> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Container {
@@ -120,6 +120,8 @@ pub(super) async fn live_sources(
         kind: String,
         #[serde(rename = "Source")]
         source: Option<std::path::PathBuf>,
+        #[serde(rename = "RW")]
+        writable: Option<bool>,
     }
     let containers: Vec<Container> =
         get(sender, &format!("/v{version}/containers/json?all=true")).await?;
@@ -127,7 +129,7 @@ pub(super) async fn live_sources(
         return Err(rejected());
     }
     let mut ids = std::collections::BTreeSet::new();
-    let mut paths = std::collections::BTreeSet::new();
+    let mut paths = std::collections::BTreeMap::new();
     for item in containers {
         if item.id.len() != 64
             || !item
@@ -157,13 +159,19 @@ pub(super) async fn live_sources(
                             .any(|c| matches!(c, std::path::Component::ParentDir))
                 })
                 .ok_or_else(rejected)?;
-            paths.insert(source);
+            // The same file can be mounted by multiple containers. An exact
+            // config is readable only if every attachment proves read-only.
+            let read_only = mount.kind == "bind" && mount.writable == Some(false);
+            paths
+                .entry(source)
+                .and_modify(|access| *access &= read_only)
+                .or_insert(read_only);
         }
     }
     if executor.is_some_and(|id| !ids.contains(id)) {
         return Err(rejected());
     }
-    Ok(paths.into_iter().collect())
+    Ok(paths)
 }
 
 pub(super) async fn vacant(

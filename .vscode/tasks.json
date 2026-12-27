@@ -17,8 +17,8 @@
     },
     {
       "label": "Citadel: Run application (API + UI)",
-      "detail": "Starts Core and PostgreSQL in Docker Compose, then Vite for browser testing.",
-      "dependsOn": ["Citadel: Run Core + PostgreSQL (Compose)", "Citadel: Run UI only"],
+      "detail": "Generates contracts once, builds Core and starts Vite after Core is healthy.",
+      "dependsOn": ["Citadel: Run Core + PostgreSQL (Compose)", "Citadel: Start Vite"],
       "dependsOrder": "sequence",
       "problemMatcher": [],
       "group": {
@@ -120,11 +120,18 @@
     },
     {
       "label": "Citadel: Run UI only",
-      "dependsOn": "Citadel: Prepare development environment",
-      "detail": "Starts Vite without the API; use the Debug application launch configuration instead for breakpoints.",
+      "dependsOn": ["Citadel: Prepare API contracts", "Citadel: Start Vite"],
+      "dependsOrder": "sequence",
+      "detail": "Regenerates contracts and starts Vite without starting Core.",
+      "problemMatcher": []
+    },
+    {
+      "label": "Citadel: Start Vite",
+      "hide": true,
+      "detail": "The parent task has already generated API contracts. Skip the duplicate npm predev step.",
       "type": "process",
       "command": "bash",
-      "args": ["${workspaceFolder}/src/tools/dev/dev.sh", "exec", "npm", "run", "dev", "--", "--host", "localhost", "--port", "5173", "--strictPort"],
+      "args": ["${workspaceFolder}/src/tools/dev/dev.sh", "exec", "npm", "--ignore-scripts", "run", "dev", "--", "--host", "localhost", "--port", "5173", "--strictPort"],
       "options": {
         "cwd": "${workspaceFolder}/src/frontend"
       },

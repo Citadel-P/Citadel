@@ -102,6 +102,13 @@ impl Objects {
         }
         Ok(())
     }
+    pub(super) fn secret_source(&self, base: &str, path: &str) -> bool {
+        self.definitions.iter().any(|((section, _), source)| {
+            section == "secrets"
+                && super::binds::local_path(base, source).as_deref().ok() == Some(path)
+        })
+    }
+
     pub(super) fn files(&self) -> Result<Vec<(&str, &str)>, StackError> {
         // An unused definition must never become a mount grant.
         self.consumers

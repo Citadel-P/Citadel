@@ -3987,7 +3987,7 @@ async fn host_lifecycle(scenario: HostScenario) {
     let caller = SourceCaller {
         session: citadel_stacks::host::SourceSession {
             id: session,
-            expires: chrono::Utc::now().timestamp() + 3600,
+            expires: chrono::Utc::now().timestamp() + 1800,
         },
         actor: ActorId::new(actor),
         credential: Uuid::now_v7(),
@@ -4151,6 +4151,14 @@ async fn host_lifecycle(scenario: HostScenario) {
         host.stage_project(caller, ordinary, directory.clone())
             .await
             .unwrap();
+        let expires: i64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM expiresat)::bigint FROM hoststackprojectpaths WHERE id=$1",
+        )
+        .bind(approval)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(expires, caller.session.expires);
         assert!(discover().await.unwrap().directories.is_empty());
         assert!(target().await.unwrap().directories == [directory]);
         let mut stale = capture("changed");
@@ -4196,6 +4204,19 @@ async fn host_lifecycle(scenario: HostScenario) {
         )
         .await
         .unwrap();
+    if matches!(scenario, HostScenario::ProjectFile) {
+        // Simulate leaving the review open longer than the old five-minute limit.
+        // The checks below must still reject changed files and credentials.
+        let expires: i64 = sqlx::query_scalar(
+            "UPDATE hoststackreviews SET issuedat=issuedat-interval '10 minutes' WHERE id=$1
+             RETURNING extract(epoch FROM expiresat)::bigint",
+        )
+        .bind(review)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(expires, caller.session.expires);
+    }
     if matches!(scenario, HostScenario::Aliases) {
         sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
             SELECT $2,$3,connectortype,cpucount,imagecount,memtotal,$4,networkcount,platformdescriptor,status,volumecount

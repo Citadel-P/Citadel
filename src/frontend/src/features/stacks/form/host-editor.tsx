@@ -1,9 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useMemo, useLayoutEffect, useRef, useState } from 'react';
+import { FileCode2 } from 'lucide-react';
+import { FileEditorToolbar, WorkloadFileTabs } from '@/components/custom/workload-file-editor';
+import { Badge } from '@/components/ui/badge';
 import { useQueryClient } from '@tanstack/react-query';
-import type { HostFileView, HostSaveView, HostDocumentView } from '@/api/generated/api.types';
+import type { HostFileView, HostSaveView, HostDocumentView, HostProjectFileView } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Button } from '@/components/ui/button';
-import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
+import { MonacoDiff } from '@/lib/monaco';
+import { HostComposePane, HostInputPane, inputTab, projectTabs } from './host-file-preview';
 import { requestErrorStatus } from '@/lib/request-error';
 import { useMutate } from '@/lib/hooks';
 
@@ -11,12 +15,18 @@ type Opened = { fileId: string; file: HostFileView; draft: string; current?: Hos
 
 export function HostEditor({
   stackId,
+  platformId,
+  inputs,
+  onDenied,
   documents,
   pendingSave,
   onPendingChange,
   onMissingSave,
 }: {
   stackId: string;
+  platformId: string | null;
+  inputs?: HostProjectFileView[];
+  onDenied: () => void;
   documents: HostDocumentView[];
   pendingSave?: string;
   onPendingChange: (operation: string | undefined) => void;
@@ -30,14 +40,20 @@ export function HostEditor({
   const [resolution, setResolution] = useState<HostSaveView>();
   const [opened, setOpened] = useState<Opened>();
   const [result, setResult] = useState<HostSaveView>();
+  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const [recoveryConflict, setRecoveryConflict] = useState(false);
+  const tabs = useMemo(() => projectTabs(platformId ? (inputs ?? []) : []).tabs, [inputs, platformId]);
+  const [selected, select] = useState<(typeof tabs)[number]>();
+  const input = selected && tabs.includes(selected) && !pendingSave ? selected : undefined;
   function clear() {
+    select(undefined);
     controller.current?.abort();
     controller.current = null;
     setOpened(undefined);
+    setExpanded(false);
     setResolution(undefined);
     setResult(undefined);
     setConflict(false);
@@ -46,7 +62,7 @@ export function HostEditor({
   }
   useLayoutEffect(() => () => controller.current?.abort(), []);
 
-  async function run(task: (signal: AbortSignal) => Promise<void>, checkingPending = false) {
+  async function run(action: 'open' | 'compare' | 'save' | 'recovery', task: (signal: AbortSignal) => Promise<void>) {
     controller.current?.abort();
     const next = new AbortController();
     controller.current = next;
@@ -58,7 +74,9 @@ export function HostEditor({
       if (next.signal.aborted) return;
       const code = requestErrorStatus(error);
       if (code === 409) {
-        if (checkingPending) {
+        // A failed tab switch says nothing about the document still on screen.
+        if (action === 'open') return;
+        if (action === 'recovery') {
           // A recovery review may be stale or the original permit may
           // still be live. Neither case settles the underlying save.
           setResolution(undefined);
@@ -69,21 +87,26 @@ export function HostEditor({
         setConflict(true);
         onPendingChange(undefined);
       }
-      if (code === 401 || code === 403 || code === 404) clear();
+      if (code === 401 || code === 403 || code === 404) {
+        clear();
+        if (action !== 'recovery' || code !== 404) onDenied();
+      }
       // Receipts are credential-specific. Recheck the authorized list of
       // interrupted saves before assuming a missing receipt means no claim.
-      if (checkingPending && code === 404) onMissingSave();
+      if (action === 'recovery' && code === 404) onMissingSave();
     } finally {
       if (!next.signal.aborted) setBusy(false);
     }
   }
   function load(fileId: string) {
-    void run(async (signal) => {
+    select(undefined);
+    const comparing = opened?.fileId === fileId;
+    void run(comparing ? 'compare' : 'open', async (signal) => {
       const { data } = await open.savePrivate({ stackId, data: { fileId }, params: { signal } });
       if (signal.aborted) return;
       setResult(undefined);
-      if (!opened) setConflict(false);
-      setOpened(opened ? { ...opened, current: data } : { fileId, file: data, draft: data.contents });
+      if (!comparing) setConflict(false);
+      setOpened(comparing ? { ...opened, current: data } : { fileId, file: data, draft: data.contents });
     });
   }
   function saved(value: HostSaveView) {
@@ -103,7 +126,7 @@ export function HostEditor({
     if (!opened) return;
     const { fileId, file, draft } = opened;
     const operationId = result?.reviewId ? result.operationId : crypto.randomUUID();
-    void run(async (signal) => {
+    void run('save', async (signal) => {
       if (result?.reviewId) onPendingChange(operationId);
       const { data } = await save.savePrivate({
         stackId,
@@ -121,24 +144,12 @@ export function HostEditor({
     });
   }
   const pending = pendingSave;
+  const dirty = opened && opened.draft !== opened.file.contents;
+  const comparing = !!(opened?.current || result?.reviewId);
+  const locked = dirty || comparing || (!!opened && conflict);
   const recovery = resolution?.operationId === pending ? resolution : undefined;
   return (
     <section aria-label="Private Compose documents" className="min-w-0 space-y-3">
-      {!opened && (
-        <div className="flex flex-wrap gap-2">
-          {documents.map(({ fileId: id, path }) => (
-            <Button
-              key={id}
-              type="button"
-              disabled={busy || !!pending}
-              variant="outline"
-              className="h-auto whitespace-normal break-all"
-              onClick={() => load(id)}>
-              Open {path}
-            </Button>
-          ))}
-        </div>
-      )}
       {result?.status === 'Saved' && <p role="status">Saved on the host. Review changes to compare the new version.</p>}
       {result?.status === 'Rejected' && (
         <p role="alert">Save rejected before writing. Compare with disk before reviewing another save.</p>
@@ -149,35 +160,96 @@ export function HostEditor({
           {opened ? 'Compare your draft with disk before saving again.' : 'Recovery made no changes to host files.'}
         </p>
       )}
+      {opened?.file.writable && (
+        <AlertMessage type="warning" title="Private Compose document">
+          Files can contain credentials. An external watcher may deploy a saved change even when Citadel deployments are
+          off.
+        </AlertMessage>
+      )}
+      {documents.length > 0 && (
+        <div className="min-w-0 overflow-hidden rounded-md border">
+          <WorkloadFileTabs
+            onSelect={(index) => {
+              if (index >= documents.length) {
+                clear();
+                select(tabs[index - documents.length]);
+                return;
+              }
+              const { fileId } = documents[index];
+              if (opened?.fileId !== fileId) load(fileId);
+            }}
+            tabs={[
+              ...documents.map(({ fileId, path }) => ({
+                name: path,
+                label: 'Open ' + path,
+                icon: FileCode2,
+                selected: opened?.fileId === fileId,
+                dirty: opened?.fileId === fileId && dirty,
+                disabled: busy || !!pending || locked,
+                hint: locked ? 'Finish or clear the current draft before opening another document.' : undefined,
+              })),
+              ...tabs.map((file) => ({
+                ...inputTab(file),
+                selected: file === input,
+                disabled: busy || !!pending || locked,
+              })),
+            ]}
+          />
+          {input && platformId ? (
+            <HostInputPane key={input.path} file={input} source={{ stackId, platformId, onDenied }} />
+          ) : (
+            <>
+              <FileEditorToolbar
+                expanded={expanded}
+                toggle={opened && !comparing ? () => setExpanded(!expanded) : undefined}>
+                {opened ? (
+                  <>
+                    <span className="font-medium">Compose file</span>
+                    <Badge variant="secondary" className="font-normal">
+                      {opened.file.writable ? 'Writable' : 'Read-only'}
+                    </Badge>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {busy ? 'Loading…' : 'Select a file to view its contents.'}
+                  </span>
+                )}
+              </FileEditorToolbar>
+              {opened &&
+                (comparing ? (
+                  <MonacoDiff
+                    title="Compare draft with disk"
+                    format="text"
+                    language="yaml"
+                    original={(opened.current ?? opened.file).contents}
+                    modified={opened.draft}
+                  />
+                ) : (
+                  <HostComposePane
+                    key={opened.file.guard}
+                    expanded={expanded}
+                    text={opened.draft}
+                    readOnly={busy || !opened.file.writable || !!pending}
+                    onChange={(text) => {
+                      const crlf =
+                        opened.file.contents.includes('\r\n') &&
+                        !opened.file.contents.replaceAll('\r\n', '').includes('\n');
+                      setOpened({ ...opened, draft: crlf ? text.replace(/\r?\n/g, '\r\n') : text });
+                      setResult(undefined);
+                    }}
+                  />
+                ))}
+            </>
+          )}
+        </div>
+      )}
+      {input && (
+        <Button type="button" variant="outline" onClick={clear}>
+          Close and clear
+        </Button>
+      )}
       {opened && (
         <>
-          <AlertMessage type="warning" title="Private Compose document">
-            Files can contain credentials. An external watcher may deploy a saved change even when Citadel deployments
-            are off.
-          </AlertMessage>
-          {opened.current || result?.reviewId ? (
-            <MonacoDiff
-              title="Compare draft with disk"
-              format="text"
-              language="yaml"
-              original={(opened.current ?? opened.file).contents}
-              modified={opened.draft}
-            />
-          ) : (
-            <MonacoEditor
-              key={opened.file.guard}
-              language="yaml"
-              minHeight={280}
-              value={opened.draft}
-              readOnly={busy || !opened.file.writable || !!pending}
-              onValueChange={(text) => {
-                const crlf =
-                  opened.file.contents.includes('\r\n') && !opened.file.contents.replaceAll('\r\n', '').includes('\n');
-                setOpened({ ...opened, draft: crlf ? text.replace(/\r?\n/g, '\r\n') : text });
-                setResult(undefined);
-              }}
-            />
-          )}
           {opened.file.original != null && (
             <details>
               <summary>Compare linked and current YAML</summary>
@@ -253,10 +325,10 @@ export function HostEditor({
           type="button"
           disabled={busy}
           onClick={() =>
-            void run(async (signal) => {
+            void run('recovery', async (signal) => {
               const { data } = await status.savePrivate({ stackId, operationId: pending, params: { signal } });
               if (!signal.aborted) saved(data);
-            }, true)
+            })
           }>
           Check save status
         </Button>
@@ -267,7 +339,7 @@ export function HostEditor({
           variant="outline"
           disabled={busy}
           onClick={() =>
-            void run(async (signal) => {
+            void run('recovery', async (signal) => {
               const { data } = await resolve.savePrivate({
                 stackId,
                 operationId: pending,
@@ -277,7 +349,7 @@ export function HostEditor({
               if (signal.aborted) return;
               if (data.status === 'Resolved') saved(data);
               else setResolution(data);
-            }, true)
+            })
           }>
           {recovery?.reviewId ? 'Accept current disk without writing' : 'Review save conflict'}
         </Button>

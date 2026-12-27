@@ -103,10 +103,30 @@ secrets:
         )
         .unwrap()
     };
+    // A group-writable project must be diagnosed on load, before the
+    // administrator approves its config, secret and short bind mount.
+    use std::os::unix::fs::PermissionsExt;
+    let project_mode = |mode| {
+        std::fs::set_permissions(project, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    project_mode(0o775);
+    let load_error = source
+        .preview_file(&target, request(), cancel.clone())
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        load_error
+            .to_string()
+            .contains("project directory is writable by its group")
+    );
+    assert!(!load_error.to_string().contains("/srv/own"));
+    project_mode(0o755);
     let incomplete = source
         .preview_file(&target, request(), cancel.clone())
         .await
         .unwrap();
+    assert!(incomplete.files.iter().all(|file| file.content.is_none()));
     assert!(
         incomplete
             .files
@@ -114,14 +134,16 @@ secrets:
             .any(|f| f.path == "db.env" && !f.present && !f.optional)
     );
     std::fs::write(project.join("db.env"), "KEY=private-canary\n").unwrap();
-    // Round-trip the same input and metadata through both session formats.
+    // Round-trip only the requested YAML through both session formats.
     use citadel_docker::stacks::host_sources::{Read, Reply};
     let mut verified = None;
     for session in ["", "edge-session"] {
-        let wire = Read::PreviewFile(request())
+        let mut selected = request();
+        selected.include_compose = true;
+        let wire = Read::PreviewFile(selected)
             .to_request(platform, &target.daemon, session, &[])
             .unwrap();
-        assert_eq!(wire.version, 3);
+        assert_eq!(wire.version, 4);
         assert!(Read::from_request(&wire, platform, "different").is_err());
         let (Read::PreviewFile(selection), dirs) =
             Read::from_request(&wire, platform, session).unwrap()
@@ -146,6 +168,9 @@ secrets:
             panic!("unexpected source response")
         };
         assert!(preview.files.iter().all(|f| f.path != "unused.conf"));
+        let yaml = std::fs::read_to_string(project.join("compose.yaml")).unwrap();
+        assert_eq!(preview.files[0].content.as_deref(), Some(yaml.as_str()));
+        assert!(preview.files[1..].iter().all(|file| file.content.is_none()));
         verified = Some(preview);
     }
     let preview = verified.unwrap();
@@ -168,6 +193,120 @@ secrets:
     let directory = preview.directory.unwrap();
     assert_eq!(directory.project.len(), 3);
     scoped.directories.push(directory);
+    let requested = |path: &str, role: &str| citadel_stacks::host::ProjectInput {
+        path: path.into(),
+        role: role.into(),
+    };
+    for (path, role) in [
+        (".env", "project"),
+        ("db.env", "env_file"),
+        ("app.conf", "configs"),
+    ] {
+        for session in ["", "edge-session"] {
+            let wire = Read::Input {
+                selection: preview.selection.clone(),
+                link: None,
+                input: requested(path, role),
+            }
+            .to_request(platform, &target.daemon, session, &scoped.directories)
+            .unwrap();
+            let (
+                Read::Input {
+                    selection, input, ..
+                },
+                dirs,
+            ) = Read::from_request(&wire, platform, session).unwrap()
+            else {
+                panic!("unexpected source request")
+            };
+            assert_eq!(dirs.len(), 1);
+            let opened = source
+                .read_input(&scoped, &selection, &input, cancel.clone())
+                .await
+                .unwrap();
+            let unavailable = Reply::Input(None).into_response(wire.clone()).unwrap();
+            assert!(matches!(
+                Reply::from_response(unavailable, wire.action, &wire.request_id, session),
+                Ok(Reply::Input(None))
+            ));
+            let reply = Reply::Input(Some(opened))
+                .into_response(wire.clone())
+                .unwrap();
+            assert!(
+                Reply::from_response(reply.clone(), wire.action, &wire.request_id, "stale")
+                    .is_err()
+            );
+            let Reply::Input(Some(file)) =
+                Reply::from_response(reply, wire.action, &wire.request_id, session).unwrap()
+            else {
+                panic!("unexpected source response")
+            };
+            assert_eq!(file.path, path);
+            assert_eq!(file.role, role);
+            assert_eq!(
+                file.contents.as_deref(),
+                Some(
+                    std::fs::read_to_string(project.join(path))
+                        .unwrap()
+                        .as_str()
+                )
+            );
+        }
+    }
+    std::fs::write(project.join("unused.conf"), "unrelated").unwrap();
+    for (path, role) in [
+        ("fixture.key", "secrets"),
+        ("fixture.key", "configs"),
+        ("unused.conf", "configs"),
+        ("db.env", "configs"),
+        ("data", "bind"),
+        ("app.conf", "env_file"),
+        ("../.env", "project"),
+        ("compose.yaml", "compose"),
+    ] {
+        assert!(
+            source
+                .read_input(
+                    &scoped,
+                    &preview.selection,
+                    &requested(path, role),
+                    cancel.clone()
+                )
+                .await
+                .is_err(),
+            "{role} {path}"
+        );
+    }
+    let conf = project.join("app.conf");
+    for invalid in [vec![0], vec![0xff], vec![b'a'; 2 * 1024 * 1024 + 1]] {
+        std::fs::write(&conf, invalid).unwrap();
+        assert!(matches!(
+            source
+                .read_input(
+                    &scoped,
+                    &preview.selection,
+                    &requested("app.conf", "configs"),
+                    cancel.clone()
+                )
+                .await,
+            Err(citadel_stacks::StackError::Validation(_))
+        ));
+    }
+    std::fs::remove_file(&conf).unwrap();
+    std::os::unix::fs::symlink("fixture.key", &conf).unwrap();
+    assert!(
+        source
+            .read_input(
+                &scoped,
+                &preview.selection,
+                &requested("app.conf", "configs"),
+                cancel.clone()
+            )
+            .await
+            .is_err()
+    );
+    std::fs::remove_file(&conf).unwrap();
+    std::fs::write(&conf, "PRIVATE=private-canary\n").unwrap();
     assert!(source.roots(&scoped, cancel.clone()).await.is_err());
     assert!(
         source
@@ -175,11 +314,27 @@ secrets:
             .await
             .is_err()
     );
+    project_mode(0o775);
+    let review_error = source
+        .capture(&scoped, &preview.selection, true, cancel.clone())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(review_error.to_string(), load_error.to_string());
+    project_mode(0o755);
     let captured = source
         .capture(&scoped, &preview.selection, true, cancel.clone())
         .await
         .unwrap();
     assert_eq!(captured.binds.len(), 3);
+    let tabs = captured.project_files(false);
+    assert!(
+        tabs.iter()
+            .all(|f| f.content.is_none() && f.role != "compose")
+    );
+    assert!(requested("app.conf", "configs").matches(&tabs));
+    assert!(!requested("fixture.key", "configs").matches(&tabs));
+    assert!(!requested("fixture.key", "secrets").matches(&tabs));
     let mut changed = preview.selection.clone();
     changed.profiles.push("archive".into());
     assert!(matches!(
@@ -192,6 +347,17 @@ secrets:
     assert!(matches!(
         source
             .capture(&scoped, &preview.selection, true, cancel.clone())
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    assert!(matches!(
+        source
+            .read_input(
+                &scoped,
+                &preview.selection,
+                &requested("db.env", "env_file"),
+                cancel.clone()
+            )
             .await,
         Err(citadel_stacks::StackError::Conflict(_))
     ));
@@ -562,6 +728,23 @@ async fn local_files_only_source() {
         mapping: first.mapping.clone(),
         tree: first.tree.clone(),
     });
+    let input = citadel_stacks::host::ProjectInput {
+        path: "app.env".into(),
+        role: "env_file".into(),
+    };
+    let opened = source
+        .read_input(&target, &selection, &input, cancel.clone())
+        .await
+        .unwrap();
+    assert!(opened.contents.is_some() && opened.contents == first.inputs[2].contents);
+    let mut stale = target.clone();
+    stale.link.as_mut().unwrap().tree = "changed".into();
+    assert!(
+        source
+            .read_input(&stale, &selection, &input, cancel.clone())
+            .await
+            .is_err()
+    );
     let reviewed = source
         .capture(&target, &selection, false, cancel.clone())
         .await

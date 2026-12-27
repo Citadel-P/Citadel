@@ -113,18 +113,32 @@ binds each mutation challenge to the authenticated socket that opened it.
 Reconnecting with the same enrollment cannot resume that challenge. Build-only and Swarm-node profiles
 cannot use these operations. There is no fallback to managed Apply.
 
-Host payload version 3 carries at most one private project mapping for
+Host payload version 4 carries at most one private project mapping for
 the selected Platform and daemon. Roots and Discover use only the Agent’s
 `CITADEL_STACK_HOST_ROOTS` and reject any supplied mappings.
 **PreviewFile** (action 15) also rejects supplied mappings. Core sends
 a single absolute Compose path split into directory and relative selection.
 The executor validates this project locally and returns file and service
-metadata. For a private project, the reply includes a temporary revision
+metadata. With `include_compose` it also returns the original selected
+YAML from the same validated file reads. An incomplete Compose document
+set returns no text. Environment, label, config, secret and bind sources
+remain metadata-only in this reply. For a private project, the reply includes a temporary revision
 of the selectors and input metadata. Core sends it back with the pending
 directory for capture. The candidate stays undiscoverable. After review, a linked
 operation carries its verified directory with any exact project mount grants.
 The mutation digest covers the directory as well as the plan.
 Installation mappings and their grants remain local to the executor.
+
+**ReadInput** (action 16) opens one project-relative input. The executor
+rechecks the supplied selection against the pending revision or linked
+mapping where present. It parses the selected YAML and verifies the role
+and path. A config also requires an exact read-only file grant. Secrets,
+directories and unrelated mounts are excluded. The private reply contains
+one input of at most 2 MiB of UTF-8 text or a null input when a declared
+file is protected or unsuitable for text preview. Core verifies the role
+and path before returning any contents. A null input carries no bytes and
+becomes a validation message for that tab. Access and identity failures
+remain errors.
 
 `ReadHostSource` uses Edge command 135. The action, platform, daemon,
 session and request identity must match. Project inspection distinguishes

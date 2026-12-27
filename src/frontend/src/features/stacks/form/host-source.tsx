@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { useAuthContext } from '@/features/auth/auth-context';
 import { canShowCachedResource, requestErrorStatus } from '@/lib/request-error';
 import { HostEditor } from './host-editor';
 import { useNavigate } from 'react-router';
@@ -15,6 +14,7 @@ import {
   type HostDeploymentPreview,
   type HostAttemptView,
   type HostDocumentView,
+  type HostProjectFileView,
   type StackView,
 } from '@/api/generated/api.types';
 import { AlertMessage } from '@/components/custom/alert-message';
@@ -26,7 +26,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useMutate } from '@/lib/hooks';
 
-import { BindReview, HostSelectionField, type LinkReview } from './host-selection';
+import { BindReview, HostSelectionField, type LinkReview, usePrivateSession } from './host-selection';
 const bindChangeLabels: Record<HostBindChangeKind, string> = {
   [HostBindChangeKind.Added]: 'Bind added',
   [HostBindChangeKind.Removed]: 'Bind removed',
@@ -397,15 +397,6 @@ function HostApprovals({ stackId }: { stackId: string }) {
   );
 }
 
-// Remount the private subtree synchronously when the credential changes.
-// Never put bearer material into component keys, URLs or the query cache.
-function usePrivateSession() {
-  const { accessToken } = useAuthContext();
-  const [session, setSession] = useState({ credential: accessToken, revision: 0 });
-  if (session.credential !== accessToken) setSession({ credential: accessToken, revision: session.revision + 1 });
-  return session.revision;
-}
-
 export function HostSourcePanel({ stack }: { stack: StackView }) {
   const session = usePrivateSession();
   return (
@@ -578,20 +569,27 @@ function PrivateSource({ stack }: { stack: StackView }) {
   const review = useMutate('reviewHostStackSource');
   const unmanage = useMutate('unmanageHostStack');
   const [comparison, setComparison] = useState<HostComparisonView>();
-  const [documents, setDocuments] = useState<HostDocumentView[]>();
+  const [privateFiles, setFiles] = useState<{ documents: HostDocumentView[]; inputs: HostProjectFileView[] }>();
+  const documents = privateFiles?.documents;
   const [pendingSave, setPendingSave] = useState<string>();
+  const [reviewFailed, setReviewFailed] = useState(false);
+  const [mapping, setMapping] = useState<HostSelectionReviewView>();
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const revalidate = useMutate('reviewHostStackSelection');
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+
   function discardPrivateView() {
-    setDocuments(undefined);
+    // A file read can be denied while a document list or comparison is in flight.
+    controller.current?.abort();
+    setBusy(false);
+    setFiles(undefined);
     setComparison(undefined);
     setPendingSave(undefined);
     setMapping(undefined);
     setEditing(false);
   }
-  const [reviewFailed, setReviewFailed] = useState(false);
-  const [mapping, setMapping] = useState<HostSelectionReviewView>();
-  const revalidate = useMutate('reviewHostStackSelection');
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
   async function checkMapping() {
     controller.current?.abort();
     const request = new AbortController();
@@ -607,7 +605,7 @@ function PrivateSource({ stack }: { stack: StackView }) {
       if (data.reviewId) setMapping(data);
       else {
         setMapping(undefined);
-        setDocuments(undefined);
+        setFiles(undefined);
         setComparison(undefined);
         setReviewFailed(false);
         void queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: stack.id }] });
@@ -633,7 +631,7 @@ function PrivateSource({ stack }: { stack: StackView }) {
         params: { signal: request.signal },
       });
       if (!request.signal.aborted && data && 'documents' in data) {
-        setDocuments(data.documents);
+        setFiles({ documents: data.documents, inputs: data.inputs ?? [] });
         setPendingSave(data.pendingSave ?? undefined);
       }
     } catch (error) {
@@ -643,9 +641,7 @@ function PrivateSource({ stack }: { stack: StackView }) {
     }
   }
   const fieldId = useId();
-  const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [project, setProject] = useState('');
   const navigate = useNavigate();
   async function check() {
@@ -661,10 +657,13 @@ function PrivateSource({ stack }: { stack: StackView }) {
       if (request.signal.aborted) return;
       if (data && 'selection' in data) {
         setComparison(data);
-        setDocuments(
-          data.requiresReview
+        setFiles(
+          data.requiresReview || !data.fileIds
             ? undefined
-            : data.fileIds?.map((fileId, index) => ({ fileId, path: data.selection.composePaths[index] })),
+            : {
+                documents: data.fileIds.map((fileId, index) => ({ fileId, path: data.selection.composePaths[index] })),
+                inputs: data.inputs ?? [],
+              },
         );
       }
       // A successful review advances the check time even when the status
@@ -746,6 +745,9 @@ function PrivateSource({ stack }: { stack: StackView }) {
               <HostEditor
                 key={JSON.stringify(comparison?.requiresReview ? [] : documents?.map((file) => file.fileId))}
                 stackId={stack.id}
+                platformId={stack.platformId}
+                inputs={privateFiles?.inputs}
+                onDenied={discardPrivateView}
                 documents={comparison?.requiresReview ? [] : (documents ?? [])}
                 pendingSave={pendingSave}
                 onPendingChange={setPendingSave}
@@ -873,7 +875,7 @@ function PrivateSource({ stack }: { stack: StackView }) {
                       controller.current?.abort();
                       setBusy(false);
                       setComparison(undefined);
-                      setDocuments(undefined);
+                      setFiles(undefined);
                     }
                   }}
                 />

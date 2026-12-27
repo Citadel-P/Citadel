@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
   PlatformConnectorType,
@@ -10,18 +10,23 @@ import {
 import { Button } from '@/components/ui/button';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { useRead } from '@/lib/hooks';
-import { requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
+import { canShowCachedResource, requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
 
 const noRoots: HostRootView[] = [];
 
-export function useHostRoots(platform?: PlatformView, importing = false) {
-  const descriptor = platform?.platformDescriptor;
-  const supported =
-    platform?.type === PlatformType.Docker &&
+export function supportsHostFiles(platform: PlatformView) {
+  const descriptor = platform.platformDescriptor;
+  return (
+    platform.type === PlatformType.Docker &&
     (descriptor?.$type !== 'Docker' || !descriptor.osType || descriptor.osType.toLowerCase() === 'linux') &&
     [PlatformConnectorType.Local, PlatformConnectorType.Agent, PlatformConnectorType.EdgeAgent].includes(
       platform.connectorType,
-    );
+    )
+  );
+}
+
+export function useHostRoots(platform?: PlatformView, importing = false) {
+  const supported = !!platform && supportsHostFiles(platform);
   const offline = platform?.status === PlatformStatus.Offline;
   const { data, error, isError, isFetching, refetch } = useRead(
     'getHostStackRoots',
@@ -106,6 +111,8 @@ export function useHostRoots(platform?: PlatformView, importing = false) {
       refetch,
       canRetry: supported && !offline && Boolean(data || isError),
       canLoadFile,
+      // An outage invalidates the preview, but says nothing about permission to keep the draft path.
+      fileAccessDenied: !canLoadFile && (!supported || !!listing || !canShowCachedResource(error)),
       diagnostic: supported && !offline && isError && status === 409,
     };
   }, [platform?.connectorType, supported, offline, importing, data, error, isError, isFetching, refetch]);
@@ -115,8 +122,12 @@ type Discovery = ReturnType<typeof useHostRoots>;
 
 const setupGuide = 'https://docs.citadelplane.com/resources/stacks/host/#enable-a-source-root';
 
-export function HostRootsNotice({ discovery }: { discovery: Discovery }) {
+export function HostRootsNotice({ discovery, clearPath }: { discovery: Discovery; clearPath?: () => void }) {
   const { issue, roots, canRetry, isFetching, refetch, diagnostic } = discovery;
+  // Keep the draft during the initial permission check. A denial removes only the path.
+  useEffect(() => {
+    clearPath?.();
+  }, [clearPath]);
   if (!issue) return null;
   return (
     <AlertMessage

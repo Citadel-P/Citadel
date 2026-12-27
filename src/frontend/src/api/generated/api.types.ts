@@ -4598,6 +4598,8 @@ export interface HostBindView {
   directory: boolean;
   readOnly: boolean;
   service: string;
+  /** Only returned with an administrator's selected project preview. */
+  source?: string | null;
   target: string;
 }
 
@@ -4611,6 +4613,7 @@ export interface HostComparisonView {
   composeVersion?: string | null;
   deploymentAuthorized: boolean;
   fileIds: string[];
+  inputs: HostProjectFileView[];
   requiresReview: boolean;
   selection: HostSelection;
   selectionChanged: boolean;
@@ -4668,6 +4671,8 @@ export interface HostFilePreviewInput {
   additionalComposePaths?: string[];
   envFilePaths?: string[];
   envMode?: HostEnvironment | null;
+  /** Include the original selected Compose YAML in this private response. */
+  includeCompose?: boolean;
   path: string;
   profiles?: string[];
   projectName?: string | null;
@@ -4710,6 +4715,21 @@ export interface HostImagesView {
   prebuilt: HostPrebuiltView[];
   /** @format uuid */
   registryId: string;
+}
+
+export interface HostInputRequest {
+  path: string;
+  role: string;
+  selection?: StackSpec | null;
+  /**
+   * Supply the linked Stack ID or an administrator's current Host selection.
+   * @format uuid
+   */
+  stackId?: string | null;
+}
+
+export interface HostInputView {
+  contents: string;
 }
 
 export interface HostLiteralInput {
@@ -4772,6 +4792,7 @@ export type HostPreview =
     }
   | {
       documents: HostDocumentView[];
+      inputs: HostProjectFileView[];
       /** @format uuid */
       pendingSave?: string | null;
     }
@@ -4793,6 +4814,8 @@ export interface HostPreviewInput {
 }
 
 export interface HostProjectFileView {
+  /** Only selected Compose documents can have content. */
+  content?: string | null;
   optional: boolean;
   path: string;
   present: boolean;
@@ -4806,6 +4829,8 @@ export interface HostProjectView {
 }
 
 export interface HostProjectsInput {
+  /** Administrators may inspect selected YAML and mount sources during review. */
+  includeCompose?: boolean;
   rootId: string;
   selection?: StackSpec | null;
 }
@@ -4813,6 +4838,7 @@ export interface HostProjectsInput {
 export interface HostProjectsView {
   binds: HostBindView[];
   candidates: HostProjectView[];
+  files?: HostProjectFileView[];
   incomplete: boolean;
   /** @format uuid */
   linkReviewId?: string | null;
@@ -18500,6 +18526,39 @@ export class Api<
     ) =>
       this.request<HostFilePreviewView, ProblemDetails>({
         path: `/api/v1/platforms/${platformId}/host-stack-file`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
+     * @name OpenHostStackInput
+     * @summary Read one referenced Host environment, label or configuration file
+     * @request POST:/api/v1/platforms/{platformId}/host-stack-input
+     * @secure
+     * @response `200` `HostInputView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    openHostStackInput: (
+      platformId: string,
+      data: HostInputRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostInputView, ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-input`,
         method: "POST",
         body: data,
         secure: true,

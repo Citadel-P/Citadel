@@ -29,7 +29,7 @@ impl HostRuntime for CompletingStackRuntime {
             assert_eq!(request.directory, "/opt/private-parent/photos");
             assert!(request.infer_name(["name: family_photos"].into_iter()));
             let directory = HostDirectory {
-                preview_revision: Some(request.selection.preview_revision(["1:2"])?),
+                preview_revision: Some(request.selection.preview_revision(["1:2", "1:3"])?),
                 approval: request.approval,
                 id: request.selection.root_id.clone(),
                 path: request.directory,
@@ -46,13 +46,45 @@ impl HostRuntime for CompletingStackRuntime {
                 can_render: true,
                 needs_name: false,
                 services: vec!["web".into()],
-                files: vec![ProjectFile {
-                    role: "bind".into(),
-                    path: "private-original".into(),
-                    read_only: false,
-                    optional: false,
-                    present: true,
-                }],
+                files: vec![
+                    ProjectFile {
+                        role: "compose".into(),
+                        path: "compose.yaml".into(),
+                        content: request.include_compose.then(|| "private-canary".into()),
+                        read_only: true,
+                        optional: false,
+                        present: true,
+                    },
+                    ProjectFile {
+                        role: "bind".into(),
+                        path: "private-original".into(),
+                        content: None,
+                        read_only: false,
+                        optional: false,
+                        present: true,
+                    },
+                ],
+            })
+        })
+    }
+
+    fn read_input<'a>(
+        &'a self,
+        _: &'a Target,
+        _: &'a HostSpec,
+        input: &'a citadel_stacks::host::ProjectInput,
+        _: CancellationToken,
+    ) -> SourceResult<'a, Input> {
+        self.host_reads.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            assert_eq!(input.path, ".env");
+            assert_eq!(input.role, "project");
+            Ok(Input {
+                optional: true,
+                role: input.role.clone(),
+                path: input.path.clone(),
+                identity: "1:3".into(),
+                contents: Some("KEY=env-canary".into()),
             })
         })
     }
@@ -128,13 +160,22 @@ impl HostRuntime for CompletingStackRuntime {
                 selection: selection.clone(),
                 tree: "project".into(),
                 mapping: "root".into(),
-                inputs: vec![Input {
-                    optional: false,
-                    role: "compose".into(),
-                    path: selection.compose_paths[0].clone(),
-                    identity: "1:2".into(),
-                    contents: Some("private-canary".into()),
-                }],
+                inputs: vec![
+                    Input {
+                        optional: false,
+                        role: "compose".into(),
+                        path: selection.compose_paths[0].clone(),
+                        identity: "1:2".into(),
+                        contents: Some("private-canary".into()),
+                    },
+                    Input {
+                        optional: true,
+                        role: "project".into(),
+                        path: ".env".into(),
+                        identity: "1:3".into(),
+                        contents: Some("KEY=env-canary".into()),
+                    },
+                ],
             })
         })
     }
@@ -192,7 +233,7 @@ pub(super) async fn verify(
     admin: &ActorPrincipal,
     runtime: &CompletingStackRuntime,
 ) {
-    sqlx::query("INSERT INTO refreshtokens(id,createdat,expiresat,userid) VALUES($1,now(),now()+interval '1 hour',$1)")
+    sqlx::query("INSERT INTO refreshtokens(id,createdat,expiresat,userid) VALUES($1,now(),now()+interval '30 minutes',$1)")
         .bind(admin.subject_id).execute(pool).await.unwrap();
     let platform = Uuid::now_v7();
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
@@ -200,6 +241,20 @@ pub(super) async fn verify(
         .bind(platform).bind(format!("host-{platform}")).bind(format!("platform-{platform}"))
         .bind(json!({"$type":"Docker","daemonId":platform})).execute(pool).await.unwrap();
     let route = format!("/api/v1/platforms/{platform}/host-stack-projects");
+    // Abandoned selections are purged on the next load and review.
+    sqlx::query(
+        "WITH expired AS (
+            INSERT INTO hoststackprojectpaths(id,platformid,daemonid,actorid,credentialid,sessionid,expiresat,directory)
+            VALUES($1,$1,'old',uuidv7(),uuidv7(),uuidv7(),now()-interval '1 minute','{}')
+            RETURNING id,platformid,actorid,credentialid,expiresat
+         )
+         INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,issuedat,expiresat,sealedevidence)
+         SELECT id,actorid,credentialid,platformid,'Import',now()-interval '1 hour',expiresat,'expired' FROM expired",
+    )
+    .bind(platform)
+    .execute(pool)
+    .await
+    .unwrap();
     let selection = json!({"$type":"Host","projectName":"family_photos","rootId":"apps","projectDirectory":"photos","composePaths":["deploy/compose.yaml"],"workingDirectory":".","envMode":"Default"});
     let review = json!({"rootId":"apps","selection":selection});
     assert_eq!(
@@ -239,8 +294,27 @@ pub(super) async fn verify(
             StatusCode::FORBIDDEN
         );
     }
+    let input_route = format!("/api/v1/platforms/{platform}/host-stack-input");
+    let reveal = json!({"selection":selection,"path":".env","role":"project"});
     let file_route = format!("/api/v1/platforms/{platform}/host-stack-file");
-    let file = json!({"path":"/opt/private-parent/photos/compose.yaml"});
+    let file = json!({"path":"/opt/private-parent/photos/compose.yaml", "includeCompose":true});
+    let reader = ActorPrincipal {
+        roles: vec![],
+        ..admin.clone()
+    };
+    for (endpoint, body) in [
+        (&input_route, reveal.clone()),
+        (&file_route, file.clone()),
+        (
+            &route,
+            json!({"rootId":"apps","selection":selection,"includeCompose":true}),
+        ),
+    ] {
+        assert_eq!(
+            post(app, &reader, endpoint, body, false).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
     for (peer, ingress, forwarded, duplicate) in [
         ("192.0.2.1:1234", IngressTransport::Cleartext, false, false),
         ("127.0.0.1:1234", IngressTransport::Cleartext, true, false),
@@ -256,7 +330,11 @@ pub(super) async fn verify(
         ("192.0.2.1:1234", IngressTransport::Cleartext, true, false),
         ("127.0.0.1:1234", IngressTransport::Cleartext, false, true),
     ] {
-        for (endpoint, payload) in [(&route, &review), (&file_route, &file)] {
+        for (endpoint, payload) in [
+            (&route, &review),
+            (&file_route, &file),
+            (&input_route, &reveal),
+        ] {
             let mut req = Request::builder()
                 .method(Method::POST)
                 .uri(endpoint)
@@ -297,7 +375,37 @@ pub(super) async fn verify(
             .status(),
         StatusCode::FORBIDDEN
     );
+    assert_eq!(
+        post(app, admin, &input_route, reveal.clone(), true)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(
+            app,
+            admin,
+            &input_route,
+            json!({"selection":selection,"path":"key","role":"secrets"}),
+            false
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(runtime.host_reads.load(Ordering::Relaxed), 0);
+    let response = post(app, admin, &input_route, reveal, false).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    assert_eq!(
+        response_json(response).await,
+        json!({"contents":"KEY=env-canary"})
+    );
     // ADR 0018 permits HTTPS only when the trusted proxy middleware has
     // verified both the peer and its HTTPS report for this request.
     let trusted = Request::builder()
@@ -329,6 +437,8 @@ pub(super) async fn verify(
             .contains("no-store")
     );
     let loaded = response_json(response).await;
+    assert_eq!(loaded["files"][0]["content"], "private-canary");
+    assert!(loaded["files"][1].get("content").is_none());
     assert_eq!(loaded["services"], json!(["web"]));
     assert_eq!(loaded["selection"]["projectName"], "family_photos");
     assert!(!loaded.to_string().contains("private-parent"));
@@ -356,11 +466,40 @@ pub(super) async fn verify(
     );
     let mut scoped = loaded["selection"].clone();
     scoped["$type"] = json!("Host");
-    let scoped_review = json!({"rootId":scoped["rootId"],"selection":scoped});
+    let scoped_review = json!({"rootId":scoped["rootId"],"selection":scoped,"includeCompose":true});
+    let response = post(
+        app,
+        admin,
+        &input_route,
+        json!({"selection":scoped,"path":".env","role":"project"}),
+        false,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
     let response = post(app, admin, &route, scoped_review.clone(), false).await;
     let status = response.status();
     let preview = response_json(response).await;
     assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["files"][0]["content"], "private-canary");
+    assert_eq!(preview["binds"][0]["source"], "private-original");
+    assert!(!preview.to_string().contains("env-canary"));
+    assert!(!preview.to_string().contains("private-identity"));
+    // The browser session ends before this fixture's bearer credential.
+    let active_only: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT FROM hoststackprojectpaths WHERE id=$1)
+            AND NOT EXISTS(SELECT FROM hoststackreviews WHERE id=$1)
+            AND EXISTS(SELECT FROM refreshtokens s
+                JOIN hoststackprojectpaths p ON p.sessionid=s.id AND p.expiresat=s.expiresat
+                JOIN hoststackreviews r ON r.platformid=p.platformid AND r.expiresat=s.expiresat
+                WHERE p.platformid=$1 AND s.id=$2 AND r.id=$3)",
+    )
+    .bind(platform)
+    .bind(admin.subject_id)
+    .bind(Uuid::parse_str(preview["linkReviewId"].as_str().unwrap()).unwrap())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(active_only);
     let input = json!({"name":format!("scoped-{platform}"),"platformId":platform,"spec":scoped,"stackSource":"Host","hostReviewId":preview["linkReviewId"]});
     let response = post(app, admin, "/api/v1/stacks", input, false).await;
     let status = response.status();
@@ -372,6 +511,50 @@ pub(super) async fn verify(
             .await
             .status(),
         StatusCode::CONFLICT
+    );
+    let id = created["id"].as_str().unwrap();
+    let documents = post(
+        app,
+        admin,
+        &format!("/api/v1/stacks/{id}/host-source/review"),
+        json!({"documents":true}),
+        false,
+    )
+    .await;
+    assert_eq!(documents.status(), StatusCode::OK);
+    let listed = response_json(documents).await;
+    assert_eq!(listed["inputs"][0]["path"], ".env");
+    assert!(!listed.to_string().contains("env-canary"));
+    let before = runtime.host_reads.load(Ordering::Relaxed);
+    for body in [
+        json!({"stackId":id,"selection":selection,"role":"project","path":".env"}),
+        json!({"stackId":id,"role":"env_file","path":".env"}),
+        json!({"stackId":id,"role":"project","path":"other.env"}),
+    ] {
+        assert_eq!(
+            post(app, admin, &input_route, body, false).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(runtime.host_reads.load(Ordering::Relaxed), before);
+    let response = post(
+        app,
+        admin,
+        &input_route,
+        json!({"stackId":id,"role":"project","path":".env"}),
+        false,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    assert_eq!(
+        response_json(response).await,
+        json!({"contents":"KEY=env-canary"})
     );
     let unmanage = format!(
         "/api/v1/stacks/{}/unmanage",

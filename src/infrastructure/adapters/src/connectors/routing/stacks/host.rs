@@ -61,6 +61,30 @@ impl StackRuntimeRouter {
 }
 
 impl HostRuntime for StackRuntimeRouter {
+    fn read_input<'a>(
+        &'a self,
+        target: &'a Target,
+        selection: &'a HostSpec,
+        input: &'a ProjectInput,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, Input> {
+        Box::pin(async move {
+            let request = Read::Input {
+                selection: selection.clone(),
+                link: target.link.clone(),
+                input: input.clone(),
+            };
+            match self.read_host(target, request, cancel).await? {
+                Reply::Input(None) => Err(StackError::Validation(
+                    "Preview unavailable. Choose a readable UTF-8 project file up to 2 MiB. Secrets and files in writable container mounts stay protected.".into()
+                )),
+                Reply::Input(Some(value)) if value.path == input.path && value.role == input.role => {
+                    Ok(value)
+                }
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
     fn inventory<'a>(
         &'a self,
         target: &'a Target,

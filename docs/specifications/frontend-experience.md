@@ -41,14 +41,45 @@ for a workload with runtime state.
 Host files in Add Stack starts with a single absolute Compose path for
 authorized administrators. Load on explicit submission. Show project and
 service names, required and optional dependencies, access modes and missing
-inputs. Hide file contents. Require mount confirmation and a fresh review
-after changes. Each new load clears mount and Automatic membership consent.
+inputs. Use the same file tabs, editor toolbar, Monaco pane and variable
+references as Web Editor. Request selected YAML only on an explicit
+administrator load or shared project review. Show the original documents
+read-only, in CLI order. Load one referenced config when its tab opens.
+Environment and label tabs require **Reveal**. **Hide** and tab changes
+cancel pending reads and discard the response. Apply the same controls
+to approved inputs in the linked editor. Use the shared language detection
+and read-only Monaco pane. Keep secrets protected and combine mount paths
+and reviewed targets in one list. Clear private text and review
+state on credential, access or selection changes, including draft restores.
+Cancel pending document and comparison requests on access denial. Keep a
+file-specific preview error on its tab without losing the link review.
+Ignore replies from earlier selections. Check the reviewed YAML and ordered
+dependency list against the preview, including optional file availability.
+Never copy private text into drafts, query caches or link requests.
+Preserve a linked document's unsaved edits by locking tab changes through
+save, compare and recovery. A conflict opening another tab leaves the
+current document usable. Keep the review action in
+Host files directly below the preview. When the file declares mounts,
+**Allow mounts and review** or **Allow mounts and use selection** explicitly
+confirms the displayed access. Never infer consent from loading a file.
+Changes require fresh review. Each load clears both mount consent and
+Automatic membership consent. Initial linking and import have no browser
+timer. Core rechecks the credential and project when saving. A conflict at
+submission clears the rejected review. Keep the path and image choices
+for a fresh load, and ignore conflicts from earlier selections. Keep the
+five-minute timeout when changing an existing link.
 Allow switching sources until a Host selection is reviewed. Typing or
 selecting a different project folder clears the previous folder’s overrides,
 image bindings and consent. When a Host review expires or loses access, or
 the selection changes, discard any pending import comparison and dismiss
-its confirmation. Keep paths, profiles and environment overrides in
-component state. Never put them into drafts, URLs, mutation caches or activities.
+its confirmation. Save the user-entered **Compose file on host** path in
+the scoped Stack draft with its platform. Restoring it never reads the
+file or restores approval. Keep the path during a temporary discovery
+failure or outage. Clear it on a platform or source change, when
+switching to shared directories, or when file access is denied.
+Keep discovery results, additional paths, profiles, environment overrides
+and review IDs in memory. Keep host paths out of URLs, mutation caches and
+activities.
 When a conflict identifies an unmanaged project, preserve the path in memory
 for import and obtain fresh evidence.
 
@@ -71,7 +102,11 @@ and Resume because the project can have mixed container states. Use the
 Stack header for deployment review and the Releases tab for rollback review.
 Keep review credentials out of task payloads and shared mutation state.
 
-Add Stack reads shared directories from the selected executor.
+Add Stack accepts either selection order. Before a platform is selected,
+all three sources describe how they manage the stack. Choosing Host files
+first limits the platform picker to compatible Linux Standalone hosts.
+Choosing an incompatible platform first disables Host files and explains
+the requirement. Add Stack reads shared directories from the selected executor.
 Authorized operators use the shared picker directly. Administrators can
 [load a single project](../decisions/0020-host-project-paths.md) even when
 the executor has no shared directories. Platform Config neither requests

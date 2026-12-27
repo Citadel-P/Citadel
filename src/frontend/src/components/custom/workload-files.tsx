@@ -13,14 +13,11 @@ import {
   ArrowUp,
   Boxes,
   Info,
-  Download,
   ChevronDown,
   FileCode2,
   FileText,
   Loader2,
   LockKeyhole,
-  Maximize2,
-  Minimize2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -29,7 +26,6 @@ import {
   CircleAlert,
   TriangleAlert,
 } from 'lucide-react';
-import { VariableReferences } from './file-binding-review';
 import {
   bindingEditorClass,
   highlightBindings,
@@ -41,7 +37,7 @@ import { useApiClientContext } from '@/api/api-client-context';
 import { invokeResource } from '@/api/dispatch';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ActiveIndicator } from '@/components/ui/active-indicator';
+import { languageFor, WorkloadFileTabs, FileEditorToolbar, FileEditorPane } from './workload-file-editor';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { editor as Monaco } from 'monaco-editor';
@@ -55,7 +51,7 @@ import {
 import { cn } from '@/lib/utils';
 import { fileLocationError, WorkloadFileDialog } from './workload-file-dialog';
 import { composeVariables, fileReferences } from '@/lib/compose-files';
-import { MonacoEditor, type SupportedLanguage } from '@/lib/monaco';
+import { MonacoEditor } from '@/lib/monaco';
 import { notifyRequestError } from '@/lib/request-error';
 
 const interpolationHelp =
@@ -88,26 +84,6 @@ function downloadText(path: string, content: string) {
   link.download = path.split('/').pop() || 'file';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-
-const languages: Record<string, SupportedLanguage> = {
-  yml: 'yaml',
-  yaml: 'yaml',
-  json: 'json',
-  ini: 'ini',
-  sh: 'shell',
-  xml: 'xml',
-  js: 'javascript',
-  ts: 'typescript',
-  md: 'markdown',
-  dockerfile: 'dockerfile',
-  ps1: 'powershell',
-  cs: 'csharp',
-};
-
-function languageFor(path: string): SupportedLanguage {
-  const extension = path.toLowerCase().split(/[/.]/).pop()!;
-  return Object.hasOwn(languages, extension) ? languages[extension] : 'plaintext';
 }
 
 export function StackFiles({
@@ -159,16 +135,6 @@ export function StackFiles({
   const [editor, setEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const [dialog, setDialog] = useState<'Config' | 'Environment' | 'rename'>();
   const [expanded, setExpanded] = useState(false);
-  const tabList = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const list = tabList.current;
-    const tab = list?.querySelector<HTMLElement>('[aria-pressed=true]');
-    if (!list || !tab) return;
-    const left = tab.offsetLeft;
-    if (left < list.scrollLeft) list.scrollLeft = left;
-    else if (left + tab.offsetWidth > list.scrollLeft + list.clientWidth)
-      list.scrollLeft = left + tab.offsetWidth - list.clientWidth;
-  }, [active, files.length]);
   const [error, setError] = useState('');
   const nextId = useRef(0);
   const expected = useRef<(typeof references)[number] | null>(null);
@@ -529,13 +495,9 @@ export function StackFiles({
 
       {(children || files.length > 0) && (
         <div className="min-w-0 overflow-hidden rounded-md border">
-          <div
-            ref={tabList}
-            role="group"
-            aria-label="Project files"
-            className="relative flex overflow-x-auto border-b bg-muted/20 px-1">
-            <ActiveIndicator variant="underline" activeSelector='[data-active="true"]' />
-            {[...(children ? [-1] : []), ...files.map((_, i) => i)].map((i) => {
+          <WorkloadFileTabs
+            onSelect={(index) => selectFile(children ? index - 1 : index)}
+            tabs={[...(children ? [-1] : []), ...files.map((_, i) => i)].map((i) => {
               const item = files[i];
               const name = item?.path || (item ? 'Untitled' : 'compose.yml');
               const dirty = item ? changed[i] : savedCompose !== undefined && compose !== savedCompose;
@@ -543,40 +505,73 @@ export function StackFiles({
               const selected = item ? active === i : !file;
               const locked = isLocked(item);
               const stale = managed && lookup && item?.bindings?.some(review.sourceChanged);
-              return (
-                <Button
-                  key={i}
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  data-active={selected}
-                  aria-pressed={selected}
-                  aria-label={name}
-                  disabled={locked}
-                  aria-description={locked ? privateFileHint : undefined}
-                  title={locked ? `${name} — ${privateFileHint}` : name}
-                  onClick={() => selectFile(i)}
-                  className={cn(
-                    'h-10 max-w-64 rounded-none font-normal text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground focus-visible:ring-inset',
-                    'disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted-foreground',
-                    selected && 'font-medium text-foreground hover:bg-transparent',
-                  )}>
-                  <Icon className="size-3.5" />
-                  <span className="truncate">{name}</span>
-                  {item && !item.revision && item.content == null ? (
+
+              return {
+                name,
+                icon: Icon,
+                selected,
+                dirty,
+                disabled: locked,
+                hint: locked ? privateFileHint : undefined,
+                status:
+                  item && !item.revision && item.content == null ? (
                     <TriangleAlert aria-label="File contents needed" className="size-3.5 text-status-warning" />
                   ) : issues[i] ? (
                     <CircleAlert aria-label="Invalid path" className="size-3.5 text-destructive" />
                   ) : stale ? (
                     <TriangleAlert aria-label="Review variable references" className="size-3.5 text-status-warning" />
-                  ) : (
-                    dirty && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Unsaved changes" />
-                  )}
-                </Button>
-              );
+                  ) : null,
+              };
             })}
-          </div>
-          <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
+          />
+          <FileEditorToolbar
+            environment={environment}
+            expanded={expanded}
+            toggle={editorVisible ? () => setExpanded(!expanded) : undefined}
+            download={editorVisible ? downloadFile : undefined}
+            actions={
+              file &&
+              editable && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="File actions" title="File actions">
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setDialog('rename')}>
+                      <Pencil />
+                      {managed ? 'Edit file location' : 'Rename'}
+                    </DropdownMenuItem>
+                    {files.length > 1 && (
+                      <>
+                        <DropdownMenuItem disabled={active === 0} onSelect={() => move(active - 1)}>
+                          <ArrowUp />
+                          Move earlier
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={active === files.length - 1} onSelect={() => move(active + 1)}>
+                          <ArrowDown />
+                          Move later
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => {
+                        request.current?.abort();
+                        setRead(undefined);
+                        setIds(fileIds.filter((_, i) => i !== active));
+                        change(files.filter((_, i) => i !== active));
+                        select(children ? -1 : Math.max(0, active - 1));
+                      }}>
+                      <Trash2 />
+                      Remove file
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )
+            }>
             {file ? (
               <>
                 <div className="flex min-w-0 items-center gap-1">
@@ -664,75 +659,7 @@ export function StackFiles({
                 </span>
               </div>
             )}
-            <div
-              className={cn(
-                'flex items-center gap-0.5 text-muted-foreground empty:hidden',
-                environment ? 'border-l pl-2' : 'ml-auto',
-              )}>
-              {editorVisible && (
-                <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Download file"
-                    title="Download file"
-                    onClick={downloadFile}>
-                    <Download />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={expanded ? 'Collapse editor' : 'Expand editor'}
-                    title={expanded ? 'Collapse editor' : 'Expand editor'}
-                    onClick={() => setExpanded(!expanded)}>
-                    {expanded ? <Minimize2 /> : <Maximize2 />}
-                  </Button>
-                </>
-              )}
-              {file && editable && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label="File actions" title="File actions">
-                      <MoreHorizontal />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => setDialog('rename')}>
-                      <Pencil />
-                      {managed ? 'Edit file location' : 'Rename'}
-                    </DropdownMenuItem>
-                    {files.length > 1 && (
-                      <>
-                        <DropdownMenuItem disabled={active === 0} onSelect={() => move(active - 1)}>
-                          <ArrowUp />
-                          Move earlier
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled={active === files.length - 1} onSelect={() => move(active + 1)}>
-                          <ArrowDown />
-                          Move later
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => {
-                        request.current?.abort();
-                        setRead(undefined);
-                        setIds(fileIds.filter((_, i) => i !== active));
-                        change(files.filter((_, i) => i !== active));
-                        select(children ? -1 : Math.max(0, active - 1));
-                      }}>
-                      <Trash2 />
-                      Remove file
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          </div>
+          </FileEditorToolbar>
           {missingBody && fileDraftStatus !== 'restoring' && (
             <div className="flex items-center gap-2 px-3 pb-2 text-sm text-status-warning-foreground">
               Unsaved contents unavailable in this tab. Re-enter them before saving.
@@ -798,7 +725,16 @@ export function StackFiles({
             </div>
           )}
           {editorVisible && (
-            <div className={cn('border-t', expanded && 'h-[75dvh] min-h-[340px]')}>
+            <FileEditorPane
+              key={modelId}
+              expanded={expanded}
+              editor={editor}
+              references={{
+                rows: file ? review.rows : sources,
+                links,
+                editable,
+                change: (bindings) => patch({ bindings }),
+              }}>
               {file ? (
                 <MonacoEditor
                   key={modelId}
@@ -821,21 +757,7 @@ export function StackFiles({
                   diagnostics: [...diagnostics, ...(children.props.diagnostics ?? [])],
                 })
               )}
-            </div>
-          )}
-          {editorVisible && (
-            <VariableReferences
-              key={modelId}
-              rows={file ? review.rows : sources}
-              links={links}
-              editable={editable}
-              change={(bindings) => patch({ bindings })}
-              goTo={(line) => {
-                editor?.setPosition({ lineNumber: line, column: 1 });
-                editor?.revealLineInCenter(line);
-                editor?.focus();
-              }}
-            />
+            </FileEditorPane>
           )}
         </div>
       )}

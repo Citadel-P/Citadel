@@ -1,4 +1,4 @@
-use super::{HostDirectory, HostEnvMode, HostSpec, SourceAction, valid_selector};
+use super::{Capture, HostDirectory, HostEnvMode, HostSpec, SourceAction, valid_selector};
 use crate::{StackError, StackSpecCommon, model::validation};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -19,6 +19,91 @@ pub struct ProjectFile {
     pub optional: bool,
     pub present: bool,
     pub read_only: bool,
+    /// Bulk previews only include original selected Compose documents.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+/// One reference in a validated project. Never a path on the executor.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectInput {
+    pub path: String,
+    pub role: String,
+}
+
+impl ProjectInput {
+    pub fn validate(&self) -> Result<(), StackError> {
+        if valid_selector(&self.path)
+            && matches!(
+                self.role.as_str(),
+                "project" | "env_file" | "label_file" | "configs"
+            )
+        {
+            Ok(())
+        } else {
+            Err(StackError::Forbidden)
+        }
+    }
+
+    pub fn matches(&self, files: &[ProjectFile]) -> bool {
+        files
+            .iter()
+            .any(|f| f.path == self.path && f.role == self.role && f.present)
+            && !files
+                .iter()
+                .any(|f| f.path == self.path && f.role == "secrets")
+    }
+}
+
+impl Capture {
+    /// The editor lists approved dependencies without opening mounted files.
+    /// Include private Compose text only for an administrator's link preview.
+    pub fn project_files(&self, include_compose: bool) -> Vec<ProjectFile> {
+        let mut files: Vec<_> = self
+            .inputs
+            .iter()
+            .filter(|input| input.role != "compose" || include_compose)
+            .map(|input| ProjectFile {
+                path: input.path.clone(),
+                role: input.role.clone(),
+                present: input.contents.is_some(),
+                optional: input.optional,
+                read_only: true,
+                content: if input.role == "compose"
+                    && self.selection.compose_paths.contains(&input.path)
+                {
+                    input.contents.clone()
+                } else {
+                    None
+                },
+            })
+            .collect();
+        for bind in &self.binds {
+            let Some((role, _)) = &bind.object else {
+                continue;
+            };
+            if !bind.effective
+                || !bind.read_only
+                || bind.directory
+                || !valid_selector(&bind.source)
+                || files
+                    .iter()
+                    .any(|f| f.path == bind.source && f.role == *role)
+            {
+                continue;
+            }
+            files.push(ProjectFile {
+                path: bind.source.clone(),
+                role: role.clone(),
+                present: true,
+                optional: false,
+                read_only: true,
+                content: None,
+            });
+        }
+        files
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,6 +124,7 @@ pub struct PreviewFile {
     pub directory: String,
     pub selection: HostSpec,
     pub explicit_name: bool,
+    pub include_compose: bool,
 }
 
 impl PreviewFile {
@@ -86,6 +172,7 @@ impl PreviewFile {
             directory: format!("/{parent}"),
             selection,
             explicit_name,
+            include_compose: false,
         })
     }
 

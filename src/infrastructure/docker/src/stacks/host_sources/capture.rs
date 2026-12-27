@@ -52,7 +52,7 @@ pub(super) fn read_input(
     optional: bool,
     budget: &mut u64,
 ) -> Result<Input, StackError> {
-    read_checked(dir, path, role, optional, budget, None)
+    read_checked(dir, path, role, optional, budget, None)?.ok_or_else(denied)
 }
 
 pub(super) fn document_input(
@@ -62,9 +62,11 @@ pub(super) fn document_input(
     budget: &mut u64,
     private: &citadel_stacks::host::PrivateInputs,
 ) -> Result<Input, StackError> {
-    read_checked(dir, path, "compose", optional, budget, Some(private))
+    read_checked(dir, path, "compose", optional, budget, Some(private))?.ok_or_else(denied)
 }
 
+// Only an unsupported text format or size may be skipped by the tab preview.
+// Identity, access and I/O failures must still invalidate the selection.
 fn read_checked(
     dir: &File,
     path: &str,
@@ -72,7 +74,7 @@ fn read_checked(
     optional: bool,
     budget: &mut u64,
     private: Option<&citadel_stacks::host::PrivateInputs>,
-) -> Result<Input, StackError> {
+) -> Result<Option<Input>, StackError> {
     let mut input = Input {
         optional,
         path: path.to_owned(),
@@ -82,17 +84,20 @@ fn read_checked(
     };
     let probe = match beneath(dir, path, OFlags::PATH) {
         Ok(fd) => fd,
-        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => return Ok(input),
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => return Ok(Some(input)),
         Err(_) => return Err(denied()),
     };
     let s = probe.metadata().map_err(|_| denied())?;
-    if !s.is_file() || s.nlink() != 1 || s.len() > *budget {
+    if !s.is_file() || s.nlink() != 1 {
         return Err(denied());
     }
     if private
         .is_some_and(|roles| !roles.allows_document(path, &format!("{}:{}", s.dev(), s.ino())))
     {
         return Err(denied());
+    }
+    if s.len() > *budget {
+        return Ok(None);
     }
     input.identity = stamp(&s);
     // Reopen the pinned inode. Re-resolving path here could open a substituted
@@ -107,18 +112,20 @@ fn read_checked(
     };
     check(&file)?;
     let mut text = String::new();
-    (&file)
-        .take(s.len() + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| denied())?;
-    if text.len() as u64 != s.len() || text.contains('\0') {
-        return Err(denied());
-    }
+    let read = (&file).take(s.len() + 1).read_to_string(&mut text);
     check(&file)?;
     check(&beneath(dir, path, OFlags::PATH).map_err(|_| denied())?)?;
+    match read {
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
+        Ok(n) if n as u64 == s.len() => (),
+        _ => return Err(denied()),
+    }
+    if text.contains('\0') {
+        return Ok(None);
+    }
     *budget -= s.len();
     input.contents = Some(text);
-    Ok(input)
+    Ok(Some(input))
 }
 
 fn dependency(base: &str, path: &str) -> Result<String, StackError> {

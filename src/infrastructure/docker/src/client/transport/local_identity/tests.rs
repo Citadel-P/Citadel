@@ -63,6 +63,42 @@ async fn respond(
 }
 
 #[tokio::test]
+async fn live_mounts_require_every_consumer_to_report_a_read_only_bind() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("docker.sock");
+    let socket = UnixListener::bind(&path).unwrap();
+    let (result, _) = tokio::join!(
+        exchange(&path, "A", None, false, None, Responder::fixture),
+        respond(socket, |route| match route {
+            "/version" => serde_json::json!({"ApiVersion":"1.53","MinAPIVersion":"1.41"}),
+            "/v1.49/info" =>
+                serde_json::json!({"ID":"A","OSType":"linux","Swarm":{"LocalNodeState":"inactive","ControlAvailable":false},"DockerRootDir":"/var/lib/docker"}),
+            "/v1.49/containers/json?all=true" => serde_json::json!([
+                {"Id":"a".repeat(64),"Mounts":[
+                    {"Type":"bind","Source":"/config","RW":false},
+                    {"Type":"bind","Source":"/mixed","RW":true},
+                    {"Type":"bind","Source":"/unknown"},
+                    {"Type":"volume","Source":"/data","RW":false}
+                ]},
+                {"Id":"b".repeat(64),"Mounts":[{"Type":"bind","Source":"/mixed","RW":false}]}
+            ]),
+            _ => panic!("unexpected {route}"),
+        })
+    );
+    let (daemon, _) = result.unwrap();
+    assert_eq!(
+        daemon.live,
+        [
+            ("/config".into(), true),
+            ("/mixed".into(), false),
+            ("/unknown".into(), false),
+            ("/data".into(), false)
+        ]
+        .into()
+    );
+}
+
+#[tokio::test]
 async fn stale_pool_cannot_authenticate_a_new_socket_or_start_inventory() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("docker.sock");

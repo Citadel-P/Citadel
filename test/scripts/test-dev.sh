@@ -21,7 +21,35 @@ PYTHON
 dev="$fixture/src/tools/dev/dev.sh"
 env_file="$fixture/deploy/.env.development"
 unset CITADEL_DATABASE_URL CITADEL_DOCKER_SOCKET CITADEL_DATA_ROOT CITADEL_SECRETS_ENCRYPTION_KEY
-unset CITADEL_COMPOSE_PROFILE CITADEL_VERSION CITADEL_INFORMATIONAL_VERSION
+unset CITADEL_COMPOSE_PROFILE CITADEL_VERSION CITADEL_INFORMATIONAL_VERSION CARGO_BUILD_JOBS
+
+# Simulate fresh Docker COPY layers around a persistent Cargo target.
+python3 - "$script_dir/../../src/tools/build/dev-inputs.py" "$fixture" <<'PYTHON'
+import os
+from pathlib import Path
+import runpy
+import sys
+from unittest.mock import patch
+
+refresh = runpy.run_path(sys.argv[1])["refresh"]
+root = Path(sys.argv[2]) / "source"
+source = root / "src/main.rs"
+output = root / "target/debug/citadel-server"
+for path in [source, output]:
+    path.parent.mkdir(parents=True)
+    path.write_text("original")
+original_output = output.stat().st_mtime_ns
+for step, (contents, expected) in enumerate([
+    ("original", 1), ("original", 1), ("modified", 3), ("original", 4)
+], 1):
+    source.write_text(contents)
+    os.utime(source, (0, 0))
+    with patch("time.time_ns", return_value=step * 1_000_000_000):
+        refresh(root)
+    assert source.stat().st_mtime_ns == expected * 1_000_000_000
+    assert output.stat().st_mtime_ns == original_output
+PYTHON
+
 export XDG_DATA_HOME="$fixture/data with spaces"
 bash "$dev" configure
 [[ "$(stat -c %a "$env_file")" == 600 ]]
@@ -90,20 +118,29 @@ if [[ ! -f /.dockerenv && -S /var/run/docker.sock ]]; then
     if [[ "$*" == *' build core' ]]; then
       [[ "$CITADEL_VERSION" == fixture && "$CITADEL_INFORMATIONAL_VERSION" == fixture+sha ]] || return 1
       [[ "${DEV_TEST_FAIL_BUILD:-false}" != true ]] || return 1
-      printf 'profile=%s\n' "${CITADEL_COMPOSE_PROFILE:-release}" >> "$DEV_TEST_DOCKER_LOG"
+      printf 'profile=%s jobs=%s\n' "$CITADEL_COMPOSE_PROFILE" "$CARGO_BUILD_JOBS" >> "$DEV_TEST_DOCKER_LOG"
     fi
     printf '%s\n' "$*" >> "$DEV_TEST_DOCKER_LOG"
   }
   export -f docker
   cat > "$fixture/src/tools/build/generate-api.sh" <<'EOF'
+[[ "$CARGO_PROFILE_DEV_DEBUG" == 0 && "$CARGO_PROFILE_DEV_INCREMENTAL" == true ]] || exit 1
 echo generate >> "$DEV_TEST_DOCKER_LOG"
+[[ "${DEV_TEST_FAIL_GENERATION:-false}" != true ]]
 EOF
   bash "$dev" compose-up
-  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*profile=release*"-f $fixture/deploy/compose.development.yml build core"*--force-recreate* ]]
+  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*"profile=dev jobs=4"*"-f $fixture/deploy/compose.development.yml build core"*--force-recreate* ]]
   : > "$DEV_TEST_DOCKER_LOG"
-  CITADEL_COMPOSE_PROFILE=dev bash "$dev" compose-up
-  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*profile=dev*' build core'*--force-recreate* ]]
+  CITADEL_COMPOSE_PROFILE=release CARGO_BUILD_JOBS=2 bash "$dev" compose-up
+  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*"profile=release jobs=2"*' build core'*--force-recreate* ]]
   if CITADEL_COMPOSE_PROFILE=invalid bash "$dev" compose-up 2>/dev/null; then exit 1; fi
+  : > "$DEV_TEST_DOCKER_LOG"
+  if DEV_TEST_FAIL_GENERATION=true bash "$dev" compose-up; then
+    echo 'Compose continued after failed API generation.' >&2; exit 1
+  fi
+  # WSL may have prepared PostgreSQL before generation.
+  [[ "$(tail -n 1 "$DEV_TEST_DOCKER_LOG")" == generate ]]
+  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" != *' build core'* ]]
   : > "$DEV_TEST_DOCKER_LOG"
   if DEV_TEST_FAIL_BUILD=true bash "$dev" compose-up; then
     echo 'Compose continued after a failed build.' >&2; exit 1

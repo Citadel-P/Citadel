@@ -377,7 +377,7 @@ async fn signed_plaintext_requests_cannot_open_an_executor_or_a_host_permit() {
     let read = signed(
         &host.id,
         HostSourceRequest {
-            version: 3,
+            version: 4,
             platform_id: host.id.to_string(),
             request_id: uuid::Uuid::now_v7().to_string(),
             action: HostSourceAction::Roots as i32,
@@ -391,7 +391,7 @@ async fn signed_plaintext_requests_cannot_open_an_executor_or_a_host_permit() {
     let mutation = signed(
         &host.id,
         HostMutationRequest {
-            version: 3,
+            version: 4,
             platform_id: host.id.to_string(),
             action: HostMutationAction::Apply as i32,
             daemon_id: "fixture".into(),

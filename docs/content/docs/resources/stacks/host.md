@@ -23,25 +23,46 @@ select **Host files**.
    `/home/alex/docker/photos/compose.yaml`, and select **Load Compose file**.
    The folder containing the file becomes the project directory. You can
    keep other projects elsewhere. No environment change or restart is required.
-2. Check the detected Compose project name, services and file list. Citadel
-   checks the default `.env`, service `env_file` and `label_file` paths,
-   attached file configs and secrets, and data mounts. The preview includes
-   absolute mounts covered by an installation grant. **Unavailable** means
-   Citadel could not verify the mount. Check its path, type and permissions.
-   Environment values and file contents stay hidden.
-   An absent default `.env` is fine. Add missing required files on the host
-   or correct their paths and load again.
+2. Check the project name and services. Use the file tabs to inspect the
+   original Compose YAML and overrides in order. **Expand editor** gives
+   you more space. The preview is read-only. Values written directly in
+   YAML are visible, including any inline credentials.
+
+   Select a local Compose config such as `app.json` to see its contents.
+   For `.env`, service environment files and label files, select **Reveal**.
+   **Hide** or switching tabs clears the displayed values. The editor shows
+   the original text, including any credentials. Docker secrets stay hidden.
+
+   **Data mounts** lists the
+   paths and access requested by the project. **Unavailable** means Citadel
+   could not verify a mount. Check its path, type and permissions.
+   The default `.env` is optional unless a service requires it through
+   `env_file`. A file used for both roles appears once. Add missing required
+   files on the host or correct their paths and load again.
 3. For overrides, profiles, a different Compose project name or a specific
    environment file, go to **Advanced → Compose Settings**. List additional
    Compose files relative to the project directory, in CLI order. Load again
    after changes.
-4. Check the access shown for each mount before allowing it for this Stack.
-   File configs and secrets require read-only access. Select **Review selection**
-   and **Link Stack** within five minutes of loading. If the project already
+4. Choose a registry or published builds if needed. Check the access shown
+   for each mount. File configs and secrets require read-only access.
+   Below the preview, select **Allow mounts and review** to confirm the
+   listed access for this Stack. For a project without mounts, select
+   **Review selection**. Changing the registry or builds requires a new review.
+5. Select **Link Stack** when ready. If the project already
    has containers, use **Import Stack** and review the existing members.
-   For private projects, load again if a Compose, environment or label file
-   changes before linking. Each load clears mount approval and resets
-   membership to Strict.
+   Load again if your sign-in credential changes, you edit a project file
+   or an optional file appears or disappears before linking. Each load
+   clears mount approval and resets membership to Strict.
+
+Your browser saves the **Compose file on host** path in the Stack draft.
+The path stays saved if the platform goes offline or discovery times out.
+If Citadel denies file access, it clears the saved path and keeps the
+other draft settings.
+Preview contents stay in memory. Citadel encrypts saved YAML and environment
+values when linking. Earlier versions can contain old passwords.
+After a reload, re-enter any advanced Compose settings, then load the file
+and review the selection again. Choose **Discard draft** to remove the
+saved path and other draft settings.
 
 Host deployments require manual review. **Auto Update** and **Destroy**
 stay off. Citadel monitors the selected files separately from runtime
@@ -162,7 +183,7 @@ require HTTPS or a local connection. Source permissions are separate from regula
 | Link or import | Discovery rights and Platform Write with ManageHostStackSources |
 | Compare | Stack Read and Platform Read with HostStackSources |
 | Change selection or review IDs | Compare rights, Stack Write and Platform Write with ManageHostStackSources |
-| Reveal documents | Compare rights, Stack Write, ReadStackBindings and RevealPrivateEnvFiles |
+| Open linked documents, configs and private inputs | Compare rights, Stack Write, ReadStackBindings and RevealPrivateEnvFiles |
 | Save one document | Reveal and change selection rights on a writable mapping |
 | Enable or revoke a decision | Administrator with management rights |
 | Deploy | Compare rights, ApplyStack, DeployHostStack, reviewed approval and resource access |
@@ -181,7 +202,10 @@ Platform grant from the table above.
 2. Select **Browse shared directories** if offered, choose a directory if needed and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
 3. Enter the exact Compose project name. This is the name you would pass to `docker compose -p`. Enter one project-relative YAML path per line, in the order you would pass `-f`. Include overrides explicitly.
 4. Choose the working directory and profiles. Leave the directory blank for the first Compose file's parent or enter `.` for the project root. **Default** tracks the working directory's `.env`, including absence. **Selected files** tracks the listed files in order. **None** skips project environment files. Service `env_file` inputs are tracked separately.
-5. Click **Review selection** and save within five minutes. Changing the selection, editing a file or changing the credential requires a fresh review.
+5. Click **Review selection**. Administrators can inspect the YAML and referenced files
+   in the file tabs after review. Shared directory discovery alone does not
+   grant access to file contents. Click **Link Stack** when ready. Changing
+   the selection, editing a file or changing the credential requires a fresh review.
 
 For example, `photos/deploy/compose.yaml` and `photos/overrides/prod.yaml`
 share the project directory `photos`. Enter `deploy/compose.yaml` followed
@@ -196,7 +220,17 @@ files, ordinary named and anonymous volumes, and the bind subset below.
 Builds, includes, hooks, external providers, custom volume drivers and
 unsupported fields block review. Eligible projects can use approved local
 files for configs and secrets. Citadel checks their metadata and mount
-destinations. It never displays those files as Compose documents.
+destinations. Only a referenced, project-relative `configs` file with
+read-only access can open in its own tab. If containers already mount
+the file, each must mount that exact file read-only. Citadel hides the
+contents if a container mounts the parent directory or the project also
+declares the file as a secret.
+
+Preview supports UTF-8 text up to 2 MiB per dependency. A binary or
+oversized config leaves the other tabs and link review available.
+Before linking, use `.env`, `.env.production` or
+`production.env` style names for project environment previews. Other
+explicit project environment files can be opened after linking.
 
 ### Reproduce a file review
 
@@ -284,9 +318,9 @@ source for the Host project. Ordinary workloads retain their home directory
 restrictions.
 
 Each data entry names an exact project-relative object. Its access setting
-limits the mode a Compose declaration may request. Core checks metadata
-only. It never reads the contents of a configured data file or walks a
-data directory. Keep every application data path reserved even when it is
+limits the mode a Compose declaration may request. Data mount checks inspect
+metadata only. A bind mount alone never grants a file preview. Citadel
+does not browse application data directories. Keep every application data path reserved even when it is
 temporarily absent from your YAML. Reserve data before selecting a project.
 
 You can reorder entries and change another project's reservations without
@@ -316,10 +350,19 @@ If a separate disk is mounted directly at `/srv/citadel-data`, set
 device or inode blocks that mapping. Without this setting the data must
 be on the same filesystem as `/srv`. Other submounts, missing objects,
 symlinks, hard-linked files and overlaps with selected inputs block review.
-For metadata checks the root, project and parent directories must be
-owned by root or the Core user and must deny group and other writes.
-An application can still write *inside* its approved data directory.
-Citadel never provisions the source or changes its permissions.
+When you load a file and again when you review it, Citadel checks the
+project directory, any shared Compose root and the parent directories of
+each mounted file or directory. They must be owned by root or the account
+running Core or the Agent. Only the owner may have write access. An
+application can still write *inside* its approved data directory.
+
+For example, if `./app.conf` supplies the Compose config `app_config`,
+`/app_config` is the default target inside the container. Check the directory
+containing `app.conf` on the host. For a dedicated project you own, if
+`ls -ld ~/docker/photos` shows group write access and you don't need it,
+run `chmod g-w ~/docker/photos` and load the file again. Leave the contents
+and the application data directory alone. Citadel never provisions the
+source or changes its permissions.
 
 Host deployment refuses images that declare
 `VOLUME`, even when the Compose file maps a named volume to the same
@@ -387,6 +430,12 @@ and fixed project identity. A changed mapping or restored database may
 require a separate review. An expired review requires a fresh check.
 
 ## Edit a selected file
+
+Open **Config → Open selected Compose documents** and select a tab. You
+can switch between unchanged documents. Finish saving or choose **Close
+and clear** before switching away from an unsaved draft. Only Compose YAML
+can be edited. The other tabs show approved project inputs read-only, with
+the same **Reveal** and **Hide** controls as the initial preview.
 
 For a containerized executor, use a dedicated
 `/srv/compose:/mnt/stack-roots/apps:rw` mount for the `apps` root and set its
