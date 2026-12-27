@@ -208,18 +208,32 @@ pub(super) fn verify(raw: &Value, service: &Value, image: &Value, rendered: &Val
     if expected != actual {
         return Err(rejected());
     }
-    for (field, key) in [
-        ("Cmd", "command"),
-        ("Entrypoint", "entrypoint"),
-        ("User", "user"),
-        ("WorkingDir", "working_dir"),
-    ] {
+    // Compose sends nil for omitted/null and a non-nil empty list for [].
+    // Engine inherits image Cmd only when *both* supplied lists are empty.
+    let entry = literal(&service["entrypoint"]);
+    let command = literal(&service["command"]);
+    let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty) || v == "";
+    let entrypoint = if entry.is_null() {
+        &image["Entrypoint"]
+    } else {
+        &entry
+    };
+    let cmd = if empty(&entry) && empty(&command) {
+        &image["Cmd"]
+    } else {
+        &command
+    };
+    for (field, expected) in [("Cmd", cmd), ("Entrypoint", entrypoint)] {
+        if config[field] != *expected && !(empty(&config[field]) && empty(expected)) {
+            return Err(rejected());
+        }
+    }
+    for (field, key) in [("User", "user"), ("WorkingDir", "working_dir")] {
         let expected = service
             .get(key)
             .filter(|v| !v.is_null())
             .map(literal)
             .unwrap_or_else(|| image[field].clone());
-        let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty) || v == "";
         if config[field] != expected && !(empty(&config[field]) && empty(&expected)) {
             return Err(rejected());
         }
@@ -293,6 +307,38 @@ mod tests {
             assert!(verify_settings(&other, &host, &service, &image).is_err());
         }
         assert!(verify_settings(&config, &Value::Null, &service, &image).is_err());
+    }
+    #[test]
+    fn entrypoint_and_command_merge_together() {
+        let image = json!({"Cmd":["base"],"Entrypoint":["init"]});
+        for (mut service, entry, cmd) in [
+            (json!({}), json!(["init"]), json!(["base"])),
+            (
+                json!({"entrypoint":null,"command":null}),
+                json!(["init"]),
+                json!(["base"]),
+            ),
+            (json!({"entrypoint":[]}), json!([]), json!(["base"])),
+            (json!({"command":[]}), json!(["init"]), json!(["base"])),
+            (json!({"entrypoint":["run"]}), json!(["run"]), Value::Null),
+            (
+                json!({"entrypoint":["run"],"command":[]}),
+                json!(["run"]),
+                json!([]),
+            ),
+            (
+                json!({"entrypoint":["run"],"command":["x"]}),
+                json!(["run"]),
+                json!(["x"]),
+            ),
+        ] {
+            service["image"] = json!("test");
+            let mut raw =
+                json!({"Config":{"Image":"test","Entrypoint":entry,"Cmd":cmd},"Mounts":[]});
+            verify(&raw, &service, &image, &Value::Null).unwrap();
+            raw["Config"]["Cmd"] = json!(["different"]);
+            assert!(verify(&raw, &service, &image, &Value::Null).is_err());
+        }
     }
     #[test]
     fn a_label_cannot_confirm_wrong_arguments_or_unreviewed_environment() {

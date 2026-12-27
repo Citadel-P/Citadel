@@ -19,8 +19,23 @@ impl RuntimeProjectionStore for PostgresInventoryProjectionStore {
         async move {
             let write = citadel_platforms::jobs::ProjectionWrite::begin(
                 platform, node, citadel_platforms::jobs::ProjectionKind::Containers).await;
+            if node.is_none() {
+                // Commit the gap before taking a link lock. A settlement
+                // already holding that lock must still see the interruption.
+                sqlx::query("UPDATE hoststackwatches w SET lost=true FROM platforms p
+                    WHERE p.id=$1 AND w.daemonid=COALESCE(p.platformdescriptor->>'daemonId',p.platformdescriptor->>'DaemonId')")
+                    .bind(platform).execute(&self.pool).await.map_err(storage)?;
+            }
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            // Local and Direct stream recovery and Edge reconnection share
+            // this gap boundary, including when there are no health rows.
+            if node.is_none() {
+                sqlx::query("SELECT interrupt_host_observations($1)")
+                    .bind(platform).execute(&mut *tx).await.map_err(storage)?;
+            }
             let ids: Vec<String> = sqlx::query_scalar("UPDATE containers SET health=NULL, rowversion=rowversion+1, updated=floor(extract(epoch from now()))::bigint, projectionobservedat=GREATEST(COALESCE(projectionobservedat,0),floor(extract(epoch from now()))::bigint) WHERE platformid=$1 AND dockernodeid IS NOT DISTINCT FROM $2 AND health IS NOT NULL RETURNING dockercontainerid")
-                .bind(platform).bind(node).fetch_all(&self.pool).await.map_err(storage)?;
+                .bind(platform).bind(node).fetch_all(&mut *tx).await.map_err(storage)?;
+            tx.commit().await.map_err(storage)?;
             write.committed();
             citadel_runtime::runtime_metrics::RuntimeWork::ContainerHealthGap.units(ids.len() as u64);
             Ok(ids)

@@ -63,6 +63,15 @@ pub struct DeploymentClaim {
     pub target: Target,
     pub source: Capture,
 }
+impl DeploymentClaim {
+    pub fn private_snapshot(&self) -> Result<Capture, crate::StackError> {
+        let bytes = zeroize::Zeroizing::new(
+            serde_json::to_vec(&self.source)
+                .map_err(|_| crate::StackError::ProjectIdentityChanged)?,
+        );
+        serde_json::from_slice(&bytes).map_err(|_| crate::StackError::ProjectIdentityChanged)
+    }
+}
 pub enum Deployment {
     Review(DeployReview),
     Claimed(Box<DeploymentClaim>),

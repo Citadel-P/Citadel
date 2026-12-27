@@ -113,14 +113,15 @@ impl PlatformReader for PostgresPlatformReader {
             now,
         ))
     }
-    fn container_owner_names<'a>(
+    fn container_owners<'a>(
         &'a self,
         actor: ActorId,
         administrator: bool,
         containers: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, Vec<String>>, AuthorizedReadError>> {
+    ) -> BoxFuture<'a, Result<citadel_platforms::read_models::ContainerOwners, AuthorizedReadError>>
+    {
         Box::pin(async move {
-            let mut names = BTreeMap::new();
+            let mut result = citadel_platforms::read_models::ContainerOwners::default();
             for batch in containers.chunks(500) {
                 let rows = sqlx::query(concat!(
                     include_str!("../../enabled_actor_scope.sql"),
@@ -134,13 +135,19 @@ impl PlatformReader for PostgresPlatformReader {
                 .await
                 .map_err(storage)?;
                 for row in rows {
-                    names.insert(
-                        row.try_get("id").map_err(storage)?,
-                        row.try_get("names").map_err(storage)?,
-                    );
+                    let id = row.try_get("id").map_err(storage)?;
+                    if let Some(names) = row.try_get("names").map_err(storage)? {
+                        result.names.insert(id, names);
+                    }
+                    if let Some(stack) = row.try_get("project_stack").map_err(storage)? {
+                        result.project_stacks.insert(id, stack);
+                    }
+                    if row.try_get("importable").map_err(storage)? {
+                        result.importable.insert(id);
+                    }
                 }
             }
-            Ok(names)
+            Ok(result)
         })
     }
 

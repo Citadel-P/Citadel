@@ -124,6 +124,7 @@ with_storage() {
         return
     fi
     echo "$1" | jq -Mc --arg prefix "$2" '.[0].dataSources=[{projectDirectory:"photos",path:"data",kind:"directory",access:"readWrite"},{projectDirectory:"photos",path:"app.conf",kind:"file",access:"read"},{projectDirectory:"photos",path:"fixture.key",kind:"file",access:"read"}]
+        | .[0].dataSources+=[{projectDirectory:"bind_turnover",path:"data",kind:"directory",access:"readWrite"}]
         | .[0].dataSources+=[("photos_test","photos_next","root_first","root_last") as $p |
             ({path:"deploy/data",kind:"directory",access:"readWrite"},{path:"data",kind:"directory",access:"readWrite"},{path:"shared",kind:"directory",access:"readWrite"},{path:"file area/NOTICE",kind:"file",access:"read"},
             {path:"assets $one",kind:"directory",access:"read"},{path:"long",kind:"directory",access:"readWrite"},
@@ -131,6 +132,7 @@ with_storage() {
         | .+[{id:"reports",hostPath:"/srv/readonly",executorPath:($prefix+"/srv/readonly"),access:"read"}]'
 }
 CITADEL_STACK_HOST_ROOTS=$(with_storage "$CITADEL_STACK_HOST_ROOTS" '')
+comparison_roots=$CITADEL_STACK_HOST_ROOTS
 umask 077
 base=http://127.0.0.1:8000/api/v1
 if [ "$executor" = direct ] || [ "$executor" = edge ]; then
@@ -326,6 +328,20 @@ for _ in $(seq 1 60); do
 done
 test "$(psql -Atc 'select status from platforms')" = Online
 if test -f /browser-port; then
+    # A separate browser context receives only Stack read, logs, inspect
+    # and terminal permissions. Never grant this user Platform access.
+    jq -cn --rawfile pw /browser-reader '{name:"Guest-reader",email:"reader@example.test",password:($pw|rtrimstr("\n"))}' >/run/new-reader
+    api POST users --data-binary @/run/new-reader
+    actor=$(jq -er .actorId /run/body)
+    psql -v ON_ERROR_STOP=1 -v actor="$actor" >/dev/null <<'SQL'
+CREATE FUNCTION guest_grant_stack() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(uuidv7(),TG_ARGV[0]::uuid,1,NEW.stackid,2,19);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER guest_access AFTER INSERT ON hoststacklinks FOR EACH ROW EXECUTE FUNCTION guest_grant_stack(:'actor');
+SQL
     printf '#!/bin/sh\nexec nc 127.0.0.1 8000\n' >/run/local
     chmod +x /run/local
     echo 'Guest ready for browser'

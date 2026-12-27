@@ -59,6 +59,36 @@ fn arguments(
     Ok(args)
 }
 
+fn clean_diagnostics(stderr: &[u8], args: &[String]) -> bool {
+    let Ok(stderr) = std::str::from_utf8(stderr) else {
+        return false;
+    };
+    stderr.lines().all(|line| {
+        let Some((timestamp, message)) = line.strip_prefix("time=\"")
+            .and_then(|line| line.split_once("\" level=warning msg=\"")) else { return false; };
+        let Some(path) = message.strip_suffix(": the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion\"") else { return false; };
+        chrono::DateTime::parse_from_rfc3339(timestamp).is_ok()
+            && args.windows(2).any(|pair| pair[0] == "-f" && pair[1] == path)
+    })
+}
+
+#[test]
+fn legacy_diagnostic_is_tied_to_the_exact_selected_file() {
+    let args = ["-f".to_string(), "/project/compose.yaml".to_string()];
+    let version = r#"time="2026-12-27T12:09:05+01:00" level=warning msg="/project/compose.yaml: the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion""#;
+    assert!(clean_diagnostics(version.as_bytes(), &args));
+    assert!(!clean_diagnostics(version.as_bytes(), &[]));
+    assert!(!clean_diagnostics(
+        format!("{version}\nunknown warning").as_bytes(),
+        &args
+    ));
+    assert!(!clean_diagnostics(
+        format!("{version}\nThe TOKEN variable is not set. Defaulting to a blank string.")
+            .as_bytes(),
+        &args
+    ));
+}
+
 async fn offline(
     plugin: &Installed,
     private: &super::staging::Stage,
@@ -70,7 +100,7 @@ async fn offline(
     let root = private.path();
     let req = ProcessRequest::new(plugin.path)
         .current_dir(base)
-        .args(args)
+        .args(args.iter().cloned())
         .env("HOME", root)
         .env("DOCKER_CONFIG", root)
         .env(
@@ -88,8 +118,10 @@ async fn offline(
     let out = citadel_processes::run_isolated(req, cancel, private.checked_lease()?)
         .await
         .map_err(|_| refused())?;
-    let success =
-        out.succeeded() && !out.stdout_truncated && !out.stderr_truncated && out.stderr.is_empty();
+    let success = out.succeeded()
+        && !out.stdout_truncated
+        && !out.stderr_truncated
+        && clean_diagnostics(&out.stderr, &args);
     let bytes = Zeroizing::new(out.stdout);
     drop(Zeroizing::new(out.stderr));
     plugin.recheck()?;
@@ -323,6 +355,61 @@ impl Invocation {
         self.run(args, cancel).await
     }
 
+    /// One Compose render resolves presence and emptiness using the real
+    /// ordered project env files. No project values enter the probe output.
+    async fn unresolved(
+        &mut self,
+        required: &BTreeMap<String, bool>,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, StackError> {
+        if required.is_empty() {
+            return Err(refused());
+        }
+        let env = required
+            .iter()
+            .map(|(key, nonempty)| {
+                let op = if *nonempty { ":+yes" } else { "+yes" };
+                (key.clone(), format!("${{{key}{op}}}"))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let probe = json!({"services":{"probe":{"image":"probe","environment":env}}});
+        let path = self.private.path().join("probe.yaml");
+        self.private
+            .write(&path, &serde_json::to_vec(&probe).map_err(|_| refused())?)?;
+        let (options, remainder) = self.args.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err(refused());
+        }
+        let mut args = options
+            .iter()
+            .filter(|pair| pair[0] != "-f" && pair[0] != "--profile")
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        args.extend([
+            "-f".into(),
+            text(&path)?,
+            "config".into(),
+            "--format".into(),
+            "json".into(),
+        ]);
+        let model: Value =
+            serde_json::from_slice(&self.run(args, cancel).await?).map_err(|_| refused())?;
+        self.private.remove(&path)?;
+        let mut missing = vec![];
+        for key in required.keys() {
+            match model["services"]["probe"]["environment"][key].as_str() {
+                Some("") => missing.push(key.clone()),
+                Some("yes") => (),
+                _ => return Err(refused()),
+            }
+        }
+        if missing.is_empty() {
+            return Err(refused());
+        }
+        Ok(missing)
+    }
+
     pub(super) async fn render(&self, cancel: &CancellationToken) -> Result<Value, StackError> {
         serde_json::from_slice(&self.config(&["--format", "json"], cancel).await?)
             .map_err(|_| refused())
@@ -498,6 +585,23 @@ pub(super) async fn prepare(
     {
         return Ok(None);
     }
+    let super::bindings::Candidates {
+        slots: mut consumers,
+        blocked: mut excluded,
+        required,
+    } = super::bindings::candidates(source)?;
+    let (mut expected, required_bindings) = match invocation.render(cancel).await {
+        Ok(rendered) => (rendered, vec![]),
+        Err(_) if !required.is_empty() => {
+            let missing = invocation.unresolved(&required, cancel).await?;
+            let mut values = markers(&consumers, "first");
+            values.0.retain(|name, _| missing.contains(name));
+            invocation.private_environment(&values, "required")?;
+            (invocation.render(cancel).await?, missing)
+        }
+        Err(e) => return Err(e),
+    };
+    let requires_bindings = !required_bindings.is_empty();
     if !source.selection.profiles.is_empty() {
         let profiles = invocation.config(&["--profiles"], cancel).await?;
         let declared = std::str::from_utf8(&profiles)
@@ -513,16 +617,6 @@ pub(super) async fn prepare(
             return Err(refused());
         }
     }
-    let (mut consumers, mut excluded) = super::bindings::candidates(source)?;
-    let (mut expected, requires_bindings) = match invocation.render(cancel).await {
-        Ok(rendered) => (rendered, false),
-        Err(_) if !consumers.is_empty() => {
-            let values = markers(&consumers, "first");
-            invocation.private_environment(&values, "required")?;
-            (invocation.render(cancel).await?, true)
-        }
-        Err(e) => return Err(e),
-    };
     invocation.translate(&mut expected, source, host)?;
     let model = invocation.render(cancel).await?;
     if model != expected || model["name"] != source.selection.project_name() {
@@ -537,7 +631,10 @@ pub(super) async fn prepare(
         }
         active
     });
-    if requires_bindings && consumers.is_empty() {
+    if required_bindings
+        .iter()
+        .any(|key| !consumers.contains_key(key))
+    {
         return Err(refused());
     }
     if !consumers.is_empty() {
@@ -690,6 +787,7 @@ pub(super) async fn prepare(
         scope,
         consumers,
         requires_bindings,
+        required_bindings,
         version: "5.6.1".into(),
         executable: invocation.plugin.identity(),
         digest,
@@ -772,7 +870,12 @@ impl Invocation {
             return Err(refused());
         }
         if self.preview {
-            if values.0.len() != model.consumers.len() {
+            if model.required_bindings.is_empty()
+                || model
+                    .required_bindings
+                    .iter()
+                    .any(|name| !values.0.contains_key(name))
+            {
                 return Err(refused());
             }
             let marker = text(&self.private.path().join("required"))?;

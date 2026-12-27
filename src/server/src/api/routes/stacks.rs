@@ -186,7 +186,7 @@ macro_rules! state_action {
             if let [id] = ids.as_slice() {
                 let current=api_result(state.stacks.get(principal.actor_id,principal.is_administrator(),*id).await.map_err(stack_error),&headers)?;
                 if current.stack_source==citadel_stacks::StackSource::Host {
-                    let actor=api_result(super::host_stacks::caller(&principal,&headers,caller,connection),&headers)?;
+                    let actor=api_result(super::host_stacks::caller(&principal,&headers,caller,connection).await,&headers)?;
                     let outcome=api_result(state.stacks.change_host_state(actor,*id,$action).await.map_err(stack_error),&headers)?;
                     return Ok(crate::api::routes::platforms::container_action_response(outcome));
                 }
@@ -603,7 +603,7 @@ async fn validate_import_draft(
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
     if input.stack_source == StackSource::Host || matches!(&input.spec, StackSpec::Host(_)) {
         let source_caller = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection),
+            super::host_stacks::caller(&principal, &headers, caller, connection).await,
             &headers,
         )?;
         super::host_stacks::authorize_platform(&state, &principal, platform_id, true, &headers)
@@ -693,7 +693,7 @@ async fn import(
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
     if input.stack_source == StackSource::Host || matches!(&input.spec, StackSpec::Host(_)) {
         let source_caller = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection),
+            super::host_stacks::caller(&principal, &headers, caller, connection).await,
             &headers,
         )?;
         super::host_stacks::authorize_platform(&state, &principal, platform_id, true, &headers)
@@ -859,7 +859,7 @@ async fn create(
     )?;
     let value = if input.stack_source == StackSource::Host {
         let source_caller = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection),
+            super::host_stacks::caller(&principal, &headers, caller, connection).await,
             &headers,
         )?;
         super::host_stacks::authorize_platform(
@@ -1212,7 +1212,7 @@ async fn apply(
             return api_result(Err(ApiError::Forbidden), &headers);
         }
         let actor = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection),
+            super::host_stacks::caller(&principal, &headers, caller, connection).await,
             &headers,
         )?;
         if input.recreate.is_some() {
@@ -1284,7 +1284,7 @@ async fn rollback(
             return api_result(Err(ApiError::Forbidden), &headers);
         }
         let actor = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection),
+            super::host_stacks::caller(&principal, &headers, caller, connection).await,
             &headers,
         )?;
         let stack = input.stack_id;
@@ -1646,7 +1646,7 @@ async fn releases(
     )?;
     if current.stack_source == citadel_stacks::StackSource::Host {
         api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection),
+            super::host_stacks::caller(&principal, &headers, caller, connection).await,
             &headers,
         )?;
     }

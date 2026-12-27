@@ -4400,6 +4400,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .finish_observation(initial, SourceState::Unchanged)
             .await
             .unwrap()
+            .changed
     );
     // A revalidated storage graph can coexist with byte-identical inputs.
     // Its presence alone must not create source drift or invalidate a review.
@@ -4415,6 +4416,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .finish_observation(revalidated, SourceState::Unchanged)
             .await
             .unwrap()
+            .changed
     );
     sqlx::query("UPDATE hoststacklinks SET sealedgraph=NULL WHERE stackid=$1")
         .bind(id)
@@ -4426,6 +4428,7 @@ async fn host_lifecycle(scenario: HostScenario) {
         host.finish_observation(missing, SourceState::Missing)
             .await
             .unwrap()
+            .changed
     );
     let replacement_target = host
         .authorize_source(caller, platform, SourceAction::Review(id))
@@ -4466,6 +4469,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .finish_observation(stale, SourceState::Unchanged)
             .await
             .unwrap()
+            .changed
     );
     // Fencing an in-flight poll must not lose the prompt membership
     // reconciliation after a deployment. The stale result stays rejected.
@@ -4508,6 +4512,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .finish_observation(due().await, SourceState::Changed)
             .await
             .unwrap()
+            .changed
     );
     let mut changed_options = capture("new");
     changed_options.binds[0].creation = Some(false);
@@ -4566,6 +4571,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .finish_observation(upgraded, SourceState::Changed)
             .await
             .unwrap()
+            .changed
     );
     let observed = store.get_authorized(caller.actor, true, id).await.unwrap();
     assert_eq!(observed.row_version, linked.row_version);
@@ -4594,6 +4600,7 @@ async fn host_lifecycle(scenario: HostScenario) {
         host.finish_observation(offline, SourceState::Unavailable)
             .await
             .unwrap()
+            .changed
     );
     let retired = due().await;
     // Both emergency controls are available even if a command is outstanding,
@@ -4736,6 +4743,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .finish_observation(retired, SourceState::Unavailable)
             .await
             .unwrap()
+            .changed
     );
     let gone:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM stacks WHERE id=$1) AND NOT EXISTS(SELECT FROM stackswarmnamespacereservations WHERE stackid=$1) AND EXISTS(SELECT FROM activityevents WHERE resourceid=$1 AND eventtype='StackUnmanaged')").bind(id).fetch_one(&pool).await.unwrap();
     assert!(gone);
@@ -4779,6 +4787,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             consumers: Default::default(),
             scope: [1; 32],
             requires_bindings: false,
+            required_bindings: vec![],
             digest: [1; 32],
             version: "5.6.1".into(),
             executable: "trusted".into(),
@@ -5353,7 +5362,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             .is_none()
     );
     if overlap {
-        let observe = |sample: Capture| async {
+        let reserve = |sample: Capture| async {
             sqlx::query("UPDATE hoststacklinks SET nextsourcecheck=now() WHERE stackid=$1")
                 .bind(stack)
                 .execute(&pool)
@@ -5366,6 +5375,7 @@ async fn host_lifecycle(scenario: HostScenario) {
                 .await
                 .unwrap()
         };
+        let observe = |sample| async { reserve(sample).await.changed };
         let both = || {
             let mut batch = import("c");
             let project = batch.project.as_mut().unwrap();
@@ -5439,12 +5449,115 @@ async fn host_lifecycle(scenario: HostScenario) {
         }
         assert!(observe(import("d")).await);
         assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
-        assert!(observe(import("d")).await);
+        let (batch, _) = reserve(import("d")).await.admission.unwrap();
+        assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        use citadel_adapters::persistence::postgres::platforms::PostgresPlatformReader;
+        use citadel_platforms::PlatformReader;
+        let reader = PostgresPlatformReader::new(pool.clone());
+        let pending: Uuid = sqlx::query_scalar(
+            "SELECT id FROM containers WHERE platformid=$1 AND dockercontainerid=repeat('d',64)",
+        )
+        .bind(platform)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // Pause between commit and reinspection. Services and the Stack
+        // logs/terminal resolver must agree for both UUID and Docker ID.
+        let check_pending = async || {
+            let peers = reader.list_stack_containers(stack).await.unwrap();
+            assert_eq!(peers.len(), 1);
+            assert_eq!(peers[0].container_id, "f".repeat(64));
+            assert!(
+                reader
+                    .stack_container_id(stack, &peers[0].container_id)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            for reference in [pending.to_string(), "d".repeat(64)] {
+                assert_eq!(
+                    reader.stack_container_id(stack, &reference).await.unwrap(),
+                    None
+                );
+            }
+            // Platform access remains independent of the pending membership.
+            assert!(reader.get_container(pending).await.unwrap().is_some());
+        };
+        check_pending().await;
+        let hidden = reader
+            .container_owners(ActorId::new(Uuid::now_v7()), false, &[pending])
+            .await
+            .unwrap();
+        assert!(
+            hidden.names.is_empty()
+                && hidden.project_stacks.is_empty()
+                && hidden.importable.is_empty()
+        );
+        let visible = reader
+            .container_owners(caller.actor, true, &[pending])
+            .await
+            .unwrap();
+        assert_eq!(visible.project_stacks.get(&pending), Some(&stack));
+        assert!(visible.names.is_empty() && visible.importable.is_empty());
+        assert!(
+            host.preview_link(caller, target().await.unwrap(), import("d"), false)
+                .await
+                .is_err()
+        );
+        host.activate_members(batch, import("d")).await.unwrap();
         assert_eq!(admitted().await.unwrap(), ["d".repeat(64), "f".repeat(64)]);
         host.revoke(caller, stack, automatic, HostDecision::Automatic)
             .await
             .unwrap();
         assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        // Neither the preview nor the committed review exposes a replacement.
+        // A changed attachment on the very same ID invalidates the batch.
+        for change in [true, false] {
+            let action = HostDecision::Admit;
+            let preview = host
+                .policy(
+                    caller,
+                    linked().await.unwrap(),
+                    stack,
+                    import("d"),
+                    action,
+                    None,
+                )
+                .await
+                .unwrap();
+            let (batch, _) = host
+                .policy(
+                    caller,
+                    linked().await.unwrap(),
+                    stack,
+                    import("d"),
+                    action,
+                    preview.review,
+                )
+                .await
+                .unwrap()
+                .admission
+                .unwrap();
+            assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+            check_pending().await;
+            let mut fresh = import("d");
+            if change {
+                fresh
+                    .project
+                    .as_mut()
+                    .unwrap()
+                    .instances
+                    .get_mut(&"d".repeat(64))
+                    .unwrap()
+                    .contract = [9; 32];
+                assert!(host.activate_members(batch, fresh).await.is_err());
+                assert!(!observe(import("d")).await);
+                assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+            } else {
+                host.activate_members(batch, fresh).await.unwrap();
+                assert_eq!(admitted().await.unwrap(), ["d".repeat(64), "f".repeat(64)]);
+            }
+        }
         let resource = store
             .get_authorized(caller.actor, true, stack)
             .await
@@ -5452,6 +5565,11 @@ async fn host_lifecycle(scenario: HostScenario) {
         host.unmanage(caller, stack, resource.row_version, "family_photos".into())
             .await
             .unwrap();
+        let detached = reader
+            .container_owners(caller.actor, true, &[pending])
+            .await
+            .unwrap();
+        assert!(detached.importable.contains(&pending) && detached.project_stacks.is_empty());
         pool.close().await;
         return;
     }
@@ -5491,6 +5609,12 @@ async fn host_lifecycle(scenario: HostScenario) {
                 .unwrap()
                 .consumers
                 .insert(binding_name.clone(), vec![("web".into(), "BANNER".into())]);
+            let model = source.model.as_mut().unwrap();
+            model.requires_bindings = true;
+            model.required_bindings.push(binding_name.clone());
+            model
+                .consumers
+                .insert("DEFAULT_MODE".into(), vec![("web".into(), "MODE".into())]);
         }
         source
     };
@@ -5527,7 +5651,13 @@ async fn host_lifecycle(scenario: HostScenario) {
     .await
     .unwrap();
     let mut previous = None;
-    for cycle in 0..4 {
+    let mut extra_turnover = with_binding;
+    let cycles: &[usize] = if with_binding {
+        &[0, 1, 1, 2, 3]
+    } else {
+        &[0, 1, 2, 3]
+    };
+    for &cycle in cycles {
         let fence_authority = matches!(scenario, HostScenario::Authority);
         if matches!(scenario, HostScenario::Deployment) && cycle == 2 {
             // A new save can introduce private roles without expanding
@@ -5846,14 +5976,33 @@ async fn host_lifecycle(scenario: HostScenario) {
             verified,
             observed: Box::new(deploy_source().project.unwrap()),
         };
-        let verified = cycle != 1;
+        // Preserve the executor's verified result. An additional ID that
+        // arrived and disappeared before settlement must still veto it.
+        let verified = cycle != 1 || extra_turnover;
+        if cycle == 1 && extra_turnover {
+            extra_turnover = false;
+            sqlx::query("INSERT INTO containers(id,created,updated,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,composeservicename,composereplicanumber)
+                VALUES(uuidv7(),1,1,repeat('e',64),'sha256:'||repeat('1',64),'extra-web-1',$1,'[]','family_photos','Running','web','1')")
+                .bind(platform).execute(&pool).await.unwrap();
+            sqlx::query(
+                "DELETE FROM containers WHERE platformid=$1 AND dockercontainerid=repeat('e',64)",
+            )
+            .bind(platform)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
         let result = host
             .settle_deployment(&claim, completion(verified))
             .await
             .unwrap();
         assert_eq!(
             result.outcome.as_deref(),
-            Some(if verified { "Confirmed" } else { "Unconfirmed" })
+            Some(if cycle != 1 {
+                "Confirmed"
+            } else {
+                "Unconfirmed"
+            })
         );
         assert!(
             host.settle_deployment(&claim, completion(verified))
@@ -5879,7 +6028,58 @@ async fn host_lifecycle(scenario: HostScenario) {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(Some(release) != previous, verified);
+        assert_eq!(Some(release) != previous, cycle != 1);
+        assert!(
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM hoststackwatches WHERE attemptid=$1)"
+            )
+            .bind(claim.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        );
+        if cycle == 0 {
+            let action = HostDecision::AdmitRelease(release);
+            let accepted = host
+                .policy(
+                    caller,
+                    linked().await.unwrap(),
+                    stack,
+                    deploy_source(),
+                    action,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(accepted.review.is_some());
+            for image in [true, false] {
+                let mut changed = deploy_source();
+                let live = changed
+                    .project
+                    .as_mut()
+                    .unwrap()
+                    .instances
+                    .get_mut(&"c".repeat(64))
+                    .unwrap();
+                if image {
+                    live.image_id = format!("sha256:{}", "9".repeat(64));
+                } else {
+                    live.contract = [9; 32];
+                }
+                assert!(
+                    host.policy(
+                        caller,
+                        linked().await.unwrap(),
+                        stack,
+                        changed,
+                        action,
+                        None
+                    )
+                    .await
+                    .is_err()
+                );
+            }
+        }
         if with_binding {
             // Only confirmed full operations advance the same metadata
             // baseline that managed Stacks use for binding drift.

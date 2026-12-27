@@ -6,6 +6,7 @@ use super::inventory::rejected;
 use super::project::field;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 type Result<T> = std::result::Result<T, DockerError>;
 
@@ -129,10 +130,90 @@ pub(super) fn verify(
     Ok(())
 }
 
+pub(super) fn matches_publication(
+    container: &Value,
+    id: &str,
+    listen_port: u16,
+    public_port: u16,
+    peer: IpAddr,
+) -> bool {
+    if container["Id"] != id
+        || container["State"]["Running"] != true
+        || peer.is_unspecified()
+        || peer.is_multicast()
+    {
+        return false;
+    }
+    let network = &container["NetworkSettings"];
+    let Some(bindings) = network["Ports"][format!("{listen_port}/tcp")].as_array() else {
+        return false;
+    };
+    let ip = |value: &Value| {
+        value
+            .as_str()?
+            .parse::<IpAddr>()
+            .ok()
+            .map(|ip| ip.to_canonical())
+    };
+    let public_port = public_port.to_string();
+    bindings
+        .iter()
+        .all(|binding| ip(&binding["HostIp"]).is_some_and(|host| host.is_loopback()))
+        && bindings
+            .iter()
+            .any(|binding| binding["HostPort"] == public_port)
+        && network["Networks"].as_object().is_some_and(|networks| {
+            networks.values().any(|net| {
+                ip(&net["Gateway"]) == Some(peer) || ip(&net["IPv6Gateway"]) == Some(peer)
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn loopback_publication_requires_own_running_container_gateway_and_exclusive_bindings() {
+        let mut container = json!({
+            "Id":"core", "State":{"Running":true},
+            "NetworkSettings":{
+                "Ports":{"8000/tcp":[{"HostIp":"127.0.0.1","HostPort":"18000"}]},
+                "Networks":{"default":{"Gateway":"172.18.0.1","IPAddress":"172.18.0.3"}}
+            }
+        });
+        let peer = "172.18.0.1".parse().unwrap();
+        let allows = |v: &Value| matches_publication(v, "core", 8000, 18000, peer);
+        assert!(allows(&container));
+        assert!(!matches_publication(&container, "other", 8000, 18000, peer));
+        assert!(!matches_publication(&container, "core", 8001, 18000, peer));
+        assert!(!matches_publication(&container, "core", 8000, 8000, peer));
+        assert!(!matches_publication(
+            &container,
+            "core",
+            8000,
+            18000,
+            "172.18.0.2".parse().unwrap()
+        ));
+        container["State"]["Running"] = json!(false);
+        assert!(!allows(&container));
+        container["State"]["Running"] = json!(true);
+        container["NetworkSettings"]["Ports"]["8000/tcp"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"HostIp":"::1","HostPort":"18000"}));
+        assert!(allows(&container));
+        for binding in [
+            json!("0.0.0.0"),
+            json!("::"),
+            json!("192.168.1.1"),
+            Value::Null,
+        ] {
+            container["NetworkSettings"]["Ports"]["8000/tcp"][1]["HostIp"] = binding;
+            assert!(!allows(&container));
+        }
+    }
 
     #[test]
     fn exact_aliases_peers_and_publish_rules_are_independent_of_the_service_hash() {

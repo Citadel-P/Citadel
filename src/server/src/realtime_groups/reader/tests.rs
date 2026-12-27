@@ -67,6 +67,8 @@ fn container(node: Option<&str>) -> ContainerView {
     ContainerView {
         health: None,
         owner_names: Vec::new(),
+        project_stack_id: None,
+        can_import_stack: None,
         image_view: None,
         deployment_view: None,
         id: Uuid::now_v7(),

@@ -156,6 +156,7 @@ pub(super) async fn policy(
     let mut tx = store.pool.begin().await.map_err(storage)?;
     recheck(&mut tx, caller, &target, SourceAction::Change(stack)).await?;
     let revisions = lock(&mut tx, &target, stack, &source.selection).await?;
+    let mut effects = vec![];
     if let HostDecision::AdmitRelease(id) = action {
         ensure_access(
             &mut tx,
@@ -167,6 +168,42 @@ pub(super) async fn policy(
         .await?;
         if revisions[7] != serde_json::json!(id) {
             return Err(StackError::ProjectIdentityChanged);
+        }
+        let approved = deployment::confirmed_project(&mut tx, key, link.generation, id).await?;
+        if !project.differences_from(&approved).is_empty() {
+            return Err(StackError::Conflict("Running settings differ from this release. Review the current containers explicitly.".into()));
+        }
+        effects.push("Running images, settings and storage match the confirmed release.".into());
+    } else if action == HostDecision::Admit {
+        if let Some(id) = revisions[7]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+        {
+            let approved = deployment::confirmed_project(&mut tx, key, link.generation, id).await?;
+            effects.extend(project.differences_from(&approved));
+        }
+        for m in project.instances.values().filter(|m| !m.one_off) {
+            if project
+                .images
+                .get(&m.service)
+                .is_none_or(|(id, _)| id != &m.image_id)
+            {
+                effects.push(format!(
+                    "{} #{} · running image does not match a verified local image",
+                    m.service, m.replica
+                ));
+            }
+            if source
+                .model
+                .as_ref()
+                .and_then(|s| s.services.get(&m.service))
+                .is_none_or(|service| service.config_hash != m.config_hash)
+            {
+                effects.push(format!(
+                    "{} #{} · configuration differs from the selected Compose files",
+                    m.service, m.replica
+                ));
+            }
         }
     }
     if !project.instances.is_empty() {
@@ -260,7 +297,7 @@ pub(super) async fn policy(
                     .execute(&mut *tx).await.map_err(storage)?;
             }
             HostDecision::Decline | HostDecision::Admit | HostDecision::AdmitRelease(_) => {
-                members::decide(&mut tx, key, stack, &target, &source, &active, action).await?;
+                members::decide(&mut tx, key, &target, &source, &active, action).await?;
             }
         }
         authority::record(
@@ -270,8 +307,8 @@ pub(super) async fn policy(
             target.platform,
             link.generation,
             match action {
-                HostDecision::Admit => "MembersApproved",
-                HostDecision::AdmitRelease(_) => "SnapshotMembersApproved",
+                HostDecision::Admit => "MembersPending",
+                HostDecision::AdmitRelease(_) => "SnapshotMembersPending",
                 HostDecision::Decline => "MembersDeclined",
                 HostDecision::Automatic | HostDecision::Bounded { .. } => "AutomaticEnabled",
                 HostDecision::Deployment => "DeploymentEnabled",
@@ -280,7 +317,6 @@ pub(super) async fn policy(
         .await?;
         authority::retain_private_inputs(&mut tx, key, stack, &mut target, &source).await?;
     }
-    let mut effects = vec![];
     if let HostDecision::Bounded {
         max_replicas,
         private_network,
@@ -376,8 +412,27 @@ pub(super) async fn policy(
     } else {
         None
     };
+    let admission = if pending.is_none()
+        && matches!(action, HostDecision::Admit | HostDecision::AdmitRelease(_))
+    {
+        Some((
+            members::reservation(
+                &mut tx,
+                stack,
+                target,
+                &source,
+                Some((caller, action)),
+                false,
+            )
+            .await?,
+            source,
+        ))
+    } else {
+        None
+    };
     tx.commit().await.map_err(storage)?;
     Ok(DecisionReview {
+        admission,
         effects,
         expires_at,
         review: pending,

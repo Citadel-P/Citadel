@@ -214,9 +214,27 @@ impl StackService {
                 .ok_or_else(||StackError::Conflict("Verify the live service settings against the approved files before enabling Automatic.".into()))?;
         }
         source.verify_scope(action)?;
-        let result = store
+        let mut result = store
             .policy(caller, target, stack, source, action, review)
             .await?;
+        if let Some((admission, source)) = result.admission.take() {
+            self.notifier.changed(stack, "updated");
+            let fresh = if matches!(action, HostDecision::AdmitRelease(_)) {
+                runtime
+                    .frozen(&admission.target, source, self.shutdown.child_token())
+                    .await?
+            } else {
+                runtime
+                    .inspect_project(
+                        &admission.target,
+                        selection,
+                        ProjectInspection::Review,
+                        self.shutdown.child_token(),
+                    )
+                    .await?
+            };
+            store.activate_members(admission, fresh).await?;
+        }
         if review.is_some() {
             self.notifier.changed(stack, "updated");
         }

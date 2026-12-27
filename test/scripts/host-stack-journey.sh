@@ -141,6 +141,10 @@ operator_session() {
     platform_bits=32768
     stack_bits=131076
     case "$mode" in
+        stack-only)
+            stack_level=1
+            stack_bits=19
+            ;;
         without-apply) stack_bits=131072 ;;
         without-deploy) stack_bits=4 ;;
         without-source) platform_bits=0 ;;
@@ -168,8 +172,13 @@ operator_session() {
         binds) ;;
         *) exit 1 ;;
     esac
-    db "insert into resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
-        values(uuidv7(),'$actor',$platform_level,'$platform',0,$platform_bits),(uuidv7(),'$actor',$stack_level,'$stack',2,$stack_bits)" >/dev/null
+    if [ "$mode" = stack-only ]; then
+        db "insert into resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+            values(uuidv7(),'$actor',$stack_level,'$stack',2,$stack_bits)" >/dev/null
+    else
+        db "insert into resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+            values(uuidv7(),'$actor',$platform_level,'$platform',0,$platform_bits),(uuidv7(),'$actor',$stack_level,'$stack',2,$stack_bits)" >/dev/null
+    fi
     jq -cn --arg mail "$mail" --rawfile pw /run/operator-pass '{emailOrName:$mail,password:($pw|rtrimstr("\n"))}' |
         curl -sf -H 'Content-Type: application/json' --data-binary @- "$base/authentication/login" >/run/operator
     token=$(jq -er .accessToken /run/operator)
@@ -542,7 +551,52 @@ test "$(web)" != "$first"
 wait_inventory
 request 409 PUT "$src/ownership" -d "{\"action\":\"Admit\",\"acknowledge\":true,\"reviewId\":\"$stale\"}"
 test "$(db "select count(*) from containers where verified_stack_owner(containers)='$stack'")" = 1
-consent Admit
+# Hold the activation transaction while independent readers use the
+# already committed reservation. Never stall the inventory writer.
+hold_membership() {
+    psql -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+CREATE SEQUENCE guest_admission;
+CREATE FUNCTION guest_pause_member() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM nextval('guest_admission');
+    FOR i IN 1..300 LOOP
+        IF (SELECT last_value FROM guest_admission)=2 THEN RETURN NEW; END IF;
+        PERFORM pg_sleep(0.1);
+    END LOOP;
+    RAISE EXCEPTION 'membership barrier timed out';
+END $$;
+CREATE TRIGGER guest_admit BEFORE UPDATE OF suspended ON hoststackmembers
+    FOR EACH ROW WHEN (OLD.suspended AND NOT NEW.suspended AND NEW.service='web')
+    EXECUTE FUNCTION guest_pause_member();
+SQL
+}
+check_membership() {
+    wait_for 'select is_called from guest_admission' t
+    pending=$(web)
+    test "$(db "select count(*) from hoststackmembers where suspended and containerid='$pending' and retiredat is null")" = 1
+    (
+        token=$reader_token
+        request 200 GET "stacks/$stack/data"
+        jq -e --arg worker "${stable%% *}" '(.containers|length)==1 and .containers[0].id==$worker' /run/body >/dev/null
+        request 404 GET "stacks/$stack/containers/$pending/inspect"
+        request 200 GET "stacks/$stack/containers/${stable%% *}/inspect"
+    )
+    request 200 GET "platforms/$platform/containers"
+    jq -e --arg id "$pending" --arg stack "$stack" 'any(.containers[]; .containerId==$id and .stackId==null and .projectStackId==$stack and .canImportStack!=true)' /run/body >/dev/null
+    test "$(db 'select last_value from guest_admission')" = 1
+    db "select setval('guest_admission',2)" >/dev/null
+    if [ "$1" = Strict ]; then wait "$admitting"; fi
+    db 'drop trigger guest_admit on hoststackmembers; drop function guest_pause_member(); drop sequence guest_admission' >/dev/null
+    echo "$1 pending membership denied Stack-only access and kept worker and Platform controls passed"
+}
+admin_token=$token
+operator_session stack-only
+reader_token=$token
+token=$admin_token
+hold_membership
+consent Admit &
+admitting=$!
+check_membership Strict
 test "$(db "select count(*) from containers where verified_stack_owner(containers)='$stack'")" = 2
 echo 'Strict replacement, stale review rejection and two verified members passed'
 cli up -d --no-build --force-recreate web
@@ -567,16 +621,38 @@ test "$(db "select count(*) from containers where verified_stack_owner(container
 echo 'Declined slot retained across recreation and refused Automatic until exact review passed'
 consent Automatic
 off
+hold_membership
 first=$(web)
 cli up -d --no-build --force-recreate web
 test "$(web)" != "$first"
 test "$(worker)" = "$stable"
 wait_inventory
+check_membership Automatic
 wait_for "select count(*) from containers where verified_stack_owner(containers)='$stack'" 2
 test "$(db "select count(*) from hoststackmembers where proof='Automatic' and not suspended and retiredat is null")" = 1
 off
 echo 'Running and stopped reimport and Automatic CLI replacement with deployments off passed'
-post "resourceBindings/Stack/$stack" '{"name":"BANNER","source":{"kind":"Variable","value":"guest-only-bound"}}'
+binding_body='{"name":"BANNER","source":{"kind":"Variable","value":"guest-only-bound"}}'
+post "resourceBindings/Stack/$stack" "$binding_body"
+binding=$(jq -er '.entries[]|select(.name=="BANNER")|.id' /run/body)
+remove_binding=$(jq -ce '.entries[]|select(.name=="BANNER")|{expected:.revision,inherited:.inheritedRevision}' /run/body)
+consent Deployment
+# The source has a working fallback. A missing approved destination must
+# invalidate both the outstanding review and preparation of another one.
+op=$(uuid)
+post "$src/review" "{\"operationId\":\"$op\"}"
+review=$(jq -er .reviewId /run/body)
+previous_web=$(web)
+request 200 DELETE "resourceBindings/Stack/$stack/$binding" -d "$remove_binding"
+request 409 POST stacks/apply -d "$(jq -cn --arg s "$stack" --arg h "$review" --arg op "$op" '{id:$s,host:{operationId:$op,reviewId:$h,acknowledge:true}}')"
+request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+test "$previous_web" = "$(web)"
+test "$(db "select count(*) from hoststackattempts where operationkey='$op' and permitusedat is not null")" = 0
+echo 'Revoked binding refused despite a valid Compose fallback passed'
+request 200 GET "$src/deployment-authorization"
+decision=$(jq -er .deployment /run/body)
+request 204 DELETE "$src/deployment-authorization" -d "{\"decisionId\":\"$decision\"}"
+post "resourceBindings/Stack/$stack" "$binding_body"
 consent Deployment
 deploy
 test "$(revision)" = two
@@ -627,7 +703,10 @@ echo 'Operator deployment with every required grant and three independent denial
 test "$(docker inspect -f '{{.State.Status}}' reports-server-1)" = running
 sha256sum -c /run/initial
 echo 'Read-only source deployment with independent consent passed'
+# Load both scripts before Compose creates any private bridge interfaces.
+. /host-stack-review.sh
 . /host-stack-cli.sh
+review_cases
 
 # Reimport used Strict. Enable a fresh, explicit network exception.
 # Remove all members and replace the network while observation is lost.

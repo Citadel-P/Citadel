@@ -7,7 +7,7 @@ For files on an eligible Linux host with no Docker containers, networks or volum
 yet, see [Host Stack sources](/resources/stacks/host). Linking files leaves
 container access and deployments disabled.
 
-Choose **Import Stack → Host** to pair an unmanaged
+Choose **Import Stack → Host files** to pair an unmanaged
 project with a reviewed selection and exact existing container IDs. A
 changed ID invalidates that review. Strict is the default. Administrators
 can opt in to Automatic for verified replacements when they import. A failed
@@ -167,7 +167,7 @@ From a Compose container or unmanaged project group, follow these steps.
 
 1. Select **Import Stack**.
 2. Choose **Web Editor**, **Git** or, on an eligible Linux Standalone Platform,
-   [**Host**](/resources/stacks/host).
+   [**Host files**](/resources/stacks/host).
 3. Supply the Compose file, select the repository and Compose paths or choose
    the Host root and project. For Host, match the CLI file order, environment
    files, working directory and profiles. Select **Use selection** and

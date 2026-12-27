@@ -142,7 +142,7 @@ fn dependency(base: &str, path: &str) -> Result<String, StackError> {
     Ok(path)
 }
 
-type Dependencies = BTreeMap<String, (&'static str, bool)>;
+type Dependencies = BTreeMap<String, (&'static str, bool, bool)>;
 
 // Compose merges env_file entries by the literal path within one service,
 // before path resolution. Later entries replace the original slot. Keep
@@ -151,18 +151,20 @@ type Dependencies = BTreeMap<String, (&'static str, bool)>;
 struct References {
     objects: super::objects::Objects,
     slots: BTreeMap<(String, String), usize>,
-    entries: Vec<(String, &'static str, bool)>,
+    entries: Vec<(String, &'static str, bool, bool)>,
 }
 
 impl References {
     fn effective(self) -> Result<Dependencies, StackError> {
         let mut files = Dependencies::new();
-        for (path, role, optional) in self.entries {
-            let prior = files.entry(path).or_insert((role, optional));
+        for (path, role, optional, raw) in self.entries {
+            let prior = files.entry(path).or_insert((role, optional, raw));
             if prior.0 != role {
                 return Err(unsupported("file roles"));
             }
             prior.1 &= optional;
+            // A shared file is literal only if every winning use is raw.
+            prior.2 &= raw;
         }
         Ok(files)
     }
@@ -202,6 +204,7 @@ fn references(
         } else {
             return Err(unsupported(role));
         };
+        let raw = entry.get("format").and_then(Value::as_str) == Some("raw");
         let selector = dependency(base, path)?;
         let index = dependencies.entries.len();
         if role == "env_file" {
@@ -210,14 +213,14 @@ fn references(
                 .entry((service.to_owned(), path.to_owned()))
                 .or_insert(index);
             if slot < index {
-                dependencies.entries[slot] = (selector, role, optional);
+                dependencies.entries[slot] = (selector, role, optional, raw);
                 continue;
             }
         }
         if index >= 8192 {
             return Err(unsupported("file references"));
         }
-        dependencies.entries.push((selector, role, optional));
+        dependencies.entries.push((selector, role, optional, raw));
     }
     Ok(())
 }
@@ -308,6 +311,69 @@ fn check_environment(value: &Value) -> Result<(), StackError> {
     } else {
         Err(unsupported("bare or dynamic service environment key"))
     }
+}
+
+fn check_service_input(text: &str, role: &str, raw: bool) -> Result<(), StackError> {
+    let mut quoted = None;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        if let Some(delimiter) = quoted {
+            // A continuation can look like a comment or a new literal
+            // assignment. Only the opening line determines interpolation.
+            if delimiter == '"' {
+                interpolation(line)?;
+            }
+            if closes_quote(line, delimiter) {
+                quoted = None;
+            }
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if raw && line.contains('=') {
+            continue;
+        }
+        if role == "label_file" {
+            labels(line)?;
+        }
+        let Some((key, value)) = line.split_once(['=', ':']) else {
+            // Bare keys can ask Compose to look up a process value.
+            if control(
+                line.split_whitespace()
+                    .next_back()
+                    .unwrap_or("")
+                    .trim_matches(['\'', '"']),
+            ) {
+                return Err(unsupported("executor environment reference"));
+            }
+            interpolation(line)?;
+            continue;
+        };
+        interpolation(key)?;
+        let value = value.trim_start();
+        if let Some(delimiter @ ('\'' | '"')) = value.chars().next() {
+            if !closes_quote(&value[1..], delimiter) {
+                quoted = Some(delimiter);
+            }
+            if delimiter == '\'' {
+                continue;
+            }
+        }
+        interpolation(value)?;
+    }
+    Ok(())
+}
+
+fn closes_quote(line: &str, delimiter: char) -> bool {
+    let mut escaped = false;
+    for character in line.chars() {
+        if character == delimiter && !escaped {
+            return true;
+        }
+        escaped = !escaped && character == '\\';
+    }
+    false
 }
 
 fn check_project_env(text: &str) -> Result<(), StackError> {
@@ -469,7 +535,7 @@ impl Root {
         {
             return Err(unsupported("data and dependency overlap"));
         }
-        if deps.iter().any(|(path, (role, _))| {
+        if deps.iter().any(|(path, (role, _, _))| {
             spec.compose_paths.contains(path) || (env.contains(path) && *role != "env_file")
         }) {
             return Err(unsupported("file roles"));
@@ -570,7 +636,7 @@ impl Root {
                     // changes to the YAML, never instructions to read a file.
                     let required = if approved.role == "project" && env.contains(&approved.path) {
                         selection.env_mode == HostEnvMode::Explicit
-                    } else if let Some((role, optional)) = deps.get(&approved.path)
+                    } else if let Some((role, optional, _)) = deps.get(&approved.path)
                         && *role == approved.role
                     {
                         !optional
@@ -591,11 +657,14 @@ impl Root {
                     if required && input.contents.is_none() {
                         state = SourceState::Missing;
                     } else if state != SourceState::Missing
-                        && approved.role == "label_file"
-                        && input
-                            .contents
-                            .as_deref()
-                            .is_some_and(|text| text.lines().any(|line| labels(line).is_err()))
+                        && input.contents.as_deref().is_some_and(|text| {
+                            if approved.role == "project" {
+                                check_project_env(text).is_err()
+                            } else {
+                                check_service_input(text, &approved.role, deps[&approved.path].2)
+                                    .is_err()
+                            }
+                        })
                     {
                         state = SourceState::Invalid;
                     } else if state == SourceState::Unchanged && input.contents != approved.contents
@@ -716,7 +785,7 @@ impl Root {
                         .any(|i| i.path == path && i.role == role)
                 };
                 if env.iter().any(|path| !allowed(path, "project"))
-                    || deps.iter().any(|(path, (role, _))| !allowed(path, role))
+                    || deps.iter().any(|(path, (role, _, _))| !allowed(path, role))
                     || prior.inputs.len() != env.len() + deps.len() + s.compose_paths.len()
                 {
                     return Err(denied());
@@ -733,17 +802,13 @@ impl Root {
                     &mut budget,
                 )?);
             }
-            for (path, (role, optional)) in deps {
+            for (path, (role, optional, raw)) in deps {
                 if cancel.is_cancelled() {
                     return Err(StackError::Cancelled);
                 }
                 let input = read_input(&dir, &path, role, optional, &mut budget)?;
-                if role == "label_file"
-                    && let Some(text) = &input.contents
-                {
-                    for line in text.lines() {
-                        labels(line)?
-                    }
+                if let Some(text) = &input.contents {
+                    check_service_input(text, role, raw)?;
                 }
                 inputs.push(input);
             }

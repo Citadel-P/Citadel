@@ -41,13 +41,13 @@ pub trait PlatformReader: Send + Sync {
         '_,
         Result<Vec<crate::container_health::ContainerHealthTransition>, AuthorizedReadError>,
     >;
-    /// Actor-filtered owner names for a bounded batch of persisted container identities.
-    fn container_owner_names<'a>(
+    /// Actor-filtered owner names and project actions for a bounded batch of persisted container identities.
+    fn container_owners<'a>(
         &'a self,
         actor: ActorId,
         administrator: bool,
         containers: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, Vec<String>>, AuthorizedReadError>>;
+    ) -> BoxFuture<'a, Result<crate::read_models::ContainerOwners, AuthorizedReadError>>;
 
     fn platform_kind(
         &self,

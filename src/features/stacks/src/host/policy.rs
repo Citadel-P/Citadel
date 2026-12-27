@@ -51,7 +51,24 @@ impl HostDecision {
     }
 }
 
+/// A committed reservation confers no container rights. Core consumes it
+/// once, after a fresh read from the same executor.
+pub struct MembershipAdmission {
+    pub stack: Uuid,
+    pub target: super::Target,
+    pub review: Option<(super::SourceCaller, HostDecision)>,
+    pub expected: [u8; 32],
+    pub remember_network: bool,
+}
+
+#[derive(Default)]
+pub struct ObservationResult {
+    pub changed: bool,
+    pub admission: Option<(MembershipAdmission, Capture)>,
+}
+
 pub struct DecisionReview {
+    pub admission: Option<(MembershipAdmission, Capture)>,
     pub effects: Vec<String>,
     pub expires_at: Option<i64>,
     pub review: Option<Uuid>,
@@ -76,6 +93,58 @@ impl super::HostService {
         }
     }
 }
+impl super::HostProject {
+    /// Compare the installed, normalized contract, including command, private
+    /// environment, host options and attachments. Never return the raw values.
+    pub fn differences_from(&self, release: &Self) -> Vec<String> {
+        let mut differences = Vec::new();
+        if self.name != release.name
+            || self.continuity != release.continuity
+            || self.volume_identity != release.volume_identity
+        {
+            differences
+                .push("Network or storage identity differs from the confirmed release.".into());
+        }
+        let slot = |a: &HostInstance, b: &HostInstance| {
+            !a.one_off && !b.one_off && a.service == b.service && a.replica == b.replica
+        };
+        for live in self.instances.values().filter(|m| !m.one_off) {
+            let mismatch = match release.instances.values().find(|prior| slot(live, prior)) {
+                None => "replica count differs",
+                Some(prior) if prior.image_id != live.image_id || prior.image != live.image => {
+                    "running image differs"
+                }
+                Some(prior)
+                    if prior.mounts != live.mounts
+                        || prior.volumes != live.volumes
+                        || prior.bind_create != live.bind_create =>
+                {
+                    "storage differs"
+                }
+                Some(prior)
+                    if prior.contract != live.contract || prior.config_hash != live.config_hash =>
+                {
+                    "command, environment, network or container settings differ"
+                }
+                Some(_) => continue,
+            };
+            differences.push(format!(
+                "{} #{} · {mismatch} from the confirmed release",
+                live.service, live.replica
+            ));
+        }
+        if release
+            .instances
+            .values()
+            .filter(|m| !m.one_off)
+            .any(|prior| !self.instances.values().any(|m| slot(m, prior)))
+        {
+            differences.push("A replica from the confirmed release is missing.".into());
+        }
+        differences
+    }
+}
+
 impl Capture {
     pub fn permits_replacement(&self, next: &Self, instance: &HostInstance) -> bool {
         self.permits_member(next, instance, HostDecision::Automatic, false)
@@ -213,6 +282,10 @@ impl Capture {
         if matches!(action, HostDecision::AdmitRelease(_))
             && project.instances.values().any(|m| {
                 m.one_off
+                    || project
+                        .images
+                        .get(&m.service)
+                        .is_none_or(|(id, _)| id != &m.image_id)
                     || !model.services.get(&m.service).is_some_and(|s| {
                         s.image == m.image && m.replica > 0 && m.replica as u32 <= s.replicas
                     })

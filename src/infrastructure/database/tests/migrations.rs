@@ -192,6 +192,7 @@ async fn host_lifecycle_upgrade_preserves_the_created_descriptor_and_legacy_evid
         END $$;
         "#,
         include_str!("../generated/0006_host_stack_lifecycle.sql"),
+        include_str!("../generated/0007_host_stack_observations.sql"),
     ] {
         sqlx::raw_sql(sql).execute(&mut connection).await.unwrap();
     }

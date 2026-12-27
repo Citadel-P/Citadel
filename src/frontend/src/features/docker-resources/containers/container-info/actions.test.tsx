@@ -70,7 +70,7 @@ describe('container detail management action', () => {
   });
 
   it('selects stack import only for an unmanaged Compose container', () => {
-    const composeContainer = { ...standaloneContainer, stack: 'demo-project' };
+    const composeContainer = { ...standaloneContainer, canImportStack: true, stack: 'demo-project' };
 
     expect(getContainerManagementAction(standaloneContainer, PlatformType.Docker)).toBe(ContainerInfoActions.adopt);
     expect(getContainerManagementAction(composeContainer, PlatformType.Docker)).toBe(ContainerInfoActions.importStack);
@@ -83,9 +83,26 @@ describe('container detail management action', () => {
     );
   });
 
+  it('opens a readable Host project without approving the pending container', async () => {
+    const pending = { ...standaloneContainer, stack: 'demo', projectStackId: 'host-id' };
+    expect(
+      getContainerManagementAction({ ...pending, projectStackId: undefined }, PlatformType.Docker),
+    ).toBeUndefined();
+    expect(getContainerManagementAction(pending, PlatformType.Docker)).toBe(ContainerInfoActions.openStack);
+    render(
+      <ContainerActionContext>
+        <ContainerInfoActions.openStack resource={pending} />
+        <LocationProbe />
+      </ContainerActionContext>,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open Stack' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/stacks/edit/host-id');
+    expect(pending.stackId).toBeNull();
+  });
+
   it('opens stack import with the container platform and Compose project', async () => {
     const user = userEvent.setup();
-    const composeContainer = { ...standaloneContainer, stack: 'demo project' };
+    const composeContainer = { ...standaloneContainer, canImportStack: true, stack: 'demo project' };
 
     render(
       <ContainerActionContext platformType={PlatformType.DockerSwarm}>

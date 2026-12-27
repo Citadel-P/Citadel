@@ -33,7 +33,7 @@ if [[ "$1" != --probes ]]; then
 else
     mkdir -m 755 "$work/root"
 fi
-cp test/scripts/host-stack-{boot,journey,cli,guest}.sh "$work/root/"
+cp test/scripts/host-stack-{boot,journey,cli,review,guest}.sh "$work/root/"
 for kind in CORE AGENT; do
     key=CITADEL_HOST_${kind}_ARCHIVE
     if [[ -n "${!key:-}" ]]; then
@@ -75,7 +75,7 @@ if [[ "$1" == --rootless-journey ]]; then
     done
     modes=(rootless)
 fi
-if [[ "$1" == --probes || "$1" == --full ]]; then
+if [[ "$1" == --probes || "$1" == --full || "$1" == --binaries ]]; then
     # Compile through the regular Cargo target. Select the integration test
     # by its target, never the first matching file in an old build directory.
     binary=$(cargo test --locked -p citadel-docker --test host_executor --no-run --message-format=json |
@@ -87,7 +87,13 @@ if [[ "$1" == --probes || "$1" == --full ]]; then
     strip -o "$work/probe/work/bin/host_executor" "$binary"
     chmod 755 "$work/probe/work/bin/host_executor"
     [[ -x "$CITADEL_HOST_GUEST_ROOT/work/usr/local/libexec/docker/cli-plugins/docker-compose" ]] || blocked "Missing packaged plugin in /work"
-    if [[ "$1" == --probes ]]; then modes=(probes); else modes=(probes "${modes[@]}"); fi
+    if [[ "$1" != --probes ]]; then
+        mirror=$(cargo test --locked -p citadel-docker --lib --no-run --message-format=json |
+            jq -ser '[.[] | select(.target.name=="citadel_docker" and .executable!=null) | .executable] | if length==1 then .[0] else error("Expected one mirror suite") end')
+        strip -o "$work/root/usr/bin/host_mirror" "$mirror"
+        chmod 755 "$work/root/usr/bin/host_mirror"
+    fi
+    if [[ "$1" == --probes ]]; then modes=(probes); elif [[ "$1" == --full ]]; then modes=(probes "${modes[@]}"); fi
 fi
 # Bound concurrency by explicit operator choice. Each guest has its own
 # diskless archive and output. All modes and all assertions remain mandatory.
@@ -113,10 +119,12 @@ finish_guest() {
         failed=1
     fi
     if [[ "$mode" == probes ]]; then
-        if [[ $(grep -c 'test result: ok. 1 passed; 0 failed; 0 ignored' "$work/$mode.result" || true) != 14 ]] ||
+        if [[ $(grep -c 'test result: ok. 1 passed; 0 failed; 0 ignored' "$work/$mode.result" || true) != 20 ]] ||
+            ! grep -Fq 'test native_host_source_directories ... ok' "$work/$mode.result" ||
+            ! grep -Fq 'Custom source directories, disk projections and alias rejection passed' "$work/$mode.result" ||
             ! grep -Fq 'Missing plugin disables model capabilities but retains discovery passed' "$work/$mode.result" ||
             ! grep -Fq 'Live nested mount and detached backing store denied across private projections passed' "$work/$mode.result"; then
-            echo "Expected fourteen cold executor checks" >&2
+            echo "Expected one native and nineteen packaged executor checks" >&2
             failed=1
         fi
     elif [[ "$mode" == rootless ]]; then
@@ -134,6 +142,18 @@ finish_guest() {
             'Read-only source deployment with independent consent passed' 'Independent revocations, detach without source' \
             'Stale vacancy review, zero dispatch' 'Pinned secret rotation and changed consumer veto passed' \
             'Generic Apply, rollback, PATCH, mixed control and deletion denied before dispatch passed' \
+            'All services replaced on the same network passed' \
+            'Revoked binding refused despite a valid Compose fallback passed' \
+            'Strict pending membership denied Stack-only access and kept worker and Platform controls passed' \
+            'Automatic pending membership denied Stack-only access and kept worker and Platform controls passed' \
+            'Live replacement during permit delivery rejected before Compose dispatch passed' \
+            'Historical command and running image mismatches refused passed' \
+            'Bind-only single service entrypoint Apply and online Automatic turnover passed' \
+            'Bind-only observed empty interval requires review passed' \
+            'Settlement turnover kept the prior release Strict gate 2 passed' \
+            'Settlement turnover kept the prior release Strict gate 3 passed' \
+            'Settlement turnover kept the prior release Automatic gate 2 passed' \
+            'Settlement turnover kept the prior release Automatic gate 3 passed' \
             'Full offline turnover held through two complete checks with the network exception passed' \
             'Published override, changed registry denial and renewed digest consent passed' \
             'CLI-first Strict review and one-off exclusion on reimport passed' \
@@ -172,6 +192,10 @@ finish_guest() {
             failed=1
         fi
         for project in photos_test photos_next root_first root_last; do
+            if ! grep -Fq "Private mirror and every native service hash matched for $project passed" "$work/$mode.result"; then
+                echo "Missing private model comparison on $mode — $project" >&2
+                failed=1
+            fi
             if ! grep -Fq "CLI compatibility $project creation and label churn controls passed" "$work/$mode.result"; then
                 echo "Missing CLI round trip on $mode — $project" >&2
                 failed=1

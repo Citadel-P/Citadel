@@ -146,10 +146,142 @@ pub(super) async fn activate(
     tx.commit().await.map_err(storage)
 }
 
+fn fingerprint(source: &Capture) -> Result<[u8; 32], StackError> {
+    let bytes = Zeroizing::new(serde_json::to_vec(source).map_err(storage)?);
+    Ok(Sha256::digest(&*bytes).into())
+}
+
+pub(super) async fn reservation(
+    tx: &mut Transaction<'_, Postgres>,
+    stack: Uuid,
+    mut target: Target,
+    source: &Capture,
+    review: Option<(SourceCaller, HostDecision)>,
+    remember_network: bool,
+) -> Result<MembershipAdmission, StackError> {
+    let link = target
+        .link
+        .as_mut()
+        .ok_or(StackError::ProjectIdentityChanged)?;
+    // Fence any older worker read too. Interactive and background checks
+    // both use the same monotonic semantic revision for activation.
+    link.sequence = sqlx::query_scalar("UPDATE hoststacklinks SET sourcesequence=sourcesequence+1 WHERE generation=$1
+        RETURNING selectionrevision+membershiprevision+grantrevision+deploymentrevision+evidencerevision+policyrevision")
+        .bind(link.generation).fetch_one(&mut **tx).await.map_err(storage)?;
+    Ok(MembershipAdmission {
+        stack,
+        target,
+        review,
+        expected: fingerprint(source)?,
+        remember_network,
+    })
+}
+
+pub(super) async fn activate_members(
+    store: &PostgresStackRepository,
+    admission: MembershipAdmission,
+    fresh: Capture,
+) -> Result<(), StackError> {
+    let MembershipAdmission {
+        stack,
+        target,
+        review,
+        expected,
+        remember_network,
+    } = admission;
+    if fresh.verified_project_mapping.is_some() || fingerprint(&fresh)? != expected {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    let project = fresh.import_candidates()?;
+    let link = target
+        .link
+        .as_ref()
+        .ok_or(StackError::ProjectIdentityChanged)?;
+    let mut tx = store.pool.begin().await.map_err(storage)?;
+    if let Some((caller, action)) = review {
+        recheck(&mut tx, caller, &target, SourceAction::Change(stack)).await?;
+        if matches!(action, HostDecision::AdmitRelease(_)) {
+            ensure_access(
+                &mut tx,
+                caller.actor,
+                caller.administrator,
+                stack,
+                policy::ViewStackReleases::REQUIREMENT,
+            )
+            .await?;
+        }
+        images::guard(&mut tx, caller, &fresh).await?;
+    }
+    reviews::lock(&mut tx, &target, stack, &fresh.selection).await?;
+    let generation = link.generation;
+    let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM hoststacklinks l JOIN platforms p ON p.id=l.platformid
+        WHERE l.generation=$1 AND l.selectionrevision+l.membershiprevision+l.grantrevision+l.deploymentrevision+l.evidencerevision+l.policyrevision=$2
+        AND p.policyrevision=$3 AND p.status='Online' AND p.platformdescriptor->>'$type' IN ('Docker','DockerStandalone')
+        AND COALESCE(p.platformdescriptor->>'daemonId',p.platformdescriptor->>'DaemonId')=l.daemonid
+        AND ($4 OR EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=l.generation AND d.kind='Automatic'
+          AND d.revision=l.grantrevision AND d.revokedat IS NULL AND NOT d.pendingactivation))
+        AND NOT EXISTS(SELECT FROM hoststackholds h JOIN hoststackmembers m USING(generation,service,replica)
+          WHERE h.generation=l.generation AND m.retiredat IS NULL) FOR SHARE OF p)")
+        .bind(generation).bind(link.sequence).bind(target.policy_revision).bind(review.is_some())
+        .fetch_one(&mut *tx).await.map_err(storage)?;
+    if !valid {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    inventory(&mut tx, &target, &fresh).await?;
+    let ids = project
+        .instances
+        .iter()
+        .filter(|(_, m)| !m.one_off)
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    sqlx::query(
+        "UPDATE hoststackmembers SET suspended=false WHERE generation=$1 AND retiredat IS NULL
+        AND suspended AND NOT interrupted AND containerid=ANY($2) AND proof=$3",
+    )
+    .bind(generation)
+    .bind(&ids)
+    .bind(if review.is_some() {
+        "Review"
+    } else {
+        "Automatic"
+    })
+    .execute(&mut *tx)
+    .await
+    .map_err(storage)?;
+    let updated:Vec<Option<Uuid>>=sqlx::query_scalar("UPDATE containers SET stackid=$1,rowversion=rowversion+1
+        WHERE platformid=$2 AND dockercontainerid=ANY($3) AND (stackid IS NULL OR stackid=$1) RETURNING stackid")
+        .bind(stack).bind(target.platform).bind(&ids).fetch_all(&mut *tx).await.map_err(storage)?;
+    if updated.len() != ids.len() || updated.iter().any(|id| *id != Some(stack)) {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    if remember_network {
+        sqlx::query("UPDATE hoststackdecisions SET observedcontinuity=$2 WHERE generation=$1 AND kind='Automatic' AND revokedat IS NULL")
+            .bind(generation).bind(&project.continuity[..]).execute(&mut *tx).await.map_err(storage)?;
+    }
+    sqlx::query("UPDATE hoststacklinks SET lastempty=NULL,continuitylost=false,sourcesequence=sourcesequence+1 WHERE generation=$1")
+        .bind(generation).execute(&mut *tx).await.map_err(storage)?;
+    advance(&mut tx, generation).await?;
+    if let Some((caller, action)) = review {
+        authority::record(
+            &mut tx,
+            caller,
+            stack,
+            target.platform,
+            generation,
+            if matches!(action, HostDecision::AdmitRelease(_)) {
+                "SnapshotMembersApproved"
+            } else {
+                "MembersApproved"
+            },
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(storage)
+}
+
 pub(super) async fn decide(
     tx: &mut Transaction<'_, Postgres>,
     key: Protector<'_>,
-    stack: Uuid,
     target: &Target,
     source: &Capture,
     active: &[String],
@@ -210,19 +342,21 @@ pub(super) async fn decide(
         }
         sqlx::query("DELETE FROM hoststackholds WHERE generation=$1 AND service=$2 AND replica=$3 AND reason IN ('Candidate','Ambiguous','Declined')")
             .bind(generation).bind(&m.service).bind(m.replica).execute(&mut **tx).await.map_err(storage)?;
+        // Preserve unchanged, already authorized peers and their original
+        // grant. Updating suspended/grantrevision also detaches the SQL owner.
+        if active.contains(id) {
+            let previous: String = sqlx::query_scalar("SELECT sealedevidence FROM hoststackmembers WHERE generation=$1 AND containerid=$2")
+                .bind(generation).bind(id).fetch_one(&mut **tx).await.map_err(storage)?;
+            if Zeroizing::new(open(key, &previous).map_err(storage)?) == value {
+                continue;
+            }
+        }
         let result=sqlx::query("INSERT INTO hoststackmembers(generation,daemonid,containerid,service,replica,proof,sealedevidence,suspended)
-            VALUES($1,$2,$3,$4,$5,'Review',$6,false) ON CONFLICT(generation,containerid) DO UPDATE SET
-            sealedevidence=EXCLUDED.sealedevidence,proof='Review',grantrevision=NULL,suspended=false,interrupted=false
+            VALUES($1,$2,$3,$4,$5,'Review',$6,true) ON CONFLICT(generation,containerid) DO UPDATE SET
+            sealedevidence=EXCLUDED.sealedevidence,proof='Review',grantrevision=NULL,suspended=true,interrupted=false
             WHERE hoststackmembers.service=EXCLUDED.service AND hoststackmembers.replica=EXCLUDED.replica AND hoststackmembers.retiredat IS NULL")
             .bind(generation).bind(&target.daemon).bind(id).bind(&m.service).bind(m.replica).bind(sealed).execute(&mut **tx).await.map_err(database_error)?;
         if result.rows_affected() != 1 {
-            return Err(StackError::ProjectIdentityChanged);
-        }
-    }
-    if matches!(action, HostDecision::Admit | HostDecision::AdmitRelease(_)) {
-        let updated:Vec<Option<Uuid>>=sqlx::query_scalar("UPDATE containers SET stackid=$1,rowversion=rowversion+1 WHERE platformid=$2 AND dockercontainerid=ANY($3) AND (stackid IS NULL OR stackid=$1) RETURNING stackid")
-            .bind(stack).bind(target.platform).bind(&ids).fetch_all(&mut **tx).await.map_err(storage)?;
-        if updated.len() != ids.len() || updated.iter().any(|id| *id != Some(stack)) {
             return Err(StackError::ProjectIdentityChanged);
         }
     }
@@ -233,7 +367,8 @@ pub(super) async fn reconcile(
     tx: &mut Transaction<'_, Postgres>,
     key: Protector<'_>,
     check: &Observation,
-) -> Result<bool, StackError> {
+) -> Result<(bool, Option<MembershipAdmission>), StackError> {
+    let mut activate = None;
     let target = &check.target;
     let link = target
         .link
@@ -257,7 +392,7 @@ pub(super) async fn reconcile(
         if affected > 0 {
             advance(tx, generation).await?;
         }
-        return Ok(affected > 0);
+        return Ok((affected > 0, None));
     };
     let project = source
         .project
@@ -428,7 +563,7 @@ pub(super) async fn reconcile(
     }
     if !pending.is_empty() {
         let grant=sqlx::query("SELECT d.decisionid,d.revision,d.administratorid,d.sealedscope,d.observedcontinuity,l.evidencerevision,
-            NOT l.continuitylost AS continuous,COALESCE(l.lastempty>=pg_postmaster_start_time(),false) AS afterempty FROM hoststackdecisions d JOIN hoststacklinks l ON l.generation=d.generation
+            NOT l.continuitylost AS continuous,l.lastempty IS NULL AS online,COALESCE(l.lastempty>=pg_postmaster_start_time(),false) AS afterempty FROM hoststackdecisions d JOIN hoststacklinks l ON l.generation=d.generation
             WHERE l.generation=$1 AND d.kind='Automatic' AND NOT d.pendingactivation AND d.revokedat IS NULL AND l.grantrevision=d.revision AND NOT l.requiresreview
             AND NOT EXISTS(SELECT FROM hoststackattempts a WHERE a.generation=$1 AND a.settledat IS NULL)
             AND NOT EXISTS(SELECT FROM hoststackholds h WHERE h.generation=$1 AND h.reason<>'Candidate')")
@@ -491,12 +626,17 @@ pub(super) async fn reconcile(
                     .try_get::<Option<Vec<u8>>, _>("observedcontinuity")
                     .map_err(storage)?
                     .is_some_and(|prior| prior.as_slice() == project.continuity);
+            // A continuous online recreation can retain the exact approved
+            // network without a named volume. An observed empty interval
+            // always requires the stronger durable storage witness.
+            let online = grant.try_get::<bool, _>("online").map_err(storage)?;
             let turnover = grant.try_get::<bool, _>("continuous").map_err(storage)?
                 && approved.project.as_ref().is_some_and(|prior| {
-                    prior.volume_identity.is_some()
+                    prior.boot == project.boot
                         && prior.volume_identity == project.volume_identity
-                        && (after_empty
-                            || ((witnessed || prior.continuity == project.continuity)
+                        && ((after_empty && prior.volume_identity.is_some())
+                            || (online
+                                && (witnessed || prior.continuity == project.continuity)
                                 && approved
                                     .model
                                     .as_ref()
@@ -536,17 +676,7 @@ pub(super) async fn reconcile(
                                 .is_some_and(|s| s == *expected);
                         }
                         if stable {
-                            sqlx::query("UPDATE hoststacklinks SET lastempty=NULL,continuitylost=false WHERE generation=$1")
-                                .bind(generation).execute(&mut **tx).await.map_err(storage)?;
-                            if after_empty && action.bounds().1 {
-                                let accepted = sqlx::query("UPDATE hoststackdecisions SET observedcontinuity=$3
-                                   WHERE generation=$1 AND kind='Automatic' AND revision=$2 AND revokedat IS NULL")
-                                    .bind(generation).bind(revision).bind(&project.continuity[..])
-                                    .execute(&mut **tx).await.map_err(storage)?;
-                                if accepted.rows_affected() != 1 {
-                                    return Err(StackError::ProjectIdentityChanged);
-                                }
-                            }
+                            activate = Some(after_empty && action.bounds().1);
                             automatic = Some(revision);
                         }
                     }
@@ -593,14 +723,9 @@ pub(super) async fn reconcile(
             let sealed = seal(key, &value).map_err(storage)?;
             if let Some(revision) = automatic {
                 sqlx::query("INSERT INTO hoststackmembers(generation,daemonid,containerid,service,replica,proof,grantrevision,sealedevidence,suspended)
-                   VALUES($1,$2,$3,$4,$5,'Automatic',$6,$7,false)")
+                   VALUES($1,$2,$3,$4,$5,'Automatic',$6,$7,true)")
                     .bind(generation).bind(&target.daemon).bind(id).bind(&m.service).bind(m.replica).bind(revision).bind(sealed)
                     .execute(&mut **tx).await.map_err(database_error)?;
-                let updated:Option<Uuid>=sqlx::query_scalar("UPDATE containers SET stackid=$1,rowversion=rowversion+1 WHERE platformid=$2 AND dockercontainerid=$3 AND stackid IS NULL RETURNING stackid")
-                    .bind(check.stack).bind(target.platform).bind(id).fetch_one(&mut **tx).await.map_err(storage)?;
-                if updated != Some(check.stack) {
-                    return Err(StackError::ProjectIdentityChanged);
-                }
                 sqlx::query("DELETE FROM hoststackholds WHERE generation=$1 AND reason='Candidate' AND containerid=$2")
                     .bind(generation).bind(id).execute(&mut **tx).await.map_err(storage)?;
                 changed = true;
@@ -625,7 +750,13 @@ pub(super) async fn reconcile(
     if changed {
         advance(tx, generation).await?;
     }
-    Ok(changed)
+    let reservation = match activate {
+        Some(remember) => {
+            Some(reservation(tx, check.stack, target.clone(), source, None, remember).await?)
+        }
+        None => None,
+    };
+    Ok((changed, reservation))
 }
 
 async fn advance(tx: &mut Transaction<'_, Postgres>, generation: Uuid) -> Result<(), StackError> {

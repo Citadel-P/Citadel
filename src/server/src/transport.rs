@@ -1,4 +1,6 @@
 pub mod edge_handshake;
+mod local_http;
+pub use local_http::DockerLoopback;
 
 use crate::{
     Readiness,
@@ -386,6 +388,7 @@ async fn security_middleware(
                     || path.ends_with("/host-stack-roots")
                     || path.ends_with("/host-stack-projects"))))
         && !trusted_browser_origin(&state.transport, &request)
+        && !local_http::same_loopback_origin(&state.transport, request.headers())
     {
         return problem(
             StatusCode::FORBIDDEN,
@@ -548,6 +551,12 @@ fn trusted_browser_origin(transport: &TransportConfig, request: &Request<Body>) 
                 .cors_origins
                 .iter()
                 .any(|allowed| allowed == origin))
+}
+
+pub(crate) fn has_forwarding_headers(headers: &HeaderMap) -> bool {
+    headers
+        .keys()
+        .any(|name| name == "forwarded" || name.as_str().starts_with("x-forwarded-"))
 }
 
 fn trusted_forwarding(transport: &TransportConfig, request: &Request<Body>) -> bool {
@@ -1544,6 +1553,93 @@ mod tests {
             openapi_enabled: false,
             static_root: None,
         }
+    }
+
+    #[tokio::test]
+    async fn host_projects_accept_same_origin_loopback_aliases_on_the_public_port() {
+        let readiness = Arc::new(Readiness::default());
+        readiness.set(true, true);
+        readiness.set_setup(true);
+        let path = "/api/v1/platforms/fixture/host-stack-projects";
+        let mut transport = fixture_transport();
+        transport.public_url = "http://localhost:18000".parse().unwrap();
+        transport.allowed_hosts = vec!["localhost".into(), "127.0.0.1".into()];
+        transport.cors_origins = vec!["http://localhost:5173".into()];
+        let app = secure_router(
+            Router::new().route(
+                path,
+                axum::routing::post(|| async { StatusCode::NO_CONTENT }),
+            ),
+            &transport,
+            readiness,
+        )
+        .unwrap();
+        let alias = "127.0.0.1:18000";
+        let origin = "http://127.0.0.1:18000";
+        for (host, source, expected) in [
+            (alias, origin, StatusCode::NO_CONTENT),
+            (
+                "localhost:18000",
+                "http://localhost:5173",
+                StatusCode::NO_CONTENT,
+            ),
+            ("localhost:18000", origin, StatusCode::FORBIDDEN),
+            (alias, "http://127.0.0.1:5173", StatusCode::FORBIDDEN),
+            (
+                "127.0.0.1:5173",
+                "http://127.0.0.1:5173",
+                StatusCode::FORBIDDEN,
+            ),
+            (alias, "https://127.0.0.1:18000", StatusCode::FORBIDDEN),
+            (
+                "example.test:18000",
+                "http://example.test:18000",
+                StatusCode::FORBIDDEN,
+            ),
+            ("[::1]:18000", "http://[::1]:18000", StatusCode::BAD_REQUEST),
+        ] {
+            let request = Request::post(path)
+                .header(HOST, host)
+                .header("Origin", source);
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{host} from {source}");
+        }
+        for (header, value) in [
+            ("Origin", origin),
+            ("Host", alias),
+            ("Forwarded", "proto=http"),
+        ] {
+            let request = Request::post(path)
+                .header(HOST, alias)
+                .header("Origin", origin)
+                .header(header, value);
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{header}");
+        }
+        transport.mode = TransportMode::ReverseProxy;
+        let request = Request::post(path)
+            .header(HOST, alias)
+            .header("Origin", origin)
+            .body(Body::empty())
+            .unwrap();
+        assert!(!local_http::same_loopback_origin(
+            &transport,
+            request.headers()
+        ));
+        transport.mode = TransportMode::Disabled;
+        transport.public_url = "http://example.test:18000".parse().unwrap();
+        assert!(!local_http::same_loopback_origin(
+            &transport,
+            request.headers()
+        ));
     }
 
     #[tokio::test]

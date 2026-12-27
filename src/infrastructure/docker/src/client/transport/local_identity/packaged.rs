@@ -1,7 +1,7 @@
 //! Packaged executors cannot see dockerd's PID in their PID namespace.
 //! Correlate the trusted socket bind with the kernel's hostname mount, the
 //! Docker inspection of this container and its PID in the host procfs.
-use super::super::{ApiVersion, DockerEndpoint, DockerError, DockerVersion};
+use super::super::{ApiVersion, DockerClient, DockerEndpoint, DockerError, DockerVersion};
 use super::connection::{denied, object};
 use super::inventory::{Sender, get, info, rejected, vacant};
 use hyper::client::conn::http1;
@@ -104,6 +104,36 @@ fn one<'a>(table: &'a [LocalMount], path: &Path) -> io::Result<&'a LocalMount> {
     }
     Ok(result)
 }
+
+// A source can live on its own filesystem (such as /home or /mnt/storage).
+// A bind of a subtree, or a second name for the same filesystem, cannot
+// establish that the configured path is outside protected host storage.
+fn source_mount<'a>(table: &'a [LocalMount], host: &Path) -> io::Result<&'a LocalMount> {
+    let mount = table
+        .iter()
+        .filter(|m| host.starts_with(&m.path))
+        .max_by_key(|m| m.path.components().count())
+        .ok_or_else(denied)?;
+    if mount.root != Path::new("/")
+        || table.iter().any(|other| {
+            other.id != mount.id
+                && (other.path == mount.path
+                    || (other.device == mount.device && other.root == mount.root))
+        })
+    {
+        return Err(denied());
+    }
+    Ok(mount)
+}
+
+fn verify_mount_id(file: &std::fs::File, mount: &LocalMount) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let fields = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()))?;
+    if process_field(&fields, "mnt_id:").and_then(|id| id.parse().ok()) != Some(mount.id) {
+        return Err(denied());
+    }
+    Ok(())
+}
 fn installed_id(table: &[LocalMount]) -> io::Result<String> {
     let mut found = None;
     for file in ["hostname", "hosts", "resolv.conf"] {
@@ -194,10 +224,44 @@ impl PackagedDaemon {
         Ok(current.id)
     }
 
-    pub(crate) fn mapping(&self, host: &Path, executor: &Path, write: bool) -> io::Result<String> {
-        let host_mount = Self::host_tree(host, Path::new("/"), Path::new("/host"))?;
+    pub(crate) fn verify_native_source(host: &Path, file: &std::fs::File) -> io::Result<()> {
+        let mounts = mount_table("/proc/self/mountinfo")?;
+        verify_mount_id(file, source_mount(&mounts, host)?)
+    }
+
+    pub(crate) fn mapping(
+        &self,
+        host: &Path,
+        executor: &Path,
+        write: bool,
+        covered: &std::fs::File,
+    ) -> io::Result<String> {
+        // The inventory excludes this executor. Protect its other mounts
+        // (including Core data) independently of the project projection.
+        if self.inspection.mounts.iter().any(|m| {
+            m.source.is_absolute()
+                && m.destination != Path::new("/host")
+                && m.destination != executor
+                && (host.starts_with(&m.source) || m.source.starts_with(host))
+        }) {
+            return Err(denied());
+        }
+        let host_mounts = mount_table("/host/proc/1/mountinfo")?;
+        let current = source_mount(&host_mounts, host)?;
+        let boundary =
+            Path::new("/host").join(current.path.strip_prefix("/").map_err(|_| denied())?);
+        let root = one(&self.mounts, &boundary)?;
+        verify_mount_id(covered, root)?;
+        if !root.ro
+            || root.device != current.device
+            || root.root != current.root
+            || host_mounts
+                .iter()
+                .any(|m| m.path != host && m.path.starts_with(host))
+        {
+            return Err(denied());
+        }
         let mapped = Path::new("/host").join(host.strip_prefix("/").map_err(|_| denied())?);
-        let root = one(&self.mounts, Path::new("/host"))?;
         let mapped_mount = if executor == mapped {
             if write {
                 return Err(denied());
@@ -217,7 +281,11 @@ impl PackagedDaemon {
                 return Err(denied());
             }
             let installed = one(&self.mounts, executor)?;
-            if installed.ro == write || installed.device != root.device || installed.root != host {
+            let relative = host.strip_prefix(&current.path).map_err(|_| denied())?;
+            if installed.ro == write
+                || installed.device != root.device
+                || installed.root != current.root.join(relative)
+            {
                 return Err(denied());
             }
             installed
@@ -225,8 +293,8 @@ impl PackagedDaemon {
         // Conservatively reject overmounts of the source tree. An approved
         // data mount needs its own independent proof.
         if self.mounts.iter().any(|m| {
-            (m.path.starts_with("/host")
-                && m.path != Path::new("/host")
+            (m.path.starts_with(&boundary)
+                && m.path != boundary
                 && (mapped.starts_with(&m.path) || m.path.starts_with(&mapped)))
                 || (m.path != executor && m.path.starts_with(executor))
         }) || object(&mapped)? != object(executor)?
@@ -234,7 +302,7 @@ impl PackagedDaemon {
             return Err(denied());
         }
         self.inspection
-            .installation(host_mount, root, mapped_mount, &self.data_root)
+            .installation(current.id, root, mapped_mount, &self.data_root)
     }
 }
 
@@ -373,6 +441,42 @@ async fn inspect(
     }
     Ok(value)
 }
+
+impl DockerClient {
+    /// A loopback-only Docker publication can present the host gateway
+    /// as the socket peer. Check this executor's current bindings every time.
+    pub async fn is_loopback_publication(
+        &self,
+        listen_port: u16,
+        public_port: u16,
+        peer: std::net::IpAddr,
+    ) -> bool {
+        let DockerEndpoint::Unix(path) = self.endpoint() else {
+            return false;
+        };
+        let Ok(mounts) = mount_table("/proc/self/mountinfo") else {
+            return false;
+        };
+        let Ok(id) = installed_id(&mounts) else {
+            return false;
+        };
+        let Ok(original) = socket(path, &mounts) else {
+            return false;
+        };
+        let Ok(container) = self.inspect_container_document(&id).await else {
+            return false;
+        };
+        socket(path, &mounts).ok() == Some(original)
+            && super::networking::matches_publication(
+                &container,
+                &id,
+                listen_port,
+                public_port,
+                peer,
+            )
+    }
+}
+
 impl DockerEndpoint {
     pub(crate) async fn verify_packaged_daemon(
         &self,

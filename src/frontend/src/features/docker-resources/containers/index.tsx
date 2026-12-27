@@ -17,7 +17,11 @@ import { isUnmanagedContainer } from '@/lib/utils';
 import { countSelectedContainers, filterVisibleContainers } from './selection';
 
 const EMPTY_CONTAINERS: never[] = [];
-const standaloneContainerActions = [ContainerGroupActions.adopt, ContainerGroupActions.importStack];
+const standaloneContainerActions = [
+  ContainerGroupActions.adopt,
+  ContainerGroupActions.openStack,
+  ContainerGroupActions.importStack,
+];
 const groupedContainerActions = Object.values(ContainerGroupActions).filter(
   (action) => !standaloneContainerActions.includes(action),
 );

@@ -4,6 +4,14 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+/// Actor-specific navigation is never evidence of container ownership.
+#[derive(Default)]
+pub struct ContainerOwners {
+    pub names: BTreeMap<Uuid, Vec<String>>,
+    pub project_stacks: BTreeMap<Uuid, Uuid>,
+    pub importable: std::collections::BTreeSet<Uuid>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkloadStatusCounts {

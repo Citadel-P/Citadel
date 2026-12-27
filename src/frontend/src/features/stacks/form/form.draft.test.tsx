@@ -10,7 +10,14 @@ import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
 const live = { version: 12, loading: false, saving: false };
-const reader = { active: false, reveal: false, rootErrorStatus: 0 };
+const reader = {
+  active: false,
+  reveal: false,
+  rootErrorStatus: 0,
+  rootErrorType: '',
+  emptyRoots: false,
+  metadataOnly: false,
+};
 const retryRoots = vi.hoisted(() => vi.fn());
 const savePrivate = vi.hoisted(() => vi.fn());
 
@@ -72,7 +79,19 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
           },
         ],
       },
-      getHostStackRoots: [{ id: 'apps', canLink: true, canEdit: false, canDeploy: false }],
+      getHostStackRoots: reader.emptyRoots
+        ? []
+        : [
+            {
+              id: 'apps',
+              requiresSecureConnection: reader.metadataOnly,
+              canLink: !reader.metadataOnly,
+              canEdit: false,
+              canDeploy: false,
+              writable: false,
+              canRender: true,
+            },
+          ],
       listBuildProjects: { projects: [] },
       lookup: [],
     };
@@ -84,7 +103,10 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
       isError: key === 'getHostStackRoots' && reader.rootErrorStatus !== 0,
       error:
         key === 'getHostStackRoots' && reader.rootErrorStatus
-          ? { status: reader.rootErrorStatus, error: { detail: 'Check the Local Docker socket.' } }
+          ? {
+              status: reader.rootErrorStatus,
+              error: { type: reader.rootErrorType, detail: 'Check the Local Docker socket.' },
+            }
           : null,
     };
   },
@@ -735,6 +757,84 @@ it.each([false, true])('lets a reader browse configs with Reveal permission %s',
   }
 });
 
+it('explains setup on an empty platform without locking the user into Host files', async () => {
+  reader.emptyRoots = true;
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    const picker = () => screen.getByRole('combobox', { name: 'Stack Source' });
+    await user.click(picker());
+    const option = screen.getByRole('option', { name: /Host files/ });
+    expect(option).toHaveTextContent('Setup required');
+    await user.click(option);
+    expect(screen.queryByLabelText('Project directory')).toBeNull();
+    await user.click(screen.getByText('View setup instructions'));
+    expect(screen.getByText(/CITADEL_STACK_HOST_ROOTS=/)).toHaveTextContent('/host/opt/stacks');
+    await user.click(screen.getByRole('button', { name: 'Native Core' }));
+    expect(screen.getByText(/CITADEL_STACK_HOST_ROOTS=/)).toHaveTextContent('"executorPath":"/opt/stacks"');
+    retryRoots.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(retryRoots).toHaveBeenCalledOnce();
+    await user.click(picker());
+    await user.click(screen.getByRole('option', { name: /Web Editor/ }));
+    expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
+    expect(screen.queryByText('View setup instructions')).toBeNull();
+  } finally {
+    reader.emptyRoots = false;
+  }
+});
+
+it('keeps Host setup and Web Editor available when HTTP permits only directory discovery', async () => {
+  reader.metadataOnly = true;
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    const picker = () => screen.getByRole('combobox', { name: 'Stack Source' });
+    await user.click(picker());
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    expect(screen.getByText('apps', { selector: 'li code' })).toBeVisible();
+    expect(screen.getByText('Connect locally or use HTTPS to link files')).toBeVisible();
+    expect(screen.getByText('View setup instructions')).toBeVisible();
+    expect(screen.queryByLabelText('Project directory')).toBeNull();
+    await user.click(picker());
+    await user.click(screen.getByRole('option', { name: /Web Editor/ }));
+    expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
+  } finally {
+    reader.metadataOnly = false;
+  }
+});
+
+it('distinguishes a secure connection requirement from missing permissions', async () => {
+  reader.rootErrorStatus = 403;
+  reader.rootErrorType = 'secure_connection_required';
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    expect(screen.getByText('Secure connection required')).toBeVisible();
+    expect(screen.queryByText('Check the Local Docker socket.')).toBeNull();
+    expect(screen.queryByText('View setup instructions')).toBeNull();
+    expect(screen.queryByLabelText('Project directory')).toBeNull();
+  } finally {
+    reader.rootErrorStatus = 0;
+    reader.rootErrorType = '';
+  }
+});
+
+it('shows why Host files are disabled for Swarm', async () => {
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Production Swarm/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  const option = screen.getByRole('option', { name: /Host files/ });
+  expect(option).toHaveTextContent('Unsupported platform');
+  expect(option).toHaveAttribute('aria-disabled', 'true');
+});
+
 it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', async (status) => {
   reader.rootErrorStatus = status;
   try {
@@ -754,7 +854,14 @@ it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', asy
       expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
     }
     await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
-    expect(screen.queryByRole('option', { name: /Host/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    if (status === 403) {
+      expect(screen.getByText('Insufficient permissions')).toBeVisible();
+      expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
+      expect(screen.queryByText('View setup instructions')).not.toBeInTheDocument();
+    }
+    expect(screen.queryByLabelText('Project directory')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Stack Source' })).toBeEnabled();
   } finally {
     reader.rootErrorStatus = 0;
   }

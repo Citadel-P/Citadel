@@ -25,6 +25,8 @@ pub(crate) enum ApiError {
     Unauthenticated,
     #[error("the authenticated principal is not allowed to perform this operation")]
     Forbidden,
+    #[error("a secure connection is required")]
+    SecureConnectionRequired,
     #[error("Citadel setup is required")]
     SetupRequired,
     #[error("Citadel setup is already complete")]
@@ -154,6 +156,12 @@ fn render_error(error: ApiError, request_id: String) -> Response {
             "forbidden",
             "Forbidden",
             "The authenticated principal is not allowed to perform this operation.".to_owned(),
+        ),
+        ApiError::SecureConnectionRequired => (
+            StatusCode::FORBIDDEN,
+            "secure_connection_required",
+            "Secure connection required",
+            "Use HTTPS or open Citadel on localhost. For Docker, publish the Core port on localhost only.".to_owned(),
         ),
         ApiError::SetupRequired => (
             StatusCode::CONFLICT,

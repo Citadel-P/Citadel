@@ -6,6 +6,53 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[tokio::test]
+#[ignore = "only run by the diskless CLI comparison guest"]
+async fn compare_native_compose_mirror() {
+    use sha2::{Digest, Sha256};
+    use std::path::Path;
+    use zeroize::Zeroizing;
+    assert!(Path::new("/run/citadel-disposable-guest").is_file());
+    assert_eq!(
+        std::env::var("DOCKER_HOST").unwrap(),
+        "unix:///run/docker.sock"
+    );
+    let selection: HostSpec =
+        serde_json::from_str(&std::env::var("CITADEL_TEST_SELECTION").unwrap()).unwrap();
+    selection.validate().unwrap();
+    // Compare the offline mirror on the original guest files. The installed
+    // executor alone verifies Docker identity, ownership and live mounts.
+    let cancel = CancellationToken::new();
+    let token = cancel.clone();
+    let (source, host) = tokio::task::spawn_blocking(move || {
+        let roots = super::roots::Roots::load(Path::new("/var/lib/docker"), vec![], None).unwrap();
+        let root = roots.get(&selection.root_id).unwrap();
+        let source = root.capture(&selection, None, &token).unwrap();
+        let host = root.host_path.join(&selection.project_directory);
+        (source, host)
+    })
+    .await
+    .unwrap();
+    let (_mirror, model, rendered) = super::compose::prepare(&source, &host, &cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    let native: serde_json::Value =
+        serde_json::from_slice(&Zeroizing::new(std::fs::read("/run/native-model").unwrap()))
+            .unwrap();
+    let encoded = Zeroizing::new(serde_json::to_vec(&native).unwrap());
+    // Never print private model or hash values, including on failure.
+    assert!(rendered == native);
+    assert!(model.digest == <[u8; 32]>::from(Sha256::digest(encoded.as_slice())));
+    let hashes = Zeroizing::new(std::fs::read_to_string("/run/native-hash").unwrap());
+    let mut services = model.services;
+    for line in hashes.lines() {
+        let (name, hash) = line.split_once(' ').unwrap();
+        assert!(services.remove(name).is_some_and(|s| s.config_hash == hash));
+    }
+    assert!(services.is_empty());
+}
+
 fn fixture() -> (tempfile::TempDir, Root, HostSpec) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path();
@@ -99,6 +146,43 @@ fn rejects_special_files_parser_ambiguity_and_inactive_unsafe_fields() {
         root.capture(&spec, None, &CancellationToken::new())
             .is_err()
     );
+}
+
+#[test]
+fn service_inputs_respect_winning_raw_format_and_literal_dollars() {
+    let (temp, root, spec) = fixture();
+    let dir = temp.path().join("photos/deploy");
+    let capture = |field: &str, text: &str| {
+        fs::write(
+            dir.join("compose.yaml"),
+            format!("services: {{web: {{image: x, {field}}}}}"),
+        )
+        .unwrap();
+        fs::write(dir.join("service.env"), text).unwrap();
+        root.capture(&spec, None, &CancellationToken::new()).is_ok()
+    };
+    for name in ["PATH", "PWD", "HOME", "DOCKER_HOST"] {
+        let implicit = format!("TOOL=${{{name}}}");
+        for field in ["env_file: service.env", "label_file: service.env"] {
+            assert!(!capture(field, &implicit));
+            assert!(!capture(field, name));
+            assert!(!capture(
+                field,
+                &format!("TOOL=\"first\nKEY='${name}'\nlast\"")
+            ));
+            assert!(!capture(field, &format!("TOOL=\"${name}\"")));
+            assert!(capture(field, &format!("TOOL='${name}'")));
+            assert!(capture(field, &format!("TOOL=$${name}")));
+        }
+        assert!(capture(
+            "env_file: [{path: service.env, format: raw}]",
+            &implicit
+        ));
+        assert!(!capture(
+            "env_file: [{path: service.env, format: raw}, service.env]",
+            &implicit
+        ));
+    }
 }
 
 #[test]

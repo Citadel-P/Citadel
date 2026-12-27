@@ -15,10 +15,10 @@ const open = async () => {
   return view;
 };
 const page = await open();
-const login = async target => {
+const login = async (target, reader = false) => {
   await target.goto('/stacks');
-  await target.getByLabel('Email address or username').fill('admin@example.test');
-  await target.getByLabel('Password', { exact: true }).fill((await readFile(secret, 'utf8')).trim());
+  await target.getByLabel('Email address or username').fill(reader ? 'reader@example.test' : 'admin@example.test');
+  await target.getByLabel('Password', { exact: true }).fill((await readFile(reader ? secret.replace(/browser-password$/, 'browser-reader') : secret, 'utf8')).trim());
   await target.getByRole('button', { name: 'Sign in', exact: true }).click();
 };
 const edit = async (target, value) => {
@@ -84,7 +84,7 @@ const services = async () => {
 };
 const choose = async () => {
   await select('Select a value...');
-  await select('Host');
+  await select('Host files');
   await click('Find projects');
   await select('photos');
 };
@@ -150,18 +150,34 @@ try {
   console.log('Browser stale review, retained draft, compare and revoked session passed');
   await deploy(3);
   await visible('1 pending container reviews');
-  // The replacement reuses the display name but has no Stack access yet.
-  // Wait for live worker evidence before making the negative assertions.
-  await tab('Services');
-  await visible('family_photos-worker-1');
-  await expect(page.getByText('family_photos-web-1', {exact:true})).toHaveCount(0);
-  const stackView = page.getByRole('combobox', {name:'Stack view'});
+  // Only Stack rights. The replacement reuses the display name but has
+  // no Stack access. Wait for worker evidence before each negative check.
+  const reader = await open();
+  await login(reader, true);
+  await reader.getByText('family_photos', {exact:true}).first().waitFor();
+  await reader.goto(page.url());
+  await reader.getByRole('tab', {name:'Services', exact:true}).click();
+  const workerName = reader.getByText('family_photos-worker-1', {exact:true}).first();
+  const webNames = reader.getByText('family_photos-web-1', {exact:true});
+  await expect(workerName).toBeVisible();
+  await expect(webNames).toHaveCount(0);
+  const stackView = reader.getByRole('combobox', {name:'Stack view'});
   if ((await stackView.textContent()) !== 'Logs') {
     await stackView.click();
-    await page.getByRole('option', {name:'Logs',exact:true}).click();
+    await reader.getByRole('option', {name:'Logs',exact:true}).click();
   }
-  await expect(page.getByText('verified-guest-log-worker', {exact:false}).first()).toBeVisible({timeout:20000});
-  await expect(page.getByText('verified-guest-log-web', {exact:false})).toHaveCount(0);
+  await expect(reader.getByText('verified-guest-log-worker', {exact:false}).first()).toBeVisible({timeout:20000});
+  await expect(reader.getByText('verified-guest-log-web', {exact:false})).toHaveCount(0);
+  await stackView.click();
+  await reader.getByRole('option', {name:'Terminal',exact:true}).click();
+  await expect(workerName).toBeVisible();
+  await expect(webNames).toHaveCount(0);
+  await reader.getByRole('combobox').filter({ hasText: 'bash' }).click();
+  await reader.getByRole('option', {name:'sh',exact:true}).click();
+  await reader.getByRole('button', {name:'Connect',exact:true}).click();
+  await expect(reader.getByRole('button', {name:'Disconnect',exact:true})).toBeVisible({timeout:15000});
+  await reader.close();
+  await page.bringToFront();
   console.log('Browser held same-name replacement and discarded old logs while worker remained accessible passed');
   await tab('Config');
   await approve('Review current IDs', 'Admit');
@@ -189,6 +205,18 @@ try {
   await visible('No stacks yet');
   console.log('Browser save, update, mobile rollback and stop managing passed');
   await page.setViewportSize({ width: 1360, height: 900 });
+  await button('Add Stack').first().click();
+  await select('Select Platform');
+  await select(platform);
+  await choose();
+  await page.getByPlaceholder('stack-name').fill('family_photos');
+  await page.getByPlaceholder('family_photos').fill('family_photos');
+  await click('Review selection');
+  await click('Import Stack');
+  await expect(page.getByLabel('Compose project name')).toHaveValue('family_photos');
+  await click('Use selection');
+  await expect(button('Import Project')).toBeEnabled();
+  console.log('Browser occupied Add Stack preserved the Host selection and offered import passed');
   await page.goto('/platforms');
   await page.getByRole('link', { name: platform, exact: true }).click();
   await expect(page).toHaveURL(/\/platforms\/edit\/[0-9a-f-]{36}(?:#.*)?$/);

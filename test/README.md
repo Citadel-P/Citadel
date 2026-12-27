@@ -306,11 +306,24 @@ bash test/scripts/test-host-stack-source.sh --probes
 ```
 
 The probes build the executor integration test from this checkout and run
-fourteen cold invocations in a separate guest. The fixture checks discovery
+one native and nineteen packaged checks in a separate guest. The fixture
+checks multiple configured directories, read-only defaults, writable disk
+projections, alias rejection and Apply and rollback with home directory
+data mounts. It also checks discovery
 with the plugin removed, live nested mounts, disk loss behind a private bind
 and a competing system workload. The full suite includes these
 checks, four HTTP journeys, four CLI fixtures in each journey and four
-browser journeys. Mixed managed and Host actions must fail without writes.
+browser journeys. In each guest, the CLI fixtures use the Docker library's
+offline preparation code on the original project files, under the executor's
+UID. They compare the private rendered JSON, model digest and every service
+hash with an independent native invocation. The live executor separately
+verifies identity and mounts during import and Apply. The
+[review cases](scripts/host-stack-review.sh) use a disposable PostgreSQL
+sequence to pause permit delivery and settlement. They replace real
+containers under Strict and Automatic, wait for the conflicting inventory,
+then release the transaction or force a transient storage failure. No
+test hook is installed in the product. Mixed managed and Host actions
+must fail without writes.
 The offline fixture replaces all containers and the default network during
 a real Core or Agent disconnect. The same names and retained data cannot
 restore membership. Failure to find a required result fails the suite.

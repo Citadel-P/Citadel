@@ -115,7 +115,7 @@ impl HostExecutor {
                     observed
                         .instances
                         .retain(|id, _| batch.members.contains_key(id));
-                    Ok((observed, root.storage(&endpoint)?))
+                    Ok((observed, root.storage(&endpoint, &evidence)?))
                 },
             )
             .await?;

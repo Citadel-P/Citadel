@@ -62,7 +62,14 @@ pub(super) async fn references(
         .await
         .map_err(storage)?
         .ok_or_else(stale)?;
-    if rows.len() != names.len() && model.requires_bindings {
+    if model.requires_bindings
+        && (model.required_bindings.is_empty()
+            || model.required_bindings.iter().any(|name| {
+                !rows
+                    .iter()
+                    .any(|row| row.try_get::<&str, _>("name").ok() == Some(name.as_str()))
+            }))
+    {
         return Err(StackError::Conflict(
             "Provide a reviewed binding for every required service environment destination.".into(),
         ));
@@ -240,6 +247,35 @@ pub(super) async fn snapshot(
     let source = protected_release(&mut tx, store, &target, stack, release).await?;
     tx.commit().await.map_err(storage)?;
     Ok(source)
+}
+
+// The source in a release is pre-launch. Only the authenticated completion
+// records the effective running contract after bindings and Compose defaults.
+type CompletedJournal = (Uuid, Uuid, Uuid, Uuid, Capture, String, String, HostProject);
+
+pub(super) async fn confirmed_project(
+    tx: &mut Transaction<'_, Postgres>,
+    key: Protector<'_>,
+    generation: Uuid,
+    release: Uuid,
+) -> Result<HostProject, StackError> {
+    let (attempt, fence, permit, sealed): (Uuid, Uuid, Uuid, String) = sqlx::query_as(
+        "SELECT a.id,a.claimfence,a.permitid,a.sealedjournal FROM hoststacksnapshots h
+         JOIN hoststackattempts a ON a.id=h.attemptid AND h.generation=a.generation
+         WHERE h.generation=$1 AND h.releaseid=$2 AND a.decision='Confirmed' AND a.commandoutcome='Succeeded'
+          AND a.verification='Verified' AND a.settledat IS NOT NULL AND a.permitusedat IS NOT NULL FOR SHARE OF h,a")
+        .bind(generation).bind(release).fetch_optional(&mut **tx).await.map_err(storage)?.ok_or_else(stale)?;
+    let bytes = Zeroizing::new(open(key, &sealed).map_err(|_| stale())?);
+    let (id, owner, claim, issued, _, command, verification, project): CompletedJournal =
+        serde_json::from_str(&bytes).map_err(|_| stale())?;
+    if (attempt, generation, fence, permit) != (id, owner, claim, issued)
+        || command != "Succeeded"
+        || verification != "Verified"
+        || !project.storage_breaks.is_empty()
+    {
+        return Err(stale());
+    }
+    Ok(project)
 }
 
 async fn protected_release(
@@ -658,6 +694,13 @@ pub(super) async fn permit(
         RETURNING floor(extract(epoch from a.permitexpiresat))::bigint")
         .bind(claim.id).bind(claim.fence).bind(id).bind(claim.request.stack).bind(claim.version).bind(claim.request.purpose()).bind(claim.source.project.as_ref().ok_or_else(stale)?.boot)
         .fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(stale)?;
+    sqlx::query("INSERT INTO hoststackwatches(attemptid,daemonid,project) VALUES($1,$2,$3)")
+        .bind(claim.id)
+        .bind(&claim.target.daemon)
+        .bind(claim.source.selection.project_name())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(DeployPermit {
         id,
@@ -679,61 +722,18 @@ pub(super) async fn settle(
     let stack = request.stack;
     let key = store.protector.as_deref();
     let generation = target.link.as_ref().ok_or_else(stale)?.generation;
-    let authorized = match recheck(&mut tx, claim.caller, target, action(request)).await {
-        Ok(()) => true,
-        Err(
-            StackError::Forbidden
-            | StackError::ProjectIdentityChanged
-            | StackError::NotFound
-            | StackError::Conflict(_),
-        ) => false,
-        Err(e) => return Err(e),
-    };
+    // Lock just this receipt first. Holding a Platform or Stack lock
+    // while waiting for the decision write can block the very inventory
+    // transactions that must be able to report a second turnover.
     let row=sqlx::query("SELECT a.sealedjournal,a.sealedevidence,a.permitusedat IS NOT NULL dispatched,
-        a.decision,a.permitid,l.sealedgraph,l.sealedapplied,l.sealedbaseline,l.desiredselection,
-        (s.rowversion=$5 AND NOT l.requiresreview AND
-         (a.membershiprevision,a.grantrevision,a.deploymentrevision)=(l.membershiprevision,l.grantrevision,l.deploymentrevision)
-         AND EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=l.generation AND d.kind='Deployment' AND d.revision=l.deploymentrevision AND d.revokedat IS NULL)
-         AND NOT EXISTS(SELECT FROM hoststackholds WHERE generation=l.generation)) eligible
-        FROM hoststackattempts a JOIN hoststacklinks l ON a.generation=l.generation JOIN stacks s ON s.id=l.stackid
-        WHERE a.id=$1 AND a.claimfence=$2 AND a.generation=$3 AND s.id=$4 AND a.actorid=$6 AND a.credentialid=$7 AND a.operationkey=$8 AND a.purpose=$9
-        FOR UPDATE OF a,s,l")
-        .bind(claim.id).bind(claim.fence).bind(generation).bind(stack).bind(claim.version).bind(claim.caller.actor.value())
-        .bind(claim.caller.credential).bind(request.operation).bind(request.purpose()).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(stale)?;
+        a.decision,a.permitid FROM hoststackattempts a JOIN hoststacklinks l ON a.generation=l.generation
+        WHERE a.id=$1 AND a.claimfence=$2 AND a.generation=$3 AND l.stackid=$4
+          AND a.actorid=$5 AND a.credentialid=$6 AND a.operationkey=$7 AND a.purpose=$8
+        FOR UPDATE OF a")
+        .bind(claim.id).bind(claim.fence).bind(generation).bind(stack).bind(claim.caller.actor.value())
+        .bind(claim.caller.credential).bind(request.operation).bind(request.purpose())
+        .fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(stale)?;
     let dispatched: bool = row.try_get("dispatched").map_err(storage)?;
-    let eligible: bool = row.try_get("eligible").map_err(storage)?;
-    let mut applied_bindings = None;
-    let eligible = eligible
-        && authorized
-        && match check_rollback(&mut tx, store, target, request, &claim.source).await {
-            Ok(()) => true,
-            Err(StackError::ProjectIdentityChanged | StackError::Conflict(_)) => false,
-            Err(error) => return Err(error),
-        }
-        && {
-            match references(&mut tx, claim.caller, stack, &claim.source).await {
-                Ok((links, evidence, baseline)) => {
-                    applied_bindings = baseline;
-                    links == claim.links
-                        && evidence == claim.binding_evidence
-                        && match images::guard(&mut tx, claim.caller, &claim.source).await {
-                            Ok(current) => current == claim.registry,
-                            Err(
-                                StackError::Forbidden
-                                | StackError::ProjectIdentityChanged
-                                | StackError::Conflict(_),
-                            ) => false,
-                            Err(error) => return Err(error),
-                        }
-                }
-                Err(
-                    StackError::Forbidden
-                    | StackError::ProjectIdentityChanged
-                    | StackError::Conflict(_),
-                ) => false,
-                Err(e) => return Err(e),
-            }
-        };
     let (command, verification, observed, decision, blocked) = match &result {
         DeploymentResult::ExecutorRejected if dispatched => (None, None, None, "Rejected", false),
         DeploymentResult::Rejected if !dispatched => (None, None, None, "Rejected", false),
@@ -745,14 +745,13 @@ pub(super) async fn settle(
             verified,
             observed,
         } if dispatched => {
-            let decision =
-                if !eligible || !authorized || !*verified || !observed.storage_breaks.is_empty() {
-                    "Unconfirmed"
-                } else if *success {
-                    "Confirmed"
-                } else {
-                    "Failed"
-                };
+            let decision = if !*verified || !observed.storage_breaks.is_empty() {
+                "Unconfirmed"
+            } else if *success {
+                "Confirmed"
+            } else {
+                "Failed"
+            };
             (
                 Some(if *success { "Succeeded" } else { "Failed" }),
                 Some(if *verified && observed.storage_breaks.is_empty() {
@@ -820,6 +819,98 @@ pub(super) async fn settle(
         .execute(&mut *tx).await.map_err(storage)?;
     if updated.rows_affected() != 1 {
         return Err(stale());
+    }
+    // The tentative result is private to this transaction. Recheck all
+    // authority and inputs under lock before it can become a release.
+    let authorized = match recheck(&mut tx, claim.caller, target, action(request)).await {
+        Ok(()) => true,
+        Err(
+            StackError::Forbidden
+            | StackError::ProjectIdentityChanged
+            | StackError::NotFound
+            | StackError::Conflict(_),
+        ) => false,
+        Err(e) => return Err(e),
+    };
+    let row=sqlx::query("SELECT l.sealedgraph,l.sealedapplied,l.sealedbaseline,
+        (s.rowversion=$5 AND NOT l.requiresreview AND
+         (a.membershiprevision,a.grantrevision,a.deploymentrevision)=(l.membershiprevision,l.grantrevision,l.deploymentrevision)
+         AND EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=l.generation AND d.kind='Deployment' AND d.revision=l.deploymentrevision AND d.revokedat IS NULL)
+         AND NOT EXISTS(SELECT FROM hoststackholds WHERE generation=l.generation)) eligible
+        FROM hoststackattempts a JOIN hoststacklinks l ON a.generation=l.generation JOIN stacks s ON s.id=l.stackid
+        WHERE a.id=$1 AND a.claimfence=$2 AND a.generation=$3 AND s.id=$4 AND a.actorid=$6 AND a.credentialid=$7 AND a.operationkey=$8 AND a.purpose=$9
+        FOR UPDATE OF s,l")
+        .bind(claim.id).bind(claim.fence).bind(generation).bind(stack).bind(claim.version).bind(claim.caller.actor.value())
+        .bind(claim.caller.credential).bind(request.operation).bind(request.purpose()).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(stale)?;
+    let eligible: bool = row.try_get("eligible").map_err(storage)?;
+    let mut applied_bindings = None;
+    let eligible = eligible
+        && authorized
+        && match check_rollback(&mut tx, store, target, request, &claim.source).await {
+            Ok(()) => true,
+            Err(StackError::ProjectIdentityChanged | StackError::Conflict(_)) => false,
+            Err(error) => return Err(error),
+        }
+        && {
+            match references(&mut tx, claim.caller, stack, &claim.source).await {
+                Ok((links, evidence, baseline)) => {
+                    applied_bindings = baseline;
+                    links == claim.links
+                        && evidence == claim.binding_evidence
+                        && match images::guard(&mut tx, claim.caller, &claim.source).await {
+                            Ok(current) => current == claim.registry,
+                            Err(
+                                StackError::Forbidden
+                                | StackError::ProjectIdentityChanged
+                                | StackError::Conflict(_),
+                            ) => false,
+                            Err(error) => return Err(error),
+                        }
+                }
+                Err(
+                    StackError::Forbidden
+                    | StackError::ProjectIdentityChanged
+                    | StackError::Conflict(_),
+                ) => false,
+                Err(e) => return Err(e),
+            }
+        };
+    // Consume this watch *after* obtaining the attempt write lock. A
+    // transaction blocked on settlement must still see later inventory.
+    // The final DELETE serializes with writers and rolls back on retry.
+    let mut decision = decision;
+    if dispatched {
+        let before = source.project.as_ref().ok_or_else(stale)?;
+        let mut allowed = before.instances.keys().cloned().collect::<Vec<_>>();
+        let mut retired = Vec::new();
+        if let Some(after) = observed {
+            retired.extend(
+                before
+                    .instances
+                    .keys()
+                    .filter(|id| !after.instances.contains_key(*id))
+                    .cloned(),
+            );
+            allowed.extend(after.instances.keys().cloned());
+        }
+        let consistent = sqlx::query_scalar::<_, bool>(
+            "DELETE FROM hoststackwatches WHERE attemptid=$1 AND daemonid=$2 AND project=$3
+                RETURNING NOT lost AND seen <@ $4 AND removed <@ $5",
+        )
+        .bind(id)
+        .bind(&target.daemon)
+        .bind(&before.name)
+        .bind(&allowed)
+        .bind(&retired)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?
+        .unwrap_or(false);
+        if matches!(decision, "Confirmed" | "Failed") && (!eligible || !consistent) {
+            decision = "Unconfirmed";
+            sqlx::query("UPDATE hoststackattempts SET decision='Unconfirmed',verification=CASE WHEN $2 THEN verification ELSE 'Conflict' END WHERE id=$1")
+                .bind(id).bind(consistent).execute(&mut *tx).await.map_err(storage)?;
+        }
     }
     if blocked {
         // A lost completion leaves the job fenced. Remove even cached owner
@@ -993,6 +1084,11 @@ pub(super) async fn recover(
         if changed.rows_affected() != 1 {
             return Err(stale());
         }
+        sqlx::query("DELETE FROM hoststackwatches WHERE attemptid=$1")
+            .bind(attempt)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
         if permit.is_some() {
             sqlx::query("UPDATE hoststackmembers SET suspended=true,interrupted=false WHERE generation=$1 AND retiredat IS NULL")
                 .bind(generation).execute(&mut *tx).await.map_err(storage)?;

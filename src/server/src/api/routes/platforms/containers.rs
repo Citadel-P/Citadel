@@ -120,6 +120,16 @@ pub(super) async fn get_container(
         &container,
         principal.is_administrator(),
     ));
+    api_result(
+        crate::api::resources::platforms::container_views::enrich_container_owner_names(
+            &state.platforms,
+            &principal,
+            std::slice::from_mut(&mut container),
+        )
+        .await
+        .map_err(platform_error),
+        &headers,
+    )?;
     Ok(no_store(Json(container).into_response()))
 }
 
@@ -428,6 +438,17 @@ pub(super) async fn read_container(
         ));
     }
     if matches!(kind, ReadKind::Data) {
+        let mut container = container;
+        api_result(
+            crate::api::resources::platforms::container_views::enrich_container_owner_names(
+                &state.platforms,
+                &principal,
+                std::slice::from_mut(&mut container),
+            )
+            .await
+            .map_err(platform_error),
+            &headers,
+        )?;
         let mut data = api_result(
             container.runtime_data().map_err(ApiError::internal),
             &headers,

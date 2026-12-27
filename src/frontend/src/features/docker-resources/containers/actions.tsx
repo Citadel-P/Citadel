@@ -1,4 +1,4 @@
-import { Eye, FolderInput, PackagePlus, Trash } from 'lucide-react';
+import { Eye, FolderOpen, FolderInput, PackagePlus, Trash } from 'lucide-react';
 import {
   type ContainerView,
   type ContainerRuntimeView,
@@ -194,7 +194,14 @@ export const isImportableStack = (resource: ContainerActionResource | ContainerR
     !!resource.stack &&
     !resource.stackId &&
     containers.length > 0 &&
-    containers.every((container) => !container.isSystem && !container.deploymentId && !container.stackId)
+    containers.every(
+      (container) =>
+        container.canImportStack === true &&
+        !container.projectStackId &&
+        !container.isSystem &&
+        !container.deploymentId &&
+        !container.stackId,
+    )
   );
 };
 
@@ -206,6 +213,43 @@ export const isImportableStackSelection = (resources: ContainerActionResource[])
     (resource) =>
       resource.platformId === first.platformId && resource.stack === first.stack && isImportableStack(resource),
   );
+};
+
+// Only the per-actor project action may navigate from a pending member.
+// Never infer an association from its Compose labels or a selected peer.
+export function projectStack(resources: (ContainerActionResource | ContainerRuntimeView)[]) {
+  const members = resources.flatMap((row) => (isContainerStackGroup(row) ? row.containers : [row]));
+  const first = members[0];
+  return first?.projectStackId &&
+    first.stack &&
+    members.every(
+      (row) =>
+        row.platformId === first.platformId && row.stack === first.stack && row.projectStackId === first.projectStackId,
+    )
+    ? first.projectStackId
+    : undefined;
+}
+
+export const openProjectAction = {
+  key: 'openStack',
+  title: 'Open Stack',
+  type: 'command' as const,
+  icon: FolderOpen,
+  useHandler: ({
+    resources,
+  }: {
+    resources: ContainerActionResource | ContainerRuntimeView | (ContainerActionResource | ContainerRuntimeView)[];
+  }) => {
+    const navigate = useNavigate();
+    const id = projectStack(Array.isArray(resources) ? resources : [resources]);
+    return {
+      canExecute: !!id,
+      isPending: false,
+      run: () => {
+        if (id) navigate(`/stacks/edit/${id}`);
+      },
+    };
+  },
 };
 
 export const isSwarmStackGroup = (resource: ContainerActionResource | ContainerRuntimeView) =>
@@ -296,6 +340,7 @@ const { dropdown: baseContainerDropdownActions, group: baseContainerGroupActions
         };
       },
     })
+    .addAction({ ...openProjectAction, key: 'openStack' })
     .addAction({
       key: 'importStack',
       title: 'Import Stack',
@@ -379,6 +424,13 @@ const { dropdown: baseContainerDropdownActions, group: baseContainerGroupActions
     })
     .build();
 
+const OpenProject = baseContainerDropdownActions.openStack;
+const OpenProjectGroup = baseContainerGroupActions.openStack;
+const ContainerOpenProjectAction: typeof OpenProject = (props) =>
+  projectStack([props.resource]) ? <OpenProject {...props} /> : null;
+const ContainerOpenProjectGroupAction: typeof OpenProjectGroup = (props) =>
+  projectStack(props.resources) ? <OpenProjectGroup {...props} /> : null;
+
 const AdoptAction = baseContainerDropdownActions.adopt;
 const ImportStackAction = baseContainerDropdownActions.importStack;
 const AdoptGroupAction = baseContainerGroupActions.adopt;
@@ -414,12 +466,14 @@ const ContainerImportStackGroupAction: typeof ImportStackGroupAction = (props) =
 
 export const ContainerDropdownActions = {
   ...baseContainerDropdownActions,
+  openStack: ContainerOpenProjectAction,
   adopt: ContainerAdoptDropdownAction,
   importStack: ContainerImportStackDropdownAction,
 } satisfies typeof baseContainerDropdownActions;
 
 export const ContainerGroupActions: typeof baseContainerGroupActions = {
   ...baseContainerGroupActions,
+  openStack: ContainerOpenProjectGroupAction,
   adopt: ContainerAdoptGroupAction,
   importStack: ContainerImportStackGroupAction,
 };

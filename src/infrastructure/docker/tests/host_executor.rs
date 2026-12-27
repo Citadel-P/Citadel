@@ -8,6 +8,38 @@ use std::{path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
+#[ignore = "only run by the diskless Host source guest"]
+async fn native_host_source_directories() {
+    assert!(Path::new("/run/citadel-disposable-guest").is_file());
+    let daemon = std::env::var("CITADEL_TEST_HOST_DAEMON").unwrap();
+    let executor = HostExecutor::new(
+        DockerEndpoint::Unix("/run/docker.sock".into()),
+        Arc::new(tokio::sync::Semaphore::new(1)),
+    );
+    let cancel = CancellationToken::new();
+    let Reply::Roots(roots) = executor
+        .read(&daemon, Read::Roots, cancel.clone())
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(roots.len(), 3);
+    for root in roots {
+        assert!(!root.writable);
+        let Reply::Projects(page) = executor
+            .read(&daemon, Read::Discover { root: root.id }, cancel.clone())
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(page.candidates.len(), 1);
+        assert_eq!(page.candidates[0].directory, "photos");
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires a disposable mapped Host executor container"]
 async fn packaged_host_source_mapping() {
     let daemon = std::env::var("CITADEL_TEST_HOST_DAEMON").unwrap();

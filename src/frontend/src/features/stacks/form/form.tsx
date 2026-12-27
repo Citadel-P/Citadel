@@ -45,7 +45,6 @@ import {
   ImportRequest,
   StackSpec,
   ComposeProjectImportValidation,
-  PlatformConnectorType,
   PlatformType,
   StackReleaseStatus,
   SwarmStackCompatibilityReport,
@@ -69,11 +68,10 @@ import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
-import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { requestErrorMessage, requestErrorStatus } from '@/lib/request-error';
+import { HostDirectoriesPanel, useHostDirectories } from '@/features/platforms/host-compose-directories';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { getDriftModePreset } from './drift-policy';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -168,7 +166,8 @@ export const StackForm = ({
   disabled?: boolean;
 }) => {
   const id = useParams().id;
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedImport, setSelectedImport] = useState<LinkReview>();
   const duplicateFrom = mode === 'add' ? searchParams.get('duplicateFrom') : null;
   const importPlatform = mode === 'add' ? searchParams.get('importPlatform') : null;
   const importProject = mode === 'add' ? searchParams.get('importProject') : null;
@@ -178,6 +177,10 @@ export const StackForm = ({
       ? requestedImportKind
       : undefined;
   const isComposeImport = !!importPlatform && !!importProject;
+  const importSelection =
+    selectedImport && selectedImport.platformId === importPlatform && selectedImport.spec.projectName === importProject
+      ? selectedImport.spec
+      : undefined;
   const duplicateDraftLoadedRef = useRef<string | null>(null);
   const importDraftLoadedRef = useRef<string | null>(null);
   const validatedImportFingerprintRef = useRef<string | null>(null);
@@ -376,46 +379,16 @@ export const StackForm = ({
       ),
     [platformsData?.data.platforms],
   );
-  const canChooseHost =
+  const showHostOption =
     mode === 'add' &&
     !duplicateFrom &&
-    (!isComposeImport || importDraft?.importKind === StackImportKind.ComposeProject) &&
-    !!currentPlatformId &&
-    stackPlatforms.some(
-      (platform) =>
-        platform.id === currentPlatformId &&
-        platform.type === PlatformType.Docker &&
-        [PlatformConnectorType.Local, PlatformConnectorType.Agent, PlatformConnectorType.EdgeAgent].some(
-          (kind) => kind === platform.connectorType,
-        ),
-    );
-  const {
-    data: rootResponse,
-    isError: rootsUnavailable,
-    error: rootError,
-    refetch: retryHostRoots,
-    isFetching: fetchingHostRoots,
-  } = useRead(
-    'getHostStackRoots',
-    { platformId: currentPlatformId ?? '' },
-    { enabled: canChooseHost, retry: false, gcTime: 0, meta: { suppressErrorToast: true } },
-  );
-  const hostDiagnostic =
-    canChooseHost &&
-    (!currentStackSource || currentStackSource === StackSource.Host) &&
-    requestErrorStatus(rootError) === 409
-      ? requestErrorMessage(rootError)
-      : undefined;
-  const hostRoots = useMemo(
-    // A failed permission refresh can retain the previous query data.
-    () =>
-      canChooseHost && !rootsUnavailable
-        ? (rootResponse?.data ?? [])
-            .filter((root) => root.canLink && (!isComposeImport || root.canImport))
-            .map((root) => root.id)
-        : [],
-    [canChooseHost, rootsUnavailable, rootResponse, isComposeImport],
-  );
+    (!isComposeImport || importDraft?.importKind === StackImportKind.ComposeProject);
+  const hostPlatform = showHostOption
+    ? stackPlatforms.find((platform) => platform.id === currentPlatformId)
+    : undefined;
+  const discovery = useHostDirectories(hostPlatform, isComposeImport);
+  const hostRoots = useMemo(() => discovery.eligible.map((root) => root.id), [discovery.eligible]);
+  const hostSetup = currentStackSource === StackSource.Host && hostRoots.length === 0;
   const lockedPlatformType =
     mode === 'edit'
       ? resource?.platformType
@@ -562,8 +535,9 @@ export const StackForm = ({
     if (importDraftLoadedRef.current === draftId) return;
 
     importDraftLoadedRef.current = draftId;
-    setUpdate(importDraft.draft as Partial<StackInput>);
-  }, [isComposeImport, importDraft?.draft, importPlatform, importProject]);
+    const draft = importDraft.draft as Partial<StackInput>;
+    setUpdate(importSelection ? { ...draft, stackSource: StackSource.Host } : draft);
+  }, [isComposeImport, importDraft?.draft, importPlatform, importProject, importSelection]);
 
   const setFormUpdate = useCallback(
     (value: Parameters<typeof setUpdate>[0]) => {
@@ -865,9 +839,10 @@ export const StackForm = ({
                   key: 'stackSource',
                   navigation: { icon: CitadelIcons.Stack },
                   inlineDescription: true,
-                  description: currentStackSource
-                    ? 'The stack source is fixed once chosen.'
-                    : 'Select where the stack configuration is managed.',
+                  description:
+                    currentStackSource && !hostSetup
+                      ? 'The stack source is fixed once chosen.'
+                      : 'Select where the stack configuration is managed.',
                   required: true,
                   // Host selection fields share this fieldset. Lock only the
                   // source picker while the rest of the selection is editable.
@@ -878,15 +853,21 @@ export const StackForm = ({
                       <div className="space-y-4">
                         <ItemSelector
                           collection={
-                            hostRoots.length || currentStackSource === StackSource.Host
+                            showHostOption || currentStackSource === StackSource.Host
                               ? {
                                   ...stack_source,
-                                  Host: { label: 'Host', description: 'Link existing files on this Docker host.' },
+                                  Host: {
+                                    label: 'Host files',
+                                    description: !hostPlatform
+                                      ? 'Choose a Linux Standalone platform first.'
+                                      : (discovery.issue?.title ?? 'Link existing Compose files on this Docker host.'),
+                                    disabled: !discovery.supported,
+                                  },
                                 }
                               : stack_source
                           }
                           value={val}
-                          disabled={disabled || !!currentStackSource}
+                          disabled={disabled || (!!currentStackSource && !hostSetup)}
                           onChange={(v: StackSource) =>
                             set((previous) => ({
                               stackSource: v,
@@ -896,38 +877,37 @@ export const StackForm = ({
                             }))
                           }
                         />
-                        {hostDiagnostic && (
-                          <AlertMessage
-                            type="warning"
-                            title="Host sources unavailable"
-                            defaultExpanded
-                            action={
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={fetchingHostRoots}
-                                onClick={() => void retryHostRoots()}>
-                                {fetchingHostRoots ? 'Retrying…' : 'Retry Host discovery'}
-                              </Button>
-                            }>
-                            {hostDiagnostic}
-                          </AlertMessage>
+                        {(hostSetup || (!currentStackSource && discovery.diagnostic)) && (
+                          <HostDirectoriesPanel discovery={discovery} />
                         )}
-                        {!hostDiagnostic &&
-                          currentStackSource === StackSource.Host &&
-                          (currentPlatformId && hostRoots.length ? (
-                            <HostSelectionField
-                              key={[currentPlatformId, ...hostRoots].join(':')}
-                              platformId={currentPlatformId}
-                              roots={hostRoots}
-                              imageRoots={rootResponse?.data.filter((root) => root.canDeploy).map((root) => root.id)}
-                              importProject={isComposeImport ? importProject : undefined}
-                              onReview={onHostReview}
-                            />
-                          ) : (
-                            <p className="text-sm text-muted-foreground">No eligible Host sources on this Platform.</p>
-                          ))}
+                        {currentStackSource === StackSource.Host && currentPlatformId && hostRoots.length > 0 && (
+                          <HostSelectionField
+                            key={[currentPlatformId, importProject, ...hostRoots].join(':')}
+                            platformId={currentPlatformId}
+                            roots={hostRoots}
+                            imageRoots={discovery.eligible.filter((root) => root.canDeploy).map((root) => root.id)}
+                            importProject={isComposeImport ? importProject : undefined}
+                            initialSelection={
+                              importSelection && hostRoots.includes(importSelection.rootId)
+                                ? importSelection
+                                : undefined
+                            }
+                            onImport={
+                              !isComposeImport
+                                ? (spec) => {
+                                    // Only identifiers enter the URL. The actual selection stays in memory.
+                                    setSelectedImport({ platformId: currentPlatformId, spec, hostReviewId: '' });
+                                    setSearchParams({
+                                      importPlatform: currentPlatformId,
+                                      importProject: spec.projectName,
+                                      importKind: StackImportKind.ComposeProject,
+                                    });
+                                  }
+                                : undefined
+                            }
+                            onReview={onHostReview}
+                          />
+                        )}
                       </div>
                     );
                   },
@@ -1521,12 +1501,14 @@ export const StackForm = ({
       id,
       currentStackSource,
       currentPlatformId,
-      rootResponse?.data,
+      discovery,
+      hostPlatform,
+      showHostOption,
+      hostSetup,
       hostRoots,
-      hostDiagnostic,
-      retryHostRoots,
-      fetchingHostRoots,
       onHostReview,
+      importSelection,
+      setSearchParams,
       requiresImageRegistry,
       updatesEnabled,
       currentGitRepoId,

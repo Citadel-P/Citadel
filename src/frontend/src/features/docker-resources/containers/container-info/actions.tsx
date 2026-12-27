@@ -7,6 +7,8 @@ import {
   createContainerActions,
   isContainerAdoptionAvailable,
   isImportableStack,
+  openProjectAction,
+  projectStack,
 } from '../actions';
 import { PlatformType, ResourceControlState, StackImportKind } from '@/api/generated/api.types';
 import type { ContainerDetailsView } from '../hooks/useContainerInfoGroup';
@@ -46,6 +48,7 @@ export const { info: ContainerInfoActions } = createActionsBuilder<ContainerDeta
       };
     },
   })
+  .addAction({ ...openProjectAction, key: 'openStack' })
   .addAction({
     key: 'importStack',
     title: 'Import Stack',
@@ -105,6 +108,7 @@ export const getContainerManagementAction = (resource: ContainerDetailsView, pla
   if (platformType !== PlatformType.Docker && platformType !== PlatformType.DockerSwarm) return undefined;
   if (isContainerAdoptionAvailable(resource, platformType)) return ContainerInfoActions.adopt;
   if (resource.isSwarmTask) return undefined;
+  if (projectStack([resource])) return ContainerInfoActions.openStack;
   if (isImportableStack(resource)) return ContainerInfoActions.importStack;
   return undefined;
 };

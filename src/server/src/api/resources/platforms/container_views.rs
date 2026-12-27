@@ -19,11 +19,13 @@ pub async fn enrich_container_owner_names(
     containers: &mut [ContainerView],
 ) -> Result<(), citadel_platforms::AuthorizedReadError> {
     let ids = containers.iter().map(|c| c.id).collect::<Vec<_>>();
-    let mut names = service
-        .container_owner_names(principal.actor_id, principal.is_administrator(), &ids)
+    let mut owners = service
+        .container_owners(principal.actor_id, principal.is_administrator(), &ids)
         .await?;
     for container in containers {
-        container.owner_names = names.remove(&container.id).unwrap_or_default();
+        container.owner_names = owners.names.remove(&container.id).unwrap_or_default();
+        container.project_stack_id = owners.project_stacks.remove(&container.id);
+        container.can_import_stack = owners.importable.contains(&container.id).then_some(true);
     }
     Ok(())
 }
@@ -52,6 +54,11 @@ impl ContainerSystemRole {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerRuntimeView {
+    /// Navigation only. Does not confer access to the container.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_stack_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_import_stack: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<super::health_views::ContainerHealthView>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +98,8 @@ pub struct ContainerRuntimeView {
 impl ContainerView {
     pub fn runtime_data(&self) -> Result<ContainerRuntimeView, serde_json::Error> {
         Ok(ContainerRuntimeView {
+            project_stack_id: self.project_stack_id,
+            can_import_stack: self.can_import_stack,
             health: self.health.clone(),
             backup_coverage: self.backup_coverage.clone(),
             id: self.container_id.clone(),
@@ -232,6 +241,8 @@ mod tests {
         ContainerView {
             health: None,
             owner_names: Vec::new(),
+            project_stack_id: None,
+            can_import_stack: None,
             id: Uuid::now_v7(),
             platform_id: Uuid::now_v7(),
             container_id: "docker-container-id".into(),

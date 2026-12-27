@@ -256,8 +256,23 @@ impl StackService {
             if self.shutdown.is_cancelled() {
                 break;
             }
-            if store.finish_observation(check, state).await? {
+            let result = store.finish_observation(check, state).await?;
+            if result.changed {
                 self.notifier.changed(id, "updated");
+            }
+            if let Some((admission, source)) = result.admission {
+                let fresh = tokio::time::timeout(
+                    Duration::from_secs(25),
+                    runtime.scan(&admission.target, source, self.shutdown.child_token()),
+                )
+                .await;
+                if let Ok(Ok((SourceState::Unchanged, Some(fresh)))) = fresh {
+                    match store.activate_members(admission, fresh).await {
+                        Ok(()) => self.notifier.changed(id, "updated"),
+                        Err(StackError::ProjectIdentityChanged) => (),
+                        Err(error) => return Err(error),
+                    }
+                }
             }
         }
         Ok(())

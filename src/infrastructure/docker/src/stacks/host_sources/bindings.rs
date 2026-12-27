@@ -59,7 +59,16 @@ fn exclude(text: &str, blocked: &mut BTreeSet<String>) {
         }
     }
 }
-pub(super) fn candidates(source: &Capture) -> Result<(Consumers, BTreeSet<String>), StackError> {
+#[derive(Default)]
+pub(super) struct Candidates {
+    pub slots: Consumers,
+    pub blocked: BTreeSet<String>,
+    /// A true value means that an explicit empty assignment also fails.
+    pub required: BTreeMap<String, bool>,
+}
+
+pub(super) fn candidates(source: &Capture) -> Result<Candidates, StackError> {
+    let mut required = BTreeMap::new();
     let mut blocked = BTreeSet::new();
     let mut slots = Consumers::new();
     let mut seen = BTreeSet::new();
@@ -87,6 +96,10 @@ pub(super) fn candidates(source: &Capture) -> Result<(Consumers, BTreeSet<String
                     let Some(var) = variable(value) else {
                         return Ok(false);
                     };
+                    let op = &value[2 + var.len()..value.len() - 1];
+                    if op.is_empty() || op.starts_with('?') || op.starts_with(":?") {
+                        *required.entry(var.to_owned()).or_default() |= op.starts_with(":?");
+                    }
                     let slot = (name.to_owned(), key.to_owned());
                     if !seen.insert(slot.clone()) {
                         return Err(StackError::Conflict(
@@ -137,7 +150,12 @@ pub(super) fn candidates(source: &Capture) -> Result<(Consumers, BTreeSet<String
             "Too many interpolation references.".into(),
         ));
     }
-    Ok((slots, blocked))
+    required.retain(|name, _| slots.contains_key(name));
+    Ok(Candidates {
+        slots,
+        blocked,
+        required,
+    })
 }
 #[cfg(test)]
 mod tests {

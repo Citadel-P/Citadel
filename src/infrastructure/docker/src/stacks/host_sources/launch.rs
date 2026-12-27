@@ -101,7 +101,7 @@ pub(super) async fn storage(
     if sources.is_empty() && volumes.is_empty() {
         return Ok(());
     }
-    let (docker, mounts) = root.storage(endpoint)?;
+    let (docker, mounts) = root.storage(endpoint, inputs)?;
     docker
         .verify_binds_in_operation(&sources, &mounts)
         .await

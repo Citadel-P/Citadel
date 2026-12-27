@@ -1,8 +1,117 @@
 # Host Compose acceptance for #213
 
-The reviewed base is `8cf705f`. A partial control does not pass a case. Each case applies to native Local, packaged Local, Direct and Edge unless the assertion names a specific target.
+The current review starts from `d8988f158bdc10e28afb6c4b2cd7bc9e9733345e`. Earlier records below start from `8cf705f`. A partial control does not pass a case. Each case applies to native Local, packaged Local, Direct and Edge unless the assertion names a specific target.
 
-## Follow-up review
+## Host files directory update
+
+The [diskless guest](scripts/test-host-stack-source.sh) passed one native
+and 19 packaged checks with `--probes`. Native discovery used three roots
+with read-only access. The packaged executor linked projects under
+`/opt/stacks`, `/home/alex/docker` and `/mnt/storage/compose`, saved changes on
+a separate filesystem and refused a bind alias. Apply and rollback used
+the home directory project with explicit data grants. The earlier Direct
+and Edge journey results below predate this change.
+
+## PR 254 completion review
+
+The working changes are local. Hosted results apply only to the base.
+[Documentation](https://github.com/Citadel-P/Citadel/actions/runs/52096624073)
+and [dependency advisories](https://github.com/Citadel-P/Citadel/actions/runs/52096624066)
+passed. [Main CI](https://github.com/Citadel-P/Citadel/actions/runs/52096624038)
+was cancelled. The [aggregate Rust job](https://github.com/Citadel-P/Citadel/actions/runs/52096624038/job/161089408748)
+had cancelled prerequisites. No hosted result covers these working changes.
+
+| Review | Cases | Required evidence on the current checkout |
+| --- | --- | --- |
+| 1 | H09, H25, H36 | [Persistence](../src/infrastructure/adapters/tests/stack_persistence.rs) rejects changed effects on the same ID. [Live admission](scripts/host-stack-journey.sh) holds activation while a Stack-only user and an administrator read independently. The [browser](e2e/host-compose.mjs) checks the worker, logs and terminal. |
+| 2 | H08, H35, H36 | [Historical checks](scripts/host-stack-review.sh) accept matching evidence and reject changed settings and a different running image after retagging. The original missing and invalid YAML cases remain. |
+| 3 | H06, H19, H26, H31–H32, C8b | [Coordinated races](scripts/host-stack-review.sh) replace the project during permit delivery and during settlement. Each policy must retain its prior release after ordinary and retried settlement, with no second command. |
+| 4 | H09, H22–H23 | [CLI fixtures](scripts/host-stack-cli.sh) cover full and partial replacement. A single short-bind service with an unchanged network can turn over online. Observed emptiness without named storage and disconnected turnover require review. |
+| 5 | H03, H21, H30 | [Engine effects](../src/infrastructure/docker/src/client/transport/local_identity/effects.rs) cover absent, empty and explicit settings. Live Apply, native no-op and Automatic use a real image CMD and service entrypoint. |
+| 6 | H07, H14, H37 | [Local capture](../src/infrastructure/adapters/tests/host_stack_local.rs) and CLI fixtures check required, defaulted, empty and ordered inputs. Rotation must change only the approved destination. Revocation must block fallback. |
+| 7 | H13–H15 | [Input tests](../src/infrastructure/docker/src/stacks/host_sources/tests.rs) check service environment and label files, raw format, escapes and multiline input. Only the exact obsolete version diagnostic for a selected file is accepted. |
+| 8 | H02, H09, H29 | Project actions cover single, grouped, selected and detail rows without inventing container ownership. The browser exercises occupied Add Stack and fresh import after removal. |
+| Compatibility | H03, H21, C8a | [Private comparison](../src/infrastructure/docker/src/stacks/host_sources/tests.rs) checks rendered JSON, model digest and every service hash from each CLI fixture. No private model or hash is logged. Images declaring `VOLUME` remain unsupported. |
+
+### Local checks on 27 December 2026
+
+The source and test digest after the Agent inventory fix is
+`c24add4c9ac5e9585bee41a22b8acaa9b83cf8065204080423efa5225109430e`.
+Use the [digest command](#tested-working-tree) below with
+`git ls-files -z --cached --others --exclude-standard --` to include the
+new migration and guest script before staging. The checkout uses Rust
+1.99.1 and Node 26.15.1. The disposable fixtures use PostgreSQL 19.0,
+Docker CLI 29.9.2, Engine 29.10.2 and Compose 5.6.1.
+
+| Check | Result |
+| --- | --- |
+| Rust libraries | 401 passed. Compose environment isolation and the private mirror check ran separately. The other 25 opt-in library tests cover separate fleet, terminal, PackageKit, Deno, host and storage fixtures and were not run. |
+| Database and authorization | 32 migration tests, 31 Stack persistence tests and the container owner search test passed. The database catalog verified schema 7. |
+| HTTP, structure and Agents | 27 Stack HTTP, 36 architecture and structure, 16 protocol, 31 Direct and one Edge intake and reconnect test passed. |
+| Native Docker | The local reader passed on both direct and activated listeners. The rootless guest and all 14 cold executor checks passed. |
+| Browser and UI | 423 frontend tests passed. TypeScript, ESLint, Prettier, OpenAPI and client generation checks passed. |
+| Static checks | Clippy passed for Stacks, Platforms, Docker, Adapters, Agent and Server with warnings denied. Documentation content, links and engineering indexes passed. |
+
+### Current guest run
+
+The [full runner](scripts/test-host-stack-journey.sh) used source digest
+`35a604cf631a52450791cf4c681e7eeba9dbcb655c64ad41e9ee7317e7f80588`
+and diskless x86-64 KVM guests on Linux 7.0.0-56. The image IDs were
+read from Docker inside the guests.
+
+| Target | Image ID | HTTP and recovery | CLI round trips | Chromium groups |
+| --- | --- | --- | --- | --- |
+| Native Local | Native binary | Passed | 4 passed | 7 passed |
+| Packaged Local | `sha256:77b53f3fbbf57a28618211f3dfb34e64909ac76cc0691017ab2bf435a58efcac` | Passed | 4 passed | 7 passed |
+| Direct | `sha256:5f7f36a296c22ad80e8679cb958eb3ad7f2742c55bdda443b3cf68d0401097ef` | Passed | 4 passed | 7 passed on rerun |
+| Edge | Same Agent image | Passed | 4 passed | 7 passed on rerun |
+
+All four live journeys checked an unapproved replacement and a stable
+worker under Strict and Automatic. Each rejected a live replacement before
+dispatch. Each recorded Unconfirmed and kept the prior release when
+inventory observed a second replacement during settlement, with and
+without a transient persistence failure, under both policies. Each also
+rejected a changed command and a retagged image in historical review.
+
+The combined command exited nonzero during the Direct browser journey.
+A focused run reproduced the same error on Edge. Logs for the approved
+worker were available to the Stack reader, but joining its terminal was
+denied. Core had stored the Agent's empty system role as a present role.
+The shared inventory mapping now normalizes just the empty string and
+retains the independent system flag and all named roles.
+
+Three targeted adapter tests passed, including
+`agent_inventory_distinguishes_an_absent_role_from_system_containers`.
+One unrelated opt-in update inventory test was skipped. The focused
+browser runs used a rebuilt native Core with the same installed Agent
+image, unchanged browser assertions and a fresh guest per target. The
+earlier HTTP, CLI and Local results predate that mapping fix. The
+combined command has not been rerun on the later digest.
+
+Across the combined and focused runs, 16 private mirror comparisons,
+16 CLI round trips, 16 settlement races and 28 Chromium groups passed.
+The [194 executor entries](#executor-journeys) map to these and the HTTP
+journey groups. Multiple entries share a group. The [40 acceptance
+IDs](#required-observations) also reference standalone tests and earlier
+evidence. This run does not requalify every historical fixture on a new
+commit. All changes remain local.
+
+Earlier attempts stopped at the packaged comparison, a Direct approval
+conflict (HTTP 409) and an editor restart. The offline test originally
+tried to verify the Docker daemon from a process outside the executor.
+It now compares the prepared mirror under the executor's filesystem UID
+and leaves daemon checks to the live application. The comparison passed
+all four packaged fixtures. Direct approval passed on a fresh guest
+without changing the expected status. The earlier 409 was not reproduced.
+
+Cleanup removed the KVM guests, temporary archives and logs, private
+browser trust stores, disposable PostgreSQL container and build worker
+with its cache. No deployment or hosted PR change was made.
+
+The historical results below describe their recorded builds. They do not
+automatically qualify this checkout.
+
+## Earlier follow-up review
 
 The local changes after the [recorded build](#tested-working-tree) address
 interrupted save recovery, private file identities across selection changes

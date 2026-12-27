@@ -2818,7 +2818,10 @@ pub(crate) fn map_container(value: ContainerMessage) -> RuntimeContainerSummary 
         ports,
         stack: value.stack,
         is_system: value.is_system,
-        system_role: value.system_role,
+        // The Agent encodes an absent role as an empty StringValue. A
+        // present role is independent evidence for the terminal guard.
+        // Preserve the system flag and every named role, including unknowns.
+        system_role: value.system_role.filter(|role| !role.is_empty()),
         has_citadel_ownership_labels: value.has_citadel_ownership_labels,
         is_swarm_task: value.is_swarm_task,
     }
@@ -3298,6 +3301,25 @@ mod tests {
             let local = runtime::map_container(raw);
             assert_eq!(local.labels, agent.labels);
             assert_eq!(owner(&agent.labels) == Ok(Some(Owner::Stack(stack))), valid);
+        }
+    }
+
+    #[test]
+    fn agent_inventory_distinguishes_an_absent_role_from_system_containers() {
+        for (is_system, role, expected) in [
+            (false, None, None),
+            (false, Some(""), None),
+            (true, Some(""), None),
+            (true, Some("agent"), Some("agent")),
+            (false, Some("BackupHelper"), Some("BackupHelper")),
+        ] {
+            let mapped = map_container(ContainerMessage {
+                is_system,
+                system_role: role.map(str::to_owned),
+                ..Default::default()
+            });
+            assert_eq!(mapped.is_system, is_system);
+            assert_eq!(mapped.system_role.as_deref(), expected);
         }
     }
 

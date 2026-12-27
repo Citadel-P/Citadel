@@ -90,6 +90,20 @@ printf 'KEY=canary\n' > /srv/compose/photos/app.env
 printf 'services:\n  notes:\n    image: test\n' > /srv/compose/notes/compose.yaml
 printf '{}\n' > /run/daemon.json
 # A nested first file and later override must share the chosen base.
+cat >/srv/compose/photos/nested/mixed.yaml <<'YAML'
+version: "3.8"
+services:
+  web:
+    image: test
+    environment:
+      TOKEN: ${TOKEN:?required}
+      MODE: ${MODE:-prod}
+      EMPTY: ${EMPTY?required}
+      ORDER: ${ORDER:?required}
+YAML
+printf 'EMPTY=early\nORDER=\n' >/srv/compose/photos/early.env
+printf 'EMPTY=\nORDER=last\n' >/srv/compose/photos/late.env
+printf 'services: {web: {image: "test:${UNKNOWN}"}}\n' >/srv/compose/photos/nested/missing.yaml
 printf 'LEVEL=root\n' > /srv/compose/photos/.env
 printf 'LEVEL=nested\n' > /srv/compose/photos/nested/.env
 printf 'KEY=nested\n' > /srv/compose/photos/nested/app.env

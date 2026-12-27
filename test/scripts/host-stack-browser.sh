@@ -36,6 +36,7 @@ for mode in native packaged direct edge; do
     prepare_guest "$mode"
     echo "$mode" >"$work/root/executor"
     openssl rand -base64 32 >"$work/root/browser-password"
+    openssl rand -hex 30 >"$work/root/browser-reader"
     port=$(node -e 'const s=require("node:net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
     echo "$port" >"$work/root/browser-port"
     cp --reflink=auto "$work/base" "$work/guest"
@@ -61,6 +62,7 @@ for mode in native packaged direct edge; do
         'Browser stale review, retained draft, compare and revoked session passed' \
         'Browser held same-name replacement and discarded old logs while worker remained accessible passed' \
         'Browser save, update, mobile rollback and stop managing passed' \
+        'Browser occupied Add Stack preserved the Host selection and offered import passed' \
         'Browser trusted origin and cross-origin refusals passed' \
         'Browser running and stopped import and Created services passed'; do
         if ! grep -Fxq "$expected" "$work/$mode.browser"; then

@@ -164,6 +164,7 @@ describe('unmanaged container import actions', () => {
   const composeContainer = {
     ...standalone,
     name: 'compose-service',
+    canImportStack: true,
     stack: 'compose-project',
   } as ContainerView;
 
@@ -327,6 +328,33 @@ describe('unmanaged container import actions', () => {
 
     expect(screen.queryByLabelText('Swarm Task')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Unmanaged Container')).not.toBeInTheDocument();
+  });
+
+  it('offers only the readable project for pending, mixed and grouped selections', () => {
+    const pending = { ...composeContainer, canImportStack: undefined, projectStackId: 'approved-project' };
+    const peer = { ...pending, id: 'peer' };
+    const active = { ...peer, stackId: 'approved-project' };
+    const group = { ...composeRoot, containers: [pending, peer] };
+    for (const selection of [[pending], [pending, peer], [active, pending], [group]]) {
+      expect(isImportableStackSelection(selection)).toBe(false);
+      const view = renderActions(
+        <>
+          <ContainerGroupActions.importStack resources={selection} />
+          <ContainerGroupActions.openStack resources={selection} />
+        </>,
+      );
+      expect(screen.queryByRole('button', { name: 'Import Stack' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Open Stack' })).toBeInTheDocument();
+      view.unmount();
+    }
+    const hidden = { ...pending, projectStackId: undefined };
+    renderActions(
+      <>
+        <ContainerGroupActions.openStack resources={[hidden]} />
+        <ContainerGroupActions.importStack resources={[hidden]} />
+      </>,
+    );
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('shows only stack import for an unmanaged Compose container', () => {

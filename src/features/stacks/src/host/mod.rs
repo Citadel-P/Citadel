@@ -9,7 +9,7 @@ pub use deployment::*;
 pub use editor::*;
 pub mod ownership;
 mod policy;
-pub use policy::{DecisionReview, HostDecision};
+pub use policy::{DecisionReview, HostDecision, MembershipAdmission, ObservationResult};
 mod selection;
 mod source;
 

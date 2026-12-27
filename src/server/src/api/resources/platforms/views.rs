@@ -278,6 +278,11 @@ impl From<citadel_platforms::ContainerStatSnapshot> for ContainerStatView {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerView {
+    /// Navigation only. Does not confer access to the container.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_stack_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_import_stack: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<super::health_views::ContainerHealthView>,
     /// Names of owning workloads this actor may read. Never derived from Docker labels.
@@ -340,6 +345,8 @@ impl From<citadel_platforms::ContainerDetails> for ContainerView {
                 value.projection_stale_since.is_none() && value.state != "Offline",
             )),
             owner_names: Vec::new(),
+            project_stack_id: None,
+            can_import_stack: None,
             backup_coverage: None,
             id: value.id,
             platform_id: value.platform_id,

@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "c339d8c8cd39317e1be9cd36183c2f4f59663c7dc337539c9a5aa0fcddc179a6"
+    "sha256": "ba01466c80117b702de5f0891451844283ed900220744818ab3e508812bb8dae"
   },
   "migrations": [
     {
@@ -50,6 +50,14 @@
       "name": "host_stack_lifecycle",
       "file": "0006_host_stack_lifecycle.sql",
       "sha256": "20803e4d743b7be35435a274fb92c1c05337faab81b6a26ed6be5b1e8cf0937a",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0007",
+      "name": "host_stack_observations",
+      "file": "0007_host_stack_observations.sql",
+      "sha256": "524080672e01110ee8504a3384980c9e24d88486659528111dea23ff64b2753e",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

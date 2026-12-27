@@ -195,6 +195,8 @@ async fn local_files_only_source() {
     legacy.binds[0].creation = None;
     assert!(empty.bind_changes_since(&legacy).is_empty());
 
+    // Compare each private mirror (including the generated path override)
+    // to the independent native CLI. Never log the rendered environment.
     for (working_directory, prefix, marker, value) in [
         (None, "nested/", "nested", "nested"),
         (Some(".".to_owned()), "", "root", "canary"),
@@ -217,6 +219,72 @@ async fn local_files_only_source() {
             &format!("KEY={value}\n")
         );
         assert_eq!(captured.binds[0].source, format!("{prefix}data"));
+        let model = captured.model.as_ref().unwrap();
+        let native = |flags: &[&str]| {
+            let mut command =
+                std::process::Command::new("/usr/libexec/docker/cli-plugins/docker-compose");
+            command
+                .current_dir("/srv/compose/photos")
+                .env_clear()
+                .env("HOME", "/run/home")
+                .env("COMPOSE_DISABLE_ENV_FILE", "1")
+                .args(["-p", "family_photos"]);
+            if let Some(base) = &nested.working_directory {
+                command.args(["--project-directory", base]);
+            }
+            command.args([
+                "--env-file",
+                &format!("{prefix}.env"),
+                "-f",
+                "nested/base.yaml",
+                "-f",
+                "overrides/base.yaml",
+                "config",
+            ]);
+            let output = command.args(flags).output().unwrap();
+            assert!(output.status.success());
+            zeroize::Zeroizing::new(output.stdout)
+        };
+        use sha2::{Digest, Sha256};
+        let native_model: serde_json::Value =
+            serde_json::from_slice(&native(&["--format", "json"])).unwrap();
+        assert!(
+            model.digest
+                == <[u8; 32]>::from(Sha256::digest(
+                    zeroize::Zeroizing::new(serde_json::to_vec(&native_model).unwrap()).as_slice()
+                ))
+        );
+        let hashes = native(&["--hash", "*"]);
+        let mut lines = std::str::from_utf8(&hashes).unwrap().lines();
+        assert!(
+            lines.next().unwrap().split_once(' ')
+                == Some(("web", model.services["web"].config_hash.as_str()))
+        );
+        assert!(lines.next().is_none());
+    }
+    {
+        let mut mixed = selection.clone();
+        mixed.compose_paths = vec!["nested/mixed.yaml".into()];
+        mixed.env_mode = citadel_stacks::host::HostEnvMode::Explicit;
+        mixed.env_file_paths = vec!["early.env".into(), "late.env".into()];
+        let captured = source
+            .capture(&target, &mixed, true, cancel.clone())
+            .await
+            .unwrap();
+        let model = captured.model.unwrap();
+        assert_eq!(model.required_bindings, ["TOKEN"]);
+        assert!(
+            model.consumers.contains_key("MODE")
+                && model.consumers.contains_key("EMPTY")
+                && model.consumers.contains_key("ORDER")
+        );
+        mixed.compose_paths = vec!["nested/missing.yaml".into()];
+        assert!(
+            source
+                .capture(&target, &mixed, true, cancel.clone())
+                .await
+                .is_err()
+        );
     }
     assert!(first.inputs[1].contents.is_none());
     assert_eq!(first.inputs[2].path, "app.env");

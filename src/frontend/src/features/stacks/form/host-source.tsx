@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAuthContext } from '@/features/auth/auth-context';
-import { canShowCachedResource, requestErrorStatus } from '@/lib/request-error';
+import { canShowCachedResource, requestErrorStatus, notifyRequestError } from '@/lib/request-error';
 import { HostEditor } from './host-editor';
 import { HostImages } from './host-images';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { FileText, FolderOpen, ShieldCheck } from 'lucide-react';
 import {
+  AdoptionIssueSeverity,
+  StackImportKind,
+  StackSource,
   HostBindChangeKind,
   HostEnvironment,
   HostReviewAction,
@@ -117,22 +120,28 @@ export function HostSelectionField({
   roots,
   onReview,
   importProject,
+  initialSelection,
+  onImport,
   linked,
 }: {
   platformId: string;
   roots: string[];
   imageRoots?: string[];
   importProject?: string;
+  initialSelection?: HostSelection;
+  onImport?: (selection: LinkReview['spec']) => void;
   linked?: { stackId: string; selection: HostSelection; revalidate: boolean };
   onReview: (value: LinkReview | null) => void;
 }) {
-  const request = useMutate('reviewHostStackProjects');
+  const request = useMutate('reviewHostStackProjects', { meta: { suppressErrorToast: true } });
+  const checkImport = useMutate('validateComposeProjectImportDraft', { meta: { suppressErrorToast: true } });
+  const [occupied, setOccupied] = useState<LinkReview['spec']>();
   const relink = useMutate('reviewHostStackSelection');
-  const prior = linked?.selection;
+  const prior = linked?.selection ?? initialSelection;
   const [automatic, setAutomatic] = useState(false);
   const [images, setImages] = useState<HostSelection['images']>(prior?.images);
   const [changedFiles, setChangedFiles] = useState<string[]>([]);
-  const [rootId, setRoot] = useState(roots[0] ?? '');
+  const [rootId, setRoot] = useState(prior?.rootId ?? roots[0] ?? '');
   const [projects, setProjects] = useState<HostProjectView[]>([]);
   const [incomplete, setIncomplete] = useState(false);
   const [projectDirectory, setDirectory] = useState(prior?.projectDirectory ?? '');
@@ -177,6 +186,7 @@ export function HostSelectionField({
     setReady(false);
     setBinds([]);
     setSuggestion(undefined);
+    setOccupied(undefined);
     onReview(null);
   }
   function choose(candidate?: HostProjectView) {
@@ -249,8 +259,35 @@ export function HostSelectionField({
         setProjects(result.data.candidates);
         setIncomplete(result.data.incomplete);
       }
-    } catch {
-      /* savePrivate reports the request error. */
+    } catch (error) {
+      if (version !== revision.current || linked) return;
+      if (preview && onImport && !importProject && requestErrorStatus(error) === 409) {
+        // A conflict alone does not establish that the project is unmanaged.
+        // Check the same live IDs, permissions and reservations as Import Stack.
+        try {
+          const { data } = await checkImport.savePrivate({
+            platformId,
+            projectName,
+            data: {
+              name: projectName,
+              stackSource: StackSource.Host,
+              spec: selection,
+              importKind: StackImportKind.ComposeProject,
+            },
+          });
+          if (version !== revision.current) return;
+          if (
+            data.previewFingerprint &&
+            !data.issues.some((issue) => issue.severity === AdoptionIssueSeverity.Blocker)
+          ) {
+            setOccupied(selection);
+            return;
+          }
+        } catch {
+          // Keep the original refusal for a reserved or unverifiable project.
+        }
+      }
+      if (version === revision.current) notifyRequestError(error);
     } finally {
       if (version === revision.current) setBusy(false);
     }
@@ -463,6 +500,19 @@ export function HostSelectionField({
         <ShieldCheck />
         {importProject ? 'Use selection' : 'Review selection'}
       </Button>
+      {occupied && onImport && (
+        <AlertMessage
+          type="warning"
+          title="This Compose project already has containers"
+          defaultExpanded
+          action={
+            <Button type="button" variant="outline" onClick={() => onImport(occupied)}>
+              Import Stack
+            </Button>
+          }>
+          Keep the selected files and review the containers in {occupied.projectName} before importing.
+        </AlertMessage>
+      )}
       <p className="text-sm text-muted-foreground">
         Citadel retains selected YAML and literal environment values encrypted. An older version may contain an earlier
         password.
@@ -638,8 +688,9 @@ function MembershipReview({
       <legend className="px-1 font-medium">Container access and deployment</legend>
       {failed && (
         <p role="alert">
-          Could not verify access. Check the files, pending containers, limits and current permissions, then review
-          again.
+          {releaseId
+            ? 'Could not verify the running images, settings and storage against this release. Review the current containers and permissions before granting access.'
+            : 'Could not verify access. Check the files, pending containers, limits and current permissions, then review again.'}
         </p>
       )}
       {preview ? (

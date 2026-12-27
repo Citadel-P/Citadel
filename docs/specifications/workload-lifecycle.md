@@ -6,6 +6,27 @@ running now. Those three states can diverge without a data inconsistency.
 
 ## Host source boundary
 
+The Host Compose decisions explain why projects
+[stay on the host](../decisions/0015-host-compose-sources.md), how
+[container ownership differs from deployment approval](../decisions/0016-host-compose-ownership.md),
+what [confirms a release](../decisions/0017-host-compose-releases.md) and why
+[listing directories grants no project access](../decisions/0018-host-compose-access.md).
+
+The Host root list accepts an authenticated human session over direct HTTP
+after the usual discovery grants. Return only directory IDs and capabilities.
+Set `requiresSecureConnection` and disable all actions on nonlocal HTTP.
+All project reads and actions require TLS, HTTPS verified by the trusted
+proxy middleware for that request, or unforwarded local HTTP. The immediate
+trusted proxy can be a Docker bridge peer. For a loopback public HTTP URL,
+Host requests may use another allowed loopback name when the browser origin
+matches the request host and the configured public port. This does not add
+a CORS origin or establish that the connection is local.
+For a containerized Core using local HTTP, match the loopback
+public URL and request port, verify the mounted socket and the running
+container ID, and check its current bridge gateway and loopback-only port
+bindings. A private peer address alone cannot establish local access.
+Keep the configured browser origin checks and Agent TLS policy in force.
+
 The default [Host link](../content/docs/resources/stacks/host.md) starts with files only. Discovery
 and capture run through the bounded Docker Host source executor. Core
 compares two descriptor-relative captures, including optional absence, and
@@ -29,7 +50,23 @@ and live project import require a verified Linux Standalone target and an
 installed root. Each action requires its own live authorization.
 A running project uses the unmanaged Compose import flow. Its exact reviewed
 IDs remain suspended until the post-commit scan revalidates the full set.
+Manual and Automatic admission also commit replacements suspended. The
+executor must reproduce the batch, including each member's settings and
+network attachments. Activation fences the link, actor or grant, membership
+and evidence revisions and checks inventory again. Untouched authorized
+peers keep their existing proofs. An interrupted or failed reservation
+cannot gain ownership on reconnect. Project navigation is authorized
+separately by daemon and project name and never confers container access.
 A files-only link cannot claim a project that appears late.
+
+Automatic admission can accept complete online turnover with a continuous
+observation interval and unchanged network and bind identities. An
+observed empty interval needs the durable named-volume witness. A lost
+interval without a surviving member requires explicit review. Historical
+admission checks the sealed post-launch observation for the confirmed
+attempt against actual image IDs, settings and storage by service and
+replica. Ordinary review reports categories of differences without
+exposing private values or resolving providers.
 
 Migration 0006 separates the original descriptor and baseline from the
 desired selection, approved monitor graph, deployment attempts and confirmed
@@ -85,6 +122,15 @@ newer restrictions and waits for live comparison before reporting clean files.
 Only a confirmed full operation advances the binding comparison, using the
 same winning-row metadata as managed Stack Apply.
 
+Migration 0007 adds one bounded inventory watch per dispatched Host
+deployment. It collects observed additions and removals for the daemon
+and actual project through settlement. An unexpected ID, unexplained
+removal, observation gap or overflow prevents confirmation. The decision
+and watch consumption commit together. Persistence retries look up a
+committed receipt first, then recheck uncommitted results against a fresh
+observation without issuing a second command. A conflicting result keeps
+the previous release. Evidence of turnover does not identify its author.
+
 After an ambiguous HTTP result, the Host review route accepts an operation
 ID and `statusReviewId`, plus the original release ID for rollback. Core
 matches the actor, credential, purpose and protected request. An absent
@@ -123,6 +169,18 @@ when systemd opened the listener. The router also rechecks daemon ID,
 data root and Standalone mode before returning either a successful read or
 a source diagnostic. Authorized discovery errors reach the Add Stack
 form.
+
+Configured source roots are dedicated absolute host directories. An omitted
+access mode means read-only. Exclude system storage, whole homes, hidden
+directories, Docker data and Core storage. Resolve each directory without
+symlinks, verify the open descriptor against the covering mount and keep
+project operations beneath it on the same filesystem. A packaged executor
+must also verify the matching read-only host projection, including the
+device and mount root for independently mounted filesystems. The optional
+writable bind must match the directory relative to that filesystem.
+An effective data bind inside a home directory requires an exact project,
+path, kind and access grant on that verified executor. All ordinary workload
+admission and protected system storage checks remain in force.
 
 The mapping pins root identity and access plus the project's sorted data
 reservations, including unused paths. Each read enforces the active policy.

@@ -143,6 +143,8 @@ const getSelectionSignature = (resource: ContainerActionResource): string => {
     resource.name,
     resource.stack,
     resource.stackId,
+    !isContainerStackGroup(resource) && resource.projectStackId,
+    !isContainerStackGroup(resource) && resource.canImportStack,
     resource.deploymentId,
     resource.state,
     resource.controlState,

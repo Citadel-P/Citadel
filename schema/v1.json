@@ -6165,6 +6165,12 @@
               }
             ]
           },
+          "canImportStack": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "capabilities": {
             "oneOf": [
               {
@@ -6256,6 +6262,14 @@
             },
             "type": [
               "object",
+              "null"
+            ]
+          },
+          "projectStackId": {
+            "description": "Navigation only. Does not confer access to the container.",
+            "format": "uuid",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -6708,6 +6722,12 @@
               }
             ]
           },
+          "canImportStack": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "capabilities": {
             "oneOf": [
               {
@@ -6828,6 +6848,14 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "projectStackId": {
+            "description": "Navigation only. Does not confer access to the container.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "projectionObservedAt": {
             "format": "int64",
@@ -13252,12 +13280,27 @@
           "canLink": {
             "type": "boolean"
           },
+          "canRender": {
+            "description": "Whether this executor can render Compose projects.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
+          },
+          "requiresSecureConnection": {
+            "description": "Only directory metadata is available on this connection.",
+            "type": "boolean"
+          },
+          "writable": {
+            "description": "Effective filesystem access, independent of the current actor’s grants.",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
+          "writable",
+          "canRender",
+          "requiresSecureConnection",
           "canLink",
           "canImport",
           "canEdit",

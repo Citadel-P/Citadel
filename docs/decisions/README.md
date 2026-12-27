@@ -25,6 +25,10 @@ imply that every alternative was prototyped or that a historical vote occurred.
 | [0012](0012-backup-consistency.md) | Define workload backups by storage and consistency boundary |
 | [0013](0013-viewer-alerts.md) | Show Viewers alert events for readable resources |
 | [0014](0014-operator-alerts.md) | Give Operators the same owner-based event visibility as Viewers |
+| [0015](0015-host-compose-sources.md) | Keep Compose projects in their existing host directories |
+| [0016](0016-host-compose-ownership.md) | Separate Host project links, container ownership and deployment approval |
+| [0017](0017-host-compose-releases.md) | Confirm Host releases against reviewed inputs and observed effects |
+| [0018](0018-host-compose-access.md) | Separate Host directory discovery from project access |
 
 ## Recording a decision
 

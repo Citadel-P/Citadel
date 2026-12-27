@@ -1771,6 +1771,14 @@ impl ApplicationGroupReader {
         {
             return Ok(GroupSnapshot::default());
         }
+        let mut container = container;
+        crate::api::resources::platforms::container_views::enrich_container_owner_names(
+            &self.platforms,
+            p,
+            std::slice::from_mut(&mut container),
+        )
+        .await
+        .map_err(failure)?;
         let mut data = container_data(container.clone(), e).map_err(failure)?;
         if let Some(service) = &self.backup_coverage {
             data.backup_coverage = Some(

@@ -58,12 +58,6 @@ impl StackRuntimeRouter {
             .await
     }
 }
-fn private_snapshot(claim: &DeploymentClaim) -> Result<Capture, StackError> {
-    let bytes = zeroize::Zeroizing::new(
-        serde_json::to_vec(&claim.source).map_err(|_| StackError::ProjectIdentityChanged)?,
-    );
-    serde_json::from_slice(&bytes).map_err(|_| StackError::ProjectIdentityChanged)
-}
 
 impl HostRuntime for StackRuntimeRouter {
     fn inventory<'a>(
@@ -93,7 +87,7 @@ impl HostRuntime for StackRuntimeRouter {
     ) -> SourceResult<'a, ()> {
         Box::pin(async move {
             let request = Read::Admit {
-                snapshot: Box::new(private_snapshot(claim)?),
+                snapshot: Box::new(claim.private_snapshot()?),
                 link: claim
                     .target
                     .link
@@ -285,7 +279,7 @@ impl HostRuntime for StackRuntimeRouter {
                     .link
                     .clone()
                     .ok_or(StackError::ProjectIdentityChanged)?,
-                inputs: private_snapshot(claim)?,
+                inputs: claim.private_snapshot()?,
                 rollback: claim.request.rollback,
                 permit: permit.id,
                 expires: permit.expires,
@@ -320,7 +314,7 @@ impl HostRuntime for StackRuntimeRouter {
             // release confirmation, including a same-model replacement.
             let verified = finished.verified
                 && self
-                    .frozen(target, private_snapshot(claim)?, cancel)
+                    .frozen(target, claim.private_snapshot()?, cancel)
                     .await
                     .is_ok_and(|fresh| fresh.project.as_ref() == Some(finished.observed.as_ref()));
             Ok(DeploymentResult::Finished {

@@ -67,6 +67,9 @@ pub struct HostModel {
     pub scope: [u8; 32],
     #[serde(default)]
     pub requires_bindings: bool,
+    /// Names unresolved after Compose applies ordered project env and defaults.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_bindings: Vec<String>,
     pub version: String,
     pub executable: String,
     pub digest: [u8; 32],
@@ -717,7 +720,16 @@ pub trait HostRepository: Send + Sync {
         Box::pin(async { Err(StackError::Forbidden) })
     }
     fn next_observation(&self) -> SourceResult<'_, Option<Observation>>;
-    fn finish_observation(&self, check: Observation, state: SourceState) -> SourceResult<'_, bool>;
+    fn activate_members(
+        &self,
+        admission: super::MembershipAdmission,
+        fresh: Capture,
+    ) -> SourceResult<'_, ()>;
+    fn finish_observation(
+        &self,
+        check: Observation,
+        state: SourceState,
+    ) -> SourceResult<'_, super::ObservationResult>;
     fn authorize_source(
         &self,
         caller: SourceCaller,

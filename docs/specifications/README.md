@@ -21,6 +21,7 @@ request is interrupted, access changes or a dependency disappears.
 | Start with a question | Read |
 | --- | --- |
 | How can a healthy workload have a failed deployment? | [Workload lifecycle](workload-lifecycle.md) |
+| What does linking a Host Compose project authorize? | [Host source boundary](workload-lifecycle.md#host-source-boundary) |
 | Can a late Docker event undo a newer change? | [Runtime observations](runtime-observations.md) |
 | Why can a chart and an alert disagree? | [Monitoring and alerting](monitoring-and-alerting.md) |
 | Which Git revision will a trigger or rollback deploy? | [GitOps and automation](gitops-and-automation.md) |

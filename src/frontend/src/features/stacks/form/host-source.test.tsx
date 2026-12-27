@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import type { StackView } from '@/api/generated/api.types';
+import { HostEnvironment, type StackView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { HostSelectionField, HostSourcePanel, type LinkReview } from './host-source';
@@ -83,6 +83,40 @@ it('binds a one-use review to the selection and clears it after an edit', async 
   expect(screen.queryByText('web · /data')).not.toBeInTheDocument();
   expect(screen.queryByText('Ready to link')).not.toBeInTheDocument();
 });
+
+it.each([true, false])(
+  'keeps the selection and only routes verified unmanaged projects to import (%s)',
+  async (unmanaged) => {
+    const onImport = vi.fn();
+    server.use(
+      http.post('*/api/v1/platforms/local/host-stack-projects', () =>
+        HttpResponse.json({ detail: 'Project already in use.' }, { status: 409 }),
+      ),
+      http.post('*/api/v1/platforms/local/unmanaged-compose-projects/photos/import-draft', () =>
+        unmanaged
+          ? HttpResponse.json({ previewFingerprint: 'verified', issues: [] })
+          : new HttpResponse(null, { status: 409 }),
+      ),
+    );
+    const { user } = renderCitadel(
+      <HostSelectionField
+        platformId="local"
+        roots={['apps']}
+        initialSelection={{ ...project, envMode: HostEnvironment.Default }}
+        onReview={vi.fn()}
+        onImport={onImport}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Review selection' }));
+    if (unmanaged) {
+      await user.click(await screen.findByRole('button', { name: 'Import Stack' }));
+      expect(onImport).toHaveBeenCalledWith({ $type: 'Host', ...project });
+    } else {
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Review selection' })).toBeEnabled());
+      expect(screen.queryByRole('button', { name: 'Import Stack' })).toBeNull();
+    }
+  },
+);
 
 it('reviews the suggested name and resolves CLI env arguments exactly once from their invocation directory', async () => {
   const review: { current: LinkReview | null } = { current: null };

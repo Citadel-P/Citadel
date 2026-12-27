@@ -106,6 +106,7 @@ pub fn router(
         audit,
         ..
     } = state;
+    let docker_loopback = transport::DockerLoopback::new(config, docker.clone());
     let app = citadel_server::diagnostics_http::router(
         citadel_server::diagnostics_http::DiagnosticsHttpState {
             readiness: Arc::clone(&readiness),
@@ -256,13 +257,20 @@ pub fn router(
             services: Arc::clone(&swarm_services),
         },
     ))
-    .merge(stacks_http::router(stacks_http::StacksHttpState {
-        copy_eligibility: Some(copies.clone()),
-        backup_coverage: Some(backup_coverage.clone()),
-        platforms: Arc::clone(&platform_state.platforms),
-        identity: Arc::clone(&identity),
-        stacks,
-    }))
+    .merge({
+        let routes = stacks_http::router(stacks_http::StacksHttpState {
+            copy_eligibility: Some(copies.clone()),
+            backup_coverage: Some(backup_coverage.clone()),
+            platforms: Arc::clone(&platform_state.platforms),
+            identity: Arc::clone(&identity),
+            stacks,
+        });
+        if let Some(local) = docker_loopback {
+            routes.layer(axum::Extension(Arc::new(local)))
+        } else {
+            routes
+        }
+    })
     .merge(citadel_server::api::routes::dashboards::router(
         citadel_server::api::routes::dashboards::DashboardsHttpState {
             dashboards,

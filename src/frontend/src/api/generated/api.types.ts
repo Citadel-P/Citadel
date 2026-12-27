@@ -2951,6 +2951,7 @@ export interface ContainerRuntimeListView {
 
 export interface ContainerRuntimeView {
   backupCoverage?: ResourceBackupSummaryView | null;
+  canImportStack?: boolean | null;
   capabilities: PlatformCapabilitiesView | null;
   containerStat: ContainerStatView | null;
   controlState: ResourceControlState;
@@ -2971,6 +2972,11 @@ export interface ContainerRuntimeView {
   /** @format uuid */
   platformId: string;
   ports: Record<string, HostPortBinding[] | null> | null;
+  /**
+   * Navigation only. Does not confer access to the container.
+   * @format uuid
+   */
+  projectStackId?: string | null;
   stack: string | null;
   /** @format uuid */
   stackId: string | null;
@@ -3094,6 +3100,7 @@ export interface ContainerSummaryView {
 
 export interface ContainerView {
   backupCoverage?: ResourceBackupSummaryView | null;
+  canImportStack?: boolean | null;
   capabilities: PlatformCapabilitiesView | null;
   containerId: string;
   controlState: ResourceControlState;
@@ -3119,6 +3126,11 @@ export interface ContainerView {
   /** @format uuid */
   platformId: string;
   ports: Record<string, HostPortBinding[]>;
+  /**
+   * Navigation only. Does not confer access to the container.
+   * @format uuid
+   */
+  projectStackId?: string | null;
   /** @format int64 */
   projectionObservedAt: number | null;
   projectionStaleReason: string | null;
@@ -4791,7 +4803,13 @@ export interface HostRootView {
   canEdit: boolean;
   canImport: boolean;
   canLink: boolean;
+  /** Whether this executor can render Compose projects. */
+  canRender: boolean;
   id: string;
+  /** Only directory metadata is available on this connection. */
+  requiresSecureConnection: boolean;
+  /** Effective filesystem access, independent of the current actor’s grants. */
+  writable: boolean;
 }
 
 export interface HostSaveView {

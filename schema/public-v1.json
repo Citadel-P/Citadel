@@ -5672,6 +5672,12 @@
               }
             ]
           },
+          "canImportStack": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "capabilities": {
             "oneOf": [
               {
@@ -5763,6 +5769,14 @@
             },
             "type": [
               "object",
+              "null"
+            ]
+          },
+          "projectStackId": {
+            "description": "Navigation only. Does not confer access to the container.",
+            "format": "uuid",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -6215,6 +6229,12 @@
               }
             ]
           },
+          "canImportStack": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "capabilities": {
             "oneOf": [
               {
@@ -6335,6 +6355,14 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "projectStackId": {
+            "description": "Navigation only. Does not confer access to the container.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "projectionObservedAt": {
             "format": "int64",

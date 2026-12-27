@@ -48,29 +48,33 @@ pub(super) type Connection = (
     Option<Extension<IngressTransport>>,
     Option<Extension<ConnectInfo<SocketAddr>>>,
     Option<Extension<citadel_stacks::host::SourceSession>>,
+    Option<Extension<std::sync::Arc<crate::transport::DockerLoopback>>>,
 );
 
-pub(super) fn caller(
+pub(super) async fn caller(
     principal: &ActorPrincipal,
     headers: &HeaderMap,
     action: Option<Extension<citadel_stacks::StackCaller>>,
-    (ingress, peer, session): Connection,
+    connection: Connection,
 ) -> Result<SourceCaller, ApiError> {
-    let local = peer.is_some_and(|Extension(ConnectInfo(addr))| addr.ip().is_loopback());
-    let secure = match ingress.map(|v| v.0) {
-        Some(IngressTransport::Tls { .. }) => true,
-        Some(IngressTransport::ReverseProxy { https_reported }) => https_reported && local,
-        Some(IngressTransport::Cleartext) => {
-            local
-                && !["forwarded", "x-forwarded-for", "x-forwarded-proto"]
-                    .iter()
-                    .any(|name| headers.contains_key(*name))
-        }
-        None => false,
-    };
+    let (actor, secure) = source_session(principal, headers, action, connection).await?;
+    if !secure {
+        return Err(ApiError::SecureConnectionRequired);
+    }
+    Ok(actor)
+}
+
+// Only the list of configured directory IDs and capabilities may use an
+// authenticated HTTP session. Project discovery and every other operation
+// must go through caller(), including operations on an existing Stack.
+async fn source_session(
+    principal: &ActorPrincipal,
+    headers: &HeaderMap,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    (ingress, peer, session, docker): Connection,
+) -> Result<(SourceCaller, bool), ApiError> {
     if !principal.is_human()
         || principal.credential_id.is_some()
-        || !secure
         || matches!(
             action,
             Some(Extension(citadel_stacks::StackCaller::Action { .. }))
@@ -78,6 +82,7 @@ pub(super) fn caller(
     {
         return Err(ApiError::Forbidden);
     }
+    let session = session.ok_or(ApiError::Forbidden)?.0;
     let bearer = headers
         .get(axum::http::header::AUTHORIZATION)
         .ok_or(ApiError::Forbidden)?;
@@ -98,12 +103,35 @@ pub(super) fn caller(
     }
     let hash = Sha256::digest(bearer.as_bytes());
     let credential = Uuid::from_slice(&hash[..16]).map_err(|_| ApiError::Forbidden)?;
-    Ok(SourceCaller {
-        session: session.ok_or(ApiError::Forbidden)?.0,
-        actor: principal.actor_id,
-        credential,
-        administrator: principal.is_administrator(),
-    })
+    let peer = peer.map(|Extension(ConnectInfo(addr))| addr.ip().to_canonical());
+    let secure = match ingress.map(|v| v.0) {
+        Some(IngressTransport::Tls { .. }) => true,
+        // Core only sets this after verifying the immediate proxy and the
+        // forwarded HTTPS report. Docker may present the bridge gateway.
+        Some(IngressTransport::ReverseProxy {
+            https_reported: true,
+        }) if peer.is_some() => true,
+        Some(IngressTransport::Cleartext) if !crate::transport::has_forwarding_headers(headers) => {
+            let peer = peer.ok_or(ApiError::SecureConnectionRequired)?;
+            if peer.is_loopback() {
+                true
+            } else if let Some(Extension(docker)) = docker {
+                docker.allows(headers, peer).await
+            } else {
+                false
+            }
+        }
+        _ => return Err(ApiError::SecureConnectionRequired),
+    };
+    Ok((
+        SourceCaller {
+            session,
+            actor: principal.actor_id,
+            credential,
+            administrator: principal.is_administrator(),
+        },
+        secure,
+    ))
 }
 
 pub(super) async fn authorize_platform(
@@ -144,9 +172,12 @@ async fn roots(
     headers: HeaderMap,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize_platform(&state, &principal, id, false, &headers).await?;
+    let (actor, secure) = api_result(
+        source_session(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
 
     let roots = api_result(
         state
@@ -156,7 +187,7 @@ async fn roots(
             .map_err(stack_error),
         &headers,
     )?;
-    let can_link = state
+    let can_manage = state
         .identity
         .require_resource::<policy::ManageHostStackSources>(&principal, id)
         .await
@@ -165,22 +196,8 @@ async fn roots(
         Json(
             roots
                 .into_iter()
-                .map(|root| HostRootView {
-                    id: root.id,
-                    can_link,
-                    can_import: can_link
-                        && root.can_render
-                        && citadel_stacks::host::HOST_INTEGRATION,
-                    can_edit: can_link
-                        && root.can_render
-                        && root.writable
-                        && citadel_stacks::host::HOST_INTEGRATION,
-                    // A root has no Stack yet. Only an administrator has
-                    // unconditional Stack rights here. Re-evaluate the exact
-                    // grant and the link's decision on the existing Stack.
-                    can_deploy: actor.administrator
-                        && root.can_render
-                        && citadel_stacks::host::HOST_INTEGRATION,
+                .map(|root| {
+                    HostRootView::for_discovery(root, secure, can_manage, actor.administrator)
                 })
                 .collect::<Vec<_>>(),
         )
@@ -206,7 +223,10 @@ async fn projects(
     input: Result<Json<HostProjectsInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize_platform(&state, &principal, id, false, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -278,7 +298,10 @@ async fn review(
     input: Result<Option<Json<HostPreviewInput>>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
 
@@ -400,7 +423,10 @@ async fn unmanage(
     input: Result<Json<UnmanageStackInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::DeleteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -433,7 +459,10 @@ async fn selection(
     input: Result<Json<HostSelectionInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
 
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
@@ -479,7 +508,10 @@ async fn read_automatic(
     headers: HeaderMap,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -524,7 +556,10 @@ async fn revoke_automatic(
     input: Result<Json<RevokeHostDecisionInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -564,7 +599,10 @@ async fn read_deployment(
     headers: HeaderMap,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -609,7 +647,10 @@ async fn revoke_deployment(
     input: Result<Json<RevokeHostDecisionInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -650,7 +691,10 @@ async fn ownership(
     input: Result<Json<HostPolicyInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -680,7 +724,10 @@ async fn deployment(
     input: Result<Json<HostPolicyInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -788,7 +835,10 @@ async fn open_file(
     input: Result<Json<HostFileInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -830,7 +880,10 @@ async fn save_file(
     input: Result<Json<HostFileSaveInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -872,7 +925,10 @@ async fn save_status(
     headers: HeaderMap,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -908,7 +964,10 @@ async fn resolve_save(
     input: Result<Json<HostRecoveryInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -945,7 +1004,10 @@ async fn recover_attempt(
     input: Result<Json<HostRecoveryInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let actor = api_result(
+        caller(&principal, &headers, action, connection).await,
+        &headers,
+    )?;
     let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -963,4 +1025,102 @@ async fn recover_attempt(
     Ok(no_store(
         Json(HostExecutionRecoveryView { review_id }).into_response(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use citadel_identity::AuthenticatedPrincipalType;
+
+    #[test]
+    fn host_stacks_metadata_over_http_never_enables_actions() {
+        let root = citadel_stacks::host::HostRoot {
+            id: "apps".into(),
+            writable: true,
+            can_render: true,
+        };
+        let view = HostRootView::for_discovery(root, false, true, true);
+        assert!(view.requires_secure_connection);
+        assert!(view.writable && view.can_render);
+        assert!(!view.can_link && !view.can_edit && !view.can_deploy && !view.can_import);
+    }
+
+    #[tokio::test]
+    async fn untrusted_ingress_is_distinct_from_an_unauthorized_caller() {
+        let mut principal = ActorPrincipal {
+            subject_id: Uuid::now_v7(),
+            actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),
+            name: "user".into(),
+            principal_type: AuthenticatedPrincipalType::User,
+            roles: vec![],
+            credential_id: None,
+        };
+        let connection = |peer: &str| {
+            (
+                Some(Extension(IngressTransport::Cleartext)),
+                Some(Extension(ConnectInfo(peer.parse().unwrap()))),
+                Some(Extension(citadel_stacks::host::SourceSession {
+                    id: Uuid::now_v7(),
+                    expires: chrono::Utc::now().timestamp() + 60,
+                })),
+                None,
+            )
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer fixture".parse().unwrap(),
+        );
+        assert!(
+            caller(&principal, &headers, None, connection("127.0.0.1:8080"))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            caller(&principal, &headers, None, connection("192.0.2.1:8080")).await,
+            Err(ApiError::SecureConnectionRequired)
+        ));
+        assert!(matches!(
+            source_session(&principal, &headers, None, connection("192.0.2.1:8080")).await,
+            Ok((_, false))
+        ));
+        for peer in ["127.0.0.1:8080", "172.19.0.1:8080"] {
+            let mut proxy = connection(peer);
+            proxy.0 = Some(Extension(IngressTransport::ReverseProxy {
+                https_reported: true,
+            }));
+            assert!(caller(&principal, &headers, None, proxy).await.is_ok());
+        }
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        let mut proxy = connection("172.19.0.1:8080");
+        proxy.0 = Some(Extension(IngressTransport::ReverseProxy {
+            https_reported: false,
+        }));
+        assert!(matches!(
+            caller(&principal, &headers, None, proxy).await,
+            Err(ApiError::SecureConnectionRequired)
+        ));
+        assert!(matches!(
+            caller(&principal, &headers, None, connection("127.0.0.1:8080")).await,
+            Err(ApiError::SecureConnectionRequired)
+        ));
+        assert!(matches!(
+            source_session(&principal, &headers, None, connection("127.0.0.1:8080")).await,
+            Err(ApiError::SecureConnectionRequired)
+        ));
+        headers.clear();
+        assert!(matches!(
+            source_session(&principal, &headers, None, connection("192.0.2.1:8080")).await,
+            Err(ApiError::Forbidden)
+        ));
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer fixture".parse().unwrap(),
+        );
+        principal.credential_id = Some(Uuid::now_v7());
+        assert!(matches!(
+            caller(&principal, &headers, None, connection("127.0.0.1:8080")).await,
+            Err(ApiError::Forbidden)
+        ));
+    }
 }

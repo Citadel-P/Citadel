@@ -36,6 +36,21 @@ for a workload with runtime state.
   with sticky page tabs and a short viewport. On smaller screens the form
   provides inline navigation and a bottom action bar.
 
+## Host Compose directories
+
+Platform Config and the Host files choice in Add Stack share the authorized
+directory read. Only directory IDs, effective access, Compose availability
+and action capabilities reach the client. A failed refresh must discard
+cached directory choices and the active review. An empty list offers setup
+instructions for the selected executor. When clipboard access is unavailable
+or denied, select just the current configuration example and explain how
+to copy it manually. On direct HTTP, an authorized
+metadata-only response shows the IDs and setup help and explains how to
+connect locally or over HTTPS before linking. Hide the project picker and
+keep the other sources available. A rejected request and a permission
+denial must discard cached IDs. Swarm cannot select Host files. See the
+[Host directory access decision](../decisions/0018-host-compose-access.md).
+
 ## Platform security
 
 Lead with policy findings and host security updates. Keep the two checks and

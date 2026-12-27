@@ -745,7 +745,19 @@ impl HostRepository for PostgresStackRepository {
         })
     }
 
-    fn finish_observation(&self, check: Observation, state: SourceState) -> SourceResult<'_, bool> {
+    fn activate_members(
+        &self,
+        admission: MembershipAdmission,
+        fresh: Capture,
+    ) -> SourceResult<'_, ()> {
+        Box::pin(members::activate_members(self, admission, fresh))
+    }
+
+    fn finish_observation(
+        &self,
+        mut check: Observation,
+        state: SourceState,
+    ) -> SourceResult<'_, ObservationResult> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let Some(link) = check.target.link.as_ref() else {
@@ -795,13 +807,26 @@ impl HostRepository for PostgresStackRepository {
                 .bind(check.target.platform).bind(&check.target.daemon).bind(&link.mapping).bind(&link.tree)
                 .bind(check.target.policy_revision).bind(state.as_str()).bind(HOST_INTEGRATION).bind(check.reconcile)
                 .fetch_optional(&mut *tx).await.map_err(storage)?;
-            let membership = if changed.is_some() && check.reconcile {
-                members::reconcile(&mut tx, self.protector.as_deref(), &check).await?
-            } else {
-                false
+            let mut result = ObservationResult {
+                changed: changed.unwrap_or(false),
+                ..Default::default()
             };
+            if changed.is_some() && check.reconcile {
+                let (changed, reservation) =
+                    members::reconcile(&mut tx, self.protector.as_deref(), &check).await?;
+                result.changed |= changed;
+                if let Some(admission) = reservation {
+                    result.admission = Some((
+                        admission,
+                        check
+                            .scanned
+                            .take()
+                            .ok_or(StackError::ProjectIdentityChanged)?,
+                    ));
+                }
+            }
             tx.commit().await.map_err(storage)?;
-            Ok(changed.unwrap_or(false) || membership)
+            Ok(result)
         })
     }
 

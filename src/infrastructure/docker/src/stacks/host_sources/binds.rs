@@ -103,6 +103,26 @@ fn local_path(base: &str, raw: &str) -> Result<String, StackError> {
 }
 
 impl Root {
+    pub(super) fn approved_data_paths<'a>(
+        &'a self,
+        capture: &'a citadel_stacks::host::Capture,
+    ) -> impl Iterator<Item = std::path::PathBuf> + 'a {
+        let project = &capture.selection.project_directory;
+        self.data_sources
+            .iter()
+            .filter(move |grant| {
+                &grant.project_directory == project
+                    && !grant.path.starts_with('/')
+                    && capture.binds.iter().any(|bind| {
+                        bind.effective
+                            && bind.source == grant.path
+                            && (bind.read_only || grant.access == Access::ReadWrite)
+                            && bind.directory == (grant.kind == Kind::Directory)
+                    })
+            })
+            .map(move |grant| self.host_path.join(project).join(&grant.path))
+    }
+
     pub(super) fn data_overlaps(&self, docker: &Path) -> bool {
         self.data_sources.iter().any(|d| {
             d.path.starts_with('/')

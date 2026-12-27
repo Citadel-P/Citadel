@@ -110,6 +110,11 @@ pub(super) async fn decisions(
              WHEN EXISTS(SELECT FROM hoststackattempts a WHERE a.generation=$1 AND a.settledat IS NULL) THEN 'An operation is still pending'
              WHEN EXISTS(SELECT FROM hoststackholds h WHERE h.generation=$1 AND h.reason IN ('Storage','Quarantined')) THEN 'Resolve the storage or quarantine hold'
              WHEN EXISTS(SELECT FROM hoststackmembers m WHERE m.generation=$1 AND m.suspended AND m.retiredat IS NULL) THEN 'Review suspended members'
+             WHEN EXISTS(SELECT FROM hoststackholds h WHERE h.generation=$1 AND h.reason='Candidate')
+                AND EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=$1 AND d.kind='Automatic' AND d.revokedat IS NULL)
+                THEN CASE WHEN l.continuitylost THEN 'Monitoring was interrupted. Review replacements without a verified survivor.'
+                          WHEN l.lastempty IS NOT NULL THEN 'The project was empty. Automatic admission requires the approved named storage and network policy.'
+                          ELSE 'Checking replacements. Review current IDs if the approved settings or network changed.' END
              WHEN EXISTS(SELECT FROM hoststackholds h WHERE h.generation=$1) THEN 'Verify pending containers'
              WHEN l.sourcestate IN ('AccessDenied','Unavailable','Invalid','Missing') THEN 'Verify the selected source files'
         END FROM hoststacklinks l JOIN platforms p ON p.id=l.platformid WHERE l.generation=$1")

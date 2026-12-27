@@ -1,6 +1,6 @@
 use citadel_stacks::{
     StackSpec,
-    host::{HostEnvMode, HostSpec},
+    host::{HostEnvMode, HostRoot, HostSpec},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -10,10 +10,40 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 pub struct HostRootView {
     pub id: String,
+    /// Effective filesystem access, independent of the current actor’s grants.
+    pub writable: bool,
+    /// Whether this executor can render Compose projects.
+    pub can_render: bool,
+    /// Only directory metadata is available on this connection.
+    pub requires_secure_connection: bool,
     pub can_link: bool,
     pub can_import: bool,
     pub can_edit: bool,
     pub can_deploy: bool,
+}
+
+impl HostRootView {
+    pub(crate) fn for_discovery(
+        root: HostRoot,
+        secure: bool,
+        can_manage: bool,
+        administrator: bool,
+    ) -> Self {
+        let can_link = secure && can_manage;
+        let can_import = can_link && root.can_render && citadel_stacks::host::HOST_INTEGRATION;
+        Self {
+            id: root.id,
+            writable: root.writable,
+            can_render: root.can_render,
+            requires_secure_connection: !secure,
+            can_link,
+            can_import,
+            can_edit: can_import && root.writable,
+            // A root has no Stack yet. Only administrators have unconditional
+            // Stack rights. Check the actual grant again on the linked Stack.
+            can_deploy: can_import && administrator,
+        }
+    }
 }
 
 #[derive(Serialize, ToSchema)]

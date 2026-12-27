@@ -144,22 +144,51 @@ impl StackService {
                                 permit.values = values;
                                 Ok::<_, StackError>(permit)
                             };
-                            let outcome = match tokio::time::timeout(
+                            let mut outcome = match tokio::time::timeout(
                                 Duration::from_secs(30),
                                 prepare,
                             )
                             .await
                             {
                                 Ok(Ok(permit)) => runtime
-                                    .launch(&claim, permit, cancel)
+                                    .launch(&claim, permit, cancel.clone())
                                     .await
                                     .unwrap_or(DeploymentResult::Unknown),
                                 _ => DeploymentResult::Rejected,
                             };
-                            // Only retry persistence. The authenticated result and
-                            // dispatch fence are identical across each attempt.
+                            // A commit acknowledgement can be lost. Prefer a durable
+                            // receipt, otherwise recheck without replaying Compose or
+                            // resolving credentials. A lost proof stays lost.
                             let mut retries = 0;
                             let settled = loop {
+                                if retries > 0 {
+                                    if let Ok(Some(receipt)) =
+                                        host.deployment_status(caller, request).await
+                                        && receipt.outcome.as_deref() != Some("In progress")
+                                    {
+                                        break receipt;
+                                    }
+                                    if let DeploymentResult::Finished {
+                                        verified, observed, ..
+                                    } = &mut outcome
+                                        && *verified
+                                    {
+                                        *verified = tokio::time::timeout(
+                                            Duration::from_secs(25),
+                                            runtime.frozen(
+                                                &claim.target,
+                                                claim.private_snapshot()?,
+                                                cancel.child_token(),
+                                            ),
+                                        )
+                                        .await
+                                        .is_ok_and(|result| {
+                                            result.is_ok_and(|source| {
+                                                source.project.as_ref() == Some(observed.as_ref())
+                                            })
+                                        });
+                                    }
+                                }
                                 match host.settle_deployment(&claim, outcome.clone()).await {
                                     Err(StackError::Storage(_)) if retries < 2 => {
                                         retries += 1;

@@ -17,7 +17,10 @@ import { UnmanagedResourceIcon } from '@/components/custom/common';
 import { Box, Braces, ChartNoAxesCombined, ScrollText, Terminal } from 'lucide-react';
 
 const groupedContainerInfoActions = Object.values(ContainerInfoActions).filter(
-  (action) => action !== ContainerInfoActions.adopt && action !== ContainerInfoActions.importStack,
+  (action) =>
+    action !== ContainerInfoActions.adopt &&
+    action !== ContainerInfoActions.openStack &&
+    action !== ContainerInfoActions.importStack,
 );
 
 const ContainerInfoActionButtons = ({ resource }: { resource: ContainerDetailsView }) => {

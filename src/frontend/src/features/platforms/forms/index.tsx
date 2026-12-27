@@ -31,6 +31,7 @@ import {
   type PlatformInventoryGroup,
 } from '../platform-inventory';
 import { PlatformInventory } from './platform-inventory';
+import { PlatformHostDirectories } from '../host-compose-directories';
 import { PlatformSwitcher } from './platform-switcher';
 
 type PlatformFormResource = PlatformView & RequiredFormFields;
@@ -110,6 +111,7 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
           <div className="flex min-w-0 flex-col gap-(--section-gap)">
             {resource.type === PlatformType.DockerSwarm && <SwarmConfigSummary resource={resource} />}
             <PlatformForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />
+            {resource.type === PlatformType.Docker && <PlatformHostDirectories platform={resource} />}
           </div>
         ),
       },

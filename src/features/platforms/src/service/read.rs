@@ -161,14 +161,14 @@ impl PlatformReadService {
             .container_health_history(container, window, now)
             .await
     }
-    pub async fn container_owner_names(
+    pub async fn container_owners(
         &self,
         actor: ActorId,
         administrator: bool,
         containers: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, Vec<String>>, AuthorizedReadError> {
+    ) -> Result<crate::read_models::ContainerOwners, AuthorizedReadError> {
         self.store
-            .container_owner_names(actor, administrator, containers)
+            .container_owners(actor, administrator, containers)
             .await
     }
 

@@ -57,15 +57,21 @@ async fn container_owner_search_filters_grants_and_exact_runtime_identity() {
         wrong_node_container,
     ];
     let reader = PostgresPlatformReader::new(pool.clone());
-    let read = || reader.container_owner_names(ActorId::new(actor), false, &ids);
+    let read = || async {
+        reader
+            .container_owners(ActorId::new(actor), false, &ids)
+            .await
+            .map(|result| result.names)
+    };
     assert!(
         read().await.unwrap().is_empty(),
         "platform visibility does not grant workload name visibility"
     );
     let all = reader
-        .container_owner_names(ActorId::new(actor), true, &ids)
+        .container_owners(ActorId::new(actor), true, &ids)
         .await
-        .unwrap();
+        .unwrap()
+        .names;
     assert_eq!(all.len(), 3);
     assert_eq!(all[&deployment_container], vec!["Search Deployment"]);
     assert_eq!(all[&stack_container], vec!["Search Stack"]);
@@ -143,9 +149,10 @@ async fn container_owner_search_filters_grants_and_exact_runtime_identity() {
     assert!(read().await.unwrap().is_empty());
     assert!(
         reader
-            .container_owner_names(ActorId::new(actor), true, &[])
+            .container_owners(ActorId::new(actor), true, &[])
             .await
             .unwrap()
+            .names
             .is_empty()
     );
 }

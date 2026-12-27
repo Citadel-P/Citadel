@@ -9,6 +9,7 @@ use std::{collections::HashSet, path::PathBuf};
 pub(crate) struct OperationMounts {
     storage: tokio::sync::OnceCell<StorageProtection>,
     project: Option<ProjectProjection>,
+    host_data: HashSet<PathBuf>,
 }
 
 struct ProjectProjection {
@@ -18,6 +19,19 @@ struct ProjectProjection {
     writable: bool,
 }
 impl OperationMounts {
+    // Only Host operations supply exact data grants from the executor's
+    // configuration. Ordinary container actions have an empty set.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_host_data(mut self, paths: impl Iterator<Item = PathBuf>) -> Self {
+        self.host_data = paths.collect();
+        self
+    }
+
+    fn protected_home(&self, path: &std::path::Path) -> bool {
+        let home = std::path::Path::new("/home");
+        home.starts_with(path) || (path.starts_with(home) && !self.host_data.contains(path))
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn host_project(
         executor: String,
@@ -143,6 +157,7 @@ impl DockerClient {
                 |other: &std::path::Path| path.starts_with(other) || other.starts_with(path);
             if crate::stacks::exposes_socket(source, self.endpoint()).unwrap_or(true)
                 || overlaps(data)
+                || snapshot.protected_home(path)
                 || protected.bind_sources.iter().any(|other| overlaps(other))
                 || [
                     "/etc",
@@ -153,7 +168,6 @@ impl DockerClient {
                     "/bin",
                     "/sbin",
                     "/root",
-                    "/home",
                     "/var/spool",
                     "/var/lib/systemd",
                     "/var/lib/containers",
@@ -435,6 +449,19 @@ fn telemetry_mount(source: &str, destination: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn home_storage_exception_is_exact_and_local_to_the_host_operation() {
+        let data = std::path::Path::new("/home/alex/docker/photos/data");
+        assert!(OperationMounts::default().protected_home(data));
+        let grants = OperationMounts::default().with_host_data(std::iter::once(data.to_owned()));
+        assert!(!grants.protected_home(data));
+        assert!(grants.protected_home(&data.join("child")));
+        assert!(grants.protected_home(data.parent().unwrap()));
+        assert!(grants.protected_home(&data.with_file_name("other")));
+        assert!(grants.protected_home(std::path::Path::new("/home")));
+    }
 
     fn volume(name: &str) -> DockerVolume {
         DockerVolume {

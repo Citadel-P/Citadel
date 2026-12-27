@@ -1,24 +1,39 @@
 ---
-title: "Host"
+title: "Host files"
 description: "Manage a Linux Compose project in place, review external edits and deploy approved changes."
 ---
 
-Use **Host** to link existing Compose files, reserve the project name and
+Use **Host files** to link existing Compose files, reserve the project name and
 monitor changes on a Linux Standalone Platform. Linking leaves files, containers,
 networks and volumes unchanged. This source is available in Community.
 
 Choose **Stacks → Add Stack** when the project has no Docker resources.
 Running or stopped containers, project networks or volumes and an existing
 reservation block an empty link. For a project already running in Docker,
-choose **Import Stack → Host** on the unmanaged Compose project. See the
+choose **Import Stack → Host files** on the unmanaged Compose project. See the
 [adoption guide](/guides/adopting-existing-workloads) for other source types.
 
 ## Enable a source root
 
-Give Core or the selected Agent read access to a dedicated directory under `/srv`. Each immediate
-child is a separate project. Keep credentials unrelated to those projects,
-Docker data, Core storage, keys, journals and backup directories outside the
-root. Every authorized source maintainer can discover projects in that root.
+Open **Platforms → Config → Host Compose directories** on a Linux Standalone
+platform. Select **View setup instructions** and choose the containerized or
+native example for Core, Direct Agent or Edge Agent. If your browser blocks
+automatic copying, Citadel selects the example so you can copy it manually.
+For a Local platform, configure Core. For a remote platform, configure the
+Agent on the Docker host.
+
+Use the existing parent directory of your projects. For example, if the file is
+`/home/alex/docker/photos/compose.yaml`, authorize `/home/alex/docker` and select
+`photos` as the project. Each immediate child is a separate project.
+The examples below use `/srv/compose` as another possible parent.
+
+Set `CITADEL_STACK_HOST_ROOTS` on the executor. The UI shows directory IDs,
+effective access and Compose availability. Only the executor configuration
+can grant access to new directories. Access defaults to `read` when omitted.
+You can configure up to 32 directories with distinct IDs and non-overlapping
+paths. Keep credentials, Docker data, Core storage, keys, journals and backup
+directories outside them. Anyone with discovery access can list projects
+under each configured ID.
 
 For example, set this environment variable on the native Core process
 and restart Core.
@@ -26,6 +41,26 @@ and restart Core.
 ```sh
 export CITADEL_STACK_HOST_ROOTS='[{"id":"apps","hostPath":"/srv/compose","executorPath":"/srv/compose","access":"read"}]'
 ```
+
+For a containerized Core or Agent with the read-only `/:/host:ro` mount,
+the following raw environment file entry allows two directories.
+
+```text
+CITADEL_STACK_HOST_ROOTS=[{"id":"personal","hostPath":"/home/alex/docker","executorPath":"/host/home/alex/docker","access":"read"},{"id":"apps","hostPath":"/opt/stacks","executorPath":"/host/opt/stacks","access":"read"}]
+```
+
+Recreate the container after updating its environment. Choose **Check again**
+in Config. **Files only** means you can link and monitor files, but the
+executor could not verify the Compose plugin.
+
+Use absolute paths to dedicated directories. Whole homes, system trees such
+as `/etc`, `/var`, `/root` and `/run`, hidden directories, symbolic links,
+bind aliases and Docker storage are rejected. The executor must be able to
+traverse each parent and read the selected files. A separate filesystem at
+`/home` or `/mnt/storage` can hold projects when its mount is verifiable.
+For example, you can configure `/mnt/storage/compose`. A project cannot
+cross another mount inside the configured directory. A missing or invalid
+mapping blocks discovery until you fix the configuration.
 
 Omitting the variable disables discovery. Use matching paths for native Core.
 Core supports a Unix socket opened by Docker or passed to it by systemd.
@@ -65,9 +100,26 @@ Review the IDs separately if a whole project changed while disconnected.
 Configure a Direct or Edge root on the Agent. It must connect over TLS.
 Build-only and Swarm-node Agents cannot act on Host sources.
 
-Use HTTPS directly to Core, a trusted HTTPS proxy with a loopback upstream,
-or a direct authenticated loopback connection. Host operations require a
-human account. Source permissions are separate from regular Stack access.
+## Connect to Core
+
+With a human account and discovery permission, you can see directory IDs,
+access modes, Compose availability and setup instructions over direct HTTP.
+Browsing projects, reading files, linking and deploying require HTTPS or a
+local connection. Source permissions are separate from regular Stack access.
+
+- **Local Core** — Open Citadel on `localhost` or `127.0.0.1` using the
+  configured public HTTP port. If you set `CITADEL_HTTP_ALLOWED_HOSTS`,
+  include the address you use.
+- **Local Core in Docker** — Publish the Core port on loopback only, for
+  example `127.0.0.1:18000:8000`. Set `CITADEL_PUBLIC_URL=http://localhost:18000`
+  and open that URL. Use your actual published port. Core checks its own
+  Docker port bindings and bridge gateway using the local socket and the
+  read-only `/host` mount. A port published on all interfaces doesn't qualify.
+- **Remote access** — Use HTTPS directly to Core or configure a
+  [trusted HTTPS proxy](/operations/tls-and-secure-agent-transport#recommended-reverse-proxy).
+  For [Nginx on the host](/operations/reverse-proxy-nginx-host), Docker may
+  show Core the bridge gateway as the immediate proxy. Configure the address
+  Core actually sees. Forwarded HTTP doesn't count as local access.
 
 | Action | Required access |
 | --- | --- |
@@ -84,13 +136,14 @@ human account. Source permissions are separate from regular Stack access.
 
 ## Link files
 
-The Add Stack form offers Host when you have permission to link a project
-and the Platform reports an eligible root. Stack readers can see the source
-status. **Review changes** and **Stop managing** each require the corresponding
+Select **Host files** in Add Stack to see any setup or access requirements.
+You can still choose Web Editor or Git while Host files is unavailable.
+Linking requires permission and an eligible directory. Stack readers can
+see the source status. **Review changes** and **Stop managing** each require the corresponding
 Platform grant from the table above.
 
 1. Open **Stacks → Add Stack**, select a Linux Standalone Platform and name the Stack.
-2. Select **Host**, choose the root and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
+2. Select **Host files**, choose the root and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
 3. Enter the exact Compose project name. This is the name you would pass to `docker compose -p`. Enter one project-relative YAML path per line, in the order you would pass `-f`. Include overrides explicitly.
 4. Choose the working directory and profiles. Leave the directory blank for the first Compose file's parent or enter `.` for the project root. **Default** tracks the working directory's `.env`, including absence. **Selected files** tracks the listed files in order. **None** skips project environment files. Service `env_file` inputs are tracked separately.
 5. Click **Review selection** and save within five minutes. Changing the selection, editing a file or changing the credential requires a fresh review.
@@ -133,7 +186,16 @@ project name yourself.
 Later project environment files take precedence. Service `env_file` paths and
 relative binds use the Compose base. With Compose 5.6.1 a later entry for
 the same service and literal env path replaces its earlier required flag.
-Another service can still require the file.
+Another service can still require the file. Citadel accepts the Compose
+5.6.1 warning about an obsolete top-level `version` field. Resolve any
+other warnings before continuing.
+
+Service environment and label files must be independent of the executor.
+For example, an ordinary `TOOL_PATH=${PATH}` depends on the executor's
+search path and blocks review. Use a fixed value, escape a literal dollar
+with `$$`, or use `format: raw` on a service environment file whose values
+must remain literal. If an ordinary declaration also reads the same file,
+the ordinary checks still apply.
 
 Expand **Verify with Compose** in the comparison to
 see the command for your selection when the storage checks allow it.
@@ -174,6 +236,11 @@ export CITADEL_STACK_HOST_ROOTS='[{
 }]'
 ```
 
+The same relative grants work under a dedicated home subdirectory such as
+`/home/alex/docker`. A grant for `photos/data` covers only that exact bind
+source for the Host project. Ordinary workloads retain their home directory
+restrictions.
+
 Each data entry names an exact project-relative object. Its access setting
 limits the mode a Compose declaration may request. Core checks metadata
 only. It never reads the contents of a configured data file or walks a
@@ -211,6 +278,11 @@ For metadata checks the root, project and parent directories must be
 owned by root or the Core user and must deny group and other writes.
 An application can still write *inside* its approved data directory.
 Citadel never provisions the source or changes its permissions.
+
+Host deployment refuses images that declare
+`VOLUME`, even when the Compose file maps a named volume to the same
+destination. Citadel cannot verify how Compose will reuse or create each
+image volume. Unexplained anonymous and inherited mounts also block deployment.
 
 The reader uses the trusted Compose plugin under
 `/usr/libexec/docker/cli-plugins/` or `/usr/local/libexec/docker/cli-plugins/`
@@ -314,8 +386,12 @@ with disk** and review the current version before trying again.
 ## Import and container access
 
 To adopt an existing project, open the Platform’s unmanaged Compose
-projects and choose **Host** in the import form. Verify the project name,
+projects and choose **Host files** in the import form. Verify the project name,
 directory, ordered files and profiles against the original invocation.
+If **Add Stack** finds an existing unmanaged project, choose **Import Stack**
+to carry the project name and selected files into the import form.
+For a project already linked to a Stack you can read, use **Open Stack**
+to review pending containers. They cannot be imported as a second Stack.
 Import leaves running and stopped containers in place. Check the Services
 tab for the admitted IDs. After a reconnect, the list clears until Core
 provides a fresh, authorized snapshot. An imported Stack can show real
@@ -330,6 +406,21 @@ running or stopped containers. Citadel activates the grant only after
 checking the same containers again. If this check fails, revoke the pending
 grant and review current IDs. The default limits follow the approved
 service settings and replica counts.
+
+During an online CLI recreation, Automatic can admit a complete replacement
+even for a single service using only `./data:/data`. The approved network,
+bind identities and service settings must match across checks. When Citadel
+observes an empty project, automatic recovery requires matching named
+storage. After a monitoring gap with no surviving member, use **Review
+current IDs**. Strict always requires review of replacements. You can
+review a batch together. Existing verified services stay available while
+new IDs wait for a final check.
+
+A release review compares the actual running image IDs, settings, network
+and storage with protected deployment evidence. A tag alone cannot prove
+a match. If these differ, review the current IDs and the listed differences
+before granting access. The comparison does not retrieve secret values.
+
 An administrator can review a maximum number of replicas per service,
 one alternative non-secret environment value at one destination, and a
 private default network replacement after an observed shutdown. The last
@@ -375,7 +466,11 @@ so that a later CLI run does not overwrite a Citadel-only setting.
 
 For sensitive values, authorize only the intended service environment
 variable. Approve a verified consumer before using a secret. The preview
-does not fetch the value. Treat environment values as visible to anyone
+does not fetch the value. With `TOKEN=${TOKEN:?required}` and
+`MODE=${MODE:-prod}`, bind only the missing token. Compose still applies
+the selected environment files and the default for `MODE`. A revoked
+binding blocks deployment until reviewed, even if a fallback exists.
+Treat environment values as visible to anyone
 with sufficient Docker access, including users who can run commands
 inside the container.
 
@@ -396,6 +491,11 @@ and live data in place. Tags and provider values can change. Docker
 administrators can read container environment values. An uncertain result
 blocks removal while a command can still run. Resolve conflicts against
 fresh evidence before another write.
+
+If Citadel observes another replacement or loses monitoring during a
+deployment, the result can be **Unconfirmed**. Check the actual running
+containers before continuing. The last confirmed rollback target stays
+in place and Citadel does not repeat the command.
 
 If a command loses its acknowledgement, use **Check operation** to look up
 the recorded result, even if the Platform is now offline. This check

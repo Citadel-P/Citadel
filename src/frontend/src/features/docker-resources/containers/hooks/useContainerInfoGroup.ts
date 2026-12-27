@@ -40,6 +40,8 @@ export const toContainerDetailsView = (container: ContainerView): ContainerDetai
   ports: container.ports,
   deploymentId: container.deploymentId,
   stackId: container.stackId,
+  projectStackId: container.projectStackId,
+  canImportStack: container.canImportStack,
   capabilities: container.capabilities,
   resourceId: container.id,
   projectionObservedAt: container.projectionObservedAt,

@@ -458,6 +458,12 @@ must not bypass authentication.
 
 Implementation: [direct/auth.rs](../src/agent/src/direct/auth.rs).
 
+For both Direct and Edge inventory, Core treats an empty `systemRole` as
+an absent role. The `isSystem` flag and any nonempty role independently
+restrict terminal access to administrators. Opening a terminal on an
+ordinary container still requires the relevant permission and live
+inspection. Host Stack permissions apply only to verified members.
+
 Interactive terminal execution shares Docker process ownership with Local Core:
 the Docker adapter records the terminal's container-namespace PID and start time,
 and cleans up that process session on disconnect, cancellation or idle expiry.

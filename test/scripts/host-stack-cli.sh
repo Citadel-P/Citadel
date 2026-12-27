@@ -8,6 +8,17 @@ native() {
     env -i PATH="$PATH" HOME=/root DOCKER_HOST="$DOCKER_HOST" docker compose --progress quiet -p "$proj" \
         --env-file "$first_env" --env-file "$last_env" -f deploy/compose.yaml -f ops/override.yaml "$@"
 }
+compare_mirror() (
+    set -eu
+    CITADEL_TEST_SELECTION=$(echo "$selection" | jq -c 'del(."$type")')
+    # Match the executor's filesystem permissions for the offline capture.
+    set -- /usr/bin/host_mirror
+    if [ "$executor" = packaged ]; then set -- gosu 65532:0 "$@"; fi
+    CITADEL_STACK_HOST_ROOTS="$comparison_roots" CITADEL_TEST_SELECTION="$CITADEL_TEST_SELECTION" \
+        "$@" --ignored --exact stacks::host_sources::tests::compare_native_compose_mirror >/run/comparison
+    grep -q '1 passed; 0 failed' /run/comparison
+    echo "Private mirror and every native service hash matched for $proj passed"
+)
 round_trip() (
     set -eu
     umask 022
@@ -157,6 +168,9 @@ YAML
     selection=$(jq -cn --arg p "$proj" --arg base "$base_dir" --arg first "${first_env#./}" --arg last "${last_env#./}" \
         '{"$type":"Host",projectName:$p,rootId:"apps",projectDirectory:$p,composePaths:["deploy/compose.yaml","ops/override.yaml"],
         envMode:"Explicit",envFilePaths:[$first,$last]}+(if $base=="root" then {workingDirectory:"."} else {} end)')
+    # Use the same executor preparation path on the exact guest files.
+    # The independent CLI above never sees Citadel's temporary overrides.
+    compare_mirror
     route=platforms/$platform/unmanaged-compose-projects/$proj
     body=$(jq -cn --argjson s "$selection" '{name:$s.projectName,stackSource:"Host",spec:$s,importKind:"ComposeProject"}')
     post "$route/import-draft" "$body"
@@ -332,12 +346,17 @@ services:
     network_mode: none
     pull_policy: never
     environment:
-      TOKEN: "${PRIVATE_VALUE:-unbound}"
+      TOKEN: "${PRIVATE_VALUE:?required}"
+      MODE: "${MODE:-prod}"
+      EMPTY: "${EMPTY?required}"
+      ORDER: "${ORDER:?required}"
       FALLBACK: "${UNSET_VAR:-${ALT:-fallback}}"
       EXAMPLE: "$$PRIVATE_VALUE"
 YAML
+    printf 'EMPTY=early\nORDER=\n' >early.env
+    printf 'EMPTY=\nORDER=last\n' >late.env
     { printf '# '; cat /run/comment-canary; } >>compose.yaml
-    selection=$(jq -cn --arg p "$proj" '{"$type":"Host",projectName:$p,rootId:"apps",projectDirectory:$p,composePaths:["compose.yaml"],envMode:"None"}')
+    selection=$(jq -cn --arg p "$proj" '{"$type":"Host",projectName:$p,rootId:"apps",projectDirectory:$p,composePaths:["compose.yaml"],envMode:"Explicit",envFilePaths:["early.env","late.env"]}')
     post "$projects" "$(jq -cn --argjson s "$selection" '{rootId:"apps",selection:$s}')"
     link=$(jq -er .linkReviewId /run/body)
     post stacks "$(jq -cn --argjson s "$selection" --arg l "$link" --arg p "$platform" '{name:$s.projectName,stackSource:"Host",spec:$s,hostReviewId:$l,platformId:$p}')"
@@ -359,6 +378,7 @@ YAML
     check_secret() {
         docker exec private_test-server-1 /bin/busybox env | sed -n 's/^TOKEN=//p' >/run/actual
         cmp /run/actual "/run/$1"
+        docker inspect private_test-server-1 | jq -e '.[0].Config.Env | contains(["MODE=prod","EMPTY=","ORDER=last"]) and all(.[]; contains("citadel-check-")|not)' >/dev/null
         docker exec private_test-server-1 /bin/busybox env | grep -qx 'FALLBACK=fallback'
         docker exec private_test-server-1 /bin/busybox env | grep -Fxq 'EXAMPLE=$PRIVATE_VALUE'
         if grep -Fqf "/run/$1" /run/body /run/core.log compose.yaml; then exit 1; fi
@@ -668,6 +688,15 @@ YAML
     test "$(db "select count(*) from hoststackdecisions where generation='$generation' and not pendingactivation and revokedat is null and kind='Automatic'")" = 1
     request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
     test "$(db "select confirmedreleaseid is null from hoststacklinks where stackid='$stack'")" = t
+    old_worker=$(docker inspect -f '{{.Id}}' limits_test-worker-1)
+    old_web=$(docker inspect -f '{{.Id}}' limits_test-web-1)
+    local_cli up -d --no-build --force-recreate
+    for service in web worker; do
+        current=$(docker inspect -f '{{.Id}}' "limits_test-$service-1")
+        test "$current" != "$old_worker" && test "$current" != "$old_web"
+        wait_for "select count(*) from containers where verified_stack_owner(containers)='$stack' and dockercontainerid='$current'" 1
+    done
+    echo 'All services replaced on the same network passed'
     local_cli up -d --no-build --force-recreate web
     new_id=$(docker inspect -f '{{.Id}}' limits_test-web-1)
     wait_for "select count(*) from containers where verified_stack_owner(containers)='$stack' and dockercontainerid='$new_id'" 1

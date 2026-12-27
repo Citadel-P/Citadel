@@ -11,9 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Access {
+    #[default]
     Read,
     ReadWrite,
 }
@@ -23,6 +24,7 @@ struct Config {
     id: String,
     host_path: PathBuf,
     executor_path: PathBuf,
+    #[serde(default)]
     access: Access,
     #[serde(default)]
     data_sources: Vec<super::binds::DataSource>,
@@ -81,6 +83,55 @@ pub(super) fn open_root(path: &Path) -> Result<File, StackError> {
     .map_err(|_| denied())
 }
 
+// Only the executor's explicit configuration may name an absolute source.
+// The browser and the Agent protocol continue to use opaque root IDs.
+fn source_path(path: &Path) -> Result<&str, StackError> {
+    let raw = path.to_str().ok_or_else(denied)?;
+    let name = raw.strip_prefix('/').ok_or_else(denied)?;
+    let mut parts = name.split('/');
+    let base = parts.next().ok_or_else(denied)?;
+    if !valid_selector(name)
+        || matches!(
+            base,
+            "bin"
+                | "boot"
+                | "dev"
+                | "etc"
+                | "host"
+                | "lib"
+                | "lib32"
+                | "lib64"
+                | "proc"
+                | "root"
+                | "run"
+                | "sbin"
+                | "sys"
+                | "tmp"
+                | "usr"
+                | "var"
+                | "snap"
+                | "lost+found"
+        )
+        || matches!(
+            name,
+            "srv" | "opt" | "mnt" | "media" | "home" | "docker" | "data" | "app"
+        )
+        || (base == "home" && parts.count() < 2)
+        || path.starts_with("/mnt/stack-roots")
+        || path.starts_with("/app/data")
+        || name.split('/').any(|p| {
+            p.starts_with('.')
+                || matches!(
+                    p,
+                    "citadel" | "citadel-data" | "containerd" | "keys" | "credentials" | "secrets"
+                )
+        })
+    {
+        return Err(denied());
+    }
+    Ok(name)
+}
+
 impl Roots {
     pub(super) fn packaged() -> Result<bool, StackError> {
         let Ok(value) = std::env::var("CITADEL_STACK_HOST_ROOTS") else {
@@ -102,16 +153,7 @@ impl Roots {
         let Some(value) = std::env::var_os("CITADEL_STACK_HOST_ROOTS") else {
             return Ok(Self(vec![]));
         };
-        let mut roots = Self::parse(value.to_str().ok_or_else(denied)?, package)?;
-        if !docker_data.is_absolute()
-            || roots.0.iter().any(|r| {
-                docker_data.starts_with(&r.host_path)
-                    || r.host_path.starts_with(docker_data)
-                    || r.data_overlaps(docker_data)
-            })
-        {
-            return Err(denied());
-        }
+        let mut roots = Self::parse(value.to_str().ok_or_else(denied)?, package, docker_data)?;
         for root in &mut roots.0 {
             if live.iter().any(|p| root.host_path.starts_with(p)) {
                 return Err(denied());
@@ -127,28 +169,30 @@ impl Roots {
     fn parse(
         value: &str,
         package: Option<&crate::client::PackagedDaemon>,
+        docker_data: &Path,
     ) -> Result<Self, StackError> {
-        if value.len() > 16384 {
+        if !docker_data.is_absolute() || value.len() > 16384 {
             return Err(denied());
         }
         let entries: Vec<Config> = serde_json::from_str(value).map_err(|_| denied())?;
         if entries.len() > 32 {
             return Err(denied());
         }
+        let native_data = if package.is_none() {
+            std::env::var_os("CITADEL_DATA_ROOT")
+                .map(std::fs::canonicalize)
+                .transpose()
+                .map_err(|_| denied())?
+        } else {
+            None
+        };
         let mut roots: Vec<Root> = vec![];
         for item in entries {
             let path = &item.host_path;
-            // Keep the first native read scope to dedicated directories under
-            // /srv. Never grant a host-wide root or map another namespace by guess.
-            let name = path
-                .to_str()
-                .and_then(|s| s.strip_prefix("/srv/"))
-                .ok_or_else(denied)?;
-            if !valid_selector(name)
-                || path.starts_with("/srv/citadel-data")
-                || name.split('/').any(|p| {
-                    p.starts_with('.') || matches!(p, "docker" | "citadel" | "containerd" | "keys")
-                })
+            let name = source_path(path)?;
+            let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(path);
+            if overlaps(docker_data)
+                || native_data.as_deref().is_some_and(overlaps)
                 || (package.is_none() && path.as_os_str() != item.executor_path.as_os_str())
                 || !valid_root_id(&item.id)
                 || roots.iter().any(|r| {
@@ -162,16 +206,15 @@ impl Roots {
                 return Err(denied());
             }
             let mut root = if let Some(installed) = package {
+                let covered = open_root(&Path::new("/host").join(name))?;
                 let proof = installed
-                    .mapping(path, &item.executor_path, item.access == Access::ReadWrite)
+                    .mapping(
+                        path,
+                        &item.executor_path,
+                        item.access == Access::ReadWrite,
+                        &covered,
+                    )
                     .map_err(|_| denied())?;
-                let host = open_root(Path::new("/host"))?;
-                let covered = beneath(
-                    &host,
-                    &format!("srv/{name}"),
-                    OFlags::RDONLY | OFlags::DIRECTORY,
-                )
-                .map_err(|_| denied())?;
                 let dir = open_root(&item.executor_path)?;
                 if identity(&dir)? != identity(&covered)? {
                     return Err(denied());
@@ -183,8 +226,8 @@ impl Roots {
                 root.executor_id = Some(installed.executor_id().to_owned());
                 root
             } else {
-                let srv = open_root(Path::new("/srv"))?;
-                let dir = beneath(&srv, name, OFlags::RDONLY | OFlags::DIRECTORY)
+                let dir = open_root(path)?;
+                crate::client::PackagedDaemon::verify_native_source(path, &dir)
                     .map_err(|_| denied())?;
                 Root::new(item.id, dir, item.host_path)?
             };
@@ -194,6 +237,9 @@ impl Roots {
                 root.mapping.push_str(":rw")
             }
             root.reserve_data(item.data_sources)?;
+            if root.data_overlaps(docker_data) {
+                return Err(denied());
+            }
             roots.push(root);
         }
         Ok(Self(roots))
@@ -242,6 +288,7 @@ impl Root {
     pub(super) fn storage(
         &self,
         endpoint: &crate::client::DockerEndpoint,
+        capture: &citadel_stacks::host::Capture,
     ) -> Result<(crate::client::DockerClient, crate::client::OperationMounts), StackError> {
         let crate::client::DockerEndpoint::Unix(path) = endpoint else {
             return Err(denied());
@@ -268,7 +315,10 @@ impl Root {
             }
             _ => Default::default(),
         };
-        Ok((client, mounts))
+        Ok((
+            client,
+            mounts.with_host_data(self.approved_data_paths(capture)),
+        ))
     }
     pub(super) fn check(&self) -> Result<(), StackError> {
         if identity(&open_root(&self.path)?)? != identity(&self.dir)? {
@@ -353,4 +403,62 @@ fn regular(dir: &File, name: &str) -> bool {
     beneath(dir, name, OFlags::PATH)
         .and_then(|f| f.metadata())
         .is_ok_and(|s| s.is_file() && s.nlink() == 1 && s.len() <= 4 * 1024 * 1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn omitting_access_never_enables_writes() {
+        let config: Config = serde_json::from_str(
+            r#"{"id":"apps","hostPath":"/opt/stacks","executorPath":"/host/opt/stacks"}"#,
+        )
+        .unwrap();
+        assert!(config.access == Access::Read);
+    }
+
+    #[test]
+    fn only_dedicated_normalized_source_directories_are_eligible() {
+        for path in [
+            "/srv/compose",
+            "/opt/stacks",
+            "/home/alex/docker",
+            "/mnt/storage/compose",
+            "/data/team projects",
+        ] {
+            assert_eq!(source_path(Path::new(path)).unwrap(), &path[1..]);
+        }
+        for path in [
+            "/",
+            "/srv",
+            "/opt",
+            "/mnt",
+            "/home",
+            "/home/alex",
+            "/etc/apps",
+            "/proc/1/root",
+            "/sys/apps",
+            "/dev/shm/stacks",
+            "/root/apps",
+            "/usr/bin",
+            "/tmp/compose",
+            "/run/compose",
+            "/var/lib/docker",
+            "/app/data/stacks",
+            "/mnt/stack-roots/apps",
+            "/srv/citadel-data/apps",
+            "/home/alex/.ssh",
+            "/home/alex/.local/share",
+            "/opt/keys",
+            "/opt/citadel/data",
+            "/opt/../etc",
+            "//opt/stacks",
+            "/opt//stacks",
+            "/opt/stacks/",
+            "opt/apps",
+        ] {
+            assert!(source_path(Path::new(path)).is_err(), "{path}");
+        }
+    }
 }
