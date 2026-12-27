@@ -11,6 +11,17 @@ pub(super) async fn ensure_access(
     if administrator {
         return Ok(());
     }
+    if !stack_permission(tx, actor, id).await?.allows(requirement) {
+        return Err(StackError::Forbidden);
+    }
+    Ok(())
+}
+
+pub(super) async fn stack_permission(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+) -> Result<EffectivePermission, StackError> {
     let (actual, specs) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
         .bind(actor.value())
         .bind(citadel_primitives::ResourceType::Stack as i32)
@@ -18,10 +29,7 @@ pub(super) async fn ensure_access(
         .fetch_one(&mut **tx)
         .await
         .map_err(storage)?;
-    if !decode_permission(false, actual, specs)?.allows(requirement) {
-        return Err(StackError::Forbidden);
-    }
-    Ok(())
+    decode_permission(false, actual, specs)
 }
 
 /// Check the actual principal because background workers can claim Apply with elevated access.

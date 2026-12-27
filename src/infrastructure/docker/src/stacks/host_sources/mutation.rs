@@ -259,10 +259,13 @@ mod tests {
             tree: "tree".into(),
             mapping: "mapping".into(),
         };
+        let approval = Uuid::now_v7();
         let target = Target {
             directories: vec![HostDirectory {
-                approval: Uuid::now_v7(),
-                id: "apps".into(),
+                preview_revision: None,
+                project: vec![],
+                approval,
+                id: format!("project-{}", approval.simple()),
                 path: "/opt/stacks".into(),
                 identity: Some("1:2".into()),
             }],

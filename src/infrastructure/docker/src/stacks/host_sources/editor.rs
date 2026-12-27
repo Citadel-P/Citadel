@@ -250,7 +250,7 @@ impl Root {
                 cancel,
                 Some((&original.input, contents)),
             )?;
-            let host = self.host_path.join(&selection.project_directory);
+            let host = self.host_project(&selection.project_directory);
             let handle = tokio::runtime::Handle::try_current().map_err(|_| denied())?;
             candidate.model =
                 handle.block_on(super::compose::evaluate(&candidate, &host, cancel))?;

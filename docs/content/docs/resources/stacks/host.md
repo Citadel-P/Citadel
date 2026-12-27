@@ -13,52 +13,77 @@ reservation block an empty link. For a project already running in Docker,
 choose **Import Stack → Host files** on the unmanaged Compose project. See the
 [adoption guide](/guides/adopting-existing-workloads) for other source types.
 
+## Load a Compose file
+
+As an administrator, open Citadel locally or over HTTPS. In **Stacks → Add
+Stack**, choose a Linux Standalone platform, give the Stack a name and
+select **Host files**.
+
+1. Enter the absolute path on the Docker host, for example
+   `/home/alex/docker/photos/compose.yaml`, and select **Load Compose file**.
+   The folder containing the file becomes the project directory. You can
+   keep other projects elsewhere. No environment change or restart is required.
+2. Check the detected Compose project name, services and file list. Citadel
+   checks the default `.env`, service `env_file` and `label_file` paths,
+   attached file configs and secrets, and data mounts. The preview includes
+   absolute mounts covered by an installation grant. **Unavailable** means
+   Citadel could not verify the mount. Check its path, type and permissions.
+   Environment values and file contents stay hidden.
+   An absent default `.env` is fine. Add missing required files on the host
+   or correct their paths and load again.
+3. For overrides, profiles, a different Compose project name or a specific
+   environment file, go to **Advanced → Compose Settings**. List additional
+   Compose files relative to the project directory, in CLI order. Load again
+   after changes.
+4. Check the access shown for each mount before allowing it for this Stack.
+   File configs and secrets require read-only access. Select **Review selection**
+   and **Link Stack** within five minutes of loading. If the project already
+   has containers, use **Import Stack** and review the existing members.
+   For private projects, load again if a Compose, environment or label file
+   changes before linking. Each load clears mount approval and resets
+   membership to Strict.
+
+Host deployments require manual review. **Auto Update** and **Destroy**
+stay off. Citadel monitors the selected files separately from runtime
+**Drift Management**, which stays disabled. **Pre Deploy** and **Post
+Deploy** commands are unavailable for Host files.
+
+A new private project gets its own read-only source mapping. Projects under
+an installation mapping keep that mapping and its configured access.
+Loading a path does not share the parent directory or grant deployment
+rights. **Stop managing** removes the private mapping and leaves the
+files and workloads in place.
+
 ## Enable a source root
 
-As an administrator, open Citadel locally or over HTTPS and select a Linux
-Standalone platform.
+To let authorized users browse multiple projects, set
+`CITADEL_STACK_HOST_ROOTS` in the environment file of the service that
+reads the files. Use Core’s `.env` for Local or the Agent’s environment
+file on the Docker host for Direct and Edge. Skip this step to
+[load one project](#load-a-compose-file) as an administrator.
 
-1. Go to **Stacks → Add Stack → Host files** or **Platforms → Config → Host
-   Compose directories**.
-2. Enter the parent directory on the Docker host. For
-   `/home/alex/docker/photos/compose.yaml`, enter `/home/alex/docker`.
-3. Select **Add directory**. Citadel checks the directory and makes it
-   available immediately. In Add Stack, select **Find projects** and
-   choose **photos**. If several directories are available, choose one first.
-
-The directory stays available after restart. You can use any eligible
-directory. Citadel assigns an ID such as **apps**. People with discovery
-permission and a qualifying connection can list projects under that ID.
-Choose a dedicated folder and keep private files outside it.
-
-Use **Add another directory** in Platform Config for more projects.
-**Remove directory** revokes discovery without changing files or workloads.
-Stop managing any linked stacks first. If a folder is replaced, Citadel
-marks it unavailable until you verify the location and add it again.
-
-Directories added here are read-only. **Files only** means Citadel can
-link and monitor files but could not verify the Compose plugin.
-[Bind mounts](#keep-application-data-separate), [file editing](#edit-a-selected-file)
-and deployments each require separate approval or configuration.
-
-### Installation settings
-
-For automated installs, you can still define directories on Core for Local
-or on the Agent for Direct and Edge. Keep the read-only `/:/host:ro` mount
-when using Docker. For example, the following environment setting adds
-a read-only directory.
+For example, to share `/home/alex/docker/photos/compose.yaml` and other
+projects inside `/home/alex/docker`, add this line with your own parent path.
 
 ```text
 CITADEL_STACK_HOST_ROOTS=[{"id":"apps","hostPath":"/home/alex/docker"}]
 ```
 
-Changes to the environment take effect when the service starts with the
-new settings. Manage these entries through the installation. Across both
-methods, use up to 32 distinct IDs and non-overlapping directories. If an
-installation setting reuses an approved ID, both mappings for that ID stay
-unavailable until you resolve the conflict. If you
-need data grants or editing, configure the directory at installation before
-linking the stack. Remove any unused approval for that directory first.
+With the supplied Docker Compose installation, keep the read-only
+`/:/host:ro` mount and [apply the change](/getting-started/configuration#apply-a-setting-change).
+For a service running directly on the host, restart it with the updated
+environment. In **Add Stack → Host files**, select **Browse shared directories**
+if offered, choose **apps**, then **Find projects** and **photos**.
+The picker shows the ID you chose. It keeps the absolute path private.
+
+The default is read-only. You can list up to 32 distinct IDs with
+non-overlapping directories in the same JSON array. Choose a short ID such
+as `apps`. Citadel reserves IDs consisting of `project-` followed by exactly
+32 hexadecimal digits for private projects. Configure any
+[editing access](#edit-a-selected-file) or shared data grants before linking.
+Deployment requires separate approval. Removing an entry stops discovery
+and can interrupt monitoring of linked Stacks. It leaves files and workloads
+in place.
 
 Use absolute paths to dedicated directories. Whole homes, system trees such
 as `/etc`, `/var`, `/root` and `/run`, hidden directories, symbolic links,
@@ -93,7 +118,7 @@ mount namespace. It supports source reads, a first deployment and a no-op
 with preloaded images. Access to a socket in another namespace is insufficient.
 
 For a containerized executor keep the existing `/host` mount read-only.
-Citadel checks `/srv/compose` through `/host/srv/compose` by default. The process
+For example, Citadel checks `/srv/compose` through `/host/srv/compose`. The process
 must be able to verify its own running container, the local socket, the
 daemon and the effective mount flags. A directory with the right name
 alone cannot establish that mapping. The executor reads the host mount
@@ -113,8 +138,8 @@ Build-only and Swarm-node Agents cannot act on Host sources.
 
 With a human account and discovery permission, you can see directory IDs,
 access modes, Compose availability and setup instructions over direct HTTP.
-Adding directories, browsing projects, reading files, linking and deploying require HTTPS or a
-local connection. Source permissions are separate from regular Stack access.
+Loading a path, browsing projects, reading files, linking and deploying
+require HTTPS or a local connection. Source permissions are separate from regular Stack access.
 
 - **Local Core** — Open Citadel on `localhost` or `127.0.0.1` using the
   configured public HTTP port. If you set `CITADEL_HTTP_ALLOWED_HOSTS`,
@@ -132,8 +157,8 @@ local connection. Source permissions are separate from regular Stack access.
 
 | Action | Required access |
 | --- | --- |
-| Add or remove a directory | Administrator with discovery and management rights |
-| Discover or preview | Platform Read with HostStackSources and type-wide Stack Create |
+| Load a Compose file by absolute path | Administrator with discovery and management rights |
+| Discover or preview shared projects | Platform Read with HostStackSources and type-wide Stack Create |
 | Link or import | Discovery rights and Platform Write with ManageHostStackSources |
 | Compare | Stack Read and Platform Read with HostStackSources |
 | Change selection or review IDs | Compare rights, Stack Write and Platform Write with ManageHostStackSources |
@@ -146,14 +171,14 @@ local connection. Source permissions are separate from regular Stack access.
 
 ## Link files
 
-Select **Host files** in Add Stack to see any setup or access requirements.
+To link from a shared directory, select **Host files** in Add Stack.
 You can still choose Web Editor or Git while Host files is unavailable.
 Linking requires permission and an eligible directory. Stack readers can
 see the source status. **Review changes** and **Stop managing** each require the corresponding
 Platform grant from the table above.
 
 1. Open **Stacks → Add Stack**, select a Linux Standalone Platform and name the Stack.
-2. Select **Host files**, choose a directory if needed and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
+2. Select **Browse shared directories** if offered, choose a directory if needed and click **Find projects**. Choose a project or type its immediate directory name. Discovery stops after 100 candidates or the scan limit. Nested files require an explicit path.
 3. Enter the exact Compose project name. This is the name you would pass to `docker compose -p`. Enter one project-relative YAML path per line, in the order you would pass `-f`. Include overrides explicitly.
 4. Choose the working directory and profiles. Leave the directory blank for the first Compose file's parent or enter `.` for the project root. **Default** tracks the working directory's `.env`, including absence. **Selected files** tracks the listed files in order. **None** skips project environment files. Service `env_file` inputs are tracked separately.
 5. Click **Review selection** and save within five minutes. Changing the selection, editing a file or changing the credential requires a fresh review.
@@ -233,8 +258,15 @@ services:
       - ./config.yml:/app/config.yml:ro
 ```
 
-Reserve both paths on the executor. Replace the earlier example with this
-configuration before linking.
+When you load a single file by path, review and allow both existing
+objects in the preview. The approval covers only the exact relative paths,
+object types and access modes in this Stack. It cannot authorize a different
+mount added to the YAML later. If an installation already maps the parent
+directory, its grants apply.
+
+For projects linked through the shared picker, reserve both paths on the
+executor at installation. Replace the earlier example with this configuration
+before linking.
 
 ```sh
 export CITADEL_STACK_HOST_ROOTS='[{
@@ -438,6 +470,12 @@ option requires matching named storage. A missed interval or a changed
 disk requires a fresh check. Never enter a credential as an alternative
 literal. Revoke the current grant before changing these limits.
 
+To control approved containers, open the Stack or use its row menu.
+Choose **Start**, **Stop**, **Pause**, **Resume** or **Restart** and confirm
+the Stack name. These actions work on one linked Stack at a time. Both Pause
+and Resume are available because the containers can have different states.
+The actions leave pending file changes on disk.
+
 When a Stack action such as Restart loses contact with the executor,
 Citadel stops the batch. If a command was sent and its outcome is unknown,
 Citadel suspends access to that container. Other verified containers stay
@@ -468,7 +506,7 @@ storage before starting a replacement with your own CLI. Use **Review
 current IDs** to inspect and admit the new set. A matching name alone
 cannot clear a storage hold. Unaffected services keep their own access.
 
-Use **Review deployment** for a full project update. Check the listed
+Choose **Review deployment** in the Stack header for a full project update. Check the listed
 services, mounts, image identity, changes and expiry before confirming.
 Changes to the image, command or other consumers can block a private binding. Keep a matching image available on the target
 when you specify `pull_policy: never`. Coordinate shell and Citadel changes
@@ -484,9 +522,12 @@ Treat environment values as visible to anyone
 with sufficient Docker access, including users who can run commands
 inside the container.
 
-To use a published image, expand **Registry and published images**.
-Select the registry, service, build project and successful run. Check the
-repository and manifest digest. Preload that image on the target. An image
+After loading the file or selecting a shared project, choose a **Container
+Registry**. Under **Build Images**, select **Use a published image**.
+Enter the Compose service, choose a project under **Build**, then select a
+successful run under **Published build**. If several runs share a tag, use
+the short digest to identify the run. Check the repository and full manifest
+digest before review. Preload that image on the target. An image
 ID on the local daemon and a manifest digest identify different objects.
 The selected registry and repository must still match the approved build
 and you must still have access when you confirm. A preloaded image with

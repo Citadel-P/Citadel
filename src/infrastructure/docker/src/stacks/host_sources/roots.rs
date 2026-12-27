@@ -1,6 +1,9 @@
 use citadel_stacks::{
     StackError,
-    host::{Candidate, DirectoryPage, HostDirectory, valid_root_id, valid_selector},
+    host::{
+        Candidate, DirectoryPage, HostDirectory, HostSpec, valid_project_directory, valid_root_id,
+        valid_selector,
+    },
 };
 use rustix::fs::{CWD, Dir, Mode, OFlags, ResolveFlags, openat2};
 use serde::Deserialize;
@@ -65,7 +68,8 @@ pub(crate) struct Root {
     pub(super) path: PathBuf,
     pub(super) host_path: PathBuf,
     executor_id: Option<String>,
-    approved_identity: Option<String>,
+    pub(super) single_project: bool,
+    pub(super) preview_revision: Option<[u8; 32]>,
     pub(super) writable: bool,
     pub(super) live: Vec<PathBuf>,
     pub(super) data_sources: Vec<super::binds::DataSource>,
@@ -111,7 +115,7 @@ pub(super) fn open_root(path: &Path) -> Result<File, StackError> {
     .map_err(|_| denied())
 }
 
-// Both installed and administrator-approved paths pass the same checks.
+// Installed roots and private project paths pass the same checks.
 // Ordinary project selections can only use an ID and relative paths.
 fn source_path(path: &Path) -> Result<&str, StackError> {
     let raw = path.to_str().ok_or_else(denied)?;
@@ -165,10 +169,23 @@ impl Roots {
         let Some(value) = std::env::var_os("CITADEL_STACK_HOST_ROOTS") else {
             return Ok(vec![]);
         };
+        Self::parse_installed(value.to_str().ok_or_else(denied)?)
+    }
+
+    fn parse_installed(value: &str) -> Result<Vec<Config>, StackError> {
         if value.len() > 16384 {
             return Err(denied());
         }
-        serde_json::from_str(value.to_str().ok_or_else(denied)?).map_err(|_| denied())
+        let entries: Vec<Config> = serde_json::from_str(value).map_err(|_| denied())?;
+        if entries
+            .iter()
+            .any(|entry| HostSpec::project_approval(&entry.id).is_some())
+        {
+            return Err(StackError::Conflict(
+                "Choose a different ID in CITADEL_STACK_HOST_ROOTS. IDs matching project- followed by 32 hexadecimal digits are reserved for private projects.".into(),
+            ));
+        }
+        Ok(entries)
     }
 
     pub(super) fn packaged(managed: bool) -> Result<bool, StackError> {
@@ -185,24 +202,23 @@ impl Roots {
         directories: &[HostDirectory],
     ) -> Result<Self, StackError> {
         let mut roots = Self::parse(Self::installed()?, package, docker_data)?;
-        if directories.len() > 32 {
+        if directories.len() > 1 {
             return Err(denied());
         }
-        let mut approved_ids = std::collections::BTreeSet::new();
         for entry in directories {
             let path = Path::new(&entry.path);
-            if entry.approval.is_nil() || !approved_ids.insert(&entry.id) {
+            if entry.approval.is_nil()
+                || entry.id != format!("project-{}", entry.approval.simple())
+                || roots.0.iter().any(|r| r.id == entry.id)
+            {
                 return Err(denied());
             }
-            // Keep installed paths reserved even if an administrator later
-            // installs a conflicting ID. Neither mapping may serve that ID.
-            if roots.0.len() >= 32
-                || roots.0.iter().any(|r| r.id == entry.id)
+            // An installed root remains authoritative when loading a file under it.
+            if live.iter().any(|p| path.starts_with(p))
                 || roots
                     .0
                     .iter()
                     .any(|r| r.host_path.starts_with(path) || path.starts_with(&r.host_path))
-                || live.iter().any(|p| path.starts_with(p))
             {
                 continue;
             }
@@ -225,17 +241,17 @@ impl Roots {
             {
                 continue;
             }
-            root.approved_identity = Some(current);
-            // A removed and re-added path cannot satisfy an older review.
+            root.single_project = true;
+            root.preview_revision = entry.preview_revision;
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(denied)?;
+            root.reserve_project_data(name, &entry.project)?;
             root.mapping
                 .push_str(&format!(":approval:{}", entry.approval));
             roots.0.push(root);
         }
-        // Report a conflict as unavailable so the administrator can still
-        // remove an unused approval without changing unrelated directories.
-        roots
-            .0
-            .retain(|root| root.approved_identity.is_some() || !approved_ids.contains(&root.id));
         for root in &mut roots.0 {
             if live.iter().any(|p| root.host_path.starts_with(p)) {
                 return Err(denied());
@@ -334,13 +350,25 @@ impl Roots {
             });
         self.0
             .iter()
+            .filter(|root| !root.single_project)
             .map(|r| citadel_stacks::host::HostRoot {
-                identity: r.approved_identity.clone(),
                 id: r.id.clone(),
                 can_render,
                 writable: r.writable,
             })
             .collect()
+    }
+    pub(super) fn for_file(&mut self, directory: &Path) -> Result<&mut Root, StackError> {
+        let root = self.0.iter_mut().find(|r| {
+            if r.single_project {
+                r.host_path == directory
+            } else {
+                directory.parent() == Some(&r.host_path)
+            }
+        });
+        root.ok_or_else(|| StackError::Validation(
+            "Choose a readable project directory outside protected storage. Check its path and host permissions.".into()
+        ))
     }
     pub(crate) fn get(&self, id: &str) -> Result<&Root, StackError> {
         self.0.iter().find(|r| r.id == id).ok_or_else(denied)
@@ -358,7 +386,8 @@ impl Root {
             data_sources: vec![],
             live: vec![],
             executor_id: None,
-            approved_identity: None,
+            single_project: false,
+            preview_revision: None,
             host_path: path.clone(),
             path,
         })
@@ -406,19 +435,36 @@ impl Root {
         }
         Ok(())
     }
+    pub(super) fn host_project(&self, name: &str) -> PathBuf {
+        if self.single_project {
+            self.host_path.clone()
+        } else {
+            self.host_path.join(name)
+        }
+    }
     pub(super) fn project(&self, directory: &str) -> Result<File, StackError> {
-        if directory.starts_with('.')
-            || directory.contains('/')
-            || self
-                .live
-                .iter()
-                .any(|p| Path::new(directory).starts_with(p))
+        if !valid_project_directory(directory) {
+            return Err(denied());
+        }
+        if self.single_project {
+            if self.host_path.file_name().and_then(|name| name.to_str()) != Some(directory) {
+                return Err(denied());
+            }
+            return self.dir.try_clone().map_err(|_| denied());
+        }
+        if self
+            .live
+            .iter()
+            .any(|p| Path::new(directory).starts_with(p))
         {
             return Err(denied());
         }
         beneath(&self.dir, directory, OFlags::DIRECTORY | OFlags::PATH).map_err(|_| denied())
     }
     pub(crate) fn discover(&self) -> Result<DirectoryPage, StackError> {
+        if self.single_project {
+            return Err(StackError::Forbidden);
+        }
         let mut result = DirectoryPage {
             candidates: vec![],
             incomplete: false,
@@ -488,6 +534,17 @@ fn regular(dir: &File, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_directory_ids_cannot_be_private_project_approvals() {
+        let config = |id: &str| format!(r#"[{{"id":"{id}","hostPath":"/opt/stacks"}}]"#);
+        assert!(Roots::parse_installed(&config("project-photos")).is_ok());
+        let reserved = config("project-0123456789abcdef0123456789ABCDEF");
+        assert!(matches!(
+            Roots::parse_installed(&reserved),
+            Err(StackError::Conflict(_))
+        ));
+    }
 
     #[test]
     fn a_read_only_directory_uses_the_verified_installation() {

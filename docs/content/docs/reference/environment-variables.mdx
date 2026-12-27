@@ -103,6 +103,7 @@ database password in `.env` does not reset the password of an existing database.
 | --- | --- | --- |
 | `PG_PORT` | `5432` | PostgreSQL port used with the `PG_*` connection settings |
 | `CITADEL_DATA_ROOT` | `/app/data` | Persistent Core data and generated recovery keys; match the container's data mount |
+| `CITADEL_STACK_HOST_ROOTS` | Unset | Optional JSON array of [shared Compose directories](/resources/stacks/host#enable-a-source-root). Set on Core for Local, or on the Direct or Edge Agent for its host. Administrators can load individual files without it. |
 | `CITADEL_HOST_ROOT` | `/host` | Read-only host mount used for Docker storage filesystem metrics |
 | `CITADEL_PG_DUMP_PATH` | `pg_dump` | PostgreSQL dump executable for control-plane backups |
 | `CITADEL_PG_RESTORE_PATH` | `pg_restore` | PG19 executable for inspecting backup archives and restoring a system |
@@ -351,6 +352,7 @@ and [TLS configuration](/operations/tls-and-secure-agent-transport).
 | `CITADEL_DIRECT_IDENTITY_FILE` | Optional with Direct TLS | Owner-only 32-byte Agent identity seed |
 | `CITADEL_DIRECT_TARGET_KIND` | Platform | Set to BuildAgentPool on bound pool Agents |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker endpoint used by the Agent; also applies to Edge Agents |
+| `CITADEL_STACK_HOST_ROOTS` | Unset | Optional JSON array of [shared Compose directories](/resources/stacks/host#enable-a-source-root). Set on Core for Local, or on the Direct or Edge Agent for its host. Administrators can load individual files without it. |
 | `CITADEL_HOST_ROOT` | `/host` | Host filesystem mount used for storage metrics; also applies to Edge Agents |
 
 ## Edge Agent settings

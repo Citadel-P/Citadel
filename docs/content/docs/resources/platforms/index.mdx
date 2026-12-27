@@ -70,12 +70,11 @@ It also shows CPU cores, memory capacity, the connector, and the Docker version.
 **Disk** shows used and total space on the filesystem that holds Docker data, including the percentage used.
 Select **Host updates** to review package checks in **Security**. On Swarm, updates are listed by node.
 
-On Linux Standalone platforms, **Config → Host Compose directories** shows
-the directory IDs available to [Host files](/resources/stacks/host), their
-access modes and Compose availability. An administrator can enter a parent
-directory on the Docker host and choose **Add directory** to enable
-[read-only discovery](/resources/stacks/host#enable-a-source-root)
-immediately. Removing a directory leaves files and workloads untouched.
+On Linux Standalone platforms, administrators can [load a single Compose
+file](/resources/stacks/host) in Add Stack. To make projects discoverable
+to other authorized users, set `CITADEL_STACK_HOST_ROOTS` in the environment
+file for Core (Local) or the Agent (Direct or Edge).
+See [sharing a directory](/resources/stacks/host#enable-a-source-root).
 
 Use **Collapse resource header** to hide the description and host metrics.
 The platform name, status and tags stay visible. Open **More actions** for

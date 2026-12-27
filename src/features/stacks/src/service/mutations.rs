@@ -32,40 +32,19 @@ impl StackService {
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let caller = caller.into();
         let actor = caller.actor();
-        normalize_name(&mut input.name)?;
-        normalize_description(&mut input.description)?;
-        if input.platform_id.is_nil() {
-            return Err(validation("A Platform must be selected."));
-        }
+        input.normalize()?;
         if input.stack_source == crate::StackSource::Host {
             return Err(validation(
                 "Link a Host project with a fresh source review.",
             ));
         }
-        if input.stack_source != input.spec.source() {
-            return Err(validation(
-                "Stack source and specification type must match.",
-            ));
-        }
-        if input.spec.common().file_set_id.is_some()
-            || (input.duplicate_source.is_some() && input.spec.common().files.is_some())
-        {
-            return Err(validation(
-                "Saved file sets cannot be copied between Stacks.",
-            ));
-        }
         input.spec = input.spec.for_create();
         caller.authorize_commands(&input.spec)?;
         input.spec.validate()?;
-        input.drift_policy = Some(input.drift_policy.unwrap_or_default().normalized());
         if input.duplicate_source.is_some() {
             input
                 .spec
                 .validate_duplicate(input.drift_policy.as_ref().expect("normalized above"))?;
-        }
-        input.tag_ids = normalize_tags(&input.tag_ids);
-        if input.tag_ids.len() > 100 {
-            return Err(validation("A Stack cannot contain more than 100 Tags."));
         }
         let created = self.store.create(actor, administrator, &input).await?;
         self.notifier.changed(created.id, "created");

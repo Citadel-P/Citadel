@@ -27,5 +27,6 @@ mod resource;
 pub use resource::{Stack, StackRelease};
 
 pub(crate) use spec::{
-    merge_json, normalize_description, normalize_name, normalize_tags, validation,
+    merge_json, normalize_description, normalize_name, normalize_tags, validate_project_name,
+    validation,
 };

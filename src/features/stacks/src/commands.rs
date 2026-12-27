@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 
 use crate::*;
@@ -39,7 +37,7 @@ impl StackCaller {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateStack {
     pub name: String,
     pub platform_id: Uuid,
@@ -49,6 +47,48 @@ pub struct CreateStack {
     pub drift_policy: Option<StackDriftPolicy>,
     pub tag_ids: Vec<Uuid>,
     pub duplicate_source: Option<DuplicateStackSource>,
+}
+
+impl CreateStack {
+    pub(crate) fn normalize(&mut self) -> Result<(), StackError> {
+        normalize_name(&mut self.name)?;
+        normalize_description(&mut self.description)?;
+        if self.platform_id.is_nil() {
+            return Err(validation("A Platform must be selected."));
+        }
+        self.tag_ids = normalize_tags(&self.tag_ids);
+        if self.tag_ids.len() > 100 {
+            return Err(validation("A Stack cannot contain more than 100 Tags."));
+        }
+        self.spec.require_source(self.stack_source)?;
+        if self.spec.common().file_set_id.is_some()
+            || (self.duplicate_source.is_some() && self.spec.common().files.is_some())
+        {
+            return Err(validation(
+                "Saved file sets cannot be copied between Stacks.",
+            ));
+        }
+        if self.stack_source == StackSource::Host {
+            if self.duplicate_source.is_some() || self.drift_policy.is_some() {
+                return Err(validation(
+                    "Host links cannot copy resources or enable automation.",
+                ));
+            }
+            self.drift_policy = Some(StackDriftPolicy::disabled());
+        } else {
+            self.drift_policy = Some(self.drift_policy.take().unwrap_or_default().normalized());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reviewed_selection(&mut self) -> Result<&host::HostSpec, StackError> {
+        self.normalize()?;
+        let StackSpec::Host(selection) = &self.spec else {
+            return Err(validation("A Host selection is required."));
+        };
+        selection.validate()?;
+        Ok(selection)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -92,18 +132,13 @@ pub struct StackApplyOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportComposeProject {
-    pub name: String,
-    pub platform_id: Uuid,
+    pub stack: CreateStack,
     pub project_name: String,
-    pub description: Option<String>,
-    pub spec: StackSpec,
-    pub tag_ids: Vec<Uuid>,
     pub import_kind: StackImportKind,
     pub preview_fingerprint: String,
-    pub detected_secret_values: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateStackSource {
     pub id: Uuid,
     pub name: String,

@@ -29,7 +29,10 @@ fn effective(binds: &[BindEvidence]) -> BTreeMap<(&str, &str), &BindEvidence> {
 
 // The caller still chooses -p. Never expand a project environment value
 // or consult the executor environment to suggest a name.
-fn project_hint<'a>(documents: impl Iterator<Item = &'a str>, directory: &str) -> Option<String> {
+pub(super) fn project_hint<'a>(
+    documents: impl Iterator<Item = &'a str>,
+    directory: &str,
+) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Header {
         name: Option<String>,
@@ -93,7 +96,7 @@ impl Capture {
             ),
             (before.profiles != after.profiles, "Active profiles changed"),
             (
-                before.images != after.images
+                before.prebuilt != after.prebuilt
                     || before.common.registry_id != after.common.registry_id,
                 "Image or registry selection changed",
             ),

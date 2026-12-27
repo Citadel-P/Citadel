@@ -2,6 +2,23 @@
 
 The current review starts from `d8988f158bdc10e28afb6c4b2cd7bc9e9733345e`. Earlier records below start from `8cf705f`. A partial control does not pass a case. Each case applies to native Local, packaged Local, Direct and Edge unless the assertion names a specific target.
 
+## Current database and discovery checks
+
+Migration 0005 contains the complete Host schema. Local verification on
+disposable PostgreSQL 19 passed all 32 migration tests, 32 Stack persistence
+tests and 27 Stack HTTP tests. Loading a private project leaves discovery
+unchanged. Only `CITADEL_STACK_HOST_ROOTS` supplies shared directories.
+
+The [Local source fixture](scripts/test-host-stack-source.sh) passed private
+and shared reads on both direct and activated Docker sockets with CLI 29.9.2,
+Engine 29.10.2 and Compose 5.6.1. An earlier run with Compose 5.8.1 passed
+private loading but could not supply a rendered model. The fixture now
+reports the version mismatch before starting Docker. Verified this check
+with 5.8.1. The optional rootless run stopped before
+Docker startup because the runner lacks `newuidmap` and `newgidmap`.
+The historical results below predate consolidation of the unpublished
+migrations and do not establish current Direct or Edge Agent parity.
+
 ## Host files directory update
 
 The [diskless guest](scripts/test-host-stack-source.sh) passed one native

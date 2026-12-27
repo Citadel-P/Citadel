@@ -4,105 +4,101 @@ pub(super) async fn list<'e>(
     executor: impl sqlx::Executor<'e, Database = Postgres>,
     platform: Uuid,
     daemon: &str,
-    stack: Option<Uuid>,
+    stack: Uuid,
 ) -> Result<Vec<HostDirectory>, StackError> {
-    let rows = sqlx::query_as::<_, (Uuid, String, String, String)>(
-        "SELECT id,rootid,hostpath,directoryidentity FROM hoststackdirectories d
-         WHERE platformid=$1 AND daemonid=$2 AND ($3::uuid IS NULL OR EXISTS(
-             SELECT FROM hoststacklinks l WHERE l.stackid=$3 AND l.platformid=d.platformid AND l.daemonid=d.daemonid
-             AND COALESCE(l.desiredselection->>'RootId',l.desiredselection->>'rootId')=d.rootid
-         )) ORDER BY id LIMIT 33"
-    ).bind(platform).bind(daemon).bind(stack).fetch_all(executor).await.map_err(storage)?;
-    Ok(rows
-        .into_iter()
-        .map(|(approval, id, path, identity)| HostDirectory {
-            approval,
-            id,
-            path,
-            identity: Some(identity),
-        })
-        .collect())
+    let row = sqlx::query_as::<_, (Uuid, Value)>(
+        "SELECT id,directory FROM hoststackprojectpaths
+         WHERE platformid=$1 AND daemonid=$2 AND stackid=$3",
+    )
+    .bind(platform)
+    .bind(daemon)
+    .bind(stack)
+    .fetch_optional(executor)
+    .await
+    .map_err(storage)?;
+    let Some((id, value)) = row else {
+        return Ok(vec![]);
+    };
+    let directory: HostDirectory = serde_json::from_value(value).map_err(storage)?;
+    if directory.approval != id
+        || directory.preview_revision.is_some()
+        || directory.identity.is_none()
+    {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    Ok(vec![directory])
 }
 
-pub(super) async fn change(
+pub(super) async fn stage(
     repo: &PostgresStackRepository,
     caller: SourceCaller,
     target: Target,
     directory: HostDirectory,
-    remove: bool,
 ) -> Result<(), StackError> {
-    if !caller.administrator || directory.approval.is_nil() || directory.identity.is_none() {
+    if !caller.administrator
+        || directory.approval.is_nil()
+        || directory.identity.is_none()
+        || directory.preview_revision.is_none()
+        || directory.id != format!("project-{}", directory.approval.simple())
+        || directory.project.len() > 128
+    {
         return Err(StackError::Forbidden);
     }
     let mut tx = repo.pool.begin().await.map_err(storage)?;
-    // The same transaction lock used by link creation serializes approvals,
-    // removal and the final permission, session and directory set checks.
     recheck(&mut tx, caller, &target, SourceAction::Link).await?;
-    let used: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM hoststacklinks WHERE platformid=$1 AND daemonid=$2
-         AND COALESCE(desiredselection->>'RootId',desiredselection->>'rootId')=$3)",
+    sqlx::query(
+        "DELETE FROM hoststackprojectpaths WHERE stackid IS NULL AND expiresat<=clock_timestamp()",
     )
-    .bind(target.platform)
-    .bind(&target.daemon)
-    .bind(&directory.id)
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await
     .map_err(storage)?;
-    if used {
-        return Err(StackError::Conflict(
-            "This directory ID is in use by a linked Stack.".into(),
-        ));
-    }
-    if remove {
-        if !target.directories.contains(&directory) {
-            return Err(StackError::ProjectIdentityChanged);
-        }
-        let result = sqlx::query(
-            "DELETE FROM hoststackdirectories WHERE id=$1 AND platformid=$2 AND daemonid=$3",
-        )
-        .bind(directory.approval)
-        .bind(target.platform)
-        .bind(&target.daemon)
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
-        if result.rows_affected() != 1 {
-            return Err(StackError::ProjectIdentityChanged);
-        }
-    } else {
-        let path = std::path::Path::new(&directory.path);
-        if target.directories.len() >= 32
-            || target.directories.iter().any(|d| {
-                d.id == directory.id
-                    || path.starts_with(&d.path)
-                    || std::path::Path::new(&d.path).starts_with(path)
-            })
-        {
-            return Err(StackError::Conflict(
-                "Choose a directory outside the configured directories.".into(),
-            ));
-        }
-        sqlx::query("INSERT INTO hoststackdirectories(id,platformid,daemonid,rootid,hostpath,directoryidentity) VALUES($1,$2,$3,$4,$5,$6)")
-            .bind(directory.approval).bind(target.platform).bind(&target.daemon)
-            .bind(&directory.id).bind(&directory.path).bind(&directory.identity)
-            .execute(&mut *tx).await.map_err(database_error)?;
-    }
-    let name = sqlx::query_scalar("SELECT name FROM platforms WHERE id=$1")
-        .bind(target.platform)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(storage)?;
-    let event = ActivityEvent::new_platform_event(
-        target.platform,
-        name,
-        caller.actor,
-        ActivityEventInfo::PlatformHostDirectoryChanged {
-            root: directory.id,
-            removed: remove,
-        },
-        Utc::now(),
-    )
-    .map_err(storage)?;
-    insert_activity(&mut tx, &event).await.map_err(storage)?;
+    sqlx::query("INSERT INTO hoststackprojectpaths(id,platformid,daemonid,actorid,credentialid,sessionid,expiresat,directory)
+        VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '5 minutes',$7)")
+        .bind(directory.approval).bind(target.platform).bind(&target.daemon)
+        .bind(caller.actor.value()).bind(caller.credential).bind(caller.session.id)
+        .bind(serde_json::to_value(directory).map_err(storage)?)
+        .execute(&mut *tx).await.map_err(storage)?;
     tx.commit().await.map_err(storage)
+}
+
+pub(super) async fn pending(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: SourceCaller,
+    target: &Target,
+    approval: Uuid,
+) -> Result<HostDirectory, StackError> {
+    let value: Value = sqlx::query_scalar("SELECT directory FROM hoststackprojectpaths
+        WHERE id=$1 AND platformid=$2 AND daemonid=$3 AND actorid=$4 AND credentialid=$5 AND sessionid=$6
+        AND stackid IS NULL AND expiresat>clock_timestamp() FOR SHARE")
+        .bind(approval).bind(target.platform).bind(&target.daemon)
+        .bind(caller.actor.value()).bind(caller.credential).bind(caller.session.id)
+        .fetch_optional(&mut **tx).await.map_err(storage)?
+        .ok_or_else(|| StackError::Conflict("Load the Compose file again to refresh this selection.".into()))?;
+    let directory: HostDirectory = serde_json::from_value(value).map_err(storage)?;
+    if directory.approval != approval
+        || directory.preview_revision.is_none()
+        || directory.identity.is_none()
+    {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    Ok(directory)
+}
+
+pub(super) async fn attach(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: SourceCaller,
+    target: &Target,
+    approval: Uuid,
+    stack: Uuid,
+) -> Result<(), StackError> {
+    let changed = sqlx::query("UPDATE hoststackprojectpaths SET stackid=$7,directory=directory-'preview_revision',actorid=NULL,credentialid=NULL,sessionid=NULL,expiresat=NULL
+        WHERE id=$1 AND platformid=$2 AND daemonid=$3 AND actorid=$4 AND credentialid=$5 AND sessionid=$6
+        AND stackid IS NULL AND expiresat>clock_timestamp()")
+        .bind(approval).bind(target.platform).bind(&target.daemon)
+        .bind(caller.actor.value()).bind(caller.credential).bind(caller.session.id).bind(stack)
+        .execute(&mut **tx).await.map_err(storage)?;
+    if changed.rows_affected() != 1 {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    Ok(())
 }

@@ -35,13 +35,12 @@ pub(super) async fn guard(
     caller: SourceCaller,
     source: &Capture,
 ) -> Result<Option<(Uuid, i64, bool)>, StackError> {
-    let Some(selection) = &source.selection.images else {
+    let Some(registry) = source.selection.registry_id() else {
         return Ok(None);
     };
     if !HOST_INTEGRATION {
         return Err(StackError::Forbidden);
     }
-    let registry = selection.registry_id;
     readable(tx, caller, ResourceType::Registry, registry).await?;
     let (host, namespace, revision): (String, Option<String>, i64) = sqlx::query_as(
         "SELECT registryhost,configuration->>'nameSpace',associationversion
@@ -81,7 +80,7 @@ pub(super) async fn guard(
             "The selected registry does not serve the reviewed images.".into(),
         ));
     }
-    for b in &selection.prebuilt {
+    for b in &source.selection.prebuilt {
         readable(tx, caller, ResourceType::Build, b.project_id).await?;
         let (refs,digest):(Value,String)=sqlx::query_as("SELECT r.imagereferences,r.imagedigest
             FROM buildruns r JOIN buildprojects p ON p.id=r.buildprojectid

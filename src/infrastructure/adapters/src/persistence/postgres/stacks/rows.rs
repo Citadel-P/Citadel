@@ -131,8 +131,7 @@ pub(super) fn map_stack(
                 citadel_stacks::host::HostSourceAccess {
                     has_history: row.try_get("host_history").map_err(storage)?,
                     deployment_enabled: row.try_get("host_deployment").map_err(storage)?,
-                    review: platform.allows(policy::HostStackSources::REQUIREMENT),
-                    manage: platform.allows(policy::ManageHostStackSources::REQUIREMENT),
+                    ..citadel_stacks::host::HostSourceAccess::from_platform(platform)
                 }
             } else {
                 Default::default()

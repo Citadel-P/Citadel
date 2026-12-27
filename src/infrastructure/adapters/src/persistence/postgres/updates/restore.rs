@@ -114,7 +114,8 @@ async fn fence_restored_host_links(
     // Invalidate all pending authority, including work that might already have
     // run. Keep unresolved fences and the protected evidence for recovery.
     sqlx::raw_sql(
-        "DELETE FROM hoststackreviews;
+        "DELETE FROM hoststackprojectpaths WHERE stackid IS NULL;
+         DELETE FROM hoststackreviews;
          UPDATE hoststackdecisions SET revokedat=clock_timestamp() WHERE revokedat IS NULL;
          UPDATE hoststackmembers SET suspended=true,interrupted=false WHERE retiredat IS NULL;
          UPDATE containers SET stackid=NULL WHERE stackid IN (SELECT stackid FROM hoststacklinks);

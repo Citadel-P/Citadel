@@ -45,14 +45,10 @@ impl StackService {
             return Err(StackError::Forbidden);
         }
         let stack = request.stack;
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        let Some(StackSpec::Host(selection)) = &current.spec else {
-            return Err(StackError::Forbidden);
-        };
-        let platform = current.platform_id.ok_or(StackError::NotFound)?;
+        let (platform, selection) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::Forbidden)?;
         let host = self.store.host_sources()?;
         let action = SourceAction::Deploy(stack, request.rollback.is_some());
         if let Some(result) = host.deployment_status(caller, request).await? {
@@ -71,7 +67,7 @@ impl StackService {
             runtime
                 .inspect_project(
                     &target,
-                    selection,
+                    &selection,
                     ProjectInspection::Review,
                     cancel.clone(),
                 )
@@ -86,135 +82,113 @@ impl StackService {
                 "Deploying this Stack requires administrator authorization for host binds.".into(),
             ));
         }
-        let slot = self
-            .operations
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| StackError::Conflict("Stack execution is busy.".into()))?;
-        let store = self.store.clone();
-        let runtime = self.runtime.clone();
-        let bindings = self.bindings.clone();
-        let notifier = self.notifier.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        if !self.tasks.spawn(
-            "stack.host.deploy",
-            Box::pin(async move {
-                let _slot = slot;
-                let response = async {
-                    let host = store.host_sources()?;
-                    let runtime = runtime.host_sources()?;
-                    match host.deploy(caller, target, request, source).await? {
-                        Deployment::Review(review) => Ok(review),
-                        Deployment::Claimed(claim) => {
-                            let prepare = async {
-                                // Check the installed resources and the normalized workload before
-                                // contacting a provider. The executor repeats admission after resolution.
-                                runtime.admit_deployment(&claim, &cancel).await?;
-                                let mut values = HostValues::default();
-                                if !claim.links.is_empty() {
-                                    // Admission can outlive a session or grant. Recheck
-                                    // before provider access as well as before dispatch.
-                                    host.check_deployment_claim(&claim).await?;
-                                    let resolved =
-                                        bindings.resolve(stack, &[], &claim.links, None).await?;
-                                    if resolved.evidence.revisions
-                                        != claim.binding_evidence.revisions
-                                        || resolved.entries.len() != claim.links.len()
-                                    {
-                                        return Err(StackError::ProjectIdentityChanged);
-                                    }
-                                    for entry in &resolved.entries {
-                                        if !claim.links.iter().any(|link| {
-                                            link.name == entry.name
-                                                && entry.secret == link.secret_ref.is_some()
-                                        }) || values
-                                            .0
-                                            .insert(entry.name.clone(), entry.value.to_string())
-                                            .is_some()
-                                        {
-                                            return Err(StackError::ProjectIdentityChanged);
-                                        }
-                                    }
-                                    bindings.verify(stack, &claim.binding_evidence).await?;
-                                }
-                                if cancel.is_cancelled() {
-                                    return Err(StackError::Cancelled);
-                                }
-                                let mut permit = host.deploy_permit(&claim).await?;
-                                permit.values = values;
-                                Ok::<_, StackError>(permit)
-                            };
-                            let mut outcome = match tokio::time::timeout(
-                                Duration::from_secs(30),
-                                prepare,
-                            )
-                            .await
+        let permit = self.reserve_operation_capacity()?;
+        let service = self.clone();
+        self.run_operation("stack.apply", permit, async move {
+            let StackService {
+                store,
+                runtime,
+                bindings,
+                notifier,
+                ..
+            } = service;
+            let host = store.host_sources()?;
+            let runtime = runtime.host_sources()?;
+            match host.deploy(caller, target, request, source).await? {
+                Deployment::Review(review) => Ok(review),
+                Deployment::Claimed(claim) => {
+                    let prepare = async {
+                        // Check the installed resources and the normalized workload before
+                        // contacting a provider. The executor repeats admission after resolution.
+                        runtime.admit_deployment(&claim, &cancel).await?;
+                        let mut values = HostValues::default();
+                        if !claim.links.is_empty() {
+                            // Admission can outlive a session or grant. Recheck
+                            // before provider access as well as before dispatch.
+                            host.check_deployment_claim(&claim).await?;
+                            let resolved = bindings.resolve(stack, &[], &claim.links, None).await?;
+                            if resolved.evidence.revisions != claim.binding_evidence.revisions
+                                || resolved.entries.len() != claim.links.len()
                             {
-                                Ok(Ok(permit)) => runtime
-                                    .launch(&claim, permit, cancel.clone())
-                                    .await
-                                    .unwrap_or(DeploymentResult::Unknown),
-                                _ => DeploymentResult::Rejected,
-                            };
-                            // A commit acknowledgement can be lost. Prefer a durable
-                            // receipt, otherwise recheck without replaying Compose or
-                            // resolving credentials. A lost proof stays lost.
-                            let mut retries = 0;
-                            let settled = loop {
-                                if retries > 0 {
-                                    if let Ok(Some(receipt)) =
-                                        host.deployment_status(caller, request).await
-                                        && receipt.outcome.as_deref() != Some("In progress")
-                                    {
-                                        break receipt;
-                                    }
-                                    if let DeploymentResult::Finished {
-                                        verified, observed, ..
-                                    } = &mut outcome
-                                        && *verified
-                                    {
-                                        *verified = tokio::time::timeout(
-                                            Duration::from_secs(25),
-                                            runtime.frozen(
-                                                &claim.target,
-                                                claim.private_snapshot()?,
-                                                cancel.child_token(),
-                                            ),
-                                        )
-                                        .await
-                                        .is_ok_and(|result| {
-                                            result.is_ok_and(|source| {
-                                                source.project.as_ref() == Some(observed.as_ref())
-                                            })
-                                        });
-                                    }
+                                return Err(StackError::ProjectIdentityChanged);
+                            }
+                            for entry in &resolved.entries {
+                                if !claim.links.iter().any(|link| {
+                                    link.name == entry.name
+                                        && entry.secret == link.secret_ref.is_some()
+                                }) || values
+                                    .0
+                                    .insert(entry.name.clone(), entry.value.to_string())
+                                    .is_some()
+                                {
+                                    return Err(StackError::ProjectIdentityChanged);
                                 }
-                                match host.settle_deployment(&claim, outcome.clone()).await {
-                                    Err(StackError::Storage(_)) if retries < 2 => {
-                                        retries += 1;
-                                        tokio::time::sleep(Duration::from_millis(100 * retries))
-                                            .await;
-                                    }
-                                    result => break result?,
-                                }
-                            };
-                            notifier.changed(stack, "updated");
-                            Ok(settled)
+                            }
+                            bindings.verify(stack, &claim.binding_evidence).await?;
                         }
-                    }
+                        if cancel.is_cancelled() {
+                            return Err(StackError::Cancelled);
+                        }
+                        let mut permit = host.deploy_permit(&claim).await?;
+                        permit.values = values;
+                        Ok::<_, StackError>(permit)
+                    };
+                    let mut outcome =
+                        match tokio::time::timeout(Duration::from_secs(30), prepare).await {
+                            Ok(Ok(permit)) => runtime
+                                .launch(&claim, permit, cancel.clone())
+                                .await
+                                .unwrap_or(DeploymentResult::Unknown),
+                            _ => DeploymentResult::Rejected,
+                        };
+                    // A commit acknowledgement can be lost. Prefer a durable
+                    // receipt, otherwise recheck without replaying Compose or
+                    // resolving credentials. A lost proof stays lost.
+                    let mut retries = 0;
+                    let settled = loop {
+                        if retries > 0 {
+                            if let Ok(Some(receipt)) = host.deployment_status(caller, request).await
+                                && receipt.outcome.as_deref() != Some("In progress")
+                            {
+                                break receipt;
+                            }
+                            if let DeploymentResult::Finished {
+                                verified, observed, ..
+                            } = &mut outcome
+                                && *verified
+                            {
+                                *verified = tokio::time::timeout(
+                                    Duration::from_secs(25),
+                                    runtime.frozen(
+                                        &claim.target,
+                                        claim.private_snapshot()?,
+                                        cancel.child_token(),
+                                    ),
+                                )
+                                .await
+                                .is_ok_and(|result| {
+                                    result.is_ok_and(|source| {
+                                        source.project.as_ref() == Some(observed.as_ref())
+                                    })
+                                });
+                            }
+                        }
+                        match host.settle_deployment(&claim, outcome.clone()).await {
+                            Err(StackError::Storage(_)) if retries < 2 => {
+                                retries += 1;
+                                tokio::time::sleep(Duration::from_millis(100 * retries)).await;
+                            }
+                            result => break result?,
+                        }
+                    };
+                    notifier.changed(stack, "updated");
+                    Ok(settled)
                 }
-                .await;
-                let _ = tx.send(response);
-                Ok(())
-            }),
-        ) {
-            return Err(StackError::Cancelled);
-        }
-        rx.await.map_err(|_| StackError::Cancelled)?
+            }
+        })
+        .await
     }
-}
 
-impl StackService {
     pub async fn recover_host_attempt(
         &self,
         caller: SourceCaller,
@@ -226,20 +200,13 @@ impl StackService {
         if !caller.administrator || attempt.is_nil() {
             return Err(StackError::Forbidden);
         }
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        let Some(StackSpec::Host(selection)) = current.spec.as_ref().cloned() else {
-            return Err(StackError::Forbidden);
-        };
+        let (platform, selection) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::Forbidden)?;
         let host = self.store.host_sources()?;
         let target = host
-            .authorize_source(
-                caller,
-                current.platform_id.ok_or(StackError::NotFound)?,
-                SourceAction::Change(stack),
-            )
+            .authorize_source(caller, platform, SourceAction::Change(stack))
             .await?;
         let observed = self
             .runtime

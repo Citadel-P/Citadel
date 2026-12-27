@@ -122,6 +122,7 @@ enum HostSourceAction {
     HOST_SOURCE_ACTION_MEMBERS = 12;
     HOST_SOURCE_ACTION_ADMIT = 13;
     HOST_SOURCE_ACTION_INVENTORY = 14;
+    HOST_SOURCE_ACTION_PREVIEW_FILE = 15;
 }
 message HostSourceRequest {
     uint32 version = 1;

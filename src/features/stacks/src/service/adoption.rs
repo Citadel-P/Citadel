@@ -20,11 +20,7 @@ impl StackService {
         if stack_source == crate::StackSource::Host {
             return Err(validation("Host projects require a dedicated link review."));
         }
-        if spec.source() != stack_source {
-            return Err(validation(
-                "Stack source and specification type must match.",
-            ));
-        }
+        spec.require_source(stack_source)?;
         spec.validate()?;
         let source = self
             .materialize_import_source(
@@ -150,11 +146,7 @@ impl StackService {
         if stack_source == crate::StackSource::Host {
             return Err(validation("Host projects require a dedicated link review."));
         }
-        if spec.source() != stack_source {
-            return Err(validation(
-                "Stack source and specification type must match.",
-            ));
-        }
+        spec.require_source(stack_source)?;
         let mut normalized = spec.clone();
         set_import_project(&mut normalized, project_name)?;
         let spec = &normalized;
@@ -260,20 +252,25 @@ impl StackService {
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let caller = caller.into();
         let actor = caller.actor();
-        normalize_name(&mut input.name)?;
-        normalize_description(&mut input.description)?;
-        if matches!(input.spec, StackSpec::Host(_)) {
+        let stack = &mut input.stack;
+        if stack.duplicate_source.is_some() || stack.drift_policy.is_some() {
+            return Err(validation(
+                "Configure drift management after importing a Stack.",
+            ));
+        }
+        stack.normalize()?;
+        if matches!(stack.spec, StackSpec::Host(_)) {
             return Err(validation(
                 "Host projects cannot use managed Compose import.",
             ));
         }
-        caller.authorize_commands(&input.spec)?;
-        set_import_project(&mut input.spec, &input.project_name)?;
-        input.spec.validate()?;
+        caller.authorize_commands(&stack.spec)?;
+        set_import_project(&mut stack.spec, &input.project_name)?;
+        stack.spec.validate()?;
         let claim = self
             .runtime
             .import_claim(
-                input.platform_id,
+                stack.platform_id,
                 &input.project_name,
                 Some(input.import_kind),
                 &self.shutdown.child_token(),
@@ -281,10 +278,10 @@ impl StackService {
             .await?;
         let source = self
             .materialize_import_source(
-                input.platform_id,
+                stack.platform_id,
                 &input.project_name,
-                &input.name,
-                &input.spec,
+                &stack.name,
+                &stack.spec,
                 claim.import_kind,
             )
             .await?;
@@ -293,7 +290,7 @@ impl StackService {
         if claim.import_kind == crate::StackImportKind::SwarmStack
             && let Some(issue) = analyze_swarm_compatibility(
                 &compose_files,
-                &input.spec.common().build_image_bindings,
+                &stack.spec.common().build_image_bindings,
             )?
             .issues
             .into_iter()
@@ -316,7 +313,7 @@ impl StackService {
                 service.name
             )));
         }
-        let spec_json = serde_json::to_string(&input.spec)
+        let spec_json = serde_json::to_string(&stack.spec)
             .map_err(|error| StackError::Storage(error.to_string()))?;
         let expected_fingerprint = compose_digest(&[
             import_runtime_fingerprint(&claim),

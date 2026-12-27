@@ -5,7 +5,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { PlatformType } from '@/api/generated/api.types';
-import { screen, fireEvent, within } from '@testing-library/react';
+import { act, screen, fireEvent, within } from '@testing-library/react';
 import { Routes, Route } from 'react-router';
 import { scopedDraftKey } from '@/lib/form-drafts';
 
@@ -16,6 +16,7 @@ const reader = {
   rootErrorStatus: 0,
   rootErrorType: '',
   emptyRoots: false,
+  operator: false,
   metadataOnly: false,
 };
 const retryRoots = vi.hoisted(() => vi.fn());
@@ -33,7 +34,15 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
     onCreate: () => Promise<void>;
     onUpdate: () => Promise<void>;
   }) => ({ save: mode === 'add' ? onCreate : onUpdate, isPending: live.saving }),
-  useRead: (key: string, params: { stackId?: string } = {}) => {
+  useRead: (
+    key: string,
+    params: {
+      stackId?: string;
+      projectName?: string;
+      platformId?: string;
+      query?: { TargetResourceType?: string };
+    } = {},
+  ) => {
     if (key.startsWith('getStack') && !params?.stackId) return { data: undefined };
     if (params.stackId === 'shared' && key === 'getStackFiles') {
       return live.loading
@@ -79,9 +88,20 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
           },
         ],
       },
+      getComposeProjectImportDraft: params.projectName
+        ? {
+            importKind: 'ComposeProject',
+            source: { platformId: params.platformId, platformName: 'Local Docker', services: [] },
+            draft: {
+              name: params.projectName,
+              platformId: params.platformId,
+              spec: { projectName: params.projectName },
+            },
+            issues: [],
+          }
+        : undefined,
       getHostStackRoots: {
-        canManageDirectories: !reader.metadataOnly,
-        managedDirectories: [],
+        canLoadFile: reader.emptyRoots && !reader.metadataOnly && !reader.operator,
         requiresSecureConnection: reader.metadataOnly,
         roots: reader.emptyRoots
           ? []
@@ -90,6 +110,7 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
                 id: 'apps',
                 requiresSecureConnection: reader.metadataOnly,
                 canLink: !reader.metadataOnly,
+                canImport: !reader.metadataOnly,
                 canEdit: false,
                 canDeploy: false,
                 writable: false,
@@ -97,8 +118,32 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
               },
             ],
       },
-      listBuildProjects: { projects: [] },
-      lookup: [],
+      listBuildProjects: {
+        projects: reader.emptyRoots
+          ? [{ id: 'project-id', name: 'Web build', imageRepository: 'example.test/org/web', branch: 'main' }]
+          : [],
+      },
+      listBuildRuns: {
+        runs: [
+          {
+            id: 'unrelated-run',
+            buildProjectId: 'other-project',
+            registryId: 'registry-id',
+            status: 'Succeeded',
+            imageReferences: ['example.test/org/web:v1'],
+            imageDigest: 'sha256:' + 'b'.repeat(64),
+          },
+          {
+            id: 'run-id',
+            buildProjectId: 'project-id',
+            registryId: 'registry-id',
+            status: 'Succeeded',
+            imageReferences: ['example.test/org/web:v1'],
+            imageDigest: 'sha256:' + 'a'.repeat(64),
+          },
+        ],
+      },
+      lookup: params.query?.TargetResourceType === 'Registry' ? [{ id: 'registry-id', name: 'Private registry' }] : [],
     };
     const data = values[key];
     return {
@@ -762,7 +807,33 @@ it.each([false, true])('lets a reader browse configs with Reveal permission %s',
   }
 });
 
-it('explains setup on an empty platform without locking the user into Host files', async () => {
+it.each([true, false])(
+  'allows switching to Web Editor before Host review (single file access %s)',
+  async (singleFile) => {
+    reader.emptyRoots = singleFile;
+    try {
+      const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+      await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+      await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+      const picker = () => screen.getByRole('combobox', { name: 'Stack Source' });
+      await user.click(picker());
+      const option = screen.getByRole('option', { name: /Host files/ });
+      expect(option).toHaveTextContent(singleFile ? 'Enter a Compose file path' : 'Link existing Compose files');
+      await user.click(option);
+      const input = screen.getByLabelText(singleFile ? 'Compose file on host' : 'Project directory');
+      await user.type(input, 'private-photos');
+      await user.click(picker());
+      await user.click(screen.getByRole('option', { name: /Web Editor/ }));
+      expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
+      expect(input).not.toBeInTheDocument();
+      expect(JSON.stringify(localStorage)).not.toContain('private-photos');
+    } finally {
+      reader.emptyRoots = false;
+    }
+  },
+);
+
+it('loads a single project on an empty platform without sharing a parent directory or saving absolute paths', async () => {
   reader.emptyRoots = true;
   try {
     const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
@@ -771,29 +842,256 @@ it('explains setup on an empty platform without locking the user into Host files
     const picker = () => screen.getByRole('combobox', { name: 'Stack Source' });
     await user.click(picker());
     const option = screen.getByRole('option', { name: /Host files/ });
-    expect(option).toHaveTextContent('Setup required');
+    expect(option).toHaveTextContent('Enter a Compose file path');
     await user.click(option);
-    expect(screen.queryByLabelText('Project directory')).toBeNull();
-    const directory = screen.getByRole('textbox', { name: 'Parent directory on the Docker host' });
-    await user.type(directory, '/mnt/storage/compose');
-    expect(screen.queryByText(/CITADEL_STACK_HOST_ROOTS/)).toBeNull();
-    const add = screen.getByRole('button', { name: 'Add directory' });
-    expect(add).toHaveAttribute('type', 'button');
-    savePrivate.mockClear();
-    retryRoots.mockClear();
-    await user.click(add);
+    expect(screen.queryByLabelText('Parent directory on the Docker host')).toBeNull();
+    const path = '/mnt/storage/compose/photos/compose.yaml';
+    const file = screen.getByRole('textbox', { name: 'Compose file on host' });
+    await user.type(file, path);
+    await user.type(screen.getByPlaceholderText('stack-name'), 'family');
+    const selection = {
+      rootId: 'project-019f0000000070008000000000000011',
+      projectName: 'photos',
+      projectDirectory: 'photos',
+      composePaths: ['compose.yaml'],
+      envMode: 'Default',
+      envFilePaths: [],
+      profiles: [],
+      destroyBeforeDeploy: false,
+    };
+    savePrivate.mockReset();
+    savePrivate
+      .mockResolvedValueOnce({ data: { selection, services: ['web'], files: [], canRender: false, needsName: false } })
+      .mockResolvedValueOnce({ data: { linkReviewId: 'review-1', candidates: [], incomplete: false, binds: [] } })
+      .mockResolvedValueOnce({ data: { id: 'linked' } });
+    await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
     expect(savePrivate).toHaveBeenCalledWith({
       platformId: '019f0000-0000-7000-8000-000000000011',
-      data: { action: 'Add', path: '/mnt/storage/compose' },
+      data: expect.objectContaining({ path, envMode: 'Default' }),
     });
-    expect(retryRoots).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
-    await user.click(picker());
-    await user.click(screen.getByRole('option', { name: /Web Editor/ }));
-    expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
-    expect(screen.queryByLabelText('Parent directory on the Docker host')).toBeNull();
+    expect(screen.getByText('web')).toBeVisible();
+    const link = screen.getAllByRole('button', { name: 'Link Stack' })[0];
+    expect(link).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Review selection' }));
+    await screen.findByText('Ready to link');
+    expect(link).toBeEnabled();
+    expect(JSON.stringify(localStorage)).not.toContain('/mnt/storage');
+    await user.click(link);
+    expect(savePrivate).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ hostReviewId: 'review-1', spec: expect.objectContaining(selection) }),
+    });
+    expect(JSON.stringify(savePrivate.mock.lastCall)).not.toContain('/mnt/storage');
   } finally {
     reader.emptyRoots = false;
+  }
+});
+
+it('shares Stack sections and shows the Host automation limits without restoring a draft', async () => {
+  reader.emptyRoots = true;
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    const menu = within(screen.getByRole('navigation', { name: 'Form sections' }));
+    const sectionNames = (section: HTMLElement) =>
+      within(section)
+        .getAllByRole('link')
+        .map((link) => link.textContent);
+    expect(sectionNames(menu.getByText('General').parentElement!)).toEqual(
+      expect.arrayContaining(['Host files', 'Container Registry', 'Build Images', 'Auto Update']),
+    );
+    expect(sectionNames(menu.getByText('Advanced').closest('details')!)).toEqual([
+      'Compose Settings',
+      'Drift Management',
+      'Pre Deploy',
+      'Post Deploy',
+      'Destroy',
+    ]);
+    expect(screen.queryByText(/restored your settings/i)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Advanced' })).toBeVisible();
+    expect(screen.getByLabelText('Profiles').closest('details')).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Auto Update' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Disabled');
+    expect(screen.getByRole('switch', { name: 'Destroy' })).toBeDisabled();
+  } finally {
+    reader.emptyRoots = false;
+  }
+});
+
+it('replaces a stale Host review with the selected registry and pinned build', async () => {
+  reader.emptyRoots = true;
+  const path = '/opt/private/compose.yaml';
+  const selection = {
+    rootId: 'project-019f0000000070008000000000000011',
+    projectName: 'photos',
+    projectDirectory: 'private',
+    composePaths: ['compose.yaml'],
+    envMode: 'Default',
+    envFilePaths: [],
+    profiles: [],
+    destroyBeforeDeploy: false,
+  };
+  savePrivate.mockReset();
+  savePrivate
+    .mockResolvedValueOnce({ data: { selection, services: ['web'], files: [], needsName: false, canRender: true } })
+    .mockResolvedValueOnce({ data: { linkReviewId: 'before', candidates: [], incomplete: false, binds: [] } })
+    .mockResolvedValueOnce({ data: { linkReviewId: 'after', candidates: [], incomplete: false, binds: [] } })
+    .mockResolvedValueOnce({ data: { id: 'saved' } });
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    fireEvent.change(screen.getByPlaceholderText('stack-name'), { target: { value: 'photos' } });
+    const registry = screen.getByRole('combobox', { name: 'Container Registry' });
+    expect(registry).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Compose file on host'), { target: { value: path } });
+    fireEvent.click(screen.getByText('Load Compose file'));
+    const review = await screen.findByRole('button', { name: 'Review selection' });
+    fireEvent.click(review);
+    await screen.findByText('Ready to link');
+    const link = screen.getAllByRole('button', { name: 'Link Stack' })[0];
+    expect(link).toBeEnabled();
+    await user.click(registry);
+    await user.click(await screen.findByRole('option', { name: 'Private registry' }));
+    expect(link).toBeDisabled();
+    expect(screen.queryByText('Ready to link')).toBeNull();
+    fireEvent.click(screen.getByText('Use a published image'));
+    expect(review).toBeDisabled();
+    expect(screen.getByText('Enter the Compose service name.')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Compose service'), { target: { value: 'web' } });
+    await user.click(screen.getByRole('combobox', { name: 'Build' }));
+    await user.click(screen.getByRole('option', { name: /Web build/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Published build' }));
+    expect(screen.queryByText('Redeploy on success')).toBeNull();
+    expect(screen.queryByRole('option', { name: /bbbbbbbbbbbb/ })).toBeNull();
+    await user.click(screen.getByRole('option', { name: 'example.test/org/web:v1 · aaaaaaaaaaaa' }));
+    fireEvent.click(review);
+    await screen.findByText('Ready to link');
+    expect(link).toBeEnabled();
+    const reference = 'example.test/org/web@sha256:' + 'a'.repeat(64);
+    expect(JSON.stringify(localStorage)).not.toContain('registry-id');
+    expect(JSON.stringify(localStorage)).not.toContain(reference);
+    expect(JSON.stringify(localStorage)).not.toContain(path);
+    await user.click(link);
+    const prebuilt = [{ service: 'web', projectId: 'project-id', runId: 'run-id', reference }];
+    const spec = { ...selection, $type: 'Host', images: { registryId: 'registry-id', prebuilt } };
+    expect(savePrivate.mock.calls[2][0].data.selection).toEqual(spec);
+    const payload = savePrivate.mock.calls[3][0].data;
+    expect(payload.hostReviewId).toBe('after');
+    expect(payload.spec).toEqual(spec);
+    expect(payload).not.toHaveProperty('driftPolicy');
+  } finally {
+    reader.emptyRoots = false;
+  }
+});
+
+it('hands a private path to import once and discards it on a rejected permission refresh', async () => {
+  reader.emptyRoots = true;
+  const path = '/opt/photos/compose.yaml';
+  const selection = {
+    rootId: 'project-019f0000000070008000000000000011',
+    projectName: 'photos',
+    projectDirectory: 'photos',
+    composePaths: ['compose.yaml'],
+    envMode: 'Default',
+    envFilePaths: [],
+    profiles: [],
+    destroyBeforeDeploy: false,
+  };
+  savePrivate.mockReset();
+  savePrivate
+    .mockResolvedValueOnce({ data: { selection, services: ['web'], files: [], needsName: false, canRender: true } })
+    .mockRejectedValueOnce({ status: 409, error: { detail: 'Project already in use.' } })
+    .mockResolvedValueOnce({ data: { previewFingerprint: 'yes', issues: [] } });
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    await user.type(screen.getByLabelText('Compose file on host'), path + '{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Review selection' }));
+    await user.click(await screen.findByRole('button', { name: 'Import Stack' }));
+    expect(await screen.findByLabelText('Compose project name')).toHaveValue('photos');
+    expect(screen.getByLabelText('Compose file on host')).toHaveValue(path);
+    expect(screen.queryByText('web')).toBeNull();
+    reader.rootErrorStatus = 403;
+    fireEvent.change(screen.getByPlaceholderText('stack-name'), { target: { value: 'family' } });
+    expect(screen.queryByLabelText('Compose file on host')).toBeNull();
+    reader.rootErrorStatus = 0;
+    fireEvent.change(screen.getByPlaceholderText('stack-name'), { target: { value: 'family2' } });
+    expect(screen.getByLabelText('Compose file on host')).toHaveValue('');
+    expect(JSON.stringify(localStorage)).not.toContain(path);
+  } finally {
+    reader.emptyRoots = false;
+    reader.rootErrorStatus = 0;
+  }
+});
+
+it('discards late Host import comparisons and cancels confirmation when access changes', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const result = { data: { previewFingerprint: 'validated', issues: [], services: [] } };
+  savePrivate
+    .mockReset()
+    .mockReturnValueOnce(pending.then(() => result))
+    .mockResolvedValueOnce(result);
+  const { user } = renderCitadel(<StackForm mode="add" />, {
+    route:
+      '/stacks/add?importPlatform=019f0000-0000-7000-8000-000000000011&importProject=photos&importKind=ComposeProject',
+    auth: { accessToken: token },
+  });
+  await user.click(await screen.findByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Host files/ }));
+  await user.type(screen.getByLabelText('Project directory'), 'photos');
+  await user.type(screen.getByLabelText(/Compose files in order/), 'compose.yaml');
+  const compare = async () => {
+    await user.click(screen.getByRole('button', { name: 'Use selection' }));
+    await user.click(screen.getAllByRole('button', { name: 'Import Project' })[0]);
+  };
+  await compare();
+  expect(savePrivate).toHaveBeenCalledOnce();
+  await user.type(screen.getByLabelText('Working directory'), '.');
+  await act(async () => finish());
+  expect(screen.queryByText('Source comparison')).toBeNull();
+
+  await compare();
+  expect(await screen.findByText('Source comparison')).toBeInTheDocument();
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  const name = screen.getByPlaceholderText('stack-name');
+  try {
+    reader.rootErrorStatus = 403;
+    fireEvent.change(name, { target: { value: 'family' } });
+    expect(screen.queryByText('Source comparison')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(savePrivate).toHaveBeenCalledTimes(2);
+  } finally {
+    reader.rootErrorStatus = 0;
+  }
+});
+
+it('explains where shared roots are configured when an operator has no eligible directories', async () => {
+  reader.emptyRoots = true;
+  reader.operator = true;
+  try {
+    const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+    await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+    await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    expect(screen.getByText(/CITADEL_STACK_HOST_ROOTS in the Core environment file/)).toBeVisible();
+    expect(screen.queryByLabelText('Compose file on host')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add directory' })).toBeNull();
+  } finally {
+    reader.emptyRoots = false;
+    reader.operator = false;
   }
 });
 

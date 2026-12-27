@@ -175,7 +175,7 @@ impl StackService {
         webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        let permit = self.reserve_apply_capacity()?;
+        let permit = self.reserve_operation_capacity()?;
         self.start_apply_with_permit(
             actor,
             administrator,
@@ -187,14 +187,6 @@ impl StackService {
             None,
         )
         .await
-    }
-
-    pub(crate) fn reserve_apply_capacity(
-        &self,
-    ) -> Result<tokio::sync::OwnedSemaphorePermit, StackError> {
-        self.operations.clone().try_acquire_owned().map_err(|_| {
-            StackError::Conflict("Too many Stack operations are already running.".to_owned())
-        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -214,46 +206,20 @@ impl StackService {
             .store
             .claim_apply_versioned(actor, administrator, id, rollback, webhook_job_id, options)
             .await?;
-        let runtime = Arc::clone(&self.runtime);
-        let source_materializer = self.source_materializer.clone();
-        let store = Arc::clone(&self.store);
-        let bindings = Arc::clone(&self.bindings);
-        let build_images = self.build_images.clone();
-        let notifier = Arc::clone(&self.notifier);
-        let alerts = self.alerts.clone();
-        let update_scanner = self.update_scanner.clone();
-        let cancellation = self.shutdown.child_token();
-        let timeout = self.timeout;
         let (sender, receiver) = mpsc::channel(32);
-        let rejected_claim = claim.clone();
-        if !self.tasks.spawn(
-            "stack.apply",
-            Box::pin(async move {
-                let _permit = permit;
-                execute_apply(
-                    runtime,
-                    source_materializer,
-                    store,
-                    bindings,
-                    build_images,
-                    notifier,
-                    alerts,
-                    update_scanner,
-                    actor,
-                    administrator,
-                    claim,
-                    webhook_job_id,
-                    source_commit,
-                    cancellation,
-                    timeout,
-                    sender,
-                    applied_commit,
-                )
-                .await
-            }),
-        ) {
+        let work = execute_apply(
+            self.clone(),
+            actor,
+            administrator,
+            claim.clone(),
+            webhook_job_id,
+            source_commit,
+            sender,
+            applied_commit,
+        );
+        if !self.spawn_operation("stack.apply", permit, work) {
             self.store
-                .reject_apply(actor, &rejected_claim, "Server is shutting down.")
+                .reject_apply(actor, &claim, "Server is shutting down.")
                 .await?;
             self.notifier.changed(id, "failed");
             return Err(StackError::Cancelled);
@@ -388,25 +354,29 @@ impl StackService {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn execute_apply(
-    runtime: Arc<dyn StackRuntime>,
-    source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
-    store: Arc<dyn StackRepository>,
-    bindings: Arc<dyn StackBindingResolverPort>,
-    build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
-    notifier: Arc<dyn StackChangeNotifier>,
-    alerts: Option<Arc<dyn AlertEventSink>>,
-    update_scanner: Option<Arc<dyn StackUpdateScanner>>,
+async fn execute_apply(
+    service: StackService,
     actor: ActorId,
     administrator: bool,
     mut claim: StackOperationClaim,
     webhook_job_id: Option<Uuid>,
     source_commit: Option<String>,
-    cancellation: CancellationToken,
-    timeout: Duration,
     sender: mpsc::Sender<StackProgressItem>,
     applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
 ) -> Result<(), StackError> {
+    let cancellation = service.shutdown.child_token();
+    let StackService {
+        runtime,
+        source_materializer,
+        store,
+        bindings,
+        build_images,
+        notifier,
+        alerts,
+        update_scanner,
+        timeout,
+        ..
+    } = service;
     let _ = sender
         .send(StackProgressItem::system(
             "Resolving Stack variables and secrets...",

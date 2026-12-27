@@ -283,6 +283,25 @@ async fn verify_failed_completion(
     assert!(logged);
     assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 0);
     assert!(claim.operation_id.is_some());
+
+    // Draining after the failed Apply closed admission for all Stack operations.
+    assert!(matches!(
+        service
+            .change_state(actor, true, &[id], citadel_stacks::StackAction::Start)
+            .await,
+        Err(StackError::Cancelled)
+    ));
+    assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 0);
+    let shutdown = CancellationToken::new();
+    let owner = DynamicTasks::new(shutdown.clone());
+    let service = StackService::new(
+        Arc::new(TrackedStackTasks::new(owner.clone())),
+        repository.clone(),
+        runtime.clone(),
+        Arc::new(FixtureBindings),
+        Arc::new(NoopStackChangeNotifier),
+        shutdown,
+    );
     runtime.state_failure.store(3, Ordering::Relaxed);
     let result = service
         .change_state(actor, true, &[id], citadel_stacks::StackAction::Start)
@@ -314,6 +333,27 @@ async fn verify_failed_completion(
     let rejected: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationRejected' AND status='Failure' AND info::jsonb->>'Action'='Restart' AND info::jsonb->>'Reason' LIKE '%1 of 2 commands completed%')")
         .bind(id).fetch_one(pool).await.unwrap();
     assert!(rejected);
+
+    // Drop the request after dispatch. The tracked task must settle exactly once.
+    runtime.state_failure.store(4, Ordering::Relaxed);
+    let ids = [id];
+    tokio::select! {
+        result = service.change_state(actor, true, &ids, citadel_stacks::StackAction::Stop) => panic!("unexpected early result {result:?}"),
+        result = tokio::time::timeout(std::time::Duration::from_secs(5), runtime.state_started.notified()) => result.unwrap(),
+    }
+    assert_eq!(owner.active(), 1);
+    runtime.release_state.notify_one();
+    owner
+        .drain(std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    let settled = repository.get_authorized(actor, true, id).await.unwrap();
+    assert_eq!(
+        settled.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    assert_eq!(settled.status, StackReleaseStatus::Stopped);
+    assert_eq!(runtime.state_commands.load(Ordering::Relaxed), 3);
 }
 
 async fn webhook_worker_fixture() -> (

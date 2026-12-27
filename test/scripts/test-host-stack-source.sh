@@ -31,12 +31,19 @@ if [[ -n "${CITADEL_TEST_COMPOSE_PLUGIN:-}" ]]; then
   mount --bind "$CITADEL_TEST_COMPOSE_PLUGIN" /usr/libexec/docker/cli-plugins/docker-compose
 fi
 mount -t tmpfs -o size=128m tmpfs /run
-mount -t tmpfs -o size=8m tmpfs /srv
+mount -t tmpfs -o size=8m,mode=0755 tmpfs /srv
 export HOME=/run/home XDG_RUNTIME_DIR=/run/runtime XDG_CONFIG_HOME=/run/config DOCKER_CONFIG=/run/home/.docker
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$DOCKER_CONFIG" /srv/compose/photos/deploy /srv/compose/notes
 unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION
 export DOCKER_HOST=unix:///run/citadel-isolated.sock
+compose_version="$(/usr/libexec/docker/cli-plugins/docker-compose version --short || true)"
+if [[ "$compose_version" != 5.6.1 ]]; then
+  echo "This fixture requires Compose 5.6.1 for model comparisons. Found ${compose_version:-no plugin}. Set CITADEL_TEST_COMPOSE_PLUGIN to a trusted 5.6.1 executable." >&2
+  exit 1
+fi
+echo "Docker Compose $compose_version"
 export CITADEL_STACK_HOST_ROOTS='[{"id":"apps","hostPath":"/srv/compose","executorPath":"/srv/compose","access":"read","dataSources":[
+  {"projectDirectory":"photos","path":"/srv/citadel-data/apps/photos/archive","kind":"directory","access":"read"},
   {"projectDirectory":"photos","path":"deploy/data","kind":"directory","access":"readWrite"},
   {"projectDirectory":"photos","path":"data","kind":"directory","access":"readWrite"},
   {"projectDirectory":"photos","path":"nested/data","kind":"directory","access":"readWrite"},
@@ -151,7 +158,6 @@ if [[ "$2" == rootless ]]; then
 fi
 docker --host="$DOCKER_HOST" volume create --label com.docker.compose.project=occupied test_leftover >/dev/null
 # Configuration-only C8 controls. Keep the output and hashes private.
-/usr/libexec/docker/cli-plugins/docker-compose version --short
 python3 - "$2" <<'PYTHON'
 from pathlib import Path
 import tempfile, json, subprocess, socket, struct, sys
@@ -204,7 +210,8 @@ with tempfile.TemporaryDirectory(dir="/run") as folder:
             raise SystemExit("Compose env_file merge semantics changed")
     print("Compose env_file, working directory and C8 configuration and service hash controls passed")
 PYTHON
-"$1" --ignored --test-threads=1
+env -u CITADEL_STACK_HOST_ROOTS "$1" --ignored --exact local_single_project_without_directories --test-threads=1
+"$1" --ignored --exact local_files_only_source --test-threads=1
 test ! -e /srv/compose/photos/deploy/missing
 test "$(cat /srv/compose/photos/deploy/config)" = private-marker
 test "$(docker --host="$DOCKER_HOST" info --format '{{.Containers}}')" = 0

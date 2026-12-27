@@ -1,9 +1,9 @@
-use super::stacks::{StacksHttpState, authorize, require_actor, stack_error};
+use super::stacks::{StacksHttpState, authorize, stack_error};
 use crate::{
     api::{
         error::{ApiError, HttpResult, api_result, no_store},
         mutation_notifications::affects_tag_usage,
-        request_validation::{invalid_json, invalid_path},
+        request_validation::{AuthenticatedActor, invalid_json, invalid_path},
         resources::stacks::host::*,
     },
     openapi::router::OpenApiRouterExt,
@@ -26,8 +26,9 @@ use uuid::Uuid;
 
 pub(super) fn routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
-        .normalized_routes(utoipa_axum::routes!(roots, change_directory))
+        .normalized_routes(utoipa_axum::routes!(roots))
         .normalized_routes(utoipa_axum::routes!(projects))
+        .normalized_routes(utoipa_axum::routes!(preview_file))
         .normalized_routes(utoipa_axum::routes!(review))
         .normalized_routes(utoipa_axum::routes!(selection))
         .normalized_routes(utoipa_axum::routes!(read_automatic, ownership))
@@ -50,6 +51,32 @@ pub(super) type Connection = (
     Option<Extension<citadel_stacks::host::SourceSession>>,
     Option<Extension<std::sync::Arc<crate::transport::DockerLoopback>>>,
 );
+
+// Every project operation requires a verified interactive source session.
+// Only the directory catalog uses AuthenticatedActor directly, since it can
+// also return metadata without granting any project access.
+struct HostActor(ActorPrincipal, SourceCaller);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for HostActor {
+    type Rejection = axum::response::Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        type Inputs = (
+            AuthenticatedActor,
+            Option<Extension<citadel_stacks::StackCaller>>,
+            Connection,
+        );
+        let (AuthenticatedActor(principal), action, connection) =
+            Inputs::from_request_parts(parts, state).await?;
+        let source = caller(&principal, &parts.headers, action, connection)
+            .await
+            .map_err(|error| crate::api::error::error_response(error, &parts.headers))?;
+        Ok(Self(principal, source))
+    }
+}
 
 pub(super) async fn caller(
     principal: &ActorPrincipal,
@@ -165,13 +192,12 @@ pub(super) async fn authorize_platform(
 )]
 async fn roots(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    AuthenticatedActor(principal): AuthenticatedActor,
     path: Result<Path<Uuid>, PathRejection>,
     action: Option<Extension<citadel_stacks::StackCaller>>,
     connection: Connection,
     headers: HeaderMap,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize_platform(&state, &principal, id, false, &headers).await?;
     let (actor, secure) = api_result(
@@ -204,47 +230,41 @@ async fn roots(
 }
 
 #[utoipa::path(
-    post, path="/api/v1/platforms/{platformId}/host-stack-roots",operation_id="changeHostStackDirectory",tag="Platforms",
-    summary="Approve or remove a read-only Host Compose directory",request_body=HostDirectoryInput,
-    responses((status=204,description="Success"),crate::openapi::errors::ResourceMutationErrors),
+    post, path="/api/v1/platforms/{platformId}/host-stack-file",operation_id="previewHostStackFile",tag="Platforms",
+    summary="Preview the files and services of one Compose project",request_body=HostFilePreviewInput,
+    responses((status=200,description="Success",body=HostFilePreviewView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
     params(("platformId"=uuid::Uuid,Path)),
     security(("Bearer"=[])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
 )]
-async fn change_directory(
+async fn preview_file(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
-    input: Result<Json<HostDirectoryInput>, JsonRejection>,
+    input: Result<Json<HostFilePreviewInput>, JsonRejection>,
 ) -> HttpResult {
-    use citadel_stacks::host::DirectoryChange;
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize_platform(&state, &principal, id, true, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let change = match input {
-        HostDirectoryInput::Add { path } => DirectoryChange::Add(path),
-        HostDirectoryInput::Remove { id } => DirectoryChange::Remove(id),
-    };
-    api_result(
+    let request = api_result(
+        citadel_stacks::host::PreviewFile::try_from(input).map_err(stack_error),
+        &headers,
+    )?;
+    let preview = api_result(
         state
             .stacks
-            .change_host_directory(actor, id, change)
+            .preview_host_file(actor, id, request)
             .await
             .map_err(stack_error),
         &headers,
     )?;
-    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+    Ok(no_store(
+        Json(HostFilePreviewView::from(preview)).into_response(),
+    ))
 }
 
 #[utoipa::path(
@@ -257,18 +277,11 @@ async fn change_directory(
 )]
 async fn projects(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostProjectsInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize_platform(&state, &principal, id, false, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -332,18 +345,11 @@ async fn projects(
 )]
 async fn review(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Option<Json<HostPreviewInput>>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
 
@@ -457,18 +463,11 @@ async fn review(
 )]
 async fn unmanage(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<UnmanageStackInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::DeleteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -493,19 +492,11 @@ async fn unmanage(
 )]
 async fn selection(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostSelectionInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
-
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -543,17 +534,10 @@ async fn selection(
 )]
 async fn read_automatic(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -590,18 +574,11 @@ async fn read_automatic(
 )]
 async fn revoke_automatic(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<RevokeHostDecisionInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -634,17 +611,10 @@ async fn revoke_automatic(
 )]
 async fn read_deployment(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -681,18 +651,11 @@ async fn read_deployment(
 )]
 async fn revoke_deployment(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<RevokeHostDecisionInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     if !actor.administrator {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
@@ -725,18 +688,11 @@ async fn revoke_deployment(
 )]
 async fn ownership(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostPolicyInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -758,18 +714,11 @@ async fn ownership(
 )]
 async fn deployment(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostPolicyInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
@@ -869,18 +818,11 @@ async fn policy_review(
 )]
 async fn open_file(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostFileInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -914,18 +856,11 @@ async fn open_file(
 )]
 async fn save_file(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostFileSaveInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -960,17 +895,10 @@ async fn save_file(
 )]
 async fn save_status(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -998,18 +926,11 @@ async fn save_status(
 )]
 async fn resolve_save(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostRecoveryInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -1038,18 +959,11 @@ async fn resolve_save(
 )]
 async fn recover_attempt(
     State(state): State<StacksHttpState>,
-    principal: Option<Extension<ActorPrincipal>>,
+    HostActor(principal, actor): HostActor,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
-    action: Option<Extension<citadel_stacks::StackCaller>>,
-    connection: Connection,
     headers: HeaderMap,
     input: Result<Json<HostRecoveryInput>, JsonRejection>,
 ) -> HttpResult {
-    let principal = api_result(require_actor(principal), &headers)?;
-    let actor = api_result(
-        caller(&principal, &headers, action, connection).await,
-        &headers,
-    )?;
     let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
     authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
@@ -1077,7 +991,6 @@ mod tests {
     #[test]
     fn host_stacks_metadata_over_http_never_enables_actions() {
         let root = citadel_stacks::host::HostRoot {
-            identity: None,
             id: "apps".into(),
             writable: true,
             can_render: true,
@@ -1089,35 +1002,16 @@ mod tests {
     }
 
     #[test]
-    fn only_a_secure_admin_session_sees_host_directory_approvals() {
+    fn only_an_authorized_admin_session_can_load_a_host_file() {
         for (secure, manage, admin) in [
             (true, true, true),
             (false, true, true),
             (true, false, true),
             (true, true, false),
         ] {
-            let listing = citadel_stacks::host::HostDirectories {
-                roots: vec![],
-                managed: vec![citadel_stacks::host::HostDirectory {
-                    id: "apps".into(),
-                    approval: Uuid::now_v7(),
-                    path: "/opt/hidden-path".into(),
-                    identity: Some("private-identity".into()),
-                }],
-            };
-            let view = HostRootsView::for_discovery(listing, secure, manage, admin);
-            let visible = secure && manage && admin;
-            assert_eq!(view.can_manage_directories, visible);
+            let view = HostRootsView::for_discovery(vec![], secure, manage, admin);
+            assert_eq!(view.can_load_file, secure && manage && admin);
             assert_eq!(view.requires_secure_connection, !secure);
-            let body = serde_json::to_string(&view).unwrap();
-            assert_eq!(body.contains("hidden-path"), visible);
-            assert!(!body.contains("private-identity"));
-        }
-        for invalid in [
-            serde_json::json!({"action":"Add","path":"/opt/stacks","access":"readWrite"}),
-            serde_json::json!({"action":"Add","path":"/opt/stacks","executorPath":"/etc"}),
-        ] {
-            assert!(serde_json::from_value::<HostDirectoryInput>(invalid).is_err());
         }
     }
 

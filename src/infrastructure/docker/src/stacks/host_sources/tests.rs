@@ -29,7 +29,7 @@ async fn compare_native_compose_mirror() {
             super::roots::Roots::load(Path::new("/var/lib/docker"), vec![], None, &[]).unwrap();
         let root = roots.get(&selection.root_id).unwrap();
         let source = root.capture(&selection, None, &token).unwrap();
-        let host = root.host_path.join(&selection.project_directory);
+        let host = root.host_project(&selection.project_directory);
         (source, host)
     })
     .await
@@ -67,7 +67,9 @@ fn fixture() -> (tempfile::TempDir, Root, HostSpec) {
 #[test]
 fn discovery_never_follows_aliases_or_enumerates_data() {
     let (temp, root, _) = fixture();
-    for dir in [".private", "data", "public"] {
+    for dir in [
+        ".private", "data", "-flag", "~home", "ends ", "bad:name", "public",
+    ] {
         let path = temp.path().join(dir);
         fs::create_dir(&path).unwrap();
         fs::write(path.join("compose.yaml"), "services: {}").unwrap();

@@ -26,6 +26,8 @@ CITADEL_HTTP_CORS_ORIGIN_1=${CITADEL_HTTP_CORS_ORIGIN_1:-http://127.0.0.1:5173}
 CITADEL_JWT_KEY=${CITADEL_JWT_KEY:-citadel-development-jwt-key-at-least-32-bytes}
 CITADEL_SECRETS_ENCRYPTION_KEY=${CITADEL_SECRETS_ENCRYPTION_KEY:-AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=}
 CITADEL_DOCKER_SOCKET=${CITADEL_DOCKER_SOCKET:-/var/run/docker.sock}
+# Optional read-only discovery for shared Compose projects on this host.
+# CITADEL_STACK_HOST_ROOTS=[{"id":"apps","hostPath":"/opt/stacks"}]
 DOCKER_HOST=unix://${CITADEL_DOCKER_SOCKET:-/var/run/docker.sock}
 CITADEL_DATA_ROOT=${CITADEL_DATA_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/citadel-wsl}
 SQLX_OFFLINE=true

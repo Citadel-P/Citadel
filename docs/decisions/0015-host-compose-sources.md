@@ -1,6 +1,6 @@
 # 0015 · Keep Compose projects in their existing host directories
 
-**Status** · Accepted. [0019](0019-host-directory-approval.md) adds an administrator option for read-only directory setup.
+**Status** · Accepted. See [0020](0020-host-project-paths.md) for private paths and shared discovery.
 
 ## Context
 

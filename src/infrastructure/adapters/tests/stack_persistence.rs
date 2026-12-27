@@ -510,15 +510,19 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             actor,
             true,
             &ImportComposeProject {
-                name: failed_import_name.clone(),
-                platform_id,
+                stack: citadel_stacks::CreateStack {
+                    name: failed_import_name.clone(),
+                    platform_id,
+                    description: None,
+                    spec: spec("redis:alpine", Some("missing-project")),
+                    tag_ids: Vec::new(),
+                    stack_source: citadel_stacks::StackSource::WebEditor,
+                    drift_policy: None,
+                    duplicate_source: None,
+                },
                 project_name: format!("missing-project-{suffix}"),
-                description: None,
-                spec: spec("redis:alpine", Some("missing-project")),
-                tag_ids: Vec::new(),
                 import_kind: StackImportKind::ComposeProject,
                 preview_fingerprint: "sha256:fixture".to_owned(),
-                detected_secret_values: Default::default(),
             },
             &StackImportClaim {
                 service_ids: Vec::new(),
@@ -638,15 +642,19 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         );
     }
     let compose_input = ImportComposeProject {
-        name: format!("compose-import-{suffix}"),
-        platform_id: swarm_platform_id,
+        stack: citadel_stacks::CreateStack {
+            name: format!("compose-import-{suffix}"),
+            platform_id: swarm_platform_id,
+            description: None,
+            spec: spec("nginx:alpine", Some(&namespace)),
+            tag_ids: Vec::new(),
+            stack_source: citadel_stacks::StackSource::WebEditor,
+            drift_policy: None,
+            duplicate_source: None,
+        },
         project_name: namespace.clone(),
-        description: None,
-        spec: spec("nginx:alpine", Some(&namespace)),
-        tag_ids: Vec::new(),
         import_kind: StackImportKind::ComposeProject,
         preview_fingerprint: "fixture".into(),
-        detected_secret_values: Default::default(),
     };
     // Commit must recheck a claim's owner and the container's current eligibility.
     let mut active_owner_claim = compose_claim.clone();
@@ -704,7 +712,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 name: format!("competitor-{suffix}"),
                 platform_id: swarm_platform_id,
                 description: None,
-                spec: compose_input.spec.clone(),
+                spec: compose_input.stack.spec.clone(),
                 stack_source: StackSource::WebEditor,
                 drift_policy: None,
                 tag_ids: vec![],
@@ -800,15 +808,19 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             actor,
             true,
             &ImportComposeProject {
-                name: format!("imported-{suffix}"),
-                platform_id: swarm_platform_id,
+                stack: citadel_stacks::CreateStack {
+                    name: format!("imported-{suffix}"),
+                    platform_id: swarm_platform_id,
+                    description: Some("Imported fixture".to_owned()),
+                    spec: spec("nginx:alpine", Some(&namespace)),
+                    tag_ids: Vec::new(),
+                    stack_source: citadel_stacks::StackSource::WebEditor,
+                    drift_policy: None,
+                    duplicate_source: None,
+                },
                 project_name: namespace.clone(),
-                description: Some("Imported fixture".to_owned()),
-                spec: spec("nginx:alpine", Some(&namespace)),
-                tag_ids: Vec::new(),
                 import_kind: StackImportKind::SwarmStack,
                 preview_fingerprint: "sha256:fixture".to_owned(),
-                detected_secret_values: Default::default(),
             },
             &swarm_claim,
         )
@@ -3918,12 +3930,12 @@ async fn host_interrupted_state_only_suspends_the_unverified_member_and_stops_th
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
-async fn host_directory_approval_is_admin_scoped_and_in_use_directories_cannot_be_removed() {
-    host_lifecycle(HostScenario::Directories).await
+async fn host_project_path_is_private_and_consumed_only_on_link() {
+    host_lifecycle(HostScenario::ProjectFile).await
 }
 
 enum HostScenario {
-    Directories,
+    ProjectFile,
     PrivateRoles,
     RestoredSave,
     LateSave,
@@ -4057,7 +4069,13 @@ async fn host_lifecycle(scenario: HostScenario) {
         .execute(&pool)
         .await
         .unwrap();
-    let spec:StackSpec=serde_json::from_value(json!({"$type":"Host","rootId":"apps","projectDirectory":"photos","projectName":"family_photos","composePaths":["compose.yaml"],"envMode":"None"})).unwrap();
+    let approval = Uuid::now_v7();
+    let root = if matches!(scenario, HostScenario::ProjectFile) {
+        format!("project-{}", approval.simple())
+    } else {
+        "apps".into()
+    };
+    let spec:StackSpec=serde_json::from_value(json!({"$type":"Host","rootId":root,"projectDirectory":"photos","projectName":"family_photos","composePaths":["compose.yaml"],"envMode":"None"})).unwrap();
     let StackSpec::Host(selection) = spec.clone() else {
         panic!()
     };
@@ -4104,72 +4122,70 @@ async fn host_lifecycle(scenario: HostScenario) {
             .normalized(),
         ),
     };
-    let target = || host.authorize_source(caller, platform, SourceAction::Link);
-    if matches!(scenario, HostScenario::Directories) {
-        use citadel_stacks::host::HostDirectory;
-        let entry = HostDirectory {
-            approval: Uuid::now_v7(),
-            id: "apps".into(),
-            path: "/opt/directory-canary".into(),
-            identity: Some("12:45".into()),
-        };
-        let empty = target().await.unwrap();
-        assert!(empty.directories.is_empty());
-        assert!(
-            host.change_directory(
-                SourceCaller {
-                    administrator: false,
-                    ..caller
-                },
-                empty.clone(),
-                entry.clone(),
-                false
-            )
-            .await
-            .is_err()
-        );
-        host.change_directory(caller, empty.clone(), entry.clone(), false)
+    let target = || {
+        host.authorize_source(
+            caller,
+            platform,
+            selection.selection_action(SourceAction::Link),
+        )
+    };
+    let discover = || host.authorize_source(caller, platform, SourceAction::Discover);
+    if matches!(scenario, HostScenario::ProjectFile) {
+        assert!(target().await.is_err());
+        let ordinary = host
+            .authorize_source(caller, platform, SourceAction::Link)
             .await
             .unwrap();
-        assert!(
-            host.change_directory(caller, empty, entry.clone(), true)
-                .await
-                .is_err()
-        );
-        let approved = target().await.unwrap();
-        assert!(approved.directories == [entry.clone()]);
-        let nested = HostDirectory {
-            approval: Uuid::now_v7(),
-            id: "other".into(),
-            path: format!("{}/nested", entry.path),
-            ..entry.clone()
+        let directory = citadel_stacks::host::HostDirectory {
+            preview_revision: Some(selection.preview_revision(["1:3"]).unwrap()),
+            approval,
+            id: root,
+            path: "/opt/photos".into(),
+            identity: Some("1:2".into()),
+            project: vec![citadel_stacks::host::ProjectGrant {
+                path: "data".into(),
+                directory: true,
+                read_only: false,
+            }],
         };
-        assert!(
-            host.change_directory(caller, approved.clone(), nested, false)
-                .await
-                .is_err()
-        );
-        host.change_directory(caller, approved.clone(), entry.clone(), true)
+        host.stage_project(caller, ordinary, directory.clone())
             .await
             .unwrap();
+        assert!(discover().await.unwrap().directories.is_empty());
+        assert!(target().await.unwrap().directories == [directory]);
+        let mut stale = capture("changed");
+        stale.inputs[0].identity = "1:9".into();
+        assert!(matches!(
+            host.preview_link(caller, target().await.unwrap(), stale, false)
+                .await,
+            Err(citadel_stacks::StackError::Conflict(_))
+        ));
+        let mut changed = capture("changed");
+        changed.binds[0].read_only = true;
+        assert!(matches!(
+            host.preview_link(caller, target().await.unwrap(), changed, false)
+                .await,
+            Err(citadel_stacks::StackError::ProjectIdentityChanged)
+        ));
+        for other in [
+            SourceCaller {
+                administrator: false,
+                ..caller
+            },
+            SourceCaller {
+                credential: Uuid::now_v7(),
+                ..caller
+            },
+        ] {
+            assert!(
+                host.authorize_source(other, platform, SourceAction::Project(approval))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    if !matches!(scenario, HostScenario::ProjectFile) {
         assert!(target().await.unwrap().directories.is_empty());
-        assert!(
-            host.preview_link(caller, approved, capture("stale"), false)
-                .await
-                .is_err()
-        );
-        let next = HostDirectory {
-            approval: Uuid::now_v7(),
-            ..entry.clone()
-        };
-        host.change_directory(caller, target().await.unwrap(), next, false)
-            .await
-            .unwrap();
-        assert!(
-            host.change_directory(caller, target().await.unwrap(), entry, true)
-                .await
-                .is_err()
-        );
     }
     let review = host
         .preview_link(
@@ -4299,25 +4315,26 @@ async fn host_lifecycle(scenario: HostScenario) {
     assert_eq!(linked.status, StackReleaseStatus::Created);
     assert_eq!(linked.spec.as_ref(), Some(&input.spec));
     assert!(linked.host_source_access.review && linked.host_source_access.manage);
-    if matches!(scenario, HostScenario::Directories) {
-        let linked_target = host
+    if matches!(scenario, HostScenario::ProjectFile) {
+        assert!(target().await.is_err());
+        assert!(discover().await.unwrap().directories.is_empty());
+        let authorized = host
             .authorize_source(caller, platform, SourceAction::Review(id))
             .await
             .unwrap();
-        assert_eq!(linked_target.directories.len(), 1);
-        let entry = linked_target.directories[0].clone();
-        assert!(
-            host.change_directory(caller, target().await.unwrap(), entry.clone(), true)
-                .await
-                .is_err()
-        );
+        assert_eq!(authorized.directories.len(), 1);
+        assert_eq!(authorized.directories[0].project[0].path, "data");
+        assert!(authorized.directories[0].preview_revision.is_none());
         host.unmanage(caller, id, linked.row_version, "family_photos".into())
             .await
             .unwrap();
-        host.change_directory(caller, target().await.unwrap(), entry, true)
-            .await
-            .unwrap();
-        assert!(target().await.unwrap().directories.is_empty());
+        let present: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT FROM hoststackprojectpaths WHERE id=$1)")
+                .bind(approval)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(!present);
         pool.close().await;
         return;
     }

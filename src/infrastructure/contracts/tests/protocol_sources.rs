@@ -23,6 +23,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Deployment Apply retains the created container ID with startup diagnostics (3) and Created state (3).
     // Deployment Apply field 7 preserves an explicit stop without issuing Docker Start.
     // Stack Apply field 29 carries the optional Registry namespace for rendered image checks.
+    // Host source action 15 previews one project. Payload v3 binds its scoped grants.
     // Host uses two new StackService RPCs and Edge commands 135–136.
     // No managed Apply field, event or command is reinterpreted.
     let sources = [
@@ -59,7 +60,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "1bc15470911414bb8bd22f27ce1c7e9b96d5f01b3134840971555bf46a28de00",
+            "09bfc07f5cdc42d05d09642937e2ac024c313848d323a25a95cab5a31d21fee7",
         ),
         (
             "image_service.proto",
@@ -115,6 +116,7 @@ fn host_commands_are_distinct_and_default_envelopes_have_no_operation() {
     assert_eq!((read.version, mutation.version), (0, 0));
     assert!(read.selection.is_empty() && mutation.plan.is_empty());
     assert_eq!(HostSourceAction::Inventory as i32, 14);
+    assert_eq!(HostSourceAction::PreviewFile as i32, 15);
     assert_eq!(HostMutationAction::Apply as i32, 2);
     assert_eq!(HostMutationAction::Rollback as i32, 3);
 }

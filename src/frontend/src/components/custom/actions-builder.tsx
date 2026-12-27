@@ -24,7 +24,7 @@ export interface CommandAction<R, K extends KnownResourceName> {
   isVisible?: (resources: R | R[]) => boolean;
   canExecute?: (r: R | R[]) => boolean;
   disabledReason?: (r: R | R[]) => string;
-  confirm?: boolean;
+  confirm?: boolean | ((resources: R | R[]) => boolean);
   confirmationDescription?: ReactNode;
   destructive?: boolean;
   emphasized?: boolean | ((resource: R) => boolean);
@@ -114,12 +114,12 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
   const title = act.title ?? capitalize(act.key);
   const useExecutor = createExecutor(act, title, showToast);
 
-  const confirm = act.confirm || act.destructive;
   const icon = <act.icon className="h-4 w-4" />;
   const variant = act.variant ?? (act.destructive ? 'destructive' : 'outline');
 
   function useCommand(resources: R | R[]) {
     const { run, isPending, canExecute, disabledReason } = useExecutor(resources);
+    const confirm = act.destructive || (typeof act.confirm === 'function' ? act.confirm(resources) : act.confirm);
     const button = {
       title,
       icon,
@@ -131,6 +131,7 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
     };
     return {
       button,
+      confirm,
       canExecute,
       dialog: { ...button, onClick: run, description: act.confirmationDescription },
       execute: () => {
@@ -140,7 +141,7 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
   }
 
   const Dropdown: DropdownActionComponent<R> = ({ resource, onAction }) => {
-    const { button, dialog, execute } = useCommand(resource);
+    const { button, confirm, dialog, execute } = useCommand(resource);
     return (
       <DropdownActionButton
         {...button}
@@ -151,7 +152,7 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
   };
 
   const Group: ButtonGroupComponent<R> = ({ resources }) => {
-    const { button, dialog, execute } = useCommand(resources);
+    const { button, confirm, dialog, execute } = useCommand(resources);
     return confirm ? (
       <GroupActionWithDialog {...dialog} type={act.resourceType ?? 'Container'} name={title} />
     ) : (
@@ -160,9 +161,9 @@ function createCommandComponents<R extends BaseResource>(act: CommandAction<R, a
   };
 
   const Info: ButtonActionComponent<R> = ({ resource }) => {
-    const { button, dialog, execute, canExecute } = useCommand(resource);
+    const { button, confirm, dialog, execute, canExecute } = useCommand(resource);
     const savedHint = act.pendingHint?.(resource);
-    useSaveNotice(title, act.confirm && !button.disabled ? act.pendingHint : undefined, !!savedHint);
+    useSaveNotice(title, confirm && !button.disabled ? act.pendingHint : undefined, !!savedHint);
     const pendingHint = savedHint ?? act.updateHint?.(resource);
     const emphasized =
       !!pendingHint || (typeof act.emphasized === 'function' ? act.emphasized(resource) : act.emphasized);

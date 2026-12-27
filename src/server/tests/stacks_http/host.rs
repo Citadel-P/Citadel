@@ -17,6 +17,46 @@ impl HostRuntime for CompletingStackRuntime {
         Box::pin(async { Ok(vec!["apps".into()]) })
     }
 
+    fn preview_file<'a>(
+        &'a self,
+        _: &'a Target,
+        mut request: citadel_stacks::host::PreviewFile,
+        _: CancellationToken,
+    ) -> SourceResult<'a, citadel_stacks::host::FilePreview> {
+        use citadel_stacks::host::{FilePreview, HostDirectory, ProjectFile, ProjectGrant};
+        self.host_reads.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            assert_eq!(request.directory, "/opt/private-parent/photos");
+            assert!(request.infer_name(["name: family_photos"].into_iter()));
+            let directory = HostDirectory {
+                preview_revision: Some(request.selection.preview_revision(["1:2"])?),
+                approval: request.approval,
+                id: request.selection.root_id.clone(),
+                path: request.directory,
+                identity: Some("project".into()),
+                project: vec![ProjectGrant {
+                    path: "private-original".into(),
+                    directory: true,
+                    read_only: false,
+                }],
+            };
+            Ok(FilePreview {
+                selection: request.selection,
+                directory: Some(directory),
+                can_render: true,
+                needs_name: false,
+                services: vec!["web".into()],
+                files: vec![ProjectFile {
+                    role: "bind".into(),
+                    path: "private-original".into(),
+                    read_only: false,
+                    optional: false,
+                    present: true,
+                }],
+            })
+        })
+    }
+
     fn discover<'a>(
         &'a self,
         _: &'a Target,
@@ -107,8 +147,19 @@ async fn post(
     body: Value,
     script: bool,
 ) -> axum::response::Response {
+    host_request(app, principal, Method::POST, path, body, script).await
+}
+
+async fn host_request(
+    app: &Router,
+    principal: &ActorPrincipal,
+    method: Method,
+    path: &str,
+    body: Value,
+    script: bool,
+) -> axum::response::Response {
     let mut request = Request::builder()
-        .method(Method::POST)
+        .method(method)
         .uri(path)
         .header("Content-Type", "application/json")
         .header("Authorization", "Bearer fixture")
@@ -188,6 +239,8 @@ pub(super) async fn verify(
             StatusCode::FORBIDDEN
         );
     }
+    let file_route = format!("/api/v1/platforms/{platform}/host-stack-file");
+    let file = json!({"path":"/opt/private-parent/photos/compose.yaml"});
     for (peer, ingress, forwarded, duplicate) in [
         ("192.0.2.1:1234", IngressTransport::Cleartext, false, false),
         ("127.0.0.1:1234", IngressTransport::Cleartext, true, false),
@@ -199,46 +252,143 @@ pub(super) async fn verify(
             true,
             false,
         ),
-        (
-            "192.0.2.1:1234",
-            IngressTransport::ReverseProxy {
-                https_reported: true,
-            },
-            true,
-            false,
-        ),
+        // An untrusted remote peer cannot certify its own HTTPS header.
+        ("192.0.2.1:1234", IngressTransport::Cleartext, true, false),
         ("127.0.0.1:1234", IngressTransport::Cleartext, false, true),
     ] {
-        let mut req = Request::builder()
-            .method(Method::POST)
-            .uri(&route)
-            .header("Content-Type", "application/json")
-            .header("Authorization", "Bearer fixture")
-            .extension(admin.clone())
-            .extension(citadel_stacks::host::SourceSession {
-                id: admin.subject_id,
-                expires: chrono::Utc::now().timestamp() + 3600,
-            })
-            .extension(axum::extract::ConnectInfo(
-                peer.parse::<std::net::SocketAddr>().unwrap(),
-            ))
-            .extension(ingress);
-        if forwarded {
-            req = req
-                .header("X-Forwarded-Proto", "https")
-                .header("X-Forwarded-For", "192.0.2.8");
+        for (endpoint, payload) in [(&route, &review), (&file_route, &file)] {
+            let mut req = Request::builder()
+                .method(Method::POST)
+                .uri(endpoint)
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer fixture")
+                .extension(admin.clone())
+                .extension(citadel_stacks::host::SourceSession {
+                    id: admin.subject_id,
+                    expires: chrono::Utc::now().timestamp() + 3600,
+                })
+                .extension(axum::extract::ConnectInfo(
+                    peer.parse::<std::net::SocketAddr>().unwrap(),
+                ))
+                .extension(ingress.clone());
+            if forwarded {
+                req = req
+                    .header("X-Forwarded-Proto", "https")
+                    .header("X-Forwarded-For", "192.0.2.8");
+            }
+            if duplicate {
+                req = req.header("Authorization", "Bearer alternate");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::from(payload.to_string())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "{endpoint} {peer} forwarded={forwarded} duplicate={duplicate}"
+            );
         }
-        if duplicate {
-            req = req.header("Authorization", "Bearer alternate");
-        }
-        let response = app
-            .clone()
-            .oneshot(req.body(Body::from(review.to_string())).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
+    assert_eq!(
+        post(app, admin, &file_route, file.clone(), true)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(runtime.host_reads.load(Ordering::Relaxed), 0);
+    // ADR 0018 permits HTTPS only when the trusted proxy middleware has
+    // verified both the peer and its HTTPS report for this request.
+    let trusted = Request::builder()
+        .method(Method::POST)
+        .uri(&file_route)
+        .header("Content-Type", "application/json")
+        .header("Authorization", "Bearer fixture")
+        .header("X-Forwarded-Proto", "https")
+        .header("X-Forwarded-For", "192.0.2.8")
+        .extension(admin.clone())
+        .extension(citadel_stacks::host::SourceSession {
+            id: admin.subject_id,
+            expires: chrono::Utc::now().timestamp() + 3600,
+        })
+        .extension(axum::extract::ConnectInfo(
+            "192.0.2.1:1234".parse::<std::net::SocketAddr>().unwrap(),
+        ))
+        .extension(IngressTransport::ReverseProxy {
+            https_reported: true,
+        })
+        .body(Body::from(file.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(trusted).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let loaded = response_json(response).await;
+    assert_eq!(loaded["services"], json!(["web"]));
+    assert_eq!(loaded["selection"]["projectName"], "family_photos");
+    assert!(!loaded.to_string().contains("private-parent"));
+    assert!(loaded.get("directory").is_none());
+    // Loading one project must leave shared discovery unchanged and read-only.
+    let roots = format!("/api/v1/platforms/{platform}/host-stack-roots");
+    let response = host_request(app, admin, Method::GET, &roots, Value::Null, false).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listing = response_json(response).await;
+    assert_eq!(listing["canLoadFile"], true);
+    assert_eq!(listing["roots"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["roots"][0]["id"], "apps");
+    assert!(!listing.to_string().contains("private-parent"));
+    assert_eq!(
+        post(
+            app,
+            admin,
+            &roots,
+            json!({"action":"Add","path":"/opt/stacks"}),
+            false
+        )
+        .await
+        .status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    let mut scoped = loaded["selection"].clone();
+    scoped["$type"] = json!("Host");
+    let scoped_review = json!({"rootId":scoped["rootId"],"selection":scoped});
+    let response = post(app, admin, &route, scoped_review.clone(), false).await;
+    let status = response.status();
+    let preview = response_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let input = json!({"name":format!("scoped-{platform}"),"platformId":platform,"spec":scoped,"stackSource":"Host","hostReviewId":preview["linkReviewId"]});
+    let response = post(app, admin, "/api/v1/stacks", input, false).await;
+    let status = response.status();
+    let created = response_json(response).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["spec"], json!({"$type":"Host"}));
+    assert_eq!(
+        post(app, admin, &route, scoped_review, false)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let unmanage = format!(
+        "/api/v1/stacks/{}/unmanage",
+        created["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        post(
+            app,
+            admin,
+            &unmanage,
+            json!({"rowVersion":created["rowVersion"],"projectName":"family_photos"}),
+            false
+        )
+        .await
+        .status(),
+        StatusCode::NO_CONTENT
+    );
     let response = post(app, admin, &route, review, false).await;
     assert!(runtime.host_reads.load(Ordering::Relaxed) > 0);
     assert_eq!(response.status(), StatusCode::OK);
@@ -267,6 +417,21 @@ pub(super) async fn verify(
     assert_eq!(created["capabilities"]["canReviewHostSource"], true);
     assert_eq!(created["capabilities"]["canViewReleases"], false);
     let id = created["id"].as_str().unwrap();
+    let check = request(
+        app,
+        Method::POST,
+        &format!("/api/v1/stacks/{id}/check-updates"),
+        Some(admin.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(check.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        response_json(check)
+            .await
+            .to_string()
+            .contains("Host Stacks do not support image update checks")
+    );
     let op = Uuid::now_v7();
     let stolen = json!({"operationId":op,"reviewId":preview["linkReviewId"],"acknowledge":true});
     let before = runtime.host_reads.load(Ordering::Relaxed);

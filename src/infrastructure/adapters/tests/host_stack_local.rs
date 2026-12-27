@@ -13,9 +13,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[tokio::test]
-#[ignore = "requires test-host-stack-source.sh private namespaces and disposable PostgreSQL"]
-async fn local_files_only_source() {
+async fn fixture() -> (sqlx::PgPool, DockerClient, StackRuntimeRouter, Target) {
     let daemon = std::env::var("CITADEL_HOST_TEST_DAEMON").unwrap();
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
     let path = "/run/citadel-isolated.sock";
@@ -31,84 +29,285 @@ async fn local_files_only_source() {
         .bind(platform).bind(format!("unix://{path}")).bind(format!("host-{platform}"))
         .bind(json!({"$type":"Docker","daemonId":daemon})).execute(&pool).await.unwrap();
     let router = StackRuntimeRouter::new(pool.clone(), client.clone(), None);
-    let source = router.host_sources().unwrap();
-    let mut target = Target {
+    let target = Target {
         directories: vec![],
         daemon,
         platform,
         policy_revision: 0,
         link: None,
     };
+    (pool, client, router, target)
+}
+
+async fn finish(pool: sqlx::PgPool, client: DockerClient, target: Target) {
+    assert_eq!(client.info().await.unwrap().containers, 0);
+    sqlx::query("DELETE FROM platforms WHERE id=$1")
+        .bind(target.platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires test-host-stack-source.sh private namespaces and disposable PostgreSQL"]
+async fn local_single_project_without_directories() {
+    assert!(std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none());
+    let (pool, client, router, target) = fixture().await;
+    let platform = target.platform;
+    let source = router.host_sources().unwrap();
     let cancel = CancellationToken::new();
-    let roots = source.roots(&target, cancel.clone()).await.unwrap();
-    assert_eq!(roots, ["apps"]);
-    // Approve an additional directory while the executor is running. The
-    // installation's existing grant stays separate throughout.
-    let mut managed = target.clone();
-    std::fs::create_dir_all("/srv/live/photos").unwrap();
-    std::fs::write("/srv/live/photos/compose.yaml", "services: {}").unwrap();
-    managed
-        .directories
-        .push(citadel_stacks::host::HostDirectory {
-            approval: Uuid::now_v7(),
-            id: "apps-2".into(),
-            path: "/srv/live".into(),
-            identity: None,
-        });
-    let checked = source.root_details(&managed, cancel.clone()).await.unwrap();
-    let live = checked.iter().find(|r| r.id == "apps-2").unwrap();
-    assert!(!live.writable);
     assert!(
         source
-            .discover(&managed, "apps-2", cancel.clone())
-            .await
-            .is_err()
-    );
-    managed.directories[0].identity = Some(live.identity.clone().unwrap());
-    assert_eq!(
-        source
-            .discover(&managed, "apps-2", cancel.clone())
-            .await
-            .unwrap()
-            .candidates[0]
-            .directory,
-        "photos"
-    );
-    let mut conflicting = managed.clone();
-    conflicting.directories[0].id = "apps".into();
-    assert!(
-        source
-            .roots(&conflicting, cancel.clone())
+            .roots(&target, cancel.clone())
             .await
             .unwrap()
             .is_empty()
     );
+    // A single project can be loaded without exposing its siblings.
+    use citadel_stacks::host::{HostEnvMode, PreviewFile};
+    let project = std::path::Path::new("/srv/own/photos");
+    std::fs::create_dir_all(project.join("data")).unwrap();
+    std::fs::write(
+        project.join("compose.yaml"),
+        r#"name: library
+services:
+  web:
+    image: test
+    env_file: [db.env]
+    configs: [app]
+    secrets: [token]
+    volumes: ["./data:/data"]
+configs:
+  app:
+    file: ./app.conf
+  unused:
+    file: ./unused.conf
+secrets:
+  token:
+    file: ./fixture.key
+"#,
+    )
+    .unwrap();
+    for file in [".env", "app.conf", "fixture.key"] {
+        std::fs::write(project.join(file), "PRIVATE=private-canary\n").unwrap();
+    }
+    let request = || {
+        PreviewFile::new(
+            "/srv/own/photos/compose.yaml".into(),
+            None,
+            vec![],
+            None,
+            HostEnvMode::Default,
+            vec![],
+            vec![],
+        )
+        .unwrap()
+    };
+    let incomplete = source
+        .preview_file(&target, request(), cancel.clone())
+        .await
+        .unwrap();
     assert!(
-        source
-            .discover(&conflicting, "apps", cancel.clone())
+        incomplete
+            .files
+            .iter()
+            .any(|f| f.path == "db.env" && !f.present && !f.optional)
+    );
+    std::fs::write(project.join("db.env"), "KEY=private-canary\n").unwrap();
+    // Round-trip the same input and metadata through both session formats.
+    use citadel_docker::stacks::host_sources::{Read, Reply};
+    let mut verified = None;
+    for session in ["", "edge-session"] {
+        let wire = Read::PreviewFile(request())
+            .to_request(platform, &target.daemon, session, &[])
+            .unwrap();
+        assert_eq!(wire.version, 3);
+        assert!(Read::from_request(&wire, platform, "different").is_err());
+        let (Read::PreviewFile(selection), dirs) =
+            Read::from_request(&wire, platform, session).unwrap()
+        else {
+            panic!("unexpected source request")
+        };
+        assert!(dirs.is_empty());
+        let preview = source
+            .preview_file(&target, selection, cancel.clone())
             .await
-            .is_err()
-    );
-    std::fs::rename("/srv/live", "/srv/replaced").unwrap();
-    std::fs::create_dir("/srv/live").unwrap();
-    assert_eq!(
-        source.roots(&managed, cancel.clone()).await.unwrap(),
-        ["apps"]
-    );
+            .unwrap();
+        let reply = Reply::FilePreview(preview)
+            .into_response(wire.clone())
+            .unwrap();
+        assert!(
+            Reply::from_response(reply.clone(), wire.action, &wire.request_id, "different")
+                .is_err()
+        );
+        let Reply::FilePreview(preview) =
+            Reply::from_response(reply, wire.action, &wire.request_id, session).unwrap()
+        else {
+            panic!("unexpected source response")
+        };
+        assert!(preview.files.iter().all(|f| f.path != "unused.conf"));
+        verified = Some(preview);
+    }
+    let preview = verified.unwrap();
     assert!(
-        source
-            .discover(&managed, "apps-2", cancel.clone())
-            .await
-            .is_err()
+        !serde_json::to_string(&preview)
+            .unwrap()
+            .contains("private-canary")
     );
-    managed.directories[0].identity = None;
-    for denied in ["/srv/compose/notes", "/etc", "/srv/missing"] {
-        managed.directories[0].path = denied.into();
-        assert_eq!(
-            source.roots(&managed, cancel.clone()).await.unwrap(),
-            ["apps"]
+    assert_eq!(preview.selection.project_name(), "library");
+    assert_eq!(preview.services, ["web"]);
+    for role in [
+        "project", "env_file", "compose", "bind", "configs", "secrets",
+    ] {
+        assert!(
+            preview.files.iter().any(|f| f.role == role && f.present),
+            "{role}"
         );
     }
+    let mut scoped = target.clone();
+    let directory = preview.directory.unwrap();
+    assert_eq!(directory.project.len(), 3);
+    scoped.directories.push(directory);
+    assert!(source.roots(&scoped, cancel.clone()).await.is_err());
+    assert!(
+        source
+            .discover(&scoped, &preview.selection.root_id, cancel.clone())
+            .await
+            .is_err()
+    );
+    let captured = source
+        .capture(&scoped, &preview.selection, true, cancel.clone())
+        .await
+        .unwrap();
+    assert_eq!(captured.binds.len(), 3);
+    let mut changed = preview.selection.clone();
+    changed.profiles.push("archive".into());
+    assert!(matches!(
+        source
+            .capture(&scoped, &changed, true, cancel.clone())
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    std::fs::write(project.join("db.env"), "KEY=different\n").unwrap();
+    assert!(matches!(
+        source
+            .capture(&scoped, &preview.selection, true, cancel.clone())
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    // A service edit must require another load even if the grants are identical.
+    let reloaded = source
+        .preview_file(&target, request(), cancel.clone())
+        .await
+        .unwrap();
+    let mut next = target.clone();
+    next.directories.push(reloaded.directory.unwrap());
+    let file = project.join("compose.yaml");
+    let yaml = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, yaml.replace("image: test", "image: changed")).unwrap();
+    assert!(matches!(
+        source
+            .capture(&next, &reloaded.selection, true, cancel.clone())
+            .await,
+        Err(citadel_stacks::StackError::Conflict(_))
+    ));
+    // Linking consumes the pending preview. Later reviews can read new revisions.
+    scoped.directories[0].preview_revision = None;
+    source
+        .capture(&scoped, &preview.selection, true, cancel.clone())
+        .await
+        .unwrap();
+    let mut sibling = preview.selection;
+    sibling.project_directory = "other".into();
+    assert!(
+        source
+            .capture(&scoped, &sibling, true, cancel.clone())
+            .await
+            .is_err()
+    );
+    // A replacement project cannot inherit approved access to the old one.
+    std::fs::rename(project, "/srv/own/previous").unwrap();
+    std::fs::create_dir(project).unwrap();
+    std::fs::write(
+        project.join("compose.yaml"),
+        "services: {web: {image: test}}",
+    )
+    .unwrap();
+    assert!(
+        source
+            .preview_file(&target, request(), cancel.clone())
+            .await
+            .is_ok()
+    );
+    let original = &captured.selection;
+    assert!(
+        source
+            .capture(&scoped, original, true, cancel.clone())
+            .await
+            .is_err()
+    );
+    finish(pool, client, target).await;
+}
+
+#[tokio::test]
+#[ignore = "requires test-host-stack-source.sh private namespaces and disposable PostgreSQL"]
+async fn local_files_only_source() {
+    let (pool, client, router, mut target) = fixture().await;
+    let source = router.host_sources().unwrap();
+    let cancel = CancellationToken::new();
+    let roots = source.roots(&target, cancel.clone()).await.unwrap();
+    assert_eq!(roots, ["apps"]);
+    // A configured project keeps its original mount policy and exposes the
+    // approved absolute mount in the file summary without reading its contents.
+    use citadel_stacks::host::{HostEnvMode, PreviewFile};
+    let archive = "/srv/citadel-data/apps/photos/archive";
+    let yaml = "/srv/compose/photos/absolute.yaml";
+    std::fs::create_dir_all(archive).unwrap();
+    let request = || {
+        PreviewFile::new(
+            yaml.into(),
+            None,
+            vec![],
+            None,
+            HostEnvMode::Default,
+            vec![],
+            vec![],
+        )
+        .unwrap()
+    };
+    let write_mount = |mode: &str| {
+        std::fs::write(
+            yaml,
+            format!("services: {{web: {{image: test, volumes: [\"{archive}:/data:{mode}\"]}}}}"),
+        )
+        .unwrap()
+    };
+    write_mount("ro");
+    let preview = source
+        .preview_file(&target, request(), cancel.clone())
+        .await
+        .unwrap();
+    assert!(preview.directory.is_none());
+    assert_eq!(preview.selection.root_id, "apps");
+    assert!(
+        preview
+            .files
+            .iter()
+            .any(|f| f.role == "bind" && f.path == archive && f.read_only && f.present)
+    );
+    write_mount("rw");
+    assert!(
+        source
+            .preview_file(&target, request(), cancel.clone())
+            .await
+            .is_err()
+    );
+    std::fs::remove_file(yaml).unwrap();
+    // A project preview never expands the installed discovery catalog.
+    assert_eq!(
+        source.roots(&target, cancel.clone()).await.unwrap(),
+        ["apps"]
+    );
     let page = source
         .discover(&target, "apps", cancel.clone())
         .await
@@ -382,10 +581,5 @@ async fn local_files_only_source() {
             .await
             .is_err()
     );
-    assert_eq!(client.info().await.unwrap().containers, 0);
-    sqlx::query("DELETE FROM platforms WHERE id=$1")
-        .bind(platform)
-        .execute(&pool)
-        .await
-        .unwrap();
+    finish(pool, client, target).await;
 }

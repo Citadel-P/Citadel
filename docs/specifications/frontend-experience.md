@@ -38,13 +38,45 @@ for a workload with runtime state.
 
 ## Host Compose directories
 
-Platform Config and the Host files choice in Add Stack share the authorized
-directory read. Show the parent directory field directly when an administrator
-can add the first directory. Submit the path only on **Add directory** and
-refresh the authorized list after a successful change. Never include the
-path in a Stack draft, URL, mutation cache or activity. Only an administrator
-with management access on a qualifying connection can see and remove
-[approved directories](../decisions/0019-host-directory-approval.md).
+Host files in Add Stack starts with a single absolute Compose path for
+authorized administrators. Load on explicit submission. Show project and
+service names, required and optional dependencies, access modes and missing
+inputs. Hide file contents. Require mount confirmation and a fresh review
+after changes. Each new load clears mount and Automatic membership consent.
+Allow switching sources until a Host selection is reviewed. Typing or
+selecting a different project folder clears the previous folder’s overrides,
+image bindings and consent. When a Host review expires or loses access, or
+the selection changes, discard any pending import comparison and dismiss
+its confirmation. Keep paths, profiles and environment overrides in
+component state. Never put them into drafts, URLs, mutation caches or activities.
+When a conflict identifies an unmanaged project, preserve the path in memory
+for import and obtain fresh evidence.
+
+Use the Stack FormBuilder schema and navigation for all three sources.
+Reuse the registry picker and service-to-build mapping rows. For Host files,
+offer only successful builds from the selected project and registry with a
+published digest. Show a short digest alongside the tag to distinguish runs.
+Pin the full digest for review and omit redeployment on build success.
+Keep Host file selection, Container Registry, Build Images and review in
+General. Use Advanced → Compose Settings for project overrides, profiles
+and environment files. A registry change clears published image selections.
+Changes to either require a new review. Keep image choices in memory and
+send only reviewed registry and pinned build references with the Host spec.
+Show Auto Update and Destroy as off and explain the limits on drift repairs
+and deploy commands in the shared Advanced sections.
+
+Use Stack actions for container controls in the header and row menu. For one
+linked Stack with verified members, confirm the action and offer both Pause
+and Resume because the project can have mixed container states. Use the
+Stack header for deployment review and the Releases tab for rollback review.
+Keep review credentials out of task payloads and shared mutation state.
+
+Add Stack reads shared directories from the selected executor.
+Authorized operators use the shared picker directly. Administrators can
+[load a single project](../decisions/0020-host-project-paths.md) even when
+the executor has no shared directories. Platform Config neither requests
+nor edits this list.
+
 Installed entries show IDs and capabilities only. A failed refresh must
 discard cached choices, paths and the active review.
 On direct HTTP, an authorized

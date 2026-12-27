@@ -52,7 +52,6 @@ use crate::create_ownership_labels_override;
 use crate::merge_json;
 use crate::normalize_description;
 use crate::normalize_name;
-use crate::normalize_tags;
 use crate::parse_compose;
 use crate::validation;
 
@@ -80,10 +79,11 @@ pub trait StackChangeNotifier: Send + Sync {
 #[derive(Default)]
 pub struct NoopStackChangeNotifier;
 
+#[derive(Clone)]
 pub struct StackService {
     tasks: Arc<dyn crate::StackTaskSpawner>,
     update_scanner: Option<Arc<dyn StackUpdateScanner>>,
-    update_checks: update_gate::UpdateCheckGate,
+    update_checks: Arc<update_gate::UpdateCheckGate>,
     pub(crate) store: Arc<dyn StackRepository>,
     runtime: Arc<dyn StackRuntime>,
     pub(crate) source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
@@ -175,10 +175,11 @@ mod delete;
 
 mod adoption;
 mod host;
-mod host_control;
 mod host_deploy;
 mod host_editor;
 mod host_import;
+mod operations;
+mod state;
 
 #[cfg(test)]
 mod tests;

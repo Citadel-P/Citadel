@@ -107,6 +107,38 @@ async fn authorize_import_platform(
     )
 }
 
+// Preview and commit must agree on the source before any Docker lookup.
+fn host_import(
+    source: StackSource,
+    spec: &StackSpec,
+    kind: Option<StackImportKind>,
+    headers: &HeaderMap,
+) -> HttpResult<bool> {
+    if source != StackSource::Host && spec.source() != StackSource::Host {
+        return Ok(false);
+    }
+    if source != spec.source() || kind != Some(StackImportKind::ComposeProject) {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    Ok(true)
+}
+
+async fn authorize_host_import(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    platform: Uuid,
+    headers: &HeaderMap,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: super::host_stacks::Connection,
+) -> HttpResult<citadel_stacks::host::SourceCaller> {
+    let source_caller = api_result(
+        super::host_stacks::caller(principal, headers, caller, connection).await,
+        headers,
+    )?;
+    super::host_stacks::authorize_platform(state, principal, platform, true, headers).await?;
+    Ok(source_caller)
+}
+
 async fn authorize_git_source(
     state: &StacksHttpState,
     principal: &ActorPrincipal,
@@ -173,40 +205,49 @@ macro_rules! state_action {
         ) -> HttpResult {
             let principal = api_result(require_actor(principal), &headers)?;
             let Json(ids) = api_result(input.map_err(invalid_json), &headers)?;
-            for id in &ids {
-                authorize::<policy::ChangeStackState>(
-                    &state,
-                    &principal,
-                    *id,
-
-                    &headers,
-                )
-                .await?;
-            }
-            if let [id] = ids.as_slice() {
-                let current=api_result(state.stacks.get(principal.actor_id,principal.is_administrator(),*id).await.map_err(stack_error),&headers)?;
-                if current.stack_source==citadel_stacks::StackSource::Host {
-                    let actor=api_result(super::host_stacks::caller(&principal,&headers,caller,connection).await,&headers)?;
-                    let outcome=api_result(state.stacks.change_host_state(actor,*id,$action).await.map_err(stack_error),&headers)?;
-                    return Ok(crate::api::routes::platforms::container_action_response(outcome));
-                }
-            }
-            let outcome = api_result(
-                state
-                    .stacks
-                    .change_state(
-                        principal.actor_id,
-                        principal.is_administrator(),
-                        &ids,
-                        $action,
-                    )
-                    .await
-                    .map_err(stack_error),
-                &headers,
-            )?;
-            Ok(crate::api::routes::platforms::container_action_response(outcome))
+            change_state(&state, &principal, caller, connection, &headers, &ids, $action).await
         }
     };
+}
+
+async fn change_state(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: super::host_stacks::Connection,
+    headers: &HeaderMap,
+    ids: &[Uuid],
+    action: StackAction,
+) -> HttpResult {
+    for &id in ids {
+        authorize::<policy::ChangeStackState>(state, principal, id, headers).await?;
+    }
+    let actor = principal.actor_id;
+    let admin = principal.is_administrator();
+    let result = if let [id] = ids
+        && api_result(
+            state
+                .stacks
+                .get(actor, admin, *id)
+                .await
+                .map_err(stack_error),
+            headers,
+        )?
+        .stack_source
+            == StackSource::Host
+    {
+        let session = api_result(
+            super::host_stacks::caller(principal, headers, caller, connection).await,
+            headers,
+        )?;
+        state.stacks.change_host_state(session, *id, action).await
+    } else {
+        state.stacks.change_state(actor, admin, ids, action).await
+    };
+    let outcome = api_result(result.map_err(stack_error), headers)?;
+    Ok(crate::api::routes::platforms::container_action_response(
+        outcome,
+    ))
 }
 
 state_action!(
@@ -306,6 +347,39 @@ state_action!(
     restart,
     StackAction::Restart
 );
+
+async fn confirmed_deployment(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: super::host_stacks::Connection,
+    headers: &HeaderMap,
+    confirmation: HostConfirmation,
+    (stack, rollback): (Uuid, Option<Uuid>),
+) -> HttpResult {
+    if !confirmation.acknowledge {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    let actor = api_result(
+        super::host_stacks::caller(principal, headers, caller, connection).await,
+        headers,
+    )?;
+    let request = citadel_stacks::host::DeployRequest {
+        stack,
+        rollback,
+        operation: confirmation.operation_id,
+        review: Some(confirmation.review_id),
+    };
+    let outcome = api_result(
+        state
+            .stacks
+            .host_deployment(actor, request)
+            .await
+            .map_err(stack_error),
+        headers,
+    )?;
+    Ok(host_progress(outcome))
+}
 
 fn host_progress(outcome: citadel_stacks::host::DeployReview) -> axum::response::Response {
     use citadel_stacks::{StackProgressItem, StackReleaseStatus};
@@ -601,19 +675,16 @@ async fn validate_import_draft(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
-    if input.stack_source == StackSource::Host || matches!(&input.spec, StackSpec::Host(_)) {
-        let source_caller = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection).await,
+    if host_import(input.stack_source, &input.spec, input.import_kind, &headers)? {
+        let source_caller = authorize_host_import(
+            &state,
+            &principal,
+            platform_id,
             &headers,
-        )?;
-        super::host_stacks::authorize_platform(&state, &principal, platform_id, true, &headers)
-            .await?;
-        if input.stack_source != StackSource::Host
-            || input.import_kind.map(Into::into)
-                != Some(citadel_stacks::StackImportKind::ComposeProject)
-        {
-            return api_result(Err(ApiError::Forbidden), &headers);
-        }
+            caller,
+            connection,
+        )
+        .await?;
         let StackSpec::Host(selection) = input.spec else {
             return api_result(Err(ApiError::Forbidden), &headers);
         };
@@ -691,22 +762,26 @@ async fn import(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
-    if input.stack_source == StackSource::Host || matches!(&input.spec, StackSpec::Host(_)) {
-        let source_caller = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection).await,
+    let stack = citadel_stacks::CreateStack {
+        name: input.name,
+        platform_id,
+        description: input.description,
+        stack_source: input.stack_source,
+        spec: input.spec,
+        tag_ids: input.tag_ids,
+        drift_policy: None,
+        duplicate_source: None,
+    };
+    let value = if host_import(stack.stack_source, &stack.spec, input.import_kind, &headers)? {
+        let source_caller = authorize_host_import(
+            &state,
+            &principal,
+            platform_id,
             &headers,
-        )?;
-        super::host_stacks::authorize_platform(&state, &principal, platform_id, true, &headers)
-            .await?;
-        if input.stack_source != StackSource::Host
-            || input.import_kind.map(Into::into)
-                != Some(citadel_stacks::StackImportKind::ComposeProject)
-        {
-            return api_result(Err(ApiError::Forbidden), &headers);
-        }
-        let StackSpec::Host(selection) = input.spec else {
-            return api_result(Err(ApiError::Forbidden), &headers);
-        };
+            caller,
+            connection,
+        )
+        .await?;
         if input.import_sensitive_environment_as_secrets {
             return api_result(Err(ApiError::Forbidden), &headers);
         }
@@ -717,86 +792,55 @@ async fn import(
                 .ok_or(ApiError::Forbidden),
             &headers,
         )?;
-        let value = api_result(
-            state
-                .stacks
-                .import_host(
-                    source_caller,
-                    &project_name,
-                    review,
-                    input.acknowledge_automatic_host_membership,
-                    citadel_stacks::CreateStack {
-                        name: input.name,
-                        platform_id,
-                        description: input.description,
-                        stack_source: StackSource::Host,
-                        spec: StackSpec::Host(selection),
-                        tag_ids: input.tag_ids,
-                        drift_policy: None,
-                        duplicate_source: None,
-                    },
-                )
-                .await
-                .map_err(stack_error),
-            &headers,
-        )?;
-        return Ok(no_store(
-            Json(api_result(
-                StackView::try_from(value).map_err(ApiError::internal),
-                &headers,
-            )?)
-            .into_response(),
-        ));
-    }
-    if input.acknowledge_automatic_host_membership {
-        return api_result(Err(ApiError::Forbidden), &headers);
-    }
-    authorize_git_source(&state, &principal, &input.spec, &headers).await?;
-    if input.stack_source != input.spec.clone().source() {
-        return Err(crate::api::error::HttpError::from_parts(
-            ApiError::Validation("Stack source and specification type must match.".to_owned()),
-            &headers,
-        ));
-    }
-    if input.import_sensitive_environment_as_secrets {
-        return Err(crate::api::error::HttpError::from_parts(
-            ApiError::Validation(
-                "Importing newly detected sensitive values as secrets is not supported.".to_owned(),
-            ),
-            &headers,
-        ));
-    }
-    let import_kind = match input.import_kind {
-        Some(value) => value.into(),
-        None => {
-            // Inferring the kind reads Docker before the import service runs.
-            api_result(
-                input.spec.validate_import_files().map_err(stack_error),
-                &headers,
-            )?;
-            api_result(
-                state
-                    .stacks
-                    .import_draft(platform_id, &project_name, None)
-                    .await
-                    .map_err(stack_error),
-                &headers,
-            )?
-            .import_kind
+        state
+            .stacks
+            .import_host(
+                source_caller,
+                &project_name,
+                review,
+                input.acknowledge_automatic_host_membership,
+                stack,
+            )
+            .await
+    } else {
+        if input.acknowledge_automatic_host_membership {
+            return api_result(Err(ApiError::Forbidden), &headers);
         }
-    };
-    let input = ImportComposeProject {
-        name: input.name,
-        platform_id,
-        project_name,
-        description: input.description,
-        spec: input.spec,
-        tag_ids: input.tag_ids,
-        import_kind,
-        preview_fingerprint: input.preview_fingerprint,
-        detected_secret_values: std::collections::BTreeMap::new(),
-    };
-    let value = api_result(
+        authorize_git_source(&state, &principal, &stack.spec, &headers).await?;
+        if stack.stack_source != stack.spec.source() {
+            return Err(crate::api::error::HttpError::from_parts(
+                ApiError::Validation("Stack source and specification type must match.".to_owned()),
+                &headers,
+            ));
+        }
+        if input.import_sensitive_environment_as_secrets {
+            return Err(crate::api::error::HttpError::from_parts(
+                ApiError::Validation(
+                    "Importing newly detected sensitive values as secrets is not supported."
+                        .to_owned(),
+                ),
+                &headers,
+            ));
+        }
+        let import_kind = match input.import_kind {
+            Some(value) => value.into(),
+            None => {
+                // Inferring the kind reads Docker before the import service runs.
+                api_result(
+                    stack.spec.validate_import_files().map_err(stack_error),
+                    &headers,
+                )?;
+                api_result(
+                    state
+                        .stacks
+                        .import_draft(platform_id, &project_name, None)
+                        .await
+                        .map_err(stack_error),
+                    &headers,
+                )?
+                .import_kind
+            }
+        };
         state
             .stacks
             .import(
@@ -805,12 +849,16 @@ async fn import(
                     .filter(|c| c.actor() == principal.actor_id)
                     .unwrap_or_else(|| principal.actor_id.into()),
                 principal.is_administrator(),
-                input,
+                ImportComposeProject {
+                    stack,
+                    project_name,
+                    import_kind,
+                    preview_fingerprint: input.preview_fingerprint,
+                },
             )
             .await
-            .map_err(stack_error),
-        &headers,
-    )?;
+    };
+    let value = api_result(value.map_err(stack_error), &headers)?;
     Ok(no_store(
         Json(api_result(
             StackView::try_from(value).map_err(ApiError::internal),
@@ -1208,50 +1256,29 @@ async fn apply(
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::ApplyStack>(&state, &principal, input.id, &headers).await?;
     if let Some(confirmation) = input.host {
-        if !confirmation.acknowledge {
-            return api_result(Err(ApiError::Forbidden), &headers);
-        }
-        let actor = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection).await,
-            &headers,
-        )?;
         if input.recreate.is_some() {
             return api_result(Err(ApiError::Forbidden), &headers);
         }
-        let stack = input.id;
-        let rollback = None;
-        let request = citadel_stacks::host::DeployRequest {
-            stack,
-            operation: confirmation.operation_id,
-            rollback,
-            review: Some(confirmation.review_id),
-        };
-        let outcome = api_result(
-            state
-                .stacks
-                .host_deployment(actor, request)
-                .await
-                .map_err(stack_error),
+        return confirmed_deployment(
+            &state,
+            &principal,
+            caller,
+            connection,
             &headers,
-        )?;
-        return Ok(host_progress(outcome));
+            confirmation,
+            (input.id, None),
+        )
+        .await;
     }
-    let receiver = api_result(
-        state
-            .stacks
-            .apply(
-                caller
-                    .map(|Extension(value)| value)
-                    .filter(|c| c.actor() == principal.actor_id)
-                    .unwrap_or_else(|| principal.actor_id.into()),
-                principal.is_administrator(),
-                input.into(),
-            )
-            .await
-            .map_err(stack_error),
+    let actor = stack_move_caller(&state, &principal, caller, false, &headers).await?;
+    let result = state
+        .stacks
+        .apply(actor, principal.is_administrator(), input.into())
+        .await;
+    Ok(progress_response(api_result(
+        result.map_err(stack_error),
         &headers,
-    )?;
-    Ok(progress_response(receiver))
+    )?))
 }
 
 #[utoipa::path(
@@ -1280,41 +1307,26 @@ async fn rollback(
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::RollbackStack>(&state, &principal, input.stack_id, &headers).await?;
     if let Some(confirmation) = input.host {
-        if !confirmation.acknowledge {
-            return api_result(Err(ApiError::Forbidden), &headers);
-        }
-        let actor = api_result(
-            super::host_stacks::caller(&principal, &headers, caller, connection).await,
+        return confirmed_deployment(
+            &state,
+            &principal,
+            caller,
+            connection,
             &headers,
-        )?;
-        let stack = input.stack_id;
-        let rollback = Some(input.release_id);
-        let request = citadel_stacks::host::DeployRequest {
-            stack,
-            operation: confirmation.operation_id,
-            rollback,
-            review: Some(confirmation.review_id),
-        };
-        let outcome = api_result(
-            state
-                .stacks
-                .host_deployment(actor, request)
-                .await
-                .map_err(stack_error),
-            &headers,
-        )?;
-        return Ok(host_progress(outcome));
+            confirmation,
+            (input.stack_id, Some(input.release_id)),
+        )
+        .await;
     }
-    let caller = stack_move_caller(&state, &principal, caller, true, &headers).await?;
-    let receiver = api_result(
-        state
-            .stacks
-            .rollback(caller, principal.is_administrator(), input.into())
-            .await
-            .map_err(stack_error),
+    let actor = stack_move_caller(&state, &principal, caller, true, &headers).await?;
+    let result = state
+        .stacks
+        .rollback(actor, principal.is_administrator(), input.into())
+        .await;
+    Ok(progress_response(api_result(
+        result.map_err(stack_error),
         &headers,
-    )?;
-    Ok(progress_response(receiver))
+    )?))
 }
 
 #[utoipa::path(

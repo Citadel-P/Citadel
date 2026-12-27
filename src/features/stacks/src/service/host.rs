@@ -1,12 +1,33 @@
 use super::*;
-use crate::{StackSource, host::*};
+use crate::host::*;
 
 impl StackService {
+    // All operations start from the persisted Stack. A selected project still
+    // needs action-specific authorization and a fresh target before execution.
+    pub(super) async fn host_selection(
+        &self,
+        caller: SourceCaller,
+        stack: Uuid,
+    ) -> Result<Option<(Uuid, HostSpec)>, StackError> {
+        let current = self
+            .store
+            .get_authorized(caller.actor, caller.administrator, stack)
+            .await?
+            .resource;
+        match (current.stack_source, current.spec) {
+            (crate::StackSource::Host, Some(StackSpec::Host(spec))) => Ok(Some((
+                current.platform_id.ok_or(StackError::NotFound)?,
+                spec,
+            ))),
+            _ => Ok(None),
+        }
+    }
+
     pub async fn host_roots(
         &self,
         caller: SourceCaller,
         platform: Uuid,
-    ) -> Result<HostDirectories, StackError> {
+    ) -> Result<Vec<HostRoot>, StackError> {
         let store = self.store.host_sources()?;
         let target = store
             .authorize_source(caller, platform, SourceAction::Discover)
@@ -22,95 +43,55 @@ impl StackService {
         if checked != target {
             return Err(StackError::ProjectIdentityChanged);
         }
-        Ok(HostDirectories {
-            roots: result?,
-            managed: if caller.administrator {
-                target.directories
-            } else {
-                vec![]
-            },
-        })
+        result
     }
 
-    pub async fn change_host_directory(
+    /// Inspect one administrator-supplied path. Nothing is added to the
+    /// discoverable catalog. A short-lived selection can only become durable
+    /// as part of the existing reviewed link/import transaction.
+    pub async fn preview_host_file(
         &self,
         caller: SourceCaller,
         platform: Uuid,
-        change: DirectoryChange,
-    ) -> Result<(), StackError> {
+        request: PreviewFile,
+    ) -> Result<FilePreview, StackError> {
         if !caller.administrator {
             return Err(StackError::Forbidden);
         }
+        request.selection.validate()?;
         let store = self.store.host_sources()?;
         let target = store
             .authorize_source(caller, platform, SourceAction::Link)
             .await?;
-        let path = match change {
-            DirectoryChange::Remove(id) => {
-                let directory = target
-                    .directories
-                    .iter()
-                    .find(|d| d.approval == id)
-                    .cloned()
-                    .ok_or(StackError::NotFound)?;
-                return store
-                    .change_directory(caller, target, directory, true)
-                    .await;
+        let expected = (request.approval, request.directory.clone());
+        let result = self
+            .runtime
+            .host_sources()?
+            .preview_file(&target, request, self.shutdown.child_token())
+            .await;
+        if store
+            .authorize_source(caller, platform, SourceAction::Link)
+            .await?
+            != target
+        {
+            return Err(StackError::ProjectIdentityChanged);
+        }
+        let mut preview = result?;
+        preview.selection.validate()?;
+        if let Some(directory) = preview.directory.take() {
+            if directory.approval != expected.0
+                || directory.path != expected.1
+                || directory.id != preview.selection.root_id
+                || directory.preview_revision.is_none()
+                || directory.identity.is_none()
+            {
+                return Err(StackError::ProjectIdentityChanged);
             }
-            DirectoryChange::Add(path) => path,
-        };
-        let path = path.trim_end_matches('/');
-        if !path.strip_prefix('/').is_some_and(valid_selector) {
-            return Err(validation(
-                "Enter an absolute path to the parent directory of your Compose projects.",
-            ));
+            if !preview.needs_name && preview.files.iter().all(|f| f.present || f.optional) {
+                store.stage_project(caller, target, directory).await?;
+            }
         }
-        if target.directories.iter().any(|d| d.path == path) {
-            return Err(StackError::Conflict(
-                "This directory has already been added.".into(),
-            ));
-        }
-        let runtime = self.runtime.host_sources()?;
-        let roots = runtime
-            .root_details(&target, self.shutdown.child_token())
-            .await?;
-        let ids = roots
-            .iter()
-            .map(|r| &r.id)
-            .chain(target.directories.iter().map(|d| &d.id))
-            .collect::<BTreeSet<_>>();
-        if ids.len() >= 32 {
-            return Err(validation("A platform can have up to 32 Host directories."));
-        }
-        let id = (1..=32)
-            .map(|n| {
-                if n == 1 {
-                    "apps".to_owned()
-                } else {
-                    format!("apps-{n}")
-                }
-            })
-            .find(|id| !ids.contains(id))
-            .ok_or(StackError::Forbidden)?;
-        let mut directory = HostDirectory {
-            approval: Uuid::now_v7(),
-            id,
-            path: path.into(),
-            identity: None,
-        };
-        let mut proposed = target.clone();
-        proposed.directories.push(directory.clone());
-        let checked = runtime
-            .root_details(&proposed, self.shutdown.child_token())
-            .await?;
-        let identity = checked.into_iter().find(|r| r.id == directory.id && !r.writable)
-            .and_then(|r| r.identity)
-            .filter(|s| !s.is_empty() && s.len() <= 128)
-            .ok_or_else(|| validation("Cannot verify this directory. Choose an existing, readable project folder outside protected storage and other configured directories."))?;
-        directory.identity = Some(identity);
-        store
-            .change_directory(caller, target, directory, false)
-            .await
+        Ok(preview)
     }
 
     pub async fn host_projects(
@@ -153,7 +134,10 @@ impl StackService {
             .capture(
                 target,
                 selection,
-                matches!(action, SourceAction::Discover | SourceAction::Link),
+                matches!(
+                    action,
+                    SourceAction::Discover | SourceAction::Link | SourceAction::Project(_)
+                ),
                 self.shutdown.child_token(),
             )
             .await;
@@ -180,11 +164,10 @@ impl StackService {
     ) -> Result<LinkPreview, StackError> {
         selection.validate()?;
         let store = self.store.host_sources()?;
-        let target = store
-            .authorize_source(caller, platform, SourceAction::Discover)
-            .await?;
+        let action = selection.selection_action(SourceAction::Discover);
+        let target = store.authorize_source(caller, platform, action).await?;
         let source = self
-            .capture_host_source(caller, &target, &selection, SourceAction::Discover)
+            .capture_host_source(caller, &target, &selection, action)
             .await?;
         let binds = source.binds.clone();
         let suggested_name = source.suggested_name();
@@ -202,35 +185,13 @@ impl StackService {
         review: Uuid,
         mut input: CreateStack,
     ) -> Result<citadel_primitives::AuthorizedResource<crate::Stack>, StackError> {
-        normalize_name(&mut input.name)?;
-        normalize_description(&mut input.description)?;
-        input.tag_ids = normalize_tags(&input.tag_ids);
-        let StackSpec::Host(selection) = &input.spec else {
-            return Err(validation("A Host selection is required."));
-        };
-        if input.stack_source != StackSource::Host
-            || input.duplicate_source.is_some()
-            || input.drift_policy.is_some()
-            || input.tag_ids.len() > 100
-        {
-            return Err(validation(
-                "Host links cannot copy resources or enable automation.",
-            ));
-        }
-        selection.validate()?;
-        input.drift_policy = Some(
-            crate::StackDriftPolicy {
-                mode: crate::StackDriftMode::Disabled,
-                ..Default::default()
-            }
-            .normalized(),
-        );
+        let platform = input.platform_id;
+        let selection = input.reviewed_selection()?;
         let store = self.store.host_sources()?;
-        let target = store
-            .authorize_source(caller, input.platform_id, SourceAction::Link)
-            .await?;
+        let action = selection.selection_action(SourceAction::Link);
+        let target = store.authorize_source(caller, platform, action).await?;
         let source = self
-            .capture_host_source(caller, &target, selection, SourceAction::Link)
+            .capture_host_source(caller, &target, selection, action)
             .await?;
         let id = store
             .link(caller, target, input, source, false, review)
@@ -246,23 +207,16 @@ impl StackService {
         caller: SourceCaller,
         stack: Uuid,
     ) -> Result<Comparison, StackError> {
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        let Some(StackSpec::Host(selection)) = &current.spec else {
-            return Err(StackError::NotFound);
-        };
+        let (platform, selection) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::NotFound)?;
         let store = self.store.host_sources()?;
         let target = store
-            .authorize_source(
-                caller,
-                current.platform_id.ok_or(StackError::NotFound)?,
-                SourceAction::Review(stack),
-            )
+            .authorize_source(caller, platform, SourceAction::Review(stack))
             .await?;
         let source = self
-            .capture_host_source(caller, &target, selection, SourceAction::Review(stack))
+            .capture_host_source(caller, &target, &selection, SourceAction::Review(stack))
             .await?;
         // The post-deployment scan can publish a new membership or drift
         // revision during this informational read. Discard those bytes and
@@ -276,17 +230,12 @@ impl StackService {
                 if !target.can_refresh_comparison(&fresh) {
                     return Err(StackError::ProjectIdentityChanged);
                 }
-                let current = self
-                    .store
-                    .get_authorized(caller.actor, caller.administrator, stack)
-                    .await?;
-                if !matches!(&current.spec,Some(StackSpec::Host(s)) if s == selection)
-                    || current.platform_id != Some(target.platform)
+                if !matches!(self.host_selection(caller, stack).await?, Some((platform, spec)) if platform == target.platform && spec == selection)
                 {
                     return Err(StackError::ProjectIdentityChanged);
                 }
                 let source = self
-                    .capture_host_source(caller, &fresh, selection, SourceAction::Review(stack))
+                    .capture_host_source(caller, &fresh, &selection, SourceAction::Review(stack))
                     .await?;
                 store.compare(caller, fresh, stack, source).await?
             }
@@ -406,13 +355,10 @@ impl StackService {
         if revalidate && (!caller.administrator || !HOST_INTEGRATION) {
             return Err(StackError::Forbidden);
         }
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        let Some(StackSpec::Host(prior)) = &current.spec else {
-            return Err(StackError::NotFound);
-        };
+        let (platform, prior) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::NotFound)?;
         let selection = selection.unwrap_or_else(|| prior.clone());
         selection.validate()?;
         if prior.root_id != selection.root_id
@@ -423,13 +369,7 @@ impl StackService {
         }
         let store = self.store.host_sources()?;
         let action = SourceAction::Change(stack);
-        let target = store
-            .authorize_source(
-                caller,
-                current.platform_id.ok_or(StackError::NotFound)?,
-                action,
-            )
-            .await?;
+        let target = store.authorize_source(caller, platform, action).await?;
         let source = if HOST_INTEGRATION {
             // Refresh only the installed mapping. Keep the original
             // tree and the private input roles for all descriptor opens.

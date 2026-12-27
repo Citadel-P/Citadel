@@ -88,6 +88,12 @@ impl StackService {
             .try_acquire_owned()
             .map_err(|_| StackError::Conflict("Stack operations are busy.".into()))?;
         let snapshot = self.store.get_authorized(actor, administrator, id).await?;
+        // A reviewed registry association is not permission for an image scan.
+        if snapshot.stack_source == crate::StackSource::Host {
+            return Err(validation(
+                "Host Stacks do not support image update checks.",
+            ));
+        }
         // Authorize before admission. Hold the key through the final CAS, not
         // just through the external scan; no persistent result is cached here.
         let _check = self.update_checks.try_enter(id).ok_or_else(|| {
@@ -294,7 +300,7 @@ impl StackService {
                                     image_observation: checked.image_observation.clone(),
                                     service_names,
                                 },
-                                self.reserve_apply_capacity()?,
+                                self.reserve_operation_capacity()?,
                                 Some(reply),
                             )
                             .await?;
@@ -503,6 +509,9 @@ pub(super) async fn refresh_applied_images(
         let snapshot = store
             .get_authorized(actor, administrator, claim.stack_id)
             .await?;
+        if snapshot.stack_source == crate::StackSource::Host {
+            return Ok(());
+        }
         if snapshot.current_stack_release_id != claim.release_id
             || snapshot.row_version != claim.row_version + 1
             || snapshot.control_state != citadel_primitives::ResourceControlState::Idle

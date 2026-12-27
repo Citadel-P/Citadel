@@ -68,7 +68,6 @@
           "PlatformDisconnected",
           "PlatformRenamed",
           "PlatformLimitExceptionChanged",
-          "PlatformHostDirectoryChanged",
           "PlatformProtectionsChanged",
           "PlatformNodeAgentLifecycle",
           "CredentialChanged",
@@ -17758,28 +17757,6 @@
             "required": [
               "exception_id",
               "revoked",
-              "$type"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "$type": {
-                "enum": [
-                  "PlatformHostDirectoryChanged"
-                ],
-                "type": "string"
-              },
-              "removed": {
-                "type": "boolean"
-              },
-              "root": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "root",
-              "removed",
               "$type"
             ],
             "type": "object"

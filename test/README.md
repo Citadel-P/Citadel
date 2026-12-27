@@ -218,8 +218,12 @@ conclusions.
 
 Run [test-host-stack-source.sh](scripts/test-host-stack-source.sh) as an
 unprivileged Linux user with user and mount namespaces, Docker Engine,
-the Docker CLI, Compose at `/usr/libexec/docker/cli-plugins/docker-compose`,
-`systemd-socket-activate`, Python 3 and a fresh PostgreSQL 19 database. Set `CITADEL_WORKLOAD_DATABASE_URL`
+Docker CLI 29.9.2, Compose 5.6.1, `systemd-socket-activate`, Python 3 and a
+fresh PostgreSQL 19 database. If another Compose version is installed at
+`/usr/libexec/docker/cli-plugins/docker-compose`, set `CITADEL_TEST_COMPOSE_PLUGIN`
+to the absolute path of a trusted 5.6.1 executable. The fixture mounts it
+only inside the test namespace. It checks for 5.6.1 before starting Docker
+because the model comparisons require that version. Set `CITADEL_WORKLOAD_DATABASE_URL`
 to a Unix socket outside `/run` and `/srv`. The runner creates a private network,
 PID and mount namespace, a temporary source tree and an empty disposable
 daemon. It runs once with Docker opening its own socket and once with a

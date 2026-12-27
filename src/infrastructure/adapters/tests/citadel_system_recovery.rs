@@ -174,6 +174,9 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     .execute(&source)
     .await
     .unwrap();
+    sqlx::query("INSERT INTO hoststackprojectpaths(id,platformid,daemonid,actorid,credentialid,sessionid,expiresat,directory)
+        VALUES(uuidv7(),$1,'demo',$1,uuidv7(),uuidv7(),now()+interval '5 minutes','{}'::jsonb)")
+        .bind(link).execute(&source).await.unwrap();
     sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
         VALUES($1,$2,uuidv7(),$1,'Link',now()+interval '1 minute',$3)")
         .bind(link).bind(SYSTEM_ACTOR_ID).bind(&baseline).execute(&source).await.unwrap();
@@ -450,7 +453,8 @@ async fn system_bundle_restores_state_into_a_clean_database() {
     assert_eq!(restored_name, marker_name);
     let restored_link: (bool, bool, bool, bool, String) = sqlx::query_as(
         "SELECT l.requiresreview,l.continuitylost,d.revokedat IS NOT NULL,
-            NOT EXISTS (SELECT FROM hoststackreviews WHERE platformid=$1), l.sealedbaseline
+            NOT EXISTS (SELECT FROM hoststackreviews WHERE platformid=$1)
+            AND NOT EXISTS (SELECT FROM hoststackprojectpaths WHERE platformid=$1 AND stackid IS NULL), l.sealedbaseline
          FROM hoststacklinks l JOIN hoststackdecisions d USING(generation)
          WHERE l.stackid=$1 AND d.kind='Deployment'",
     )

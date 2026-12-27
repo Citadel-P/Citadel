@@ -6,7 +6,7 @@ pub(crate) fn capabilities(permission: EffectivePermission) -> StackCapabilities
     StackCapabilities {
         can_read: permission.allows(ReadStack::REQUIREMENT),
         can_write: permission.allows(WriteStack::REQUIREMENT),
-        can_execute: permission.allows(DeleteStack::REQUIREMENT),
+        can_execute: permission.allows(ChangeStackState::REQUIREMENT),
         can_apply: permission.allows(ApplyStack::REQUIREMENT),
         can_view_logs: permission.allows(ViewStackLogs::REQUIREMENT),
         can_inspect: permission.allows(InspectStack::REQUIREMENT),
@@ -25,6 +25,47 @@ pub(crate) fn capabilities(permission: EffectivePermission) -> StackCapabilities
         can_pull: permission.allows(PullStack::REQUIREMENT),
         can_view_releases: permission.allows(ViewStackReleases::REQUIREMENT),
     }
+}
+
+pub(super) fn stack_capabilities(
+    stack: &citadel_stacks::Stack,
+    permission: EffectivePermission,
+) -> StackCapabilities {
+    use citadel_stacks::host::{HOST_INTEGRATION, SourceAction};
+    let mut caps = capabilities(permission);
+    if stack.stack_source != citadel_stacks::StackSource::Host {
+        return caps;
+    }
+    let id = stack.id;
+    let access = stack.host_source_access;
+    let allows = |action| access.allows(permission, action);
+    let admitted = HOST_INTEGRATION
+        && matches!(
+            &stack.stack_update_state,
+            citadel_stacks::StackUpdateState::Host {
+                has_verified_members: true,
+                ..
+            }
+        );
+    caps.can_apply =
+        HOST_INTEGRATION && access.deployment_enabled && allows(SourceAction::Deploy(id, false));
+    caps.can_execute = admitted && allows(SourceAction::Control(id));
+    caps.can_change_host_selection = allows(SourceAction::Change(id));
+    caps.can_revoke_host_decisions = allows(SourceAction::Revoke(id));
+    caps.can_read_host_files = HOST_INTEGRATION && allows(SourceAction::Reveal(id));
+    caps.can_review_host_members = HOST_INTEGRATION && caps.can_change_host_selection;
+    caps.can_review_host_source = allows(SourceAction::Review(id));
+    caps.can_unmanage = allows(SourceAction::Unmanage(id));
+    caps.can_view_releases &= access.has_history;
+    caps.can_view_logs &= admitted;
+    caps.can_inspect &= admitted;
+    caps.can_open_terminal &= admitted;
+    caps.can_write = false;
+    caps.can_delete = false;
+    caps.can_write_files = false;
+    caps.can_reveal_private_env_files = false;
+    caps.can_pull = false;
+    caps
 }
 
 #[cfg(test)]

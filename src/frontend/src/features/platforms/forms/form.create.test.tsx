@@ -101,14 +101,18 @@ it('retires the one-time command when the newly created Edge Platform comes onli
 it('keeps enrollment read-only without Platform Write', async () => {
   const platform = createPlatform({ connectorType: PlatformConnectorType.EdgeAgent });
   const url = 'http://localhost/api/v1/platforms';
+  const discovery = vi.fn(() => HttpResponse.json({ roots: [] }));
   server.use(
     http.get(url, () => HttpResponse.json({ platforms: [platform] })),
+    http.get(url + '/' + platform.id + '/host-stack-roots', discovery),
     http.get(url + '/' + platform.id + '/edge/status', () =>
       HttpResponse.json({ connectionStatus: 'PendingEnrollment' }),
     ),
   );
   renderCitadel(<PlatformForm mode="edit" resource={platform} disabled />);
   expect(await screen.findByRole('button', { name: 'Generate Enrollment Token' })).toBeDisabled();
+  expect(discovery).not.toHaveBeenCalled();
+  expect(screen.queryByText('Shared Compose directories')).toBeNull();
 });
 
 it('keeps the automatically generated Agent ID in the install command, restored draft and create request', async () => {

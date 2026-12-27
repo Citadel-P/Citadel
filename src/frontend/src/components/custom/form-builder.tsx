@@ -319,6 +319,8 @@ const SmartField = memo(SmartFieldImpl) as typeof SmartFieldImpl;
 export const FieldInput = ({
   value,
   autoFocus,
+  autoComplete,
+  spellCheck,
   onChange,
   onKeyDown,
   placeholder,
@@ -335,6 +337,8 @@ export const FieldInput = ({
 }: {
   value?: string | number;
   autoFocus?: boolean;
+  autoComplete?: React.ComponentProps<typeof Input>['autoComplete'];
+  spellCheck?: React.ComponentProps<typeof Input>['spellCheck'];
   onChange: (v: any) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   placeholder?: string;
@@ -355,6 +359,8 @@ export const FieldInput = ({
     <Input
       disabled={disabled}
       readOnly={readOnly}
+      autoComplete={autoComplete}
+      spellCheck={spellCheck}
       type={type}
       min={min}
       max={max}

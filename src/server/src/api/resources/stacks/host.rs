@@ -6,59 +6,29 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-#[derive(Deserialize, ToSchema)]
-#[serde(tag = "action", deny_unknown_fields)]
-pub enum HostDirectoryInput {
-    Add { path: String },
-    Remove { id: Uuid },
-}
-
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct HostDirectoryView {
-    pub id: Uuid,
-    pub root_id: String,
-    pub path: String,
-}
-
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRootsView {
     pub roots: Vec<HostRootView>,
-    pub can_manage_directories: bool,
+    pub can_load_file: bool,
     pub requires_secure_connection: bool,
-    pub managed_directories: Vec<HostDirectoryView>,
 }
 
 impl HostRootsView {
     pub(crate) fn for_discovery(
-        listing: citadel_stacks::host::HostDirectories,
+        roots: Vec<HostRoot>,
         secure: bool,
         can_manage: bool,
         administrator: bool,
     ) -> Self {
-        let can_manage_directories = secure && can_manage && administrator;
+        let can_load_file = secure && can_manage && administrator;
         Self {
-            roots: listing
-                .roots
+            roots: roots
                 .into_iter()
                 .map(|root| HostRootView::for_discovery(root, secure, can_manage, administrator))
                 .collect(),
-            can_manage_directories,
+            can_load_file,
             requires_secure_connection: !secure,
-            managed_directories: if can_manage_directories {
-                listing
-                    .managed
-                    .into_iter()
-                    .map(|directory| HostDirectoryView {
-                        id: directory.approval,
-                        root_id: directory.id,
-                        path: directory.path,
-                    })
-                    .collect()
-            } else {
-                vec![]
-            },
         }
     }
 }
@@ -145,6 +115,82 @@ pub struct HostProjectsView {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostFilePreviewInput {
+    pub path: String,
+    pub project_name: Option<String>,
+    #[serde(default)]
+    pub additional_compose_paths: Vec<String>,
+    pub working_directory: Option<String>,
+    pub env_mode: Option<HostEnvironment>,
+    #[serde(default)]
+    pub env_file_paths: Vec<String>,
+    #[serde(default)]
+    pub profiles: Vec<String>,
+}
+
+impl TryFrom<HostFilePreviewInput> for citadel_stacks::host::PreviewFile {
+    type Error = citadel_stacks::StackError;
+    fn try_from(input: HostFilePreviewInput) -> Result<Self, Self::Error> {
+        Self::new(
+            input.path,
+            input.project_name,
+            input.additional_compose_paths,
+            input.working_directory,
+            match input.env_mode.unwrap_or(HostEnvironment::Default) {
+                HostEnvironment::Default => HostEnvMode::Default,
+                HostEnvironment::Explicit => HostEnvMode::Explicit,
+                HostEnvironment::None => HostEnvMode::None,
+            },
+            input.env_file_paths,
+            input.profiles,
+        )
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostProjectFileView {
+    pub path: String,
+    pub role: String,
+    pub present: bool,
+    pub optional: bool,
+    pub read_only: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFilePreviewView {
+    pub selection: HostSelection,
+    pub services: Vec<String>,
+    pub files: Vec<HostProjectFileView>,
+    pub can_render: bool,
+    pub needs_name: bool,
+}
+
+impl From<citadel_stacks::host::FilePreview> for HostFilePreviewView {
+    fn from(value: citadel_stacks::host::FilePreview) -> Self {
+        Self {
+            selection: value.selection.into(),
+            services: value.services,
+            needs_name: value.needs_name,
+            can_render: value.can_render,
+            files: value
+                .files
+                .into_iter()
+                .map(|file| HostProjectFileView {
+                    path: file.path,
+                    role: file.role,
+                    present: file.present,
+                    optional: file.optional,
+                    read_only: file.read_only,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostProjectsInput {
     pub root_id: String,
     #[schema(value_type=Option<crate::api::resources::schema_models::stacks::StackSpecSchema>)]
@@ -158,7 +204,7 @@ pub struct UnmanageStackInput {
     pub project_name: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 pub enum HostEnvironment {
     Default,
     Explicit,
@@ -201,9 +247,9 @@ impl From<HostSpec> for HostSelection {
     fn from(h: HostSpec) -> Self {
         Self {
             project_name: h.project_name().into(),
-            images: h.images.map(|images| HostImagesView {
-                registry_id: images.registry_id,
-                prebuilt: images
+            images: h.registry_id().map(|registry_id| HostImagesView {
+                registry_id,
+                prebuilt: h
                     .prebuilt
                     .into_iter()
                     .map(|b| HostPrebuiltView {

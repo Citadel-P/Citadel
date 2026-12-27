@@ -4,6 +4,31 @@ A saved configuration describes the next desired deployment. A successful
 operation records what Citadel applied. Docker observations describe what is
 running now. Those three states can diverge without a data inconsistency.
 
+## Stack creation and import
+
+Web Editor, Git and Host files use the same `CreateStack` command for
+Stack metadata and configuration. Validate the Platform, name, description,
+tags and source type together. All three sources use the common Compose
+project name and registry association. The Host API carries the registry in
+the reviewed `images` selection alongside any pinned builds. This association
+grants no permission to scan images or run unattended updates.
+
+Create, link and import insert the Stack, tags and initial revision through
+the same persistence function. Each operation keeps its own authorization
+and transaction, including any project reservations and review consumption.
+
+Apply, rollback and container state actions use the Stack operation semaphore
+and Core's task tracker. A dropped response does not release a permit or
+cancel settlement. Reject new operations once task admission closes. Release
+a managed Apply claim if admission fails after claiming. State actions and
+reviewed operations acquire their claims inside the tracked task.
+
+Stack capabilities and the transaction use the same permission requirements.
+Evaluate the Stack grants once per authorization check, using a fresh read
+for each execution permit. A linked Stack also needs the applicable Platform
+source grants. State actions require Execute and verified membership and do
+not grant access to project files.
+
 ## Host source boundary
 
 The Host Compose decisions explain why projects
@@ -13,8 +38,8 @@ what [confirms a release](../decisions/0017-host-compose-releases.md) and why
 [listing directories grants no project access](../decisions/0018-host-compose-access.md).
 
 The Host root list accepts an authenticated human session over direct HTTP
-after the usual discovery grants. Return only directory IDs and capabilities
-unless the session can manage [approved directories](../decisions/0019-host-directory-approval.md).
+after the usual discovery grants. Return only directory IDs and capabilities.
+`canLoadFile` requires a qualifying administrator session with management rights.
 Set `requiresSecureConnection` and disable all actions on nonlocal HTTP.
 All project reads and actions require TLS, HTTPS verified by the trusted
 proxy middleware for that request, or unforwarded local HTTP. The immediate
@@ -27,6 +52,17 @@ public URL and request port, verify the mounted socket and the running
 container ID, and check its current bridge gateway and loopback-only port
 bindings. A private peer address alone cannot establish local access.
 Keep the configured browser origin checks and Agent TLS policy in force.
+
+An administrator can [load one project](../decisions/0020-host-project-paths.md)
+by absolute YAML path. The preview returns only metadata. Stage the verified
+directory identity, exact relative mount grants and a digest of the selections
+and ordered file identities outside the shared catalog for five minutes.
+Include absent optional inputs. Bind each preview to the actor, session,
+credential, Platform and daemon. Image choices are covered by the subsequent
+link review. Check the digest before reading the dependencies and again
+against the captured inputs. Discard it when consuming the mapping in the same transaction
+as the link or import. Only that Stack may use the resulting mapping.
+Restore drops unconsumed selections. Unmanage cascades the linked mapping.
 
 The default [Host link](../content/docs/resources/stacks/host.md) starts with files only. Discovery
 and capture run through the bounded Docker Host source executor. Core
@@ -48,7 +84,7 @@ is a versioned database transaction and cannot dispatch Docker operations.
 Generic Delete, copying and managed file access are denied. Reviewed Apply,
 rollback, guarded state changes, Automatic admission, editing, Agent transport
 and live project import require a verified Linux Standalone target and an
-installed root. Each action requires its own live authorization.
+approved mapping. Each action requires its own live authorization.
 A running project uses the unmanaged Compose import flow. Its exact reviewed
 IDs remain suspended until the post-commit scan revalidates the full set.
 Manual and Automatic admission also commit replacements suspended. The
@@ -69,7 +105,7 @@ attempt against actual image IDs, settings and storage by service and
 replica. Ordinary review reports categories of differences without
 exposing private values or resolving providers.
 
-Migration 0006 separates the original descriptor and baseline from the
+Migration 0005 separates the original descriptor and baseline from the
 desired selection, approved monitor graph, deployment attempts and confirmed
 snapshots. Reviews expire after five minutes and bind the actor and credential
 to a purpose. Polling sequences fence competing observations. Changes in
@@ -123,7 +159,7 @@ newer restrictions and waits for live comparison before reporting clean files.
 Only a confirmed full operation advances the binding comparison, using the
 same winning-row metadata as managed Stack Apply.
 
-Migration 0007 adds one bounded inventory watch per dispatched Host
+Migration 0005 adds one bounded inventory watch per dispatched Host
 deployment. It collects observed additions and removals for the daemon
 and actual project through settlement. An unexpected ID, unexplained
 removal, observation gap or overflow prevents confirmation. The decision
@@ -171,14 +207,13 @@ data root and Standalone mode before returning either a successful read or
 a source diagnostic. Authorized discovery errors reach the Add Stack
 form.
 
-An administrator with Host management access can add a read-only directory
-on a qualifying connection. Validate it on the target executor, then recheck
-authorization, daemon and approval set under the link transaction lock.
-Persist the approval ID, platform, daemon, root ID, path and directory device
-and inode. Require the same identity on subsequent reads and bind the approval
-ID to the reviewed mapping. Removal requires the matching approval and no
-linked Stack. Record the change with the root ID only in Platform activity.
-The installer retains control of write access and data grants.
+Only the executor’s `CITADEL_STACK_HOST_ROOTS` defines shared discovery.
+Reject shared IDs that parse as private project approvals. Offer only
+folders that pass the same project directory checks as Stack selection.
+[Private project paths](../decisions/0020-host-project-paths.md) belong to
+one preview or linked Stack. Never pass them to root listing or discovery.
+Migration 0005 installs the Host schema, including the expiring project
+selection and its Stack-scoped mapping.
 
 Configured source roots are dedicated absolute host directories. An omitted
 access mode means read-only. Read-only roots can omit `executorPath`.

@@ -113,6 +113,14 @@ impl Default for StackDriftPolicy {
 }
 
 impl StackDriftPolicy {
+    pub(crate) fn disabled() -> Self {
+        Self {
+            mode: StackDriftMode::Disabled,
+            ..Self::default()
+        }
+        .normalized()
+    }
+
     #[must_use]
     pub fn for_duplicate(mut self) -> Self {
         if self.mode == StackDriftMode::AutoFix {
@@ -366,6 +374,15 @@ impl StackSpec {
             Self::Git { .. } => StackSource::Git,
             Self::Host(_) => StackSource::Host,
         }
+    }
+
+    pub(crate) fn require_source(&self, source: StackSource) -> Result<(), StackError> {
+        if self.source() != source {
+            return Err(validation(
+                "Stack source and specification type must match.",
+            ));
+        }
+        Ok(())
     }
 
     #[must_use]

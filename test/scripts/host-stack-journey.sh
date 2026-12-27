@@ -190,18 +190,25 @@ jq -e 'any(.roots[]; .id=="apps" and .canLink and .canEdit and .canDeploy and .c
 # Exercise the running Core or Agent with its existing installer mapping.
 directory_api=platforms/$platform/host-stack-roots
 mkdir -p /srv/library/photos
-printf 'services: {}\n' >/srv/library/photos/compose.yaml
+printf 'name: scoped_photos\nservices:\n  web:\n    image: citadel-host-test:1\n    env_file: [web.env]\n' >/srv/library/photos/compose.yaml
+printf 'WEB=scoped-private-canary\n' >/srv/library/photos/web.env
 chmod 755 /srv/library /srv/library/photos
-chmod 644 /srv/library/photos/compose.yaml
-request 204 POST "$directory_api" -d '{"action":"Add","path":"/srv/library"}'
+chmod 644 /srv/library/photos/compose.yaml /srv/library/photos/web.env
+# A private project must never add its parent to discovery.
+post "platforms/$platform/host-stack-file" '{"path":"/srv/library/photos/compose.yaml"}'
+jq -e '.selection.projectName=="scoped_photos" and .services==["web"] and any(.files[]; .path=="web.env" and .present)' /run/body >/dev/null
+if grep -Eq 'scoped-private-canary|/srv/library' /run/body; then exit 1; fi
+scoped=$(jq -ce '.selection + {"$type":"Host"}' /run/body)
+post "$projects" "$(jq -cn --argjson s "$scoped" '{rootId:$s.rootId,selection:$s}')"
+proof=$(jq -er .linkReviewId /run/body)
+post stacks "$(jq -cn --argjson s "$scoped" --arg l "$proof" --arg p "$platform" '{name:"scoped_photos",stackSource:"Host",spec:$s,hostReviewId:$l,platformId:$p}')"
+scoped_id=$(jq -er .id /run/body)
+scoped_version=$(jq -er .rowVersion /run/body)
 request 200 GET "$directory_api"
-jq -e '.canManageDirectories and any(.roots[]; .id=="apps-2" and .canLink and (.writable|not) and (.canEdit|not))' /run/body >/dev/null
-approval=$(jq -er '.managedDirectories[]|select(.rootId=="apps-2" and .path=="/srv/library")|.id' /run/body)
-post "$projects" '{"rootId":"apps-2"}'
-jq -e 'any(.candidates[]; .directory=="photos")' /run/body >/dev/null
-request 204 POST "$directory_api" -d "$(jq -cn --arg id "$approval" '{action:"Remove",id:$id}')"
-request 200 GET "$directory_api"
-jq -e '(.managedDirectories|length)==0 and all(.roots[]; .id!="apps-2")' /run/body >/dev/null
+jq -e '.canLoadFile and (.roots | map(.id))==["apps"]' /run/body >/dev/null
+post "stacks/$scoped_id/host-source/review" '{}'
+request 204 POST "stacks/$scoped_id/unmanage" -d "$(jq -cn --argjson version "$scoped_version" '{rowVersion:$version,projectName:"scoped_photos"}')"
+test -s /srv/library/photos/web.env
 test -s /srv/library/photos/compose.yaml
 
 post "$projects" '{"rootId":"apps"}'

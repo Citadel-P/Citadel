@@ -423,18 +423,16 @@ impl Invocation {
     ) -> Result<(), StackError> {
         let mut overrides = json!({"services":{}});
         let mut changed = false;
-        if let Some(images) = &source.selection.images {
-            for binding in &images.prebuilt {
-                let service = model["services"]
-                    .get_mut(&binding.service)
-                    .ok_or_else(refused)?;
-                if !service["image"].is_string() || service.get("build").is_some() {
-                    return Err(refused());
-                }
-                service["image"] = json!(binding.reference);
-                overrides["services"][&binding.service]["image"] = json!(binding.reference);
-                changed = true;
+        for binding in &source.selection.prebuilt {
+            let service = model["services"]
+                .get_mut(&binding.service)
+                .ok_or_else(refused)?;
+            if !service["image"].is_string() || service.get("build").is_some() {
+                return Err(refused());
             }
+            service["image"] = json!(binding.reference);
+            overrides["services"][&binding.service]["image"] = json!(binding.reference);
+            changed = true;
         }
         let mut translated_objects = BTreeSet::new();
         for proof in source.binds.iter().filter(|b| b.effective) {

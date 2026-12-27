@@ -1,6 +1,6 @@
 # 0019 · Approve read-only Host directories from Citadel
 
-**Status** · Accepted
+**Status** · Superseded by [0020](0020-host-project-paths.md).
 
 ## Context
 
@@ -29,5 +29,4 @@ retains its mapping until the user stops managing it.
 ## Evidence
 
 [Host source boundary](../specifications/workload-lifecycle.md#host-source-boundary) ·
-[Executor checks](../../src/infrastructure/docker/src/stacks/host_sources/roots.rs) ·
-[Approval transaction](../../src/infrastructure/adapters/src/persistence/postgres/stacks/host/directories.rs)
+[Executor checks](../../src/infrastructure/docker/src/stacks/host_sources/roots.rs)

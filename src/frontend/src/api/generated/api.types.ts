@@ -1276,7 +1276,6 @@ export enum ActivityEventType {
   PlatformDisconnected = "PlatformDisconnected",
   PlatformRenamed = "PlatformRenamed",
   PlatformLimitExceptionChanged = "PlatformLimitExceptionChanged",
-  PlatformHostDirectoryChanged = "PlatformHostDirectoryChanged",
   PlatformProtectionsChanged = "PlatformProtectionsChanged",
   PlatformNodeAgentLifecycle = "PlatformNodeAgentLifecycle",
   CredentialChanged = "CredentialChanged",
@@ -4649,24 +4648,6 @@ export interface HostDeploymentPreview {
   reviewId?: string | null;
 }
 
-export type HostDirectoryInput =
-  | {
-      action: "Add";
-      path: string;
-    }
-  | {
-      action: "Remove";
-      /** @format uuid */
-      id: string;
-    };
-
-export interface HostDirectoryView {
-  /** @format uuid */
-  id: string;
-  path: string;
-  rootId: string;
-}
-
 export interface HostDocumentView {
   /** @format uuid */
   fileId: string;
@@ -4681,6 +4662,24 @@ export interface HostExecutionRecoveryView {
 export interface HostFileInput {
   /** @format uuid */
   fileId: string;
+}
+
+export interface HostFilePreviewInput {
+  additionalComposePaths?: string[];
+  envFilePaths?: string[];
+  envMode?: HostEnvironment | null;
+  path: string;
+  profiles?: string[];
+  projectName?: string | null;
+  workingDirectory?: string | null;
+}
+
+export interface HostFilePreviewView {
+  canRender: boolean;
+  files: HostProjectFileView[];
+  needsName: boolean;
+  selection: HostSelection;
+  services: string[];
 }
 
 export interface HostFileSaveInput {
@@ -4793,6 +4792,14 @@ export interface HostPreviewInput {
   statusReviewId?: string | null;
 }
 
+export interface HostProjectFileView {
+  optional: boolean;
+  path: string;
+  present: boolean;
+  readOnly: boolean;
+  role: string;
+}
+
 export interface HostProjectView {
   directory: string;
   files: string[];
@@ -4832,8 +4839,7 @@ export interface HostRootView {
 }
 
 export interface HostRootsView {
-  canManageDirectories: boolean;
-  managedDirectories: HostDirectoryView[];
+  canLoadFile: boolean;
   requiresSecureConnection: boolean;
   roots: HostRootView[];
 }
@@ -7535,11 +7541,6 @@ export type PublicActivityEventInfo =
       /** @format uuid */
       exception_id: string;
       revoked: boolean;
-    }
-  | {
-      $type: "PlatformHostDirectoryChanged";
-      removed: boolean;
-      root: string;
     }
   | {
       $type: "PlatformProtectionsChanged";
@@ -18478,6 +18479,39 @@ export class Api<
      * No description
      *
      * @tags Platforms
+     * @name PreviewHostStackFile
+     * @summary Preview the files and services of one Compose project
+     * @request POST:/api/v1/platforms/{platformId}/host-stack-file
+     * @secure
+     * @response `200` `HostFilePreviewView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    previewHostStackFile: (
+      platformId: string,
+      data: HostFilePreviewInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostFilePreviewView, ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-file`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
      * @name ReviewHostStackProjects
      * @summary Discover or review an unlinked Host project
      * @request POST:/api/v1/platforms/{platformId}/host-stack-projects
@@ -18531,38 +18565,6 @@ export class Api<
         method: "GET",
         secure: true,
         format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Platforms
-     * @name ChangeHostStackDirectory
-     * @summary Approve or remove a read-only Host Compose directory
-     * @request POST:/api/v1/platforms/{platformId}/host-stack-roots
-     * @secure
-     * @response `204` `void` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    changeHostStackDirectory: (
-      platformId: string,
-      data: HostDirectoryInput,
-      params: RequestParams = {},
-    ) =>
-      this.request<void, ProblemDetails>({
-        path: `/api/v1/platforms/${platformId}/host-stack-roots`,
-        method: "POST",
-        body: data,
-        secure: true,
-        type: ContentType.Json,
         ...params,
       }),
 

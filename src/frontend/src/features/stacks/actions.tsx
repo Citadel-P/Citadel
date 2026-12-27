@@ -1,12 +1,12 @@
 import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { DuplicateWorkloadAction } from '@/components/custom/resource-copies/duplicate-actions';
 import { ResourceCopyKind } from '@/api/generated/api.types';
-import { Eye, Trash } from 'lucide-react';
+import { Eye, Trash, RotateCw, type LucideIcon } from 'lucide-react';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
 import { firstDeployHint } from '@/lib/workload-apply';
-import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
+import { ActionConfig, type CommandAction, ToggleAction } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
 import { showPolicyFindingsToast } from '@/lib/policy-action-feedback';
 import { useQueryClient } from '@tanstack/react-query';
@@ -45,14 +45,49 @@ const everyStack = (resources: StackView | StackView[], predicate: (resource: St
 
 const hasStatus = (resource: StackView, ...statuses: StackReleaseStatus[]) => statuses.includes(resource.status);
 
-const canControl = (resource: StackView, ...statuses: StackReleaseStatus[]) =>
-  resource.platformType !== PlatformType.DockerSwarm && hasStatus(resource, ...statuses) && !isProcessing(resource);
-
+const managedStack = (resources: StackView | StackView[]) =>
+  everyStack(resources, (stack) => stack.stackSource !== StackSource.Host);
 const isStandaloneStack = (resources: StackView | StackView[]) =>
-  everyStack(
-    resources,
-    (resource) => resource.platformType !== PlatformType.DockerSwarm && resource.stackSource !== StackSource.Host,
-  );
+  everyStack(resources, (stack) => stack.platformType !== PlatformType.DockerSwarm);
+
+// A linked project can contain both stopped and running members even on
+// its Created revision. Core checks every approved ID for a single Stack.
+const approvedMembers = (resources: StackView | StackView[]) =>
+  !Array.isArray(resources) &&
+  resources.stackSource === StackSource.Host &&
+  resources.capabilities?.canExecute === true &&
+  isStandaloneStack(resources);
+const stateActionsVisible = (resources: StackView | StackView[]) =>
+  approvedMembers(resources) || (managedStack(resources) && isStandaloneStack(resources));
+
+type StateMutation = 'startStacks' | 'stopStacks' | 'pauseStacks' | 'resumeStacks' | 'restartStacks';
+
+function stateAction(
+  key: string,
+  icon: LucideIcon,
+  mutateKey: StateMutation,
+  ...statuses: StackReleaseStatus[]
+): CommandAction<StackView, StateMutation> {
+  return {
+    key,
+    icon,
+    mutateKey,
+    type: 'command',
+    isVisible: stateActionsVisible,
+    useVariables,
+    requiredCapabilities: ['canExecute'],
+    confirm: approvedMembers,
+    confirmationDescription:
+      'Citadel checks the approved container IDs and installed mounts before each action. Pending source changes stay on disk. A failure may leave some containers changed.',
+    canExecute: (resources) =>
+      everyStack(
+        resources,
+        (stack) =>
+          !isProcessing(stack) &&
+          (approvedMembers(resources) || (stack.stackSource !== StackSource.Host && hasStatus(stack, ...statuses))),
+      ),
+  };
+}
 
 const canCheckDrift = (resource: StackView) =>
   resource.platformType !== PlatformType.DockerSwarm &&
@@ -60,6 +95,7 @@ const canCheckDrift = (resource: StackView) =>
 
 export const deployAction: ToggleAction<StackView, any> = {
   key: 'deployToggle',
+  isVisible: managedStack,
   type: 'toggle',
   predicate: (r: StackView) => r.status !== StackReleaseStatus.Created,
   primary: {
@@ -116,17 +152,9 @@ export const deployAction: ToggleAction<StackView, any> = {
   },
 };
 
-export const startAction: ActionConfig<StackView, 'startStacks'> = {
-  key: 'start',
-  type: 'command',
-  emphasized: true,
-  icon: Play,
-  isVisible: isStandaloneStack,
-  mutateKey: 'startStacks',
-  useVariables,
-  canExecute: (r) => {
-    return everyStack(r, (x) => canControl(x, StackReleaseStatus.Stopped));
-  },
+export const startAction = {
+  ...stateAction('start', Play, 'startStacks', StackReleaseStatus.Stopped),
+  emphasized: managedStack,
 };
 
 export const syncAction: ActionConfig<StackView, any> = {
@@ -134,7 +162,7 @@ export const syncAction: ActionConfig<StackView, any> = {
   title: 'Reconcile drift',
   type: 'command',
   icon: RefreshCw,
-  isVisible: isStandaloneStack,
+  isVisible: (r) => managedStack(r) && isStandaloneStack(r),
   requiredCapabilities: ['canWrite'],
   useHandler: ({ resources, title }) => {
     const queryClient = useQueryClient();
@@ -254,63 +282,52 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
   };
 }
 
-export const stopAction: ActionConfig<StackView, 'stopStacks'> = {
-  key: 'stop',
-  type: 'command',
-  icon: Ban,
-  isVisible: isStandaloneStack,
-  mutateKey: 'stopStacks',
-  useVariables,
-  canExecute: (r) => {
-    return everyStack(r, (x) => canControl(x, StackReleaseStatus.Healthy, StackReleaseStatus.Paused));
-  },
-};
-
-export const pauseAction: ActionConfig<StackView, 'pauseStacks' | 'resumeStacks'> = {
+export const stopAction = stateAction('stop', Ban, 'stopStacks', StackReleaseStatus.Healthy, StackReleaseStatus.Paused);
+const pause = stateAction('pause', Pause, 'pauseStacks', StackReleaseStatus.Healthy);
+const resume = stateAction('resume', StepForward, 'resumeStacks', StackReleaseStatus.Paused);
+export const pauseAction: ToggleAction<StackView, StateMutation> = {
   key: 'pauseToggle',
   type: 'toggle',
-  isVisible: isStandaloneStack,
-  primary: {
-    title: 'Pause',
-    icon: Pause,
-    mutateKey: 'pauseStacks',
-    useVariables,
-    canExecute: (r) => {
-      return everyStack(r, (x) => canControl(x, StackReleaseStatus.Healthy));
-    },
-  },
-  secondary: {
-    title: 'Resume',
-    icon: StepForward,
-    mutateKey: 'resumeStacks',
-    useVariables,
-    canExecute: (r) => {
-      return everyStack(r, (x) => canControl(x, StackReleaseStatus.Paused));
-    },
-  },
+  isVisible: stateActionsVisible,
+  predicate: (stack) => stack.stackSource !== StackSource.Host && stack.status === StackReleaseStatus.Paused,
+  primary: { ...pause, title: 'Pause' },
+  secondary: { ...resume, title: 'Resume' },
 };
 
-const { dropdown, group } = createActionsBuilder<StackView>()
-  .addAction(deployAction)
-  .addAction(syncAction)
-  .addAction(startAction)
-  .addAction(stopAction)
-  .addAction(pauseAction)
+// A mixed project needs both commands. The release status cannot toggle them.
+export const resumeAction = { ...resume, isVisible: approvedMembers };
+export const restartAction = { ...stateAction('restart', RotateCw, 'restartStacks'), isVisible: approvedMembers };
+
+export function stackActionBuilder(deploy = deployAction) {
+  return createActionsBuilder<StackView>()
+    .addAction(deploy)
+    .addAction(syncAction)
+    .addAction(startAction)
+    .addAction(stopAction)
+    .addAction(pauseAction)
+    .addAction(resumeAction)
+    .addAction(restartAction);
+}
+
+export const deleteAction: CommandAction<StackView, 'deleteStacks'> = {
+  key: 'delete',
+  type: 'command',
+  icon: Trash,
+  mutateKey: 'deleteStacks',
+  isVisible: managedStack,
+  requiredCapabilities: ['canDelete'],
+  separatorBefore: true,
+  confirm: true,
+  confirmationDescription:
+    'Deletes the selected stacks. On offline platforms, containers, services and networks remain and must be removed manually.',
+  destructive: true,
+  resourceType: 'Stack',
+  useVariables,
+};
+
+const { dropdown, group } = stackActionBuilder()
   .addAction({ ...editAction((id) => `/stacks/edit/${id}/`), key: 'details', separatorBefore: true, icon: Eye })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash,
-    mutateKey: 'deleteStacks',
-    canExecute: (r) => everyStack(r, (x) => x.stackSource !== StackSource.Host),
-    separatorBefore: true,
-    confirm: true,
-    confirmationDescription:
-      'Deletes the selected stacks. On offline platforms, containers, services and networks remain and must be removed manually.',
-    destructive: true,
-    resourceType: 'Stack',
-    useVariables,
-  })
+  .addAction(deleteAction)
   .build();
 
 const canApplyStackDrift = (policy: StackDriftPolicy | null | undefined, drift: StackDrift): boolean => {
@@ -387,11 +404,15 @@ const { details, delete: deleteDropdown, ...primaryDropdown } = dropdown;
 
 export const StackDropdownActions: typeof dropdown = {
   ...primaryDropdown,
-  duplicate: ({ resource }) => <DuplicateWorkloadAction resources={resource} kind={ResourceCopyKind.Stack} submenu />,
+  duplicate: ({ resource }) =>
+    managedStack(resource) ? (
+      <DuplicateWorkloadAction resources={resource} kind={ResourceCopyKind.Stack} submenu />
+    ) : null,
   details,
   delete: deleteDropdown,
 };
 export const StackGroupActions: typeof group = {
-  duplicate: ({ resources }) => <DuplicateWorkloadAction resources={resources} kind={ResourceCopyKind.Stack} />,
+  duplicate: ({ resources }) =>
+    managedStack(resources) ? <DuplicateWorkloadAction resources={resources} kind={ResourceCopyKind.Stack} /> : null,
   ...group,
 };

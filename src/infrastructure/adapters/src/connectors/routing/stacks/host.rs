@@ -522,6 +522,22 @@ impl HostRuntime for StackRuntimeRouter {
                 .collect())
         })
     }
+    fn preview_file<'a>(
+        &'a self,
+        target: &'a Target,
+        request: PreviewFile,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, FilePreview> {
+        Box::pin(async move {
+            match self
+                .read_host(target, Read::PreviewFile(request), cancel)
+                .await?
+            {
+                Reply::FilePreview(value) => Ok(value),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
     fn root_details<'a>(
         &'a self,
         target: &'a Target,

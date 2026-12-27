@@ -7,7 +7,7 @@ use citadel_contracts::citadel::stacks::v1::{
 use citadel_stacks::{StackError, host::HostDirectory};
 use uuid::Uuid;
 
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
 
 // Leave space for the request, command, routing and transport envelopes.
 pub const MAX_HOST_PAYLOAD: usize = 15 * 1024 * 1024;
@@ -16,9 +16,28 @@ pub const MAX_HOST_PAYLOAD: usize = 15 * 1024 * 1024;
 pub const AGENT_READ_VERIFIED: bool = citadel_stacks::host::HOST_INTEGRATION;
 
 impl Read {
+    pub(super) fn validate_directories(
+        &self,
+        directories: &[HostDirectory],
+    ) -> Result<(), StackError> {
+        match directories {
+            [] => Ok(()),
+            [project]
+                if !matches!(
+                    self,
+                    Self::Roots | Self::Discover { .. } | Self::PreviewFile(_)
+                ) && project.identity.is_some() =>
+            {
+                Ok(())
+            }
+            _ => Err(StackError::Forbidden),
+        }
+    }
+
     fn action(&self) -> Action {
         match self {
             Self::Roots => Action::Roots,
+            Self::PreviewFile(_) => Action::PreviewFile,
             Self::Inventory(_) => Action::Inventory,
             Self::Members(_) => Action::Members,
             Self::Admit { .. } => Action::Admit,
@@ -84,12 +103,10 @@ impl Read {
         }
         let (read, directories): (Self, Vec<HostDirectory>) =
             serde_json::from_slice(&request.selection).map_err(|_| StackError::Forbidden)?;
-        if request.action != read.action() as i32
-            || directories.len() > 32
-            || (!matches!(read, Self::Roots) && directories.iter().any(|d| d.identity.is_none()))
-        {
+        if request.action != read.action() as i32 {
             return Err(StackError::Forbidden);
         }
+        read.validate_directories(&directories)?;
         Ok((read, directories))
     }
 }
@@ -130,7 +147,8 @@ impl Reply {
         let reply: Self = serde_json::from_slice(&response.result)
             .map_err(|_| StackError::ProjectIdentityChanged)?;
         match (&reply, Action::try_from(action)) {
-            (Self::Inventory(_), Ok(Action::Inventory))
+            (Self::FilePreview(_), Ok(Action::PreviewFile))
+            | (Self::Inventory(_), Ok(Action::Inventory))
             | (Self::Admitted, Ok(Action::Admit))
             | (Self::Roots(_), Ok(Action::Roots))
             | (Self::Recovery(_), Ok(Action::Recover))
@@ -156,9 +174,12 @@ mod tests {
     fn host_directories_need_a_verified_identity_for_project_reads() {
         let platform = Uuid::now_v7();
         for session in ["", "edge-session"] {
+            let approval = Uuid::now_v7();
             let mut directory = HostDirectory {
-                approval: Uuid::now_v7(),
-                id: "apps".into(),
+                preview_revision: None,
+                project: vec![],
+                approval,
+                id: format!("project-{}", approval.simple()),
                 path: "/opt/stacks".into(),
                 identity: None,
             };
@@ -171,10 +192,18 @@ mod tests {
             let discover = || Read::Discover {
                 root: "apps".into(),
             };
-            assert!(request(Read::Roots, &directory).unwrap() == [directory.clone()]);
-            assert!(request(discover(), &directory).is_err());
+            let inventory = || {
+                Read::Inventory(serde_json::from_value(serde_json::json!({
+                "rootId": format!("project-{}", approval.simple()), "projectDirectory":"stacks",
+                "projectName":"stacks","composePaths":["compose.yaml"],"envMode":"None"
+            })).unwrap())
+            };
+            assert!(request(Read::Roots, &directory).is_err());
+            assert!(request(inventory(), &directory).is_err());
             directory.identity = Some("1:2".into());
-            assert!(request(discover(), &directory).unwrap() == [directory]);
+            assert!(request(Read::Roots, &directory).is_err());
+            assert!(request(discover(), &directory).is_err());
+            assert!(request(inventory(), &directory).unwrap() == [directory]);
         }
     }
 
@@ -190,6 +219,7 @@ mod tests {
         for (version, action) in [
             (0, request.action),
             (1, request.action),
+            (2, request.action),
             (VERSION, 0),
             (VERSION, Action::Review as i32),
         ] {
@@ -201,7 +231,6 @@ mod tests {
             assert!(Read::from_request(&changed, platform, "session-a").is_err());
         }
         let result = Reply::Roots(vec![citadel_stacks::host::HostRoot {
-            identity: None,
             id: "apps".into(),
             can_render: true,
             writable: false,

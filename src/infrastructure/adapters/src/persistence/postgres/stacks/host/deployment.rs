@@ -487,13 +487,11 @@ pub(super) async fn claim(
                 "Registry {id} · credentials restricted to the approved host and namespace"
             ));
         }
-        if let Some(images) = &source.selection.images {
-            for binding in &images.prebuilt {
-                changes.push(format!(
-                    "{} · published build {} · Citadel-only image override",
-                    binding.service, binding.run_id
-                ));
-            }
+        for binding in &source.selection.prebuilt {
+            changes.push(format!(
+                "{} · published build {} · Citadel-only image override",
+                binding.service, binding.run_id
+            ));
         }
         for bind in source.binds.iter().filter(|b| b.effective) {
             changes.push(format!(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{StackImportKind, StackSource, host::*};
+use crate::{StackImportKind, host::*};
 
 impl StackService {
     async fn host_import_capture(
@@ -19,9 +19,8 @@ impl StackService {
             return Err(StackError::ProjectIdentityChanged);
         }
         let store = self.store.host_sources()?;
-        let target = store
-            .authorize_source(caller, platform, SourceAction::Link)
-            .await?;
+        let action = selection.selection_action(SourceAction::Link);
+        let target = store.authorize_source(caller, platform, action).await?;
         let cancel = self.shutdown.child_token();
         let result = async {
             let claim = self
@@ -62,11 +61,7 @@ impl StackService {
             Ok(source)
         }
         .await;
-        if store
-            .authorize_source(caller, platform, SourceAction::Link)
-            .await?
-            != target
-        {
+        if store.authorize_source(caller, platform, action).await? != target {
             return Err(StackError::ProjectIdentityChanged);
         }
         Ok((target, result?))
@@ -101,32 +96,13 @@ impl StackService {
         automatic: bool,
         mut input: CreateStack,
     ) -> Result<citadel_primitives::AuthorizedResource<crate::Stack>, StackError> {
-        normalize_name(&mut input.name)?;
-        normalize_description(&mut input.description)?;
-        input.tag_ids = normalize_tags(&input.tag_ids);
-        let StackSpec::Host(selection) = &input.spec else {
-            return Err(StackError::Forbidden);
-        };
-        if input.stack_source != StackSource::Host
-            || input.duplicate_source.is_some()
-            || input.drift_policy.is_some()
-            || input.tag_ids.len() > 100
-        {
-            return Err(StackError::Forbidden);
-        }
-        input.drift_policy = Some(
-            crate::StackDriftPolicy {
-                mode: crate::StackDriftMode::Disabled,
-                ..Default::default()
-            }
-            .normalized(),
-        );
+        let platform = input.platform_id;
+        let selection = input.reviewed_selection()?;
         let (target, source) = self
-            .host_import_capture(caller, input.platform_id, project, selection, automatic)
+            .host_import_capture(caller, platform, project, selection, automatic)
             .await?;
         let store = self.store.host_sources()?;
         let selection = selection.clone();
-        let platform = input.platform_id;
         let id = store
             .link(caller, target, input, source, automatic, review)
             .await?;
@@ -167,14 +143,10 @@ impl StackService {
         if action.administrator() && !caller.administrator {
             return Err(StackError::Forbidden);
         }
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        let Some(StackSpec::Host(selection)) = &current.spec else {
-            return Err(StackError::NotFound);
-        };
-        let platform = current.platform_id.ok_or(StackError::NotFound)?;
+        let (platform, selection) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::NotFound)?;
         let store = self.store.host_sources()?;
         let target = store
             .authorize_source(caller, platform, SourceAction::Change(stack))
@@ -191,7 +163,7 @@ impl StackService {
             runtime
                 .inspect_project(
                     &target,
-                    selection,
+                    &selection,
                     ProjectInspection::Review,
                     self.shutdown.child_token(),
                 )
@@ -227,7 +199,7 @@ impl StackService {
                 runtime
                     .inspect_project(
                         &admission.target,
-                        selection,
+                        &selection,
                         ProjectInspection::Review,
                         self.shutdown.child_token(),
                     )

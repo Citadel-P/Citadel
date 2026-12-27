@@ -10,13 +10,15 @@ pub use editor::*;
 pub mod ownership;
 mod policy;
 pub use policy::{DecisionReview, HostDecision, MembershipAdmission, ObservationResult};
+mod project_file;
+pub use project_file::{FilePreview, PreviewFile, ProjectFile, ProjectGrant};
 mod selection;
 mod source;
 
 pub use comparison::{BindChange, BindChangeKind};
 pub use selection::{
-    DirectoryChange, HostDirectories, HostDirectory, HostEnvMode, HostImages, HostPrebuilt,
-    HostRoot, HostSpec, pinned, valid_root_id, valid_selector,
+    HostDirectory, HostEnvMode, HostImages, HostPrebuilt, HostRoot, HostSpec, pinned,
+    valid_project_directory, valid_root_id, valid_selector,
 };
 pub use source::{
     BindEvidence, Candidate, Capture, Comparison, DirectoryPage, HostDecisions, HostInstance,

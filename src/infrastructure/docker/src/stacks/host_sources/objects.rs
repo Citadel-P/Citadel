@@ -102,6 +102,19 @@ impl Objects {
         }
         Ok(())
     }
+    pub(super) fn files(&self) -> Result<Vec<(&str, &str)>, StackError> {
+        // An unused definition must never become a mount grant.
+        self.consumers
+            .iter()
+            .map(|(_, section, name, _)| {
+                let path = self
+                    .definitions
+                    .get(&(section.clone(), name.clone()))
+                    .ok_or_else(invalid)?;
+                Ok((section.as_str(), path.as_str()))
+            })
+            .collect()
+    }
     pub(super) fn verify(
         self,
         root: &Root,

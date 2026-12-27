@@ -60,7 +60,8 @@ async fn authorize(
     purpose: AccessPurpose,
 ) -> Result<Target, StackError> {
     if caller.credential.is_nil()
-        || (matches!(action, SourceAction::Revoke(_)) && !caller.administrator)
+        || (matches!(action, SourceAction::Revoke(_) | SourceAction::Project(_))
+            && !caller.administrator)
     {
         return Err(StackError::Forbidden);
     }
@@ -95,115 +96,28 @@ async fn authorize(
             .fetch_one(&mut **tx)
             .await
             .map_err(storage)?;
-        let p = decode_permission(false, level, bits)?;
-        if (!matches!(action, SourceAction::Unmanage(_) | SourceAction::Control(_))
-            && !p.allows(policy::HostStackSources::REQUIREMENT))
-            || (matches!(
-                action,
-                SourceAction::Link
-                    | SourceAction::Change(_)
-                    | SourceAction::Save(_)
-                    | SourceAction::Unmanage(_)
-            ) && !p.allows(policy::ManageHostStackSources::REQUIREMENT))
-        {
-            return Err(StackError::Forbidden);
-        }
-        match action {
+        let access = HostSourceAccess::from_platform(decode_permission(false, level, bits)?);
+        let permission = match action {
             SourceAction::Discover | SourceAction::Link => {
                 let level:i32=sqlx::query_scalar(concat!(include_str!("../enabled_actor_scope.sql"),
                     " SELECT COALESCE(max(p.permissionlevel),0)::integer FROM actor_scope a JOIN actorroles ar ON ar.actorid=a.actorid JOIN permissions p ON p.roleid=ar.roleid WHERE p.resourcetype=$2"))
                     .bind(caller.actor.value()).bind(ResourceType::Stack as i32).fetch_one(&mut **tx).await.map_err(storage)?;
-                if !decode_permission(false, level, 0)?.allows(policy::CreateStack::REQUIREMENT) {
-                    return Err(StackError::Forbidden);
-                }
+                decode_permission(false, level, 0)?
             }
-            SourceAction::Review(id) => {
-                ensure_access(tx, caller.actor, false, id, policy::ReadStack::REQUIREMENT).await?
+            SourceAction::Revoke(_) | SourceAction::Project(_) => {
+                return Err(StackError::Forbidden);
             }
-            SourceAction::Change(id) | SourceAction::Reveal(id) | SourceAction::Save(id) => {
-                ensure_access(tx, caller.actor, false, id, policy::WriteStack::REQUIREMENT).await?;
-                if matches!(action, SourceAction::Reveal(_) | SourceAction::Save(_)) {
-                    ensure_access(
-                        tx,
-                        caller.actor,
-                        false,
-                        id,
-                        policy::ReadStackBindings::REQUIREMENT,
-                    )
-                    .await?;
-                    ensure_access(
-                        tx,
-                        caller.actor,
-                        false,
-                        id,
-                        policy::RevealPrivateEnvFiles::REQUIREMENT,
-                    )
-                    .await?;
-                }
-            }
-            SourceAction::Control(id) => {
-                ensure_access(tx, caller.actor, false, id, policy::ReadStack::REQUIREMENT).await?;
-                ensure_access(
-                    tx,
-                    caller.actor,
-                    false,
-                    id,
-                    policy::ChangeStackState::REQUIREMENT,
-                )
-                .await?;
-            }
-            SourceAction::History(id) => {
-                ensure_access(tx, caller.actor, false, id, policy::ReadStack::REQUIREMENT).await?;
-                ensure_access(
-                    tx,
-                    caller.actor,
-                    false,
-                    id,
-                    policy::ViewStackReleases::REQUIREMENT,
-                )
-                .await?;
-            }
-            SourceAction::Revoke(_) => return Err(StackError::Forbidden),
-            SourceAction::Deploy(id, rollback) => {
-                ensure_access(tx, caller.actor, false, id, policy::ReadStack::REQUIREMENT).await?;
-                ensure_access(
-                    tx,
-                    caller.actor,
-                    false,
-                    id,
-                    policy::DeployHostStack::REQUIREMENT,
-                )
-                .await?;
-                ensure_access(tx, caller.actor, false, id, policy::ApplyStack::REQUIREMENT).await?;
-                if rollback {
-                    ensure_access(
-                        tx,
-                        caller.actor,
-                        false,
-                        id,
-                        policy::ViewStackReleases::REQUIREMENT,
-                    )
-                    .await?;
-                    ensure_access(
-                        tx,
-                        caller.actor,
-                        false,
-                        id,
-                        policy::RollbackStack::REQUIREMENT,
-                    )
-                    .await?;
-                }
-            }
-            SourceAction::Unmanage(id) => {
-                ensure_access(
-                    tx,
-                    caller.actor,
-                    false,
-                    id,
-                    policy::DeleteStack::REQUIREMENT,
-                )
-                .await?
-            }
+            SourceAction::Review(id)
+            | SourceAction::Change(id)
+            | SourceAction::Reveal(id)
+            | SourceAction::Save(id)
+            | SourceAction::Control(id)
+            | SourceAction::History(id)
+            | SourceAction::Deploy(id, _)
+            | SourceAction::Unmanage(id) => stack_permission(tx, caller.actor, id).await?,
+        };
+        if !access.allows(permission, action) {
+            return Err(StackError::Forbidden);
         }
     }
     let row=sqlx::query("SELECT platformdescriptor->>'$type' AS kind, COALESCE(platformdescriptor->>'daemonId',platformdescriptor->>'DaemonId','') AS daemon,connectortype,policyrevision,status FROM platforms WHERE id=$1 FOR SHARE")
@@ -259,10 +173,9 @@ async fn authorize(
         .map_err(storage)?
         .ok_or(StackError::ProjectIdentityChanged)?;
         target.link = Some(link_identity(&row)?);
-        target.directories =
-            directories::list(&mut **tx, platform, &target.daemon, Some(id)).await?;
-    } else if matches!(action, SourceAction::Discover | SourceAction::Link) {
-        target.directories = directories::list(&mut **tx, platform, &target.daemon, None).await?;
+        target.directories = directories::list(&mut **tx, platform, &target.daemon, id).await?;
+    } else if let SourceAction::Project(approval) = action {
+        target.directories = vec![directories::pending(tx, caller, &target, approval).await?];
     }
     Ok(target)
 }
@@ -308,6 +221,37 @@ fn evidence(
             return Err(StackError::Forbidden);
         }
         source.verify_scope(HostDecision::Automatic)?;
+    }
+    // A project token names one exact set of displayed mount permissions.
+    // A changed file must not carry unused or broader grants into the link.
+    if let SourceAction::Project(approval) = source.selection.selection_action(SourceAction::Link) {
+        let [directory] = target.directories.as_slice() else {
+            return Err(StackError::Forbidden);
+        };
+        let grants = &directory.project;
+        source.selection.verify_preview_revision(
+            directory.preview_revision.ok_or(StackError::Forbidden)?,
+            source.inputs.iter().map(|input| input.identity.as_str()),
+        )?;
+        if !caller.administrator
+            || directory.approval != approval
+            || directory.id != source.selection.root_id
+            || directory.identity.as_ref() != Some(&source.tree)
+            || source.binds.iter().any(|b| {
+                !grants.iter().any(|g| {
+                    g.path == b.source
+                        && g.directory == b.directory
+                        && (b.read_only || !g.read_only)
+                })
+            })
+            || grants.iter().any(|g| {
+                !source.binds.iter().any(|b| {
+                    g.path == b.source && g.directory == b.directory && b.read_only == g.read_only
+                })
+            })
+        {
+            return Err(StackError::ProjectIdentityChanged);
+        }
     }
     // The preview needs equality evidence only. Keep source bytes in the
     // protected link baseline, never in an expired or abandoned preview.
@@ -397,16 +341,14 @@ fn open_baseline(
 }
 
 impl HostRepository for PostgresStackRepository {
-    fn change_directory(
+    fn stage_project(
         &self,
         caller: SourceCaller,
         target: Target,
         directory: HostDirectory,
-        remove: bool,
     ) -> SourceResult<'_, ()> {
-        Box::pin(directories::change(self, caller, target, directory, remove))
+        Box::pin(directories::stage(self, caller, target, directory))
     }
-
     fn claim_control(
         &self,
         caller: SourceCaller,
@@ -707,7 +649,7 @@ impl HostRepository for PostgresStackRepository {
             let platform = row.try_get("platformid").map_err(storage)?;
             let daemon: String = row.try_get("daemonid").map_err(storage)?;
             let target = Target {
-                directories: directories::list(&self.pool, platform, &daemon, Some(stack)).await?,
+                directories: directories::list(&self.pool, platform, &daemon, stack).await?,
                 platform,
                 daemon,
                 policy_revision: row.try_get("policyrevision").map_err(storage)?,
@@ -915,7 +857,13 @@ impl HostRepository for PostgresStackRepository {
             } else {
                 ("Link", SourceAction::Discover)
             };
-            recheck(&mut tx, caller, &target, action).await?;
+            recheck(
+                &mut tx,
+                caller,
+                &target,
+                source.selection.selection_action(action),
+            )
+            .await?;
             images::guard(&mut tx, caller, &source).await?;
             vacant(&mut tx, &target, &source).await?;
             sqlx::query("DELETE FROM hoststackreviews WHERE expiresat<=clock_timestamp()")
@@ -952,7 +900,13 @@ impl HostRepository for PostgresStackRepository {
             let expected = evidence(review, caller, &target, &source, automatic)?;
             let sealed = seal_baseline(key, id, generation, &target, &source)?;
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            recheck(&mut tx, caller, &target, SourceAction::Link).await?;
+            recheck(
+                &mut tx,
+                caller,
+                &target,
+                source.selection.selection_action(SourceAction::Link),
+            )
+            .await?;
             images::guard(&mut tx, caller, &source).await?;
             vacant(&mut tx, &target, &source).await?;
             let saved:String=sqlx::query_scalar("DELETE FROM hoststackreviews WHERE id=$1 AND actorid=$2 AND credentialid=$3 AND platformid=$4 AND purpose=$5 AND expiresat>clock_timestamp() RETURNING sealedevidence")
@@ -965,6 +919,11 @@ impl HostRepository for PostgresStackRepository {
             sqlx::query("INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,importmapping,desiredselection) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$7,$9)")
                 .bind(id).bind(generation).bind(target.platform).bind(&target.daemon).bind(source.selection.project_name()).bind(&source.tree).bind(&source.mapping).bind(sealed).bind(input.spec.to_storage_value()?)
                 .execute(&mut *tx).await.map_err(database_error)?;
+            if let SourceAction::Project(approval) =
+                source.selection.selection_action(SourceAction::Link)
+            {
+                directories::attach(&mut tx, caller, &target, approval, id).await?;
+            }
             sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace) VALUES($1,$2,$3)")
                 .bind(id).bind(target.platform).bind(source.selection.project_name()).execute(&mut *tx).await.map_err(database_error)?;
             if let Some(project) = &source.project {

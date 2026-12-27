@@ -63,8 +63,6 @@ struct Selection {
     profiles: Vec<String>,
     #[serde(default)]
     destroy_before_deploy: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    registry_id: Option<Uuid>,
 }
 
 // Keep the wire allowlist closed. Flattening StackSpecCommon here would accept
@@ -72,7 +70,9 @@ struct Selection {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "Selection", into = "Selection")]
 pub struct HostSpec {
-    pub images: Option<HostImages>,
+    // The registry belongs to StackSpecCommon for every source. Only Host
+    // needs an exact published run instead of a managed build instruction.
+    pub prebuilt: Vec<HostPrebuilt>,
     pub root_id: String,
     pub project_directory: String,
     pub compose_paths: Vec<String>,
@@ -86,8 +86,12 @@ pub struct HostSpec {
 impl TryFrom<Selection> for HostSpec {
     type Error = StackError;
     fn try_from(s: Selection) -> Result<Self, StackError> {
+        let (registry_id, prebuilt) = match s.images {
+            Some(images) => (Some(images.registry_id), images.prebuilt),
+            None => (None, Vec::new()),
+        };
         let host = Self {
-            images: s.images,
+            prebuilt,
             root_id: s.root_id,
             project_directory: s.project_directory,
             compose_paths: s.compose_paths,
@@ -97,7 +101,7 @@ impl TryFrom<Selection> for HostSpec {
             profiles: s.profiles,
             common: StackSpecCommon {
                 project_name: Some(s.project_name),
-                registry_id: s.registry_id,
+                registry_id,
                 destroy_before_deploy: s.destroy_before_deploy,
                 ..Default::default()
             },
@@ -110,7 +114,10 @@ impl TryFrom<Selection> for HostSpec {
 impl From<HostSpec> for Selection {
     fn from(h: HostSpec) -> Self {
         Self {
-            images: h.images,
+            images: h.common.registry_id.map(|registry_id| HostImages {
+                registry_id,
+                prebuilt: h.prebuilt,
+            }),
             root_id: h.root_id,
             project_directory: h.project_directory,
             compose_paths: h.compose_paths,
@@ -119,7 +126,6 @@ impl From<HostSpec> for Selection {
             env_file_paths: h.env_file_paths,
             profiles: h.profiles,
             project_name: h.common.project_name.unwrap_or_default(),
-            registry_id: h.common.registry_id,
             destroy_before_deploy: h.common.destroy_before_deploy,
         }
     }
@@ -132,6 +138,10 @@ pub fn valid_root_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+pub fn valid_project_directory(name: &str) -> bool {
+    !name.contains('/') && !name.starts_with('.') && valid_selector(name)
 }
 
 pub fn valid_selector(path: &str) -> bool {
@@ -149,6 +159,10 @@ pub fn valid_selector(path: &str) -> bool {
 }
 
 impl HostSpec {
+    pub fn registry_id(&self) -> Option<Uuid> {
+        self.common.registry_id
+    }
+
     pub fn project_name(&self) -> &str {
         self.common.project_name.as_deref().unwrap_or_default()
     }
@@ -175,27 +189,26 @@ impl HostSpec {
     }
 
     pub fn validate(&self) -> Result<(), StackError> {
-        if let Some(images) = &self.images {
-            let mut services = HashSet::new();
-            if images.registry_id.is_nil()
-                || images.prebuilt.len() > 64
-                || images.prebuilt.iter().any(|binding| {
-                    !services.insert(&binding.service)
-                        || binding.service.is_empty()
-                        || binding.service.len() > 128
-                        || !binding
-                            .service
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-                        || binding.run_id.is_nil()
-                        || binding.project_id.is_nil()
-                        || !pinned(&binding.reference)
-                })
-            {
-                return Err(validation(
-                    "Choose an authorized registry and a published image digest for each distinct service.",
-                ));
-            }
+        let mut services = HashSet::new();
+        if self.registry_id().is_some_and(|id| id.is_nil())
+            || (!self.prebuilt.is_empty() && self.registry_id().is_none())
+            || self.prebuilt.len() > 64
+            || self.prebuilt.iter().any(|binding| {
+                !services.insert(&binding.service)
+                    || binding.service.is_empty()
+                    || binding.service.len() > 128
+                    || !binding
+                        .service
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                    || binding.run_id.is_nil()
+                    || binding.project_id.is_nil()
+                    || !pinned(&binding.reference)
+            })
+        {
+            return Err(validation(
+                "Choose an authorized registry and a published image digest for each distinct service.",
+            ));
         }
         let c = &self.common;
         if c.destroy_before_deploy
@@ -205,27 +218,14 @@ impl HostSpec {
             || c.post_deploy.is_some()
             || c.env_file_path.is_some()
             || !c.build_image_bindings.is_empty()
-            || c.registry_id.is_some()
         {
             return Err(validation(
-                "Host Stacks cannot use destructive deployment, generic registry settings, hooks, builds or managed files.",
+                "Host Stacks cannot use destructive deployment, hooks, builds or managed files.",
             ));
         }
-        let project = self.project_name();
-        if !valid_root_id(&self.root_id)
-            || self.project_directory.contains('/')
-            || self.project_directory.starts_with('.')
-            || !valid_selector(&self.project_directory)
-            || project.is_empty()
-            || project.len() > 63
-            || !project.as_bytes()[0].is_ascii_alphanumeric()
-            || !project
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
-        {
-            return Err(validation(
-                "Invalid Host root, project directory or Compose project name.",
-            ));
+        crate::model::validate_project_name(self.project_name())?;
+        if !valid_root_id(&self.root_id) || !valid_project_directory(&self.project_directory) {
+            return Err(validation("Invalid Host root or project directory."));
         }
         if !(1..=16).contains(&self.compose_paths.len())
             || self.env_file_paths.len() > 64
@@ -307,6 +307,37 @@ mod tests {
     }
 
     #[test]
+    fn host_registry_uses_common_configuration_and_keeps_reviewed_images_on_the_wire() {
+        let registry = Uuid::now_v7();
+        let mut input = example();
+        input["images"] = json!({"registryId":registry,"prebuilt":[{
+            "service":"api", "projectId":Uuid::now_v7(), "runId":Uuid::now_v7(),
+            "reference":format!("example.test/api@sha256:{}", "a".repeat(64))
+        }]});
+        let spec: StackSpec = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(spec.common().registry_id, Some(registry));
+        assert!(spec.common().build_image_bindings.is_empty());
+        let serialized = serde_json::to_value(&spec).unwrap();
+        assert_eq!(serialized["images"], input["images"]);
+        assert!(serialized.get("registryId").is_none());
+        assert_eq!(
+            StackSpec::from_storage_value(spec.to_storage_value().unwrap()).unwrap(),
+            spec
+        );
+        let StackSpec::Host(mut host) = spec else {
+            panic!()
+        };
+        let preview = host.preview_revision(["stamp"].into_iter()).unwrap();
+        host.common.registry_id = None;
+        assert!(host.validate().is_err());
+        host.prebuilt.clear();
+        assert_eq!(
+            preview,
+            host.preview_revision(["stamp"].into_iter()).unwrap()
+        );
+    }
+
+    #[test]
     fn explicit_root_is_preserved_and_only_valid_as_a_working_directory() {
         let mut input = example();
         input["workingDirectory"] = json!(".");
@@ -365,31 +396,24 @@ mod tests {
 }
 
 /// Private configuration. Only the executor can resolve a host path.
-/// A missing identity is allowed solely while checking a proposed directory.
+/// Only a local preview can start without a verified directory identity.
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostDirectory {
+    /// Only present between loading a private project and committing the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_revision: Option<[u8; 32]>,
+    /// Bind grants for this exact project. Never a shared discovery root.
+    pub project: Vec<super::ProjectGrant>,
     pub approval: Uuid,
     pub id: String,
     pub path: String,
     pub identity: Option<String>,
 }
 
-pub struct HostDirectories {
-    pub roots: Vec<HostRoot>,
-    pub managed: Vec<HostDirectory>,
-}
-
-pub enum DirectoryChange {
-    Add(String),
-    Remove(Uuid),
-}
-
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostRoot {
-    /// Only returned to Core for a verified, administrator-approved directory.
-    pub identity: Option<String>,
     pub id: String,
     /// The installed plugin has passed an isolated version probe.
     pub can_render: bool,

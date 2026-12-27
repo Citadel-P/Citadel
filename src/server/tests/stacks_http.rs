@@ -87,6 +87,8 @@ struct CompletingStackRuntime {
     state_failure: AtomicU8,
     denied_start: Mutex<Option<Uuid>>,
     state_commands: AtomicU8,
+    state_started: tokio::sync::Notify,
+    release_state: tokio::sync::Notify,
     apply_failure: AtomicU8,
     ownership_conflict: std::sync::atomic::AtomicBool,
     hold_apply: AtomicU8,
@@ -250,6 +252,11 @@ impl StackRuntime for CompletingStackRuntime {
                 )),
                 2 => Err(StackError::Runtime("transport lost".to_owned())),
                 3 => Err(StackError::PartialState("1 of 2 commands completed".into())),
+                4 => {
+                    self.state_started.notify_one();
+                    self.release_state.notified().await;
+                    Ok(vec!["container-1".to_owned()])
+                }
                 _ => Ok(vec!["container-1".to_owned()]),
             }
         })

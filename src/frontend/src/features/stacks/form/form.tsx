@@ -1,10 +1,9 @@
-import { HostSelectionField, type LinkReview } from './host-source';
+import { useHostSelection, type LinkReview } from './host-selection';
 import { CitadelIcons } from '@/lib/icons';
-import { Files, Folder, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
+import { Files, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import {
   normalizeGitPath,
   shortSha,
-  validateGitPath,
   validateGitPathList,
   validateGitPathItem,
   validateCommitSha,
@@ -17,7 +16,7 @@ import {
 } from './git-source-fields';
 import { deploymentFields } from './deployment-fields';
 import { getDeployedStackCommit } from '../update-status';
-import { StackBuildImageBindingsField, validateStackBuildImageBindings } from './build-image-bindings';
+import { composeSettings, imageAndUpdateFields, projectNameField, workingDirectoryField } from './compose-fields';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { fileForSave } from '@/lib/file-bindings';
@@ -39,7 +38,6 @@ import {
   StackDriftMode,
   GitRepositoryRefView,
   GitComposeProjectCandidate,
-  AuthorizedProject,
   LicenseCapability,
   AdoptionIssueSeverity,
   ImportRequest,
@@ -71,32 +69,13 @@ import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { HostDirectoriesPanel, useHostDirectories } from '@/features/platforms/host-compose-directories';
+import { HostRootsNotice, useHostRoots } from './host-roots';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { getDriftModePreset } from './drift-policy';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { GitRepositoryBrowseAction } from '@/features/git-repos/browser/browser-dialog';
 import { getSwarmComposeDiagnostics } from './swarm-compose-diagnostics';
-
-const update_behaviors = {
-  [StackUpdateBehavior.Disabled]: {
-    label: 'Disabled',
-    description: 'Do not check for updates automatically. Manual checks remain available.',
-  },
-  [StackUpdateBehavior.Notify]: {
-    label: 'Notify Only',
-    description: 'Report new image or Git source updates, but do not redeploy.',
-  },
-  [StackUpdateBehavior.ServiceAutoDeploy]: {
-    label: 'Auto Deploy Services',
-    description: 'Redeploy only services with newer images. Available for Standalone Web Editor stacks.',
-  },
-  [StackUpdateBehavior.StackAutoDeploy]: {
-    label: 'Auto Deploy Stack',
-    description: 'Redeploy the entire stack when image or Git source updates are found.',
-  },
-};
 
 const stack_source = {
   [StackSource.WebEditor]: {
@@ -111,24 +90,20 @@ const stack_source = {
 
 // FormBuilder only receives the draft-safe representation. The full files
 // stay in the editor until the private save request.
-export type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
+export type StackInput = (CreateStackInput | PatchStackInput) & {
+  files?: StackFileView[];
+  rowVersion?: number | null;
+  hostPath?: never;
+  hostInvocation?: never;
+};
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
 const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
 const EMPTY_COMPOSE_PROJECTS: GitComposeProjectCandidate[] = [];
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
-const EMPTY_BUILD_PROJECTS: AuthorizedProject[] = [];
 
-const specTypeForSource = (stackSource?: StackSource): 'Git' | 'WebEditor' | undefined =>
-  stackSource === StackSource.Git ? 'Git' : stackSource === StackSource.WebEditor ? 'WebEditor' : undefined;
-
-const normalizeStackSpec = (spec: StackSpec, stackSource: StackSource): StackSpec => {
-  const { $type, ...values } = spec as StackSpec & { $type?: 'Git' | 'WebEditor' };
-  return {
-    $type: $type ?? specTypeForSource(stackSource),
-    ...values,
-  } as StackSpec;
-};
+const normalizeStackSpec = (spec: StackSpec, source: StackSource): StackSpec =>
+  ({ ...spec, $type: spec?.$type ?? source }) as StackSpec;
 
 const normalizeDisabledWebhook = <T extends Partial<StackInput> | StackConfigView>(value: T): T => {
   const spec = (value as any)?.spec;
@@ -167,7 +142,7 @@ export const StackForm = ({
 }) => {
   const id = useParams().id;
   const [searchParams, setSearchParams] = useSearchParams();
-  const [selectedImport, setSelectedImport] = useState<LinkReview>();
+  const [selectedImport, setSelectedImport] = useState<LinkReview & { path?: string }>();
   const duplicateFrom = mode === 'add' ? searchParams.get('duplicateFrom') : null;
   const importPlatform = mode === 'add' ? searchParams.get('importPlatform') : null;
   const importProject = mode === 'add' ? searchParams.get('importProject') : null;
@@ -212,7 +187,6 @@ export const StackForm = ({
   const { mutateAsync: updateStack, savePrivate: updateWithFiles } = useMutate('updateStack');
   const { mutateAsync: preflightSwarmStack, isPending: isSwarmPreflightPending } = useMutate('preflightSwarmStack');
   const { data: stackCfg } = useRead('getStackConfig', { stackId: id });
-  const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
   const { data: duplicateDraftData, isFetching: isDuplicateDraftLoading } = useRead(
     'getStackDuplicateDraft',
     { stackId: duplicateFrom ?? '' },
@@ -369,9 +343,30 @@ export const StackForm = ({
     (update.spec?.updateBehavior ??
       (original.spec?.$type === 'Host' ? undefined : original.spec?.updateBehavior) ??
       StackUpdateBehavior.Disabled) !== StackUpdateBehavior.Disabled;
-  const requiresImageRegistry = currentStackSource === StackSource.WebEditor && updatesEnabled;
   const currentPlatformId = importedPlatformId ?? (update as Partial<StackInput>).platformId ?? original.platformId;
-  const [hostReview, onHostReview] = useState<LinkReview | null>(null);
+  const resolveImportConfirmation = useCallback((confirmed: boolean) => {
+    const resolver = importConfirmationResolver.current;
+    importConfirmationResolver.current = null;
+    setImportConfirmationOpen(false);
+    resolver?.(confirmed);
+  }, []);
+  const [hostReview, setHostReview] = useState<LinkReview | null>(null);
+  const hostReviewVersion = useRef(0);
+  const onHostReview = useCallback(
+    (review: LinkReview | null) => {
+      hostReviewVersion.current++;
+      validatedImportFingerprintRef.current = null;
+      setHostReview(review);
+      // The import field now owns the selection. Drop the handoff on its first
+      // edit, review or unmount, including when a permission refresh fails.
+      if (isComposeImport) {
+        setSelectedImport(undefined);
+        setImportValidation(null);
+        resolveImportConfirmation(false);
+      }
+    },
+    [isComposeImport, resolveImportConfirmation],
+  );
   const stackPlatforms = useMemo(
     () =>
       (platformsData?.data.platforms ?? []).filter(
@@ -386,9 +381,44 @@ export const StackForm = ({
   const hostPlatform = showHostOption
     ? stackPlatforms.find((platform) => platform.id === currentPlatformId)
     : undefined;
-  const discovery = useHostDirectories(hostPlatform, isComposeImport);
+  const discovery = useHostRoots(hostPlatform, isComposeImport);
   const hostRoots = useMemo(() => discovery.eligible.map((root) => root.id), [discovery.eligible]);
-  const hostSetup = currentStackSource === StackSource.Host && hostRoots.length === 0;
+  const host = useHostSelection({
+    platformId:
+      currentStackSource === StackSource.Host && currentPlatformId && (hostRoots.length || discovery.canLoadFile)
+        ? currentPlatformId
+        : '',
+    canLoadFile: discovery.canLoadFile,
+    roots: hostRoots,
+    imageRoots: discovery.eligible.filter((root) => root.canDeploy).map((root) => root.id),
+    importProject: isComposeImport ? importProject : undefined,
+    initialPath: importSelection && discovery.canLoadFile ? selectedImport?.path : undefined,
+    initialSelection:
+      importSelection && (selectedImport?.path ? discovery.canLoadFile : hostRoots.includes(importSelection.rootId))
+        ? importSelection
+        : undefined,
+    onImport:
+      !isComposeImport && currentPlatformId
+        ? (spec, path) => {
+            // Only identifiers enter the URL. The actual selection stays in memory.
+            setSelectedImport({ platformId: currentPlatformId, spec, hostReviewId: '', path });
+            setSearchParams({
+              importPlatform: currentPlatformId,
+              importProject: spec.projectName,
+              importKind: StackImportKind.ComposeProject,
+            });
+          }
+        : undefined,
+    onReview: onHostReview,
+  });
+  const showSettings = !!currentStackSource && (currentStackSource !== StackSource.Host || !!host);
+  const eligibleReview =
+    hostReview &&
+    hostReview.platformId === currentPlatformId &&
+    (hostReview.fromFile ? discovery.canLoadFile : hostRoots.includes(hostReview.spec.rootId))
+      ? hostReview
+      : null;
+  const hostSetup = currentStackSource === StackSource.Host && !eligibleReview;
   const lockedPlatformType =
     mode === 'edit'
       ? resource?.platformType
@@ -475,7 +505,6 @@ export const StackForm = ({
     { enabled: canDiscoverGitPaths },
   );
   const gitComposeProjects = gitComposeDiscoveryData?.data.projects ?? EMPTY_COMPOSE_PROJECTS;
-  const buildProjects = buildProjectsData?.data.projects ?? EMPTY_BUILD_PROJECTS;
   const discoveredComposePaths = useMemo(
     () => [...new Set(gitComposeProjects.flatMap((project) => project.composePaths.map(normalizeGitPath)))],
     [gitComposeProjects],
@@ -499,28 +528,6 @@ export const StackForm = ({
       importValidation?.importableSensitiveEnvironmentNames,
     ],
   );
-  const licensedUpdateBehaviors = useMemo(
-    () => ({
-      ...update_behaviors,
-      [StackUpdateBehavior.ServiceAutoDeploy]: {
-        ...update_behaviors[StackUpdateBehavior.ServiceAutoDeploy],
-        label: 'Auto Deploy Services',
-        disabled: isSwarmStack || currentStackSource !== StackSource.WebEditor || !automaticUpdatesEnabled,
-        description:
-          isSwarmStack || currentStackSource !== StackSource.WebEditor
-            ? 'Service-only updates require a Standalone Web Editor stack. Use Auto Deploy Stack instead.'
-            : update_behaviors[StackUpdateBehavior.ServiceAutoDeploy].description,
-        requiredLicense: !automaticUpdatesEnabled ? ('Team' as const) : undefined,
-      },
-      [StackUpdateBehavior.StackAutoDeploy]: {
-        ...update_behaviors[StackUpdateBehavior.StackAutoDeploy],
-        label: 'Auto Deploy Stack',
-        disabled: !automaticUpdatesEnabled,
-        requiredLicense: !automaticUpdatesEnabled ? ('Team' as const) : undefined,
-      },
-    }),
-    [automaticUpdatesEnabled, isSwarmStack, currentStackSource],
-  );
   useEffect(() => {
     if (!duplicateFrom || !duplicateDraft?.draft || duplicateDraftLoadedRef.current === duplicateFrom) return;
 
@@ -529,7 +536,11 @@ export const StackForm = ({
   }, [duplicateFrom, duplicateDraft?.draft]);
 
   useEffect(() => {
-    if (!isComposeImport || !importDraft?.draft) return;
+    if (!isComposeImport) {
+      importDraftLoadedRef.current = null;
+      return;
+    }
+    if (!importDraft?.draft) return;
 
     const draftId = `${importPlatform}:${importProject}`;
     if (importDraftLoadedRef.current === draftId) return;
@@ -548,7 +559,7 @@ export const StackForm = ({
         if (!isComposeImport || !importProject) return next;
 
         const source = (next as Partial<CreateStackInput>).stackSource;
-        if (!source) return next;
+        if (!source || source === StackSource.Host) return next;
 
         const spec = (next as Partial<CreateStackInput>).spec as Partial<StackSpec> | undefined;
         return {
@@ -556,7 +567,7 @@ export const StackForm = ({
           stackSource: source,
           spec: {
             ...(spec ?? {}),
-            $type: specTypeForSource(source),
+            $type: source,
             projectName: importProject,
             destroyBeforeDeploy: false,
           } as StackSpec,
@@ -576,79 +587,46 @@ export const StackForm = ({
     basePath: 'stacks',
     entityName: 'Stack',
     onCreate: (payload) => {
-      const createPayload = payload as CreateStackInput;
-      if (createPayload.stackSource === StackSource.Host) {
-        const review = hostReview;
-        if (!review || review.platformId !== createPayload.platformId || !hostRoots.includes(review.spec.rootId)) {
-          return Promise.reject(new Error('Review the selected Host files before linking.'));
-        }
-        if (isComposeImport) {
-          const previewFingerprint = validatedImportFingerprintRef.current;
-          if (!previewFingerprint || review.spec.projectName !== importProject)
-            throw new Error('Review the Host project before importing.');
-          return importPrivate({
-            platformId: importPlatform,
-            projectName: importProject,
-            data: {
-              name: createPayload.name,
-              description: createPayload.description,
-              tagIds: createPayload.tagIds,
-              stackSource: StackSource.Host,
-              spec: review.spec,
-              importKind: StackImportKind.ComposeProject,
-              previewFingerprint,
-              importSensitiveEnvironmentAsSecrets: false,
-              acknowledgeAutomaticHostMembership: review.automaticHostMembership,
-            },
-          });
-        }
-        return createWithFiles({
-          data: {
-            name: createPayload.name,
-            description: createPayload.description,
-            tagIds: createPayload.tagIds,
-            stackSource: StackSource.Host,
-            ...review,
-          },
-        });
+      const input = payload as CreateStackInput;
+      const { name, description, tagIds, stackSource, platformId } = input;
+      const review = stackSource === StackSource.Host ? eligibleReview : null;
+      if (stackSource === StackSource.Host && (!review || review.platformId !== platformId)) {
+        throw new Error('Review the selected Host files before linking.');
       }
-      const normalizedPayload = {
-        ...createPayload,
-        spec: normalizeStackSpec(createPayload.spec, createPayload.stackSource),
-      };
-
-      if (isComposeImport && importDraft && importPlatform && importProject) {
+      const spec = review?.spec ?? normalizeStackSpec(input.spec, stackSource);
+      if (spec.$type !== stackSource) throw new Error('Stack source and specification type must match.');
+      // Only the source and its review vary. Never spread a managed draft into a Host request.
+      const stack = { name, description, tagIds, stackSource, spec };
+      if (isComposeImport) {
         const previewFingerprint = validatedImportFingerprintRef.current;
-        if (!previewFingerprint) {
-          return Promise.reject(new Error('Validate the Compose source before importing it.'));
+        if (!importDraft || !previewFingerprint || (review && review.spec.projectName !== importProject)) {
+          throw new Error('Validate the Compose source before importing it.');
         }
-
-        const importPayload: ImportRequest = {
-          name: normalizedPayload.name,
-          description: normalizedPayload.description,
-          stackSource: normalizedPayload.stackSource,
-          spec: normalizedPayload.spec,
+        const data: ImportRequest = {
+          ...stack,
           previewFingerprint,
-          tagIds: normalizedPayload.tagIds,
           importKind: importDraft.importKind,
           importSensitiveEnvironmentAsSecrets:
+            !review &&
             !isNativeSwarmImport &&
             canImportSensitiveEnvironmentValuesRef.current &&
             importSensitiveEnvironmentAsSecretsRef.current,
+          ...(review && { acknowledgeAutomaticHostMembership: review.automaticHostMembership }),
         };
-        return importComposeProject({
+        return (review ? importPrivate : importComposeProject)({
           platformId: importPlatform,
           projectName: importProject,
-          data: importPayload,
+          data,
         });
       }
 
-      if (normalizedPayload.spec.$type === 'Host') throw new Error('Review the Host source before linking.');
-      if (update.files)
-        return createWithFiles({
-          data: { ...normalizedPayload, spec: { ...normalizedPayload.spec, files: files.map(fileForSave) } },
-        });
-      return createStack({ data: normalizedPayload });
+      if (spec.$type === 'Host') {
+        if (!review?.hostReviewId) throw new Error('Review the selected Host files before linking.');
+        return createWithFiles({ data: { ...stack, platformId, hostReviewId: review.hostReviewId } });
+      }
+      const data = { ...input, spec };
+      if (update.files) return createWithFiles({ data: { ...data, spec: { ...spec, files: files.map(fileForSave) } } });
+      return createStack({ data });
     },
     onUpdate: async () => {
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
@@ -668,12 +646,6 @@ export const StackForm = ({
     onRefresh: reconcile,
   });
 
-  const resolveImportConfirmation = useCallback((confirmed: boolean) => {
-    const resolver = importConfirmationResolver.current;
-    importConfirmationResolver.current = null;
-    setImportConfirmationOpen(false);
-    resolver?.(confirmed);
-  }, []);
   const confirmComposeImport = useCallback(
     async (payload: StackInput) => {
       if (!importPlatform || !importProject) return false;
@@ -682,20 +654,27 @@ export const StackForm = ({
       const host = createPayload.stackSource === StackSource.Host;
       if (
         host &&
-        (!hostReview || hostReview.platformId !== importPlatform || hostReview.spec.projectName !== importProject)
+        (!eligibleReview ||
+          eligibleReview.platformId !== importPlatform ||
+          eligibleReview.spec.projectName !== importProject)
       )
         return false;
+      const version = hostReviewVersion.current;
       const response = await (host ? reviewPrivate : validateComposeProjectImportDraft)({
         platformId: importPlatform,
         projectName: importProject,
         data: {
           name: createPayload.name,
           stackSource: createPayload.stackSource,
-          spec: host && hostReview ? hostReview.spec : createPayload.spec,
-          ...(host && hostReview?.automaticHostMembership && { automaticHostMembership: true }),
+          spec:
+            host && eligibleReview
+              ? eligibleReview.spec
+              : normalizeStackSpec(createPayload.spec, createPayload.stackSource),
+          ...(host && eligibleReview?.automaticHostMembership && { automaticHostMembership: true }),
           importKind: importDraft?.importKind,
         },
       });
+      if (host && version !== hostReviewVersion.current) return false;
       const validation = response.data;
       setImportValidation(validation);
       canImportSensitiveEnvironmentValuesRef.current = validation.canImportSensitiveEnvironmentValues;
@@ -712,7 +691,7 @@ export const StackForm = ({
       });
     },
     [
-      hostReview,
+      eligibleReview,
       reviewPrivate,
       importDraft?.importKind,
       importPlatform,
@@ -844,8 +823,6 @@ export const StackForm = ({
                       ? 'The stack source is fixed once chosen.'
                       : 'Select where the stack configuration is managed.',
                   required: true,
-                  // Host selection fields share this fieldset. Lock only the
-                  // source picker while the rest of the selection is editable.
                   disabled: !!currentStackSource && currentStackSource !== StackSource.Host,
                   validate: (v) => (!v ? 'Source is required' : null),
                   render: (val, set) => {
@@ -860,7 +837,10 @@ export const StackForm = ({
                                     label: 'Host files',
                                     description: !hostPlatform
                                       ? 'Choose a Linux Standalone platform first.'
-                                      : (discovery.issue?.title ?? 'Link existing Compose files on this Docker host.'),
+                                      : discovery.canLoadFile
+                                        ? 'Enter a Compose file path on the Docker host.'
+                                        : (discovery.issue?.title ??
+                                          'Link existing Compose files on this Docker host.'),
                                     disabled: !discovery.supported,
                                   },
                                 }
@@ -877,37 +857,8 @@ export const StackForm = ({
                             }))
                           }
                         />
-                        {(hostSetup || (!currentStackSource && discovery.diagnostic)) && (
-                          <HostDirectoriesPanel discovery={discovery} />
-                        )}
-                        {currentStackSource === StackSource.Host && currentPlatformId && hostRoots.length > 0 && (
-                          <HostSelectionField
-                            key={[currentPlatformId, importProject, ...hostRoots].join(':')}
-                            platformId={currentPlatformId}
-                            roots={hostRoots}
-                            directories={discovery.managed}
-                            imageRoots={discovery.eligible.filter((root) => root.canDeploy).map((root) => root.id)}
-                            importProject={isComposeImport ? importProject : undefined}
-                            initialSelection={
-                              importSelection && hostRoots.includes(importSelection.rootId)
-                                ? importSelection
-                                : undefined
-                            }
-                            onImport={
-                              !isComposeImport
-                                ? (spec) => {
-                                    // Only identifiers enter the URL. The actual selection stays in memory.
-                                    setSelectedImport({ platformId: currentPlatformId, spec, hostReviewId: '' });
-                                    setSearchParams({
-                                      importPlatform: currentPlatformId,
-                                      importProject: spec.projectName,
-                                      importKind: StackImportKind.ComposeProject,
-                                    });
-                                  }
-                                : undefined
-                            }
-                            onReview={onHostReview}
-                          />
+                        {((hostSetup && !discovery.canLoadFile) || (!currentStackSource && discovery.diagnostic)) && (
+                          <HostRootsNotice discovery={discovery} />
                         )}
                       </div>
                     );
@@ -1231,109 +1182,32 @@ export const StackForm = ({
                 ]
               : []),
 
-          ...(currentStackSource && currentStackSource !== StackSource.Host
-            ? [
-                defineField<StackInput, 'spec.registryId'>({
-                  key: 'spec.registryId',
-                  navigation: { icon: CitadelIcons.Registry },
-                  label: 'Container Registry',
-                  required: requiresImageRegistry,
-                  validate: (value) =>
-                    requiresImageRegistry && !value
-                      ? 'Select a container registry to enable image update notifications or automatic updates.'
-                      : null,
-                  inlineDescription: true,
-                  description: 'Used to pull private images and check for updates.',
-                  render: (val, set) => {
-                    return (
-                      <ResourceSelectorField
-                        sourceType={LookupResourceType.Stack}
-                        targetType={LookupResourceType.Registry}
-                        sourceResourceId={id}
-                        selected={val}
-                        onSelect={(v: any) =>
-                          set((prev) => ({
-                            spec: {
-                              ...prev.spec!,
-                              registryId: v?.id ?? null,
-                            },
-                          }))
-                        }
-                        placeholder="Select Container Registry"
-                      />
-                    );
-                  },
-                }),
-                defineField<StackInput, 'spec.buildImageBindings'>({
-                  key: 'spec.buildImageBindings',
-                  id: 'build_image_bindings',
-                  navigation: { icon: CitadelIcons.Build },
-                  label: 'Build Images',
-                  inlineDescription: true,
-                  description: 'Use the latest successful build as a Compose service’s image.',
-                  validate: validateStackBuildImageBindings,
-                  render: (value, set) => (
-                    <StackBuildImageBindingsField
-                      value={value}
-                      projects={buildProjects}
-                      isLoading={buildProjectsLoading}
-                      disabled={disabled}
-                      automatedOperationsEnabled={automatedOperationsEnabled}
-                      duplicating={!!duplicateFrom}
-                      onChange={(buildImageBindings) =>
-                        set((prev) => ({
-                          spec: {
-                            ...prev.spec!,
-                            buildImageBindings,
-                          },
-                        }))
-                      }
-                    />
-                  ),
-                }),
-                defineField<StackInput, 'spec.updateBehavior'>({
-                  key: 'spec.updateBehavior',
-                  navigation: { icon: CitadelIcons.Updates, enabled: updatesEnabled },
-                  label: 'Auto Update',
-                  inlineDescription: currentStackSource !== StackSource.Git,
-                  description:
-                    currentStackSource === StackSource.Git
-                      ? 'Choose how to handle changes to the tracked Git source. Git stacks do not check image tags.'
-                      : 'Choose how to handle newer registry images for this stack.',
-                  render: (value, set) => {
-                    return (
-                      <div className="flex flex-col gap-2">
-                        <ItemSelector
-                          collection={licensedUpdateBehaviors}
-                          value={value}
-                          disabled={disabled || !!duplicateFrom}
-                          onChange={(updateBehavior: StackUpdateBehavior) => {
-                            set((prev) => ({
-                              spec: {
-                                ...prev.spec!,
-                                updateBehavior: updateBehavior,
-                              },
-                            }));
-                          }}
-                        />
-                      </div>
-                    );
-                  },
-                }),
-              ]
+          ...(host ? [host.files] : []),
+          ...(showSettings
+            ? imageAndUpdateFields(
+                host?.imageOptions ?? {
+                  host: false,
+                  stackId: id,
+                  disabled,
+                  git: currentStackSource === StackSource.Git,
+                  swarm: isSwarmStack,
+                  updatesEnabled,
+                  automaticUpdatesEnabled,
+                  automated: automatedOperationsEnabled,
+                  duplicating: !!duplicateFrom,
+                },
+              )
             : []),
+          ...(host?.review ?? []),
         ],
       }),
-      ...(currentStackSource && currentStackSource !== StackSource.Host
+      ...(showSettings
         ? {
             Advanced: defineSection<StackInput>({
               title: 'Advanced',
               items: [
-                defineGroupField<StackInput>({
-                  id: 'compose-settings',
-                  navigation: { icon: Folder },
-                  label: 'Compose Settings',
-                  items: [
+                composeSettings(
+                  host?.settings ?? [
                     defineField<StackInput, 'spec.envFilePath'>({
                       key: 'spec.envFilePath',
                       label: 'Generated env file path',
@@ -1346,7 +1220,7 @@ export const StackForm = ({
                             set((prev) => ({
                               spec: {
                                 ...prev.spec!,
-                                $type: specTypeForSource(currentStackSource),
+                                $type: currentStackSource,
                                 envFilePath: v || null,
                               } as StackSpec,
                             }))
@@ -1357,31 +1231,9 @@ export const StackForm = ({
                         />
                       ),
                     }),
-                    defineField<StackInput, 'spec.projectName'>({
-                      key: 'spec.projectName',
-                      label: 'Project name',
-                      inlineDescription: true,
-                      description: 'Override the default Compose project name.',
-                      disabled: isComposeImport,
-                      render: (value, set) => (
-                        <FieldInput
-                          value={value}
-                          onChange={(v) =>
-                            set((prev) => ({
-                              spec: {
-                                ...prev.spec!,
-                                projectName: v || null,
-                              },
-                            }))
-                          }
-                          id="spec.projectName"
-                          className="scroll-mt-24"
-                          placeholder="Optional project name"
-                        />
-                      ),
-                    }),
+                    projectNameField(isComposeImport),
                   ],
-                }),
+                ),
                 ...(currentStackSource === StackSource.Git
                   ? [
                       defineGroupField<StackInput>({
@@ -1392,28 +1244,7 @@ export const StackForm = ({
                         description:
                           'Advanced path controls for monorepos. Defaults work for most stacks when compose files live beside their assets.',
                         items: [
-                          defineField<StackInput, 'spec.workingDirectory'>({
-                            key: 'spec.workingDirectory',
-                            label: 'Working Directory',
-                            description:
-                              'Repository path used as the Docker Compose project directory. Defaults to the first compose file folder.',
-                            validate: (v) => validateGitPath(v),
-                            render: (value, set) => (
-                              <FieldInput
-                                value={value}
-                                onChange={(v) =>
-                                  set((prev) => ({
-                                    spec: {
-                                      ...(prev.spec as any),
-                                      $type: 'Git',
-                                      workingDirectory: v ? normalizeGitPath(v) : null,
-                                    } as any,
-                                  }))
-                                }
-                                placeholder="e.g. stacks/mystack"
-                              />
-                            ),
-                          }),
+                          workingDirectoryField(),
                           defineField<StackInput, 'spec.watchPaths'>({
                             key: 'spec.watchPaths',
                             label: 'Watch Paths',
@@ -1481,6 +1312,7 @@ export const StackForm = ({
                   : []),
                 ...(!isSwarmStack
                   ? deploymentFields({
+                      host: !!host,
                       draftPolicy: update.driftPolicy,
                       originalPolicy: original.driftPolicy,
                       isComposeImport,
@@ -1496,21 +1328,16 @@ export const StackForm = ({
     }),
     [
       duplicateFrom,
-      importProject,
       disabled,
       mode,
       id,
       currentStackSource,
-      currentPlatformId,
       discovery,
       hostPlatform,
       showHostOption,
       hostSetup,
-      hostRoots,
-      onHostReview,
-      importSelection,
-      setSearchParams,
-      requiresImageRegistry,
+      showSettings,
+      host,
       updatesEnabled,
       currentGitRepoId,
       currentGitBranch,
@@ -1528,10 +1355,8 @@ export const StackForm = ({
       refreshGitComposeDiscovery,
       original.spec,
       gitRefs,
-      buildProjects,
-      buildProjectsLoading,
       automatedOperationsEnabled,
-      licensedUpdateBehaviors,
+      automaticUpdatesEnabled,
       operationalGuardrailsEnabled,
       selectedBranchRef?.resolvedCommitSha,
       deployedCommit,
@@ -1705,10 +1530,7 @@ export const StackForm = ({
         pending={isPending || isSwarmPreflightPending}
         disabled={disabled}
         saveDisabled={
-          (currentStackSource === StackSource.Host &&
-            (!hostReview ||
-              hostReview.platformId !== currentPlatformId ||
-              !hostRoots.includes(hostReview.spec.rootId))) ||
+          (currentStackSource === StackSource.Host && !eligibleReview) ||
           incomplete.length > 0 ||
           conflict ||
           (!!update.files && (!!fileError || !!loadingFiles)) ||

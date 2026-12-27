@@ -5113,6 +5113,16 @@ CREATE TABLE hoststacklinks (
     membershiprevision bigint NOT NULL DEFAULT 0,
     scansequence bigint NOT NULL DEFAULT 0,
     confirmedreleaseid uuid REFERENCES stackreleases(id) ON DELETE SET NULL,
+    desiredselection jsonb NOT NULL,
+    selectionrevision bigint NOT NULL DEFAULT 0 CHECK (selectionrevision >= 0),
+    evidencerevision bigint NOT NULL DEFAULT 0 CHECK (evidencerevision >= 0),
+    importmapping text NOT NULL,
+    sealedgraph text,
+    sealedapplied text,
+    lastempty timestamptz,
+    continuitylost boolean NOT NULL DEFAULT true,
+    requiresreview boolean NOT NULL DEFAULT false,
+    UNIQUE (generation, stackid),
     UNIQUE (daemonid, project),
     UNIQUE (daemonid, treeidentity),
     UNIQUE (generation, daemonid)
@@ -5128,6 +5138,9 @@ CREATE TABLE hoststackdecisions (
     approvedat timestamptz NOT NULL DEFAULT now(),
     sealedscope text NOT NULL,
     revokedat timestamptz,
+    decisionid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
+    pendingactivation boolean NOT NULL DEFAULT false CHECK (NOT pendingactivation OR kind='Automatic'),
+    observedcontinuity bytea CHECK(kind='Automatic' AND octet_length(observedcontinuity)=32 OR observedcontinuity IS NULL),
     PRIMARY KEY (generation,kind,revision)
 );
 CREATE UNIQUE INDEX hoststackdecisions_current ON hoststackdecisions(generation,kind)
@@ -5144,6 +5157,8 @@ CREATE TABLE hoststackmembers (
     sealedevidence text NOT NULL,
     retiredat timestamptz,
     suspended boolean NOT NULL DEFAULT true,
+    memberid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
+    interrupted boolean NOT NULL DEFAULT false,
     PRIMARY KEY (generation,containerid),
     FOREIGN KEY (generation,daemonid) REFERENCES hoststacklinks(generation,daemonid) ON DELETE CASCADE,
     CHECK ((proof = 'Automatic') = (grantrevision IS NOT NULL))
@@ -5159,7 +5174,10 @@ CREATE TABLE hoststackreviews (
     credentialid uuid NOT NULL,
     platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
     generation uuid REFERENCES hoststacklinks(generation) ON DELETE CASCADE,
-    purpose text NOT NULL CHECK (purpose IN ('Link','Import','Relink','Automatic','Deployment','Save','Apply','Rollback')),
+    purpose text NOT NULL CHECK (purpose IN
+        ('Link','Import','Relink','Selection','Mapping','DataIdentity','ResolveSave','ResolveAttempt','Members','Automatic','Deployment','Open','Save','Apply','Rollback')),
+    issuedat timestamptz NOT NULL DEFAULT now(),
+    CHECK (expiresat>issuedat AND expiresat<=issuedat+interval '5 minutes'),
     expiresat timestamptz NOT NULL,
     sealedevidence text NOT NULL,
     CHECK ((generation IS NULL) = (purpose IN ('Link','Import')))
@@ -5172,7 +5190,7 @@ CREATE TABLE hoststackattempts (
     operationkey uuid NOT NULL,
     actorid uuid NOT NULL,
     credentialid uuid NOT NULL,
-    purpose text NOT NULL CHECK (purpose IN ('Save','Apply','Rollback')),
+    purpose text NOT NULL CHECK (purpose IN ('Apply','Rollback','Save','State')),
     claimfence uuid NOT NULL,
     grantrevision bigint NOT NULL,
     deploymentrevision bigint NOT NULL,
@@ -5185,6 +5203,26 @@ CREATE TABLE hoststackattempts (
     verification text CHECK (verification IN ('Verified','Partial','Conflict','Unknown')),
     decision text CHECK (decision IN ('Rejected','Confirmed','Unconfirmed','Failed')),
     reason text,
+    observedids text[] CHECK (cardinality(observedids)<=512),
+    executorboot uuid,
+    executor text CHECK(executor IN ('Local','Agent','EdgeAgent')),
+    membercursor integer NOT NULL DEFAULT 0 CHECK (membercursor BETWEEN 0 AND 512),
+    CHECK (purpose='State' OR membercursor=0),
+    CHECK (purpose<>'State' OR decision IS DISTINCT FROM 'Confirmed'),
+    planid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
+    permitid uuid UNIQUE,
+    permitexpiresat timestamptz,
+    permitusedat timestamptz,
+    recovery text CHECK (recovery IN ('Pending','Blocked','Reconciled')),
+    savestate text CHECK (savestate IN ('Prepared','Replacing','Saved','Conflict','Unknown')),
+    sealedjournal text,
+    CHECK ((permitid IS NULL) = (permitexpiresat IS NULL)),
+    CHECK (permitusedat IS NULL OR (permitid IS NOT NULL AND permitusedat < permitexpiresat)),
+    CHECK (purpose='Save' OR savestate IS NULL),
+    CHECK (purpose<>'Save' OR (commandoutcome IS NULL AND decision IS DISTINCT FROM 'Confirmed')),
+    CHECK (settledat IS NULL OR (recovery IS DISTINCT FROM 'Pending' AND recovery IS DISTINCT FROM 'Blocked'
+        AND COALESCE(savestate,'') NOT IN ('Prepared','Replacing','Unknown'))),
+    UNIQUE (generation,id),
     UNIQUE (generation,operationkey),
     CHECK (decision IS DISTINCT FROM 'Confirmed' OR
         (dispatchedat IS NOT NULL AND settledat IS NOT NULL AND
@@ -5237,41 +5275,6 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
-CREATE TRIGGER guard_host_stack_container BEFORE INSERT OR UPDATE ON containers
-    FOR EACH ROW WHEN (NEW.stackid IS NOT NULL) EXECUTE FUNCTION guard_host_stack_container();
-
--- Created remains the import descriptor. Editing a selection never mutates
--- it, nor does an old Stack status confer a confirmed Host release.
-ALTER TABLE hoststacklinks
-    ADD COLUMN desiredselection jsonb,
-    ADD COLUMN selectionrevision bigint NOT NULL DEFAULT 0 CHECK (selectionrevision >= 0),
-    ADD COLUMN evidencerevision bigint NOT NULL DEFAULT 0 CHECK (evidencerevision >= 0),
-    ADD COLUMN importmapping text,
-    ADD COLUMN sealedgraph text,
-    ADD COLUMN sealedapplied text,
-    ADD COLUMN lastempty timestamptz,
-    ADD COLUMN continuitylost boolean NOT NULL DEFAULT true,
-    ADD COLUMN requiresreview boolean NOT NULL DEFAULT false,
-    ADD UNIQUE (generation, stackid);
-UPDATE hoststacklinks l SET desiredselection=r.spec, importmapping=l.mappingrevision
-    FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid AND r.stackid=s.id
-    WHERE s.id=l.stackid AND l.platformid=r.platformid AND s.stacksource='Host' AND r.status='Created';
-ALTER TABLE hoststacklinks ALTER COLUMN desiredselection SET NOT NULL,
-    ALTER COLUMN importmapping SET NOT NULL;
-
-ALTER TABLE hoststackdecisions ADD COLUMN decisionid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
-    ADD COLUMN pendingactivation boolean NOT NULL DEFAULT false CHECK (NOT pendingactivation OR kind='Automatic'),
-    ADD COLUMN observedcontinuity bytea CHECK(kind='Automatic' AND octet_length(observedcontinuity)=32 OR observedcontinuity IS NULL);
-ALTER TABLE hoststackmembers ADD COLUMN memberid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
-    ADD COLUMN interrupted boolean NOT NULL DEFAULT false;
--- A five-minute handle from the previous review format must not acquire
--- authority through an upgrade. It contains no persistent user changes.
-DELETE FROM hoststackreviews;
-ALTER TABLE hoststackreviews ADD COLUMN issuedat timestamptz NOT NULL DEFAULT now(),
-    ADD CHECK (expiresat>issuedat AND expiresat<=issuedat+interval '5 minutes'),
-    DROP CONSTRAINT hoststackreviews_purpose_check,
-    ADD CONSTRAINT hoststackreviews_purpose_check CHECK (purpose IN
-        ('Link','Import','Relink','Selection','Mapping','DataIdentity','ResolveSave','ResolveAttempt','Members','Automatic','Deployment','Open','Save','Apply','Rollback'));
 
 -- Observations and persistent vetoes never occupy an approved slot or
 -- establish access. Several IDs may overlap during Compose recreation.
@@ -5287,33 +5290,9 @@ CREATE TABLE hoststackholds (
     UNIQUE NULLS NOT DISTINCT (generation,service,replica,containerid,reason)
 );
 
-ALTER TABLE hoststackattempts
-    DROP CONSTRAINT hoststackattempts_purpose_check,
-    ADD CONSTRAINT hoststackattempts_purpose_check CHECK (purpose IN ('Apply','Rollback','Save','State')),
-    ADD COLUMN observedids text[] CHECK (cardinality(observedids)<=512),
-    ADD COLUMN executorboot uuid,
-    ADD COLUMN executor text CHECK(executor IN ('Local','Agent','EdgeAgent')),
-    ADD COLUMN membercursor integer NOT NULL DEFAULT 0 CHECK (membercursor BETWEEN 0 AND 512),
-    ADD CHECK (purpose='State' OR membercursor=0),
-    ADD CHECK (purpose<>'State' OR decision IS DISTINCT FROM 'Confirmed'),
-    ADD COLUMN planid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
-    ADD COLUMN permitid uuid UNIQUE,
-    ADD COLUMN permitexpiresat timestamptz,
-    ADD COLUMN permitusedat timestamptz,
-    ADD COLUMN recovery text CHECK (recovery IN ('Pending','Blocked','Reconciled')),
-    ADD COLUMN savestate text CHECK (savestate IN ('Prepared','Replacing','Saved','Conflict','Unknown')),
-    ADD COLUMN sealedjournal text,
-    ADD CHECK ((permitid IS NULL) = (permitexpiresat IS NULL)),
-    ADD CHECK (permitusedat IS NULL OR (permitid IS NOT NULL AND permitusedat < permitexpiresat)),
-    ADD CHECK (purpose='Save' OR savestate IS NULL),
-    ADD CHECK (purpose<>'Save' OR (commandoutcome IS NULL AND decision IS DISTINCT FROM 'Confirmed')),
-    ADD CHECK (settledat IS NULL OR (recovery IS DISTINCT FROM 'Pending' AND recovery IS DISTINCT FROM 'Blocked'
-        AND COALESCE(savestate,'') NOT IN ('Prepared','Replacing','Unknown')));
-
 -- StackRelease.source retains its Git-only format. Only an independently
 -- verified attempt can supply new Host release inputs.
 ALTER TABLE stackreleases ADD UNIQUE (stackid,id);
-ALTER TABLE hoststackattempts ADD UNIQUE (generation,id);
 CREATE TABLE hoststacksnapshots (
     releaseid uuid PRIMARY KEY,
     stackid uuid NOT NULL,
@@ -5396,7 +5375,6 @@ END $$;
 
 -- Only an association or an identity change can attach a row. Lifecycle
 -- deltas on an existing row must stay independent of the parent tables.
-DROP TRIGGER guard_host_stack_container ON containers;
 CREATE TRIGGER guard_host_stack_container BEFORE INSERT OR UPDATE OF
     stackid, platformid, stack, dockercontainerid, composeservicename, composereplicanumber,
     dockernodeid, deploymentid, issystem, isswarmtask, hascitadelownershiplabels ON containers
@@ -5522,14 +5500,21 @@ CREATE TRIGGER observe_host_turnover AFTER INSERT OR DELETE OR UPDATE OF
     platformid,stack,dockercontainerid,projectionstalesince,projectionstalereason ON containers
     FOR EACH ROW EXECUTE FUNCTION observe_host_turnover();
 
--- Only explicit administrative approval grants live read-only discovery.
-CREATE TABLE hoststackdirectories (
+-- A direct file selection belongs to one administrator until the link transaction
+-- consumes it. Linked mappings live and die with that one Host Stack.
+CREATE TABLE hoststackprojectpaths (
     id uuid PRIMARY KEY,
     platformid uuid NOT NULL REFERENCES platforms(id) ON DELETE CASCADE,
     daemonid text NOT NULL CHECK (daemonid <> ''),
-    rootid text NOT NULL CHECK (rootid ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'),
-    hostpath text NOT NULL CHECK (left(hostpath,1)='/' AND octet_length(hostpath) BETWEEN 2 AND 1025),
-    directoryidentity text NOT NULL CHECK (directoryidentity <> ''),
-    UNIQUE (platformid, daemonid, rootid),
-    UNIQUE (platformid, daemonid, hostpath)
+    stackid uuid UNIQUE REFERENCES hoststacklinks(stackid) ON DELETE CASCADE,
+    actorid uuid,
+    credentialid uuid,
+    sessionid uuid,
+    expiresat timestamptz,
+    directory jsonb NOT NULL CHECK (jsonb_typeof(directory)='object'),
+    CHECK ((stackid IS NULL AND actorid IS NOT NULL AND credentialid IS NOT NULL
+            AND sessionid IS NOT NULL AND expiresat IS NOT NULL)
+        OR (stackid IS NOT NULL AND actorid IS NULL AND credentialid IS NULL
+            AND sessionid IS NULL AND expiresat IS NULL))
 );
+CREATE INDEX hoststackprojectpaths_expiry ON hoststackprojectpaths(expiresat) WHERE stackid IS NULL;

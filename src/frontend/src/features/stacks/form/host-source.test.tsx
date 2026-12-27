@@ -1,9 +1,11 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { HostEnvironment, type StackView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { HostSelectionField, HostSourcePanel, type LinkReview } from './host-source';
+import { HostSourcePanel } from './host-source';
+import { StackActions } from './actions';
+import { HostSelectionField, type LinkReview } from './host-selection';
 
 vi.mock('@/lib/monaco', () => ({
   MonacoEditor: ({
@@ -36,6 +38,70 @@ const project = {
   destroyBeforeDeploy: false,
 };
 
+it('requires complete inputs and explicit mount approval on the loaded path and invalidates on edits', async () => {
+  const review = vi.fn();
+  const calls: unknown[] = [];
+  let present = false;
+  server.use(
+    http.post('*/api/v1/platforms/local/host-stack-file', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({
+        selection: project,
+        canRender: false,
+        needsName: false,
+        services: ['web', 'db'],
+        files: [
+          { role: 'compose', path: 'compose.yaml', present: true, optional: false, readOnly: true },
+          { role: 'env_file', path: 'db.env', present, optional: false, readOnly: true },
+          { role: 'project', path: '.env', present: false, optional: true, readOnly: true },
+          { role: 'label_file', path: 'site.labels', present: true, optional: true, readOnly: true },
+          { role: 'configs', path: 'app.conf', present: true, optional: false, readOnly: true },
+          { role: 'secrets', path: 'fixture.key', present: true, optional: false, readOnly: true },
+          { role: 'bind', path: 'data', present: true, optional: false, readOnly: false },
+        ],
+      });
+    }),
+    http.post('*/api/v1/platforms/local/host-stack-projects', () =>
+      HttpResponse.json({ linkReviewId: 'ok', incomplete: false, candidates: [], binds: [] }),
+    ),
+  );
+  const { user } = renderCitadel(
+    <HostSelectionField platformId="local" roots={['apps']} canLoadFile onReview={review} />,
+  );
+  const input = screen.getByLabelText('Compose file on host');
+  const path = '/opt/photos/compose.yaml';
+  await user.type(input, path + '{Enter}');
+  expect(await screen.findByText('Missing')).toBeVisible();
+  expect(screen.getByText('Protected')).toBeVisible();
+  expect(screen.getByText('Service labels · Optional')).toBeVisible();
+  expect(screen.getByText('Optional · absent')).toBeVisible();
+  expect(screen.getByText('2 services')).toBeVisible();
+  expect(screen.getByText('app.conf')).toBeVisible();
+  const submit = () => screen.getByRole('button', { name: 'Review selection' });
+  expect(screen.queryByRole('button', { name: 'Review selection' })).toBeNull();
+  present = true;
+  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  const approval = await screen.findByRole('checkbox', { name: /Allow the listed mounts/ });
+  expect(submit()).toBeDisabled();
+  await user.click(approval);
+  await user.click(submit());
+  await screen.findByText('Ready to link');
+  expect(review).toHaveBeenCalledWith(expect.objectContaining({ hostReviewId: 'ok', fromFile: true }));
+  expect(calls[0]).toMatchObject({ path, additionalComposePaths: [], profiles: [], envMode: 'Default' });
+  expect(screen.getByRole('heading', { name: 'Advanced' })).toBeVisible();
+  await user.type(screen.getByLabelText('Profiles'), 'debug');
+  expect(review).toHaveBeenLastCalledWith(null);
+  expect(screen.queryByText('db.env')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  expect(await screen.findByRole('checkbox', { name: /Allow the listed mounts/ })).not.toBeChecked();
+  expect(calls[2]).toMatchObject({ profiles: ['debug'] });
+  await user.clear(input);
+  expect(screen.getByLabelText('Profiles')).toHaveValue('');
+  expect(screen.queryByText('db.env')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Browse shared directories' }));
+  expect(screen.getByRole('button', { name: 'Find projects' })).toBeVisible();
+});
+
 it('binds a one-use review to the selection and clears it after an edit', async () => {
   const review: { current: LinkReview | null } = { current: null };
   const calls: unknown[] = [];
@@ -59,13 +125,12 @@ it('binds a one-use review to the selection and clears it after an edit', async 
     <HostSelectionField
       platformId="local"
       roots={['apps']}
-      directories={[{ id: 'approval', rootId: 'apps', path: '/opt/stacks' }]}
       onReview={(value) => {
         review.current = value;
       }}
     />,
   );
-  expect(screen.getByText('/opt/stacks')).toBeVisible();
+  expect(screen.getByText('apps')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Find projects' }));
   await user.click(await screen.findByRole('button', { name: /photos/ }));
   await user.click(screen.getByRole('button', { name: 'Review selection' }));
@@ -280,6 +345,9 @@ it('reviews the exact replacement selection without allowing a project switch', 
   expect(screen.getByRole('button', { name: 'Open compose.yaml' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: 'Change selection' }));
   expect(screen.queryByLabelText('Compose project name')).not.toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: 'Auto Update' })).toBeDisabled();
+  expect(screen.getByRole('combobox', { name: 'Mode' })).toBeDisabled();
+  expect(screen.getByRole('switch', { name: 'Destroy' })).toBeDisabled();
   const files = screen.getByLabelText('Compose files in order, one path per line');
   await user.type(files, '{enter}prod.yml');
   expect(screen.getByRole('button', { name: 'Confirm selection' })).toBeDisabled();
@@ -508,9 +576,44 @@ it('revokes only the chosen offline decision without a source read', async () =>
   expect(revoke).toHaveBeenCalledTimes(1);
 });
 
+it('uses the Stack confirmation and sends just the approved Stack ID for state changes', async () => {
+  const stack = {
+    id: 's1',
+    name: 'photos',
+    stackSource: 'Host',
+    platformType: 'Docker',
+    status: 'Created',
+    capabilities: { canExecute: true, canDelete: false },
+  } as StackView;
+  const changes = vi.fn();
+  server.use(
+    http.post('*/api/v1/stacks/restart', async ({ request }) => {
+      changes(await request.json());
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const { user } = renderCitadel(
+    <>
+      <StackActions.restart resource={stack} />
+      <StackActions.delete resource={stack} />
+      <StackActions.deployToggle resource={stack} />
+    </>,
+  );
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review deployment' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Restart' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/approved container IDs/)).toBeVisible();
+  expect(changes).not.toHaveBeenCalled();
+  await user.type(dialog.getByRole('textbox'), 'photos');
+  await user.click(dialog.getByRole('button', { name: 'Restart' }));
+  await waitFor(() => expect(changes).toHaveBeenCalledExactlyOnceWith(['s1']));
+});
+
 it('requires a separate deployment acknowledgement and never caches the private review', async () => {
   const stack = {
     id: 's1',
+    stackSource: 'Host',
     rowVersion: 2,
     capabilities: { canApply: true },
     stackUpdateState: { $type: 'Host', deploymentAuthorized: true, automaticMembership: false, pendingCount: 0 },
@@ -528,7 +631,7 @@ it('requires a separate deployment acknowledgement and never caches the private 
       return HttpResponse.json([{ hostDecision: 'Confirmed' }]);
     }),
   );
-  const { user, queryClient } = renderCitadel(<HostSourcePanel stack={stack} />);
+  const { user, queryClient } = renderCitadel(<StackActions.deployToggle resource={stack} />);
   await user.click(screen.getByRole('button', { name: 'Review deployment' }));
   const confirm = await screen.findByRole('button', { name: 'Confirm deployment' });
   expect(confirm).toBeDisabled();
@@ -749,7 +852,80 @@ it('defaults to Strict on import and binds Automatic consent to one root and pro
   expect(review.current).toBeNull();
   await user.click(select);
   expect(review.current?.automaticHostMembership).toBe(true);
+  await user.type(screen.getByLabelText('Project directory'), '-archive');
+  expect(review.current).toBeNull();
+  expect(automatic).not.toBeChecked();
+  expect(screen.getByLabelText(/Compose files in order/)).toHaveValue('');
+  expect(select).toBeDisabled();
+  await user.click(project);
+  await user.click(automatic);
   await user.click(project);
   expect(review.current).toBeNull();
   expect(automatic).not.toBeChecked();
+});
+
+it('reloads a private path on import without duplicating overrides or reusing the old approval', async () => {
+  const review = vi.fn();
+  const path = '/opt/photos/compose.yaml';
+  const selection = {
+    ...project,
+    rootId: 'old',
+    envMode: HostEnvironment.Explicit,
+    envFilePaths: ['site.env'],
+    composePaths: ['compose.yaml', 'override.yml'],
+    profiles: ['archive'],
+  };
+  const calls: unknown[] = [];
+  server.use(
+    http.post('*/api/v1/platforms/local/host-stack-file', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({
+        selection: { ...selection, rootId: 'fresh' },
+        services: ['web'],
+        files: [],
+        needsName: false,
+        canRender: true,
+      });
+    }),
+  );
+  const { user } = renderCitadel(
+    <HostSelectionField
+      platformId="local"
+      roots={[]}
+      canLoadFile
+      initialSelection={selection}
+      initialPath={path}
+      importProject="photos"
+      onReview={review}
+    />,
+  );
+  expect(screen.getByLabelText('Compose file on host')).toHaveValue(path);
+  expect(screen.queryByRole('button', { name: 'Use selection' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  await user.click(await screen.findByRole('button', { name: 'Use selection' }));
+  expect(calls).toEqual([
+    {
+      path,
+      projectName: 'photos',
+      additionalComposePaths: ['override.yml'],
+      envMode: 'Explicit',
+      envFilePaths: ['site.env'],
+      profiles: ['archive'],
+    },
+  ]);
+  expect(review).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      fromFile: true,
+      automaticHostMembership: false,
+      spec: expect.objectContaining({ rootId: 'fresh' }),
+    }),
+  );
+  expect(JSON.stringify(localStorage)).not.toContain(path);
+  const automatic = { name: /Enable Automatic membership on import/ };
+  await user.click(screen.getByRole('checkbox', automatic));
+  await user.click(screen.getByRole('button', { name: 'Use selection' }));
+  expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ automaticHostMembership: true }));
+  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  expect(await screen.findByRole('checkbox', automatic)).not.toBeChecked();
+  expect(review).toHaveBeenLastCalledWith(null);
 });

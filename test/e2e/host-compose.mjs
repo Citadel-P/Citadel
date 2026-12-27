@@ -85,6 +85,7 @@ const services = async () => {
 const choose = async () => {
   await select('Select a value...');
   await select('Host files');
+  await click('Browse shared directories');
   await click('Find projects');
   await select('photos');
 };

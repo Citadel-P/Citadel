@@ -24,6 +24,7 @@ pub struct SourceCaller {
 pub enum SourceAction {
     Discover,
     Link,
+    Project(Uuid),
     Review(Uuid),
     Change(Uuid),
     Reveal(Uuid),
@@ -491,6 +492,14 @@ pub trait HostRuntime: Send + Sync {
         baseline: Capture,
         cancel: CancellationToken,
     ) -> SourceResult<'a, SourceState>;
+    fn preview_file<'a>(
+        &'a self,
+        _target: &'a Target,
+        _request: super::PreviewFile,
+        _cancel: CancellationToken,
+    ) -> SourceResult<'a, super::FilePreview> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
     fn root_details<'a>(
         &'a self,
         target: &'a Target,
@@ -502,7 +511,6 @@ pub trait HostRuntime: Send + Sync {
                 .await?
                 .into_iter()
                 .map(|id| super::HostRoot {
-                    identity: None,
                     id,
                     can_render: false,
                     writable: false,
@@ -531,16 +539,14 @@ pub trait HostRuntime: Send + Sync {
 }
 
 pub trait HostRepository: Send + Sync {
-    fn change_directory(
+    fn stage_project(
         &self,
         _caller: SourceCaller,
         _target: Target,
         _directory: super::HostDirectory,
-        _remove: bool,
     ) -> SourceResult<'_, ()> {
         Box::pin(async { Err(StackError::Forbidden) })
     }
-
     fn claim_control(
         &self,
         _caller: SourceCaller,

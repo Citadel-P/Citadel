@@ -11,6 +11,7 @@ export type CapabilityKey =
   | 'canRead'
   | 'canWrite'
   | 'canExecute'
+  | 'canDelete'
   | 'canApply'
   | 'canInspect'
   | 'canBrowse'

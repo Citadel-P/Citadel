@@ -165,7 +165,7 @@ async fn clean_install_restart_and_checksum_enforcement() {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_TEST_DATABASE_URL with CREATE DATABASE permission"]
-async fn host_lifecycle_upgrade_preserves_the_created_descriptor_and_legacy_evidence() {
+async fn host_stacks_install_on_0004_with_link_and_recovery_guards() {
     let database = parity::Database::create().await;
     let mut connection = PgConnection::connect(&database.url).await.unwrap();
     for sql in [
@@ -187,15 +187,18 @@ async fn host_lifecycle_upgrade_preserves_the_created_descriptor_and_legacy_evid
             VALUES(host,'Files',actor,'Host','{}','{}',created);
             INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version)
             VALUES(created,actor,host,'{"$type":"Host","ProjectName":"photos"}',host,'Created','1');
-            INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,sourcestate,sourcesequence)
-            VALUES(host,uuidv7(),host,'daemon','photos','project','whole-root','original-ciphertext','Changed',32);
+            INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,sourcestate,sourcesequence,desiredselection,importmapping)
+            VALUES(host,uuidv7(),host,'daemon','photos','project','whole-root','original-ciphertext','Changed',32,
+                (SELECT spec FROM stackreleases WHERE id=created),'whole-root');
         END $$;
         "#,
-        include_str!("../generated/0006_host_stack_lifecycle.sql"),
-        include_str!("../generated/0007_host_stack_observations.sql"),
     ] {
         sqlx::raw_sql(sql).execute(&mut connection).await.unwrap();
     }
+    let paths: (bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('hoststackprojectpaths') IS NOT NULL, to_regclass('hoststackwatches') IS NOT NULL",
+    ).fetch_one(&mut connection).await.unwrap();
+    assert_eq!(paths, (true, true));
     let preserved: bool = sqlx::query_scalar(
         "SELECT l.desiredselection=r.spec AND l.selectionrevision=0 AND l.sealedgraph IS NULL
            AND l.mappingrevision='whole-root' AND l.importmapping=l.mappingrevision

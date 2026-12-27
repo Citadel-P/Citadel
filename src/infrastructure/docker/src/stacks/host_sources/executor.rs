@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Read {
+    PreviewFile(PreviewFile),
     Inventory(HostSpec),
     Admit {
         snapshot: Box<Capture>,
@@ -55,6 +56,7 @@ pub enum Read {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Reply {
+    FilePreview(FilePreview),
     Inventory(HostProject),
     Admitted,
     CheckedMembers(Vec<super::control::MemberDecision>),
@@ -117,7 +119,7 @@ fn capture(
 ) -> Result<Reply, StackError> {
     let root = roots.get(&selection.root_id)?;
     let mut source = root.capture(&selection, link, token)?;
-    let host = root.host_path.join(&selection.project_directory);
+    let host = root.host_project(&selection.project_directory);
     let handle = tokio::runtime::Handle::try_current().map_err(|_| unavailable())?;
     if let Some(output) = rendered {
         let (_, model, values) = handle
@@ -176,10 +178,7 @@ impl HostExecutor {
         request: Read,
         cancel: CancellationToken,
     ) -> Result<Reply, StackError> {
-        if !matches!(request, Read::Roots) && self.directories.iter().any(|d| d.identity.is_none())
-        {
-            return Err(StackError::Forbidden);
-        }
+        request.validate_directories(&self.directories)?;
         let mut reply = self.read_inputs(daemon, request, cancel.clone()).await?;
         let source = match &mut reply {
             Reply::Capture(source) | Reply::Scan { source, .. }
@@ -214,6 +213,23 @@ impl HostExecutor {
             return Err(unavailable());
         }
         match request {
+            Read::PreviewFile(request) => {
+                let mut executor = self.clone();
+                executor.directories.push(HostDirectory {
+                    preview_revision: None,
+                    approval: request.approval,
+                    path: request.directory.clone(),
+                    id: request.selection.root_id.clone(),
+                    project: vec![],
+                    identity: None,
+                });
+                executor
+                    .local_source(daemon, cancel, None, false, move |mut roots, token, _| {
+                        let root = roots.for_file(std::path::Path::new(&request.directory))?;
+                        root.preview_file(request, token).map(Reply::FilePreview)
+                    })
+                    .await
+            }
             Read::Admit {
                 snapshot,
                 link,
@@ -254,7 +270,7 @@ impl HostExecutor {
                                 return Err(StackError::ProjectIdentityChanged);
                             }
                         }
-                        let host = root.host_path.join(&snapshot.selection.project_directory);
+                        let host = root.host_project(&snapshot.selection.project_directory);
                         let handle =
                             tokio::runtime::Handle::try_current().map_err(|_| unavailable())?;
                         let (_private, model, rendered) = handle
@@ -311,7 +327,7 @@ impl HostExecutor {
                         {
                             return Err(StackError::ProjectIdentityChanged);
                         }
-                        let host = root.host_path.join(&snapshot.selection.project_directory);
+                        let host = root.host_project(&snapshot.selection.project_directory);
                         let handle =
                             tokio::runtime::Handle::try_current().map_err(|_| unavailable())?;
                         let model =
@@ -371,10 +387,7 @@ impl HostExecutor {
                 })
                 .await
             }
-            Read::Roots
-                if self.directories.is_empty()
-                    && std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none() =>
-            {
+            Read::Roots if std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none() => {
                 Ok(Reply::Roots(vec![]))
             }
             Read::Roots => {
@@ -411,7 +424,7 @@ impl HostExecutor {
                                 identity.mapping =
                                     root.project_mapping(&selection.project_directory)?;
                             }
-                            let host = root.host_path.join(&selection.project_directory);
+                            let host = root.host_project(&selection.project_directory);
                             let mut values = None;
                             let mut reply = capture(
                                 roots,
@@ -479,7 +492,7 @@ impl HostExecutor {
                             let state = root.observe(&baseline, token)?;
                             // Evaluate only previously approved bytes. A new reference
                             // on disk never authorizes another dependency read.
-                            let host = root.host_path.join(&baseline.selection.project_directory);
+                            let host = root.host_project(&baseline.selection.project_directory);
                             let directory = &baseline.selection.project_directory;
                             let dir = root.project(directory)?;
                             if root

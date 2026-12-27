@@ -113,12 +113,18 @@ binds each mutation challenge to the authenticated socket that opened it.
 Reconnecting with the same enrollment cannot resume that challenge. Build-only and Swarm-node profiles
 cannot use these operations. There is no fallback to managed Apply.
 
-Host payload version 2 pairs the read or mutation with Core's approved
-read-only directories for this Platform and daemon. Only a Roots probe can
-carry a candidate without a verified directory identity. The executor checks
-the host mapping and identity on use. A linked operation carries only its
-directory and the mutation digest covers the directory as well as the plan.
-Installed roots and data grants remain local to the executor.
+Host payload version 3 carries at most one private project mapping for
+the selected Platform and daemon. Roots and Discover use only the Agent’s
+`CITADEL_STACK_HOST_ROOTS` and reject any supplied mappings.
+**PreviewFile** (action 15) also rejects supplied mappings. Core sends
+a single absolute Compose path split into directory and relative selection.
+The executor validates this project locally and returns file and service
+metadata. For a private project, the reply includes a temporary revision
+of the selectors and input metadata. Core sends it back with the pending
+directory for capture. The candidate stays undiscoverable. After review, a linked
+operation carries its verified directory with any exact project mount grants.
+The mutation digest covers the directory as well as the plan.
+Installation mappings and their grants remain local to the executor.
 
 `ReadHostSource` uses Edge command 135. The action, platform, daemon,
 session and request identity must match. Project inspection distinguishes

@@ -954,10 +954,6 @@ pub enum ActivityEventInfoSchema {
         exception_id: uuid::Uuid,
         revoked: bool,
     },
-    PlatformHostDirectoryChanged {
-        root: String,
-        removed: bool,
-    },
     PlatformProtectionsChanged {
         previous: serde_json::Value,
         policy: serde_json::Value,
@@ -2003,10 +1999,6 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 exception_id,
                 revoked,
             },
-            citadel_activities::ActivityEventInfo::PlatformHostDirectoryChanged {
-                root,
-                removed,
-            } => Self::PlatformHostDirectoryChanged { root, removed },
             citadel_activities::ActivityEventInfo::PlatformProtectionsChanged {
                 previous,
                 policy,
@@ -2349,7 +2341,6 @@ enum_schema!(
         PlatformDisconnected,
         PlatformRenamed,
         PlatformLimitExceptionChanged,
-        PlatformHostDirectoryChanged,
         PlatformProtectionsChanged,
         PlatformNodeAgentLifecycle,
         CredentialChanged,

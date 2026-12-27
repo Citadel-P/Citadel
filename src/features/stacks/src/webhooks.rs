@@ -322,7 +322,7 @@ impl StackService {
                 processed += 1;
                 continue;
             }
-            let Ok(permit) = self.reserve_apply_capacity() else {
+            let Ok(permit) = self.reserve_operation_capacity() else {
                 break;
             };
             let expected_version = match self.store.reserve_webhook(job.id).await {

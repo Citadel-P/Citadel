@@ -4,7 +4,7 @@ use super::roots::{Root, beneath, denied, identity};
 use crate::stacks::host_mounts::Bind;
 use citadel_stacks::{
     StackError,
-    host::{BindEvidence, HostSpec, valid_selector},
+    host::{BindEvidence, HostSpec, valid_project_directory, valid_selector},
 };
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ fn reject_submounts(path: &Path) -> Result<(), StackError> {
     Ok(())
 }
 
-fn local_path(base: &str, raw: &str) -> Result<String, StackError> {
+pub(super) fn local_path(base: &str, raw: &str) -> Result<String, StackError> {
     if !raw.starts_with("./") && !raw.starts_with("../") {
         return Err(denied());
     }
@@ -120,7 +120,7 @@ impl Root {
                             && bind.directory == (grant.kind == Kind::Directory)
                     })
             })
-            .map(move |grant| self.host_path.join(project).join(&grant.path))
+            .map(move |grant| self.host_project(project).join(&grant.path))
     }
 
     pub(super) fn data_overlaps(&self, docker: &Path) -> bool {
@@ -134,6 +134,36 @@ impl Root {
         path.strip_prefix(&format!("/srv/citadel-data/{}/{project}/", self.id))
             .filter(|s| valid_selector(s))
             .ok_or_else(denied)
+    }
+
+    pub(super) fn reserve_project_data(
+        &mut self,
+        project: &str,
+        grants: &[citadel_stacks::host::ProjectGrant],
+    ) -> Result<(), StackError> {
+        if grants.iter().any(|grant| grant.path.starts_with('/')) {
+            return Err(denied());
+        }
+        self.reserve_data(
+            grants
+                .iter()
+                .map(|grant| DataSource {
+                    project_directory: project.into(),
+                    path: grant.path.clone(),
+                    kind: if grant.directory {
+                        Kind::Directory
+                    } else {
+                        Kind::File
+                    },
+                    access: if grant.read_only {
+                        Access::Read
+                    } else {
+                        Access::ReadWrite
+                    },
+                    storage_identity: None,
+                })
+                .collect(),
+        )
     }
 
     pub(super) fn reserve_data(&mut self, sources: Vec<DataSource>) -> Result<(), StackError> {
@@ -156,9 +186,7 @@ impl Root {
                 }
                 &s.path
             };
-            if !valid_selector(&s.project_directory)
-                || s.project_directory.starts_with('.')
-                || s.project_directory.contains('/')
+            if !valid_project_directory(&s.project_directory)
                 || !valid_selector(suffix)
                 || suffix.split('/').any(|p| {
                     p.starts_with('.')
@@ -237,7 +265,11 @@ impl Root {
     }
 
     pub(super) fn source_allowed(&self, project: &str, path: &str) -> bool {
-        let candidate = Path::new(project).join(path);
+        let candidate = if self.single_project {
+            Path::new(path).to_owned()
+        } else {
+            Path::new(project).join(path)
+        };
         if self
             .live
             .iter()
@@ -260,6 +292,48 @@ impl Root {
         })
     }
 
+    fn data_grant(
+        &self,
+        project: &str,
+        path: &str,
+        read_only: bool,
+    ) -> Result<&DataSource, StackError> {
+        self.data_sources
+            .iter()
+            .find(|source| {
+                source.project_directory == project
+                    && source.path == path
+                    && (source.access == Access::ReadWrite || read_only)
+            })
+            .ok_or_else(|| {
+                let message = if self.single_project {
+                    "This bind mount falls outside the paths or access modes approved for this Stack. Review the project's bind mounts."
+                } else {
+                    "This bind mount falls outside the configured paths or access modes. Check dataSources in CITADEL_STACK_HOST_ROOTS on the Core or Agent that reads the files."
+                };
+                StackError::Validation(message.into())
+            })
+    }
+
+    pub(super) fn preview_installed_mount(
+        &self,
+        dir: &File,
+        project: &str,
+        path: &str,
+        read_only: bool,
+        object: bool,
+    ) -> Result<bool, StackError> {
+        let grant = self.data_grant(project, path, read_only)?;
+        if object && !self.read_only_file(project, path) {
+            return Err(StackError::Validation(
+                "Host configs and secrets need a read-only file grant.".into(),
+            ));
+        }
+        Ok(self
+            .data_identity(dir, project, path, grant.kind == Kind::Directory)
+            .is_ok())
+    }
+
     pub(super) fn verify_bind(
         &self,
         project: &File,
@@ -272,11 +346,7 @@ impl Root {
         } else {
             local_path(spec.base(), &bind.source)?
         };
-        let grant=self.data_sources.iter().find(|source|
-            source.project_directory==spec.project_directory && source.path==path &&
-            (source.access==Access::ReadWrite || bind.read_only)
-        ).ok_or_else(||StackError::Validation(
-            "A Host bind is outside the configured data sources or access mode. Check the Platform's dataSources configuration.".into()))?;
+        let grant = self.data_grant(&spec.project_directory, &path, bind.read_only)?;
         let directory = grant.kind == Kind::Directory;
         let identities=self.data_identity(project,&spec.project_directory,&path,directory)
             .map_err(|_|StackError::Conflict(format!(
@@ -402,7 +472,11 @@ impl Root {
         } else {
             (
                 project.try_clone().map_err(|_| denied())?,
-                self.path.join(name),
+                if self.single_project {
+                    self.path.clone()
+                } else {
+                    self.path.join(name)
+                },
                 path.to_owned(),
             )
         };

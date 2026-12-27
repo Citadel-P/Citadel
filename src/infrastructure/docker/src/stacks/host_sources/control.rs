@@ -60,7 +60,7 @@ impl HostExecutor {
                         return Err(stale());
                     }
                     let root = roots.get(&batch.selection.root_id)?;
-                    let host = root.host_path.join(&batch.selection.project_directory);
+                    let host = root.host_project(&batch.selection.project_directory);
                     let evidence = Capture {
                         private_inputs: Default::default(),
                         tree: batch.link.tree,

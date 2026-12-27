@@ -1,23 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAuthContext } from '@/features/auth/auth-context';
-import { canShowCachedResource, requestErrorStatus, notifyRequestError } from '@/lib/request-error';
+import { canShowCachedResource, requestErrorStatus } from '@/lib/request-error';
 import { HostEditor } from './host-editor';
-import { HostImages } from './host-images';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, FolderOpen, ShieldCheck } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import {
-  AdoptionIssueSeverity,
-  StackImportKind,
-  StackSource,
   HostBindChangeKind,
-  HostEnvironment,
   HostReviewAction,
   type HostPolicyReviewView,
-  type HostBindView,
-  type HostProjectView,
-  type HostDirectoryView,
-  type HostSelection,
   type HostSelectionReviewView,
   type HostComparisonView,
   type HostDecisionsView,
@@ -26,7 +17,6 @@ import {
   type HostDocumentView,
   type StackView,
 } from '@/api/generated/api.types';
-import { FieldSelect } from '@/components/custom/form-builder';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StateBadge } from '@/components/custom/state-badge';
 import { ProfileTimestamp } from '@/components/custom/timestamp';
@@ -34,44 +24,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { useMutate } from '@/lib/hooks';
 
-export type LinkReview = {
-  platformId: string;
-  spec: HostSelection & { $type: 'Host' };
-  hostReviewId: string;
-  automaticHostMembership?: boolean;
-};
-const lines = (value: string) => value.split(/\r?\n/).filter(Boolean);
-// Only the --env-file arguments use the CLI invocation directory.
-// Store project-relative selectors so later opens cannot resolve them twice.
-function projectEnvPaths(directory: string, value: string) {
-  function resolve(start: string[], path: string) {
-    if (!path || path.startsWith('/') || path.includes('\\') || path.endsWith('/')) return;
-    const result = [...start];
-    for (const component of path.split('/')) {
-      if (!component) return;
-      if (component === '.') continue;
-      if (component === '..') {
-        if (!result.length) return;
-        result.pop();
-      } else result.push(component);
-    }
-    return result;
-  }
-  const base = resolve([], directory || '.');
-  if (!base) return;
-  const paths = [];
-  for (const file of lines(value)) {
-    if (/^(?:.*\/)?\.{1,2}$/.test(file)) return;
-    const selected = resolve(base, file);
-    if (!selected?.length) return;
-    paths.push(selected.join('/'));
-  }
-  return paths;
-}
-
+import { BindReview, HostSelectionField, type LinkReview } from './host-selection';
 const bindChangeLabels: Record<HostBindChangeKind, string> = {
   [HostBindChangeKind.Added]: 'Bind added',
   [HostBindChangeKind.Removed]: 'Bind removed',
@@ -79,485 +34,6 @@ const bindChangeLabels: Record<HostBindChangeKind, string> = {
   [HostBindChangeKind.OptionsChanged]: 'Mount options changed',
   [HostBindChangeKind.Replaced]: 'Source or parent replaced',
 };
-
-function BindReview({ binds }: { binds?: HostBindView[] }) {
-  if (!binds?.length) return null;
-  return (
-    <section className="space-y-2 text-sm" aria-label="Data mounts">
-      <h4 className="font-medium">Data mounts</h4>
-      <ul className="divide-y rounded-md border">
-        {binds.map((bind) => (
-          <li
-            className="flex flex-wrap justify-between gap-2 px-3 py-2"
-            key={JSON.stringify([bind.service, bind.target])}>
-            <span className="break-all">
-              {bind.service} · {bind.target}
-            </span>
-            <span className="text-muted-foreground">
-              {bind.directory ? 'Directory' : 'File'} · {bind.readOnly ? 'Read-only' : 'Read/write'} ·{' '}
-              {bind.createHostPath == null
-                ? 'Creation enabled by Compose default'
-                : bind.createHostPath
-                  ? 'Creation enabled'
-                  : 'Creation disabled'}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {binds.some((bind) => bind.createHostPath !== false) && (
-        <AlertMessage type="warning" title="Keep bind sources and their parents stable">
-          Docker can create a directory if a source disappears during deployment, even for a read-only mount. To prevent
-          automatic creation, use long syntax with <code>create_host_path: false</code>.
-        </AlertMessage>
-      )}
-    </section>
-  );
-}
-
-export function HostSelectionField({
-  platformId,
-  imageRoots,
-  roots,
-  directories,
-  onReview,
-  importProject,
-  initialSelection,
-  onImport,
-  linked,
-}: {
-  platformId: string;
-  roots: string[];
-  directories?: HostDirectoryView[];
-  imageRoots?: string[];
-  importProject?: string;
-  initialSelection?: HostSelection;
-  onImport?: (selection: LinkReview['spec']) => void;
-  linked?: { stackId: string; selection: HostSelection; revalidate: boolean };
-  onReview: (value: LinkReview | null) => void;
-}) {
-  const request = useMutate('reviewHostStackProjects', { meta: { suppressErrorToast: true } });
-  const checkImport = useMutate('validateComposeProjectImportDraft', { meta: { suppressErrorToast: true } });
-  const [occupied, setOccupied] = useState<LinkReview['spec']>();
-  const relink = useMutate('reviewHostStackSelection');
-  const prior = linked?.selection ?? initialSelection;
-  const [automatic, setAutomatic] = useState(false);
-  const [images, setImages] = useState<HostSelection['images']>(prior?.images);
-  const [changedFiles, setChangedFiles] = useState<string[]>([]);
-  const [rootId, setRoot] = useState(prior?.rootId ?? roots[0] ?? '');
-  const directoryOptions = roots.map((value) => ({
-    value,
-    label: directories?.find((directory) => directory.rootId === value)?.path ?? value,
-  }));
-  const [projects, setProjects] = useState<HostProjectView[]>([]);
-  const [incomplete, setIncomplete] = useState(false);
-  const [projectDirectory, setDirectory] = useState(prior?.projectDirectory ?? '');
-  const [projectName, setName] = useState(importProject ?? prior?.projectName ?? '');
-  const [paths, setPaths] = useState(prior?.composePaths.join('\n') ?? '');
-  const [base, setBase] = useState(prior?.workingDirectory ?? '');
-  const [profiles, setProfiles] = useState(prior?.profiles.join(', ') ?? '');
-  const [mode, setMode] = useState(prior?.envMode ?? HostEnvironment.Default);
-  const [env, setEnv] = useState(prior?.envFilePaths.join('\n') ?? '');
-  const [invocation, setInvocation] = useState('');
-  const [suggestion, setSuggestion] = useState<string>();
-  const envPaths = mode === HostEnvironment.Explicit ? projectEnvPaths(invocation, env) : [];
-  const [binds, setBinds] = useState<HostBindView[]>([]);
-  const [ready, setReady] = useState(false);
-  const fieldId = useId();
-  const [busy, setBusy] = useState(false);
-  const revision = useRef(0);
-
-  useEffect(
-    () => () => {
-      onReview(null);
-      revision.current++;
-    },
-    [onReview],
-  );
-  useEffect(() => {
-    if (!ready) return;
-    const timeout = window.setTimeout(
-      () => {
-        revision.current++;
-        setReady(false);
-        setBinds([]);
-        onReview(null);
-      },
-      5 * 60 * 1000,
-    );
-    return () => window.clearTimeout(timeout);
-  }, [ready, onReview]);
-  function invalidate() {
-    revision.current++;
-    setBusy(false);
-    setReady(false);
-    setBinds([]);
-    setSuggestion(undefined);
-    setOccupied(undefined);
-    onReview(null);
-  }
-  function choose(candidate?: HostProjectView) {
-    invalidate();
-    setImages(undefined);
-    setAutomatic(false);
-    setDirectory(candidate?.directory ?? '');
-    setName(
-      importProject ?? (candidate && /^[a-z0-9][a-z0-9_-]*$/.test(candidate.directory) ? candidate.directory : ''),
-    );
-    setPaths(candidate?.files.length === 1 ? candidate.files[0] : '');
-    setBase('');
-    setProfiles('');
-    setMode(HostEnvironment.Default);
-    setEnv('');
-    setInvocation('');
-  }
-  async function submit(preview: boolean) {
-    invalidate();
-    const version = revision.current;
-    if (preview && !envPaths) return;
-    const selection: LinkReview['spec'] = {
-      $type: 'Host',
-      rootId,
-      projectDirectory,
-      projectName,
-      composePaths: lines(paths),
-      images,
-      workingDirectory: base || undefined,
-      envMode: mode,
-      envFilePaths: envPaths ?? [],
-      profiles: profiles
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean),
-      destroyBeforeDeploy: false,
-    };
-    setBusy(true);
-    try {
-      if (importProject && preview) {
-        onReview({
-          platformId,
-          spec: selection,
-          hostReviewId: '',
-          automaticHostMembership: automatic && !!imageRoots?.includes(rootId),
-        });
-        setReady(true);
-        return;
-      }
-      if (linked) {
-        const { data } = await relink.savePrivate({ stackId: linked.stackId, data: { selection } });
-        if (version !== revision.current || !data.reviewId) return;
-        onReview({ platformId, spec: selection, hostReviewId: data.reviewId });
-        setChangedFiles(data.changedFiles);
-        setBinds(data.binds);
-        setReady(true);
-        return;
-      }
-      const result = await request.savePrivate({
-        platformId,
-        data: { rootId, selection: preview ? selection : undefined },
-      });
-      if (version !== revision.current) return;
-      if (preview && result.data.linkReviewId) {
-        onReview({ platformId, spec: selection, hostReviewId: result.data.linkReviewId });
-        setBinds(result.data.binds ?? []);
-        setSuggestion(result.data.suggestedName ?? undefined);
-        setReady(true);
-      } else {
-        setProjects(result.data.candidates);
-        setIncomplete(result.data.incomplete);
-      }
-    } catch (error) {
-      if (version !== revision.current || linked) return;
-      if (preview && onImport && !importProject && requestErrorStatus(error) === 409) {
-        // A conflict alone does not establish that the project is unmanaged.
-        // Check the same live IDs, permissions and reservations as Import Stack.
-        try {
-          const { data } = await checkImport.savePrivate({
-            platformId,
-            projectName,
-            data: {
-              name: projectName,
-              stackSource: StackSource.Host,
-              spec: selection,
-              importKind: StackImportKind.ComposeProject,
-            },
-          });
-          if (version !== revision.current) return;
-          if (
-            data.previewFingerprint &&
-            !data.issues.some((issue) => issue.severity === AdoptionIssueSeverity.Blocker)
-          ) {
-            setOccupied(selection);
-            return;
-          }
-        } catch {
-          // Keep the original refusal for a reserved or unverifiable project.
-        }
-      }
-      if (version === revision.current) notifyRequestError(error);
-    } finally {
-      if (version === revision.current) setBusy(false);
-    }
-  }
-  return (
-    <div className="flex flex-col gap-4">
-      {!linked && (
-        <>
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-40 flex-1 space-y-1">
-              <span className="text-sm font-medium">Host directory</span>
-              {directoryOptions.length === 1 ? (
-                <p className="break-all font-mono text-sm">{directoryOptions[0].label}</p>
-              ) : (
-                <FieldSelect
-                  value={rootId}
-                  options={directoryOptions}
-                  onChange={(value) => {
-                    setRoot(value);
-                    choose();
-                    setProjects([]);
-                    setIncomplete(false);
-                  }}
-                  placeholder="Select directory"
-                />
-              )}
-            </div>
-            <Button type="button" variant="outline" disabled={!rootId || busy} onClick={() => void submit(false)}>
-              <FolderOpen />
-              Find projects
-            </Button>
-          </div>
-          {!!projects.length && (
-            <div className="max-h-48 divide-y overflow-auto rounded-md border">
-              {projects.map((project) => (
-                <button
-                  type="button"
-                  key={project.directory}
-                  className="flex w-full flex-wrap justify-between gap-2 px-3 py-2 text-sm hover:bg-muted"
-                  onClick={() => choose(project)}>
-                  <span className="break-all font-medium">{project.directory}</span>
-                  <span className="text-muted-foreground">{project.files.join(', ')}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {incomplete && (
-            <p className="text-sm text-muted-foreground">
-              Only some projects are shown. Enter the directory to select another project.
-            </p>
-          )}
-        </>
-      )}
-      <fieldset disabled={linked?.revalidate} className="grid gap-3 md:grid-cols-2" onChange={invalidate}>
-        {!linked && (
-          <>
-            <label htmlFor={fieldId + '-0'} className="space-y-1 text-sm">
-              Project directory
-              <Input
-                id={fieldId + '-0'}
-                value={projectDirectory}
-                onChange={(e) => setDirectory(e.target.value)}
-                placeholder="photos"
-              />
-            </label>
-            <label htmlFor={fieldId + '-1'} className="space-y-1 text-sm">
-              Compose project name
-              <Input
-                id={fieldId + '-1'}
-                value={projectName}
-                readOnly={!!importProject}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="family_photos"
-              />
-            </label>
-          </>
-        )}
-        <label htmlFor={fieldId + '-2'} className="space-y-1 text-sm md:col-span-2">
-          Compose files in order, one path per line
-          <Textarea
-            id={fieldId + '-2'}
-            rows={2}
-            value={paths}
-            onChange={(e) => setPaths(e.target.value)}
-            placeholder={'compose.yaml\noverrides/prod.yaml'}
-          />
-        </label>
-        <div className="space-y-1 text-sm">
-          <label htmlFor={fieldId + '-3'}>Working directory</label>
-          <Input
-            id={fieldId + '-3'}
-            value={base}
-            onChange={(e) => setBase(e.target.value)}
-            placeholder="Parent of the first file"
-            aria-describedby={fieldId + '-base-help'}
-          />
-          <span id={fieldId + '-base-help'} className="block text-xs text-muted-foreground">
-            Enter <code>.</code> to use the project root for relative paths and the default .env file.
-          </span>
-        </div>
-        <label htmlFor={fieldId + '-4'} className="space-y-1 text-sm">
-          Profiles
-          <Input
-            id={fieldId + '-4'}
-            value={profiles}
-            onChange={(e) => setProfiles(e.target.value)}
-            placeholder="Comma-separated names"
-          />
-        </label>
-        <div className="space-y-1 md:col-span-2">
-          <span className="text-sm">Project environment</span>
-          <FieldSelect
-            aria-label="Project environment"
-            options={[
-              { value: HostEnvironment.Default, label: 'Default .env' },
-              { value: HostEnvironment.Explicit, label: 'Selected files' },
-              { value: HostEnvironment.None, label: 'None' },
-            ]}
-            value={mode}
-            onChange={(v: HostEnvironment) => {
-              invalidate();
-              setMode(v);
-            }}
-          />
-        </div>
-        {mode === HostEnvironment.Explicit && (
-          <div className="space-y-2 md:col-span-2">
-            <label htmlFor={fieldId + '-cwd'} className="block space-y-1 text-sm">
-              Directory where you run Compose
-              <Input
-                id={fieldId + '-cwd'}
-                placeholder="Project root"
-                value={invocation}
-                onChange={(e) => setInvocation(e.target.value)}
-              />
-            </label>
-            <p className="text-sm text-muted-foreground">
-              Relative to the project root. Only --env-file paths use this directory. Enter Compose files and the
-              working directory relative to the project root.
-            </p>
-            <label htmlFor={fieldId + '-5'} className="block space-y-1 text-sm">
-              Environment files in order, one path per line
-              <Textarea id={fieldId + '-5'} rows={2} value={env} onChange={(e) => setEnv(e.target.value)} />
-            </label>
-            {!envPaths ? (
-              <p role="alert" className="text-sm text-destructive">
-                Choose paths inside the project directory.
-              </p>
-            ) : (
-              envPaths.length > 0 && (
-                <div className="break-all text-sm text-muted-foreground">
-                  Environment files from the project root
-                  <ol className="list-inside list-decimal">
-                    {envPaths.map((path, index) => (
-                      <li key={index}>{path}</li>
-                    ))}
-                  </ol>
-                </div>
-              )
-            )}
-          </div>
-        )}
-        {importProject && imageRoots?.includes(rootId) && (
-          <label htmlFor={fieldId + '-automatic'} className="flex items-start gap-2 text-sm md:col-span-2">
-            <Checkbox
-              id={fieldId + '-automatic'}
-              checked={automatic}
-              onCheckedChange={(value) => {
-                invalidate();
-                setAutomatic(value === true);
-              }}
-            />
-            <span>
-              Enable Automatic membership on import
-              <span className="block text-muted-foreground">
-                Matching replacements will inherit Stack access, including granted logs and terminal access. Trust all
-                project and Docker writers. Deployments stay off.
-              </span>
-            </span>
-          </label>
-        )}
-        {(imageRoots?.includes(rootId) || !!images) && (
-          <HostImages
-            stackId={linked?.stackId}
-            value={images}
-            onChange={(next) => {
-              invalidate();
-              setImages(next);
-            }}
-          />
-        )}
-      </fieldset>
-      <p className="text-sm text-muted-foreground">
-        {linked
-          ? 'Revoke both approvals first. Confirming updates the files Citadel may monitor and preserves the comparison baseline. Replaced storage requires a fresh container review.'
-          : importProject
-            ? 'Keep the original Compose project name. Import Project will compare these files with all existing project containers before confirmation.'
-            : 'Link files only. The project must have no Docker resources. Container access stays Strict and project deployments are off.'}
-      </p>
-      <Button
-        className="self-start"
-        type="button"
-        variant="outline"
-        disabled={
-          busy ||
-          !rootId ||
-          !projectName ||
-          !projectDirectory ||
-          !paths ||
-          !envPaths ||
-          (mode === HostEnvironment.Explicit && !envPaths.length)
-        }
-        onClick={() => void submit(true)}>
-        <ShieldCheck />
-        {importProject ? 'Use selection' : 'Review selection'}
-      </Button>
-      {occupied && onImport && (
-        <AlertMessage
-          type="warning"
-          title="This Compose project already has containers"
-          defaultExpanded
-          action={
-            <Button type="button" variant="outline" onClick={() => onImport(occupied)}>
-              Import Stack
-            </Button>
-          }>
-          Keep the selected files and review the containers in {occupied.projectName} before importing.
-        </AlertMessage>
-      )}
-      <p className="text-sm text-muted-foreground">
-        Citadel retains selected YAML and literal environment values encrypted. An older version may contain an earlier
-        password.
-      </p>
-      <BindReview binds={binds} />
-      {ready && linked && (
-        <p className="break-all text-sm">
-          {changedFiles.length
-            ? 'Differences from the linked version · ' + changedFiles.join(', ')
-            : 'No file differences from the linked version.'}
-        </p>
-      )}
-      {ready && suggestion && suggestion !== projectName && !linked && !importProject && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>Compose suggests {suggestion}. Your explicit project name takes precedence.</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              invalidate();
-              setName(suggestion);
-            }}>
-            Use {suggestion}
-          </Button>
-        </div>
-      )}
-      {ready && !linked && !importProject && (
-        <AlertMessage type="info" title="Ready to link">
-          Save within five minutes to link {projectName}. No containers or files will change.
-        </AlertMessage>
-      )}
-    </div>
-  );
-}
 
 function LinkedSelection({
   stack,
@@ -1096,86 +572,6 @@ function HostAttempts({ stack }: { stack: StackView }) {
   );
 }
 
-function HostMemberActions({ stack }: { stack: StackView }) {
-  const commands = {
-    Start: useMutate('startStacks'),
-    Pause: useMutate('pauseStacks'),
-    Resume: useMutate('resumeStacks'),
-    Restart: useMutate('restartStacks'),
-    Stop: useMutate('stopStacks'),
-  };
-  type Command = keyof typeof commands;
-  const [confirm, setConfirm] = useState<Command>();
-  const [pending, setPending] = useState(false);
-  const [status, setStatus] = useState('');
-  const cache = useQueryClient();
-  async function run(action: Command) {
-    if (pending || !stack.capabilities?.canExecute) return;
-    setPending(true);
-    setStatus('');
-    try {
-      const response = await commands[action].savePrivate({ data: [stack.id] });
-      setStatus(
-        response.data?.policyFindings?.length
-          ? action + ' completed with policy findings. Review the Platform security report.'
-          : action + ' completed.',
-      );
-    } catch {
-      setStatus('Could not confirm all changes. Check the current container states before trying again.');
-    } finally {
-      setPending(false);
-      setConfirm(undefined);
-      void cache.invalidateQueries({ queryKey: ['getStack', { stackId: stack.id }] });
-    }
-  }
-  return (
-    <section aria-label="Approved containers" className="space-y-2 border-t pt-3">
-      <h4 className="text-sm font-medium">Approved containers</h4>
-      <div className="flex flex-wrap gap-2">
-        {(Object.keys(commands) as Command[]).map((action) => (
-          <Button
-            type="button"
-            key={action}
-            size="sm"
-            variant="outline"
-            disabled={pending}
-            onClick={() => setConfirm(action)}>
-            {action}
-          </Button>
-        ))}
-      </div>
-      <p role="status" className="text-sm text-muted-foreground">
-        {status}
-      </p>
-      <Dialog
-        open={!!confirm}
-        onOpenChange={(open) => {
-          if (!open && !pending) setConfirm(undefined);
-        }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {confirm} approved containers in {stack.name}?
-            </DialogTitle>
-            <DialogDescription>
-              Citadel checks the approved IDs and their installed mounts before each action. Pending source changes stay
-              on disk. A failure may leave some containers changed.
-            </DialogDescription>
-          </DialogHeader>
-          <Button
-            type="button"
-            disabled={pending}
-            onClick={() => {
-              if (confirm) void run(confirm);
-            }}>
-            {confirm} containers
-          </Button>
-        </DialogContent>
-      </Dialog>
-    </section>
-  );
-}
-
 function PrivateSource({ stack }: { stack: StackView }) {
   const observation = stack.stackUpdateState?.$type === 'Host' ? stack.stackUpdateState : undefined;
   const queryClient = useQueryClient();
@@ -1316,7 +712,6 @@ function PrivateSource({ stack }: { stack: StackView }) {
             </Button>
           )}
         </div>
-        {stack.capabilities?.canExecute && <HostMemberActions stack={stack} />}
         {observation && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <StateBadge kind="hostSource" value={observation.sourceState} />
@@ -1342,7 +737,6 @@ function PrivateSource({ stack }: { stack: StackView }) {
           </div>
         </div>
         {!!observation?.pendingCount && <p className="text-sm">{observation.pendingCount} pending container reviews</p>}
-        {stack.capabilities?.canApply && <HostDeployment stackId={stack.id} />}
         {stack.capabilities?.canViewReleases && stack.capabilities.canReviewHostSource && (
           <HostAttempts stack={stack} />
         )}
@@ -1389,8 +783,7 @@ function PrivateSource({ stack }: { stack: StackView }) {
           <div className="space-y-2 border-t pt-3 text-sm">
             <h4 className="font-medium">Last manual review</h4>
             <p className="break-all text-muted-foreground">
-              {comparison.selection.rootId} / {comparison.selection.projectDirectory} ·{' '}
-              {comparison.selection.projectName}
+              {comparison.selection.projectDirectory} · {comparison.selection.projectName}
             </p>
             {comparison.requiresReview && (
               <AlertMessage type="warning" title="Monitoring paused after restore">
@@ -1529,14 +922,14 @@ function PrivateSource({ stack }: { stack: StackView }) {
   );
 }
 
-type DeploymentProps = { stackId: string; releaseId?: string };
+type DeploymentProps = { stackId: string; releaseId?: string; disabled?: boolean };
 
 export function HostDeployment(props: DeploymentProps) {
   const session = usePrivateSession();
   return <PrivateDeployment key={JSON.stringify([props.stackId, props.releaseId, session])} {...props} />;
 }
 
-function PrivateDeployment({ stackId, releaseId }: DeploymentProps) {
+function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
   const review = useMutate('reviewHostStackSource');
   const apply = useMutate('applyStack');
   const rollback = useMutate('rollbackStack');
@@ -1621,7 +1014,7 @@ function PrivateDeployment({ stackId, releaseId }: DeploymentProps) {
           <li key={change}>{change}</li>
         ))}
       </ul>
-      <AlertMessage type="warning" title="Coordinate changes">
+      <AlertMessage type="warning" title="Coordinate changes" defaultExpanded>
         {deploymentWarning}
       </AlertMessage>
       {preview.changes.some((change) => change.includes('directory creation')) && <MountWarning />}
@@ -1663,7 +1056,7 @@ function PrivateDeployment({ stackId, releaseId }: DeploymentProps) {
   );
   return (
     <section className="min-w-0 space-y-2 text-sm" aria-label={releaseId ? 'Host rollback' : 'Host deployment'}>
-      {releaseId && effects ? (
+      {effects ? (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -1671,9 +1064,11 @@ function PrivateDeployment({ stackId, releaseId }: DeploymentProps) {
           }}>
           <DialogContent showCloseButton={!busy && !uncertain}>
             <DialogHeader>
-              <DialogTitle>Restore the selected release</DialogTitle>
+              <DialogTitle>{releaseId ? 'Restore the selected release' : 'Review deployment'}</DialogTitle>
               <DialogDescription>
-                Review the effects of deploying this saved version on the current host.
+                {releaseId
+                  ? 'Review the effects of deploying this saved version on the current host.'
+                  : 'Review the changes to the current project before deploying.'}
               </DialogDescription>
             </DialogHeader>
             {effects}
@@ -1681,13 +1076,15 @@ function PrivateDeployment({ stackId, releaseId }: DeploymentProps) {
           </DialogContent>
         </Dialog>
       ) : (
-        effects || (
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void submit()}>
-            {releaseId ? 'Review rollback' : 'Review deployment'}
-          </Button>
-        )
+        <Button
+          type="button"
+          variant={releaseId ? 'outline' : 'default'}
+          disabled={busy || disabled}
+          onClick={() => void submit()}>
+          {releaseId ? 'Review rollback' : 'Review deployment'}
+        </Button>
       )}
-      {outcome && !(releaseId && effects) && <p role="status">{outcome}</p>}
+      {outcome && !effects && <p role="status">{outcome}</p>}
     </section>
   );
 }

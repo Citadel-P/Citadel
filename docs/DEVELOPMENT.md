@@ -91,6 +91,12 @@ Vite commands do not regenerate contracts automatically. For in-app update testi
 | `target/` | Disposable Cargo output, not application state |
 
 Environment files contain literal `KEY=value` entries, without shell expansion.
+For optional [shared Compose discovery](content/docs/resources/stacks/host.md#enable-a-source-root)
+on Local, add `CITADEL_STACK_HOST_ROOTS=[{"id":"apps","hostPath":"/opt/stacks"}]`
+to `deploy/.env.development` with your own path. Run the default VS Code build
+task again (Ctrl+Shift+B) to apply the change.
+Loading a single project as an administrator requires no setting.
+
 Use `dev.sh exec` to load development settings. Compose selects its own PostgreSQL
 service; use native/debug mode for a custom database URL. Preserve encryption and
 signing keys alongside stored data. Never reset volumes to fix a build or migration

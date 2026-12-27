@@ -60,7 +60,7 @@ function driftPolicyFields(
   ];
 }
 
-function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) {
+function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean, host: boolean) {
   const label = key === 'preDeploy' ? 'Pre Deploy' : 'Post Deploy';
   const timing = key === 'preDeploy' ? 'before' : 'after';
   const description = `Run commands on Core or the Agent ${timing} Compose starts the workload. An administrator must apply manually.`;
@@ -69,59 +69,61 @@ function deployCommandGroup(key: 'preDeploy' | 'postDeploy', disabled: boolean) 
     navigation: { icon: Terminal },
     label,
     title: label,
-    description,
-    items: [
-      defineField<StackInput>({
-        key: `spec.${key}.path`,
-        disabled,
-        label: 'Path',
-        inlineDescription: true,
-        description: 'Working directory relative to the run directory.',
-        render: (val, set) => (
-          <FieldInput
-            value={val}
-            onChange={(v) =>
-              set((prev) => ({
-                spec: {
-                  ...prev.spec!,
-                  [key]: {
-                    ...(prev.spec?.[key] ?? {}),
-                    path: v,
-                    commands: prev.spec?.[key]?.commands ?? [],
-                  },
-                },
-              }))
-            }
-            placeholder="Command working directory"
-          />
-        ),
-      }),
-      defineField<StackInput>({
-        key: `spec.${key}.commands`,
-        disabled,
-        label: 'Commands',
-        required: false,
-        render: (value, set) => (
-          <MonacoToArrayEditor
-            className={formEditorClass}
-            value={value}
-            helperText="# Add multiple commands on new lines"
-            language="string_list"
-            onChange={(v: string[] | undefined) =>
-              set((prev) => ({
-                spec: {
-                  ...prev.spec!,
-                  [key]: {
-                    ...(prev.spec?.[key] ?? {}),
-                    commands: v ?? [],
-                  },
-                },
-              }))
-            }
-          />
-        ),
-      }),
-    ],
+    description: host ? `Host deployments do not run custom commands ${timing} Compose.` : description,
+    items: host
+      ? []
+      : [
+          defineField<StackInput>({
+            key: `spec.${key}.path`,
+            disabled,
+            label: 'Path',
+            inlineDescription: true,
+            description: 'Working directory relative to the run directory.',
+            render: (val, set) => (
+              <FieldInput
+                value={val}
+                onChange={(v) =>
+                  set((prev) => ({
+                    spec: {
+                      ...prev.spec!,
+                      [key]: {
+                        ...(prev.spec?.[key] ?? {}),
+                        path: v,
+                        commands: prev.spec?.[key]?.commands ?? [],
+                      },
+                    },
+                  }))
+                }
+                placeholder="Command working directory"
+              />
+            ),
+          }),
+          defineField<StackInput>({
+            key: `spec.${key}.commands`,
+            disabled,
+            label: 'Commands',
+            required: false,
+            render: (value, set) => (
+              <MonacoToArrayEditor
+                className={formEditorClass}
+                value={value}
+                helperText="# Add multiple commands on new lines"
+                language="string_list"
+                onChange={(v: string[] | undefined) =>
+                  set((prev) => ({
+                    spec: {
+                      ...prev.spec!,
+                      [key]: {
+                        ...(prev.spec?.[key] ?? {}),
+                        commands: v ?? [],
+                      },
+                    },
+                  }))
+                }
+              />
+            ),
+          }),
+        ],
   });
 }
 
@@ -163,6 +165,7 @@ const normalizeDriftPolicy = (policy?: Partial<StackDriftPolicy> | null): StackD
 };
 
 export function deploymentFields({
+  host = false,
   draftPolicy,
   originalPolicy,
   isComposeImport,
@@ -170,6 +173,7 @@ export function deploymentFields({
   duplicating,
   operationalGuardrailsEnabled,
 }: {
+  host?: boolean;
   draftPolicy?: StackInput['driftPolicy'];
   originalPolicy?: StackDriftPolicy | null;
   isComposeImport: boolean;
@@ -195,42 +199,49 @@ export function deploymentFields({
       navigation: { icon: GitCompareArrows },
       label: 'Drift Management',
       title: 'Drift Management',
-      description: isComposeImport
-        ? 'Disabled during import. Edit the stack after importing it to configure drift management.'
-        : 'Compare running containers with the Compose file.',
+      description: host
+        ? 'Citadel tracks changes to the selected host files separately. Review changes before deploying.'
+        : isComposeImport
+          ? 'Disabled during import. Edit the stack after importing it to configure drift management.'
+          : 'Compare running containers with the Compose file.',
       items: [
         defineField<StackInput, 'driftPolicy.mode'>({
           key: 'driftPolicy.mode',
           label: 'Mode',
           inlineDescription: true,
-          description: 'Report differences or automatically apply selected repairs.',
-          disabled: isComposeImport || duplicating,
+          description: host
+            ? 'Runtime drift checks and automatic repairs are unavailable for Host files.'
+            : 'Report differences or automatically apply selected repairs.',
+          disabled: host || isComposeImport || duplicating,
           render: (value, set) => (
             <ItemSelector
               collection={licensedDriftModes}
-              value={value ?? currentDriftPolicy.mode}
-              disabled={disabled || duplicating}
+              value={host ? StackDriftMode.Disabled : (value ?? currentDriftPolicy.mode)}
+              disabled={host || disabled || duplicating}
               onChange={(mode: StackDriftMode) => set((prev) => patchDriftPolicy(prev, getDriftModePreset(mode)))}
             />
           ),
         }),
-        ...driftPolicyFields(currentDriftPolicy, disabled, patchDriftPolicy),
+        ...(host ? [] : driftPolicyFields(currentDriftPolicy, disabled, patchDriftPolicy)),
       ],
     }),
-    deployCommandGroup('preDeploy', duplicating),
-    deployCommandGroup('postDeploy', duplicating),
+    deployCommandGroup('preDeploy', duplicating, host),
+    deployCommandGroup('postDeploy', duplicating, host),
 
     defineField<StackInput, 'spec.destroyBeforeDeploy'>({
       key: 'spec.destroyBeforeDeploy',
       navigation: { icon: Trash },
       label: 'Destroy',
       inlineDescription: true,
-      description: `Run 'docker compose down' before redeploying the stack.`,
+      description: host
+        ? 'Host deployments preserve existing project resources and never run Compose down.'
+        : `Run 'docker compose down' before redeploying the stack.`,
       required: false,
-      disabled: isComposeImport,
+      disabled: host || isComposeImport,
       render: (value, set) => (
         <FieldSwitch
-          checked={value ?? true}
+          disabled={host}
+          checked={host ? false : (value ?? true)}
           id="spec.destroyBeforeDeploy"
           onChange={(value) =>
             set((prev) => ({

@@ -41,14 +41,10 @@ impl StackService {
         candidate: Option<String>,
     ) -> Result<(Target, EditedFile), StackError> {
         require_integration()?;
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        let Some(StackSpec::Host(selection)) = &current.spec else {
-            return Err(StackError::NotFound);
-        };
-        let platform = current.platform_id.ok_or(StackError::NotFound)?;
+        let (platform, selection) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::NotFound)?;
         let store = self.store.host_sources()?;
         let action = if candidate.is_some() {
             SourceAction::Save(stack)
@@ -59,7 +55,7 @@ impl StackService {
         let (approved, pending) = store
             .editor_selection(caller, stack, target.clone())
             .await?;
-        if approved.as_ref() != Some(selection) || pending.is_some() {
+        if approved.as_ref() != Some(&selection) || pending.is_some() {
             return Err(StackError::ProjectIdentityChanged);
         }
         if candidate.is_some() {
@@ -103,21 +99,14 @@ impl StackService {
         stack: Uuid,
     ) -> Result<(Vec<(Uuid, String)>, Option<Uuid>), StackError> {
         require_integration()?;
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        if !matches!(current.spec, Some(StackSpec::Host(_))) {
-            return Err(StackError::NotFound);
-        }
+        let (platform, _) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::NotFound)?;
         let target = self
             .store
             .host_sources()?
-            .authorize_source(
-                caller,
-                current.platform_id.ok_or(StackError::NotFound)?,
-                SourceAction::Reveal(stack),
-            )
+            .authorize_source(caller, platform, SourceAction::Reveal(stack))
             .await?;
         let (selection, pending) = self
             .store
@@ -168,20 +157,13 @@ impl StackService {
         review: Option<Uuid>,
     ) -> Result<SaveReview, StackError> {
         require_integration()?;
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?;
-        if !matches!(current.spec, Some(StackSpec::Host(_))) {
-            return Err(StackError::Forbidden);
-        }
+        let (platform, _) = self
+            .host_selection(caller, stack)
+            .await?
+            .ok_or(StackError::Forbidden)?;
         let store = self.store.host_sources()?;
         let target = store
-            .authorize_source(
-                caller,
-                current.platform_id.ok_or(StackError::NotFound)?,
-                SourceAction::Save(stack),
-            )
+            .authorize_source(caller, platform, SourceAction::Save(stack))
             .await?;
         let request = store
             .recovery_request(caller, target.clone(), stack, operation)
@@ -223,50 +205,36 @@ impl StackService {
         let (target, edit) = self
             .read_host_file(caller, stack, payload.file, Some(payload.contents.clone()))
             .await?;
-        let permit = self
-            .operations
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| StackError::Conflict("Another Stack operation is running.".into()))?;
-        let store = self.store.clone();
-        let runtime = self.runtime.clone();
-        let notifier = self.notifier.clone();
-        let cancel = self.shutdown.child_token();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        // Keep ownership through both claim and settlement. Dropping the
-        // response must never strand a claimed exchange or replay it.
-        if !self.tasks.spawn(
-            "stack.host.save",
-            Box::pin(async move {
-                let _slot = permit;
-                let result = async {
-                    let host = store.host_sources()?;
-                    let runtime = runtime.host_sources()?;
-                    match host.save_file(caller, target, stack, payload, edit).await? {
-                        SaveResult::Status(result) => Ok(result),
-                        SaveResult::Claim(claim) => {
-                            let status = match host.save_permit(&claim).await {
-                                Ok(permit) => runtime
-                                    .save(&claim, permit, cancel)
-                                    .await
-                                    .unwrap_or(SaveStatus::Unknown),
-                                Err(_) => SaveStatus::Rejected,
-                            };
-                            host.settle_save(&claim, status).await?;
-                            notifier.changed(stack, "updated");
-                            host.save_status(caller, stack, operation, None)
-                                .await?
-                                .ok_or(StackError::NotFound)
-                        }
-                    }
+        let permit = self.reserve_operation_capacity()?;
+        let service = self.clone();
+        self.run_operation("stack.host.save", permit, async move {
+            let cancel = service.shutdown.child_token();
+            let StackService {
+                store,
+                runtime,
+                notifier,
+                ..
+            } = service;
+            let host = store.host_sources()?;
+            let runtime = runtime.host_sources()?;
+            match host.save_file(caller, target, stack, payload, edit).await? {
+                SaveResult::Status(result) => Ok(result),
+                SaveResult::Claim(claim) => {
+                    let status = match host.save_permit(&claim).await {
+                        Ok(permit) => runtime
+                            .save(&claim, permit, cancel)
+                            .await
+                            .unwrap_or(SaveStatus::Unknown),
+                        Err(_) => SaveStatus::Rejected,
+                    };
+                    host.settle_save(&claim, status).await?;
+                    notifier.changed(stack, "updated");
+                    host.save_status(caller, stack, operation, None)
+                        .await?
+                        .ok_or(StackError::NotFound)
                 }
-                .await;
-                let _ = tx.send(result);
-                Ok(())
-            }),
-        ) {
-            return Err(StackError::Cancelled);
-        }
-        rx.await.map_err(|_| StackError::Cancelled)?
+            }
+        })
+        .await
     }
 }

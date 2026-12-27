@@ -75,7 +75,7 @@ pub(super) async fn storage(
     policy: &citadel_platforms::security::WorkloadAdmission,
 ) -> Result<(), StackError> {
     let model = inputs.model.as_ref().ok_or_else(stale)?;
-    let host = root.host_path.join(&inputs.selection.project_directory);
+    let host = root.host_project(&inputs.selection.project_directory);
     let sources = inputs
         .binds
         .iter()
@@ -462,7 +462,7 @@ impl HostExecutor {
                             }
                             inputs.model = model;
                         }
-                        let host = root.host_path.join(&inputs.selection.project_directory);
+                        let host = root.host_project(&inputs.selection.project_directory);
                         let handle = tokio::runtime::Handle::try_current().map_err(|_| stale())?;
                         let (mut invocation, model, rendered) = handle
                             .block_on(compose::prepare(&inputs, &host, token))?

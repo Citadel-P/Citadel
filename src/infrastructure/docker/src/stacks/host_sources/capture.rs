@@ -14,6 +14,8 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod preview;
+
 const MIB: u64 = 1024 * 1024;
 fn unsupported(field: &str) -> StackError {
     StackError::Validation(format!(
@@ -149,6 +151,7 @@ type Dependencies = BTreeMap<String, (&'static str, bool, bool)>;
 // original documents (order, format and spelling) for Compose itself.
 #[derive(Default)]
 struct References {
+    services: std::collections::BTreeSet<String>,
     objects: super::objects::Objects,
     slots: BTreeMap<(String, String), usize>,
     entries: Vec<(String, &'static str, bool, bool)>,
@@ -453,6 +456,7 @@ fn document(
             .as_str()
             .filter(|v| !v.is_empty() && v.len() <= 128)
             .ok_or_else(|| unsupported("service name"))?;
+        deps.services.insert(name.to_owned());
         for (field, value) in service.as_mapping().ok_or_else(|| unsupported("service"))? {
             match field.as_str() {
                 Some("pull_policy")
@@ -777,6 +781,10 @@ impl Root {
             let deps = deps.effective()?;
             let env = s.project_env();
             self.validate_graph(s, services, &env, &deps)?;
+            if let Some(revision) = self.preview_revision {
+                let stamps = preview::input_stamps(&dir, &inputs, &env, &deps)?;
+                s.verify_preview_revision(revision, stamps.iter().map(String::as_str))?;
+            }
             if let Some(prior) = approved {
                 let allowed = |path: &str, role: &str| {
                     prior

@@ -1,50 +1,37 @@
-import { Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { StackGitChange, StackView } from '@/api/generated/api.types';
+import { StackGitChange, StackSource, StackReleaseStatus } from '@/api/generated/api.types';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { StackUpdateCheckButton } from '../check-updates';
-import { deployAction, pauseAction, startAction, stopAction, syncAction, useVariables } from '../actions';
+import { HostDeployment } from './host-source';
+import { deleteAction, deployAction, isProcessing, stackActionBuilder } from '../actions';
 import { getStackGitUpdateState, getStackGitWarning, hasStackUpdateAvailable } from '../update-status';
 
-const { info: actions } = createActionsBuilder<StackView>()
-  .addAction({
-    ...deployAction,
-    secondary: {
-      ...deployAction.secondary,
-      emphasized: hasStackUpdateAvailable,
-      pendingHint: (resource) =>
-        resource.hasPendingDesiredChanges &&
-        canSuggestApply(resource) &&
-        !getStackGitWarning(getStackGitUpdateState(resource))
-          ? 'Redeploy to apply the saved stack configuration.'
-          : undefined,
-      updateHint: (resource) => {
-        if (!canSuggestApply(resource)) return undefined;
-        const git = getStackGitUpdateState(resource);
-        if (
-          git?.change === StackGitChange.Configuration &&
-          git.remoteCommitSha &&
-          git.remoteCommitSha !== git.currentCommitSha
-        ) {
-          return 'Redeploy to apply the configuration changes from Git.';
-        }
-      },
+const { info: actions } = stackActionBuilder({
+  ...deployAction,
+  secondary: {
+    ...deployAction.secondary,
+    emphasized: hasStackUpdateAvailable,
+    pendingHint: (resource) =>
+      resource.hasPendingDesiredChanges &&
+      canSuggestApply(resource) &&
+      !getStackGitWarning(getStackGitUpdateState(resource))
+        ? 'Redeploy to apply the saved stack configuration.'
+        : undefined,
+    updateHint: (resource) => {
+      if (!canSuggestApply(resource)) return undefined;
+      const git = getStackGitUpdateState(resource);
+      if (
+        git?.change === StackGitChange.Configuration &&
+        git.remoteCommitSha &&
+        git.remoteCommitSha !== git.currentCommitSha
+      ) {
+        return 'Redeploy to apply the configuration changes from Git.';
+      }
     },
-  })
-  .addAction(syncAction)
-  .addAction(startAction)
-  .addAction(stopAction)
-  .addAction(pauseAction)
+  },
+})
   .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash,
-    mutateKey: 'deleteStacks',
-    confirm: true,
-    destructive: true,
-    resourceType: 'Stack',
-    useVariables,
+    ...deleteAction,
     useSuccessHandler: () => {
       const navigate = useNavigate();
       return () => {
@@ -54,4 +41,16 @@ const { info: actions } = createActionsBuilder<StackView>()
   })
   .build();
 
-export const StackActions: typeof actions = { ...actions, checkUpdates: StackUpdateCheckButton };
+export const StackActions: typeof actions = {
+  ...actions,
+  deployToggle: ({ resource }) => {
+    if (resource.stackSource !== StackSource.Host) return <actions.deployToggle resource={resource} />;
+    return resource.capabilities?.canApply ? (
+      <HostDeployment
+        stackId={resource.id}
+        disabled={isProcessing(resource) || resource.status === StackReleaseStatus.Applying}
+      />
+    ) : null;
+  },
+  checkUpdates: StackUpdateCheckButton,
+};
