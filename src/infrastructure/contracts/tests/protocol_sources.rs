@@ -23,6 +23,8 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Deployment Apply retains the created container ID with startup diagnostics (3) and Created state (3).
     // Deployment Apply field 7 preserves an explicit stop without issuing Docker Start.
     // Stack Apply field 29 carries the optional Registry namespace for rendered image checks.
+    // Host uses two new StackService RPCs and Edge commands 135–136.
+    // No managed Apply field, event or command is reinterpreted.
     let sources = [
         (
             "script_service.proto",
@@ -32,7 +34,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "6f38e5a0c73a6afc69f1a0139b3eb5561c1eb133fdfd06db396ba472fd5cc8da",
+            "16e87e30836b896d54e940103fc54db0cd8f8f840a9573d5f816245a9bf37b98",
         ),
         (
             "shared_models.proto",
@@ -57,7 +59,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "6719defeb2a74519fe17272a757d7c55f059c4f5debeea6f4219cdf240d3e1b6",
+            "1bc15470911414bb8bd22f27ce1c7e9b96d5f01b3134840971555bf46a28de00",
         ),
         (
             "image_service.proto",
@@ -93,6 +95,28 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     }
     // Protocol 3 changes the contents of public_key and signature while retaining their wire tags.
     assert_eq!(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION, 3);
+}
+
+#[test]
+fn host_commands_are_distinct_and_default_envelopes_have_no_operation() {
+    use citadel_contracts::citadel::{
+        edge::v1::EdgeCommandKind,
+        stacks::v1::{
+            HostMutationAction, HostMutationRequest, HostSourceAction, HostSourceRequest,
+        },
+    };
+    use prost::Message;
+    assert_eq!(EdgeCommandKind::StackReadHostSource as i32, 135);
+    assert_eq!(EdgeCommandKind::StackMutateHostStack as i32, 136);
+    let read = HostSourceRequest::decode(&[][..]).unwrap();
+    let mutation = HostMutationRequest::decode(&[][..]).unwrap();
+    assert_eq!(read.action(), HostSourceAction::Unspecified);
+    assert_eq!(mutation.action(), HostMutationAction::Unspecified);
+    assert_eq!((read.version, mutation.version), (0, 0));
+    assert!(read.selection.is_empty() && mutation.plan.is_empty());
+    assert_eq!(HostSourceAction::Inventory as i32, 14);
+    assert_eq!(HostMutationAction::Apply as i32, 2);
+    assert_eq!(HostMutationAction::Rollback as i32, 3);
 }
 
 #[test]

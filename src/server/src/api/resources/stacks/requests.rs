@@ -154,7 +154,16 @@ impl From<RenameStackInput> for citadel_stacks::RenameStack {
 
 #[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostConfirmation {
+    pub acknowledge: bool,
+    pub operation_id: Uuid,
+    pub review_id: Uuid,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApplyStackInput {
+    pub host: Option<HostConfirmation>,
     pub id: Uuid,
     #[serde(default)]
     pub recreate: Option<bool>,
@@ -163,6 +172,7 @@ pub struct ApplyStackInput {
 impl From<citadel_stacks::ApplyStack> for ApplyStackInput {
     fn from(value: citadel_stacks::ApplyStack) -> Self {
         Self {
+            host: None,
             id: value.id,
             recreate: value.recreate,
         }
@@ -181,6 +191,7 @@ impl From<ApplyStackInput> for citadel_stacks::ApplyStack {
 #[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RollbackStackInput {
+    pub host: Option<HostConfirmation>,
     pub stack_id: Uuid,
     pub release_id: Uuid,
 }
@@ -188,6 +199,7 @@ pub struct RollbackStackInput {
 impl From<citadel_stacks::RollbackStack> for RollbackStackInput {
     fn from(value: citadel_stacks::RollbackStack) -> Self {
         Self {
+            host: None,
             stack_id: value.stack_id,
             release_id: value.release_id,
         }
@@ -240,6 +252,8 @@ pub(crate) struct ImportDraftQuery {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ValidateImportRequest {
+    #[serde(default)]
+    pub(crate) automatic_host_membership: bool,
     pub(crate) name: String,
     #[schema(value_type = crate::api::resources::schema_models::stacks::StackSourceSchema)]
     pub(crate) stack_source: StackSource,
@@ -251,6 +265,8 @@ pub(crate) struct ValidateImportRequest {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ImportRequest {
+    #[serde(default)]
+    pub(crate) acknowledge_automatic_host_membership: bool,
     pub(crate) name: String,
     pub(crate) description: Option<String>,
     #[schema(value_type = crate::api::resources::schema_models::stacks::StackSourceSchema)]

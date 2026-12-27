@@ -70,9 +70,9 @@ the start, `ApplyDeploymentResponse` carries the container ID, the observed stat
 (including `Created`) and an optional `start_error`. Core masks resolved secrets
 before reporting or recording the failure and keeps the ID for the next redeploy.
 
-Host Stack source access has no Direct or Edge operation. A remote Platform
-cannot request Local filesystem access or reuse ordinary Stack Apply with a
-Host selection. The existing managed-file and Git transport remains unchanged.
+Remote Host selections use the [Host Compose messages](#host-compose-messages).
+They cannot request Core filesystem access or reuse ordinary Stack Apply.
+Managed-file and Git transport remain unchanged.
 
 Authenticated Stack requests carry the optional `registry_namespace` field
 alongside the registry host. Core and the Agent use matching contracts. The
@@ -104,6 +104,54 @@ For recognized rollout failures the Agent sends a fixed explanation in a
 `SystemMessage` before the final Apply receipt. This also applies when private
 environment files suppress command output. The explanation carries no Docker
 text, identifiers or file values and does not change the command outcome.
+### Host Compose messages
+
+Host sources use separate versioned Stack RPCs on Linux Standalone targets.
+An ordinary Platform Agent accepts a connection-bound Direct request over
+TLS or a matching authenticated TLS Edge session. For Direct, the Agent
+binds each mutation challenge to the authenticated socket that opened it.
+Reconnecting with the same enrollment cannot resume that challenge. Build-only and Swarm-node profiles
+cannot use these operations. There is no fallback to managed Apply.
+
+`ReadHostSource` uses Edge command 135. The action, platform, daemon,
+session and request identity must match. Project inspection distinguishes
+ordinary review, verification of running effects and administrator mapping
+revalidation. Revalidation retains the original directory identity and
+private file roles before opening documents. A typed private reply can include
+selected file bytes. Never log the payload. `MutateHostStack` uses command
+136. A preparation header binds purpose, generation, job, fence, policy
+revision, plan digest, permit and expiry. It carries no executable plan.
+The same executor consumes its challenge once before save, Apply, rollback
+or a supported state command. Inventory is read-only. It returns fresh project
+evidence including the Linux boot identity. Losing the connection gives Core
+no evidence of a finished command. An execution timeout cannot release the
+durable fence. Once an execution permit has been issued, manual resolution
+requires its expiry, a verified later boot on the same target and a new
+administrator review. Resolution cannot create a confirmed release.
+An authenticated, terminal rejection before command launch keeps the
+permit consumed. A missing reply suspends the cached ownership projections.
+A reconnect invalidates outstanding reviews. Only an independently checked
+scan can restore eligible pre-existing IDs after a temporary outage.
+Host payloads are limited to 15 MiB inside the 16 MiB Edge envelope.
+
+The private `Recover` read carries the save claim, current link, approved
+selection and a required document discriminator. `Selected` indexes a
+Compose document in that selection. `Retired` permits only a check of the
+displaced copy in the journal. Neither request carries a write candidate.
+The executor checks the mapping and project identity and repeats the
+observation under the exchange lock. An absent selected file has no
+contents or identity. A retired document has no current observation.
+
+A state batch includes the Stack workload admission, approved full IDs, slots,
+installed bind evidence and boot identity. The member check returns one
+decision per ID in the requested order. Missing or extra IDs block the batch.
+Start, Resume and Restart repeat the daemon's storage and workload checks
+at the executor. Core compares current rights and policy with the claim
+before issuing each permit. Stop and Pause still require the complete
+approved set and matching installed mounts.
+
+### Managed Stack admission
+
 Stack admission sends reviewable host access requests separately from operator logs.
 Core records the access scope, immutable image and configuration fingerprint.
 For Start, Restart and Resume, Core forwards the expiry of a required exception
@@ -760,6 +808,8 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.platforms.v1.PlatformService/Prune | citadel.platforms.v1.PruneRequest | citadel.platforms.v1.PruneResponse | unary | PLATFORM_PRUNE | 5 | denied | client/finite.rs:prune_resources | G1 |
 | citadel.platforms.v1.PlatformService/StreamPlatformStats | citadel.platforms.v1.PlatformStatsRequest | citadel.platforms.v1.PlatformStatsResponse | server | PLATFORM_STATS_STREAM | 3 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.platforms.v1.PlatformService/StreamDaemonEvent | google.protobuf.Empty | citadel.platforms.v1.DaemonEventResponse | server | PLATFORM_DAEMON_EVENTS_STREAM | 4 | allowed | client/transport/mod.rs:events | G4 |
+| citadel.stacks.v1.StackService/ReadHostSource | citadel.stacks.v1.HostSourceRequest | citadel.stacks.v1.HostSourceResponse | unary | STACK_READ_HOST_SOURCE | 135 | denied | stacks/host_sources/executor.rs:read | G6 |
+| citadel.stacks.v1.StackService/MutateHostStack | citadel.stacks.v1.HostMutationRequest | citadel.stacks.v1.HostMutationResponse | unary | STACK_MUTATE_HOST_STACK | 136 | denied | stacks/host_sources/executor.rs:mutate | G6 |
 | citadel.stacks.v1.StackService/ApplyWithAdmission | citadel.stacks.v1.StackApplyRequest | citadel.stacks.v1.StackApplyResponse | server | STACK_APPLY_WITH_ADMISSION_STREAM | 125 | denied | stacks/mod.rs:apply | G6 |
 | citadel.swarm.v1.SwarmService/ListNodes | citadel.swarm.v1.ListSwarmNodesRequest | citadel.swarm.v1.ListSwarmNodesResponse | unary | SWARM_NODE_LIST | 90 | denied | client/finite.rs:list_swarm_nodes_filtered | G2 |
 | citadel.swarm.v1.SwarmService/InspectNode | citadel.swarm.v1.InspectSwarmNodeRequest | citadel.swarm.v1.SwarmNodeMessage | unary | SWARM_NODE_INSPECT | 91 | denied | client/finite.rs:inspect_swarm_node | G1 |

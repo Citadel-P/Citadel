@@ -16,7 +16,7 @@ workloads AS (
     LEFT JOIN swarmservices service ON service.platformid=c.platformid AND service.dockerserviceid=task.dockerserviceid
     LEFT JOIN swarmserviceprojections projection ON projection.platformid=c.platformid AND projection.dockerserviceid=task.dockerserviceid
     LEFT JOIN stacks stack ON stack.id=projection.stackid
-    WHERE c.platformid=$3 AND c.dockerimageid=$4 AND c.dockernodeid IS NOT DISTINCT FROM $5
+    WHERE c.platformid=$3 AND (c.stackid IS NULL OR verified_stack_owner(c)=c.stackid) AND c.dockerimageid=$4 AND c.dockernodeid IS NOT DISTINCT FROM $5
 ), candidates AS (
     SELECT 'Container' relationship,a.kind,a.ownerid,w.name ownername,w.status ownerstatus,a.dockercontainerid containerid,
         a.name containername,a.state,NULL::text reference,to_timestamp(a.projectionobservedat/1000.0) observedat,

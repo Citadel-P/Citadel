@@ -3,7 +3,7 @@
  SELECT v.platform_id,v.ordinal,v.include_services,v.created,
  v."memoryActive",v."memoryCache",v."memoryActiveCache",v."cpuUsage",v."memoryLimit",
  v."rxBytes",v."txBytes",v."blockReadBytes",v."blockWriteBytes",dense_rank() OVER (ORDER BY v.platform_id,c.id,t.dockertaskid) AS identity_id,
- c.id AS container_id, c.deploymentid, c.stackid AS container_stackid,
+ c.id AS container_id, c.deploymentid, verified_stack_owner(c) AS container_stackid,
  c.isswarmtask,c.composeservicename,c.composereplicanumber,
  t.dockertaskid,s.dockerserviceid,s.name AS servicename,s.swarmserviceid,s.stackid,
  CASE WHEN t.slot IS NOT NULL THEN 'slot:'||t.slot::text ELSE 'node:'||t.dockernodeid END AS taskkey

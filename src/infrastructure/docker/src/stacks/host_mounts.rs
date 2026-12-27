@@ -1,12 +1,12 @@
 //! Mount classification for read-only Host review. Only a closed projection
 //! of mount entries reaches Compose. No original documents, dependencies,
 //! credentials, daemon or application data are available to the parser.
+use super::host_sources::staging::Stage;
 use citadel_execution::{ProcessLimits, ProcessRequest};
 use citadel_stacks::StackError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -212,21 +212,13 @@ impl Declarations {
         Ok(())
     }
 
-    fn stage(&self) -> Result<(tempfile::TempDir, Vec<String>), StackError> {
-        let dir = tempfile::Builder::new()
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir_in("/tmp")
-            .map_err(|_| invalid())?;
+    fn stage(&self) -> Result<(Stage, Vec<String>), StackError> {
+        let mut dir = Stage::new()?;
         let mut args = vec!["-p".to_string(), "citadel_mounts".into()];
         for (index, doc) in self.files.iter().enumerate() {
             let name = format!("mounts-{index}.json");
-            let file = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(dir.path().join(&name))
-                .map_err(|_| invalid())?;
-            serde_json::to_writer(file, doc).map_err(|_| invalid())?;
+            let path = dir.path().join(&name);
+            dir.write(&path, &serde_json::to_vec(doc).map_err(|_| invalid())?)?;
             args.extend(["-f".into(), name]);
         }
         Ok((dir, args))
@@ -236,10 +228,10 @@ impl Declarations {
         if self.entries.is_empty() {
             return Ok(vec![]);
         }
-        let plugin = "/usr/libexec/docker/cli-plugins/docker-compose";
+        let plugin = super::host_sources::plugin::Installed::resolve()?;
         let (dir, mut args) = self.stage()?;
         args.extend(["config", "--format", "json", "--no-path-resolution"].map(str::to_owned));
-        let req = ProcessRequest::new(plugin)
+        let req = ProcessRequest::new(plugin.path)
             .args(args)
             .current_dir(dir.path())
             .env("HOME", dir.path())
@@ -255,10 +247,15 @@ impl Declarations {
                 maximum_stdout_bytes: 1024 * 1024,
                 ..Default::default()
             });
-        let out = citadel_processes::run(req, cancel)
+        let out = citadel_processes::run_isolated(req, cancel, dir.checked_lease()?)
             .await
             .map_err(|_| invalid())?;
-        if !out.succeeded() || !out.stderr.is_empty() {
+        plugin.recheck()?;
+        if !out.succeeded()
+            || out.stdout_truncated
+            || out.stderr_truncated
+            || !out.stderr.is_empty()
+        {
             return Err(invalid());
         }
         let doc: Value = serde_json::from_slice(&out.stdout).map_err(|_| invalid())?;
@@ -331,6 +328,7 @@ impl Declarations {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     #[test]
     fn mount_projection_is_private_and_discarded_after_use() {
         let mut inputs = Declarations::default();

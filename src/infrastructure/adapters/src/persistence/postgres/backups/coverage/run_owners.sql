@@ -10,7 +10,7 @@ WITH policies AS MATERIALIZED (
     ) owner(kind,owner) WHERE owner IS NOT NULL
 ), containers_on_platform AS MATERIALIZED (
     SELECT c.id,c.mounts,c.dockernodeid,c.deploymentid,
-        CASE WHEN c.dockernodeid IS NULL THEN c.stackid ELSE service.stackid END AS stackid,
+        CASE WHEN c.dockernodeid IS NULL THEN verified_stack_owner(c) ELSE service.stackid END AS stackid,
         COALESCE(service.swarmserviceid,managed.id) AS serviceid
     FROM containers c
     LEFT JOIN swarmtaskprojections task ON task.platformid=c.platformid AND task.dockercontainerid=c.dockercontainerid

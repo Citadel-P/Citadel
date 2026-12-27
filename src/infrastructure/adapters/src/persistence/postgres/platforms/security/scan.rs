@@ -62,7 +62,7 @@ impl ScanStore for PostgresPlatformSecurity {
             } else if template {
                 "SELECT dockerserviceid AS dockerid,NULL::text AS node,substring(name FROM length(dockerstacknamespace)+2) AS service,versionindex AS version FROM swarmserviceprojections WHERE stackid=$1 AND platformid=$2 ORDER BY dockerserviceid"
             } else {
-                "SELECT dockercontainerid AS dockerid,dockernodeid AS node,CASE WHEN stackid IS NOT NULL THEN composeservicename END AS service,NULL::bigint AS version FROM containers WHERE (deploymentid=$1 OR stackid=$1) AND platformid=$2 AND NOT issystem AND NOT isswarmtask ORDER BY dockercontainerid"
+                "SELECT dockercontainerid AS dockerid,dockernodeid AS node,CASE WHEN stackid IS NOT NULL THEN composeservicename END AS service,NULL::bigint AS version FROM containers c WHERE (deploymentid=$1 OR (stackid=$1 AND verified_stack_owner(c)=$1)) AND platformid=$2 AND NOT issystem AND NOT isswarmtask ORDER BY dockercontainerid"
             };
             let stale: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM containers WHERE platformid=$2 AND (deploymentid=$1 OR stackid=$1) AND NOT issystem AND NOT isswarmtask AND projectionstalesince IS NOT NULL) OR EXISTS(SELECT FROM swarmserviceprojections WHERE platformid=$2 AND stackid=$1 AND isstale)").bind(id).bind(platform).fetch_one(&mut *tx).await.map_err(storage)?;
             let targets = sqlx::query(sqlx::AssertSqlSafe(query))

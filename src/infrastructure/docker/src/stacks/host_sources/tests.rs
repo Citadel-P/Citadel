@@ -61,6 +61,7 @@ fn capture_preserves_bytes_and_checks_optional_presence_and_tree_identity() {
         root.capture(
             &spec,
             Some(&citadel_stacks::host::LinkIdentity {
+                private_inputs: Default::default(),
                 generation: uuid::Uuid::now_v7(),
                 sequence: 0,
                 mapping: first.mapping.clone(),
@@ -98,6 +99,50 @@ fn rejects_special_files_parser_ambiguity_and_inactive_unsafe_fields() {
         root.capture(&spec, None, &CancellationToken::new())
             .is_err()
     );
+}
+
+#[test]
+fn live_data_is_never_opened_as_yaml_or_as_a_previously_approved_dependency() {
+    use citadel_stacks::host::SourceState;
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    let (temp, mut root, spec) = fixture();
+    let dir = temp.path().join("photos/deploy");
+    let document = dir.join("compose.yaml");
+    fs::create_dir(dir.join("data")).unwrap();
+    fs::write(
+        &document,
+        "services: {web: {image: x, env_file: ./data/app.env}}",
+    )
+    .unwrap();
+    fs::write(dir.join("data/app.env"), "MODE=private").unwrap();
+    fs::write(dir.join(".env"), "MODE=private").unwrap();
+    let cancel = CancellationToken::new();
+    let baseline = root.capture(&spec, None, &cancel).unwrap();
+    for (live, file) in [
+        ("photos/deploy/data", "data/app.env"),
+        ("photos/deploy/.env", ".env"),
+        ("photos/deploy/compose.yaml", "compose.yaml"),
+    ] {
+        // After approval an unrelated workload begins using this file or
+        // directory. Even valid source text must be rejected before opening.
+        root.live = vec![live.into()];
+        let path = dir.join(file);
+        let events = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+        inotify::add_watch(&events, &path, WatchFlags::OPEN | WatchFlags::ACCESS).unwrap();
+        assert!(root.capture(&spec, None, &cancel).is_err());
+        assert!(matches!(
+            root.observe(&baseline, &cancel).unwrap(),
+            SourceState::AccessDenied | SourceState::Invalid
+        ));
+        let mut buffer = [0u8; 1024];
+        assert_eq!(
+            rustix::io::read(&events, &mut buffer[..]),
+            Err(rustix::io::Errno::AGAIN)
+        );
+        // Positive control on the same watch and inode.
+        fs::read(&path).unwrap();
+        assert!(rustix::io::read(&events, &mut buffer[..]).unwrap() > 0);
+    }
 }
 
 #[test]
@@ -169,8 +214,33 @@ fn monitor_rechecks_approved_labels_and_rejects_references_to_reserved_data() {
 }
 
 #[test]
+fn absolute_data_is_exactly_scoped_and_never_accepted_as_a_file_selector() {
+    let (_temp, mut root, _) = fixture();
+    let grant = |path: &str| {
+        serde_json::from_value(serde_json::json!([
+            {"projectDirectory":"photos","path":path,"kind":"directory","access":"read"}
+        ]))
+        .unwrap()
+    };
+    let path = "/srv/citadel-data/apps/photos/album";
+    assert!(!citadel_stacks::host::valid_selector(path));
+    root.reserve_data(grant(path)).unwrap();
+    assert!(root.data_overlaps(std::path::Path::new("/srv/citadel-data")));
+    for bad in [
+        "/etc/passwd",
+        "/srv/citadel-data/apps/photos/../album",
+        "/srv/citadel-data/apps/other/album",
+        "/srv/citadel-data/apps/photos//album",
+        "/srv/citadel-data/apps/photos/credentials",
+        "/srv/citadel-data/other/photos/album",
+    ] {
+        assert!(root.reserve_data(grant(bad)).is_err());
+    }
+}
+
+#[test]
 fn c8b_metadata_is_confined_and_tracks_objects_without_reading_data() {
-    use citadel_docker::stacks::host_mounts::Bind;
+    use crate::stacks::host_mounts::Bind;
     let (temp, mut root, spec) = fixture();
     use std::os::unix::fs::PermissionsExt;
     let data = temp.path().join("photos/deploy/data");
@@ -245,13 +315,147 @@ fn c8b_metadata_is_confined_and_tracks_objects_without_reading_data() {
     assert!(error.to_string().contains("overlap"));
 }
 
+#[test]
+fn late_directory_creation_and_wrong_attachments_fence_only_the_affected_service() {
+    use crate::stacks::host_mounts::Bind;
+    use citadel_stacks::host::{HostInstance, HostProject};
+    use std::{os::unix::fs::PermissionsExt, path::Path};
+    let (temp, mut root, spec) = fixture();
+    let photos = temp.path().join("photos");
+    let data = photos.join("deploy/data");
+    fs::create_dir(&data).unwrap();
+    for dir in [temp.path(), &photos, &photos.join("deploy")] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::write(
+        photos.join("deploy/compose.yaml"),
+        "services: {web: {image: web}, worker: {image: worker}}\n",
+    )
+    .unwrap();
+    root.reserve_data(serde_json::from_value(serde_json::json!([
+        {"projectDirectory":"photos","path":"deploy/data","kind":"directory","access":"readWrite"}
+    ])).unwrap()).unwrap();
+    let project = root.project("photos").unwrap();
+    let mut inputs = root
+        .capture(&spec, None, &CancellationToken::new())
+        .unwrap();
+    let source = root
+        .verify_bind(
+            &project,
+            &spec,
+            Bind {
+                service: "web".into(),
+                target: "/data".into(),
+                source: "./data".into(),
+                read_only: false,
+                creation: Some(true),
+                effective: true,
+            },
+        )
+        .unwrap();
+    inputs.binds.push(source);
+    let web: HostInstance = serde_json::from_value(serde_json::json!({
+        "service":"web","image":"web:test","image_id":"image","replica":1,
+        "started_at":"time","state":"running","config_hash":"hash",
+        "one_off":false,"security":vec![0;32],"contract":vec![0;32],
+        "mounts":{"/data":["/srv/compose/photos/deploy/data",true]},"bind_create":{"/data":true}
+    }))
+    .unwrap();
+    let mut worker = web.clone();
+    worker.service = "worker".into();
+    worker.mounts.clear();
+    worker.bind_create.clear();
+    let mut observed: HostProject = serde_json::from_value(serde_json::json!({
+        "name":"family_photos","boot":uuid::Uuid::now_v7(),"resources":vec![0;32],
+        "continuity":vec![0;32],"images":{},"instances":{"A":web, "W":worker}
+    }))
+    .unwrap();
+    let host = Path::new("/srv/compose/photos");
+    let verify =
+        |project: &HostProject| super::launch::verify_installed_binds(project, &inputs, host);
+    assert!(root.stable_binds(&inputs).unwrap());
+    assert!(verify(&observed).is_ok());
+
+    // Only the test writer touches the app tree. No Engine command runs
+    // after the simulated final check and executor dispatch boundary.
+    fs::write(data.join("marker"), "working").unwrap();
+    assert!(root.stable_binds(&inputs).unwrap());
+    let original = photos.join("deferred");
+    fs::rename(&data, &original).unwrap();
+    let broken = || {
+        assert!(!root.stable_binds(&inputs).unwrap());
+        assert_eq!(
+            root.changed_mounts(&project, &inputs),
+            ["web".to_string()].into()
+        );
+        assert_eq!(fs::read(original.join("marker")).unwrap(), b"working");
+    };
+    broken();
+    assert!(!data.exists());
+    fs::create_dir(&data).unwrap();
+    broken();
+    // Engine's unchanged path cannot prove the identity of the live object.
+    assert!(verify(&observed).is_ok());
+    fs::remove_dir(&data).unwrap();
+    fs::rename(&original, &data).unwrap();
+    for (path, writable, creates) in [
+        ("/wrong", true, true),
+        ("/srv/compose/photos/deploy/data", false, true),
+        ("/srv/compose/photos/deploy/data", true, false),
+    ] {
+        let target = observed.instances.get_mut("A").unwrap();
+        target
+            .mounts
+            .insert("/data".into(), (path.into(), writable));
+        target.bind_create.insert("/data".into(), creates);
+        assert!(verify(&observed).is_err());
+    }
+    assert_eq!(fs::read(data.join("marker")).unwrap(), b"working");
+}
+
 fn link(capture: &citadel_stacks::host::Capture) -> citadel_stacks::host::LinkIdentity {
     citadel_stacks::host::LinkIdentity {
+        private_inputs: capture.private_inputs.clone(),
         generation: uuid::Uuid::now_v7(),
         sequence: 0,
         mapping: capture.mapping.clone(),
         tree: capture.tree.clone(),
     }
+}
+
+#[test]
+fn private_dependency_cannot_become_a_document_by_reselection_or_rename() {
+    use citadel_stacks::host::{EditRequest, SourceState};
+    let (temp, root, spec) = fixture();
+    let dir = temp.path().join("photos/deploy");
+    let file = dir.join("compose.yaml");
+    let private = dir.join("private.yaml");
+    fs::write(
+        &file,
+        "services: {web: {image: test, env_file: private.yaml}}",
+    )
+    .unwrap();
+    // Valid as a document if the role fence were missing.
+    fs::write(&private, "services: {other: {image: test}}").unwrap();
+    let token = CancellationToken::new();
+    let original = root.capture(&spec, None, &token).unwrap();
+    let approved = link(&original);
+    let mut changed = spec.clone();
+    changed.compose_paths = vec!["deploy/private.yaml".into()];
+    assert!(root.capture(&changed, Some(&approved), &token).is_err());
+    fs::rename(&private, &file).unwrap();
+    assert!(root.capture(&spec, Some(&approved), &token).is_err());
+    assert_eq!(
+        root.observe(&original, &token).unwrap(),
+        SourceState::AccessDenied
+    );
+    let open = EditRequest {
+        link: approved,
+        selection: spec,
+        index: 0,
+        candidate: None,
+    };
+    assert!(root.edit(&open, &token).is_err());
 }
 
 #[test]
@@ -448,4 +652,58 @@ fn scheduled_checks_use_current_requiredness_only_for_approved_roles() {
     }
     fs::write(&path, "services: {}").unwrap();
     assert_eq!(observed(), SourceState::Invalid);
+}
+
+#[test]
+fn env_file_merge_is_scoped_by_service_and_literal_key_before_confinement() {
+    use citadel_stacks::host::SourceState;
+    let (temp, root, mut spec) = fixture();
+    let dir = temp.path().join("photos/deploy");
+    let file = dir.join("app.env");
+    let token = CancellationToken::new();
+    spec.compose_paths.push("override.yaml".into());
+    let optional = "[{path: ./app.env, required: false, format: raw}]";
+    let required = "[{path: ./app.env, required: true}]";
+    for (first, last, other, missing) in [
+        (required, optional, false, false),
+        ("./app.env", optional, false, false),
+        (optional, "./app.env", false, true),
+        (optional, required, false, true),
+        ("app.env", optional, false, true),
+        (required, optional, true, true),
+    ] {
+        fs::write(
+            dir.join("compose.yaml"),
+            format!("services: {{web: {{image: busybox, env_file: {first}}}}}"),
+        )
+        .unwrap();
+        let other = if other {
+            ", worker: {image: busybox, env_file: ./app.env}"
+        } else {
+            ""
+        };
+        fs::write(
+            temp.path().join("photos/override.yaml"),
+            format!("services: {{web: {{env_file: {last}}}{other}}}"),
+        )
+        .unwrap();
+        fs::write(&file, "K=one").unwrap();
+        let linked = root.capture(&spec, None, &token).unwrap();
+        fs::remove_file(&file).unwrap();
+        assert_eq!(root.capture(&spec, None, &token).is_err(), missing);
+        for _ in 0..2 {
+            assert_eq!(
+                root.capture(&spec, Some(&link(&linked)), &token).is_err(),
+                missing
+            );
+            assert_eq!(
+                root.observe(&linked, &token).unwrap(),
+                if missing {
+                    SourceState::Missing
+                } else {
+                    SourceState::Changed
+                }
+            );
+        }
+    }
 }

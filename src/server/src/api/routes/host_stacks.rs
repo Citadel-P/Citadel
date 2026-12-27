@@ -29,19 +29,32 @@ pub(super) fn routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
         .normalized_routes(utoipa_axum::routes!(roots))
         .normalized_routes(utoipa_axum::routes!(projects))
         .normalized_routes(utoipa_axum::routes!(review))
+        .normalized_routes(utoipa_axum::routes!(selection))
+        .normalized_routes(utoipa_axum::routes!(read_automatic, ownership))
+        .normalized_routes(utoipa_axum::routes!(
+            read_deployment,
+            deployment,
+            revoke_deployment
+        ))
+        .normalized_routes(utoipa_axum::routes!(open_file, save_file))
+        .normalized_routes(utoipa_axum::routes!(save_status))
+        .normalized_routes(utoipa_axum::routes!(resolve_save))
+        .normalized_routes(utoipa_axum::routes!(recover_attempt))
+        .normalized_routes(utoipa_axum::routes!(revoke_automatic))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(unmanage)))
 }
 
 pub(super) type Connection = (
     Option<Extension<IngressTransport>>,
     Option<Extension<ConnectInfo<SocketAddr>>>,
+    Option<Extension<citadel_stacks::host::SourceSession>>,
 );
 
 pub(super) fn caller(
     principal: &ActorPrincipal,
     headers: &HeaderMap,
     action: Option<Extension<citadel_stacks::StackCaller>>,
-    (ingress, peer): Connection,
+    (ingress, peer, session): Connection,
 ) -> Result<SourceCaller, ApiError> {
     let local = peer.is_some_and(|Extension(ConnectInfo(addr))| addr.ip().is_loopback());
     let secure = match ingress.map(|v| v.0) {
@@ -68,9 +81,25 @@ pub(super) fn caller(
     let bearer = headers
         .get(axum::http::header::AUTHORIZATION)
         .ok_or(ApiError::Forbidden)?;
+    if headers
+        .get_all(axum::http::header::AUTHORIZATION)
+        .iter()
+        .count()
+        != 1
+        || !bearer
+            .to_str()
+            .ok()
+            .and_then(|value| value.split_once(' '))
+            .is_some_and(|(scheme, token)| {
+                scheme.eq_ignore_ascii_case("Bearer") && !token.trim().is_empty()
+            })
+    {
+        return Err(ApiError::Forbidden);
+    }
     let hash = Sha256::digest(bearer.as_bytes());
     let credential = Uuid::from_slice(&hash[..16]).map_err(|_| ApiError::Forbidden)?;
     Ok(SourceCaller {
+        session: session.ok_or(ApiError::Forbidden)?.0,
         actor: principal.actor_id,
         credential,
         administrator: principal.is_administrator(),
@@ -136,11 +165,22 @@ async fn roots(
         Json(
             roots
                 .into_iter()
-                .map(|id| HostRootView {
-                    id,
+                .map(|root| HostRootView {
+                    id: root.id,
                     can_link,
-                    can_edit: false,
-                    can_deploy: false,
+                    can_import: can_link
+                        && root.can_render
+                        && citadel_stacks::host::HOST_INTEGRATION,
+                    can_edit: can_link
+                        && root.can_render
+                        && root.writable
+                        && citadel_stacks::host::HOST_INTEGRATION,
+                    // A root has no Stack yet. Only an administrator has
+                    // unconditional Stack rights here. Re-evaluate the exact
+                    // grant and the link's decision on the existing Stack.
+                    can_deploy: actor.administrator
+                        && root.can_render
+                        && citadel_stacks::host::HOST_INTEGRATION,
                 })
                 .collect::<Vec<_>>(),
         )
@@ -189,6 +229,7 @@ async fn projects(
             candidates: vec![],
             incomplete: false,
             link_review_id: Some(review_id.id),
+            suggested_name: review_id.suggested_name,
             binds: effective_binds(review_id.binds),
         }
     } else {
@@ -211,6 +252,7 @@ async fn projects(
                 .collect(),
             incomplete: page.incomplete,
             link_review_id: None,
+            suggested_name: None,
             binds: vec![],
         }
     };
@@ -220,7 +262,8 @@ async fn projects(
 #[utoipa::path(
     post, path="/api/v1/stacks/{stackId}/host-source/review",operation_id="reviewHostStackSource",tag="Stacks",
     summary="Compare selected Host files with the link baseline",
-    responses((status=200,description="Success",body=HostComparisonView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    request_body=Option<HostPreviewInput>,
+    responses((status=200,description="Success",body=HostPreview,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
     params(("stackId"=uuid::Uuid,Path)),
     security(("Bearer"=[])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
@@ -232,12 +275,85 @@ async fn review(
     action: Option<Extension<citadel_stacks::StackCaller>>,
     connection: Connection,
     headers: HeaderMap,
+    input: Result<Option<Json<HostPreviewInput>>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
 
+    let input = api_result(input.map_err(invalid_json), &headers)?
+        .map(|Json(i)| i)
+        .unwrap_or_default();
+    if input.history.is_some() || input.documents.is_some() {
+        if input.operation_id.is_some()
+            || input.rollback_release_id.is_some()
+            || input.status_review_id.is_some()
+        {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let reply = match (input.history, input.documents) {
+            (Some(true), None) => {
+                let attempts = api_result(
+                    state
+                        .stacks
+                        .host_attempts(actor, id)
+                        .await
+                        .map_err(stack_error),
+                    &headers,
+                )?;
+                HostPreview::History {
+                    attempts: attempts.into_iter().map(Into::into).collect(),
+                }
+            }
+            (None, Some(true)) => {
+                let (documents, pending_save) = api_result(
+                    state
+                        .stacks
+                        .selected_documents(actor, id)
+                        .await
+                        .map_err(stack_error),
+                    &headers,
+                )?;
+                HostPreview::Documents {
+                    pending_save,
+                    documents: documents
+                        .into_iter()
+                        .map(|(file_id, path)| HostDocumentView { file_id, path })
+                        .collect(),
+                }
+            }
+            _ => return api_result(Err(ApiError::Forbidden), &headers),
+        };
+        return Ok(no_store(Json(reply).into_response()));
+    }
+    if let Some(operation) = input.operation_id {
+        let request = citadel_stacks::host::DeployRequest {
+            stack: id,
+            operation,
+            rollback: input.rollback_release_id,
+            review: input.status_review_id,
+        };
+        let result = if input.status_review_id.is_some() {
+            state.stacks.host_deployment_status(actor, request).await
+        } else {
+            state.stacks.host_deployment(actor, request).await
+        };
+        let result = api_result(result.map_err(stack_error), &headers)?;
+        return Ok(no_store(
+            Json(HostPreview::Deployment(HostDeploymentPreview {
+                expires_at: result.expires_at,
+                operation_id: result.operation,
+                review_id: result.review,
+                changes: result.changes,
+                outcome: result.outcome,
+            }))
+            .into_response(),
+        ));
+    }
+    if input.rollback_release_id.is_some() || input.status_review_id.is_some() {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
     let comparison = api_result(
         state
             .stacks
@@ -247,15 +363,21 @@ async fn review(
         &headers,
     )?;
     Ok(no_store(
-        Json(HostComparisonView {
+        Json(HostPreview::Comparison(Box::new(HostComparisonView {
+            summary: comparison.summary,
+            file_ids: comparison.files,
             selection: comparison.selection.into(),
             changed_files: comparison.changed,
             bind_changes: comparison.bind_changes,
             bind_sources_changed: comparison.bind_sources_changed,
             binds: effective_binds(comparison.binds),
-            automatic_membership: false,
-            deployment_authorized: false,
-        })
+            selection_changed: comparison.selection_changed,
+            requires_review: comparison.requires_review,
+            cli: comparison.cli,
+            compose_version: comparison.compose_version,
+            automatic_membership: comparison.automatic,
+            deployment_authorized: comparison.deployment,
+        })))
         .into_response(),
     ))
 }
@@ -291,4 +413,554 @@ async fn unmanage(
         &headers,
     )?;
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+}
+
+#[utoipa::path(
+    post, path="/api/v1/stacks/{stackId}/host-source/relink",operation_id="reviewHostStackSelection",tag="Stacks",
+    summary="Review or confirm a files-only Host selection", request_body=HostSelectionInput,
+    responses((status=200,description="Success",body=HostSelectionReviewView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn selection(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostSelectionInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let selection = match (input.selection, input.revalidate) {
+        (Some(StackSpec::Host(selection)), None) => Some(selection),
+        (None, Some(true)) if actor.administrator => None,
+        _ => return api_result(Err(ApiError::Forbidden), &headers),
+    };
+    let result = api_result(
+        state
+            .stacks
+            .change_host_selection(actor, id, selection, input.review_id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(
+        Json(HostSelectionReviewView {
+            review_id: result.review,
+            changed_files: result.changed,
+            selection_changed: result.selection_changed,
+            binds: effective_binds(result.binds),
+        })
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    get, path="/api/v1/stacks/{stackId}/host-source/ownership",operation_id="getHostStackOwnership",tag="Stacks",
+    summary="Check current Host approvals without contacting the executor",
+    responses((status=200,description="Success",body=HostDecisionsView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn read_automatic(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    if !actor.administrator {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+
+    let current = api_result(
+        state
+            .stacks
+            .host_decisions(actor, id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(
+        Json(HostDecisionsView {
+            automatic: current.automatic,
+            pending_count: current.pending_count,
+            last_verified: current.last_verified,
+            reason: current.reason,
+            deployment: None,
+        })
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    delete, path="/api/v1/stacks/{stackId}/host-source/ownership/grant",operation_id="revokeHostStackOwnership",tag="Stacks",
+    summary="Revoke one current Host approval offline", request_body=RevokeHostDecisionInput,
+    responses((status=204,description="Success"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn revoke_automatic(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<RevokeHostDecisionInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    if !actor.administrator {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    api_result(
+        state
+            .stacks
+            .revoke_host_decision(
+                actor,
+                id,
+                input.decision_id,
+                citadel_stacks::host::HostDecision::Automatic,
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+}
+
+#[utoipa::path(
+    get, path="/api/v1/stacks/{stackId}/host-source/deployment-authorization",operation_id="getHostStackDeploymentAuthorization",tag="Stacks",
+    summary="Check current Host approvals without contacting the executor",
+    responses((status=200,description="Success",body=HostDecisionsView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn read_deployment(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    if !actor.administrator {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+
+    let current = api_result(
+        state
+            .stacks
+            .host_decisions(actor, id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(
+        Json(HostDecisionsView {
+            automatic: None,
+            pending_count: current.pending_count,
+            last_verified: current.last_verified,
+            reason: current.reason,
+            deployment: current.deployment,
+        })
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    delete, path="/api/v1/stacks/{stackId}/host-source/deployment-authorization",operation_id="revokeHostStackDeploymentAuthorization",tag="Stacks",
+    summary="Revoke one current Host approval offline", request_body=RevokeHostDecisionInput,
+    responses((status=204,description="Success"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn revoke_deployment(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<RevokeHostDecisionInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    if !actor.administrator {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    api_result(
+        state
+            .stacks
+            .revoke_host_decision(
+                actor,
+                id,
+                input.decision_id,
+                citadel_stacks::host::HostDecision::Deployment,
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(StatusCode::NO_CONTENT.into_response()))
+}
+
+#[utoipa::path(
+    put, path="/api/v1/stacks/{stackId}/host-source/ownership",operation_id="reviewHostOwnership",tag="Stacks",
+    summary="Review or confirm Host ownership",request_body=HostPolicyInput,
+    responses((status=200,description="Success",body=HostPolicyReviewView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn ownership(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostPolicyInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.acknowledge != input.review_id.is_some()
+        || matches!(input.action, HostReviewAction::Deployment)
+    {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    policy_review(state, actor, id, input, headers).await
+}
+
+#[utoipa::path(
+    put, path="/api/v1/stacks/{stackId}/host-source/deployment-authorization",operation_id="reviewHostDeploymentAuthorization",tag="Stacks",
+    summary="Review or confirm Host deployment",request_body=HostPolicyInput,
+    responses((status=200,description="Success",body=HostPolicyReviewView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn deployment(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostPolicyInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.acknowledge != input.review_id.is_some()
+        || !matches!(input.action, HostReviewAction::Deployment)
+    {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    policy_review(state, actor, id, input, headers).await
+}
+
+async fn policy_review(
+    state: StacksHttpState,
+    actor: SourceCaller,
+    id: Uuid,
+    input: HostPolicyInput,
+    headers: HeaderMap,
+) -> HttpResult {
+    use citadel_stacks::host::HostDecision;
+    if input.release_id.is_some() && !matches!(input.action, HostReviewAction::Admit) {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let bounded = input.max_replicas_per_service.is_some()
+        || input.allow_default_network_replacement.is_some()
+        || input.allowed_literal.is_some();
+    if bounded && !matches!(input.action, HostReviewAction::Automatic) {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let action = match input.action {
+        HostReviewAction::Admit => input
+            .release_id
+            .map(HostDecision::AdmitRelease)
+            .unwrap_or(HostDecision::Admit),
+        HostReviewAction::Decline => HostDecision::Decline,
+        HostReviewAction::Automatic if bounded => {
+            if input
+                .max_replicas_per_service
+                .is_some_and(|n| !(1..=128).contains(&n))
+                || input.allowed_literal.as_ref().is_some_and(|l| {
+                    l.service.is_empty()
+                        || l.service.len() > 128
+                        || l.name.is_empty()
+                        || l.name.len() > 128
+                        || l.value.len() > 256
+                        || !l
+                            .service
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                        || !l
+                            .name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        || l.value.chars().any(|c| c.is_control() || c == '$')
+                })
+            {
+                return api_result(Err(ApiError::Forbidden), &headers);
+            }
+            HostDecision::Bounded {
+                max_replicas: input.max_replicas_per_service.unwrap_or(0),
+                private_network: input.allow_default_network_replacement.unwrap_or(false),
+                literal: input
+                    .allowed_literal
+                    .as_ref()
+                    .map(|l| HostDecision::literal(&l.service, &l.name, &l.value)),
+            }
+        }
+        HostReviewAction::Automatic => HostDecision::Automatic,
+        HostReviewAction::Deployment => HostDecision::Deployment,
+    };
+    let review = api_result(
+        state
+            .stacks
+            .host_policy(actor, id, action, input.review_id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(
+        Json(HostPolicyReviewView {
+            review_id: review.review,
+            members: review.members,
+            effects: review.effects,
+            expires_at: review.expires_at,
+            services: review.services,
+        })
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    post, path="/api/v1/stacks/{stackId}/host-source/file",operation_id="openHostStackFile",tag="Stacks",
+    summary="Read a selected private Compose document",request_body=HostFileInput,
+    responses((status=200,description="Success",body=HostFileView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn open_file(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostFileInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+    authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let value = api_result(
+        state
+            .stacks
+            .open_host_file(actor, id, input.file_id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    let view = HostFileView {
+        contents: value.contents,
+        original: value.original,
+        guard: value.guard,
+        row_version: value.version,
+        writable: value.writable,
+    };
+    Ok(no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(
+    put, path="/api/v1/stacks/{stackId}/host-source/file",operation_id="saveHostStackFile",tag="Stacks",
+    summary="Review or confirm a conditional Compose save",request_body=HostFileSaveInput,
+    responses((status=200,description="Success",body=HostSaveView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn save_file(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostFileSaveInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+    authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let command = citadel_stacks::host::SaveFile {
+        file: input.file_id,
+        operation: input.operation_id,
+        guard: input.guard,
+        review: input.review_id,
+        version: input.row_version,
+        contents: input.contents,
+    };
+    let view = HostSaveView::from(api_result(
+        state
+            .stacks
+            .save_host_file(actor, id, command)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?);
+    Ok(no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(
+    get, path="/api/v1/stacks/{stackId}/host-source/saves/{operationId}",operation_id="getHostStackSave",tag="Stacks",
+    summary="Read the outcome of an existing Host save",
+    responses((status=200,description="Success",body=HostSaveView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path),("operationId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn save_status(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+    authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+
+    let view = HostSaveView::from(api_result(
+        state
+            .stacks
+            .host_save_status(actor, id, op)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?);
+    Ok(no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(
+    post, path="/api/v1/stacks/{stackId}/host-source/saves/{operationId}/resolve",operation_id="resolveHostStackSave",tag="Stacks",
+    summary="Review or acknowledge the existing file after a save conflict",
+    request_body=HostRecoveryInput,
+    responses((status=200,description="Success",body=HostSaveView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path),("operationId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn resolve_save(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostRecoveryInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+    authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let view = HostSaveView::from(api_result(
+        state
+            .stacks
+            .resolve_host_save(actor, id, op, input.review_id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?);
+    Ok(no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(
+    post, path="/api/v1/stacks/{stackId}/host-source/attempts/{attemptId}/resolve",operation_id="resolveHostStackAttempt",tag="Stacks",
+    summary="Review or acknowledge an interrupted Host command",
+    request_body=HostRecoveryInput,
+    responses((status=200,description="Success",body=HostExecutionRecoveryView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("stackId"=uuid::Uuid,Path),("attemptId"=uuid::Uuid,Path)),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn recover_attempt(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+    action: Option<Extension<citadel_stacks::StackCaller>>,
+    connection: Connection,
+    headers: HeaderMap,
+    input: Result<Json<HostRecoveryInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let actor = api_result(caller(&principal, &headers, action, connection), &headers)?;
+    let Path((id, op)) = api_result(path.map_err(invalid_path), &headers)?;
+    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+    authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+    authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let review_id = api_result(
+        state
+            .stacks
+            .recover_host_attempt(actor, id, op, input.review_id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(no_store(
+        Json(HostExecutionRecoveryView { review_id }).into_response(),
+    ))
 }

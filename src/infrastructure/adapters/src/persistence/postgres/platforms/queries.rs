@@ -106,7 +106,7 @@ SELECT container.id, container.health, container.platformid, container.dockercon
        container.hascitadelownershiplabels, container.isswarmtask, container.dockernodeid,
        node.hostname AS nodehostname, container.projectionobservedat,
        container.projectionstalesince, container.projectionstalereason, container.ports,
-       container.deploymentid, container.stackid,
+       container.deploymentid, verified_stack_owner(container) AS stackid,
        image.id AS image_id, image.tags AS image_tags, image.name AS image_name,
        image.dockerimageid AS image_dockerimageid, image.size AS image_size,
        image.containers AS image_containers, image.createdat AS image_createdat,

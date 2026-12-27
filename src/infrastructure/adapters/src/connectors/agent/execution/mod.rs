@@ -26,6 +26,126 @@ pub(crate) enum AgentExecutionClient {
     Edge(Arc<EdgeSession>),
 }
 impl AgentExecutionClient {
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn read_host_source(
+        &self,
+        target: &citadel_stacks::host::Target,
+        operation: citadel_docker::stacks::host_sources::Read,
+        cancel: &CancellationToken,
+    ) -> Result<citadel_docker::stacks::host_sources::Reply, citadel_stacks::StackError> {
+        use citadel_docker::stacks::host_sources::Reply;
+        use citadel_platforms::edge_management::{EdgeTarget, IngressTransport};
+        use citadel_stacks::StackError;
+        let session = match self {
+            Self::Direct(_) => String::new(),
+            Self::Edge(session)
+                if !session.is_closed()
+                    && session.target == EdgeTarget::platform(target.platform)
+                    && session
+                        .connection
+                        .as_ref()
+                        .is_some_and(|c| matches!(c.transport, IngressTransport::Tls { .. })) =>
+            {
+                session.id.to_string()
+            }
+            _ => return Err(StackError::Forbidden),
+        };
+        let request = operation.to_request(target.platform, &target.daemon, &session)?;
+        let id = request.request_id.clone();
+        let action = request.action;
+        drop(operation);
+        let response = match self {
+            Self::Direct(client) => client.read_host_source(request, cancel).await?,
+            Self::Edge(active) => {
+                let response = unary(
+                    active,
+                    EdgeCommandKind::StackReadHostSource,
+                    request,
+                    cancel,
+                )
+                .await
+                .map_err(|_| StackError::ProjectIdentityChanged)?;
+                if active.is_closed() {
+                    return Err(StackError::ProjectIdentityChanged);
+                }
+                response
+            }
+        };
+        Reply::from_response(response, action, &id, &session)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn mutate_host_stack(
+        &self,
+        target: &citadel_stacks::host::Target,
+        operation: citadel_docker::stacks::host_sources::mutation::Mutation,
+        job: uuid::Uuid,
+        fence: uuid::Uuid,
+        cancel: &CancellationToken,
+    ) -> Result<
+        citadel_docker::stacks::host_sources::mutation::Completion,
+        citadel_stacks::StackError,
+    > {
+        use citadel_contracts::citadel::stacks::v1::HostMutationResponse;
+        use citadel_docker::stacks::host_sources::mutation::validate_response;
+        use citadel_platforms::edge_management::{EdgeTarget, IngressTransport};
+        use citadel_stacks::StackError;
+        if !citadel_stacks::host::HOST_INTEGRATION {
+            return Err(StackError::Forbidden);
+        }
+        let session = match self {
+            Self::Direct(_) => String::new(),
+            Self::Edge(session)
+                if !session.is_closed()
+                    && session.target == EdgeTarget::platform(target.platform)
+                    && session
+                        .connection
+                        .as_ref()
+                        .is_some_and(|c| matches!(c.transport, IngressTransport::Tls { .. })) =>
+            {
+                session.id.to_string()
+            }
+            _ => return Err(StackError::Forbidden),
+        };
+
+        let (mut header, plan) = operation.prepare(target, job, fence, session)?;
+        drop(operation);
+        let mut plan = Some(plan);
+        for execute in [false, true] {
+            let mut request = header.clone();
+            if execute {
+                request.plan = plan.take().ok_or(StackError::Forbidden)?;
+            }
+            let response: HostMutationResponse = match self {
+                Self::Direct(client) => client.mutate_host_stack(request, cancel).await?,
+                Self::Edge(active) => {
+                    if active.is_closed() {
+                        return Err(StackError::ProjectIdentityChanged);
+                    }
+                    let reply = unary(
+                        active,
+                        EdgeCommandKind::StackMutateHostStack,
+                        request,
+                        cancel,
+                    )
+                    .await
+                    .map_err(|_| StackError::ProjectIdentityChanged)?;
+                    if active.is_closed() {
+                        return Err(StackError::ProjectIdentityChanged);
+                    }
+                    reply
+                }
+            };
+            validate_response(&header, &response)?;
+            if execute {
+                return serde_json::from_slice(&response.result)
+                    .map_err(|_| StackError::ProjectIdentityChanged);
+            }
+            header.challenge = response.challenge;
+        }
+        Err(StackError::ProjectIdentityChanged)
+    }
+
     pub async fn check_build_host(
         &self,
         cancellation: &CancellationToken,

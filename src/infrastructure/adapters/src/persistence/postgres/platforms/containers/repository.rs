@@ -315,6 +315,19 @@ impl ContainerRepository for PostgresContainerRepository {
                     return Err(conflict());
                 }
             }
+            // The project claim locks the same inventory rows on every alias.
+            // Check in a new statement after acquiring the row locks so that
+            // an intervening committed claim cannot be missed at READ COMMITTED.
+            let busy=sqlx::query_scalar::<_,bool>("SELECT EXISTS(
+                SELECT FROM containers c JOIN platforms p ON p.id=c.platformid
+                JOIN hoststacklinks l ON l.daemonid=COALESCE(p.platformdescriptor->>'daemonId',p.platformdescriptor->>'DaemonId')
+                JOIN hoststackattempts a ON a.generation=l.generation AND a.settledat IS NULL
+                WHERE c.id=ANY($1) AND (c.stack=l.project OR EXISTS(
+                    SELECT FROM hoststackmembers m WHERE m.generation=l.generation AND m.retiredat IS NULL AND m.containerid=c.dockercontainerid)))")
+                .bind(ids).fetch_one(&mut *tx).await.map_err(storage)?;
+            if busy {
+                return Err(conflict());
+            }
             let operation_id = Uuid::now_v7();
             let deployment_ids = deployments.iter().copied().collect();
             let stack_ids = stacks.iter().copied().collect();

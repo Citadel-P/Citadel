@@ -2,7 +2,7 @@ use super::files::*;
 use super::keys::{AGENT_KEY, ENCRYPTION_KEY, JWT_KEY, identity_key_digest};
 use super::postgres::*;
 use crate::{
-    persistence::postgres::{job_lease::CoreJobLease, updates::verify_restored_credentials},
+    persistence::postgres::{job_lease::CoreJobLease, updates::finish_system_restore},
     security::identity::crypto::AesGcmSecretProtector,
 };
 use citadel_backups::BackupError;
@@ -122,8 +122,8 @@ async fn restore_database(
         .map_err(|error| BackupError::External(error.to_string()))?;
     check_postgres_output("pg_restore", output)?;
     if let Some(mut lease) = lease {
-        verify_restored_credentials(&mut lease, key, cancellation).await.map_err(|_| BackupError::External(
-            "PostgreSQL import committed, but encrypted data verification failed or was interrupted. Keep Core stopped and restore into a fresh database.".into(),
+        finish_system_restore(&mut lease, key, cancellation).await.map_err(|_| BackupError::External(
+            "PostgreSQL import committed, but encrypted data verification or Host approval invalidation failed or was interrupted. Keep Core stopped and restore into a fresh database.".into(),
         ))?;
     }
     Ok(())

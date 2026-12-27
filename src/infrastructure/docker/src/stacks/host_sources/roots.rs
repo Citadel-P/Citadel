@@ -34,6 +34,10 @@ pub(crate) struct Root {
     pub(super) mapping: String,
     pub(super) id: String,
     pub(super) path: PathBuf,
+    pub(super) host_path: PathBuf,
+    executor_id: Option<String>,
+    pub(super) writable: bool,
+    pub(super) live: Vec<PathBuf>,
     pub(super) data_sources: Vec<super::binds::DataSource>,
 }
 
@@ -65,7 +69,7 @@ pub(super) fn beneath(dir: &File, name: &str, flags: OFlags) -> std::io::Result<
     .map_err(Into::into)
 }
 
-fn open_root(path: &Path) -> Result<File, StackError> {
+pub(super) fn open_root(path: &Path) -> Result<File, StackError> {
     openat2(
         CWD,
         path,
@@ -78,23 +82,52 @@ fn open_root(path: &Path) -> Result<File, StackError> {
 }
 
 impl Roots {
-    pub(crate) fn load(docker_data: &Path) -> Result<Self, StackError> {
+    pub(super) fn packaged() -> Result<bool, StackError> {
+        let Ok(value) = std::env::var("CITADEL_STACK_HOST_ROOTS") else {
+            return Ok(false);
+        };
+        if value.len() > 16384 {
+            return Err(denied());
+        }
+        let entries: Vec<Config> = serde_json::from_str(&value).map_err(|_| denied())?;
+        Ok(entries
+            .iter()
+            .any(|entry| entry.host_path != entry.executor_path))
+    }
+    pub(super) fn load(
+        docker_data: &Path,
+        live: Vec<PathBuf>,
+        package: Option<&crate::client::PackagedDaemon>,
+    ) -> Result<Self, StackError> {
         let Some(value) = std::env::var_os("CITADEL_STACK_HOST_ROOTS") else {
             return Ok(Self(vec![]));
         };
-        let roots = Self::parse(value.to_str().ok_or_else(denied)?)?;
+        let mut roots = Self::parse(value.to_str().ok_or_else(denied)?, package)?;
         if !docker_data.is_absolute()
-            || roots
-                .0
-                .iter()
-                .any(|r| docker_data.starts_with(&r.path) || r.path.starts_with(docker_data))
+            || roots.0.iter().any(|r| {
+                docker_data.starts_with(&r.host_path)
+                    || r.host_path.starts_with(docker_data)
+                    || r.data_overlaps(docker_data)
+            })
         {
             return Err(denied());
+        }
+        for root in &mut roots.0 {
+            if live.iter().any(|p| root.host_path.starts_with(p)) {
+                return Err(denied());
+            }
+            root.live = live
+                .iter()
+                .filter_map(|p| p.strip_prefix(&root.host_path).ok().map(Path::to_owned))
+                .collect();
         }
         Ok(roots)
     }
 
-    fn parse(value: &str) -> Result<Self, StackError> {
+    fn parse(
+        value: &str,
+        package: Option<&crate::client::PackagedDaemon>,
+    ) -> Result<Self, StackError> {
         if value.len() > 16384 {
             return Err(denied());
         }
@@ -112,23 +145,52 @@ impl Roots {
                 .and_then(|s| s.strip_prefix("/srv/"))
                 .ok_or_else(denied)?;
             if !valid_selector(name)
+                || path.starts_with("/srv/citadel-data")
                 || name.split('/').any(|p| {
                     p.starts_with('.') || matches!(p, "docker" | "citadel" | "containerd" | "keys")
                 })
-                || path.as_os_str() != item.executor_path.as_os_str()
+                || (package.is_none() && path.as_os_str() != item.executor_path.as_os_str())
                 || !valid_root_id(&item.id)
                 || roots.iter().any(|r| {
-                    r.id == item.id || r.path.starts_with(path) || path.starts_with(&r.path)
+                    r.id == item.id
+                        || r.host_path.starts_with(path)
+                        || path.starts_with(&r.host_path)
+                        || r.path.starts_with(&item.executor_path)
+                        || item.executor_path.starts_with(&r.path)
                 })
             {
                 return Err(denied());
             }
-            // Native read access only. Reject bind and nested mount aliases.
-            let srv = open_root(Path::new("/srv"))?;
-            let dir =
-                beneath(&srv, name, OFlags::RDONLY | OFlags::DIRECTORY).map_err(|_| denied())?;
-            let mut root = Root::new(item.id, dir, item.host_path)?;
+            let mut root = if let Some(installed) = package {
+                let proof = installed
+                    .mapping(path, &item.executor_path, item.access == Access::ReadWrite)
+                    .map_err(|_| denied())?;
+                let host = open_root(Path::new("/host"))?;
+                let covered = beneath(
+                    &host,
+                    &format!("srv/{name}"),
+                    OFlags::RDONLY | OFlags::DIRECTORY,
+                )
+                .map_err(|_| denied())?;
+                let dir = open_root(&item.executor_path)?;
+                if identity(&dir)? != identity(&covered)? {
+                    return Err(denied());
+                }
+                let mut root = Root::new(item.id, dir, item.executor_path)?;
+                root.mapping
+                    .push_str(&format!(":{proof}:{}", path.display()));
+                root.host_path = item.host_path;
+                root.executor_id = Some(installed.executor_id().to_owned());
+                root
+            } else {
+                let srv = open_root(Path::new("/srv"))?;
+                let dir = beneath(&srv, name, OFlags::RDONLY | OFlags::DIRECTORY)
+                    .map_err(|_| denied())?;
+                Root::new(item.id, dir, item.host_path)?
+            };
             if item.access == Access::ReadWrite {
+                root.writable = rustix::fs::fstatvfs(&root.dir)
+                    .is_ok_and(|s| !s.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY));
                 root.mapping.push_str(":rw")
             }
             root.reserve_data(item.data_sources)?;
@@ -136,8 +198,24 @@ impl Roots {
         }
         Ok(Self(roots))
     }
-    pub(crate) fn ids(&self) -> Vec<String> {
-        self.0.iter().map(|r| r.id.clone()).collect()
+    pub(crate) fn details(
+        &self,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Vec<citadel_stacks::host::HostRoot> {
+        let can_render = !self.0.is_empty()
+            && tokio::runtime::Handle::try_current().is_ok_and(|runtime| {
+                runtime
+                    .block_on(super::compose::probe(cancel))
+                    .unwrap_or(false)
+            });
+        self.0
+            .iter()
+            .map(|r| citadel_stacks::host::HostRoot {
+                id: r.id.clone(),
+                can_render,
+                writable: r.writable,
+            })
+            .collect()
     }
     pub(crate) fn get(&self, id: &str) -> Result<&Root, StackError> {
         self.0.iter().find(|r| r.id == id).ok_or_else(denied)
@@ -151,9 +229,46 @@ impl Root {
             id,
             dir,
             mapping,
+            writable: false,
             data_sources: vec![],
+            live: vec![],
+            executor_id: None,
+            host_path: path.clone(),
             path,
         })
+    }
+    /// Only this verified executor's exact project projection can contain
+    /// approved data sources. Other system mounts remain protected.
+    pub(super) fn storage(
+        &self,
+        endpoint: &crate::client::DockerEndpoint,
+    ) -> Result<(crate::client::DockerClient, crate::client::OperationMounts), StackError> {
+        let crate::client::DockerEndpoint::Unix(path) = endpoint else {
+            return Err(denied());
+        };
+        let host = if self.executor_id.is_some() {
+            "/host"
+        } else {
+            "/"
+        };
+        let client = crate::client::DockerClient::with_host_root(
+            path,
+            std::time::Duration::from_secs(5),
+            host,
+        )
+        .map_err(|_| denied())?;
+        let mounts = match self.executor_id.as_ref() {
+            Some(id) if self.path.parent() == Some(Path::new("/mnt/stack-roots")) => {
+                crate::client::OperationMounts::host_project(
+                    id.clone(),
+                    self.host_path.clone(),
+                    self.path.clone(),
+                    self.writable,
+                )
+            }
+            _ => Default::default(),
+        };
+        Ok((client, mounts))
     }
     pub(super) fn check(&self) -> Result<(), StackError> {
         if identity(&open_root(&self.path)?)? != identity(&self.dir)? {
@@ -162,7 +277,13 @@ impl Root {
         Ok(())
     }
     pub(super) fn project(&self, directory: &str) -> Result<File, StackError> {
-        if directory.starts_with('.') || directory.contains('/') {
+        if directory.starts_with('.')
+            || directory.contains('/')
+            || self
+                .live
+                .iter()
+                .any(|p| Path::new(directory).starts_with(p))
+        {
             return Err(denied());
         }
         beneath(&self.dir, directory, OFlags::DIRECTORY | OFlags::PATH).map_err(|_| denied())

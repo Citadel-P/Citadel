@@ -849,6 +849,21 @@ it('does not suggest drift repair or redeployment for a files-only Host link', (
   expect(screen.queryByText('Drift detection disabled')).not.toBeInTheDocument();
 });
 
+it('reports rotated and missing bindings for a confirmed Host deployment independently of source drift', () => {
+  const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+  const resource = {
+    ...stack(PlatformType.Docker),
+    stackSource: StackSource.Host,
+    status: StackReleaseStatus.Degraded,
+    bindingStatus: 'Changed',
+  };
+  const { rerender } = renderCitadel(<SubHeader resource={resource} />);
+  expect(screen.getByText('Redeployment required')).toBeVisible();
+  rerender(<SubHeader resource={{ ...resource, bindingStatus: 'Missing' }} />);
+  expect(screen.getByText('Review bindings')).toBeVisible();
+  expect(screen.queryByText('Drift detection disabled')).not.toBeInTheDocument();
+});
+
 it('shows the binding notice for a deployed Stack until the full Apply completes', () => {
   const SubHeader = StackFormComponents.EditForm!.SubHeader!;
   const resource = {

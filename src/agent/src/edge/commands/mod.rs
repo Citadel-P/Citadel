@@ -191,6 +191,16 @@ impl Commands {
                 "Edge command targets a different resource",
             ));
         }
+        if matches!(
+            kind,
+            EdgeCommandKind::StackReadHostSource | EdgeCommandKind::StackMutateHostStack
+        ) && (!matches!(self.profile, EdgeProfile::Ordinary)
+            || self.identity.resource_type == "BuildAgentPool")
+        {
+            return Err(Status::permission_denied(
+                "Host sources require a Platform Agent",
+            ));
+        }
         match &self.profile {
             EdgeProfile::SwarmNode(node)
                 if command.node_id != node.node_id || !super::swarm_policy::allowed(kind) =>

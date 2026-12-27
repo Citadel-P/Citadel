@@ -94,6 +94,11 @@ pub async fn authentication_middleware(
         } else {
             actor.into()
         };
+        if let Some((id, expires)) = authenticated.browser_session {
+            request
+                .extensions_mut()
+                .insert(citadel_stacks::host::SourceSession { id, expires });
+        }
         request.extensions_mut().insert(caller);
         request.extensions_mut().insert(authenticated.principal);
     }

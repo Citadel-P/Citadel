@@ -19,6 +19,10 @@ mod finite;
 mod mapping;
 pub mod projection;
 
+#[cfg(target_os = "linux")]
+pub use transport::LocalDaemon;
+#[cfg(target_os = "linux")]
+pub(crate) use transport::PackagedDaemon;
 pub use transport::{
     ApiVersion, DockerClient, DockerError, DockerExecError, DockerExecEvent, DockerExecStream,
     DockerImagePullOptions, DockerJsonStream,

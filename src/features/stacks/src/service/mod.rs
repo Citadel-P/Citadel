@@ -175,6 +175,10 @@ mod delete;
 
 mod adoption;
 mod host;
+mod host_control;
+mod host_deploy;
+mod host_editor;
+mod host_import;
 
 #[cfg(test)]
 mod tests;

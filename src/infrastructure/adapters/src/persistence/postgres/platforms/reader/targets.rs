@@ -41,7 +41,7 @@ pub(super) async fn stack_container_id(
     reference: &str,
 ) -> Result<Option<Uuid>, AuthorizedReadError> {
     sqlx::query_scalar(
-        "SELECT id FROM containers WHERE stackid=$1 AND (id=$2 OR dockercontainerid=$3)",
+        "SELECT id FROM containers c WHERE stackid=$1 AND verified_stack_owner(c)=$1 AND (id=$2 OR dockercontainerid=$3)",
     )
     .bind(stack)
     .bind(Uuid::parse_str(reference).ok())

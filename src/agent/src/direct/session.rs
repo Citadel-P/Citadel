@@ -40,6 +40,20 @@ pub(super) fn bound(ext: &axum::http::Extensions) -> Result<bool, tonic::Status>
     }
     Err(tonic::Status::unauthenticated("Direct session required"))
 }
+/// Only the authenticated listener supplies this identity. Keep both the
+/// socket ID and TLS exporter out of the application wire protocol.
+#[cfg(target_os = "linux")]
+pub(super) fn host_connection(ext: &axum::http::Extensions) -> Result<uuid::Uuid, tonic::Status> {
+    if bound(ext)?
+        && let Some(Some(socket)) = ext.get::<Option<Arc<Socket>>>()
+    {
+        return Ok(socket.host_connection);
+    }
+    Err(tonic::Status::unauthenticated(
+        "Bound Direct session required",
+    ))
+}
+
 pub(crate) fn routes(
     router: Router,
     id: &str,
@@ -74,6 +88,8 @@ enum State {
     Failed,
 }
 pub(crate) struct Socket {
+    #[cfg(target_os = "linux")]
+    host_connection: uuid::Uuid,
     binding: [u8; 32],
     state: Mutex<State>,
 }
@@ -175,6 +191,8 @@ impl<S: Send + 'static> Accept<TcpStream, S> for Listener {
                 .export_keying_material([0; 32], LABEL, Some(&[]))
                 .map_err(std::io::Error::other)?;
             let socket = Arc::new(Socket {
+                #[cfg(target_os = "linux")]
+                host_connection: uuid::Uuid::now_v7(),
                 binding,
                 state: Mutex::new(State::Fresh),
             });

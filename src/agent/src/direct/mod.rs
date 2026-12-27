@@ -60,6 +60,9 @@ pub struct Runtime {
     stack_root: std::path::PathBuf,
     shutdown: CancellationToken,
     runtime_container: Option<String>,
+    #[cfg(target_os = "linux")]
+    host_admission: Arc<citadel_docker::stacks::host_sources::mutation::Admission>,
+    host_session: Option<(uuid::Uuid, String)>,
     update_gate: updates::Gate,
 }
 
@@ -86,6 +89,9 @@ impl Runtime {
             stack_root: "/app/data/stacks".into(),
             shutdown,
             runtime_container,
+            #[cfg(target_os = "linux")]
+            host_admission: Default::default(),
+            host_session: None,
             update_gate: updates::Gate::default(),
         }
     }
@@ -136,6 +142,11 @@ impl Runtime {
 
     pub(crate) fn docker(&self) -> &DockerClient {
         &self.docker
+    }
+
+    pub(crate) fn with_host_session(mut self, platform: uuid::Uuid, session: String) -> Self {
+        self.host_session = Some((platform, session));
+        self
     }
 
     pub(crate) fn with_runtime_container(mut self, container: Option<String>) -> Self {

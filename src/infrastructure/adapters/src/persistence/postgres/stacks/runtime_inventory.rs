@@ -143,8 +143,8 @@ pub(crate) async fn compose_state_container_ids(
 ) -> Result<Vec<String>, StackError> {
     let (ids, owned): (Vec<String>, bool) = sqlx::query_as(
         "SELECT COALESCE(array_agg(dockercontainerid ORDER BY dockercontainerid), '{}'),
-                COALESCE(bool_and((stackid=$2) IS TRUE AND deploymentid IS NULL AND NOT issystem), true)
-         FROM containers WHERE platformid=$1 AND stack=$3 AND NOT isswarmtask",
+                COALESCE(bool_and((verified_stack_owner(c)=$2) IS TRUE AND deploymentid IS NULL AND NOT issystem), true)
+         FROM containers c WHERE platformid=$1 AND stack=$3 AND NOT isswarmtask",
     )
     .bind(platform_id)
     .bind(stack_id)

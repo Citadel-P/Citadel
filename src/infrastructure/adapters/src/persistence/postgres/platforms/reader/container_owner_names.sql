@@ -4,7 +4,7 @@ owners AS (
     WHERE c.id=ANY($3)
     UNION
     SELECT c.id,2,s.id,s.name
-    FROM containers c JOIN stacks s ON s.id=c.stackid
+    FROM containers c JOIN stacks s ON s.id=verified_stack_owner(c)
     JOIN stackreleases r ON r.id=s.currentstackreleaseid AND r.platformid=c.platformid
     WHERE c.id=ANY($3)
     UNION

@@ -8,8 +8,25 @@ import { useRead } from '@/lib/hooks';
 import { normalizeDockerId } from '@/lib/utils';
 import type { ContainerStatePatch } from '@/features/docker-resources/containers/hooks/container-order';
 
-export const useStackInfoGroup = (stackId?: string, platformId?: string) => {
-  const { data, isLoading } = useRead('getContainersData', { stackId });
+export const useStackInfoGroup = (stackId?: string, platformId?: string, host = false) => {
+  const { data, isLoading, isFetchedAfterMount, isError } = useRead(
+    'getContainersData',
+    { stackId },
+    host ? { gcTime: 0, refetchOnMount: 'always' } : undefined,
+  );
+  // Host snapshots are complete authorized sets. A daemon event, a stats
+  // patch or a stale HTTP response cannot add a container back to the set.
+  const [snapshot, setSnapshot] = useState<ContainerRuntimeView[]>();
+  const initialMembers = useMemo(() => {
+    if (!host || !isFetchedAfterMount || isError) return [];
+    return data?.data?.containers ?? [];
+  }, [host, isFetchedAfterMount, isError, data]);
+  const members = useMemo(() => {
+    if (!host || isError) return [];
+    return (snapshot ?? initialMembers).filter(
+      (c) => c.stackId === stackId && c.platformId === platformId && /^[a-f0-9]{64}$/.test(c.id),
+    );
+  }, [host, isError, initialMembers, snapshot, stackId, platformId]);
   const { currentPlatform } = usePlatformContext();
 
   const containerData = useMemo(() => data?.data?.containers ?? [], [data?.data?.containers]);
@@ -170,18 +187,28 @@ export const useStackInfoGroup = (stackId?: string, platformId?: string) => {
     [containerData],
   );
 
-  useDockerDaemonGroup(platformId, { onContainerEvent, onContainerStateChange });
+  useDockerDaemonGroup(host ? undefined : platformId, { onContainerEvent, onContainerStateChange });
 
   const handleStackContainersInfoUpdated = useCallback(
     (payload: ContainerRuntimeView[] | { containers?: ContainerRuntimeView[] }) => {
       const containers = Array.isArray(payload) ? payload : (payload.containers ?? []);
-      mergeContainerStats(containers);
+      if (host) setSnapshot(containers);
+      else mergeContainerStats(containers);
     },
-    [mergeContainerStats],
+    [host, mergeContainerStats],
   );
 
   const handleStackContainerStats = useCallback(
     (patches: Pick<ContainerRuntimeView, 'id' | 'containerStat'>[]) => {
+      if (host) {
+        const stats = new Map(patches.map((patch) => [patch.id, patch.containerStat]));
+        setSnapshot((current) =>
+          (current ?? initialMembers).map((container) =>
+            stats.has(container.id) ? { ...container, containerStat: stats.get(container.id) ?? null } : container,
+          ),
+        );
+        return;
+      }
       const baseline = new Map(containerData.map((container) => [normalizeDockerId(container.id), container]));
       setLiveContainers((current) => {
         let next = current;
@@ -194,7 +221,7 @@ export const useStackInfoGroup = (stackId?: string, platformId?: string) => {
         return next;
       });
     },
-    [containerData],
+    [containerData, host, initialMembers],
   );
 
   const setupEventListeners = useCallback(
@@ -213,15 +240,22 @@ export const useStackInfoGroup = (stackId?: string, platformId?: string) => {
     [handleStackContainersInfoUpdated, handleStackContainerStats],
   );
 
-  const { isLoading: isStreamLoading } = useRealtimeGroup({
+  const { isLoading: isStreamLoading, isConnected } = useRealtimeGroup({
     groupName: `stack-info:${stackId}`,
     setupEventListeners,
     removeEventListeners,
     skip: !stackId,
   });
 
+  // A new connection has to supply its own complete snapshot. Do not
+  // reuse the old HTTP baseline, even if a stats patch arrives first.
+  const [wasConnected, setWasConnected] = useState(false);
+  if (wasConnected !== isConnected) {
+    setWasConnected(isConnected);
+    if (host && !isConnected) setSnapshot([]);
+  }
   return {
-    containersInfo,
+    containersInfo: host ? (isConnected ? members : []) : containersInfo,
     isLoading: isLoading || isStreamLoading,
     error,
   };

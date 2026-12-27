@@ -1332,6 +1332,70 @@ impl AgentClient {
             .max_encoding_message_size(MAX_GRPC_MESSAGE_BYTES)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn read_host_source(
+        &self,
+        request: citadel_contracts::citadel::stacks::v1::HostSourceRequest,
+        cancel: &CancellationToken,
+    ) -> Result<
+        citadel_contracts::citadel::stacks::v1::HostSourceResponse,
+        citadel_stacks::StackError,
+    > {
+        use citadel_stacks::StackError;
+        if !self.address.starts_with("https://")
+            || !self.signer.is_bound()
+            || !request.session_id.is_empty()
+        {
+            return Err(StackError::Forbidden);
+        }
+        let request = self
+            .signer
+            .sign(
+                request,
+                "/citadel.stacks.v1.StackService/ReadHostSource",
+                Some(self.operation_timeout),
+            )
+            .map_err(|_| StackError::Forbidden)?;
+        let mut client = self.stack_client();
+        tokio::select! {
+            biased;
+            ()=cancel.cancelled()=>Err(StackError::Cancelled),
+            result=client.read_host_source(request)=>result.map(tonic::Response::into_inner).map_err(|_|StackError::ProjectIdentityChanged),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn mutate_host_stack(
+        &self,
+        request: citadel_contracts::citadel::stacks::v1::HostMutationRequest,
+        cancel: &CancellationToken,
+    ) -> Result<
+        citadel_contracts::citadel::stacks::v1::HostMutationResponse,
+        citadel_stacks::StackError,
+    > {
+        use citadel_stacks::StackError;
+        if !self.address.starts_with("https://")
+            || !self.signer.is_bound()
+            || !request.session_id.is_empty()
+        {
+            return Err(StackError::Forbidden);
+        }
+        let request = self
+            .signer
+            .sign(
+                request,
+                "/citadel.stacks.v1.StackService/MutateHostStack",
+                Some(self.operation_timeout),
+            )
+            .map_err(|_| StackError::Forbidden)?;
+        let mut client = self.stack_client();
+        tokio::select! {
+            biased;
+            ()=cancel.cancelled()=>Err(StackError::Cancelled),
+            result=client.mutate_host_stack(request)=>result.map(tonic::Response::into_inner).map_err(|_|StackError::ProjectIdentityChanged),
+        }
+    }
+
     fn stack_client(&self) -> StackServiceClient<Channel> {
         StackServiceClient::new(self.channel.clone())
             .max_decoding_message_size(MAX_GRPC_MESSAGE_BYTES)

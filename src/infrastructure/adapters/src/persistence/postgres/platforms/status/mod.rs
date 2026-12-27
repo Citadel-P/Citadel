@@ -480,7 +480,12 @@ async fn reconcile_stacks(
     // Inventory owns observation rows here. Never wait for a resource lock:
     // the next inventory sweep reconciles busy Stacks after their operation.
     // Swarm service/task health is owned by Swarm reconciliation, not Compose rules.
-    let stacks=sqlx::query("SELECT s.id,s.name,s.controlstate,s.controltriggeredby,r.id releaseid,r.status,p.status platformstatus FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE r.platformid=$1 AND lower(COALESCE(p.platformdescriptor->>'$type','')) <> 'dockerswarm' AND (EXISTS(SELECT 1 FROM containers c WHERE c.stackid=s.id AND NOT c.isswarmtask AND c.dockernodeid IS NOT DISTINCT FROM $2) OR s.id=ANY($3) OR $2::text IS NULL) AND ($4::uuid[] IS NULL OR s.id=ANY($4)) ORDER BY s.id FOR NO KEY UPDATE OF s,r SKIP LOCKED")
+    let stacks=sqlx::query("SELECT s.id,s.name,s.stacksource,s.controlstate,s.controltriggeredby,r.id releaseid,r.status,p.status platformstatus FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE r.platformid=$1
+        AND (s.stacksource<>'Host' OR EXISTS (
+            SELECT FROM hoststacklinks l WHERE l.stackid=s.id AND l.confirmedreleaseid=r.id
+            AND NOT EXISTS (SELECT FROM hoststackattempts a WHERE a.generation=l.generation
+                AND a.purpose<>'Save' AND a.settledat IS NULL)))
+        AND lower(COALESCE(p.platformdescriptor->>'$type','')) <> 'dockerswarm' AND (EXISTS(SELECT 1 FROM containers c WHERE c.stackid=s.id AND NOT c.isswarmtask AND c.dockernodeid IS NOT DISTINCT FROM $2) OR s.id=ANY($3) OR $2::text IS NULL) AND ($4::uuid[] IS NULL OR s.id=ANY($4)) ORDER BY s.id FOR NO KEY UPDATE OF s,r SKIP LOCKED")
         .bind(platform).bind(node).bind(&removed.stacks).bind(&removed.affected_stacks).fetch_all(&mut **tx).await?;
     let mut changed = false;
     for row in stacks {
@@ -509,7 +514,7 @@ async fn reconcile_stacks(
                 .bind(id).execute(&mut **tx).await?;
             continue;
         }
-        let containers:Vec<(String,String)>=sqlx::query_as("SELECT dockercontainerid,lower(state) FROM containers WHERE stackid=$1 AND NOT isswarmtask ORDER BY dockercontainerid")
+        let containers:Vec<(String,String)>=sqlx::query_as("SELECT dockercontainerid,lower(state) FROM containers c WHERE stackid=$1 AND verified_stack_owner(c)=$1 AND NOT isswarmtask ORDER BY dockercontainerid")
             .bind(id).fetch_all(&mut **tx).await?;
         let next = if row.try_get::<String, _>("platformstatus")? == "Offline"
             || removed.stacks.contains(&id)
@@ -541,10 +546,15 @@ async fn reconcile_stacks(
             .bind(next.as_str())
             .execute(&mut **tx)
             .await?;
-        sqlx::query("UPDATE stacks SET rowversion=rowversion+1,controlstate=CASE WHEN $2 THEN 'Idle' ELSE controlstate END,controlstartedat=CASE WHEN $2 THEN NULL ELSE controlstartedat END,controltriggeredby=CASE WHEN $2 THEN NULL ELSE controltriggeredby END WHERE id=$1")
-            .bind(id).bind(activities)
-            .execute(&mut **tx)
-            .await?;
+        // Host operations have their own durable claims. Health updates
+        // change only the release observation. A Pending → Healthy sweep
+        // must not invalidate an otherwise identical file or Apply review.
+        if row.try_get::<&str, _>("stacksource")? != "Host" {
+            sqlx::query("UPDATE stacks SET rowversion=rowversion+1,controlstate=CASE WHEN $2 THEN 'Idle' ELSE controlstate END,controlstartedat=CASE WHEN $2 THEN NULL ELSE controlstartedat END,controltriggeredby=CASE WHEN $2 THEN NULL ELSE controltriggeredby END WHERE id=$1")
+                .bind(id).bind(activities)
+                .execute(&mut **tx)
+                .await?;
+        }
         if activities {
             let ids = containers.into_iter().map(|(id, _)| id).collect();
             let info = match next {

@@ -20,10 +20,11 @@ function stackSource(stack: StackView) {
 }
 
 // The health snapshot contains containers or tasks, which may be replicas of the same service.
-function runningMembers({ probeHealth, platformId, status }: StackView) {
+function runningMembers({ probeHealth, platformId, status, stackUpdateState }: StackView) {
   const { members, membersTruncated, expected } = probeHealth;
   if (
-    status === StackReleaseStatus.Created ||
+    (status === StackReleaseStatus.Created &&
+      !(stackUpdateState?.$type === 'Host' && stackUpdateState.hasVerifiedMembers)) ||
     probeHealth.attention.includes(HealthAttention.ObservationStale) ||
     membersTruncated ||
     (!members.length && expected !== 0) ||
@@ -65,7 +66,13 @@ export function StackSummary({ resource }: { resource: StackView }) {
           icon: History,
           label: 'Release version',
           value:
-            resource.status === StackReleaseStatus.Created ? 'Draft' : resource.version ? `v${resource.version}` : null,
+            resource.status === StackReleaseStatus.Created
+              ? resource.stackSource === StackSource.Host
+                ? 'No deployment'
+                : 'Draft'
+              : resource.version
+                ? `v${resource.version}`
+                : null,
         },
       ]}
     />

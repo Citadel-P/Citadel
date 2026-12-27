@@ -1,130 +1,495 @@
 use super::*;
-use crate::filesystem::stacks::host::Roots;
-use citadel_docker::client::DockerEndpoint;
+use citadel_docker::stacks::host_sources::{HostExecutor, Read, Reply};
 use citadel_stacks::host::*;
 
-fn unavailable() -> StackError {
-    StackError::Conflict("Cannot verify the Local Docker daemon. Check the Unix socket, access to the dockerd process in /proc and the shared mount namespace.".into())
-}
-
 impl StackRuntimeRouter {
-    async fn host_daemon(&self, target: &Target) -> Result<String, StackError> {
-        let info = self.docker.info().await.map_err(|_| unavailable())?;
-        if info.id != target.daemon
-            || info.id.is_empty()
-            || info.os_type != "linux"
-            || info.swarm.as_ref().is_none_or(|s| {
-                s.local_node_state != "inactive"
-                    || !s.node_id.is_empty()
-                    || s.control_available
-                    || !s.error.is_empty()
-            })
-        {
+    async fn host_admission(
+        &self,
+        claim: &DeploymentClaim,
+    ) -> Result<citadel_platforms::security::WorkloadAdmission, StackError> {
+        use crate::persistence::postgres::platforms::security;
+        security::wait_for_prior_policy_write(&self.pool, claim.target.platform)
+            .await
+            .map_err(storage)?;
+        let (revision, admission) = security::execution_admission(
+            &self.pool,
+            claim.target.platform,
+            citadel_primitives::ResourceType::Stack,
+            claim.request.stack,
+            claim.caller.actor.value(),
+        )
+        .await
+        .map_err(storage)?;
+        if revision != claim.target.policy_revision {
             return Err(StackError::ProjectIdentityChanged);
         }
-        Ok(info.docker_root_dir)
+        Ok(admission)
     }
 
-    async fn local_source<T: Send + 'static>(
+    // Direct Docker Info encodes an inactive swarm as nodeID="". Only
+    // nonempty node IDs identify a node. SQL also requires a Standalone
+    // descriptor, and the executor verifies swarm inactivity independently.
+    async fn read_host(
         &self,
         target: &Target,
+        request: Read,
         cancel: CancellationToken,
-        read: impl FnOnce(Roots, &CancellationToken) -> Result<T, StackError> + Send + 'static,
-    ) -> Result<T, StackError> {
-        if self.platform(target.platform).await?.connector
-            != citadel_platforms::ConnectorKind::Local
-        {
-            return Err(StackError::Forbidden);
-        }
-        let endpoint = self.docker.endpoint().clone();
-        let DockerEndpoint::Unix(_) = &endpoint else {
-            return Err(unavailable());
-        };
-        let permit =
-            self.local_calls.clone().try_acquire_owned().map_err(|_| {
-                StackError::Conflict("Local Docker is busy. Try again shortly.".into())
-            })?;
-        let docker_data = self.host_daemon(target).await?;
-        let initial_data = docker_data.clone();
-        let token = cancel.child_token();
-        let _guard = token.clone().drop_guard();
-        let task = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            if token.is_cancelled() {
-                return Err(StackError::Cancelled);
-            }
-            let before = endpoint
-                .local_daemon_identity()
-                .map_err(|_| unavailable())?;
-            if token.is_cancelled() {
-                return Err(StackError::Cancelled);
-            }
-            // Failed reads can return service and destination diagnostics.
-            // Verify their origin just as we do for successful reads.
-            let result = Roots::load(initial_data.as_ref()).and_then(|roots| read(roots, &token));
-            if token.is_cancelled() {
-                return Err(StackError::Cancelled);
-            }
-            if before
-                != endpoint
-                    .local_daemon_identity()
-                    .map_err(|_| unavailable())?
+    ) -> Result<Reply, StackError> {
+        let platform = self.platform(target.platform).await?;
+        if platform.connector != citadel_platforms::ConnectorKind::Local {
+            if !citadel_docker::stacks::host_sources::AGENT_READ_VERIFIED
+                || platform
+                    .node_id
+                    .as_deref()
+                    .is_some_and(|node| !node.is_empty())
             {
-                return Err(StackError::ProjectIdentityChanged);
+                return Err(StackError::Forbidden);
             }
-            Ok(result)
-        });
-        let source = tokio::select! {
-            () = cancel.cancelled() => return Err(StackError::Cancelled),
-            result = tokio::time::timeout(std::time::Duration::from_secs(10), task) =>
-                result.map_err(|_| unavailable())?.map_err(|_| unavailable())??,
-        };
-        if self.host_daemon(target).await? != docker_data {
-            return Err(StackError::ProjectIdentityChanged);
-        }
-        source
-    }
-
-    async fn require_empty_project(&self, project: &str) -> Result<(), StackError> {
-        let filters =
-            serde_json::json!({"label":[format!("com.docker.compose.project={project}")]})
-                .to_string();
-        if !self
-            .docker
-            .list_containers_filtered(true, Some(&filters))
+            let agent = self.agent_for(&platform, &cancel).await?;
+            return tokio::time::timeout(
+                std::time::Duration::from_secs(25),
+                agent.read_host_source(target, request, &cancel),
+            )
             .await
-            .map_err(|_| unavailable())?
-            .is_empty()
-            || !self
-                .docker
-                .list_networks_filtered(Some(&filters))
-                .await
-                .map_err(|_| unavailable())?
-                .is_empty()
-        {
-            return Err(StackError::ProjectInUse);
+            .map_err(|_| StackError::ProjectIdentityChanged)?;
         }
-        // A driver warning can mean a partial inventory. Avoid the volume
-        // details path, which also enumerates attachments and disk usage.
-        let inventory = self
-            .docker
-            .list_volume_models(Some(&filters))
+        HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+            .read(&target.daemon, request, cancel)
             .await
-            .map_err(|_| unavailable())?;
-        if inventory
-            .warnings
-            .is_some_and(|warnings| !warnings.is_empty())
-        {
-            return Err(unavailable());
-        }
-        if inventory.volumes.is_some_and(|volumes| !volumes.is_empty()) {
-            return Err(StackError::ProjectInUse);
-        }
-        Ok(())
     }
+}
+fn private_snapshot(claim: &DeploymentClaim) -> Result<Capture, StackError> {
+    let bytes = zeroize::Zeroizing::new(
+        serde_json::to_vec(&claim.source).map_err(|_| StackError::ProjectIdentityChanged)?,
+    );
+    serde_json::from_slice(&bytes).map_err(|_| StackError::ProjectIdentityChanged)
 }
 
 impl HostRuntime for StackRuntimeRouter {
+    fn inventory<'a>(
+        &'a self,
+        target: &'a Target,
+        selection: &'a HostSpec,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, HostProject> {
+        Box::pin(async move {
+            match self
+                .read_host(target, Read::Inventory(selection.clone()), cancel)
+                .await?
+            {
+                Reply::Inventory(project)
+                    if project.name == selection.project_name() && !project.boot.is_nil() =>
+                {
+                    Ok(project)
+                }
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn admit_deployment<'a>(
+        &'a self,
+        claim: &'a DeploymentClaim,
+        cancel: &'a CancellationToken,
+    ) -> SourceResult<'a, ()> {
+        Box::pin(async move {
+            let request = Read::Admit {
+                snapshot: Box::new(private_snapshot(claim)?),
+                link: claim
+                    .target
+                    .link
+                    .clone()
+                    .ok_or(StackError::ProjectIdentityChanged)?,
+                rollback: claim.request.rollback.is_some(),
+                admission: self.host_admission(claim).await?,
+            };
+            match self
+                .read_host(&claim.target, request, cancel.clone())
+                .await?
+            {
+                Reply::Admitted => Ok(()),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+
+    fn prepare_control<'a>(
+        &'a self,
+        claim: &'a ControlClaim,
+        cancel: &'a CancellationToken,
+    ) -> SourceResult<'a, citadel_stacks::PreparedStackState> {
+        Box::pin(async move {
+            let started = chrono::Utc::now();
+            let Reply::CheckedMembers(checks) = self
+                .read_host(
+                    &claim.target,
+                    Read::Members(claim.batch.clone()),
+                    cancel.clone(),
+                )
+                .await?
+            else {
+                return Err(StackError::ProjectIdentityChanged);
+            };
+            if checks.iter().map(|d| &d.id).ne(claim.batch.members.keys()) {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            let mut result = citadel_stacks::PreparedStackState {
+                ids: claim.batch.members.keys().cloned().collect(),
+                policy_revision: Some(claim.target.policy_revision),
+                ..Default::default()
+            };
+            let denial = checks.iter().find_map(|d| d.denial.clone());
+            if matches!(
+                claim.batch.action,
+                StackAction::Start | StackAction::Restart | StackAction::Resume
+            ) && claim.batch.admission.policy.mode
+                != citadel_platforms::security::PolicyMode::Disabled
+            {
+                let findings = checks.into_iter().map(|d| (d.id, d.findings)).collect();
+                result.findings =
+                    crate::persistence::postgres::platforms::containers::admission::record_stack(
+                        &self.pool,
+                        claim.operation,
+                        claim.stack,
+                        claim.caller.actor.value(),
+                        claim.target.platform,
+                        claim.batch.action.as_str(),
+                        findings,
+                        claim.target.policy_revision,
+                        started,
+                    )
+                    .await
+                    .map_err(agent_error)?;
+            }
+            if let Some(reason) = denial {
+                return Err(StackError::RuntimeRejected(reason));
+            }
+            Ok(result)
+        })
+    }
+
+    fn control<'a>(
+        &'a self,
+        target: &'a Target,
+        permit: ControlPermit,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, bool> {
+        Box::pin(async move {
+            use citadel_docker::stacks::host_sources::mutation::{Completion, Mutation};
+            let platform = self.platform(target.platform).await?;
+            if permit.platform != target.platform
+                || target.daemon != permit.batch.daemon
+                || target.link.as_ref() != Some(&permit.batch.link)
+                || platform.node_id.as_deref().is_some_and(|n| !n.is_empty())
+            {
+                return Err(StackError::Forbidden);
+            }
+            if platform.connector == citadel_platforms::ConnectorKind::Local {
+                return HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+                    .control(permit, cancel)
+                    .await;
+            }
+            let agent = self.agent_for(&platform, &cancel).await?;
+            let (job, fence, expected) = (permit.job, permit.fence, permit.id.clone());
+            match agent
+                .mutate_host_stack(target, Mutation::State(permit), job, fence, &cancel)
+                .await?
+            {
+                Completion::State { id, verified } if id == expected => Ok(verified),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn check_receipts<'a>(
+        &'a self,
+        target: &'a Target,
+        files: Vec<DisplacedReceipt>,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, Option<Uuid>> {
+        Box::pin(async move {
+            let generation = target
+                .link
+                .as_ref()
+                .ok_or(StackError::ProjectIdentityChanged)?
+                .generation;
+            let ids = files.iter().map(|f| f.claim).collect::<Vec<_>>();
+            match self
+                .read_host(target, Read::Receipts { generation, files }, cancel)
+                .await?
+            {
+                Reply::ChangedReceipt(id) if id.is_none_or(|v| ids.contains(&v)) => Ok(id),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn frozen<'a>(
+        &'a self,
+        target: &'a Target,
+        snapshot: Capture,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, Capture> {
+        Box::pin(async move {
+            let link = target
+                .link
+                .clone()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            match self
+                .read_host(target, Read::Frozen { snapshot, link }, cancel)
+                .await?
+            {
+                Reply::Capture(capture) if capture.project.is_some() => Ok(capture),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn launch<'a>(
+        &'a self,
+        claim: &'a DeploymentClaim,
+        permit: DeployPermit,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, DeploymentResult> {
+        Box::pin(async move {
+            use citadel_docker::stacks::host_sources::HostLaunch;
+            let target = &claim.target;
+            let platform = self.platform(target.platform).await?;
+            if platform
+                .node_id
+                .as_deref()
+                .is_some_and(|node| !node.is_empty())
+            {
+                return Err(StackError::Forbidden);
+            }
+            let admission = self.host_admission(claim).await?;
+            let registry = if let Some((id, revision, true)) = claim.registry {
+                self.stack_registry(Some(id), Some((id, revision)))
+                    .await?
+                    .map(
+                        |login| citadel_docker::stacks::host_sources::RegistryLogin {
+                            host: login.host,
+                            namespace: login.namespace,
+                            auth: login.auth.to_string(),
+                        },
+                    )
+            } else {
+                None
+            };
+            let plan = HostLaunch {
+                registry,
+                job: claim.id,
+                fence: claim.fence,
+                platform: target.platform,
+                policy_revision: target.policy_revision,
+                admission,
+                values: permit.values,
+                daemon: target.daemon.clone(),
+                link: target
+                    .link
+                    .clone()
+                    .ok_or(StackError::ProjectIdentityChanged)?,
+                inputs: private_snapshot(claim)?,
+                rollback: claim.request.rollback,
+                permit: permit.id,
+                expires: permit.expires,
+            };
+            let finished = if platform.connector == citadel_platforms::ConnectorKind::Local {
+                HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+                    .launch(plan, cancel.clone())
+                    .await?
+            } else {
+                use citadel_docker::stacks::host_sources::mutation::{Completion, Mutation};
+                let agent = self.agent_for(&platform, &cancel).await?;
+                let result = agent
+                    .mutate_host_stack(
+                        target,
+                        Mutation::Deploy(plan),
+                        claim.id,
+                        claim.fence,
+                        &cancel,
+                    )
+                    .await?;
+                let Completion::Deploy(value) = result else {
+                    return Err(StackError::ProjectIdentityChanged);
+                };
+                value
+            };
+            let citadel_docker::stacks::host_sources::HostCompletion::Finished(finished) = finished
+            else {
+                return Ok(DeploymentResult::ExecutorRejected);
+            };
+            // Independently resample through the router after the authenticated
+            // command response. A competing recreation in transit invalidates
+            // release confirmation, including a same-model replacement.
+            let verified = finished.verified
+                && self
+                    .frozen(target, private_snapshot(claim)?, cancel)
+                    .await
+                    .is_ok_and(|fresh| fresh.project.as_ref() == Some(finished.observed.as_ref()));
+            Ok(DeploymentResult::Finished {
+                success: finished.success,
+                verified,
+                observed: finished.observed,
+            })
+        })
+    }
+    fn recover_save<'a>(
+        &'a self,
+        target: &'a Target,
+        request: RecoveryRequest,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, RecoveryObservation> {
+        Box::pin(async move {
+            let claim = request.claim;
+            if target.link.as_ref() != Some(&request.link) {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            match self
+                .read_host(target, Read::Recover(request), cancel)
+                .await?
+            {
+                Reply::Recovery(value) if value.claim == claim => Ok(value),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn edit<'a>(
+        &'a self,
+        target: &'a Target,
+        request: EditRequest,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, EditedFile> {
+        Box::pin(async move {
+            if target.link.as_ref() != Some(&request.link) {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            match self.read_host(target, Read::Edit(request), cancel).await? {
+                Reply::Edit(file) => Ok(file),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn save<'a>(
+        &'a self,
+        claim: &'a SaveClaim,
+        permit: SavePermit,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, SaveStatus> {
+        Box::pin(async move {
+            let target = &claim.target;
+            let source = claim
+                .edit
+                .proposed
+                .as_ref()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            let index = source
+                .selection
+                .compose_paths
+                .iter()
+                .position(|p| p == &claim.edit.original.input.path)
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            let request = EditRequest {
+                selection: source.selection.clone(),
+                index,
+                link: target
+                    .link
+                    .clone()
+                    .ok_or(StackError::ProjectIdentityChanged)?,
+                candidate: source
+                    .inputs
+                    .iter()
+                    .find(|i| i.role == "compose" && i.path == claim.edit.original.input.path)
+                    .and_then(|i| i.contents.clone()),
+            };
+            if permit.platform != target.platform
+                || permit.daemon != target.daemon
+                || permit.claim != claim.id
+                || permit.fence != claim.fence
+            {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            let platform = self.platform(target.platform).await?;
+            if platform
+                .node_id
+                .as_deref()
+                .is_some_and(|node| !node.is_empty())
+            {
+                return Err(StackError::Forbidden);
+            }
+            let bytes = zeroize::Zeroizing::new(
+                serde_json::to_vec(&claim.edit).map_err(|_| StackError::ProjectIdentityChanged)?,
+            );
+            let expected =
+                serde_json::from_slice(&bytes).map_err(|_| StackError::ProjectIdentityChanged)?;
+            if platform.connector != citadel_platforms::ConnectorKind::Local {
+                use citadel_docker::stacks::host_sources::mutation::{Completion, Mutation};
+                let agent = self.agent_for(&platform, &cancel).await?;
+                let result = agent
+                    .mutate_host_stack(
+                        target,
+                        Mutation::Save {
+                            permit,
+                            request,
+                            expected,
+                        },
+                        claim.id,
+                        claim.fence,
+                        &cancel,
+                    )
+                    .await?;
+                return match result {
+                    Completion::Save(
+                        status @ (SaveStatus::Saved | SaveStatus::Conflict | SaveStatus::Unknown),
+                    ) => Ok(status),
+                    _ => Err(StackError::ProjectIdentityChanged),
+                };
+            }
+            HostExecutor::new(self.docker.endpoint().clone(), self.local_calls.clone())
+                .save(permit, request, expected, cancel)
+                .await
+        })
+    }
+
+    fn scan<'a>(
+        &'a self,
+        target: &'a Target,
+        baseline: Capture,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, (SourceState, Option<Capture>)> {
+        Box::pin(async move {
+            let link = target
+                .link
+                .clone()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            match self
+                .read_host(target, Read::Scan { baseline, link }, cancel)
+                .await?
+            {
+                Reply::Scan { state, source } => Ok((state, Some(source))),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
+    fn inspect_project<'a>(
+        &'a self,
+        target: &'a Target,
+        selection: &'a HostSpec,
+        inspection: ProjectInspection,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, Capture> {
+        Box::pin(async move {
+            let request = Read::Inspect {
+                inspection,
+                selection: selection.clone(),
+                link: target.link.clone(),
+            };
+            match self.read_host(target, request, cancel).await? {
+                Reply::Capture(value)
+                    if &value.selection == selection && value.project.is_some() =>
+                {
+                    Ok(value)
+                }
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
     fn observe<'a>(
         &'a self,
         target: &'a Target,
@@ -132,49 +497,67 @@ impl HostRuntime for StackRuntimeRouter {
         cancel: CancellationToken,
     ) -> SourceResult<'a, SourceState> {
         Box::pin(async move {
-            if !target
+            let link = target
                 .link
-                .as_ref()
-                .is_some_and(|link| link.mapping == baseline.mapping && link.tree == baseline.tree)
+                .clone()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            match self
+                .read_host(target, Read::Observe { baseline, link }, cancel)
+                .await?
             {
-                return Err(StackError::ProjectIdentityChanged);
+                Reply::Observation(value) => Ok(value),
+                _ => Err(StackError::ProjectIdentityChanged),
             }
-            self.local_source(target, cancel, move |roots, token| {
-                roots
-                    .get(&baseline.selection.root_id)?
-                    .observe(&baseline, token)
-            })
-            .await
         })
     }
-
     fn roots<'a>(
         &'a self,
         target: &'a Target,
         cancel: CancellationToken,
     ) -> SourceResult<'a, Vec<String>> {
         Box::pin(async move {
-            if std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none() {
-                return Ok(vec![]);
-            }
-            self.local_source(target, cancel, |roots, _| Ok(roots.ids()))
-                .await
+            Ok(self
+                .root_details(target, cancel)
+                .await?
+                .into_iter()
+                .map(|r| r.id)
+                .collect())
         })
     }
-
+    fn root_details<'a>(
+        &'a self,
+        target: &'a Target,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, Vec<HostRoot>> {
+        Box::pin(async move {
+            match self.read_host(target, Read::Roots, cancel).await? {
+                Reply::Roots(value) => Ok(value),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
+        })
+    }
     fn discover<'a>(
         &'a self,
         target: &'a Target,
         root: &'a str,
         cancel: CancellationToken,
     ) -> SourceResult<'a, DirectoryPage> {
-        let id = root.to_owned();
         Box::pin(async move {
-            self.local_source(target, cancel, move |roots, _| roots.get(&id)?.discover())
-                .await
+            match self
+                .read_host(
+                    target,
+                    Read::Discover {
+                        root: root.to_owned(),
+                    },
+                    cancel,
+                )
+                .await?
+            {
+                Reply::Projects(value) => Ok(value),
+                _ => Err(StackError::ProjectIdentityChanged),
+            }
         })
     }
-
     fn capture<'a>(
         &'a self,
         target: &'a Target,
@@ -183,23 +566,20 @@ impl HostRuntime for StackRuntimeRouter {
         cancel: CancellationToken,
     ) -> SourceResult<'a, Capture> {
         Box::pin(async move {
-            let spec = selection.clone();
-            let link = target.link.clone();
-            let source = self
-                .local_source(target, cancel.clone(), move |roots, token| {
-                    roots
-                        .get(&spec.root_id)?
-                        .capture(&spec, link.as_ref(), token)
-                })
-                .await?;
-            if require_empty {
-                self.require_empty_project(selection.project_name()).await?;
-                self.host_daemon(target).await?;
+            let request = match (&target.link, require_empty) {
+                (Some(link), false) => Read::Review {
+                    selection: selection.clone(),
+                    link: link.clone(),
+                },
+                (None, true) => Read::Link {
+                    selection: selection.clone(),
+                },
+                _ => return Err(StackError::ProjectIdentityChanged),
+            };
+            match self.read_host(target, request, cancel).await? {
+                Reply::Capture(value) if &value.selection == selection => Ok(value),
+                _ => Err(StackError::ProjectIdentityChanged),
             }
-            if cancel.is_cancelled() {
-                return Err(StackError::Cancelled);
-            }
-            Ok(source)
         })
     }
 }

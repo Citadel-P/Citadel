@@ -162,3 +162,76 @@ async fn clean_install_restart_and_checksum_enforcement() {
     ));
     database.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_TEST_DATABASE_URL with CREATE DATABASE permission"]
+async fn host_lifecycle_upgrade_preserves_the_created_descriptor_and_legacy_evidence() {
+    let database = parity::Database::create().await;
+    let mut connection = PgConnection::connect(&database.url).await.unwrap();
+    for sql in [
+        include_str!("../generated/0001_initial.sql"),
+        include_str!("../generated/0002_secret_credentials.sql"),
+        include_str!("../generated/0003_viewer_binding_read.sql"),
+        include_str!("../generated/0004_external_secret_providers.sql"),
+        include_str!("../generated/0005_host_stacks.sql"),
+        r#"
+        DO $$
+        DECLARE
+            host uuid := uuidv7();
+            actor uuid := (SELECT id FROM actors LIMIT 1);
+            created uuid := uuidv7();
+        BEGIN
+            INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+            VALUES(host,'host','Local',0,0,0,'test',0,'{"daemonId":"daemon"}','Offline',0);
+            INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate,currentstackreleaseid)
+            VALUES(host,'Files',actor,'Host','{}','{}',created);
+            INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version)
+            VALUES(created,actor,host,'{"$type":"Host","ProjectName":"photos"}',host,'Created','1');
+            INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,sourcestate,sourcesequence)
+            VALUES(host,uuidv7(),host,'daemon','photos','project','whole-root','original-ciphertext','Changed',32);
+        END $$;
+        "#,
+        include_str!("../generated/0006_host_stack_lifecycle.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(&mut connection).await.unwrap();
+    }
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT l.desiredselection=r.spec AND l.selectionrevision=0 AND l.sealedgraph IS NULL
+           AND l.mappingrevision='whole-root' AND l.importmapping=l.mappingrevision
+           AND l.sealedbaseline='original-ciphertext' AND l.confirmedreleaseid IS NULL
+           AND l.sourcestate='Changed' AND l.sourcesequence=32
+           AND NOT EXISTS(SELECT FROM hoststackdecisions)
+           AND NOT EXISTS(SELECT FROM hoststackmembers)
+           AND NOT EXISTS(SELECT FROM hoststackattempts)
+         FROM hoststacklinks l JOIN stackreleases r ON l.stackid=r.stackid",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .unwrap();
+    assert!(preserved);
+    sqlx::query("INSERT INTO hoststackattempts(id,generation,operationkey,actorid,credentialid,purpose,claimfence,grantrevision,deploymentrevision,membershiprevision,sealedevidence,savestate)
+        SELECT uuidv7(),generation,uuidv7(),uuidv7(),uuidv7(),'Save',uuidv7(),0,0,0,'sealed','Replacing' FROM hoststacklinks")
+        .execute(&mut connection).await.unwrap();
+    for forbidden in [
+        "UPDATE hoststackattempts SET settledat=now()",
+        "DELETE FROM stacks WHERE stacksource='Host'",
+        "UPDATE hoststacklinks SET confirmedreleaseid=(SELECT id FROM stackreleases LIMIT 1)",
+    ] {
+        assert!(
+            sqlx::query(forbidden)
+                .execute(&mut connection)
+                .await
+                .is_err()
+        );
+    }
+    sqlx::query("UPDATE hoststackattempts SET settledat=now(),savestate='Conflict'")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM stacks WHERE stacksource='Host'")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    connection.close().await.unwrap();
+    database.close().await;
+}

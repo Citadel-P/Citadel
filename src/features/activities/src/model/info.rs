@@ -593,6 +593,10 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Stack")]
         stack: StackActivitySnapshot,
     },
+    StackHostAuthorityChanged {
+        #[serde(rename = "Action")]
+        action: String,
+    },
     StackUnmanaged {
         #[serde(rename = "Stack")]
         stack: StackActivitySnapshot,
@@ -1650,6 +1654,7 @@ impl ActivityEventInfo {
             Self::StackUpdated { .. } => ActivityEventType::StackUpdated,
             Self::StackRenamed { .. } => ActivityEventType::StackRenamed,
             Self::StackDeleted { .. } => ActivityEventType::StackDeleted,
+            Self::StackHostAuthorityChanged { .. } => ActivityEventType::StackHostAuthorityChanged,
             Self::StackUnmanaged { .. } => ActivityEventType::StackUnmanaged,
             Self::StackStarted { .. } => ActivityEventType::StackStarted,
             Self::StackStopped { .. } => ActivityEventType::StackStopped,

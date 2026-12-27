@@ -10,6 +10,88 @@ use tonic::{Request, Response, Status};
 mod tests;
 #[tonic::async_trait]
 impl StackService for Runtime {
+    async fn mutate_host_stack(
+        &self,
+        request: Request<citadel_contracts::citadel::stacks::v1::HostMutationRequest>,
+    ) -> Result<Response<citadel_contracts::citadel::stacks::v1::HostMutationResponse>, Status>
+    {
+        #[cfg(not(target_os = "linux"))]
+        {
+            drop(request);
+            Err(Status::unimplemented("Host mutations require Linux"))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use citadel_docker::stacks::host_sources::HostExecutor;
+            let denied = || Status::permission_denied("Host mutation unavailable");
+            let (platform, session) = self.host_session.as_ref().ok_or_else(denied)?;
+            if !citadel_stacks::host::HOST_INTEGRATION {
+                return Err(denied());
+            }
+            // Edge carries the authenticated session on the wire. For Direct,
+            // scope the one-use ticket to this live TLS connection, even if a
+            // new socket authenticates with the same enrollment before expiry.
+            let (_, extensions, mut header) = request.into_parts();
+            let direct = session.is_empty();
+            if direct {
+                if !header.session_id.is_empty() {
+                    return Err(denied());
+                }
+                header.session_id = super::session::host_connection(&extensions)?.to_string();
+            }
+            let ticket_session = if direct { &header.session_id } else { session }.clone();
+            let _slot = self
+                .mutations
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| Status::resource_exhausted("Agent mutation limit reached"))?;
+            let executor = HostExecutor::new(self.docker.endpoint().clone(), self.heavy.clone());
+            let cancel = self.shutdown.child_token();
+            let _guard = cancel.clone().drop_guard();
+            let mut reply = self
+                .host_admission
+                .handle(&executor, header, *platform, &ticket_session, cancel)
+                .await
+                .map_err(|_| denied())?;
+            if direct {
+                reply.session_id.clear();
+            }
+            Ok(Response::new(reply))
+        }
+    }
+
+    async fn read_host_source(
+        &self,
+        request: Request<citadel_contracts::citadel::stacks::v1::HostSourceRequest>,
+    ) -> Result<Response<citadel_contracts::citadel::stacks::v1::HostSourceResponse>, Status> {
+        #[cfg(not(target_os = "linux"))]
+        {
+            drop(request);
+            Err(Status::unimplemented("Host sources require Linux"))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use citadel_docker::stacks::host_sources::{AGENT_READ_VERIFIED, HostExecutor, Read};
+            let denied = || Status::permission_denied("Host source capability is unavailable");
+            let (platform, session) = self.host_session.as_ref().ok_or_else(denied)?;
+            let request = request.into_inner();
+            let operation =
+                Read::from_request(&request, *platform, session).map_err(|_| denied())?;
+            if !AGENT_READ_VERIFIED {
+                return Err(denied());
+            }
+            let cancel = self.shutdown.child_token();
+            let _guard = cancel.clone().drop_guard();
+            let reply = HostExecutor::new(self.docker.endpoint().clone(), self.heavy.clone())
+                .read(&request.daemon_id, operation, cancel)
+                .await
+                .map_err(|_| Status::failed_precondition("Cannot verify Host source"))?;
+            Ok(Response::new(
+                reply.into_response(request).map_err(|_| denied())?,
+            ))
+        }
+    }
+
     type ApplyWithAdmissionStream = BoxStream<'static, Result<StackApplyResponse, Status>>;
     async fn apply_with_admission(
         &self,

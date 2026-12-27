@@ -432,9 +432,8 @@ export const StackExec: React.FC<{
   disabled?: boolean;
   toolbarStart?: ReactNode;
 }> = ({ stackId, containerId, disabled, toolbarStart }) => {
-  const nid = normalizeDockerId(containerId);
   const terminal = useContainerExecTerminal({
-    containerId: nid,
+    containerId: containerId?.toLowerCase(),
     disabled,
     stackId,
     methodNames: {

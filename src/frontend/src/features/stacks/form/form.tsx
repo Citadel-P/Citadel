@@ -200,10 +200,12 @@ export const StackForm = ({
   }, []);
 
   const { mutateAsync: createStack, savePrivate: createWithFiles } = useMutate('createStack');
-  const { mutateAsync: importComposeProject } = useMutate('importComposeProject');
-  const { mutateAsync: validateComposeProjectImportDraft, isPending: isImportValidationPending } = useMutate(
-    'validateComposeProjectImportDraft',
-  );
+  const { mutateAsync: importComposeProject, savePrivate: importPrivate } = useMutate('importComposeProject');
+  const {
+    mutateAsync: validateComposeProjectImportDraft,
+    savePrivate: reviewPrivate,
+    isPending: isImportValidationPending,
+  } = useMutate('validateComposeProjectImportDraft');
   const { mutateAsync: updateStack, savePrivate: updateWithFiles } = useMutate('updateStack');
   const { mutateAsync: preflightSwarmStack, isPending: isSwarmPreflightPending } = useMutate('preflightSwarmStack');
   const { data: stackCfg } = useRead('getStackConfig', { stackId: id });
@@ -377,13 +379,15 @@ export const StackForm = ({
   const canChooseHost =
     mode === 'add' &&
     !duplicateFrom &&
-    !isComposeImport &&
+    (!isComposeImport || importDraft?.importKind === StackImportKind.ComposeProject) &&
     !!currentPlatformId &&
     stackPlatforms.some(
       (platform) =>
         platform.id === currentPlatformId &&
         platform.type === PlatformType.Docker &&
-        platform.connectorType === PlatformConnectorType.Local,
+        [PlatformConnectorType.Local, PlatformConnectorType.Agent, PlatformConnectorType.EdgeAgent].some(
+          (kind) => kind === platform.connectorType,
+        ),
     );
   const {
     data: rootResponse,
@@ -406,9 +410,11 @@ export const StackForm = ({
     // A failed permission refresh can retain the previous query data.
     () =>
       canChooseHost && !rootsUnavailable
-        ? (rootResponse?.data ?? []).filter((root) => root.canLink).map((root) => root.id)
+        ? (rootResponse?.data ?? [])
+            .filter((root) => root.canLink && (!isComposeImport || root.canImport))
+            .map((root) => root.id)
         : [],
-    [canChooseHost, rootsUnavailable, rootResponse],
+    [canChooseHost, rootsUnavailable, rootResponse, isComposeImport],
   );
   const lockedPlatformType =
     mode === 'edit'
@@ -602,6 +608,26 @@ export const StackForm = ({
         if (!review || review.platformId !== createPayload.platformId || !hostRoots.includes(review.spec.rootId)) {
           return Promise.reject(new Error('Review the selected Host files before linking.'));
         }
+        if (isComposeImport) {
+          const previewFingerprint = validatedImportFingerprintRef.current;
+          if (!previewFingerprint || review.spec.projectName !== importProject)
+            throw new Error('Review the Host project before importing.');
+          return importPrivate({
+            platformId: importPlatform,
+            projectName: importProject,
+            data: {
+              name: createPayload.name,
+              description: createPayload.description,
+              tagIds: createPayload.tagIds,
+              stackSource: StackSource.Host,
+              spec: review.spec,
+              importKind: StackImportKind.ComposeProject,
+              previewFingerprint,
+              importSensitiveEnvironmentAsSecrets: false,
+              acknowledgeAutomaticHostMembership: review.automaticHostMembership,
+            },
+          });
+        }
         return createWithFiles({
           data: {
             name: createPayload.name,
@@ -679,13 +705,20 @@ export const StackForm = ({
       if (!importPlatform || !importProject) return false;
 
       const createPayload = payload as CreateStackInput;
-      const response = await validateComposeProjectImportDraft({
+      const host = createPayload.stackSource === StackSource.Host;
+      if (
+        host &&
+        (!hostReview || hostReview.platformId !== importPlatform || hostReview.spec.projectName !== importProject)
+      )
+        return false;
+      const response = await (host ? reviewPrivate : validateComposeProjectImportDraft)({
         platformId: importPlatform,
         projectName: importProject,
         data: {
           name: createPayload.name,
           stackSource: createPayload.stackSource,
-          spec: createPayload.spec,
+          spec: host && hostReview ? hostReview.spec : createPayload.spec,
+          ...(host && hostReview?.automaticHostMembership && { automaticHostMembership: true }),
           importKind: importDraft?.importKind,
         },
       });
@@ -704,7 +737,14 @@ export const StackForm = ({
         setImportConfirmationOpen(true);
       });
     },
-    [importDraft?.importKind, importPlatform, importProject, validateComposeProjectImportDraft],
+    [
+      hostReview,
+      reviewPrivate,
+      importDraft?.importKind,
+      importPlatform,
+      importProject,
+      validateComposeProjectImportDraft,
+    ],
   );
 
   const confirmSave = useCallback(
@@ -881,6 +921,8 @@ export const StackForm = ({
                               key={[currentPlatformId, ...hostRoots].join(':')}
                               platformId={currentPlatformId}
                               roots={hostRoots}
+                              imageRoots={rootResponse?.data.filter((root) => root.canDeploy).map((root) => root.id)}
+                              importProject={isComposeImport ? importProject : undefined}
                               onReview={onHostReview}
                             />
                           ) : (
@@ -1473,11 +1515,13 @@ export const StackForm = ({
     }),
     [
       duplicateFrom,
+      importProject,
       disabled,
       mode,
       id,
       currentStackSource,
       currentPlatformId,
+      rootResponse?.data,
       hostRoots,
       hostDiagnostic,
       retryHostRoots,
@@ -1555,13 +1599,12 @@ export const StackForm = ({
                 ? 'Import Docker Stack'
                 : 'Import Compose project'
           }>
-          Select the Web Editor or Git source that defines this {isNativeSwarmImport ? 'Docker Stack' : 'project'}.
-          Citadel will compare it with the running services, then associate the existing runtime without applying or
-          restarting it.{' '}
+          Select the source that defines this {isNativeSwarmImport ? 'Docker Stack' : 'project'}. Citadel will compare
+          it with the running services, then associate the existing runtime without applying or restarting it.{' '}
           {!isNativeSwarmImport && isSwarmStack && 'The first Apply will convert it to a native Docker Swarm Stack.'}
         </AlertMessage>
       )}
-      {isComposeImport && importDraft && !isNativeSwarmImport && (
+      {isComposeImport && importDraft && !isNativeSwarmImport && currentStackSource !== StackSource.Host && (
         <div className="flex flex-col items-start gap-2 rounded-md border p-3">
           <div className="flex min-w-0 gap-3">
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -1585,7 +1628,7 @@ export const StackForm = ({
       )}
       {importIssues.map((issue) => (
         <AlertMessage
-          key={`${issue.code}:${issue.fieldPath ?? ''}`}
+          key={`${issue.code}:${issue.fieldPath ?? issue.message}`}
           type={issue.severity === AdoptionIssueSeverity.Blocker ? 'error' : 'warning'}
           title={issue.severity === AdoptionIssueSeverity.Blocker ? 'Import blocked' : 'Review required'}>
           {issue.message}
@@ -1608,7 +1651,7 @@ export const StackForm = ({
       )}
       {swarmPreflight?.issues.map((issue) => (
         <AlertMessage
-          key={`${issue.code}:${issue.fieldPath ?? ''}`}
+          key={`${issue.code}:${issue.fieldPath ?? issue.message}`}
           type={issue.severity === SwarmStackCompatibilitySeverity.Error ? 'error' : 'warning'}
           title={
             issue.severity === SwarmStackCompatibilitySeverity.Error ? 'Compatibility error' : 'Portability warning'
@@ -1691,7 +1734,7 @@ export const StackForm = ({
             (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
         }
         saveLabel={
-          currentStackSource === StackSource.Host
+          currentStackSource === StackSource.Host && !isComposeImport
             ? 'Link Stack'
             : isComposeImport
               ? isNativeSwarmImport
@@ -1724,13 +1767,30 @@ export const StackForm = ({
         onClick={() => resolveImportConfirmation(true)}
         description={
           <>
-            Citadel will start managing the existing{' '}
-            {isNativeSwarmImport ? 'Docker Stack Services' : 'project containers'} as one Stack. Docker will not be
-            changed now. Future Apply operations will use the reviewed{' '}
-            {currentStackSource === StackSource.Git ? 'Git' : 'Web Editor'} source.
-            {!isNativeSwarmImport && isSwarmStack
-              ? ' On first Apply, Citadel will stop the Compose project without deleting its volumes and deploy it through Docker Swarm.'
-              : ''}
+            {currentStackSource === StackSource.Host ? (
+              <span className="flex max-h-[50vh] flex-col gap-2 overflow-auto text-left">
+                {importValidation?.issues.map((issue) => (
+                  <span className="break-all" key={issue.message}>
+                    {issue.message}
+                  </span>
+                ))}
+                {importValidation?.services
+                  .filter((service) => !Number(service.runtimeContainerCount))
+                  .map((service) => (
+                    <span key={service.name}>{service.name} · Only in source</span>
+                  ))}
+              </span>
+            ) : (
+              <>
+                Citadel will start managing the existing{' '}
+                {isNativeSwarmImport ? 'Docker Stack Services' : 'project containers'} as one Stack. Docker will not be
+                changed now. Future Apply operations will use the reviewed{' '}
+                {currentStackSource === StackSource.Git ? 'Git' : 'Web Editor'} source.
+                {!isNativeSwarmImport && isSwarmStack
+                  ? ' On first Apply, Citadel will stop the Compose project without deleting its volumes and deploy it through Docker Swarm.'
+                  : ''}
+              </>
+            )}
           </>
         }
       />

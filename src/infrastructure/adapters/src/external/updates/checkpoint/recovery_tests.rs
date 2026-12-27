@@ -81,6 +81,7 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
     sqlx::query("INSERT INTO mfasetupsessions(id,createdat,expiresat,protectedtotpsecret,userid) VALUES($1,now(),now()+interval '1 hour',$2,$3)")
         .bind(Uuid::now_v7()).bind(envelope).bind(user).execute(&source).await.unwrap();
     let login = seed_credentials(&source, actor).await;
+    let host = seed_host_link(&source, actor).await;
     let token = CancellationToken::new();
     // Post-restore validation and the outcome write are atomic. Exercise the
     // same restored source rows without allowing these rejected attempts to
@@ -140,6 +141,22 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         finish(&source, &f.operation, &[7; 32], &cancelled).await,
         Err(UpdateError::Cancelled)
     ));
+    // A readable baseline must never conceal a corrupt recovery journal.
+    sqlx::query("UPDATE hoststackattempts SET sealedjournal='damaged-journal' WHERE id=$1")
+        .bind(host)
+        .execute(&source)
+        .await
+        .unwrap();
+    let damaged = finish(&source, &f.operation, &[7; 32], &token)
+        .await
+        .unwrap_err();
+    assert!(matches!(damaged, UpdateError::Unavailable(_)));
+    assert!(!damaged.to_string().contains("damaged-journal"));
+    sqlx::query("UPDATE hoststackattempts SET sealedjournal=sealedevidence WHERE id=$1")
+        .bind(host)
+        .execute(&source)
+        .await
+        .unwrap();
     sqlx::raw_sql("CREATE FUNCTION reject_recovery_outcome() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture outcome failure'; END $$; CREATE TRIGGER reject_recovery_outcome BEFORE INSERT ON activityevents FOR EACH ROW EXECUTE FUNCTION reject_recovery_outcome();")
         .execute(&source).await.unwrap();
     assert!(
@@ -213,6 +230,26 @@ async fn restores_checkpoint_and_releases_only_the_verified_fresh_database() {
         .await
         .unwrap();
     assert_eq!(restored.phase, UpdatePhase::Failed);
+    // A restore can move the database behind Docker. Never reissue a
+    // pending permit or grant access from the restored observations. The
+    // earlier failed attempts must also have left the source untouched.
+    for (pool, restored) in [(&source, false), (&target, true)] {
+        let changes = sqlx::query_as::<_, (bool, bool, bool, bool, bool, bool, bool, bool)>(
+            "SELECT l.requiresreview, m.suspended, d.revokedat IS NOT NULL,
+                NOT EXISTS (SELECT FROM hoststackreviews WHERE platformid=$1),
+                a.permitid IS NULL, a.claimfence<>$1 AND a.planid=$1, a.recovery IS NOT DISTINCT FROM 'Blocked',
+                a.sealedjournal IS NOT NULL AND a.settledat IS NULL AND l.sealedgraph=l.sealedbaseline
+             FROM hoststacklinks l JOIN hoststackattempts a USING(generation)
+             JOIN hoststackmembers m USING(generation) JOIN hoststackdecisions d USING(generation)
+             WHERE l.stackid=$1"
+        ).bind(host).fetch_one(pool).await.unwrap();
+        assert_eq!(
+            changes,
+            (
+                restored, restored, restored, restored, restored, restored, restored, true
+            )
+        );
+    }
     let credentials = credential_service(&target);
     let linked = credentials
         .usage(citadel_primitives::ActorId::new(actor), false, login)
@@ -363,6 +400,38 @@ fn fixture_ssh_key() -> String {
 
 // Exercise the same encrypted records and grants as a live install. Leave
 // unused logins before the shared reference to cross the verifier page size.
+async fn seed_host_link(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
+    let host = Uuid::now_v7();
+    let sealed = AesGcmSecretProtector::new(&[7; 32])
+        .unwrap()
+        .protect(br#"["protected Host recovery material"]"#)
+        .unwrap();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES($1,$2,'Local',0,0,0,$2,0,'{}','Offline',0)")
+        .bind(host).bind(host.to_string()).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'Host recovery',$2,'Host','{}','{}')")
+        .bind(host).bind(actor).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,importmapping,desiredselection,sealedgraph)
+        VALUES($1,uuidv7(),$1,'daemon','app','project','mapping',$2,'mapping','{}',$2)")
+        .bind(host).bind(&sealed).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO hoststackmembers(generation,daemonid,containerid,service,replica,proof,sealedevidence,suspended)
+        SELECT generation,daemonid,repeat('a',64),'web',1,'Import',$2,false FROM hoststacklinks WHERE stackid=$1")
+        .bind(host).bind(&sealed).execute(pool).await.unwrap();
+    for statement in [
+        "INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
+            VALUES($1,$2,uuidv7(),$1,'Link',now()+interval '1 minute',$3)",
+        "INSERT INTO hoststackdecisions(generation,kind,revision,administratorid,sealedscope)
+            SELECT generation,'Automatic',1,$2,$3 FROM hoststacklinks WHERE stackid=$1",
+        "INSERT INTO hoststackattempts(id,generation,operationkey,actorid,credentialid,purpose,claimfence,
+            grantrevision,deploymentrevision,membershiprevision,sealedevidence,sealedjournal,savestate,permitid,permitexpiresat)
+            SELECT $1,generation,uuidv7(),$2,uuidv7(),'Save',$1,0,0,0,$3,$3,'Prepared',uuidv7(),now()+interval '1 minute'
+            FROM hoststacklinks WHERE stackid=$1",
+    ] {
+        sqlx::query(statement).bind(host).bind(actor).bind(&sealed).execute(pool).await.unwrap();
+    }
+    host
+}
+
 async fn seed_credentials(pool: &sqlx::PgPool, actor: Uuid) -> Uuid {
     use citadel_credentials::{CreateCredential, Material, Method, Scope};
     let service = credential_service(pool);

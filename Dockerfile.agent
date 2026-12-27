@@ -27,6 +27,7 @@ RUN --mount=type=cache,id=citadel-rust-registry,target=/usr/local/cargo/registry
     && cp target/release/citadel-volume-helper /tmp/citadel-volume-helper
 
 FROM rust-source AS agent-build
+ARG CARGO_BUILD_JOBS
 RUN --mount=type=cache,id=citadel-rust-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=citadel-rust-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=citadel-rust-target,target=/source/target,sharing=locked \

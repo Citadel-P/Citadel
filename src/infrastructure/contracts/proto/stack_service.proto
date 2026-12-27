@@ -3,6 +3,8 @@ syntax = "proto3";
 package citadel.stacks.v1;
 
 service StackService {
+    rpc ReadHostSource (HostSourceRequest) returns (HostSourceResponse);
+    rpc MutateHostStack (HostMutationRequest) returns (HostMutationResponse);
     rpc ApplyWithAdmission (StackApplyRequest) returns (stream StackApplyResponse);
 }
 
@@ -100,4 +102,75 @@ enum StackApplyEventType {
     PolicyFinding = 5;
     // Terminal validation failure before service execution.
     PreflightRejected = 6;
+}
+
+// No default operation. A missing version, action, audience or correlation
+// must fail even when a peer discards unknown protobuf fields.
+enum HostSourceAction {
+    HOST_SOURCE_ACTION_UNSPECIFIED = 0;
+    HOST_SOURCE_ACTION_ROOTS = 1;
+    HOST_SOURCE_ACTION_DISCOVER = 2;
+    HOST_SOURCE_ACTION_LINK = 3;
+    HOST_SOURCE_ACTION_REVIEW = 4;
+    HOST_SOURCE_ACTION_OBSERVE = 5;
+    HOST_SOURCE_ACTION_INSPECT = 6;
+    HOST_SOURCE_ACTION_SCAN = 7;
+    HOST_SOURCE_ACTION_EDIT = 8;
+    HOST_SOURCE_ACTION_FROZEN = 9;
+    HOST_SOURCE_ACTION_RECOVER = 10;
+    HOST_SOURCE_ACTION_RECEIPTS = 11;
+    HOST_SOURCE_ACTION_MEMBERS = 12;
+    HOST_SOURCE_ACTION_ADMIT = 13;
+    HOST_SOURCE_ACTION_INVENTORY = 14;
+}
+message HostSourceRequest {
+    uint32 version = 1;
+    HostSourceAction action = 2;
+    string request_id = 3;
+    string platform_id = 4;
+    string daemon_id = 5;
+    string session_id = 6;
+    bytes selection = 7;
+}
+message HostSourceResponse {
+    uint32 version = 1;
+    HostSourceAction action = 2;
+    string request_id = 3;
+    string session_id = 4;
+    bytes result = 5;
+}
+
+// A preparation request carries only the typed header and a digest. It
+// cannot launch a command. The Agent supplies a one-use challenge.
+enum HostMutationAction {
+    HOST_MUTATION_ACTION_UNSPECIFIED = 0;
+    HOST_MUTATION_ACTION_SAVE = 1;
+    HOST_MUTATION_ACTION_APPLY = 2;
+    HOST_MUTATION_ACTION_ROLLBACK = 3;
+    HOST_MUTATION_ACTION_STATE = 4;
+}
+message HostMutationRequest {
+    uint32 version = 1;
+    HostMutationAction action = 2;
+    string platform_id = 3;
+    string daemon_id = 4;
+    string session_id = 5;
+    string generation = 6;
+    string job = 7;
+    string fence = 8;
+    string permit = 9;
+    int64 policy_revision = 10;
+    int64 expires = 11;
+    bytes plan_digest = 12;
+    string challenge = 13;
+    bytes plan = 14;
+}
+message HostMutationResponse {
+    uint32 version = 1;
+    HostMutationAction action = 2;
+    string session_id = 3;
+    string job = 4;
+    string permit = 5;
+    string challenge = 6;
+    bytes result = 7;
 }

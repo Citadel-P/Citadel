@@ -166,6 +166,8 @@ macro_rules! state_action {
         async fn $name(
             State(state): State<StacksHttpState>,
             principal: Option<Extension<ActorPrincipal>>,
+            caller: Option<Extension<citadel_stacks::StackCaller>>,
+            connection: super::host_stacks::Connection,
             headers: HeaderMap,
             input: Result<Json<Vec<Uuid>>, JsonRejection>,
         ) -> HttpResult {
@@ -180,6 +182,14 @@ macro_rules! state_action {
                     &headers,
                 )
                 .await?;
+            }
+            if let [id] = ids.as_slice() {
+                let current=api_result(state.stacks.get(principal.actor_id,principal.is_administrator(),*id).await.map_err(stack_error),&headers)?;
+                if current.stack_source==citadel_stacks::StackSource::Host {
+                    let actor=api_result(super::host_stacks::caller(&principal,&headers,caller,connection),&headers)?;
+                    let outcome=api_result(state.stacks.change_host_state(actor,*id,$action).await.map_err(stack_error),&headers)?;
+                    return Ok(crate::api::routes::platforms::container_action_response(outcome));
+                }
             }
             let outcome = api_result(
                 state
@@ -296,6 +306,22 @@ state_action!(
     restart,
     StackAction::Restart
 );
+
+fn host_progress(outcome: citadel_stacks::host::DeployReview) -> axum::response::Response {
+    use citadel_stacks::{StackProgressItem, StackReleaseStatus};
+    let decision = outcome.outcome.as_deref().unwrap_or("Unconfirmed");
+    let mut item = StackProgressItem::completed(StackReleaseStatus::Pending, decision);
+    item.stack_status = None;
+    if decision == "Confirmed" {
+        item.exit_code = Some(0);
+        item.severity = Some("success".into());
+    }
+    let mut response = StackStreamItem::from(item);
+    response.host_decision = Some(decision.into());
+    no_store(crate::api::progress::json_response(
+        futures_util::stream::iter([response]),
+    ))
+}
 
 fn progress_response(
     receiver: tokio::sync::mpsc::Receiver<citadel_stacks::StackProgressItem>,
@@ -556,6 +582,8 @@ async fn import_draft(
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]
 async fn validate_import_draft(
+    connection: super::host_stacks::Connection,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     State(state): State<StacksHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<(Uuid, String)>, PathRejection>,
@@ -573,6 +601,42 @@ async fn validate_import_draft(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
+    if input.stack_source == StackSource::Host || matches!(&input.spec, StackSpec::Host(_)) {
+        let source_caller = api_result(
+            super::host_stacks::caller(&principal, &headers, caller, connection),
+            &headers,
+        )?;
+        super::host_stacks::authorize_platform(&state, &principal, platform_id, true, &headers)
+            .await?;
+        if input.stack_source != StackSource::Host
+            || input.import_kind.map(Into::into)
+                != Some(citadel_stacks::StackImportKind::ComposeProject)
+        {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let StackSpec::Host(selection) = input.spec else {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        };
+        let result = api_result(
+            state
+                .stacks
+                .preview_host_import(
+                    source_caller,
+                    platform_id,
+                    &project_name,
+                    input.name,
+                    selection,
+                    input.automatic_host_membership,
+                )
+                .await
+                .map_err(stack_error),
+            &headers,
+        )?;
+        return Ok(no_store(Json(result).into_response()));
+    }
+    if input.automatic_host_membership {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
     authorize_git_source(&state, &principal, &input.spec, &headers).await?;
     let value = api_result(
         state
@@ -608,6 +672,7 @@ async fn validate_import_draft(
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]
 async fn import(
+    connection: super::host_stacks::Connection,
     State(state): State<StacksHttpState>,
     caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
@@ -626,6 +691,66 @@ async fn import(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
+    if input.stack_source == StackSource::Host || matches!(&input.spec, StackSpec::Host(_)) {
+        let source_caller = api_result(
+            super::host_stacks::caller(&principal, &headers, caller, connection),
+            &headers,
+        )?;
+        super::host_stacks::authorize_platform(&state, &principal, platform_id, true, &headers)
+            .await?;
+        if input.stack_source != StackSource::Host
+            || input.import_kind.map(Into::into)
+                != Some(citadel_stacks::StackImportKind::ComposeProject)
+        {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let StackSpec::Host(selection) = input.spec else {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        };
+        if input.import_sensitive_environment_as_secrets {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let review = api_result(
+            Uuid::parse_str(&input.preview_fingerprint)
+                .ok()
+                .filter(|v| !v.is_nil() && v.to_string() == input.preview_fingerprint)
+                .ok_or(ApiError::Forbidden),
+            &headers,
+        )?;
+        let value = api_result(
+            state
+                .stacks
+                .import_host(
+                    source_caller,
+                    &project_name,
+                    review,
+                    input.acknowledge_automatic_host_membership,
+                    citadel_stacks::CreateStack {
+                        name: input.name,
+                        platform_id,
+                        description: input.description,
+                        stack_source: StackSource::Host,
+                        spec: StackSpec::Host(selection),
+                        tag_ids: input.tag_ids,
+                        drift_policy: None,
+                        duplicate_source: None,
+                    },
+                )
+                .await
+                .map_err(stack_error),
+            &headers,
+        )?;
+        return Ok(no_store(
+            Json(api_result(
+                StackView::try_from(value).map_err(ApiError::internal),
+                &headers,
+            )?)
+            .into_response(),
+        ));
+    }
+    if input.acknowledge_automatic_host_membership {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
     authorize_git_source(&state, &principal, &input.spec, &headers).await?;
     if input.stack_source != input.spec.clone().source() {
         return Err(crate::api::error::HttpError::from_parts(
@@ -1075,12 +1200,42 @@ async fn apply(
     State(state): State<StacksHttpState>,
     caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
+    connection: super::host_stacks::Connection,
     headers: HeaderMap,
     input: Result<Json<ApplyStackInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::ApplyStack>(&state, &principal, input.id, &headers).await?;
+    if let Some(confirmation) = input.host {
+        if !confirmation.acknowledge {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let actor = api_result(
+            super::host_stacks::caller(&principal, &headers, caller, connection),
+            &headers,
+        )?;
+        if input.recreate.is_some() {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let stack = input.id;
+        let rollback = None;
+        let request = citadel_stacks::host::DeployRequest {
+            stack,
+            operation: confirmation.operation_id,
+            rollback,
+            review: Some(confirmation.review_id),
+        };
+        let outcome = api_result(
+            state
+                .stacks
+                .host_deployment(actor, request)
+                .await
+                .map_err(stack_error),
+            &headers,
+        )?;
+        return Ok(host_progress(outcome));
+    }
     let receiver = api_result(
         state
             .stacks
@@ -1117,12 +1272,39 @@ async fn rollback(
     State(state): State<StacksHttpState>,
     caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
+    connection: super::host_stacks::Connection,
     headers: HeaderMap,
     input: Result<Json<RollbackStackInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::RollbackStack>(&state, &principal, input.stack_id, &headers).await?;
+    if let Some(confirmation) = input.host {
+        if !confirmation.acknowledge {
+            return api_result(Err(ApiError::Forbidden), &headers);
+        }
+        let actor = api_result(
+            super::host_stacks::caller(&principal, &headers, caller, connection),
+            &headers,
+        )?;
+        let stack = input.stack_id;
+        let rollback = Some(input.release_id);
+        let request = citadel_stacks::host::DeployRequest {
+            stack,
+            operation: confirmation.operation_id,
+            rollback,
+            review: Some(confirmation.review_id),
+        };
+        let outcome = api_result(
+            state
+                .stacks
+                .host_deployment(actor, request)
+                .await
+                .map_err(stack_error),
+            &headers,
+        )?;
+        return Ok(host_progress(outcome));
+    }
     let caller = stack_move_caller(&state, &principal, caller, true, &headers).await?;
     let receiver = api_result(
         state
@@ -1435,7 +1617,7 @@ async fn duplicate_draft(
     path = "/api/v1/stacks/{stackId}/releases",
     operation_id = "listStackReleases",
     tag = "Stacks",
-    summary = "List previous healthy Stack releases",
+    summary = "List previous confirmed Host releases or healthy managed Stack releases",
     responses(
         (status = 200, description = "Success", body = StackReleasesView, content_type = "application/json"),
         crate::openapi::errors::ResourceErrors
@@ -1448,10 +1630,26 @@ async fn releases(
     State(state): State<StacksHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
+    connection: super::host_stacks::Connection,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     headers: HeaderMap,
 ) -> HttpResult {
     let (principal, id) =
         actor_and_id::<policy::ViewStackReleases>(&state, principal, path, &headers).await?;
+    let current = api_result(
+        state
+            .stacks
+            .get(principal.actor_id, principal.is_administrator(), id)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    if current.stack_source == citadel_stacks::StackSource::Host {
+        api_result(
+            super::host_stacks::caller(&principal, &headers, caller, connection),
+            &headers,
+        )?;
+    }
     let value = api_result(
         state
             .stacks

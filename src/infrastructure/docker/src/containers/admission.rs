@@ -78,7 +78,7 @@ impl DockerClient {
         }
         Ok(decisions)
     }
-    async fn check_container_in_operation(
+    pub(crate) async fn check_container_in_operation(
         &self,
         id: &str,
         admission: &WorkloadAdmission,

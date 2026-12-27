@@ -86,21 +86,25 @@ impl Agent {
         let bound = matches!(&self.config.mode,AgentMode::Direct(d) if d.session_key.is_some());
         let router = match self.config.mode {
             AgentMode::Direct(direct) => {
-                let router = crate::direct::router(
-                    crate::direct::Runtime::new(
-                        self.components.docker,
-                        cancellation.clone(),
-                        self.config.runtime_container,
-                    )
-                    .with_execution_capacity(
-                        self.config.build_slots,
-                        self.config.data_slots,
-                        self.config.heavy_slots,
-                    )
-                    .with_scripts(self.config.script_slots, terminal_tasks.clone()),
-                    direct.hub_public_key.clone(),
-                    &direct.audience,
-                );
+                let mut runtime = crate::direct::Runtime::new(
+                    self.components.docker,
+                    cancellation.clone(),
+                    self.config.runtime_container,
+                )
+                .with_execution_capacity(
+                    self.config.build_slots,
+                    self.config.data_slots,
+                    self.config.heavy_slots,
+                )
+                .with_scripts(self.config.script_slots, terminal_tasks.clone());
+                if self.components.tls.is_some()
+                    && direct.session_key.is_some()
+                    && let Ok(platform) = direct.audience.parse::<uuid::Uuid>()
+                {
+                    runtime = runtime.with_host_session(platform, String::new());
+                }
+                let router =
+                    crate::direct::router(runtime, direct.hub_public_key.clone(), &direct.audience);
                 let router = match direct.session_key {
                     Some(agent) => crate::direct::session::routes(
                         router,

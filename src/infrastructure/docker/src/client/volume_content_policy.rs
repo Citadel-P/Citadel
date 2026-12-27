@@ -6,15 +6,45 @@ use std::{collections::HashSet, path::PathBuf};
 
 /// Protected mounts are shared only within one read-only admission operation.
 #[derive(Default)]
-pub(crate) struct OperationMounts(tokio::sync::OnceCell<StorageProtection>);
+pub(crate) struct OperationMounts {
+    storage: tokio::sync::OnceCell<StorageProtection>,
+    project: Option<ProjectProjection>,
+}
+
+struct ProjectProjection {
+    executor: String,
+    source: PathBuf,
+    destination: PathBuf,
+    writable: bool,
+}
 impl OperationMounts {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn host_project(
+        executor: String,
+        source: PathBuf,
+        destination: PathBuf,
+        writable: bool,
+    ) -> Self {
+        Self {
+            project: Some(ProjectProjection {
+                executor,
+                source,
+                destination,
+                writable,
+            }),
+            ..Default::default()
+        }
+    }
     async fn get(&self, docker: &DockerClient) -> Result<&StorageProtection, DockerError> {
-        self.0
+        self.storage
             .get_or_try_init(|| async {
                 let containers = docker
                     .list_container_models(Some(true), None, Some(false), None)
                     .await?;
-                Ok(StorageProtection::from_containers(&containers))
+                Ok(StorageProtection::for_operation(
+                    &containers,
+                    self.project.as_ref(),
+                ))
             })
             .await
     }
@@ -284,6 +314,9 @@ impl StorageProtection {
         };
     }
     pub(super) fn from_containers(containers: &[ContainerSummary]) -> Self {
+        Self::for_operation(containers, None)
+    }
+    fn for_operation(containers: &[ContainerSummary], project: Option<&ProjectProjection>) -> Self {
         let mut policy = Self::default();
         for container in containers {
             let Some(labels) = &container.labels else {
@@ -321,6 +354,19 @@ impl StorageProtection {
                     }
                 }
                 if mount.r#type == Some(citadel_docker_api::models::mount_point::Type::Bind) {
+                    // A Host command already proved this exact mapping by
+                    // inspecting the running executor and both mount tables.
+                    // Do not infer access from a role or a path alone.
+                    if project.is_some_and(|p| {
+                        container.id.as_ref() == Some(&p.executor)
+                            && mount.rw == Some(p.writable)
+                            && mount.source.as_deref().map(std::path::Path::new)
+                                == Some(p.source.as_path())
+                            && mount.destination.as_deref().map(std::path::Path::new)
+                                == Some(p.destination.as_path())
+                    }) {
+                        continue;
+                    }
                     // Core's documented read-only host telemetry mount does not
                     // make every workload volume system storage.
                     // Rootless installations can expose just the daemon data
@@ -423,6 +469,45 @@ mod tests {
             assert!(
                 StorageProtection::default().allows(&volume("custom-secrets")),
                 "protection is daemon-local"
+            );
+        }
+    }
+
+    #[test]
+    fn host_projection_is_specific_to_the_verified_executor_and_exact_mount() {
+        let projection = ProjectProjection {
+            executor: "a".repeat(64),
+            source: "/srv/compose".into(),
+            destination: "/mnt/stack-roots/apps".into(),
+            writable: true,
+        };
+        let row = |id: &str, dest: &str, rw: bool| {
+            serde_json::from_value(json!({
+            "Id":id.repeat(64),"Labels":{"com.citadel.system-role":"core"},
+            "Mounts":[{"Type":"bind","Source":"/srv/compose","Destination":dest,"RW":rw},
+                      {"Type":"bind","Source":"/srv/compose/private","Destination":"/app/data","RW":true}]
+        })).unwrap()
+        };
+        let path = std::path::Path::new("/srv/compose");
+        let mounted = row("a", "/mnt/stack-roots/apps", true);
+        assert!(
+            StorageProtection::from_containers(std::slice::from_ref(&mounted))
+                .bind_sources
+                .contains(path)
+        );
+        let own =
+            StorageProtection::for_operation(std::slice::from_ref(&mounted), Some(&projection));
+        assert!(!own.bind_sources.contains(path));
+        assert!(own.bind_sources.contains(&path.join("private")));
+        for other in [
+            row("b", "/mnt/stack-roots/apps", true),
+            row("a", "/mnt/stack-roots/other", true),
+            row("a", "/mnt/stack-roots/apps", false),
+        ] {
+            assert!(
+                StorageProtection::for_operation(&[mounted.clone(), other], Some(&projection))
+                    .bind_sources
+                    .contains(path)
             );
         }
     }

@@ -36,6 +36,7 @@ use citadel_contracts::citadel::stacks::v1::stack_service_server::{
     StackService as AgentStackService, StackServiceServer,
 };
 use citadel_contracts::citadel::stacks::v1::{
+    HostMutationRequest, HostMutationResponse, HostSourceRequest, HostSourceResponse,
     StackApplyEventType, StackApplyRequest, StackApplyResponse, StackOrchestrationMode,
 };
 use citadel_contracts::citadel::volumes::v1::volume_service_server::{
@@ -367,6 +368,20 @@ impl ContainerService for MutationFixture {
 #[tonic::async_trait]
 impl AgentStackService for MutationFixture {
     type ApplyWithAdmissionStream = TestStream<StackApplyResponse>;
+
+    async fn read_host_source(
+        &self,
+        _: Request<HostSourceRequest>,
+    ) -> Result<Response<HostSourceResponse>, Status> {
+        panic!("managed mutations must never enter the Host source path")
+    }
+
+    async fn mutate_host_stack(
+        &self,
+        _: Request<HostMutationRequest>,
+    ) -> Result<Response<HostMutationResponse>, Status> {
+        panic!("managed mutations must never issue a Host mutation")
+    }
 
     async fn apply_with_admission(
         &self,

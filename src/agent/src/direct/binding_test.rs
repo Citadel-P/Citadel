@@ -24,11 +24,41 @@ use std::{
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn host_permits_follow_one_authenticated_direct_socket() {
+    let mut ext = axum::http::Extensions::new();
+    assert!(host_connection(&ext).is_err());
+    ext.insert(Policy::new("platform"));
+    let fresh = || {
+        Arc::new(Socket {
+            host_connection: uuid::Uuid::now_v7(),
+            binding: [0; 32],
+            state: Mutex::new(State::Fresh),
+        })
+    };
+    let first = fresh();
+    ext.insert(Some(first.clone()));
+    assert!(host_connection(&ext).is_err());
+    let until = tokio::time::Instant::now() + Duration::from_secs(60);
+    *first.state.lock().unwrap() = State::Active(until);
+    let issued = host_connection(&ext).unwrap();
+    assert_eq!(host_connection(&ext).unwrap(), issued);
+    *first.state.lock().unwrap() = State::Active(tokio::time::Instant::now());
+    assert!(host_connection(&ext).is_err());
+    let next = fresh();
+    *next.state.lock().unwrap() = State::Active(until);
+    ext.insert(Some(next));
+    assert_ne!(host_connection(&ext).unwrap(), issued);
+}
+
 #[tokio::test(start_paused = true)]
 async fn abandoned_handshakes_close_the_socket() {
     use tokio::io::AsyncReadExt;
     let (a, _b) = tokio::io::duplex(16);
     let socket = Arc::new(Socket {
+        #[cfg(target_os = "linux")]
+        host_connection: uuid::Uuid::now_v7(),
         binding: [0; 32],
         state: Mutex::new(State::Fresh),
     });
@@ -46,6 +76,8 @@ const ID: &str = "7fb4c244-485a-4b80-9611-b29e456adf65";
 #[tokio::test(start_paused = true)]
 async fn stalled_proof_consumes_the_challenge_and_times_out() {
     let socket = Arc::new(Socket {
+        #[cfg(target_os = "linux")]
+        host_connection: uuid::Uuid::now_v7(),
         binding: [1; 32],
         state: Mutex::new(State::Fresh),
     });
@@ -617,6 +649,8 @@ where
 #[tokio::test(start_paused = true)]
 async fn expired_connection_cannot_start_work_or_reauthenticate() {
     let socket = Arc::new(Socket {
+        #[cfg(target_os = "linux")]
+        host_connection: uuid::Uuid::now_v7(),
         binding: [1; 32],
         state: Mutex::new(State::Active(
             tokio::time::Instant::now() + Duration::from_secs(600),

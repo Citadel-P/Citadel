@@ -232,10 +232,114 @@ short binds against the long-form creation settings. The fixture checks
 missing and substituted data, a nested mount and a same-target override.
 It never uses the current Docker context. Teardown discards the namespace and its temp files.
 
-The Docker-free tests in `host_mounts` and `filesystem::stacks::host` cover
+For the rootless source case run `bash test/scripts/test-host-stack-source.sh --rootless`
+with another disposable database. Install RootlessKit, `newuidmap` and
+`newgidmap` and allocate subordinate user and group IDs for the test user.
+Use a private `XDG_RUNTIME_DIR` outside `/run` and `/srv` so the RootlessKit
+control socket remains accessible when the test mounts its own runtime
+directory. This runs the reader and Docker in the same RootlessKit mount
+namespace, checks the Engine's reported rootless security option and fails
+if the fixture cannot start.
+
+To test deployment with rootless Docker, also set
+`CITADEL_HOST_ROOTLESS_TOOLS` to a trusted directory containing
+`rootlesskit`, `newuidmap` and `newgidmap` before running the guest
+preparation below. Install their runtime libraries on the runner.
+Run `bash test/scripts/test-host-stack-source.sh --rootless-journey`
+with that guest. It allocates subordinate IDs and sets permissions on
+the helpers only inside the VM. It runs Core beside a rootless Engine,
+checks the Engine security options, denies an unprivileged user a bind
+deployment, verifies a first deployment and Strict admission, and
+repeats the deployment without replacing either container. This focused
+check runs separately from the four complete journeys.
+
+The Docker-free tests in `host_mounts` and `stacks::host_sources` cover
 creation semantics, invalid plans, source confinement, metadata-only checks
 and changes to the approved graph.
 The Local reader test does not qualify deployment round trips or Agent support.
+
+The [Host acceptance matrix](host-compose-acceptance.md) distinguishes
+executor checks from installed journeys. The
+[guest case](scripts/host-stack-guest.sh) runs only under PID 1 in an
+empty, networkless Linux initramfs with no persistent disks. Its throwaway
+Engine uses a Unix socket. It imports the guest's static BusyBox image
+and a private test image built from `/work`. Supply the compiled
+`citadel-docker --test host_executor` as `/work/bin/host_executor`,
+its runtime libraries, a CA bundle and the system Compose plugin. The
+guest requires Docker CLI 29.9.2, Compose 5.6.1 and a disposable guest
+marker in `/run`. It checks actual Engine IDs, timestamps, writable bind
+data and volume continuity before shutdown. Never run this script on a
+workstation or a persistent server.
+
+For the installed journeys, prepare a trusted, disposable x86_64 Linux
+initramfs with a static BusyBox, matching Docker Engine, runc, containerd,
+CLI 29.9.2, Compose 5.6.1, docker-registry and PostgreSQL 19 server and client tools.
+Include gosu, jq, curl, OpenSSL, the postgres user, a CA bundle and the
+runtime libraries for the tools and built binaries. Supply cgroup v2,
+veth, bridge and OverlayFS support, and the matching e1000 module as /net.ko.
+Provide /overlay.ko if OverlayFS is modular. The final images use overlay2
+in guest memory so the Engine can load all layers without duplicating
+the complete root filesystem for each layer.
+The runner overlays PID 1 and starts fresh guests without shared disks.
+The browser guest has one ephemeral loopback forward with outbound routing
+disabled. Install QEMU with KVM, cpio, jq, binutils, certutil, frontend
+dependencies and the Chromium build used by test/e2e on the runner.
+
+The helper below prepares this fixture on a trusted Ubuntu x86_64 runner.
+It needs readelf, ldconfig, modinfo and the decompressor for the matching
+kernel modules. Use an extracted PostgreSQL 19 Alpine image from the
+Dockerfile, extracted Docker CLI and Compose packages in the distribution
+layout and the Docker distribution registry binary. Install static BusyBox,
+Engine, containerd, runc, curl, OpenSSL and jq under /usr/bin on the runner.
+The helper writes a new directory. It does not connect to a daemon.
+Set CITADEL_HOST_GUEST_KERNEL to the trusted kernel image. Supply
+CITADEL_HOST_MODULE_RELEASE when it differs from the running kernel.
+
+```bash
+export CITADEL_HOST_GUEST_ROOT="$work/guest"
+export CITADEL_HOST_PG_ROOT="$work/postgres"
+export CITADEL_HOST_CLI_ROOT="$work/docker-packages"
+export CITADEL_HOST_REGISTRY="$work/registry/usr/bin/docker-registry"
+export CITADEL_HOST_GUEST_KERNEL="$work/boot/vmlinuz-$(uname -r)"
+bash test/scripts/prepare-host-stack-guest.sh
+bash test/scripts/test-host-stack-source.sh --probes
+```
+
+The probes build the executor integration test from this checkout and run
+fourteen cold invocations in a separate guest. The fixture checks discovery
+with the plugin removed, live nested mounts, disk loss behind a private bind
+and a competing system workload. The full suite includes these
+checks, four HTTP journeys, four CLI fixtures in each journey and four
+browser journeys. Mixed managed and Host actions must fail without writes.
+The offline fixture replaces all containers and the default network during
+a real Core or Agent disconnect. The same names and retained data cannot
+restore membership. Failure to find a required result fails the suite.
+The default runs one guest at a time. On a runner with enough memory
+for two 12 GiB guests, set `CITADEL_HOST_GUEST_JOBS=2` to run paired
+HTTP guests. Browser sessions always run sequentially. The profile fixtures
+keep an actual `.env` in place, compare Default and None and confirm that
+the original CLI preserves the IDs. The browser stops one worker through
+the Platform after detaching, then imports the running and stopped set and
+verifies the same IDs and states.
+
+Use an isolated build daemon and
+the reviewed checkout to create the two final images.
+Save these archives outside the repository. Never deploy them.
+
+```bash
+docker build -t citadel-host-core:1 .
+docker build -f Dockerfile.agent -t citadel-host-agent:1 .
+docker save citadel-host-core:1 | gzip > "$CITADEL_HOST_CORE_ARCHIVE"
+docker save citadel-host-agent:1 | gzip > "$CITADEL_HOST_AGENT_ARCHIVE"
+bash test/scripts/test-host-stack-source.sh --full
+```
+
+Export both archive paths before building. The full run requires both and
+checks the shipped entrypoints. Use `--binaries` for component journeys and
+`--browser` for just the browser journeys. Without archives these narrower
+runs use the locally compiled test binaries. Missing prerequisites fail the
+requested run. Consult [Host acceptance](host-compose-acceptance.md) for
+coverage and outstanding cases.
 
 ### Workload regression tests
 

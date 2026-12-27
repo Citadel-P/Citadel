@@ -12,6 +12,7 @@ import { showPolicyFindingsToast } from '@/lib/policy-action-feedback';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  StackSource,
   StackReleaseStatus,
   ResourceControlState,
   StackDrift,
@@ -48,7 +49,10 @@ const canControl = (resource: StackView, ...statuses: StackReleaseStatus[]) =>
   resource.platformType !== PlatformType.DockerSwarm && hasStatus(resource, ...statuses) && !isProcessing(resource);
 
 const isStandaloneStack = (resources: StackView | StackView[]) =>
-  everyStack(resources, (resource) => resource.platformType !== PlatformType.DockerSwarm);
+  everyStack(
+    resources,
+    (resource) => resource.platformType !== PlatformType.DockerSwarm && resource.stackSource !== StackSource.Host,
+  );
 
 const canCheckDrift = (resource: StackView) =>
   resource.platformType !== PlatformType.DockerSwarm &&
@@ -71,7 +75,11 @@ export const deployAction: ToggleAction<StackView, any> = {
 
       return {
         canExecute:
-          !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
+          !!selected &&
+          selected.stackSource !== StackSource.Host &&
+          selected.status !== StackReleaseStatus.Applying &&
+          !isProcessing(selected) &&
+          !multiSelect,
         run: () => openSheet({ kind: 'stack', payload: { id: selected.id, name: selected.name } }),
       };
     },
@@ -89,7 +97,11 @@ export const deployAction: ToggleAction<StackView, any> = {
       return {
         isPending: selected?.status === StackReleaseStatus.Applying,
         canExecute:
-          !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
+          !!selected &&
+          selected.stackSource !== StackSource.Host &&
+          selected.status !== StackReleaseStatus.Applying &&
+          !isProcessing(selected) &&
+          !multiSelect,
         run: () =>
           openSheet({
             kind: 'stack',
@@ -290,7 +302,7 @@ const { dropdown, group } = createActionsBuilder<StackView>()
     type: 'command',
     icon: Trash,
     mutateKey: 'deleteStacks',
-    canExecute: () => true,
+    canExecute: (r) => everyStack(r, (x) => x.stackSource !== StackSource.Host),
     separatorBefore: true,
     confirm: true,
     confirmationDescription:

@@ -83,11 +83,27 @@ pub(crate) async fn stack_drift_monitor(
 ) -> Result<(), std::convert::Infallible> {
     let mut ticker = super::schedule::phased_interval("stack-drift", DRIFT_MONITOR_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Source polling shares this leased job. Drain only due work, including
+    // coalesced inventory hints, without accelerating managed drift repair.
+    let mut sources =
+        super::schedule::phased_interval("host-stack-observations", Duration::from_secs(8));
+    sources.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => return Ok(()),
-            _ = ticker.tick() => {}
+            _ = ticker.tick() => {},
+            _ = sources.tick() => {
+                let Some(_admission)=admission.enter("Host Stack observations",&cancellation).await else {return Ok(());};
+                tokio::select! {
+                    biased;
+                    ()=cancellation.cancelled()=>return Ok(()),
+                    result=tokio::time::timeout(Duration::from_secs(60),stacks.monitor_host_sources(100))=>{
+                        if !matches!(result,Ok(Ok(()))){tracing::warn!("Host Stack source checks incomplete");}
+                    }
+                }
+                continue;
+            }
         }
         let Some(_admission) = admission.enter("Stack drift repair", &cancellation).await else {
             return Ok(());
@@ -141,17 +157,6 @@ pub(crate) async fn stack_drift_monitor(
                     }
                     tracing::warn!(%error, "Stack drift monitor query failed");
                     break;
-                }
-            }
-        }
-        // Keep the existing lease, phased schedule and shutdown owner. Source
-        // changes can invalidate the Stack view but must never trigger repair.
-        tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Ok(()),
-            result = tokio::time::timeout(Duration::from_secs(60), stacks.monitor_host_sources(100)) => {
-                if !matches!(result, Ok(Ok(()))) {
-                    tracing::warn!("Host Stack source checks incomplete");
                 }
             }
         }

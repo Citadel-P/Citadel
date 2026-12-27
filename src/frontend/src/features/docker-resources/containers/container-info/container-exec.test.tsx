@@ -31,7 +31,7 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }));
 
-function setup(stack = false) {
+function setup(stack = false, stackContainerId = '98e398dd0b80') {
   const handlers = new Map<string, (...args: unknown[]) => void>();
   const invoke = vi.fn().mockResolvedValue(undefined);
   const connection = {
@@ -60,7 +60,7 @@ function setup(stack = false) {
       {stack ? (
         <TabActionsScope>
           <TabActionsSlot />
-          <StackExec stackId="stack" containerId="98e398dd0b80" toolbarStart={<span>nginx</span>} />
+          <StackExec stackId="stack" containerId={stackContainerId} toolbarStart={<span>nginx</span>} />
         </TabActionsScope>
       ) : (
         <ContainerExec containerId="eb2554d5-61e8-45b4-85b6-4276813ec6ce" />
@@ -103,6 +103,15 @@ it('releases an expired terminal and allows reconnecting without affecting anoth
   await waitFor(() => expect(f.leaveGroup).toHaveBeenCalledTimes(1));
   await f.user.click(screen.getByRole('button', { name: 'Connect' }));
   await waitFor(() => expect(f.invoke.mock.calls.filter(([method]) => method === 'StartExecProcess')).toHaveLength(2));
+});
+
+it('keeps the approved full Stack ID in the subscription and the command', async () => {
+  const full = '98e398dd0b80' + 'a'.repeat(52);
+  const f = setup(true, full);
+  await f.user.click(screen.getByRole('button', { name: 'Connect' }));
+  await screen.findByRole('button', { name: 'Disconnect' });
+  expect(f.joinGroup.mock.calls[0][0]).toBe(`container-exec:${full}:terminal-session`);
+  expect(f.invoke).toHaveBeenCalledWith('StartStackExecProcess', 'stack', full, 'terminal-session', 'bash');
 });
 
 it('waits for the Stack shell to start and lets the user retry a failed launch with sh', async () => {

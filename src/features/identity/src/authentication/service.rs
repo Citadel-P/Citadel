@@ -385,6 +385,7 @@ impl IdentityService {
         if token.starts_with("cit_sa_") {
             return Ok(AuthenticatedBearer {
                 principal: self.authenticate_service_account(token).await?,
+                browser_session: None,
                 script_run_id: None,
             });
         }
@@ -457,6 +458,10 @@ impl IdentityService {
             .filter(|principal| principal.actor_id == claims.actor_id)
             .ok_or(IdentityError::InvalidCredentials)?;
         Ok(AuthenticatedBearer {
+            browser_session: claims
+                .session_id
+                .filter(|_| claims.script_run_id.is_none())
+                .map(|id| (id, claims.expires_at.timestamp())),
             principal,
             script_run_id: claims.script_run_id,
         })

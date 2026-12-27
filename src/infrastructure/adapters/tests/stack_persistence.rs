@@ -3865,6 +3865,75 @@ async fn stack_applied_file_sources_survive_service_only_apply_and_detect_replac
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete() {
+    host_lifecycle(HostScenario::Deployment).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_pre_dispatch_denial_and_late_storage_break_cannot_confirm_or_replay() {
+    host_lifecycle(HostScenario::Storage).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_temporary_overlap_does_not_transfer_an_approval_or_block_a_later_eligible_batch() {
+    host_lifecycle(HostScenario::Overlap).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_revocation_before_and_after_a_permit_and_logout_never_confirm_stale_work() {
+    host_lifecycle(HostScenario::Authority).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_concurrent_platform_aliases_cannot_reserve_one_project_or_source_tree_twice() {
+    host_lifecycle(HostScenario::Aliases).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_reselecting_the_original_graph_keeps_private_paths_and_objects_denied() {
+    host_lifecycle(HostScenario::PrivateRoles).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_restored_save_requires_fresh_recovery_and_never_resumes_the_old_claim() {
+    host_lifecycle(HostScenario::RestoredSave).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_late_write_after_reselection_fences_the_old_save_and_allows_journal_review() {
+    host_lifecycle(HostScenario::LateSave).await
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_interrupted_state_only_suspends_the_unverified_member_and_stops_the_batch() {
+    host_lifecycle(HostScenario::InterruptedState).await
+}
+
+enum HostScenario {
+    PrivateRoles,
+    RestoredSave,
+    LateSave,
+    InterruptedState,
+    Aliases,
+    Authority,
+    Deployment,
+    Storage,
+    Overlap,
+}
+
+async fn host_lifecycle(scenario: HostScenario) {
+    let late_storage = matches!(scenario, HostScenario::Storage);
+    let overlap = matches!(
+        scenario,
+        HostScenario::Overlap | HostScenario::InterruptedState
+    );
     use citadel_stacks::host::{Capture, Input, SourceAction, SourceCaller, SourceState};
     let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
     MigrationRunner::migrate(&url).await.unwrap();
@@ -3893,7 +3962,14 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         VALUES($1,$2,'Local',1,0,1,$3,0,$4,'Online',0)")
         .bind(platform).bind(format!("local-{suffix}")).bind(format!("platform-{suffix}"))
         .bind(json!({"$type":"Docker","daemonId":suffix})).execute(&pool).await.unwrap();
+    let session = Uuid::now_v7();
+    sqlx::query("INSERT INTO refreshtokens(id,createdat,expiresat,userid) SELECT $1,now(),now()+interval '1 hour',id FROM users WHERE actorid=$2")
+        .bind(session).bind(actor).execute(&pool).await.unwrap();
     let caller = SourceCaller {
+        session: citadel_stacks::host::SourceSession {
+            id: session,
+            expires: chrono::Utc::now().timestamp() + 3600,
+        },
         actor: ActorId::new(actor),
         credential: Uuid::now_v7(),
         administrator: true,
@@ -3907,6 +3983,13 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
     // grant on a second Platform must never fill a missing bit here.
     use citadel_primitives::{ResourceType, SpecificPermission};
     let role = Uuid::now_v7();
+    let mut stale_session = caller;
+    stale_session.session.id = Uuid::now_v7();
+    assert!(matches!(
+        host.authorize_source(stale_session, platform, SourceAction::Link)
+            .await,
+        Err(citadel_stacks::StackError::Forbidden)
+    ));
     let user = SourceCaller {
         administrator: false,
         ..caller
@@ -3972,8 +4055,12 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         panic!()
     };
     let capture = |text: &str| Capture {
+        private_inputs: Default::default(),
+        project: None,
+        model: None,
         verified_project_mapping: None,
         binds: vec![citadel_stacks::host::BindEvidence {
+            object: None,
             source: "data".into(),
             target: "/data".into(),
             directory: true,
@@ -4012,9 +4099,90 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
     };
     let target = || host.authorize_source(caller, platform, SourceAction::Link);
     let review = host
-        .preview_link(caller, target().await.unwrap(), capture("secret-canary"))
+        .preview_link(
+            caller,
+            target().await.unwrap(),
+            capture("secret-canary"),
+            false,
+        )
         .await
         .unwrap();
+    if matches!(scenario, HostScenario::Aliases) {
+        sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+            SELECT $2,$3,connectortype,cpucount,imagecount,memtotal,$4,networkcount,platformdescriptor,status,volumecount
+            FROM platforms WHERE id=$1")
+            .bind(platform).bind(alias).bind(format!("alias-{suffix}")).bind(format!("alias-platform-{suffix}"))
+            .execute(&pool).await.unwrap();
+        let other = host
+            .authorize_source(caller, alias, SourceAction::Link)
+            .await
+            .unwrap();
+        let second = host
+            .preview_link(caller, other.clone(), capture("secret-canary"), false)
+            .await
+            .unwrap();
+        let (one, two) = tokio::join!(
+            host.link(
+                caller,
+                target().await.unwrap(),
+                input.clone(),
+                capture("secret-canary"),
+                false,
+                review
+            ),
+            host.link(
+                caller,
+                other.clone(),
+                CreateStack {
+                    name: format!("Alias-{suffix}"),
+                    platform_id: alias,
+                    ..input.clone()
+                },
+                capture("secret-canary"),
+                false,
+                second
+            )
+        );
+        let (winner, loser) = match (one, two) {
+            (Ok(id), Err(citadel_stacks::StackError::ProjectInUse)) => (id, other),
+            (Err(citadel_stacks::StackError::ProjectInUse), Ok(id)) => {
+                (id, target().await.unwrap())
+            }
+            _ => panic!("Concurrent alias reservations must have exactly one winner"),
+        };
+        let persisted =
+            sqlx::query_scalar::<_, Uuid>("SELECT stackid FROM hoststacklinks WHERE daemonid=$1")
+                .bind(&suffix)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(persisted, vec![winner]);
+        assert!(
+            host.authorize_source(caller, loser.platform, SourceAction::Review(winner))
+                .await
+                .is_err()
+        );
+        let mut tree = capture("secret-canary");
+        tree.selection = serde_json::from_value(json!({"rootId":"apps","projectDirectory":"photos","projectName":"other_project","composePaths":["compose.yaml"],"envMode":"None"})).unwrap();
+        let mut project = capture("secret-canary");
+        project.tree = "1:999".into();
+        for conflicting in [tree, project] {
+            assert!(matches!(
+                host.preview_link(caller, loser.clone(), conflicting, false)
+                    .await,
+                Err(citadel_stacks::StackError::ProjectInUse)
+            ));
+        }
+        let current = store
+            .get_authorized(caller.actor, true, winner)
+            .await
+            .unwrap();
+        host.unmanage(caller, winner, current.row_version, "family_photos".into())
+            .await
+            .unwrap();
+        pool.close().await;
+        return;
+    }
     assert!(store.create(caller.actor, true, &input).await.is_err());
     assert!(
         host.link(
@@ -4022,6 +4190,7 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
             target().await.unwrap(),
             input.clone(),
             capture("changed"),
+            false,
             review
         )
         .await
@@ -4036,6 +4205,7 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
             target().await.unwrap(),
             input.clone(),
             capture("secret-canary"),
+            false,
             review
         )
         .await
@@ -4047,6 +4217,7 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
             target().await.unwrap(),
             input.clone(),
             capture("secret-canary"),
+            false,
             review,
         )
         .await
@@ -4055,6 +4226,83 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
     assert_eq!(linked.status, StackReleaseStatus::Created);
     assert_eq!(linked.spec.as_ref(), Some(&input.spec));
     assert!(linked.host_source_access.review && linked.host_source_access.manage);
+    if matches!(scenario, HostScenario::PrivateRoles) {
+        let current = || host.authorize_source(caller, platform, SourceAction::Change(id));
+        let graph = |include: bool| {
+            let mut source = capture("secret-canary");
+            if include {
+                source.inputs[0].contents = Some("services: {web: {env_file: private.yml}}".into());
+                source.inputs.push(Input {
+                    role: "env_file".into(),
+                    path: "private.yml".into(),
+                    optional: false,
+                    identity: "1:77:42".into(),
+                    contents: Some("private-value".into()),
+                });
+            }
+            source
+        };
+        for include in [true, false] {
+            let preview = host
+                .change_selection(caller, current().await.unwrap(), id, graph(include), None)
+                .await
+                .unwrap();
+            host.change_selection(
+                caller,
+                current().await.unwrap(),
+                id,
+                graph(include),
+                preview.review,
+            )
+            .await
+            .unwrap();
+            let roles = current().await.unwrap().link.unwrap().private_inputs;
+            assert!(!roles.allows_document("private.yml", "1:90"));
+            assert!(!roles.allows_document("renamed.yml", "1:77"));
+            assert!(roles.allows_document("compose.yaml", "1:3"));
+        }
+        let check = host.next_observation().await.unwrap().unwrap();
+        let approved = check.baseline.unwrap();
+        assert_eq!(approved.inputs.len(), 1);
+        assert!(
+            !approved
+                .private_inputs
+                .allows_document("renamed.yml", "1:77")
+        );
+        assert!(check.comparison.is_none());
+        // A verified root-to-project mapping change must preserve the
+        // active graph as well as the distinct comparison baseline.
+        let mut scoped = graph(false);
+        scoped.verified_project_mapping = Some("scoped".into());
+        host.compare(caller, current().await.unwrap(), id, scoped)
+            .await
+            .unwrap();
+        let updated = current().await.unwrap().link.unwrap();
+        assert_eq!(updated.mapping, "scoped");
+        assert!(
+            !updated
+                .private_inputs
+                .allows_document("renamed.yml", "1:77")
+        );
+        sqlx::query("UPDATE hoststacklinks SET nextsourcecheck=now() WHERE stackid=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let comparison = host.next_observation().await.unwrap().unwrap();
+        assert_eq!(comparison.baseline.unwrap().mapping, "scoped");
+        assert!(comparison.comparison.is_none());
+        let version = store
+            .get_authorized(caller.actor, true, id)
+            .await
+            .unwrap()
+            .row_version;
+        host.unmanage(caller, id, version, "family_photos".into())
+            .await
+            .unwrap();
+        pool.close().await;
+        return;
+    }
     // Already has Stack Execute and grants on an unrelated Platform.
     sqlx::query("DELETE FROM actorroles WHERE actorid=$1 AND roleid=$2")
         .bind(actor)
@@ -4075,6 +4323,18 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         let scoped = store.get_authorized(user.actor, false, id).await.unwrap();
         assert_eq!(scoped.host_source_access.review, bits & read != 0);
         assert_eq!(scoped.host_source_access.manage, bits & manage != 0);
+        assert_eq!(
+            host.authorize_source(user, platform, SourceAction::Change(id))
+                .await
+                .is_ok(),
+            bits == read | manage
+        );
+        assert!(
+            host.authorize_source(user, platform, SourceAction::Reveal(id))
+                .await
+                .is_err()
+        );
+        assert!(host.decisions(user, id).await.is_err());
         for (action, required) in [
             (SourceAction::Review(id), read),
             (SourceAction::Unmanage(id), manage),
@@ -4141,6 +4401,26 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
             .await
             .unwrap()
     );
+    // A revalidated storage graph can coexist with byte-identical inputs.
+    // Its presence alone must not create source drift or invalidate a review.
+    sqlx::query("UPDATE hoststacklinks SET sealedgraph=sealedbaseline WHERE stackid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let revalidated = due().await;
+    assert!(revalidated.comparison.is_none());
+    assert!(
+        !host
+            .finish_observation(revalidated, SourceState::Unchanged)
+            .await
+            .unwrap()
+    );
+    sqlx::query("UPDATE hoststacklinks SET sealedgraph=NULL WHERE stackid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let missing = due().await;
     assert!(
         host.finish_observation(missing, SourceState::Missing)
@@ -4186,6 +4466,17 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
             .finish_observation(stale, SourceState::Unchanged)
             .await
             .unwrap()
+    );
+    // Fencing an in-flight poll must not lose the prompt membership
+    // reconciliation after a deployment. The stale result stays rejected.
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT nextsourcecheck<=now()+interval '3 seconds' FROM hoststacklinks WHERE stackid=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
     );
     // A changed winning override must be visible even when the target,
     // service, kind and permissions match. The shadowed path is irrelevant.
@@ -4282,7 +4573,11 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         observed.stack_update_state,
         citadel_stacks::StackUpdateState::Host {
             source_state: SourceState::Changed,
-            last_successful_check: Some(_)
+            last_successful_check: Some(_),
+            has_verified_members: false,
+            automatic_membership: false,
+            deployment_authorized: false,
+            pending_count: 0,
         }
     ));
     let private:bool=sqlx::query_scalar("SELECT sealedbaseline NOT LIKE '%secret-canary%' AND confirmedreleaseid IS NULL AND NOT EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=l.generation) FROM hoststacklinks l WHERE stackid=$1")
@@ -4301,12 +4596,139 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
             .unwrap()
     );
     let retired = due().await;
+    // Both emergency controls are available even if a command is outstanding,
+    // the daemon is unreachable and the encryption key is unavailable.
+    let automatic = Uuid::now_v7();
+    let deployment = Uuid::now_v7();
+    let independent = PostgresStackRepository::new(pool.clone());
+    let offline_host = independent.host_sources().unwrap();
+    let attempt = Uuid::now_v7();
+    for (kind, decision) in [("Automatic", automatic), ("Deployment", deployment)] {
+        sqlx::query("INSERT INTO hoststackdecisions(generation,kind,revision,administratorid,sealedscope,decisionid)
+            SELECT generation,$2,1,$3,'unavailable',$4 FROM hoststacklinks WHERE stackid=$1")
+            .bind(id).bind(kind).bind(actor).bind(decision).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE hoststacklinks SET grantrevision=1,deploymentrevision=1 WHERE stackid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO hoststackattempts(id,generation,operationkey,actorid,credentialid,purpose,claimfence,grantrevision,deploymentrevision,membershiprevision,sealedevidence,permitid,permitexpiresat)
+         SELECT $2,generation,uuidv7(),$3,uuidv7(),'Apply',uuidv7(),1,1,0,'unavailable',uuidv7(),now()+interval '2 minutes' FROM hoststacklinks WHERE stackid=$1")
+        .bind(id).bind(attempt).bind(actor).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO hoststackmembers(generation,daemonid,containerid,service,replica,proof,grantrevision,sealedevidence,suspended)
+         SELECT generation,daemonid,repeat('b',64),'web',1,'Automatic',1,'unavailable',false FROM hoststacklinks WHERE stackid=$1")
+        .bind(id).execute(&pool).await.unwrap();
+    assert!(
+        offline_host
+            .revoke(
+                user,
+                id,
+                automatic,
+                citadel_stacks::host::HostDecision::Automatic
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        offline_host
+            .revoke(
+                caller,
+                id,
+                Uuid::now_v7(),
+                citadel_stacks::host::HostDecision::Automatic
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        offline_host.decisions(caller, id).await.unwrap().automatic,
+        Some(automatic)
+    );
+    offline_host
+        .revoke(
+            caller,
+            id,
+            automatic,
+            citadel_stacks::host::HostDecision::Automatic,
+        )
+        .await
+        .unwrap();
+    assert!(
+        offline_host
+            .revoke(
+                caller,
+                id,
+                deployment,
+                citadel_stacks::host::HostDecision::Automatic
+            )
+            .await
+            .is_err()
+    );
+    // Retrying the same reference must not affect a newer decision.
+    let version = store
+        .get_authorized(caller.actor, true, id)
+        .await
+        .unwrap()
+        .row_version;
+    offline_host
+        .revoke(
+            caller,
+            id,
+            automatic,
+            citadel_stacks::host::HostDecision::Automatic,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        version,
+        store
+            .get_authorized(caller.actor, true, id)
+            .await
+            .unwrap()
+            .row_version
+    );
+    let current = offline_host.decisions(caller, id).await.unwrap();
+    assert!(current.automatic.is_none());
+    assert_eq!(current.deployment, Some(deployment));
+    assert!(sqlx::query_scalar::<_,bool>("SELECT suspended AND permitid IS NULL AND settledat IS NULL FROM hoststackmembers JOIN hoststackattempts USING(generation) WHERE id=$1")
+        .bind(attempt).fetch_one(&pool).await.unwrap());
+    offline_host
+        .revoke(
+            caller,
+            id,
+            deployment,
+            citadel_stacks::host::HostDecision::Deployment,
+        )
+        .await
+        .unwrap();
+    let revoked = offline_host.decisions(caller, id).await.unwrap();
+    assert_eq!(revoked.reason.as_deref(), Some("The executor is offline"));
+    assert!(revoked.last_verified.is_some());
+    assert_eq!(
+        revoked,
+        citadel_stacks::host::HostDecisions {
+            deployment: None,
+            ..current
+        }
+    );
+    let current = store.get_authorized(caller.actor, true, id).await.unwrap();
+    assert!(
+        host.unmanage(caller, id, current.row_version, "family_photos".into())
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE hoststackattempts SET settledat=now(),decision='Rejected' WHERE id=$1")
+        .bind(attempt)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(
         host.unmanage(caller, id, linked.row_version, "wrong".into())
             .await
             .is_err()
     );
-    host.unmanage(caller, id, linked.row_version, "family_photos".into())
+    host.unmanage(caller, id, current.row_version, "family_photos".into())
         .await
         .unwrap();
     assert!(
@@ -4326,11 +4748,1474 @@ async fn host_link_review_and_offline_removal_do_not_authorize_apply_or_delete()
         host.link(
             caller,
             target().await.unwrap(),
-            input,
+            input.clone(),
             capture("secret-canary"),
+            false,
             review
         )
         .await
         .is_err()
     );
+
+    let import = |id: &str| {
+        use citadel_stacks::host::{HostInstance, HostModel, HostProject, HostService};
+        let mut source = capture("original-private-value");
+        source.binds.clear();
+        let image = "host-fixture:1".to_string();
+        let service = || HostService {
+            privileges: Some([1; 32]),
+            environment: Default::default(),
+            platform: None,
+            pull_policy: "never".into(),
+            anonymous_storage: false,
+            image: image.clone(),
+            replicas: 1,
+            config_hash: "a".repeat(64),
+        };
+        source.model = Some(HostModel {
+            networks: Default::default(),
+            volumes: Default::default(),
+            excluded_bindings: Vec::new(),
+            consumers: Default::default(),
+            scope: [1; 32],
+            requires_bindings: false,
+            digest: [1; 32],
+            version: "5.6.1".into(),
+            executable: "trusted".into(),
+            cli: "docker compose config".into(),
+            services: [("web".into(), service())].into(),
+        });
+        source.project = Some(HostProject {
+            boot: Uuid::from_u128(123),
+            storage_breaks: Default::default(),
+            images: [(
+                "web".into(),
+                (format!("sha256:{}", "1".repeat(64)), [1; 32]),
+            )]
+            .into(),
+            name: "family_photos".into(),
+            resources: [2; 32],
+            continuity: [2; 32],
+            volume_identity: None,
+            instances: [(
+                id.repeat(64),
+                HostInstance {
+                    service: "web".into(),
+                    replica: 1,
+                    one_off: false,
+                    image: image.clone(),
+                    image_id: format!("sha256:{}", "1".repeat(64)),
+                    started_at: "2026-01-02T00:00:00Z".into(),
+                    state: "running".into(),
+                    config_hash: "a".repeat(64),
+                    security: [3; 32],
+                    contract: [3; 32],
+                    automatic_contract: None,
+                    bind_create: Default::default(),
+                    volumes: Default::default(),
+                    mounts: Default::default(),
+                },
+            )]
+            .into(),
+        });
+        if overlap {
+            let model = source.model.as_mut().unwrap();
+            model.services.insert("worker".into(), service());
+            let project = source.project.as_mut().unwrap();
+            project
+                .images
+                .insert("worker".into(), project.images["web"].clone());
+            let mut worker = project.instances[&id.repeat(64)].clone();
+            worker.service = "worker".into();
+            project.instances.insert("f".repeat(64), worker);
+        }
+        source
+    };
+    let before = import("a");
+    let mut after = import("a");
+    let web = after
+        .model
+        .as_mut()
+        .unwrap()
+        .services
+        .get_mut("web")
+        .unwrap();
+    web.privileges = Some([2; 32]);
+    web.replicas = 2;
+    web.image = "private-registry.invalid/confidential:2".into();
+    web.environment.insert("PRIVATE_VARIABLE".into(), [3; 32]);
+    let changes = after.summary_since(&before);
+    assert_eq!(
+        changes,
+        [
+            "web · replicas 1 → 2",
+            "web · image, platform or pull policy changed",
+            "web · review privilege settings",
+            "web · environment changed · values hidden",
+        ]
+    );
+    if overlap {
+        sqlx::query("INSERT INTO containers(id,created,updated,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,composeservicename,composereplicanumber)
+            VALUES(uuidv7(),1,1,repeat('f',64),'sha256:'||repeat('1',64),'family_photos-worker-1',$1,'[]','family_photos','Running','worker','1')")
+            .bind(platform).execute(&pool).await.unwrap();
+    }
+    assert!(
+        host.preview_link(caller, target().await.unwrap(), import("c"), false)
+            .await
+            .is_err()
+    );
+    let row = Uuid::now_v7();
+    sqlx::query("INSERT INTO containers(id,created,updated,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,composeservicename,composereplicanumber)
+        VALUES($1,1,1,repeat('c',64),'sha256:'||repeat('1',64),'family_photos-web-1',$2,'[]','family_photos','Running','web','1')")
+        .bind(row).bind(platform).execute(&pool).await.unwrap();
+    let review = host
+        .preview_link(caller, target().await.unwrap(), import("c"), false)
+        .await
+        .unwrap();
+    assert!(
+        host.link(
+            caller,
+            target().await.unwrap(),
+            input.clone(),
+            import("d"),
+            false,
+            review
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        host.link(
+            caller,
+            target().await.unwrap(),
+            input.clone(),
+            capture("original-private-value"),
+            false,
+            review
+        )
+        .await
+        .is_err()
+    );
+    let stack = host
+        .link(
+            caller,
+            target().await.unwrap(),
+            input,
+            import("c"),
+            false,
+            review,
+        )
+        .await
+        .unwrap();
+    let linked = || host.authorize_source(caller, platform, SourceAction::Change(stack));
+    let active = || {
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT stackid FROM containers WHERE id=$1")
+            .bind(row)
+            .fetch_one(&pool)
+    };
+    assert_eq!(active().await.unwrap(), None);
+    assert!(
+        host.activate_import(caller, linked().await.unwrap(), stack, import("d"))
+            .await
+            .is_err()
+    );
+    assert_eq!(active().await.unwrap(), None);
+    host.activate_import(caller, linked().await.unwrap(), stack, import("c"))
+        .await
+        .unwrap();
+    assert_eq!(active().await.unwrap(), Some(stack));
+    if matches!(scenario, HostScenario::InterruptedState) {
+        let claim = host
+            .claim_control(
+                caller,
+                stack,
+                linked().await.unwrap(),
+                citadel_stacks::StackAction::Restart,
+                Uuid::from_u128(123),
+            )
+            .await
+            .unwrap();
+        assert_eq!(claim.batch.members.len(), 2);
+        assert!(host.finish_control(&claim, 2, false).await.is_err());
+        assert!(host.finish_control(&claim, 0, true).await.is_err());
+        let permit = host.permit_control(&claim, 0).await.unwrap();
+        assert_eq!(permit.id, "c".repeat(64));
+        host.finish_control(&claim, 0, true).await.unwrap();
+        assert_eq!(active().await.unwrap(), None);
+        assert_eq!(
+            sqlx::query_scalar::<_, String>(
+                "SELECT dockercontainerid FROM containers c WHERE verified_stack_owner(c)=$1"
+            )
+            .bind(stack)
+            .fetch_all(&pool)
+            .await
+            .unwrap(),
+            ["f".repeat(64)]
+        );
+        assert!(host.permit_control(&claim, 1).await.is_err());
+        assert!(host.finish_control(&claim, 2, false).await.is_err());
+        let version = store
+            .get_authorized(caller.actor, true, stack)
+            .await
+            .unwrap()
+            .row_version;
+        assert!(
+            host.unmanage(caller, stack, version, "family_photos".into())
+                .await
+                .is_err()
+        );
+        pool.close().await;
+        return;
+    }
+    assert!(
+        host.activate_import(caller, linked().await.unwrap(), stack, import("c"))
+            .await
+            .is_err()
+    );
+    let resource = store
+        .get_authorized(caller.actor, true, stack)
+        .await
+        .unwrap();
+    assert!(matches!(
+        resource.stack_update_state,
+        citadel_stacks::StackUpdateState::Host {
+            has_verified_members: true,
+            ..
+        }
+    ));
+    assert!(sqlx::query_scalar::<_,bool>("SELECT confirmedreleaseid IS NULL AND NOT EXISTS(SELECT FROM hoststackdecisions d WHERE d.generation=l.generation) FROM hoststacklinks l WHERE stackid=$1")
+        .bind(stack).fetch_one(&pool).await.unwrap());
+    use citadel_stacks::host::{
+        EditedFile, HostDecision, HostFile, SaveFile, SaveResult, SaveStatus,
+    };
+    let file = linked()
+        .await
+        .unwrap()
+        .link
+        .unwrap()
+        .file_id("compose.yaml");
+    let original = || HostFile {
+        input: import("c").inputs.remove(0),
+        parent: "1:2".into(),
+        writable: true,
+    };
+    let opened = host
+        .open_file(caller, linked().await.unwrap(), stack, file, original())
+        .await
+        .unwrap();
+    assert!(opened.writable);
+    assert_eq!(opened.original.as_deref(), Some("original-private-value"));
+    let operation = Uuid::now_v7();
+    let draft = |review| SaveFile {
+        file,
+        operation,
+        guard: opened.guard,
+        review,
+        version: opened.version,
+        contents: "edited-private-value".into(),
+    };
+    let edit = || {
+        let mut candidate = import("c");
+        candidate.project = None;
+        candidate.inputs[0].contents = Some("edited-private-value".into());
+        EditedFile {
+            original: original(),
+            proposed: Some(candidate),
+        }
+    };
+    let SaveResult::Status(preview) = host
+        .save_file(caller, linked().await.unwrap(), stack, draft(None), edit())
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(preview.status, SaveStatus::Review);
+    let stolen = SourceCaller {
+        credential: Uuid::now_v7(),
+        ..caller
+    };
+    assert!(
+        host.save_file(
+            stolen,
+            linked().await.unwrap(),
+            stack,
+            draft(preview.review),
+            edit()
+        )
+        .await
+        .is_err()
+    );
+    let SaveResult::Claim(claim) = host
+        .save_file(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            draft(preview.review),
+            edit(),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        host.unmanage(caller, stack, resource.row_version, "family_photos".into())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        host.save_status(caller, stack, operation, Some(&draft(preview.review)))
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SaveStatus::Prepared
+    );
+    let mut altered = draft(preview.review);
+    altered.contents.push('!');
+    assert!(
+        host.save_status(caller, stack, operation, Some(&altered))
+            .await
+            .is_err()
+    );
+    assert!(host.save_permit(&claim).await.is_ok());
+    assert!(host.save_permit(&claim).await.is_err());
+    if matches!(scenario, HostScenario::RestoredSave) {
+        use citadel_stacks::host::RecoveryObservation;
+        // Simulate the restored database after the issued permit has expired.
+        // The backup suites independently check the actual restore transaction.
+        let generation = claim.target.link.as_ref().unwrap().generation;
+        sqlx::query("UPDATE hoststacklinks SET requiresreview=true,sourcestate='Unavailable' WHERE generation=$1")
+            .bind(generation).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE hoststackattempts SET planid=claimfence,claimfence=uuidv7(),recovery='Blocked',
+            permitusedat=now()-interval '2 minutes',permitexpiresat=now()-interval '1 minute' WHERE id=$1")
+            .bind(claim.id).execute(&pool).await.unwrap();
+        assert!(host.settle_save(&claim, SaveStatus::Saved).await.is_err());
+        assert!(host.save_permit(&claim).await.is_err());
+        let (documents, pending) = host
+            .editor_selection(caller, stack, linked().await.unwrap())
+            .await
+            .unwrap();
+        assert!(documents.is_none());
+        assert_eq!(pending, Some(operation));
+        let request = host
+            .recovery_request(caller, linked().await.unwrap(), stack, operation)
+            .await
+            .unwrap();
+        assert_eq!(request.claim, claim.id);
+        let observation = || RecoveryObservation {
+            claim: claim.id,
+            current: Some(original()),
+            displaced: None,
+        };
+        let earlier = host
+            .resolve_save(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                operation,
+                None,
+                observation(),
+            )
+            .await
+            .unwrap();
+        // A policy change must invalidate the outstanding review without
+        // preventing a fresh administrator acknowledgement of the same disk.
+        sqlx::query("UPDATE platforms SET policyrevision=policyrevision+1 WHERE id=$1")
+            .bind(platform)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            host.resolve_save(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                operation,
+                earlier.review,
+                observation()
+            )
+            .await
+            .is_err()
+        );
+        let preview = host
+            .resolve_save(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                operation,
+                None,
+                observation(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(preview.status, SaveStatus::Review);
+        let mut changed = observation();
+        changed.current.as_mut().unwrap().input.identity = "1:99".into();
+        assert!(
+            host.resolve_save(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                operation,
+                preview.review,
+                changed
+            )
+            .await
+            .is_err()
+        );
+        let resolved = host
+            .resolve_save(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                operation,
+                preview.review,
+                observation(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved.status, SaveStatus::Resolved);
+        assert!(host.settle_save(&claim, SaveStatus::Saved).await.is_err());
+        assert!(sqlx::query_scalar::<_, bool>("SELECT requiresreview AND sourcestate='Unavailable' AND confirmedreleaseid IS NULL FROM hoststacklinks WHERE generation=$1")
+            .bind(generation).fetch_one(&pool).await.unwrap());
+        pool.close().await;
+        return;
+    }
+    host.settle_save(&claim, SaveStatus::Saved).await.unwrap();
+    if matches!(scenario, HostScenario::LateSave) {
+        let next = || {
+            let mut value = import("c");
+            value.selection.compose_paths[0] = "next.yaml".into();
+            value.inputs[0].path = "next.yaml".into();
+            value
+        };
+        let previous = linked().await.unwrap();
+        let selection = host
+            .change_selection(caller, linked().await.unwrap(), stack, next(), None)
+            .await
+            .unwrap();
+        host.change_selection(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            next(),
+            selection.review,
+        )
+        .await
+        .unwrap();
+        let generation = claim.target.link.as_ref().unwrap().generation;
+        assert!(
+            host.editor_selection(caller, stack, previous)
+                .await
+                .is_err()
+        );
+        let (documents, pending) = host
+            .editor_selection(caller, stack, linked().await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(documents.unwrap().compose_paths, ["next.yaml"]);
+        assert!(pending.is_none());
+        sqlx::query("UPDATE hoststacklinks SET requiresreview=true WHERE generation=$1")
+            .bind(generation)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(host.changed_receipt(generation, claim.id).await.is_err());
+        sqlx::query("UPDATE hoststacklinks SET requiresreview=false WHERE generation=$1")
+            .bind(generation)
+            .execute(&pool)
+            .await
+            .unwrap();
+        host.changed_receipt(generation, claim.id).await.unwrap();
+        sqlx::query("UPDATE hoststackattempts SET permitusedat=now()-interval '2 minutes',permitexpiresat=now()-interval '1 minute' WHERE id=$1")
+            .bind(claim.id).execute(&pool).await.unwrap();
+        assert!(host.settle_save(&claim, SaveStatus::Saved).await.is_err());
+        assert_eq!(
+            host.save_status(caller, stack, operation, None)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            SaveStatus::Conflict
+        );
+        let request = host
+            .recovery_request(caller, linked().await.unwrap(), stack, operation)
+            .await
+            .unwrap();
+        assert_eq!(request.claim, claim.id);
+        use citadel_stacks::host::{RecoveryDocument, RecoveryObservation};
+        assert!(request.document == RecoveryDocument::Retired);
+        assert_eq!(request.selection.compose_paths, ["next.yaml"]);
+        let observed = |text: &str| RecoveryObservation {
+            claim: claim.id,
+            current: None,
+            displaced: Some(Input {
+                path: "exchange".into(),
+                identity: "1:3".into(),
+                role: "compose".into(),
+                optional: true,
+                contents: Some(text.into()),
+            }),
+        };
+        let review = async |handle, evidence| {
+            host.resolve_save(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                operation,
+                handle,
+                evidence,
+            )
+            .await
+        };
+        let mut wrong = observed("late");
+        wrong.current = Some(original());
+        assert!(review(None, wrong).await.is_err());
+        let preview = review(None, observed("late")).await.unwrap();
+        assert!(preview.changed.is_empty() && preview.review.is_some());
+        assert!(review(preview.review, observed("later")).await.is_err());
+        let resolved = review(preview.review, observed("late")).await.unwrap();
+        assert_eq!(resolved.status, SaveStatus::Resolved);
+        assert!(host.settle_save(&claim, SaveStatus::Saved).await.is_err());
+        let version = store
+            .get_authorized(caller.actor, true, stack)
+            .await
+            .unwrap()
+            .row_version;
+        host.unmanage(caller, stack, version, "family_photos".into())
+            .await
+            .unwrap();
+        pool.close().await;
+        return;
+    }
+    assert_eq!(
+        host.save_status(caller, stack, operation, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SaveStatus::Saved
+    );
+    assert!(
+        host.save_status(stolen, stack, operation, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(sqlx::query_scalar::<_,bool>("SELECT sealedjournal NOT LIKE '%private-value%' AND sealedevidence NOT LIKE '%private-value%' AND decision IS NULL FROM hoststackattempts WHERE id=$1")
+        .bind(claim.id).fetch_one(&pool).await.unwrap());
+    let preview = host
+        .policy(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            import("c"),
+            HostDecision::Automatic,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        host.policy(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            import("c"),
+            HostDecision::Deployment,
+            preview.review
+        )
+        .await
+        .is_err()
+    );
+    host.policy(
+        caller,
+        linked().await.unwrap(),
+        stack,
+        import("c"),
+        HostDecision::Automatic,
+        preview.review,
+    )
+    .await
+    .unwrap();
+    let automatic = host
+        .decisions(caller, stack)
+        .await
+        .unwrap()
+        .automatic
+        .unwrap();
+    assert!(
+        host.decisions(caller, stack)
+            .await
+            .unwrap()
+            .deployment
+            .is_none()
+    );
+    if overlap {
+        let observe = |sample: Capture| async {
+            sqlx::query("UPDATE hoststacklinks SET nextsourcecheck=now() WHERE stackid=$1")
+                .bind(stack)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut check = host.next_observation().await.unwrap().unwrap();
+            assert_eq!(check.stack, stack);
+            check.scanned = Some(sample);
+            host.finish_observation(check, SourceState::Unchanged)
+                .await
+                .unwrap()
+        };
+        let both = || {
+            let mut batch = import("c");
+            let project = batch.project.as_mut().unwrap();
+            project
+                .instances
+                .insert("d".repeat(64), project.instances[&"c".repeat(64)].clone());
+            batch
+        };
+        let admitted = || {
+            sqlx::query_scalar::<_,String>("SELECT dockercontainerid FROM containers c WHERE verified_stack_owner(c)=$1 ORDER BY dockercontainerid").bind(stack).fetch_all(&pool)
+        };
+        // A restart fences old samples and cached membership even when
+        // PostgreSQL and the Engine both remained available.
+        for _ in 0..2 {
+            citadel_adapters::persistence::postgres::maintenance::recover_on_startup(&pool)
+                .await
+                .unwrap();
+            assert!(admitted().await.unwrap().is_empty());
+            assert!(sqlx::query_scalar::<_, bool>("SELECT continuitylost AND lastempty IS NULL AND nextsourcecheck<=now() FROM hoststacklinks WHERE stackid=$1")
+                .bind(stack).fetch_one(&pool).await.unwrap());
+        }
+        assert!(observe(import("c")).await);
+        assert_eq!(admitted().await.unwrap(), ["c".repeat(64), "f".repeat(64)]);
+        // An aborted recreation may retain the prior ID after the overlap.
+        assert!(observe(both()).await);
+        assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        assert!(
+            host.claim_control(
+                caller,
+                stack,
+                linked().await.unwrap(),
+                citadel_stacks::StackAction::Restart,
+                Uuid::from_u128(123)
+            )
+            .await
+            .is_err()
+        );
+        assert!(observe(import("c")).await);
+        assert_eq!(admitted().await.unwrap(), ["c".repeat(64), "f".repeat(64)]);
+        // On completed recreation retain the worker but require two clean
+        // samples before Automatic can independently admit the new ID.
+        assert!(observe(both()).await);
+        assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        sqlx::query("DELETE FROM containers WHERE id=$1")
+            .bind(row)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO containers(id,created,updated,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,composeservicename,composereplicanumber)
+            VALUES(uuidv7(),1,1,repeat('d',64),'sha256:'||repeat('1',64),'family_photos-web-1',$1,'[]','family_photos','Running','web','1')")
+            .bind(platform).execute(&pool).await.unwrap();
+        assert!(observe(import("d")).await);
+        assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        // Lose the second sample during CLI turnover. The retry must not
+        // itself grant the new ID. A sustained outage still backs off.
+        for first in [true, false] {
+            sqlx::query("UPDATE hoststacklinks SET nextsourcecheck=now() WHERE stackid=$1")
+                .bind(stack)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let check = host.next_observation().await.unwrap().unwrap();
+            assert_eq!(check.stack, stack);
+            host.finish_observation(check, SourceState::Unavailable)
+                .await
+                .unwrap();
+            assert!(admitted().await.unwrap().is_empty());
+            let prompt: bool = sqlx::query_scalar("SELECT nextsourcecheck < now()+interval '5 seconds' FROM hoststacklinks WHERE stackid=$1")
+                .bind(stack).fetch_one(&pool).await.unwrap();
+            assert_eq!(prompt, first);
+        }
+        assert!(observe(import("d")).await);
+        assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        assert!(observe(import("d")).await);
+        assert_eq!(admitted().await.unwrap(), ["d".repeat(64), "f".repeat(64)]);
+        host.revoke(caller, stack, automatic, HostDecision::Automatic)
+            .await
+            .unwrap();
+        assert_eq!(admitted().await.unwrap(), ["f".repeat(64)]);
+        let resource = store
+            .get_authorized(caller.actor, true, stack)
+            .await
+            .unwrap();
+        host.unmanage(caller, stack, resource.row_version, "family_photos".into())
+            .await
+            .unwrap();
+        pool.close().await;
+        return;
+    }
+    host.revoke(
+        caller,
+        stack,
+        automatic,
+        citadel_stacks::host::HostDecision::Automatic,
+    )
+    .await
+    .unwrap();
+
+    // Deployment consent is a separate, single-purpose review, even for
+    // this administrator. A confirmed release never grants membership.
+    use citadel_stacks::host::{DeployRequest, Deployment, DeploymentResult};
+    let binding = Uuid::now_v7();
+    let binding_name = format!("BANNER_{}", binding.simple());
+    let with_binding = matches!(scenario, HostScenario::Deployment);
+    if with_binding {
+        sqlx::query(
+            "INSERT INTO resourcebindings(id,kind,name,resourceid,scope,value)
+            VALUES($1,'Variable',$2,$3,'Stack','binding-canary')",
+        )
+        .bind(binding)
+        .bind(&binding_name)
+        .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let deploy_source = || {
+        let mut source = import("c");
+        if with_binding {
+            source
+                .model
+                .as_mut()
+                .unwrap()
+                .consumers
+                .insert(binding_name.clone(), vec![("web".into(), "BANNER".into())]);
+        }
+        source
+    };
+    let request = DeployRequest {
+        stack,
+        operation: Uuid::now_v7(),
+        rollback: None,
+        review: None,
+    };
+    assert!(
+        host.deploy(caller, linked().await.unwrap(), request, deploy_source())
+            .await
+            .is_err()
+    );
+    let preview = host
+        .policy(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            deploy_source(),
+            HostDecision::Deployment,
+            None,
+        )
+        .await
+        .unwrap();
+    host.policy(
+        caller,
+        linked().await.unwrap(),
+        stack,
+        deploy_source(),
+        HostDecision::Deployment,
+        preview.review,
+    )
+    .await
+    .unwrap();
+    let mut previous = None;
+    for cycle in 0..4 {
+        let fence_authority = matches!(scenario, HostScenario::Authority);
+        if matches!(scenario, HostScenario::Deployment) && cycle == 2 {
+            // A new save can introduce private roles without expanding
+            // the monitor. Rolling back must not drop those restrictions.
+            let opened = host
+                .open_file(caller, linked().await.unwrap(), stack, file, original())
+                .await
+                .unwrap();
+            let operation = Uuid::now_v7();
+            let contents = "services: {web: {env_file: private.yml}}";
+            let candidate = || {
+                let mut value = edit();
+                let source = value.proposed.as_mut().unwrap();
+                source.inputs[0].contents = Some(contents.into());
+                source.inputs.push(Input {
+                    path: "private.yml".into(),
+                    role: "env_file".into(),
+                    identity: "1:77:42".into(),
+                    optional: false,
+                    contents: Some("private-value".into()),
+                });
+                value
+            };
+            let payload = |review| SaveFile {
+                file,
+                operation,
+                review,
+                guard: opened.guard,
+                version: opened.version,
+                contents: contents.into(),
+            };
+            let SaveResult::Status(preview) = host
+                .save_file(
+                    caller,
+                    linked().await.unwrap(),
+                    stack,
+                    payload(None),
+                    candidate(),
+                )
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            let previous_target = linked().await.unwrap();
+            let SaveResult::Claim(claim) = host
+                .save_file(
+                    caller,
+                    previous_target.clone(),
+                    stack,
+                    payload(preview.review),
+                    candidate(),
+                )
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            // The new restriction takes effect before the permit. Even
+            // an earlier authorized reader must reload the protected graph.
+            assert!(
+                host.editor_selection(caller, stack, previous_target)
+                    .await
+                    .is_err()
+            );
+            assert!(linked().await.unwrap() == claim.target);
+            assert!(
+                !claim
+                    .target
+                    .link
+                    .as_ref()
+                    .unwrap()
+                    .private_inputs
+                    .allows_document("renamed.yml", "1:77")
+            );
+            host.save_permit(&claim).await.unwrap();
+            host.settle_save(&claim, SaveStatus::Saved).await.unwrap();
+            let roles = linked().await.unwrap().link.unwrap().private_inputs;
+            assert!(!roles.allows_document("private.yml", "1:3"));
+        }
+        if fence_authority && cycle > 0 {
+            let preview = host
+                .policy(
+                    caller,
+                    linked().await.unwrap(),
+                    stack,
+                    deploy_source(),
+                    HostDecision::Deployment,
+                    None,
+                )
+                .await
+                .unwrap();
+            host.policy(
+                caller,
+                linked().await.unwrap(),
+                stack,
+                deploy_source(),
+                HostDecision::Deployment,
+                preview.review,
+            )
+            .await
+            .unwrap();
+        }
+        let request = DeployRequest {
+            operation: Uuid::now_v7(),
+            rollback: if cycle >= 2 { previous } else { None },
+            ..request
+        };
+        let Deployment::Review(preview) = host
+            .deploy(caller, linked().await.unwrap(), request, deploy_source())
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let request = DeployRequest {
+            review: preview.review,
+            ..request
+        };
+        assert!(
+            host.deploy(stolen, linked().await.unwrap(), request, deploy_source())
+                .await
+                .is_err()
+        );
+        let Deployment::Claimed(claim) = host
+            .deploy(caller, linked().await.unwrap(), request, deploy_source())
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        if let Some(release) = request.rollback {
+            let swap = async |bytes: String| {
+                sqlx::query("UPDATE hoststacksnapshots SET sealedinputs=$2 WHERE releaseid=$1")
+                    .bind(release)
+                    .bind(bytes)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            };
+            let original: String = sqlx::query_scalar(
+                "SELECT sealedinputs FROM hoststacksnapshots WHERE releaseid=$1",
+            )
+            .bind(release)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            swap("invalid historical evidence".into()).await;
+            assert!(host.check_deployment_claim(&claim).await.is_err());
+            assert!(host.deploy_permit(&claim).await.is_err());
+            if cycle == 3 {
+                // Even a verified command cannot confirm after the saved
+                // evidence becomes unavailable. Restoring it cannot promote
+                // the settled operation or authorize a second permit.
+                swap(original.clone()).await;
+                host.deploy_permit(&claim).await.unwrap();
+                swap("changed after permit".into()).await;
+                let effect = DeploymentResult::Finished {
+                    success: true,
+                    verified: true,
+                    observed: Box::new(deploy_source().project.unwrap()),
+                };
+                let result = host
+                    .settle_deployment(&claim, effect.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(result.outcome.as_deref(), Some("Unconfirmed"));
+                swap(original).await;
+                let repeated = host.settle_deployment(&claim, effect).await.unwrap();
+                assert_eq!(repeated.outcome.as_deref(), Some("Unconfirmed"));
+                assert!(host.deploy_permit(&claim).await.is_err());
+                assert!(
+                    sqlx::query_scalar::<_, bool>(
+                        "SELECT confirmedreleaseid=$2 FROM hoststacklinks WHERE stackid=$1"
+                    )
+                    .bind(stack)
+                    .bind(release)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+                );
+                break;
+            }
+            swap(original).await;
+        }
+        if fence_authority {
+            host.check_deployment_claim(&claim).await.unwrap();
+            let generation = claim.target.link.as_ref().unwrap().generation;
+            let issued = cycle != 0;
+            if issued {
+                host.deploy_permit(&claim).await.unwrap();
+            }
+            if cycle < 2 {
+                let decision:Uuid=sqlx::query_scalar("SELECT decisionid FROM hoststackdecisions WHERE generation=$1 AND kind='Deployment' AND revokedat IS NULL")
+                    .bind(generation).fetch_one(&pool).await.unwrap();
+                host.revoke(caller, stack, decision, HostDecision::Deployment)
+                    .await
+                    .unwrap();
+                host.revoke(caller, stack, decision, HostDecision::Deployment)
+                    .await
+                    .unwrap();
+            } else {
+                sqlx::query("DELETE FROM refreshtokens WHERE id=$1")
+                    .bind(session)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            assert!(host.deploy_permit(&claim).await.is_err());
+            assert!(host.check_deployment_claim(&claim).await.is_err());
+            let effect = if issued {
+                DeploymentResult::Finished {
+                    success: true,
+                    verified: true,
+                    observed: Box::new(deploy_source().project.unwrap()),
+                }
+            } else {
+                DeploymentResult::Rejected
+            };
+            for _ in 0..2 {
+                let outcome = host
+                    .settle_deployment(&claim, effect.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    outcome.outcome.as_deref(),
+                    Some(if issued { "Unconfirmed" } else { "Rejected" })
+                );
+            }
+            assert!(sqlx::query_scalar::<_,bool>("SELECT l.confirmedreleaseid IS NULL AND (a.permitusedat IS NOT NULL)=$2
+                AND a.settledat IS NOT NULL AND NOT EXISTS(SELECT FROM hoststacksnapshots WHERE stackid=l.stackid)
+                FROM hoststacklinks l JOIN hoststackattempts a USING(generation) WHERE a.id=$1")
+                .bind(claim.id).bind(issued).fetch_one(&pool).await.unwrap());
+            if cycle == 2 {
+                // Relogin with an independent session for removal. A logout
+                // cannot let the prior credential hold or reclaim the link.
+                let mut next = caller;
+                next.session.id = Uuid::now_v7();
+                next.credential = Uuid::now_v7();
+                sqlx::query("INSERT INTO refreshtokens(id,createdat,expiresat,userid) SELECT $1,now(),now()+interval '1 hour',id FROM users WHERE actorid=$2")
+                    .bind(next.session.id).bind(actor).execute(&pool).await.unwrap();
+                let resource = store.get_authorized(next.actor, true, stack).await.unwrap();
+                assert!(
+                    host.unmanage(caller, stack, resource.row_version, "family_photos".into())
+                        .await
+                        .is_err()
+                );
+                host.unmanage(next, stack, resource.row_version, "family_photos".into())
+                    .await
+                    .unwrap();
+                pool.close().await;
+                return;
+            }
+            continue;
+        }
+        assert!(host.deploy_permit(&claim).await.is_ok());
+        assert!(host.deploy_permit(&claim).await.is_err());
+        if late_storage && cycle == 1 {
+            let denied = host
+                .settle_deployment(&claim, DeploymentResult::ExecutorRejected)
+                .await
+                .unwrap();
+            assert_eq!(denied.outcome.as_deref(), Some("Rejected"));
+            assert!(sqlx::query_scalar::<_,bool>("SELECT permitusedat IS NOT NULL AND dispatchedat IS NULL AND settledat IS NOT NULL AND commandoutcome IS NULL FROM hoststackattempts WHERE id=$1")
+                .bind(claim.id).fetch_one(&pool).await.unwrap());
+            assert!(host.deploy_permit(&claim).await.is_err());
+            assert_eq!(active().await.unwrap(), Some(stack));
+            continue;
+        }
+        if late_storage && cycle == 2 {
+            let mut observed = deploy_source().project.unwrap();
+            observed.storage_breaks.insert("web".to_owned());
+            let effect = DeploymentResult::Finished {
+                success: true,
+                verified: true,
+                observed: Box::new(observed),
+            };
+            for _ in 0..2 {
+                let outcome = host
+                    .settle_deployment(&claim, effect.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(outcome.outcome.as_deref(), Some("Unconfirmed"));
+            }
+            assert!(host.deploy_permit(&claim).await.is_err());
+            assert_eq!(active().await.unwrap(), None);
+            assert!(sqlx::query_scalar::<_,bool>("SELECT confirmedreleaseid=$2 AND (SELECT count(*) FROM hoststackholds h WHERE h.generation=l.generation AND reason='Storage' AND service='web')=1
+                AND (SELECT count(*) FROM hoststacksnapshots s WHERE s.generation=l.generation)=1 FROM hoststacklinks l WHERE stackid=$1")
+                .bind(stack).bind(previous).fetch_one(&pool).await.unwrap());
+            assert!(
+                host.deploy(
+                    caller,
+                    linked().await.unwrap(),
+                    DeployRequest {
+                        operation: Uuid::now_v7(),
+                        review: None,
+                        ..request
+                    },
+                    deploy_source()
+                )
+                .await
+                .is_err()
+            );
+            let resource = store
+                .get_authorized(caller.actor, true, stack)
+                .await
+                .unwrap();
+            host.unmanage(caller, stack, resource.row_version, "family_photos".into())
+                .await
+                .unwrap();
+            pool.close().await;
+            return;
+        }
+        let completion = |verified| DeploymentResult::Finished {
+            success: true,
+            verified,
+            observed: Box::new(deploy_source().project.unwrap()),
+        };
+        let verified = cycle != 1;
+        let result = host
+            .settle_deployment(&claim, completion(verified))
+            .await
+            .unwrap();
+        assert_eq!(
+            result.outcome.as_deref(),
+            Some(if verified { "Confirmed" } else { "Unconfirmed" })
+        );
+        assert!(
+            host.settle_deployment(&claim, completion(verified))
+                .await
+                .is_ok()
+        );
+        assert!(
+            host.settle_deployment(&claim, completion(!verified))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            host.deployment_status(caller, request)
+                .await
+                .unwrap()
+                .unwrap()
+                .outcome,
+            result.outcome
+        );
+        let release: Uuid =
+            sqlx::query_scalar("SELECT confirmedreleaseid FROM hoststacklinks WHERE stackid=$1")
+                .bind(stack)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(Some(release) != previous, verified);
+        if with_binding {
+            // Only confirmed full operations advance the same metadata
+            // baseline that managed Stacks use for binding drift.
+            let status = async || {
+                store
+                    .get_authorized(caller.actor, true, stack)
+                    .await
+                    .unwrap()
+                    .resource
+                    .binding_status
+            };
+            if cycle == 0 {
+                assert!(status().await.is_none());
+                assert!(sqlx::query_scalar::<_, bool>("SELECT lastappliedbindings::text NOT LIKE '%binding-canary%' FROM stacks WHERE id=$1")
+                    .bind(stack).fetch_one(&pool).await.unwrap());
+                sqlx::query("UPDATE resourcebindings SET value='rotated' WHERE id=$1")
+                    .bind(binding)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(status().await.as_deref(), (cycle < 2).then_some("Changed"));
+        }
+        if request.rollback.is_some() {
+            let roles = linked().await.unwrap().link.unwrap().private_inputs;
+            assert!(!roles.allows_document("renamed.yml", "1:77"));
+            let check = host.next_observation().await.unwrap().unwrap();
+            assert_eq!(check.stack, stack);
+            assert_eq!(check.baseline.as_ref().unwrap().inputs.len(), 1);
+            assert!(check.comparison.is_none());
+            assert!(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT sourcestate='Changed' FROM hoststacklinks WHERE stackid=$1"
+                )
+                .bind(stack)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            );
+        }
+        assert!(
+            host.snapshot(caller, linked().await.unwrap(), stack, Uuid::now_v7())
+                .await
+                .is_err()
+        );
+        let snapshot = host
+            .snapshot(caller, linked().await.unwrap(), stack, release)
+            .await
+            .unwrap();
+        assert!(snapshot == deploy_source());
+        assert_eq!(active().await.unwrap(), Some(stack));
+        previous = Some(release);
+    }
+    assert_eq!(
+        store
+            .releases(caller.actor, true, stack)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(sqlx::query_scalar::<_,bool>("SELECT COUNT(*)=2 AND bool_and(sealedinputs NOT LIKE '%private-value%') FROM hoststacksnapshots WHERE stackid=$1")
+        .bind(stack).fetch_one(&pool).await.unwrap());
+
+    // A valid historical row from a different release cannot replace this
+    // release's protected inputs. Losing the key cannot fall back to disk.
+    let latest = previous.unwrap();
+    let snapshots:Vec<(Uuid,String)>=sqlx::query_as("SELECT releaseid,sealedinputs FROM hoststacksnapshots WHERE stackid=$1 ORDER BY releaseid=$2")
+        .bind(stack).bind(latest).fetch_all(&pool).await.unwrap();
+    assert_eq!(snapshots[1].0, latest);
+    // A health update cannot hide a valid release. Conversely a Healthy
+    // release with a matching spec but no sealed snapshot is ineligible.
+    let older = snapshots[0].0;
+    sqlx::query("UPDATE stackreleases SET status='Degraded' WHERE id=$1")
+        .bind(older)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let unrelated = Uuid::now_v7();
+    sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdbyactorid)
+        SELECT $1,stackid,platformid,'Healthy','100',spec,createdbyactorid FROM stackreleases WHERE id=$2")
+        .bind(unrelated).bind(older).execute(&pool).await.unwrap();
+    assert!(
+        host.snapshot(caller, linked().await.unwrap(), stack, unrelated)
+            .await
+            .is_err()
+    );
+    assert!(
+        host.snapshot(caller, linked().await.unwrap(), stack, older)
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        store
+            .releases(caller.actor, true, stack)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    for unavailable in [
+        PostgresStackRepository::new(pool.clone()),
+        PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[19; 32])
+                .unwrap(),
+        )),
+    ] {
+        if let Ok(storage) = unavailable.host_sources() {
+            assert!(
+                storage
+                    .snapshot(caller, linked().await.unwrap(), stack, latest)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    for (index, (_, sealed)) in snapshots.iter().enumerate() {
+        sqlx::query("UPDATE hoststacksnapshots SET sealedinputs=$2 WHERE releaseid=$1")
+            .bind(latest)
+            .bind(sealed)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            host.snapshot(caller, linked().await.unwrap(), stack, latest)
+                .await
+                .is_ok(),
+            index == 1
+        );
+    }
+    assert!(
+        host.approved_snapshot(caller, linked().await.unwrap(), stack, snapshots[0].0)
+            .await
+            .is_err()
+    );
+
+    // A Core restart or lost acknowledgement cannot reissue a permit.
+    // Recovery needs a separately reviewed result from the same daemon.
+    let fresh = DeployRequest {
+        operation: Uuid::now_v7(),
+        rollback: None,
+        review: None,
+        ..request
+    };
+    let Deployment::Review(preview) = host
+        .deploy(caller, linked().await.unwrap(), fresh, deploy_source())
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let confirmed = DeployRequest {
+        review: preview.review,
+        ..fresh
+    };
+    let Deployment::Claimed(claim) = host
+        .deploy(caller, linked().await.unwrap(), confirmed, deploy_source())
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    host.deploy_permit(&claim).await.unwrap();
+    host.settle_deployment(&claim, DeploymentResult::Unknown)
+        .await
+        .unwrap();
+    assert_eq!(active().await.unwrap(), None);
+    assert!(sqlx::query_scalar::<_,bool>("SELECT NOT EXISTS(SELECT FROM hoststackmembers WHERE generation=$1 AND retiredat IS NULL AND (NOT suspended OR interrupted))
+        AND NOT EXISTS(SELECT FROM containers c WHERE verified_stack_owner(c)=$2)").bind(claim.target.link.as_ref().unwrap().generation)
+        .bind(stack).fetch_one(&pool).await.unwrap());
+    assert_eq!(
+        host.settle_deployment(&claim, DeploymentResult::Unknown)
+            .await
+            .unwrap()
+            .outcome
+            .as_deref(),
+        Some("Unconfirmed")
+    );
+    assert!(host.deploy_permit(&claim).await.is_err());
+    let resource = store
+        .get_authorized(caller.actor, true, stack)
+        .await
+        .unwrap();
+    assert!(
+        host.unmanage(caller, stack, resource.row_version, "family_photos".into())
+            .await
+            .is_err()
+    );
+    sqlx::query("DELETE FROM resourcebindings WHERE id=$1")
+        .bind(binding)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_authorized(caller.actor, true, stack)
+            .await
+            .unwrap()
+            .binding_status
+            .as_deref(),
+        Some("Missing")
+    );
+    let mut restarted = import("c").project.unwrap();
+    restarted.boot = Uuid::now_v7();
+    assert!(
+        host.recover_attempt(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            claim.id,
+            restarted.clone(),
+            None
+        )
+        .await
+        .is_err()
+    );
+    sqlx::query("UPDATE hoststackattempts SET permitusedat=now()-interval '2 minutes', permitexpiresat=now()-interval '1 minute' WHERE id=$1")
+        .bind(claim.id).execute(&pool).await.unwrap();
+    assert!(
+        host.recover_attempt(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            claim.id,
+            import("c").project.unwrap(),
+            None
+        )
+        .await
+        .is_err()
+    );
+    let review = host
+        .recover_attempt(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            claim.id,
+            restarted.clone(),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let mut replaced = restarted.clone();
+    replaced.instances.clear();
+    assert!(
+        host.recover_attempt(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            claim.id,
+            replaced,
+            Some(review)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        host.recover_attempt(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            claim.id,
+            restarted.clone(),
+            Some(review)
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        host.recover_attempt(
+            caller,
+            linked().await.unwrap(),
+            stack,
+            claim.id,
+            restarted,
+            Some(review)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        host.settle_deployment(&claim, DeploymentResult::Unknown)
+            .await
+            .is_err()
+    );
+    assert_eq!(active().await.unwrap(), None);
+    assert_eq!(
+        sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT confirmedreleaseid FROM hoststacklinks WHERE stackid=$1"
+        )
+        .bind(stack)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        previous
+    );
+    assert!(
+        host.decisions(caller, stack)
+            .await
+            .unwrap()
+            .deployment
+            .is_none()
+    );
+    // Disconnect only after the live workflow. Losing continuity suspends
+    // membership, but a committed save remains visible to its credential.
+    sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        host.authorize_source(caller, platform, SourceAction::Save(stack))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        host.save_status(caller, stack, operation, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SaveStatus::Saved
+    );
+    assert!(
+        host.save_status(stolen, stack, operation, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let resource = store
+        .get_authorized(caller.actor, true, stack)
+        .await
+        .unwrap();
+    host.unmanage(caller, stack, resource.row_version, "family_photos".into())
+        .await
+        .unwrap();
+    assert_eq!(active().await.unwrap(), None);
 }

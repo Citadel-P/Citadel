@@ -259,8 +259,19 @@ impl EdgeAgent {
                                     )
                                 })?;
                             session = accepted.session_id;
+                            let mut runtime = self.runtime.clone();
+                            if self.config.core_url.scheme() == "https"
+                                && matches!(
+                                    self.config.profile,
+                                    crate::config::EdgeProfile::Ordinary
+                                )
+                                && let Some(identity) = &self.state.identity
+                            {
+                                runtime = runtime
+                                    .with_host_session(identity.platform_id, session.clone());
+                            }
                             commands = Some(Commands::new(
-                                self.runtime.clone(),
+                                runtime,
                                 self.state.identity.clone().expect("accepted identity"),
                                 self.config.profile.clone(),
                                 session.clone(),

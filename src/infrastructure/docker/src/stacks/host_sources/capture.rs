@@ -1,5 +1,5 @@
 use super::roots::{Root, beneath, denied, identity};
-use citadel_docker::stacks::host_mounts::Declarations;
+use crate::stacks::host_mounts::Declarations;
 use citadel_stacks::{
     StackError,
     host::{Capture, HostEnvMode, HostSpec, Input, LinkIdentity, SourceState, valid_selector},
@@ -20,7 +20,7 @@ fn unsupported(field: &str) -> StackError {
         "Unsupported Host Compose {field}. Check every selected document, including inactive services."
     ))
 }
-fn stamp(s: &Metadata) -> String {
+pub(super) fn stamp(s: &Metadata) -> String {
     format!(
         "{}:{}:{}:{}:{}:{}:{}:{}",
         s.dev(),
@@ -43,12 +43,33 @@ fn check_base(project: &File, selection: &HostSpec) -> std::io::Result<()> {
     Ok(())
 }
 
-fn read_input(
+pub(super) fn read_input(
     dir: &File,
     path: &str,
     role: &str,
     optional: bool,
     budget: &mut u64,
+) -> Result<Input, StackError> {
+    read_checked(dir, path, role, optional, budget, None)
+}
+
+pub(super) fn document_input(
+    dir: &File,
+    path: &str,
+    optional: bool,
+    budget: &mut u64,
+    private: &citadel_stacks::host::PrivateInputs,
+) -> Result<Input, StackError> {
+    read_checked(dir, path, "compose", optional, budget, Some(private))
+}
+
+fn read_checked(
+    dir: &File,
+    path: &str,
+    role: &str,
+    optional: bool,
+    budget: &mut u64,
+    private: Option<&citadel_stacks::host::PrivateInputs>,
 ) -> Result<Input, StackError> {
     let mut input = Input {
         optional,
@@ -64,6 +85,11 @@ fn read_input(
     };
     let s = probe.metadata().map_err(|_| denied())?;
     if !s.is_file() || s.nlink() != 1 || s.len() > *budget {
+        return Err(denied());
+    }
+    if private
+        .is_some_and(|roles| !roles.allows_document(path, &format!("{}:{}", s.dev(), s.ino())))
+    {
         return Err(denied());
     }
     input.identity = stamp(&s);
@@ -94,9 +120,10 @@ fn read_input(
 }
 
 fn dependency(base: &str, path: &str) -> Result<String, StackError> {
-    if path.contains('$') || path.starts_with('/') {
+    if path.replace("$$", "").contains('$') || path.starts_with('/') {
         return Err(unsupported("file reference"));
     }
+    let path = path.replace("$$", "$");
     let mut parts: Vec<_> = base.split('/').filter(|s| !s.is_empty()).collect();
     for part in path.split('/') {
         match part {
@@ -116,11 +143,37 @@ fn dependency(base: &str, path: &str) -> Result<String, StackError> {
 }
 
 type Dependencies = BTreeMap<String, (&'static str, bool)>;
+
+// Compose merges env_file entries by the literal path within one service,
+// before path resolution. Later entries replace the original slot. Keep
+// original documents (order, format and spelling) for Compose itself.
+#[derive(Default)]
+struct References {
+    objects: super::objects::Objects,
+    slots: BTreeMap<(String, String), usize>,
+    entries: Vec<(String, &'static str, bool)>,
+}
+
+impl References {
+    fn effective(self) -> Result<Dependencies, StackError> {
+        let mut files = Dependencies::new();
+        for (path, role, optional) in self.entries {
+            let prior = files.entry(path).or_insert((role, optional));
+            if prior.0 != role {
+                return Err(unsupported("file roles"));
+            }
+            prior.1 &= optional;
+        }
+        Ok(files)
+    }
+}
+
 fn references(
     base: &str,
+    service: &str,
     role: &'static str,
     files: &Value,
-    dependencies: &mut Dependencies,
+    dependencies: &mut References,
 ) -> Result<(), StackError> {
     for entry in files
         .as_sequence()
@@ -150,13 +203,21 @@ fn references(
             return Err(unsupported(role));
         };
         let selector = dependency(base, path)?;
-        let prior = dependencies.entry(selector).or_insert((role, optional));
-        if prior.0 != role || dependencies.len() > 512 {
-            return Err(unsupported("file roles"));
+        let index = dependencies.entries.len();
+        if role == "env_file" {
+            let slot = *dependencies
+                .slots
+                .entry((service.to_owned(), path.to_owned()))
+                .or_insert(index);
+            if slot < index {
+                dependencies.entries[slot] = (selector, role, optional);
+                continue;
+            }
         }
-        if !optional {
-            dependencies.insert(dependency(base, path)?, (role, false));
+        if index >= 8192 {
+            return Err(unsupported("file references"));
         }
+        dependencies.entries.push((selector, role, optional));
     }
     Ok(())
 }
@@ -168,8 +229,108 @@ fn labels(key: &str) -> Result<(), StackError> {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    if name.contains('$') || name.starts_with("com.docker.") || name.starts_with("com.citadel.") {
+    if name.contains('$')
+        || name.starts_with("com.docker.")
+        || name.starts_with("com.citadel.")
+        || name.starts_with("x-citadel")
+    {
         return Err(unsupported("ownership labels"));
+    }
+    Ok(())
+}
+
+pub(super) fn control(name: &str) -> bool {
+    name != "COMPOSE_PROJECT_NAME"
+        && (matches!(name, "HOME" | "PWD" | "PATH" | "OLDPWD" | "USER" | "TMPDIR")
+            || ["COMPOSE_", "DOCKER_", "BUILDX_", "BUILDKIT_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix)))
+}
+
+fn interpolation(text: &str) -> Result<(), StackError> {
+    let mut parts = text.split("$$");
+    if parts.any(|part| {
+        part.split('$').skip(1).any(|s| {
+            let name = s
+                .trim_start_matches('{')
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            control(name)
+        })
+    }) {
+        return Err(unsupported("executor environment reference"));
+    }
+    Ok(())
+}
+
+fn inspect_value(value: &Value, depth: usize, remaining: &mut usize) -> Result<(), StackError> {
+    if depth > 64 || *remaining == 0 {
+        return Err(unsupported("document complexity"));
+    }
+    *remaining -= 1;
+    match value {
+        Value::Mapping(map) => {
+            for (key, v) in map {
+                if !key.is_string() {
+                    return Err(unsupported("mapping key"));
+                }
+                inspect_value(v, depth + 1, remaining)?;
+            }
+        }
+        Value::Sequence(items) => {
+            for v in items {
+                inspect_value(v, depth + 1, remaining)?;
+            }
+        }
+        Value::Tagged(_) => return Err(unsupported("YAML tag")),
+        Value::String(s) => interpolation(s)?,
+        _ => (),
+    }
+    Ok(())
+}
+
+fn check_environment(value: &Value) -> Result<(), StackError> {
+    let valid = if let Some(map) = value.as_mapping() {
+        map.iter()
+            .all(|(k, v)| k.as_str().is_some_and(|s| !s.contains('$')) && !v.is_null())
+    } else {
+        value.as_sequence().is_some_and(|s| {
+            s.iter().all(|v| {
+                v.as_str()
+                    .and_then(|v| v.split_once('='))
+                    .is_some_and(|(k, _)| !k.contains('$'))
+            })
+        })
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(unsupported("bare or dynamic service environment key"))
+    }
+}
+
+fn check_project_env(text: &str) -> Result<(), StackError> {
+    interpolation(text)?;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim_start();
+        if line.starts_with('#') {
+            continue;
+        }
+        let key = line
+            .strip_prefix("export")
+            .filter(|s| s.starts_with(char::is_whitespace))
+            .unwrap_or(line)
+            .trim_start()
+            .split(['=', ':'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches(['\'', '"'])
+            .trim();
+        if control(key) || key == "COMPOSE_PROJECT_NAME" || key.contains('$') {
+            return Err(unsupported("project environment control"));
+        }
     }
     Ok(())
 }
@@ -178,31 +339,87 @@ fn labels(key: &str) -> Result<(), StackError> {
 fn document(
     text: &str,
     base: &str,
-    deps: &mut Dependencies,
+    deps: &mut References,
     mounts: &mut Declarations,
 ) -> Result<usize, StackError> {
-    let doc: Value = serde_yaml_ng::from_str(text).map_err(|_| unsupported("YAML"))?;
+    let mut doc: Value = serde_yaml_ng::from_str(text).map_err(|_| unsupported("YAML"))?;
+    inspect_value(&doc, 0, &mut 65536)?;
+    doc.apply_merge().map_err(|_| unsupported("merge keys"))?;
+    inspect_value(&doc, 0, &mut 65536)?;
     let map = doc.as_mapping().ok_or_else(|| unsupported("document"))?;
     for field in map.keys() {
         if !matches!(
             field.as_str(),
-            Some("services" | "name" | "version" | "volumes")
-        ) {
+            Some("services" | "name" | "version" | "volumes" | "networks" | "secrets" | "configs")
+        ) && !field.as_str().is_some_and(|s| s.starts_with("x-"))
+        {
             return Err(unsupported("top-level field"));
         }
     }
+    if let Some(networks) = map.get("networks") {
+        for (name, definition) in networks
+            .as_mapping()
+            .ok_or_else(|| unsupported("networks"))?
+        {
+            if !name
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && !s.contains('$'))
+                || (!definition.is_null()
+                    && definition.as_mapping().is_none_or(|m| {
+                        m.iter().any(|(k, v)| match k.as_str() {
+                            Some("driver") => v.as_str() != Some("bridge"),
+                            Some("internal" | "attachable" | "enable_ipv6") => !v.is_bool(),
+                            _ => true,
+                        })
+                    }))
+            {
+                return Err(unsupported("network configuration"));
+            }
+        }
+    }
+    deps.objects.definitions(&doc)?;
     mounts.file(map.get("volumes"))?;
     let services = doc["services"]
         .as_mapping()
         .ok_or_else(|| unsupported("services"))?;
     for (name, service) in services {
-        if name.as_str().is_none_or(|v| v.is_empty()) {
-            return Err(unsupported("service name"));
-        }
+        let name = name
+            .as_str()
+            .filter(|v| !v.is_empty() && v.len() <= 128)
+            .ok_or_else(|| unsupported("service name"))?;
         for (field, value) in service.as_mapping().ok_or_else(|| unsupported("service"))? {
             match field.as_str() {
-                Some("env_file") => references(base, "env_file", value, deps)?,
-                Some("label_file") => references(base, "label_file", value, deps)?,
+                Some("pull_policy")
+                    if matches!(
+                        value.as_str(),
+                        Some("never" | "missing" | "if_not_present" | "always")
+                    ) => {}
+                Some("network_mode") if value.as_str() == Some("none") => (),
+                Some("networks")
+                    if value.as_sequence().is_some_and(|v| {
+                        v.iter()
+                            .all(|n| n.as_str().is_some_and(|s| !s.contains('$')))
+                    }) || value.as_mapping().is_some_and(|m| {
+                        m.values().all(|v| {
+                            v.is_null()
+                                || v.as_mapping().is_some_and(|opts| {
+                                    opts.keys().all(|k| k.as_str() == Some("aliases"))
+                                })
+                        })
+                    }) => {}
+                Some(section @ ("secrets" | "configs")) => {
+                    deps.objects.attachments(name, section, value)?
+                }
+                Some("environment") => check_environment(value)?,
+                Some("deploy")
+                    if value.as_mapping().is_some_and(|m| {
+                        m.iter().all(|(k, v)| {
+                            k.as_str() == Some("replicas") && v.as_u64().is_some_and(|n| n <= 1024)
+                        })
+                    }) => {}
+                Some(extension) if extension.starts_with("x-") => (),
+                Some("env_file") => references(base, name, "env_file", value, deps)?,
+                Some("label_file") => references(base, name, "label_file", value, deps)?,
                 Some("labels") => {
                     if let Some(map) = value.as_mapping() {
                         for key in map.keys() {
@@ -215,12 +432,12 @@ fn document(
                     }
                 }
                 Some(
-                    "image" | "command" | "entrypoint" | "environment" | "profiles" | "restart"
-                    | "ports" | "expose" | "depends_on" | "healthcheck" | "user" | "working_dir"
+                    "image" | "command" | "entrypoint" | "profiles" | "restart" | "ports"
+                    | "expose" | "depends_on" | "healthcheck" | "user" | "working_dir"
                     | "read_only" | "init" | "hostname" | "stop_grace_period" | "stop_signal"
                     | "scale" | "platform",
                 ) => (),
-                Some("volumes") => mounts.service(name.as_str().ok_or_else(denied)?, value)?,
+                Some("volumes") => mounts.service(name, value)?,
                 Some("build") => return Err(unsupported("build")),
                 _ => return Err(unsupported("service field")),
             }
@@ -295,7 +512,7 @@ impl Root {
             let mut state = SourceState::Unchanged;
             let mut observed = vec![];
             let mut services = 0;
-            let mut deps = Dependencies::new();
+            let mut deps = References::default();
             let mut mounts = Declarations::default();
             let allowed = |path: &str| self.source_allowed(&selection.project_directory, path);
 
@@ -308,8 +525,13 @@ impl Root {
                 if !allowed(&approved.path) {
                     return Ok(SourceState::AccessDenied);
                 }
-                let Ok(input) = read_input(&dir, &approved.path, "compose", true, &mut compose)
-                else {
+                let Ok(input) = document_input(
+                    &dir,
+                    &approved.path,
+                    true,
+                    &mut compose,
+                    &baseline.private_inputs,
+                ) else {
                     return Ok(SourceState::AccessDenied);
                 };
                 match input.contents.as_deref() {
@@ -325,6 +547,11 @@ impl Root {
                 }
                 observed.push(input);
             }
+            let deps = deps.effective();
+            if deps.is_err() && state != SourceState::Missing {
+                state = SourceState::Invalid;
+            }
+            let deps = deps.unwrap_or_default();
             let env = selection.project_env();
             if state != SourceState::Missing
                 && self
@@ -396,10 +623,36 @@ impl Root {
         link: Option<&LinkIdentity>,
         cancel: &CancellationToken,
     ) -> Result<Capture, StackError> {
+        self.capture_candidate(s, link, cancel, None)
+    }
+    pub(super) fn capture_candidate(
+        &self,
+        s: &HostSpec,
+        link: Option<&LinkIdentity>,
+        cancel: &CancellationToken,
+        proposed: Option<(&Input, &str)>,
+    ) -> Result<Capture, StackError> {
+        self.capture_graph(s, link, cancel, proposed, None)
+    }
+
+    pub(super) fn capture_graph(
+        &self,
+        s: &HostSpec,
+        link: Option<&LinkIdentity>,
+        cancel: &CancellationToken,
+        proposed: Option<(&Input, &str)>,
+        approved: Option<&Capture>,
+    ) -> Result<Capture, StackError> {
         s.validate()?;
+        if approved.is_some_and(|a| &a.selection != s) {
+            return Err(denied());
+        }
         if self.id != s.root_id {
             return Err(denied());
         }
+        let private = link
+            .map(|link| link.private_inputs.clone())
+            .unwrap_or_default();
         let (mapping, verified_project_mapping) = match link {
             Some(link) => (
                 link.mapping.clone(),
@@ -421,7 +674,7 @@ impl Root {
             check_base(&dir, s).map_err(|_| denied())?;
             let mut compose = 4 * MIB;
             let mut inputs = vec![];
-            let mut deps = Dependencies::new();
+            let mut deps = References::default();
             let mut mounts = Declarations::default();
             let mut services = 0;
             for path in &s.compose_paths {
@@ -431,7 +684,18 @@ impl Root {
                 if !self.source_allowed(&s.project_directory, path) {
                     return Err(unsupported("data and document overlap"));
                 }
-                let input = read_input(&dir, path, "compose", false, &mut compose)?;
+                let mut input = document_input(&dir, path, false, &mut compose, &private)?;
+                if let Some((original, contents)) = proposed
+                    && original.path == *path
+                {
+                    if &input != original {
+                        return Err(StackError::ProjectIdentityChanged);
+                    }
+                    compose = (compose + input.contents.as_ref().map_or(0, |t| t.len() as u64))
+                        .checked_sub(contents.len() as u64)
+                        .ok_or_else(denied)?;
+                    input.contents = Some(contents.to_string());
+                }
                 services += document(
                     input.contents.as_deref().ok_or_else(denied)?,
                     s.base(),
@@ -440,20 +704,25 @@ impl Root {
                 )?;
                 inputs.push(input);
             }
+            let objects = std::mem::take(&mut deps.objects);
+            let deps = deps.effective()?;
             let env = s.project_env();
             self.validate_graph(s, services, &env, &deps)?;
-            // This descriptor walk runs in the router's bounded blocking pool.
-            // Compose sees only isolated mount declarations and no source tree.
-            let binds = if mounts.is_empty() {
-                vec![]
-            } else {
-                let handle = tokio::runtime::Handle::try_current().map_err(|_| denied())?;
-                handle
-                    .block_on(mounts.classify(cancel))?
-                    .into_iter()
-                    .map(|bind| self.verify_bind(&dir, s, bind))
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+            if let Some(prior) = approved {
+                let allowed = |path: &str, role: &str| {
+                    prior
+                        .inputs
+                        .iter()
+                        .any(|i| i.path == path && i.role == role)
+                };
+                if env.iter().any(|path| !allowed(path, "project"))
+                    || deps.iter().any(|(path, (role, _))| !allowed(path, role))
+                    || prior.inputs.len() != env.len() + deps.len() + s.compose_paths.len()
+                {
+                    return Err(denied());
+                }
+            }
+            let objects = objects.verify(self, &dir, s)?;
             let mut budget = 8 * MIB + compose;
             for path in &env {
                 inputs.push(read_input(
@@ -478,11 +747,35 @@ impl Root {
                 }
                 inputs.push(input);
             }
+            // All declarations, including project env and label_file, have
+            // now been checked. The first possible subprocess is below.
+            for input in inputs.iter().filter(|v| v.role == "project") {
+                if let Some(contents) = &input.contents {
+                    check_project_env(contents)?;
+                }
+            }
+            let mut binds = if mounts.is_empty() {
+                vec![]
+            } else {
+                let handle = tokio::runtime::Handle::try_current().map_err(|_| denied())?;
+                handle
+                    .block_on(mounts.classify(cancel))?
+                    .into_iter()
+                    .map(|bind| self.verify_bind(&dir, s, bind))
+                    .collect::<Result<Vec<_>, _>>()?
+            };
             self.check()?;
             if identity(&self.project(&s.project_directory)?)? != tree {
                 return Err(denied());
             }
+            binds.extend(objects);
+            super::objects::distinct_targets(&binds)?;
+            let mut private_inputs = private.clone();
+            private_inputs.remember(&inputs, &binds)?;
             let captured = Capture {
+                private_inputs,
+                project: None,
+                model: None,
                 binds,
                 tree,
                 mapping: mapping.clone(),

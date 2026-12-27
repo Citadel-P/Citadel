@@ -17,6 +17,10 @@ mod binary_exec;
 mod health;
 #[cfg(target_os = "linux")]
 mod local_identity;
+#[cfg(target_os = "linux")]
+pub use local_identity::LocalDaemon;
+#[cfg(target_os = "linux")]
+pub(crate) use local_identity::PackagedDaemon;
 mod owned_exec;
 mod sampling;
 mod swarm_inventory;
@@ -151,6 +155,29 @@ pub enum DockerError {
     },
     #[error("Docker ping returned '{0}' instead of OK")]
     InvalidPing(String),
+}
+
+fn compatible_version(daemon: &DockerVersion) -> Result<ApiVersion, DockerError> {
+    let maximum = ApiVersion::from_str(&daemon.api_version)?;
+    let minimum = ApiVersion::from_str(&daemon.min_api_version)?;
+    if maximum < MINIMUM_SUPPORTED_VERSION || minimum > MAXIMUM_SUPPORTED_VERSION {
+        return Err(DockerError::IncompatibleVersion {
+            daemon_minimum: minimum.to_string(),
+            daemon_maximum: maximum.to_string(),
+            supported_minimum: MINIMUM_SUPPORTED_VERSION,
+            supported_maximum: MAXIMUM_SUPPORTED_VERSION,
+        });
+    }
+    let selected = std::cmp::min(maximum, MAXIMUM_SUPPORTED_VERSION);
+    if selected < minimum {
+        return Err(DockerError::IncompatibleVersion {
+            daemon_minimum: minimum.to_string(),
+            daemon_maximum: maximum.to_string(),
+            supported_minimum: MINIMUM_SUPPORTED_VERSION,
+            supported_maximum: MAXIMUM_SUPPORTED_VERSION,
+        });
+    }
+    Ok(selected)
 }
 
 type NegotiatedConfiguration = (
@@ -415,25 +442,7 @@ impl DockerClient {
         }
 
         let daemon = self.version().await?;
-        let maximum = ApiVersion::from_str(&daemon.api_version)?;
-        let minimum = ApiVersion::from_str(&daemon.min_api_version)?;
-        if maximum < MINIMUM_SUPPORTED_VERSION || minimum > MAXIMUM_SUPPORTED_VERSION {
-            return Err(DockerError::IncompatibleVersion {
-                daemon_minimum: minimum.to_string(),
-                daemon_maximum: maximum.to_string(),
-                supported_minimum: MINIMUM_SUPPORTED_VERSION,
-                supported_maximum: MAXIMUM_SUPPORTED_VERSION,
-            });
-        }
-        let selected = std::cmp::min(maximum, MAXIMUM_SUPPORTED_VERSION);
-        if selected < minimum {
-            return Err(DockerError::IncompatibleVersion {
-                daemon_minimum: minimum.to_string(),
-                daemon_maximum: maximum.to_string(),
-                supported_minimum: MINIMUM_SUPPORTED_VERSION,
-                supported_maximum: MAXIMUM_SUPPORTED_VERSION,
-            });
-        }
+        let selected = compatible_version(&daemon)?;
         *self.version.write().await = Some(selected);
         Ok(selected)
     }

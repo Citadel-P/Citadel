@@ -83,6 +83,7 @@ struct CompletingStackRuntime {
     apply_calls: Mutex<Vec<ApplyCall>>,
     import_claim: Mutex<Option<StackImportClaim>>,
     import_reads: std::sync::atomic::AtomicUsize,
+    host_reads: std::sync::atomic::AtomicUsize,
     state_failure: AtomicU8,
     denied_start: Mutex<Option<Uuid>>,
     state_commands: AtomicU8,

@@ -1,4 +1,4 @@
-import { HostSourcePanel } from './host-source';
+import { HostDeployment, HostSourcePanel } from './host-source';
 import { StackSummary } from './stack-summary';
 import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
 import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
@@ -124,15 +124,7 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
     Tabs: [
       configTab<StackView>(({ resource, ...props }) =>
         resource.stackSource === StackSource.Host ? (
-          <HostSourcePanel
-            key={[
-              resource.id,
-              resource.rowVersion,
-              resource.capabilities?.canReviewHostSource,
-              resource.capabilities?.canUnmanage,
-            ].join('-')}
-            stack={resource}
-          />
+          <HostSourcePanel stack={resource} />
         ) : (
           <StackForm {...props} bindingNotice={!!resource.bindingStatus} />
         ),
@@ -140,7 +132,9 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       {
         label: 'Services',
         Icon: Boxes,
-        disabled: (resource: StackView): boolean => resource.status === StackReleaseStatus.Created,
+        disabled: (resource: StackView): boolean =>
+          resource.status === StackReleaseStatus.Created &&
+          !(resource.stackUpdateState?.$type === 'Host' && resource.stackUpdateState.hasVerifiedMembers),
         Content: ({ resource }: { resource: StackView }) => {
           return <StackRuntime key={resource.id} stack={resource} />;
         },
@@ -148,8 +142,7 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       {
         label: 'Releases',
         Icon: History,
-        disabled: (resource: StackView): boolean =>
-          resource.stackSource === StackSource.Host || !hasCapability(resource, 'canViewReleases'),
+        disabled: (resource: StackView): boolean => !hasCapability(resource, 'canViewReleases'),
         Content: ({ resource }: { resource: StackView }) => {
           return <StackReleasesTab stack={resource} />;
         },
@@ -168,9 +161,11 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
   return (
     <>
       <StackLatestActivity latestActivity={latestActivity} stack={stack} />
+      {(stack.stackSource !== StackSource.Host || stack.status !== StackReleaseStatus.Created) && (
+        <WorkloadBindingNotice resource={stack} />
+      )}
       {stack.stackSource !== StackSource.Host && (
         <>
-          <WorkloadBindingNotice resource={stack} />
           <StackUpdateNotice stack={stack} />
           <StackDriftPanel stack={stack} />
         </>
@@ -428,7 +423,7 @@ const ImportedComposeStackRuntime = ({ stack }: { stack: StackView }) => {
 };
 
 const StandaloneStackRuntime = ({ stack }: { stack: StackView }) => {
-  const stackInfo = useStackInfoGroup(stack.id, stack.platformId ?? undefined);
+  const stackInfo = useStackInfoGroup(stack.id, stack.platformId ?? undefined, stack.stackSource === StackSource.Host);
 
   return <StackContainersRuntime stack={stack} {...stackInfo} />;
 };
@@ -485,7 +480,12 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
       {
         accessorKey: 'source',
         header: () => <span>Source</span>,
-        cell: ({ row }) => <StackReleaseSourceCell release={row.original} />,
+        cell: ({ row }) =>
+          row.original.spec.$type === StackSource.Host ? (
+            <span>Host · Confirmed</span>
+          ) : (
+            <StackReleaseSourceCell release={row.original} />
+          ),
       },
       {
         accessorKey: 'actorName',
@@ -504,6 +504,12 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           const release = row.original;
           const git = release.spec.$type === StackSource.Git;
           const commit = rollbackCommit(release);
+          if (release.spec.$type === StackSource.Host)
+            return canRollback ? (
+              <HostDeployment key={release.id} releaseId={release.id} stackId={stack.id} />
+            ) : (
+              <span>Deployment approval required</span>
+            );
           const canRollbackRelease = canRollback && isRollbackCandidateRelease(release);
 
           return (
@@ -857,7 +863,17 @@ const StackContainerDiagnostics = ({ stack, containers }: { stack: StackView; co
     !hasCapability(terminalContainer, 'canOpenTerminal');
   return (
     <StackRuntimeDiagnostics
-      logs={canViewLogs && <StackLogs key={stack.id} stackId={stack.id} containers={containerNames} />}
+      logs={
+        canViewLogs &&
+        (stack.stackSource !== StackSource.Host || hasContainers) && (
+          <StackLogs
+            key={stack.id}
+            stackId={stack.id}
+            containers={containerNames}
+            memberIds={stack.stackSource === StackSource.Host ? containers.map((container) => container.id) : undefined}
+          />
+        )
+      }
       inspect={
         canInspect &&
         hasContainers && (

@@ -62,14 +62,14 @@ pub(super) async fn read(
         .collect::<BTreeMap<_, _>>();
     // Current desired tasks retain their owner-node identity even when inventory is incomplete.
     let rows=sqlx::query(r#"SELECT c.id,c.platformid,c.dockercontainerid,c.dockernodeid,c.mounts,c.deploymentid,
-        CASE WHEN c.dockernodeid IS NULL THEN c.stackid ELSE s.stackid END AS stackid,COALESCE(s.swarmserviceid,managed.id) AS swarmserviceid,
+        CASE WHEN c.dockernodeid IS NULL THEN verified_stack_owner(c) ELSE s.stackid END AS stackid,COALESCE(s.swarmserviceid,managed.id) AS swarmserviceid,
         (c.projectionstalesince IS NOT NULL OR COALESCE(t.isstale,false) OR COALESCE(s.isstale,false)) AS stale
         FROM containers c
         LEFT JOIN swarmtaskprojections t ON t.platformid=c.platformid AND t.dockercontainerid=c.dockercontainerid AND t.dockernodeid=c.dockernodeid AND lower(t.desiredstate)='running'
         LEFT JOIN swarmserviceprojections s ON s.platformid=t.platformid AND s.dockerserviceid=t.dockerserviceid
         LEFT JOIN swarmservices managed ON managed.platformid=s.platformid AND managed.dockerserviceid=s.dockerserviceid
         WHERE c.platformid=ANY($1) AND ($2 OR c.deploymentid=ANY($3)
-            OR (CASE WHEN c.dockernodeid IS NULL THEN c.stackid ELSE s.stackid END)=ANY($4)
+            OR (CASE WHEN c.dockernodeid IS NULL THEN verified_stack_owner(c) ELSE s.stackid END)=ANY($4)
             OR COALESCE(s.swarmserviceid,managed.id)=ANY($5) OR c.id=ANY($6)
             OR EXISTS(SELECT 1 FROM unnest($7::uuid[],$8::text[],$9::text[]) k(platformid,nodeid,dockerid)
                 WHERE k.platformid=c.platformid AND k.nodeid IS NOT DISTINCT FROM c.dockernodeid AND k.dockerid=c.dockercontainerid))"#)

@@ -12,9 +12,15 @@ Stack, it follows the selected container. For a Swarm Stack, select a Service an
 then choose a running Task inside Processes. Process reads require Platform Read
 and Inspect permission and use the [container Processes view](/resources/docker/containers#processes).
 
+For a [Host Stack](/resources/stacks/host), a deployment needs explicit
+project approval and verified results. Changing the YAML or running Compose
+outside Citadel leaves the last confirmed release in place. Host Stacks
+use **Stop managing** for removal and do not support duplication, update
+automation or deployment hooks.
+
 ## Redeploy after an upgrade
 
-If a repeat deployment failed before Docker ran, Citadel checks the retained
+For Web Editor and Git, if a repeat deployment failed before Docker ran, Citadel checks the retained
 Activities to identify the last configuration applied to the entire Stack.
 Older records can be missing or leave it unclear whether an automatic update
 covered every service. In that case, **Redeploy** may be highlighted once
@@ -23,7 +29,7 @@ deployment establishes a fresh baseline.
 
 ## Health
 
-On Docker Standalone, deployment completes when Compose and any deployment hooks
+For Web Editor and Git on Docker Standalone, deployment completes when Compose and any deployment hooks
 succeed. Containers may still be starting at that point. The **Health** indicator
 tracks their healthchecks separately and can show **Starting** or **Unhealthy**
 after a successful deployment.
@@ -104,7 +110,11 @@ history before retrying.
 
 If a Start, Stop, Pause, Resume, or Restart is interrupted, check **Activities**. A **Stack operation unconfirmed** warning shows the runtime state observed during recovery. For example, containers can still be healthy even when Citadel cannot confirm a Restart completed.
 
-The **Logs** tab follows replacement containers during redeployment. A container
+For a Host Stack, **Logs** clears old output when membership changes.
+A replacement becomes visible after it qualifies for access under the
+current policy. A Strict project needs a fresh review of replacement IDs.
+
+For managed sources the **Logs** tab follows replacement containers during redeployment. A container
 being removed ends only that container's stream; logs from other members continue,
 and the replacement appears after inventory updates. Permission or connection
 failures still stop the subscription and show an error.
@@ -141,11 +151,14 @@ project name can also change which named volumes Compose uses.
 | --- | --- |
 | [Web Editor](/resources/stacks/web-editor) | You want to store and edit Compose content in Citadel |
 | [Git](/resources/stacks/git) | Your Compose files belong in a versioned repository |
-| [Host](/resources/stacks/host) | You want to link files before a Local project has Docker resources |
+| [Host](/resources/stacks/host) | You keep Compose files on the Docker host and want to keep using the CLI |
 
 Web Editor and Git support Standalone and Swarm Platforms. [Host](/resources/stacks/host)
-supports read-only comparison on native Local Linux with Docker Standalone.
-Deployment and lifecycle instructions on this page apply to Web Editor and Git.
+supports Linux Standalone through native or containerized Core, Direct and Edge.
+Link an empty project from **Add Stack** or import an existing one from
+**Docker Resources**. See the [Host guide](/resources/stacks/host) for
+container approval, manual deployment, rollback and removal. The managed
+deployment and lifecycle instructions below apply to Web Editor and Git.
 
 ## Choose the deployment target
 
@@ -218,7 +231,7 @@ backing storage of pre-existing external volumes require separate verification.
 
 ## Image updates
 
-Checks compare the images deployed in the Stack with the registry tags.
+For Web Editor and Git, checks compare the deployed images with the registry tags.
 If a newer pull moves a tag away from a running image, Citadel uses that image's
 immutable manifest digest when available. If Docker no longer provides enough
 metadata for a reliable comparison, the check reports an error rather than
@@ -234,7 +247,7 @@ shows a warning. Use **Check for updates** to retry the check without redeployin
 
 ## Duplicate
 
-The same **Duplicate** options are available on the resource page, in each list
+For Web Editor and Git, **Duplicate** is available on the resource page, in each list
 row's action menu, and in the bottom action bar when one Stack is selected.
 Choosing **Configuration + data** from the list opens the copy wizard on the
 source resource's page. Unavailable data copies show a reason.

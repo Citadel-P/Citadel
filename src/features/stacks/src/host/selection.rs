@@ -12,7 +12,44 @@ pub enum HostEnvMode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostImages {
+    pub registry_id: Uuid,
+    #[serde(default)]
+    pub prebuilt: Vec<HostPrebuilt>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostPrebuilt {
+    pub service: String,
+    pub project_id: Uuid,
+    pub run_id: Uuid,
+    pub reference: String,
+}
+
+pub fn pinned(reference: &str) -> bool {
+    reference
+        .rsplit_once("@sha256:")
+        .is_some_and(|(path, digest)| {
+            !path.is_empty()
+                && path.len() <= 436
+                && !path.contains('@')
+                && path
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-:".contains(&b))
+                && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
+                && digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Selection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    images: Option<HostImages>,
     root_id: String,
     project_directory: String,
     project_name: String,
@@ -35,6 +72,7 @@ struct Selection {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "Selection", into = "Selection")]
 pub struct HostSpec {
+    pub images: Option<HostImages>,
     pub root_id: String,
     pub project_directory: String,
     pub compose_paths: Vec<String>,
@@ -49,6 +87,7 @@ impl TryFrom<Selection> for HostSpec {
     type Error = StackError;
     fn try_from(s: Selection) -> Result<Self, StackError> {
         let host = Self {
+            images: s.images,
             root_id: s.root_id,
             project_directory: s.project_directory,
             compose_paths: s.compose_paths,
@@ -71,6 +110,7 @@ impl TryFrom<Selection> for HostSpec {
 impl From<HostSpec> for Selection {
     fn from(h: HostSpec) -> Self {
         Self {
+            images: h.images,
             root_id: h.root_id,
             project_directory: h.project_directory,
             compose_paths: h.compose_paths,
@@ -135,6 +175,28 @@ impl HostSpec {
     }
 
     pub fn validate(&self) -> Result<(), StackError> {
+        if let Some(images) = &self.images {
+            let mut services = HashSet::new();
+            if images.registry_id.is_nil()
+                || images.prebuilt.len() > 64
+                || images.prebuilt.iter().any(|binding| {
+                    !services.insert(&binding.service)
+                        || binding.service.is_empty()
+                        || binding.service.len() > 128
+                        || !binding
+                            .service
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                        || binding.run_id.is_nil()
+                        || binding.project_id.is_nil()
+                        || !pinned(&binding.reference)
+                })
+            {
+                return Err(validation(
+                    "Choose an authorized registry and a published image digest for each distinct service.",
+                ));
+            }
+        }
         let c = &self.common;
         if c.destroy_before_deploy
             || c.files.is_some()
@@ -146,7 +208,7 @@ impl HostSpec {
             || c.registry_id.is_some()
         {
             return Err(validation(
-                "Host Stacks cannot use destructive deployment, registries, hooks, builds or managed files.",
+                "Host Stacks cannot use destructive deployment, generic registry settings, hooks, builds or managed files.",
             ));
         }
         let project = self.project_name();
@@ -300,4 +362,13 @@ mod tests {
             assert!(!valid_selector(p));
         }
     }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostRoot {
+    pub id: String,
+    /// The installed plugin has passed an isolated version probe.
+    pub can_render: bool,
+    pub writable: bool,
 }

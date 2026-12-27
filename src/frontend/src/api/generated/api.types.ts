@@ -666,6 +666,13 @@ export enum HostSourceState {
   Unavailable = "Unavailable",
 }
 
+export enum HostReviewAction {
+  Admit = "Admit",
+  Decline = "Decline",
+  Automatic = "Automatic",
+  Deployment = "Deployment",
+}
+
 export enum HostEnvironment {
   Default = "Default",
   Explicit = "Explicit",
@@ -1316,6 +1323,7 @@ export enum ActivityEventType {
   StackRenamed = "StackRenamed",
   StackDeleted = "StackDeleted",
   StackUnmanaged = "StackUnmanaged",
+  StackHostAuthorityChanged = "StackHostAuthorityChanged",
   StackStarted = "StackStarted",
   StackStopped = "StackStopped",
   StackPaused = "StackPaused",
@@ -1806,6 +1814,7 @@ export interface ApplyDeploymentInput {
 }
 
 export interface ApplyStackInput {
+  host?: HostConfirmation | null;
   /** @format uuid */
   id: string;
   recreate?: boolean | null;
@@ -4547,6 +4556,25 @@ export interface HistoryPlatformStatSnapshot {
   }[];
 }
 
+export interface HostAttemptView {
+  action: string;
+  blocked: boolean;
+  /** @format int64 */
+  claimedAt: number;
+  command?: string | null;
+  current: boolean;
+  decision?: string | null;
+  executor?: string | null;
+  /** @format uuid */
+  id: string;
+  observedIds?: string[] | null;
+  /** @format uuid */
+  releaseId?: string | null;
+  /** @format uuid */
+  requestedBy: string;
+  verification?: string | null;
+}
+
 export interface HostBindChange {
   kind: HostBindChangeKind;
   service: string;
@@ -4567,8 +4595,97 @@ export interface HostComparisonView {
   bindSourcesChanged: boolean;
   binds: HostBindView[];
   changedFiles: string[];
+  cli?: string | null;
+  composeVersion?: string | null;
   deploymentAuthorized: boolean;
+  fileIds: string[];
+  requiresReview: boolean;
   selection: HostSelection;
+  selectionChanged: boolean;
+  summary: string[];
+}
+
+export interface HostConfirmation {
+  acknowledge: boolean;
+  /** @format uuid */
+  operationId: string;
+  /** @format uuid */
+  reviewId: string;
+}
+
+export interface HostDecisionsView {
+  /** @format uuid */
+  automatic?: string | null;
+  /** @format uuid */
+  deployment?: string | null;
+  /** @format int64 */
+  lastVerified?: number | null;
+  /** @format int64 */
+  pendingCount: number;
+  reason?: string | null;
+}
+
+export interface HostDeploymentPreview {
+  changes: string[];
+  /** @format int64 */
+  expiresAt?: number | null;
+  /** @format uuid */
+  operationId: string;
+  outcome?: string | null;
+  /** @format uuid */
+  reviewId?: string | null;
+}
+
+export interface HostDocumentView {
+  /** @format uuid */
+  fileId: string;
+  path: string;
+}
+
+export interface HostExecutionRecoveryView {
+  /** @format uuid */
+  reviewId?: string | null;
+}
+
+export interface HostFileInput {
+  /** @format uuid */
+  fileId: string;
+}
+
+export interface HostFileSaveInput {
+  contents: string;
+  /** @format uuid */
+  fileId: string;
+  /** @format uuid */
+  guard: string;
+  /** @format uuid */
+  operationId: string;
+  /** @format uuid */
+  reviewId?: string | null;
+  /** @format int64 */
+  rowVersion: number;
+}
+
+export interface HostFileView {
+  contents: string;
+  /** @format uuid */
+  guard: string;
+  original?: string | null;
+  /** @format int64 */
+  rowVersion: number;
+  writable: boolean;
+}
+
+export interface HostImagesView {
+  prebuilt: HostPrebuiltView[];
+  /** @format uuid */
+  registryId: string;
+}
+
+export interface HostLiteralInput {
+  name: string;
+  service: string;
+  value: string;
 }
 
 export interface HostPackageView {
@@ -4578,9 +4695,71 @@ export interface HostPackageView {
   version: string;
 }
 
+export interface HostPolicyInput {
+  acknowledge: boolean;
+  action: HostReviewAction;
+  allowDefaultNetworkReplacement?: boolean | null;
+  /** One explicitly non-secret service, variable and alternate value. */
+  allowedLiteral?: HostLiteralInput | null;
+  /**
+   * @format int32
+   * @min 0
+   */
+  maxReplicasPerService?: number | null;
+  /** @format uuid */
+  releaseId?: string | null;
+  /** @format uuid */
+  reviewId?: string | null;
+}
+
+export interface HostPolicyReviewView {
+  effects: string[];
+  /** @format int64 */
+  expiresAt?: number | null;
+  members: string[];
+  /** @format uuid */
+  reviewId?: string | null;
+  services: string[];
+}
+
 export interface HostPortBinding {
   hostIP?: string | null;
   hostPort?: string | null;
+}
+
+export interface HostPrebuiltView {
+  /** @format uuid */
+  projectId: string;
+  reference: string;
+  /** @format uuid */
+  runId: string;
+  service: string;
+}
+
+export type HostPreview =
+  | {
+      attempts: HostAttemptView[];
+    }
+  | {
+      documents: HostDocumentView[];
+      /** @format uuid */
+      pendingSave?: string | null;
+    }
+  | HostComparisonView
+  | HostDeploymentPreview;
+
+export interface HostPreviewInput {
+  documents?: boolean | null;
+  history?: boolean | null;
+  /** @format uuid */
+  operationId?: string | null;
+  /** @format uuid */
+  rollbackReleaseId?: string | null;
+  /**
+   * Look up the exact submitted command without preparing or dispatching it.
+   * @format uuid
+   */
+  statusReviewId?: string | null;
 }
 
 export interface HostProjectView {
@@ -4599,13 +4778,29 @@ export interface HostProjectsView {
   incomplete: boolean;
   /** @format uuid */
   linkReviewId?: string | null;
+  suggestedName?: string | null;
+}
+
+export interface HostRecoveryInput {
+  /** @format uuid */
+  reviewId?: string | null;
 }
 
 export interface HostRootView {
   canDeploy: boolean;
   canEdit: boolean;
+  canImport: boolean;
   canLink: boolean;
   id: string;
+}
+
+export interface HostSaveView {
+  changedFiles: string[];
+  /** @format uuid */
+  operationId: string;
+  /** @format uuid */
+  reviewId?: string | null;
+  status: string;
 }
 
 export interface HostSelection {
@@ -4613,12 +4808,28 @@ export interface HostSelection {
   destroyBeforeDeploy: boolean;
   envFilePaths: string[];
   envMode: HostEnvironment;
+  images?: HostImagesView | null;
   profiles: string[];
   projectDirectory: string;
   projectName: string;
   rootId: string;
   /** Omit for the first Compose file's parent. Use "." for the project root. */
   workingDirectory?: string | null;
+}
+
+export interface HostSelectionInput {
+  revalidate?: boolean | null;
+  /** @format uuid */
+  reviewId?: string | null;
+  selection?: StackSpec | null;
+}
+
+export interface HostSelectionReviewView {
+  binds: HostBindView[];
+  changedFiles: string[];
+  /** @format uuid */
+  reviewId?: string | null;
+  selectionChanged: boolean;
 }
 
 export interface HostUpdatesSummary {
@@ -4876,6 +5087,7 @@ export interface ImagesResponse {
 }
 
 export interface ImportRequest {
+  acknowledgeAutomaticHostMembership?: boolean;
   description?: string | null;
   importKind?: StackImportKind | null;
   importSensitiveEnvironmentAsSecrets?: boolean;
@@ -7142,6 +7354,10 @@ export type PublicActivityEventInfo =
       stack: StackActivitySnapshot;
     }
   | {
+      $type: "StackHostAuthorityChanged";
+      action: string;
+    }
+  | {
       $type: "StackUnmanaged";
       stack: StackActivitySnapshot;
     }
@@ -8066,6 +8282,11 @@ export interface ReviewUpdateInput {
   version: string;
 }
 
+export interface RevokeHostDecisionInput {
+  /** @format uuid */
+  decisionId: string;
+}
+
 export interface RevokeOtherProfileSessionsView {
   /** @format int64 */
   count: number;
@@ -8109,6 +8330,7 @@ export interface RolesResponse {
 }
 
 export interface RollbackStackInput {
+  host?: HostConfirmation | null;
   /** @format uuid */
   releaseId: string;
   /** @format uuid */
@@ -8687,14 +8909,18 @@ export interface StackBuildImageBinding {
 
 export interface StackCapabilities {
   canApply: boolean;
+  canChangeHostSelection: boolean;
   canDelete: boolean;
   canExecute: boolean;
   canInspect: boolean;
   canOpenTerminal: boolean;
   canPull: boolean;
   canRead: boolean;
+  canReadHostFiles: boolean;
   canRevealPrivateEnvFiles: boolean;
+  canReviewHostMembers: boolean;
   canReviewHostSource: boolean;
+  canRevokeHostDecisions: boolean;
   canUnmanage: boolean;
   canViewLogs: boolean;
   canViewReleases: boolean;
@@ -8963,6 +9189,7 @@ export type StackSpecView =
 export interface StackStreamItem {
   /** @format int32 */
   exitCode?: number | null;
+  hostDecision?: string | null;
   message?: string | null;
   progressMessage?: string | null;
   service?: string | null;
@@ -8974,8 +9201,13 @@ export interface StackStreamItem {
 export type StackUpdateState =
   | {
       $type: "Host";
+      automaticMembership?: boolean;
+      deploymentAuthorized?: boolean;
+      hasVerifiedMembers?: boolean;
       /** @format date-time */
       lastSuccessfulCheck?: string | null;
+      /** @format int64 */
+      pendingCount?: number;
       sourceState: HostSourceState;
     }
   | {
@@ -10101,6 +10333,7 @@ export interface UsersResponse {
 }
 
 export interface ValidateImportRequest {
+  automaticHostMembership?: boolean;
   importKind?: StackImportKind | null;
   name: string;
   spec: StackSpec;
@@ -22913,11 +23146,11 @@ export class Api<
      * No description
      *
      * @tags Stacks
-     * @name ReviewHostStackSource
-     * @summary Compare selected Host files with the link baseline
-     * @request POST:/api/v1/stacks/{stackId}/host-source/review
+     * @name ResolveHostStackAttempt
+     * @summary Review or acknowledge an interrupted Host command
+     * @request POST:/api/v1/stacks/{stackId}/host-source/attempts/{attemptId}/resolve
      * @secure
-     * @response `200` `HostComparisonView` Success
+     * @response `200` `HostExecutionRecoveryView` Success
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -22927,11 +23160,402 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    reviewHostStackSource: (stackId: string, params: RequestParams = {}) =>
-      this.request<HostComparisonView, ProblemDetails>({
+    resolveHostStackAttempt: (
+      stackId: string,
+      attemptId: string,
+      data: HostRecoveryInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostExecutionRecoveryView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/attempts/${attemptId}/resolve`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name RevokeHostStackDeploymentAuthorization
+     * @summary Revoke one current Host approval offline
+     * @request DELETE:/api/v1/stacks/{stackId}/host-source/deployment-authorization
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    revokeHostStackDeploymentAuthorization: (
+      stackId: string,
+      data: RevokeHostDecisionInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/deployment-authorization`,
+        method: "DELETE",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name GetHostStackDeploymentAuthorization
+     * @summary Check current Host approvals without contacting the executor
+     * @request GET:/api/v1/stacks/{stackId}/host-source/deployment-authorization
+     * @secure
+     * @response `200` `HostDecisionsView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getHostStackDeploymentAuthorization: (
+      stackId: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostDecisionsView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/deployment-authorization`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ReviewHostDeploymentAuthorization
+     * @summary Review or confirm Host deployment
+     * @request PUT:/api/v1/stacks/{stackId}/host-source/deployment-authorization
+     * @secure
+     * @response `200` `HostPolicyReviewView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostDeploymentAuthorization: (
+      stackId: string,
+      data: HostPolicyInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostPolicyReviewView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/deployment-authorization`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name OpenHostStackFile
+     * @summary Read a selected private Compose document
+     * @request POST:/api/v1/stacks/{stackId}/host-source/file
+     * @secure
+     * @response `200` `HostFileView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    openHostStackFile: (
+      stackId: string,
+      data: HostFileInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostFileView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/file`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name SaveHostStackFile
+     * @summary Review or confirm a conditional Compose save
+     * @request PUT:/api/v1/stacks/{stackId}/host-source/file
+     * @secure
+     * @response `200` `HostSaveView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    saveHostStackFile: (
+      stackId: string,
+      data: HostFileSaveInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostSaveView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/file`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name GetHostStackOwnership
+     * @summary Check current Host approvals without contacting the executor
+     * @request GET:/api/v1/stacks/{stackId}/host-source/ownership
+     * @secure
+     * @response `200` `HostDecisionsView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getHostStackOwnership: (stackId: string, params: RequestParams = {}) =>
+      this.request<HostDecisionsView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/ownership`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ReviewHostOwnership
+     * @summary Review or confirm Host ownership
+     * @request PUT:/api/v1/stacks/{stackId}/host-source/ownership
+     * @secure
+     * @response `200` `HostPolicyReviewView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostOwnership: (
+      stackId: string,
+      data: HostPolicyInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostPolicyReviewView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/ownership`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name RevokeHostStackOwnership
+     * @summary Revoke one current Host approval offline
+     * @request DELETE:/api/v1/stacks/{stackId}/host-source/ownership/grant
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    revokeHostStackOwnership: (
+      stackId: string,
+      data: RevokeHostDecisionInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/ownership/grant`,
+        method: "DELETE",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ReviewHostStackSelection
+     * @summary Review or confirm a files-only Host selection
+     * @request POST:/api/v1/stacks/{stackId}/host-source/relink
+     * @secure
+     * @response `200` `HostSelectionReviewView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostStackSelection: (
+      stackId: string,
+      data: HostSelectionInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostSelectionReviewView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/relink`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ReviewHostStackSource
+     * @summary Compare selected Host files with the link baseline
+     * @request POST:/api/v1/stacks/{stackId}/host-source/review
+     * @secure
+     * @response `200` `HostPreview` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostStackSource: (
+      stackId: string,
+      data: HostPreviewInput | null,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostPreview, ProblemDetails>({
         path: `/api/v1/stacks/${stackId}/host-source/review`,
         method: "POST",
+        body: data,
         secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name GetHostStackSave
+     * @summary Read the outcome of an existing Host save
+     * @request GET:/api/v1/stacks/{stackId}/host-source/saves/{operationId}
+     * @secure
+     * @response `200` `HostSaveView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getHostStackSave: (
+      stackId: string,
+      operationId: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostSaveView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/saves/${operationId}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ResolveHostStackSave
+     * @summary Review or acknowledge the existing file after a save conflict
+     * @request POST:/api/v1/stacks/{stackId}/host-source/saves/{operationId}/resolve
+     * @secure
+     * @response `200` `HostSaveView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    resolveHostStackSave: (
+      stackId: string,
+      operationId: string,
+      data: HostRecoveryInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostSaveView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/saves/${operationId}/resolve`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),
@@ -22968,7 +23592,7 @@ export class Api<
      *
      * @tags Stacks
      * @name ListStackReleases
-     * @summary List previous healthy Stack releases
+     * @summary List previous confirmed Host releases or healthy managed Stack releases
      * @request GET:/api/v1/stacks/{stackId}/releases
      * @secure
      * @response `200` `StackReleasesView` Success

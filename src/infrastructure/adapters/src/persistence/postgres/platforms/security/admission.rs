@@ -12,9 +12,9 @@ pub(crate) async fn container_policy_contexts(
     platform: Uuid,
     ids: &[Uuid],
 ) -> Result<std::collections::HashMap<Uuid, ContainerPolicyContext>, PolicyError> {
-    let rows = sqlx::query("SELECT c.id,c.deploymentid,c.stackid,o.settings FROM containers c
+    let rows = sqlx::query("SELECT c.id,c.deploymentid,verified_stack_owner(c) AS stackid,o.settings FROM containers c
         LEFT JOIN workloadsecurityoverrides o ON o.platformid=c.platformid AND
-        ((o.deploymentid=c.deploymentid AND c.stackid IS NULL) OR (o.stackid=c.stackid AND c.deploymentid IS NULL))
+        ((o.deploymentid=c.deploymentid AND c.stackid IS NULL) OR (o.stackid=verified_stack_owner(c) AND c.deploymentid IS NULL))
         WHERE c.platformid=$1 AND c.id=ANY($2)")
         .bind(platform).bind(ids).fetch_all(pool).await.map_err(storage)?;
     rows.iter()

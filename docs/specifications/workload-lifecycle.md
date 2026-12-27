@@ -6,8 +6,8 @@ running now. Those three states can diverge without a data inconsistency.
 
 ## Host source boundary
 
-[Host links](../content/docs/resources/stacks/host.md) are files-only. Discovery
-and capture run on the native Local executor through a bounded reader. Core
+The default [Host link](../content/docs/resources/stacks/host.md) starts with files only. Discovery
+and capture run through the bounded Docker Host source executor. Core
 compares two descriptor-relative captures, including optional absence, and
 checks the live project is empty before linking. A review is bound to the
 actor, credential, Platform, daemon, policy revision, mapping, tree and inputs.
@@ -23,17 +23,105 @@ snapshot. The Stack view computes review and removal capabilities using grants
 on the linked Platform. Recheck authorization before returning comparison
 results or source diagnostics. Stop managing
 is a versioned database transaction and cannot dispatch Docker operations.
-Generic Delete, Apply, rollback, state changes, copying and managed file access
-are denied. Project authorization, Automatic admission, save, Agent transport
-and running-project import remain disabled. The ownership and outcome rules
-in the Stack feature do not establish end-to-end Docker parity.
+Generic Delete, copying and managed file access are denied. Reviewed Apply,
+rollback, guarded state changes, Automatic admission, editing, Agent transport
+and live project import require a verified Linux Standalone target and an
+installed root. Each action requires its own live authorization.
+A running project uses the unmanaged Compose import flow. Its exact reviewed
+IDs remain suspended until the post-commit scan revalidates the full set.
+A files-only link cannot claim a project that appears late.
 
-The Local Docker transport verifies the sender of a Unix socket ping response
-with Linux `SCM_CREDENTIALS` before and after the read. The socket identity,
-serving process, installed `dockerd` executable and shared mount namespace
-must verify even when systemd opened the listener. The router also rechecks
-daemon ID, data root and Standalone mode before returning either a successful
-read or a source diagnostic. Authorized discovery errors reach the Add Stack
+Migration 0006 separates the original descriptor and baseline from the
+desired selection, approved monitor graph, deployment attempts and confirmed
+snapshots. Reviews expire after five minutes and bind the actor and credential
+to a purpose. Polling sequences fence competing observations. Changes in
+evidence invalidate incompatible reviews. Membership and deployment grants
+have independent revisions. Container projections use `verified_stack_owner`
+to recheck live decisions and exclude suspended or held slots.
+Before dispatch starts the Core job lease owner invalidates the previous
+monitoring interval and schedules fresh inventory. Reconnects do the same
+for the affected Platform. Neither event retires attempts or permits.
+An incomplete inventory suspends access and invalidates the previous
+Automatic sample. A newly interrupted membership check schedules a fresh
+scan in three seconds. A continued outage backs off to fifteen minutes.
+A temporary overlap suspends the approved ID. A complete later inventory
+can clear the overlap when one ID disappears. A different survivor needs
+its own proof. A storage hold survives both IDs disappearing. A Stack-wide
+state request fails on a partial batch even if the remaining worker is
+individually accessible.
+
+State settlement checks the completed count against the number of issued
+permits. An unknown outcome blocks further permits and suspends the exact
+member whose result is missing in the same transaction. An earlier
+verified member keeps its own ownership decision. A delayed completion
+cannot settle a blocked attempt.
+
+Host Stack statistics recheck owner identities for each subscriber to a
+physical sample. The logs reader checks current ownership as each line
+leaves the stream. The browser discards cached and buffered lines on
+membership changes and disconnects. Checkpoint restore suspends members,
+invalidates reviews and permits, and retains unresolved recovery evidence.
+Both system and checkpoint restore retain the original save journal identity
+in the attempt's plan ID and rotate the execution fence. A restored save
+requires administrator recovery. The journal must match the retained identity,
+while resolution uses the new fence and a fresh observation. It cannot
+reactivate monitoring or authorize a write.
+
+The editor reads the authorized selection and pending save in one transaction
+and rechecks the selection before opening a file. A restored link exposes
+recovery without enabling the editor. A late write to a displaced file
+can reopen a completed save after revalidation. A stale completion cannot
+clear that conflict. A changed mapping or selection requires administrator
+review on the same project and tree. Recovery binds both observations to the
+current selection and journal. It never follows a retired path. A missing
+selected file requires administrator acknowledgement and stays absent.
+
+Selection changes, approved decisions and claims preserve private dependency
+paths and file identities in the protected monitor graph. Retaining a denial
+invalidates earlier reads and scans in the same transaction. The current
+claim uses the updated restrictions even if execution is later refused.
+This does not add a dependency to the worker's read set. Rolling back preserves
+newer restrictions and waits for live comparison before reporting clean files.
+Only a confirmed full operation advances the binding comparison, using the
+same winning-row metadata as managed Stack Apply.
+
+After an ambiguous HTTP result, the Host review route accepts an operation
+ID and `statusReviewId`, plus the original release ID for rollback. Core
+matches the actor, credential, purpose and protected request. An absent
+claim returns 404 without preparing a new review or contacting the executor.
+Save and deployment receipts remain available offline under the same
+session, permission and linked daemon checks. A receipt lookup cannot
+issue an execution target. New work still requires an online Platform.
+
+The packaged executor proves its own container identity and dedicated
+projection before evaluating Host data sources. Only this verified mount
+is excluded from the protected system mounts for the operation. Separate
+system mounts, including mounts of stopped containers, still block access.
+Generic container and volume admission never receives this exception.
+
+The durable mapping pins the packaged executor image, daemon data root,
+verified host mount, projected paths, access flags and directory identities.
+The live check also compares the exact running container, start time, PID,
+socket and namespace-local mounts across each operation. Recreating the
+same executor interrupts observations and invalidates outstanding reviews.
+It must pass a new complete check before restoring access to surviving IDs.
+A replacement image requires explicit mapping review.
+
+The isolated acceptance suite exercises recovery by same-mount exchange
+and reviewed Compose execution. Never use a Created or merely healthy row
+as a Host rollback target. Record the authenticated command outcome, effect
+verification and release decision separately. A verified release cannot
+grant access to new IDs. Unknown command completion retains the claim fence.
+See the [acceptance checklist](../../test/host-compose-acceptance.md) for
+limits on the evidence from individual suites.
+
+The Local Docker transport opens a fresh Unix connection and checks Linux
+`SCM_CREDENTIALS` on the responses. The versioned `/info` exchanges bracket
+inventory on the same connection. The socket identity, serving process,
+installed `dockerd` executable and native mount namespace must verify even
+when systemd opened the listener. The router also rechecks daemon ID,
+data root and Standalone mode before returning either a successful read or
+a source diagnostic. Authorized discovery errors reach the Add Stack
 form.
 
 The mapping pins root identity and access plus the project's sorted data

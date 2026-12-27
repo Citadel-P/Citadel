@@ -126,9 +126,10 @@ impl ApplicationGroupReader {
                     .await
                     .map_err(failure)?;
                 if matches!(g.topic(), StackInfo(..)) {
-                    lease.set_scope(
+                    lease.set_stack_scope(
                         &g.name,
                         stack.platform_id.ok_or(RealtimeReadError::Authorization)?,
+                        stack.stack_source,
                     );
                 }
                 ResourceType::Stack

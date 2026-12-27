@@ -11,7 +11,17 @@ macro_rules! stack_projection {
 SELECT s.id,s.name,s.description,s.stacksource,
        CASE WHEN s.stacksource='Host' THEN
           (SELECT json_build_object('$type','Host','SourceState',l.sourcestate,
-                                      'LastSuccessfulCheck',l.lastsuccessfulcheck)
+                                      'LastSuccessfulCheck',l.lastsuccessfulcheck,
+                                      'AutomaticMembership',NOT l.requiresreview AND EXISTS(
+                                          SELECT FROM hoststackdecisions d WHERE d.generation=l.generation
+                                          AND kind='Automatic' AND d.revision=l.grantrevision AND d.revokedat IS NULL),
+                                      'DeploymentAuthorized',NOT l.requiresreview AND EXISTS(
+                                          SELECT FROM hoststackdecisions d WHERE d.generation=l.generation
+                                          AND kind='Deployment' AND d.revision=l.deploymentrevision AND d.revokedat IS NULL),
+                                      'PendingCount',(SELECT count(*) FROM hoststackholds WHERE generation=l.generation),
+                                      'HasVerifiedMembers',EXISTS(SELECT FROM hoststackmembers m JOIN containers c
+                                          ON c.platformid=l.platformid AND c.dockercontainerid=m.containerid AND c.stackid=l.stackid AND verified_stack_owner(c)=l.stackid
+                                          WHERE m.generation=l.generation AND NOT m.suspended AND m.retiredat IS NULL))
            FROM hoststacklinks l WHERE l.stackid=s.id)
           ELSE s.stackupdatestate END stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
@@ -51,10 +61,13 @@ SELECT s.id,s.name,s.description,s.stacksource,
     include_str!("../swarm_health_container.sql"),
     r#"), '[]'::jsonb)
         ELSE COALESCE((SELECT jsonb_agg(jsonb_build_object('containerId',c.id,'dockerContainerId',c.dockercontainerid,'platformId',c.platformid,'nodeId',c.dockernodeid,'name',c.name,'service',COALESCE(c.composeservicename,''),'state',c.state,'available',(c.id IS NOT NULL AND c.projectionstalesince IS NULL AND (c.dockernodeid IS NULL OR EXISTS(SELECT 1 FROM swarmnoderuntimeprojectionstates ns WHERE ns.platformid=c.platformid AND ns.dockernodeid=c.dockernodeid AND NOT ns.isstale))),'stopRequestedAt',c.healthstoprequestedat,'observation',c.health) ORDER BY c.id) FROM containers c
-        WHERE c.platformid=r.platformid AND c.stackid=s.id AND NOT c.isswarmtask), '[]'::jsonb) END health_members,
+        WHERE c.platformid=r.platformid AND c.stackid=s.id AND verified_stack_owner(c)=s.id AND NOT c.isswarmtask), '[]'::jsonb) END health_members,
 
        COALESCE(tags.value,'[]'::jsonb) tags,
        activity.value latest_activity,
+       EXISTS(SELECT FROM hoststacklinks l JOIN hoststackattempts a ON a.generation=l.generation WHERE l.stackid=s.id AND a.purpose<>'Save') host_history,
+       EXISTS(SELECT FROM hoststacklinks l JOIN hoststackdecisions d ON d.generation=l.generation WHERE l.stackid=s.id AND d.kind='Deployment'
+            AND NOT l.requiresreview AND d.revokedat IS NULL AND d.revision=l.deploymentrevision AND p.status='Online') host_deployment,
        host_access.level_mask host_level,host_access.specific_mask host_specific,
        $2::boolean permission_administrator, GREATEST(COALESCE(g.level_mask,0),COALESCE(rp.level_mask,0)) permission_level,
        (COALESCE(g.specific_mask,0)|COALESCE(rp.specific_mask,0)) permission_specific
@@ -95,7 +108,9 @@ LEFT JOIN LATERAL (
 ) };
 }
 pub(super) const PROJECTION: &str = stack_projection!(
-    r#"r.spec,r.source,r.resourcebindings,NULL::jsonb catalog_git,
+    r#"CASE WHEN s.stacksource='Host' THEN
+        (SELECT l.desiredselection FROM hoststacklinks l WHERE l.stackid=s.id AND l.platformid=r.platformid)
+        ELSE r.spec END spec,r.source,r.resourcebindings,NULL::jsonb catalog_git,
     CASE WHEN r.status='Created' THEN NULL
     WHEN p.platformdescriptor->>'$type'='DockerSwarm' AND EXISTS (
         SELECT 1 FROM swarmserviceprojections sp WHERE sp.platformid=r.platformid AND sp.stackid=s.id
@@ -106,7 +121,7 @@ pub(super) const PROJECTION: &str = stack_projection!(
     ) ELSE (
         SELECT jsonb_agg(jsonb_build_object('service',COALESCE(NULLIF(c.composeservicename,''),c.name),'container',c.ports)
             ORDER BY c.composeservicename,c.id)
-        FROM containers c WHERE c.platformid=r.platformid AND c.stackid=s.id AND NOT c.isswarmtask
+        FROM containers c WHERE c.platformid=r.platformid AND c.stackid=s.id AND verified_stack_owner(c)=s.id AND NOT c.isswarmtask
           AND c.projectionstalesince IS NULL AND c.state IN ('Running','Paused')
           AND (c.dockernodeid IS NULL OR EXISTS (SELECT 1 FROM swarmnoderuntimeprojectionstates ns
               WHERE ns.platformid=c.platformid AND ns.dockernodeid=c.dockernodeid AND NOT ns.isstale))
@@ -217,7 +232,7 @@ impl PostgresStackRepository {
                 policy::ViewStackReleases::REQUIREMENT,
             )
             .await?;
-            let rows=sqlx::query("WITH history AS (SELECT DISTINCT ON (r.version) r.* FROM stackreleases r JOIN stacks s ON s.id=r.stackid JOIN stackreleases current ON current.id=s.currentstackreleaseid WHERE r.stackid=$1 AND r.id<>current.id AND r.version<>current.version AND r.status='Healthy' ORDER BY r.version,r.createdat,r.id) SELECT r.*,p.status platform_status,p.name platform_name,a.type actor_type,COALESCE(u.name,sa.name,t.name,'Unknown') actor_name FROM history r JOIN platforms p ON p.id=r.platformid JOIN actors a ON a.id=r.createdbyactorid LEFT JOIN users u ON u.actorid=a.id LEFT JOIN serviceaccounts sa ON sa.actorid=a.id LEFT JOIN teams t ON t.actorid=a.id ORDER BY r.createdat DESC,r.id DESC")
+            let rows=sqlx::query("WITH history AS (SELECT DISTINCT ON (r.version) r.* FROM stackreleases r JOIN stacks s ON s.id=r.stackid JOIN stackreleases current ON current.id=s.currentstackreleaseid WHERE r.stackid=$1 AND r.id<>current.id AND r.version<>current.version AND ((s.stacksource<>'Host' AND r.status='Healthy') OR (s.stacksource='Host' AND EXISTS (SELECT FROM hoststacksnapshots h JOIN hoststacklinks l ON l.generation=h.generation WHERE h.stackid=s.id AND h.releaseid=r.id AND l.platformid=r.platformid))) ORDER BY r.version,r.createdat,r.id) SELECT r.*,p.status platform_status,p.name platform_name,a.type actor_type,COALESCE(u.name,sa.name,t.name,'Unknown') actor_name FROM history r JOIN platforms p ON p.id=r.platformid JOIN actors a ON a.id=r.createdbyactorid LEFT JOIN users u ON u.actorid=a.id LEFT JOIN serviceaccounts sa ON sa.actorid=a.id LEFT JOIN teams t ON t.actorid=a.id ORDER BY r.createdat DESC,r.id DESC")
                 .bind(id).fetch_all(&mut *tx).await.map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             rows.into_iter()

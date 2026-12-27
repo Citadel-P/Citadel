@@ -121,18 +121,13 @@ pub(crate) async fn effective<'e>(
     Ok(Some(rows))
 }
 
-pub(crate) async fn stage_sources(
-    pool: &sqlx::PgPool,
-    scope: &str,
-    id: Uuid,
-    version: i64,
+/// Durable binding status is derived from the exact winning rows used
+/// during verification. Never store resolved values or execution tokens.
+pub(crate) fn source_baseline(
     names: &[String],
     links: &[FileBinding],
     rows: &[PgRow],
-) -> Result<(), sqlx::Error> {
-    if names.is_empty() && links.is_empty() {
-        return Ok(());
-    }
+) -> Result<serde_json::Value, sqlx::Error> {
     // Keep absent Compose references so adding a binding can replace a default.
     let mut sources = names
         .iter()
@@ -149,6 +144,22 @@ pub(crate) async fn stage_sources(
             serde_json::json!({"source": revision, "linked": linked}),
         );
     }
+    Ok(serde_json::Value::Object(sources))
+}
+
+pub(crate) async fn stage_sources(
+    pool: &sqlx::PgPool,
+    scope: &str,
+    id: Uuid,
+    version: i64,
+    names: &[String],
+    links: &[FileBinding],
+    rows: &[PgRow],
+) -> Result<(), sqlx::Error> {
+    if names.is_empty() && links.is_empty() {
+        return Ok(());
+    }
+    let sources = source_baseline(names, links, rows)?;
     let sql = match scope {
         "Deployment" => {
             "UPDATE deployments SET applyingbindings=$3 WHERE id=$1 AND rowversion=$2 AND controlstate='Processing'"
@@ -168,7 +179,7 @@ pub(crate) async fn stage_sources(
     let result = sqlx::query(sql)
         .bind(id)
         .bind(version)
-        .bind(serde_json::Value::Object(sources))
+        .bind(sources)
         .execute(pool)
         .await?;
     if result.rows_affected() != 1 {

@@ -362,6 +362,38 @@ async fn security_middleware(
             request_id,
         );
     }
+    // Host endpoints require a non-ambient Bearer credential. Also enforce
+    // configured browser origins on the server, before any source operation.
+    let path = request.uri().path().trim_end_matches('/');
+    if request.headers().contains_key(axum::http::header::ORIGIN)
+        && ((path == "/api/v1/stacks" && request.method() == Method::POST)
+            || (path.starts_with("/api/v1/stacks/")
+                && (path.contains("/host-source/")
+                    || path.ends_with("/unmanage")
+                    || path.ends_with("/releases")
+                    || matches!(
+                        path,
+                        "/api/v1/stacks/apply"
+                            | "/api/v1/stacks/rollback"
+                            | "/api/v1/stacks/start"
+                            | "/api/v1/stacks/stop"
+                            | "/api/v1/stacks/pause"
+                            | "/api/v1/stacks/resume"
+                            | "/api/v1/stacks/restart"
+                    )))
+            || (path.starts_with("/api/v1/platforms/")
+                && (path.contains("/unmanaged-compose-projects/")
+                    || path.ends_with("/host-stack-roots")
+                    || path.ends_with("/host-stack-projects"))))
+        && !trusted_browser_origin(&state.transport, &request)
+    {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "Invalid origin",
+            "Untrusted request origin.",
+            request_id,
+        );
+    }
     if !allowed_host(&state.transport, &request) {
         return problem(
             StatusCode::BAD_REQUEST,

@@ -1,7 +1,7 @@
 //! Exact metadata scopes are executor configuration, independent of source
 //! access. A scope reserves a data path even when a document no longer uses it.
 use super::roots::{Root, beneath, denied, identity};
-use citadel_docker::stacks::host_mounts::Bind;
+use crate::stacks::host_mounts::Bind;
 use citadel_stacks::{
     StackError,
     host::{BindEvidence, HostSpec, valid_selector},
@@ -21,6 +21,10 @@ pub(super) struct DataSource {
     path: String,
     kind: Kind,
     access: Access,
+    // Optional independent disk mounted at /srv/citadel-data. Omit from
+    // serialized mappings to preserve fingerprints for existing scopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    storage_identity: Option<String>,
 }
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -39,7 +43,7 @@ fn overlaps(a: &str, b: &str) -> bool {
     Path::new(a).starts_with(b) || Path::new(b).starts_with(a)
 }
 
-fn trusted_parent(file: &File) -> Result<(), StackError> {
+pub(super) fn trusted_parent(file: &File) -> Result<(), StackError> {
     let s = file.metadata().map_err(|_| denied())?;
     if !s.is_dir()
         || s.mode() & 0o022 != 0
@@ -99,16 +103,44 @@ fn local_path(base: &str, raw: &str) -> Result<String, StackError> {
 }
 
 impl Root {
+    pub(super) fn data_overlaps(&self, docker: &Path) -> bool {
+        self.data_sources.iter().any(|d| {
+            d.path.starts_with('/')
+                && (docker.starts_with(&d.path) || Path::new(&d.path).starts_with(docker))
+        })
+    }
+
+    fn absolute_suffix<'a>(&self, project: &str, path: &'a str) -> Result<&'a str, StackError> {
+        path.strip_prefix(&format!("/srv/citadel-data/{}/{project}/", self.id))
+            .filter(|s| valid_selector(s))
+            .ok_or_else(denied)
+    }
+
     pub(super) fn reserve_data(&mut self, sources: Vec<DataSource>) -> Result<(), StackError> {
         if sources.len() > 128 {
             return Err(denied());
         }
         for (i, s) in sources.iter().enumerate() {
+            let suffix = if s.path.starts_with('/') {
+                if let Some(id) = &s.storage_identity
+                    && !id.split_once(':').is_some_and(|(dev, ino)| {
+                        dev.parse::<u64>().is_ok() && ino.parse::<u64>().is_ok()
+                    })
+                {
+                    return Err(denied());
+                }
+                self.absolute_suffix(&s.project_directory, &s.path)?
+            } else {
+                if s.storage_identity.is_some() {
+                    return Err(denied());
+                }
+                &s.path
+            };
             if !valid_selector(&s.project_directory)
                 || s.project_directory.starts_with('.')
                 || s.project_directory.contains('/')
-                || !valid_selector(&s.path)
-                || s.path.split('/').any(|p| {
+                || !valid_selector(suffix)
+                || suffix.split('/').any(|p| {
                     p.starts_with('.')
                         || matches!(
                             p,
@@ -185,10 +217,27 @@ impl Root {
     }
 
     pub(super) fn source_allowed(&self, project: &str, path: &str) -> bool {
+        let candidate = Path::new(project).join(path);
+        if self
+            .live
+            .iter()
+            .any(|mounted| candidate.starts_with(mounted) || mounted.starts_with(&candidate))
+        {
+            return false;
+        }
         !self
             .data_sources
             .iter()
             .any(|data| data.project_directory == project && overlaps(&data.path, path))
+    }
+
+    pub(super) fn read_only_file(&self, project: &str, path: &str) -> bool {
+        self.data_sources.iter().any(|s| {
+            s.project_directory == project
+                && s.path == path
+                && s.kind == Kind::File
+                && s.access == Access::Read
+        })
     }
 
     pub(super) fn verify_bind(
@@ -197,7 +246,12 @@ impl Root {
         spec: &HostSpec,
         bind: Bind,
     ) -> Result<BindEvidence, StackError> {
-        let path = local_path(spec.base(), &bind.source)?;
+        let path = if bind.source.starts_with('/') {
+            self.absolute_suffix(&spec.project_directory, &bind.source)?;
+            bind.source
+        } else {
+            local_path(spec.base(), &bind.source)?
+        };
         let grant=self.data_sources.iter().find(|source|
             source.project_directory==spec.project_directory && source.path==path &&
             (source.access==Access::ReadWrite || bind.read_only)
@@ -209,6 +263,7 @@ impl Root {
                 "Service {} needs an existing, approved {} at {}. Verify the source, parents and backing mount, then review again.",
                 bind.service, if directory {"directory"} else {"regular file"},bind.target)))?;
         Ok(BindEvidence {
+            object: None,
             service: bind.service,
             target: bind.target,
             source: path,
@@ -218,6 +273,58 @@ impl Root {
             effective: bind.effective,
             identities,
         })
+    }
+
+    pub(super) fn stable_binds(
+        &self,
+        source: &citadel_stacks::host::Capture,
+    ) -> Result<bool, StackError> {
+        let directory = &source.selection.project_directory;
+        let dir = self.project(directory)?;
+        if self.checked_mapping(directory, &source.mapping)?.is_some()
+            || identity(&dir)? != source.tree
+        {
+            return Ok(false);
+        }
+        Ok(self.changed_mounts(&dir, source).is_empty())
+    }
+
+    pub(super) fn changed_mounts(
+        &self,
+        dir: &File,
+        source: &citadel_stacks::host::Capture,
+    ) -> std::collections::BTreeSet<String> {
+        let directory = &source.selection.project_directory;
+        let mut affected = std::collections::BTreeSet::new();
+        for bind in source.binds.iter().filter(|b| b.effective) {
+            if bind.object.is_some()
+                && (!bind.read_only
+                    || bind.directory
+                    || bind.creation != Some(false)
+                    || !self.data_sources.iter().any(|s| {
+                        &s.project_directory == directory
+                            && s.path == bind.source
+                            && s.access == Access::Read
+                    }))
+            {
+                affected.insert(bind.service.clone());
+                continue;
+            }
+            if !self.data_sources.iter().any(|s| {
+                &s.project_directory == directory
+                    && s.path == bind.source
+                    && (s.access == Access::ReadWrite || bind.read_only)
+                    && (s.kind == Kind::Directory) == bind.directory
+            }) || self
+                .data_identity(dir, directory, &bind.source, bind.directory)
+                .ok()
+                .as_ref()
+                != Some(&bind.identities)
+            {
+                affected.insert(bind.service.clone());
+            }
+        }
+        affected
     }
 
     fn data_identity(
@@ -230,8 +337,57 @@ impl Root {
         trusted_parent(&self.dir)?;
         trusted_parent(project)?;
         let mut ids = vec![identity(&self.dir)?, identity(project)?];
-        let mut dir = project.try_clone().map_err(|_| denied())?;
-        let mut parts = path.split('/').peekable();
+        // This is a separate, metadata-only namespace. Establish the exact
+        // grant before inspecting even its parent. Never treat this absolute
+        // daemon path as a selector in the project or the staging directory.
+        let (anchor, local, relative) = if path.starts_with('/') {
+            let suffix = self.absolute_suffix(name, path)?;
+            let grant = self
+                .data_sources
+                .iter()
+                .find(|s| s.project_directory == name && s.path == path)
+                .ok_or_else(denied)?;
+            let packaged = self.host_path != self.path;
+            let srv = Path::new(if packaged { "/host/srv" } else { "/srv" });
+            let local = srv.join("citadel-data");
+            if packaged {
+                let (boundary, projection) = if grant.storage_identity.is_some() {
+                    (Path::new("/srv/citadel-data"), local.as_path())
+                } else {
+                    (Path::new("/"), Path::new("/host"))
+                };
+                let mount =
+                    crate::client::PackagedDaemon::host_tree(Path::new(path), boundary, projection)
+                        .map_err(|_| denied())?;
+                ids.push(format!("host-mount:{mount}"));
+            }
+            let parent = super::roots::open_root(srv)?;
+            trusted_parent(&parent)?;
+            let boundary = if let Some(expected) = &grant.storage_identity {
+                let storage = super::roots::open_root(&local)?;
+                if identity(&storage)? != *expected
+                    || storage.metadata().map_err(|_| denied())?.dev()
+                        == parent.metadata().map_err(|_| denied())?.dev()
+                {
+                    return Err(denied());
+                }
+                storage
+            } else {
+                beneath(&parent, "citadel-data", OFlags::PATH | OFlags::DIRECTORY)
+                    .map_err(|_| denied())?
+            };
+            trusted_parent(&boundary)?;
+            ids.extend([identity(&parent)?, identity(&boundary)?]);
+            (boundary, local, format!("{}/{name}/{suffix}", self.id))
+        } else {
+            (
+                project.try_clone().map_err(|_| denied())?,
+                self.path.join(name),
+                path.to_owned(),
+            )
+        };
+        let mut dir = anchor.try_clone().map_err(|_| denied())?;
+        let mut parts = relative.split('/').peekable();
         while let Some(part) = parts.next() {
             let item = beneath(&dir, part, OFlags::PATH).map_err(|_| denied())?;
             if parts.peek().is_some() {
@@ -246,11 +402,21 @@ impl Root {
                     return Err(denied());
                 }
             }
+            // In-place changes to a live file matter even when the path,
+            // inode and mtime are unchanged. Metadata only, never read it.
+            if !directory && parts.peek().is_none() {
+                ids.push(super::capture::stamp(
+                    &item.metadata().map_err(|_| denied())?,
+                ));
+            }
             ids.push(identity(&item)?);
             dir = item;
         }
-        reject_submounts(&self.path.join(name).join(path))?;
-        let current = beneath(project, path, OFlags::PATH).map_err(|_| denied())?;
+        reject_submounts(&local.join(&relative))?;
+        let current = beneath(&anchor, &relative, OFlags::PATH).map_err(|_| denied())?;
+        if identity(&super::roots::open_root(&local)?)? != identity(&anchor)? {
+            return Err(denied());
+        }
         if identity(&current)? != identity(&dir)? {
             return Err(denied());
         }

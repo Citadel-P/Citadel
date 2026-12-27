@@ -228,7 +228,7 @@ impl StatisticsReader for PostgresStatisticsReader {
                 LEFT JOIN swarmtaskprojections t ON c.isswarmtask AND t.platformid=c.platformid AND t.dockercontainerid=c.dockercontainerid
                     AND t.dockernodeid=COALESCE(c.dockernodeid,(SELECT platformdescriptor::jsonb->>'nodeID' FROM platforms WHERE id=c.platformid))
                 LEFT JOIN swarmserviceprojections s ON s.platformid=t.platformid AND s.dockerserviceid=t.dockerserviceid
-                WHERE ($2 AND c.deploymentid=$1) OR (NOT $2 AND (c.stackid=$1 OR s.stackid=$1))
+                WHERE ($2 AND c.deploymentid=$1) OR (NOT $2 AND ((c.stackid=$1 AND verified_stack_owner(c)=$1) OR s.stackid=$1))
                 LIMIT 501"#).bind(id).bind(deployment).fetch_all(read.connection()).await.map_err(super::history_admission::storage)?;
             read.finish().await?;
             if current.len() > 500 {

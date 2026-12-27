@@ -4,8 +4,8 @@
     FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY
 ), actual AS (
     SELECT DISTINCT r.network_index,c.id,c.dockercontainerid,c.dockernodeid,c.name,c.hascitadelownershiplabels,c.state,c.projectionstalesince,
-        COALESCE(c.deploymentid,c.stackid,service.id,projection.stackid) ownerid,
-        CASE WHEN c.deploymentid IS NOT NULL THEN 1 WHEN c.stackid IS NOT NULL THEN 2
+        COALESCE(c.deploymentid,verified_stack_owner(c),service.id,projection.stackid) ownerid,
+        CASE WHEN c.deploymentid IS NOT NULL THEN 1 WHEN verified_stack_owner(c) IS NOT NULL THEN 2
             WHEN service.id IS NOT NULL THEN 20 WHEN projection.stackid IS NOT NULL THEN 2 END kind
     FROM requested r JOIN containers c ON c.platformid=$3 AND c.dockercontainerid=r.dockerid
         AND (c.dockernodeid IS NOT DISTINCT FROM r.node OR

@@ -3,6 +3,7 @@
 # Use a fresh PostgreSQL 19 database reached via a Unix socket outside /run.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+if [[ "${1:-}" == --full || "${1:-}" == --rootless-journey || "${1:-}" == --binaries || "${1:-}" == --browser || "${1:-}" == --probes ]]; then exec bash test/scripts/test-host-stack-journey.sh "$@"; fi
 : "${CITADEL_WORKLOAD_DATABASE_URL:?Set the URL of a disposable PostgreSQL 19 database}"
 test "$(id -u)" != 0 || { echo "Run the fixture as an unprivileged user." >&2; exit 1; }
 fixture="$(SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --test host_stack_local --no-run --message-format=json |
@@ -10,12 +11,25 @@ fixture="$(SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --test host
 entries = (json.loads(line) for line in sys.stdin)
 print([e["executable"] for e in entries if e.get("target", {}).get("name") == "host_stack_local" and e.get("executable")][0])' )"
 test -x "$fixture"
-for mode in direct activated; do
+modes=(direct activated)
+if [[ "${1:-}" == --rootless ]]; then
+  command -v rootlesskit >/dev/null || { echo "Blocked — install RootlessKit and configure subordinate IDs." >&2; exit 1; }
+  modes=(rootless)
+fi
+for mode in "${modes[@]}"; do
 echo "Testing $mode Docker socket"
-unshare --user --map-root-user --mount --pid --fork --mount-proc --net --uts --ipc bash -s -- "$fixture" "$mode" <<'ISOLATED'
+isolation=(unshare --user --map-root-user --mount --pid --fork --mount-proc --net --uts --ipc)
+if [[ "$mode" == rootless ]]; then
+  isolation=(rootlesskit --net=none --pidns --utsns --ipcns --port-driver=none)
+fi
+"${isolation[@]}" bash -s -- "$fixture" "$mode" <<'ISOLATED'
 set -euo pipefail
 umask 077
 mount --make-rprivate /
+if [[ -n "${CITADEL_TEST_COMPOSE_PLUGIN:-}" ]]; then
+  # Only the disposable mount namespace sees the pinned executable.
+  mount --bind "$CITADEL_TEST_COMPOSE_PLUGIN" /usr/libexec/docker/cli-plugins/docker-compose
+fi
 mount -t tmpfs -o size=128m tmpfs /run
 mount -t tmpfs -o size=8m tmpfs /srv
 export HOME=/run/home XDG_RUNTIME_DIR=/run/runtime XDG_CONFIG_HOME=/run/config DOCKER_CONFIG=/run/home/.docker
@@ -91,7 +105,11 @@ printf 'services: {web: {volumes: ["./data:/data"]}}\n' >/srv/compose/photos/ove
 daemon_args=(dockerd --group=0 --config-file=/run/daemon.json --exec-root=/run/dockerd
   --data-root=/run/testdata --pidfile=/run/host-test.pid --storage-driver=vfs --bridge=none
   --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false)
-if [[ "$2" == direct ]]; then
+if [[ "$2" == rootless ]]; then
+  test -n "${ROOTLESSKIT_STATE_DIR:-}" && test -S "$ROOTLESSKIT_STATE_DIR/api.sock"
+  daemon_args+=(--rootless)
+fi
+if [[ "$2" != activated ]]; then
   "${daemon_args[@]}" --host="$DOCKER_HOST" >/run/docker.log 2>&1 &
 else
   # Preserve the listener PID separately from dockerd, as docker.socket
@@ -113,6 +131,10 @@ done
 docker --host="$DOCKER_HOST" version --format 'Docker CLI {{.Client.Version}} / Engine {{.Server.Version}}'
 CITADEL_HOST_TEST_DAEMON="$(docker --host="$DOCKER_HOST" info --format '{{.ID}}')"
 export CITADEL_HOST_TEST_DAEMON
+if [[ "$2" == rootless ]]; then
+  docker --host="$DOCKER_HOST" info --format '{{json .SecurityOptions}}' | grep -q 'name=rootless'
+  echo 'Verified rootless Engine in the executor mount namespace'
+fi
 docker --host="$DOCKER_HOST" volume create --label com.docker.compose.project=occupied test_leftover >/dev/null
 # Configuration-only C8 controls. Keep the output and hashes private.
 /usr/libexec/docker/cli-plugins/docker-compose version --short
@@ -123,7 +145,7 @@ with socket.socket(socket.AF_UNIX) as probe:
     probe.connect("/run/citadel-isolated.sock")
     peer = struct.unpack("3i", probe.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
     daemon = int(Path("/run/host-test.pid").read_text())
-    if (peer == daemon) != (sys.argv[1] == "direct"):
+    if (peer == daemon) != (sys.argv[1] != "activated"):
         raise SystemExit("Listener did not match the requested activation mode")
 with tempfile.TemporaryDirectory(dir="/run") as folder:
     root = Path(folder)
@@ -153,7 +175,20 @@ with tempfile.TemporaryDirectory(dir="/run") as folder:
         web = json.loads(subprocess.check_output(cmd, cwd=project, env=env))["services"]["web"]
         if web["environment"] != {"FROM_PROJECT":marker, "KEY":value} or web["volumes"][0]["source"] != str(base/"data"):
             raise SystemExit("Compose base resolution changed")
-    print("Compose working directory and C8 configuration and service hash controls passed")
+    optional = [{"path":"./app.env","required":False,"format":"raw"}]
+    required = [{"path":"./app.env","required":True}]
+    for first,last,worker,success in [(required,optional,False,True),("./app.env",optional,False,True),
+            (optional,required,False,False),("app.env",optional,False,False),(required,optional,True,False)]:
+        base = {"web":{"image":"busybox","env_file":first}}
+        if worker:
+            base["worker"] = {"image":"busybox","env_file":"./app.env"}
+        (root/"a.yml").write_text(json.dumps({"services":base}))
+        (root/"b.yml").write_text(json.dumps({"services":{"web":{"env_file":last}}}))
+        result = subprocess.run([plugin, "-p","photos","-f","a.yml","-f","b.yml","config","--quiet"],
+                                cwd=root,env=env,capture_output=True,timeout=5)
+        if (result.returncode == 0) != success:
+            raise SystemExit("Compose env_file merge semantics changed")
+    print("Compose env_file, working directory and C8 configuration and service hash controls passed")
 PYTHON
 "$1" --ignored --test-threads=1
 test ! -e /srv/compose/photos/deploy/missing

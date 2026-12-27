@@ -40,7 +40,9 @@ pub async fn rotate_encryption_key(
          public.oidcproviders, public.mfasetupsessions, public.usermfasettings,
          public.alertchannels, public.scripts, public.backuppolicies, public.buildprojects,
          public.gitrepositories, public.stackreleases, public.stacks, public.swarmservices,
-         public.stackfilerevisions, public.hoststacklinks, public.hoststackreviews
+         public.stackfilerevisions, public.hoststacklinks, public.hoststackreviews,
+         public.hoststackdecisions, public.hoststackmembers, public.hoststackattempts,
+         public.hoststackholds, public.hoststacksnapshots
          IN SHARE ROW EXCLUSIVE MODE NOWAIT",
     )
     .execute(&mut *tx)
@@ -155,6 +157,30 @@ pub(super) async fn replace(
         }
         18 => {
             "UPDATE public.hoststackreviews SET sealedevidence=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        19 => {
+            "UPDATE public.hoststacklinks SET sealedgraph=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE stackid=batch.row_id"
+        }
+        20 => {
+            "UPDATE public.hoststackdecisions SET sealedscope=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE decisionid=batch.row_id"
+        }
+        21 => {
+            "UPDATE public.hoststackmembers SET sealedevidence=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE memberid=batch.row_id"
+        }
+        22 => {
+            "UPDATE public.hoststackattempts SET sealedevidence=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        23 => {
+            "UPDATE public.hoststackattempts SET sealedjournal=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        24 => {
+            "UPDATE public.hoststackholds SET sealedevidence=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE id=batch.row_id"
+        }
+        26 => {
+            "UPDATE public.hoststacklinks SET sealedapplied=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE stackid=batch.row_id"
+        }
+        25 => {
+            "UPDATE public.hoststacksnapshots SET sealedinputs=batch.sealed FROM unnest($1::uuid[], $2::text[]) AS batch(row_id,sealed) WHERE releaseid=batch.row_id"
         }
         _ => return Err(failed()),
     };

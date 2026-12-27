@@ -142,12 +142,53 @@ impl ApplicationGroupReader {
                 return Err(RealtimeReadError::Authorization);
             }
         }
+        let membership = if let Some(owner) = target.stack_id
+            && self
+                .permission(
+                    p,
+                    ResourceType::Platform,
+                    Some(target.platform_id),
+                    Some(SpecificPermission::Terminal),
+                )
+                .await
+                .is_err()
+            && self
+                .stacks
+                .get_authorized(p.actor_id, p.is_administrator(), owner)
+                .await
+                .map_err(failure)?
+                .stack_source
+                == citadel_stacks::StackSource::Host
+        {
+            if !exact_reference(g, &target) {
+                return Err(RealtimeReadError::Authorization);
+            }
+            let fresh = self.terminal_target(p, g).await?;
+            if fresh.id != target.id
+                || fresh.stack_id != Some(owner)
+                || fresh.container_id != target.container_id
+            {
+                return Err(RealtimeReadError::Authorization);
+            }
+            Some(owner)
+        } else {
+            None
+        };
         let TerminalSession { input, mut output } = self
             .runtime
             .streams(target.platform_id, target.docker_node_id.as_deref())
             .container_terminal(&target.container_id, shell, cancel)
             .await
             .map_err(failure)?;
+        // The socket also accepts generic input methods. Keep the guard
+        // with the open session so no alternate invocation can bypass it.
+        // Dropping the stream drops both queues and the runtime sender.
+        let (input, mut guarded) = if membership.is_some() {
+            let (sender, receiver) = input_channel();
+            (sender, Some((receiver, input)))
+        } else {
+            (input, None)
+        };
         let reader = self.clone();
         let principal = p.clone();
         let group = g.clone();
@@ -156,20 +197,39 @@ impl ApplicationGroupReader {
             let _admission = admission;
             let _permit=permit;
             loop {
-                let (change, item) = tokio::select! {
+                let (change, item, input) = tokio::select! {
                     biased;
                     () = cancel.cancelled() => break,
-                    change = async { match &mut changes { Some(receiver) => receiver.recv().await, None => std::future::pending().await } } => (Some(change), None),
-                    item = output.next() => match item { Some(item) => (None, Some(item)), None => break },
+                    change = async { match &mut changes { Some(receiver) => receiver.recv().await, None => std::future::pending().await } } => (Some(change), None, None),
+                    input = async {match &mut guarded {
+                        Some((queue,_)) => queue.recv().await,
+                        None => std::future::pending().await,
+                    }} => match input {Some(input) => (None,None,Some(input)),None => break},
+                    item = output.next() => match item { Some(item) => (None, Some(item),None), None => break },
                 };
                 if let Some(change) = change {
                     let change = change.map_err(failure)?;
-                    if change.platform_id != Some(target.platform_id) || change.event_kind != "runtimeChanged" || change.payload["dockerResourceType"] == "containerStats" { continue; }
+                    if membership.is_none_or(|owner|change.resource_id!=owner)
+                        && (change.platform_id != Some(target.platform_id) || change.event_kind != "runtimeChanged" || change.payload["dockerResourceType"] == "containerStats") { continue; }
                     let current = reader.terminal_target(&principal, &group).await?;
-                    if current.id != target.id || current.container_id != target.container_id || current.platform_id != target.platform_id || current.docker_node_id != target.docker_node_id {
+                    if membership.is_some_and(|owner|current.stack_id!=Some(owner)) || current.id != target.id || current.container_id != target.container_id || current.platform_id != target.platform_id || current.docker_node_id != target.docker_node_id {
                         Err(failure("The terminal target changed. Reconnect to the current container."))?;
                     }
                     continue;
+                }
+                if let Some(owner) = membership {
+                    let current = reader.terminal_target(&principal, &group).await?;
+                    if current.id != target.id || current.stack_id != Some(owner)
+                        || current.container_id != target.container_id
+                        || current.platform_id != target.platform_id || current.docker_node_id != target.docker_node_id {
+                        Err(RealtimeReadError::Authorization)?;
+                    }
+                    if cancel.is_cancelled() {break;}
+                    if let Some(input) = input {
+                        let (_, sender) = guarded.as_ref().ok_or(RealtimeReadError::Authorization)?;
+                        sender.try_send(input).map_err(failure)?;
+                        continue;
+                    }
                 }
                 let Some(item) = item else { continue };
                 let bytes=match item.map_err(failure)? {
@@ -240,7 +300,10 @@ impl ApplicationGroupReader {
             expected_stack = Some(id);
             reference = text(1)?.into();
         }
-        if reference.len() == 64 && reference.bytes().all(|c| c.is_ascii_hexdigit()) {
+        if owner == Owner::Deployment
+            && reference.len() == 64
+            && reference.bytes().all(|c| c.is_ascii_hexdigit())
+        {
             reference.truncate(12);
         }
         let name = if owner == Owner::Task {
@@ -257,7 +320,17 @@ impl ApplicationGroupReader {
         // changes and the connection periodically rechecks authorization.
         if mode == Operation::Start || expected_stack.is_some() {
             let target = self.terminal_target(p, &group).await?;
-            if expected_stack.is_some() && target.stack_id != expected_stack {
+            if let Some(stack) = expected_stack
+                && (target.stack_id != Some(stack)
+                    || (!exact_reference(&group, &target)
+                        && self
+                            .stacks
+                            .get_authorized(p.actor_id, p.is_administrator(), stack)
+                            .await
+                            .map_err(failure)?
+                            .stack_source
+                            == citadel_stacks::StackSource::Host))
+            {
                 return Err(RealtimeReadError::Authorization);
             }
         }
@@ -285,6 +358,13 @@ impl ApplicationGroupReader {
         }
         Ok(Some(TerminalInvocation { group, action }))
     }
+}
+
+pub(super) fn exact_reference(group: &Group, target: &ContainerView) -> bool {
+    group.reference().is_some_and(|r| {
+        Uuid::parse_str(r).ok() == Some(target.id)
+            || (r.len() == 64 && r.eq_ignore_ascii_case(&target.container_id))
+    })
 }
 
 fn input_bytes(value: &Value) -> Result<Vec<u8>, RealtimeReadError> {

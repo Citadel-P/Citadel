@@ -6,7 +6,7 @@ impl StackService {
         &self,
         caller: SourceCaller,
         platform: Uuid,
-    ) -> Result<Vec<String>, StackError> {
+    ) -> Result<Vec<HostRoot>, StackError> {
         let store = self.store.host_sources()?;
         let target = store
             .authorize_source(caller, platform, SourceAction::Discover)
@@ -14,7 +14,7 @@ impl StackService {
         let result = self
             .runtime
             .host_sources()?
-            .roots(&target, self.shutdown.child_token())
+            .root_details(&target, self.shutdown.child_token())
             .await;
         let checked = store
             .authorize_source(caller, platform, SourceAction::Discover)
@@ -65,7 +65,7 @@ impl StackService {
             .capture(
                 target,
                 selection,
-                !matches!(action, SourceAction::Review(_)),
+                matches!(action, SourceAction::Discover | SourceAction::Link),
                 self.shutdown.child_token(),
             )
             .await;
@@ -99,8 +99,13 @@ impl StackService {
             .capture_host_source(caller, &target, &selection, SourceAction::Discover)
             .await?;
         let binds = source.binds.clone();
-        let id = store.preview_link(caller, target, source).await?;
-        Ok(LinkPreview { id, binds })
+        let suggested_name = source.suggested_name();
+        let id = store.preview_link(caller, target, source, false).await?;
+        Ok(LinkPreview {
+            id,
+            binds,
+            suggested_name,
+        })
     }
 
     pub async fn link_host(
@@ -139,7 +144,9 @@ impl StackService {
         let source = self
             .capture_host_source(caller, &target, selection, SourceAction::Link)
             .await?;
-        let id = store.link(caller, target, input, source, review).await?;
+        let id = store
+            .link(caller, target, input, source, false, review)
+            .await?;
         self.notifier.changed(id, "created");
         self.store
             .get_authorized(caller.actor, caller.administrator, id)
@@ -169,7 +176,34 @@ impl StackService {
         let source = self
             .capture_host_source(caller, &target, selection, SourceAction::Review(stack))
             .await?;
-        let comparison = store.compare(caller, target, stack, source).await?;
+        // The post-deployment scan can publish a new membership or drift
+        // revision during this informational read. Discard those bytes and
+        // recapture once if only that fence advanced on the same link.
+        // Never repeat a confirmation or a request that can issue a permit.
+        let comparison = match store.compare(caller, target.clone(), stack, source).await {
+            Err(StackError::ProjectIdentityChanged) => {
+                let fresh = store
+                    .authorize_source(caller, target.platform, SourceAction::Review(stack))
+                    .await?;
+                if !target.can_refresh_comparison(&fresh) {
+                    return Err(StackError::ProjectIdentityChanged);
+                }
+                let current = self
+                    .store
+                    .get_authorized(caller.actor, caller.administrator, stack)
+                    .await?;
+                if !matches!(&current.spec,Some(StackSpec::Host(s)) if s == selection)
+                    || current.platform_id != Some(target.platform)
+                {
+                    return Err(StackError::ProjectIdentityChanged);
+                }
+                let source = self
+                    .capture_host_source(caller, &fresh, selection, SourceAction::Review(stack))
+                    .await?;
+                store.compare(caller, fresh, stack, source).await?
+            }
+            result => result?,
+        };
         if comparison.status_changed {
             self.notifier.changed(stack, "updated");
         }
@@ -191,7 +225,24 @@ impl StackService {
                 break;
             };
             let id = check.stack;
+            if HOST_INTEGRATION && check.baseline.is_some() {
+                // Receipt conflicts install their own dispatch fence. An
+                // unavailable executor still needs normal outage handling.
+                let _ = self.check_host_receipts(id, &check.target).await;
+            }
             let state = match check.baseline.take() {
+                Some(baseline) if check.reconcile => {
+                    let (status, scanned) = tokio::time::timeout(
+                        Duration::from_secs(25),
+                        runtime.scan(&check.target, baseline, self.shutdown.child_token()),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or((SourceState::Unavailable, None));
+                    check.scanned = scanned;
+                    status
+                }
                 Some(baseline) => tokio::time::timeout(
                     Duration::from_secs(15),
                     runtime.observe(&check.target, baseline, self.shutdown.child_token()),
@@ -210,6 +261,104 @@ impl StackService {
             }
         }
         Ok(())
+    }
+
+    pub async fn host_decisions(
+        &self,
+        caller: SourceCaller,
+        stack: Uuid,
+    ) -> Result<HostDecisions, StackError> {
+        if !caller.administrator {
+            return Err(StackError::Forbidden);
+        }
+        self.store.host_sources()?.decisions(caller, stack).await
+    }
+
+    pub async fn revoke_host_decision(
+        &self,
+        caller: SourceCaller,
+        stack: Uuid,
+        decision: Uuid,
+        kind: HostDecision,
+    ) -> Result<(), StackError> {
+        if !caller.administrator {
+            return Err(StackError::Forbidden);
+        }
+        self.store
+            .host_sources()?
+            .revoke(caller, stack, decision, kind)
+            .await?;
+        self.notifier.changed(stack, "updated");
+        Ok(())
+    }
+
+    pub async fn change_host_selection(
+        &self,
+        caller: SourceCaller,
+        stack: Uuid,
+        selection: Option<HostSpec>,
+        review: Option<Uuid>,
+    ) -> Result<SelectionReview, StackError> {
+        let revalidate = selection.is_none();
+        if revalidate && (!caller.administrator || !HOST_INTEGRATION) {
+            return Err(StackError::Forbidden);
+        }
+        let current = self
+            .store
+            .get_authorized(caller.actor, caller.administrator, stack)
+            .await?;
+        let Some(StackSpec::Host(prior)) = &current.spec else {
+            return Err(StackError::NotFound);
+        };
+        let selection = selection.unwrap_or_else(|| prior.clone());
+        selection.validate()?;
+        if prior.root_id != selection.root_id
+            || prior.project_directory != selection.project_directory
+            || prior.project_name() != selection.project_name()
+        {
+            return Err(validation("Link a different project separately."));
+        }
+        let store = self.store.host_sources()?;
+        let action = SourceAction::Change(stack);
+        let target = store
+            .authorize_source(
+                caller,
+                current.platform_id.ok_or(StackError::NotFound)?,
+                action,
+            )
+            .await?;
+        let source = if HOST_INTEGRATION {
+            // Refresh only the installed mapping. Keep the original
+            // tree and the private input roles for all descriptor opens.
+            let inspection = if revalidate {
+                ProjectInspection::RevalidateMapping
+            } else {
+                ProjectInspection::Review
+            };
+            let scan = self
+                .runtime
+                .host_sources()?
+                .inspect_project(&target, &selection, inspection, self.shutdown.child_token())
+                .await;
+            if store
+                .authorize_source(caller, target.platform, action)
+                .await?
+                != target
+            {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            scan?
+        } else {
+            self.capture_host_source(caller, &target, &selection, action)
+                .await?
+        };
+        let result = store
+            .change_selection(caller, target, stack, source, review)
+            .await?;
+        if review.is_some() {
+            self.notifier.changed(stack, "updated");
+        }
+        Ok(result)
     }
 
     pub async fn unmanage_host(

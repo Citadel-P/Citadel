@@ -293,6 +293,14 @@ pub enum StackUpdateStateSchema {
         source_state: citadel_stacks::host::SourceState,
         #[serde(rename = "lastSuccessfulCheck")]
         last_successful_check: Option<DateTime<Utc>>,
+        #[serde(rename = "hasVerifiedMembers", default)]
+        has_verified_members: bool,
+        #[serde(rename = "automaticMembership", default)]
+        automatic_membership: bool,
+        #[serde(rename = "deploymentAuthorized", default)]
+        deployment_authorized: bool,
+        #[serde(rename = "pendingCount", default)]
+        pending_count: i64,
     },
     WebEditor {
         #[serde(rename = "recreateStackOnNewImageState")]
@@ -316,9 +324,17 @@ impl From<citadel_stacks::StackUpdateState> for StackUpdateStateSchema {
             citadel_stacks::StackUpdateState::Host {
                 source_state,
                 last_successful_check,
+                has_verified_members,
+                automatic_membership,
+                deployment_authorized,
+                pending_count,
             } => Self::Host {
                 source_state,
                 last_successful_check,
+                has_verified_members,
+                automatic_membership,
+                deployment_authorized,
+                pending_count,
             },
             citadel_stacks::StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state,

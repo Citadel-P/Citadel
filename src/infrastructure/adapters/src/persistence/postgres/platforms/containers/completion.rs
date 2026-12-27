@@ -76,7 +76,7 @@ pub(super) async fn finish(
     let containers = if deployment_ids.is_empty() && stack_ids.is_empty() {
         vec![]
     } else {
-        sqlx::query("SELECT dockercontainerid,lower(state) state,deploymentid,stackid FROM containers WHERE NOT isswarmtask AND (deploymentid=ANY($1) OR stackid=ANY($2)) ORDER BY updated DESC,id DESC")
+        sqlx::query("SELECT dockercontainerid,lower(state) state,deploymentid,verified_stack_owner(c) AS stackid FROM containers c WHERE NOT isswarmtask AND (deploymentid=ANY($1) OR verified_stack_owner(c)=ANY($2)) ORDER BY updated DESC,id DESC")
         .bind(&deployment_ids).bind(&stack_ids).fetch_all(&mut *tx).await.map_err(storage)?
     };
     for row in &deployments {

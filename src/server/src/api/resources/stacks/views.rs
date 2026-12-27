@@ -82,6 +82,10 @@ pub struct StackCapabilities {
     pub can_delete: bool,
     pub can_unmanage: bool,
     pub can_review_host_source: bool,
+    pub can_read_host_files: bool,
+    pub can_change_host_selection: bool,
+    pub can_revoke_host_decisions: bool,
+    pub can_review_host_members: bool,
     pub can_view_logs: bool,
     pub can_inspect: bool,
     pub can_open_terminal: bool,
@@ -161,6 +165,13 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
     fn try_from(value: AuthorizedResource<citadel_stacks::Stack>) -> Result<Self, Self::Error> {
         let permission = value.effective_permission;
         let value = value.resource;
+        let admitted = matches!(
+            &value.stack_update_state,
+            citadel_stacks::StackUpdateState::Host {
+                has_verified_members: true,
+                ..
+            }
+        );
         Ok(Self {
             catalog_git: value.catalog_git,
             has_pending_desired_changes: value.has_pending_desired_changes,
@@ -204,19 +215,41 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
                 let mut caps =
                     crate::api::resources::stacks::capabilities::capabilities(permission);
                 if value.stack_source == StackSource::Host {
-                    caps.can_apply = false;
-                    caps.can_execute = false;
+                    use citadel_primitives::PermissionPolicy;
+                    let verified = citadel_stacks::host::HOST_INTEGRATION;
+                    caps.can_apply = verified
+                        && caps.can_apply
+                        && value.host_source_access.review
+                        && value.host_source_access.deployment_enabled
+                        && permission
+                            .allows(citadel_stacks::permissions::DeployHostStack::REQUIREMENT);
+                    caps.can_execute = verified
+                        && admitted
+                        && permission
+                            .allows(citadel_stacks::permissions::ChangeStackState::REQUIREMENT);
+                    caps.can_change_host_selection = caps.can_write
+                        && value.host_source_access.review
+                        && value.host_source_access.manage;
+                    caps.can_revoke_host_decisions = matches!(
+                        permission,
+                        citadel_primitives::EffectivePermission::Administrator
+                    );
+                    caps.can_read_host_files = verified
+                        && caps.can_write
+                        && caps.can_reveal_private_env_files
+                        && value.host_source_access.review;
+                    caps.can_review_host_members = verified && caps.can_change_host_selection;
                     caps.can_write = false;
                     caps.can_review_host_source = caps.can_read && value.host_source_access.review;
                     caps.can_unmanage = caps.can_delete && value.host_source_access.manage;
-                    caps.can_view_releases = false;
+                    caps.can_view_releases &= value.host_source_access.has_history;
                     caps.can_delete = false;
                     caps.can_write_files = false;
                     caps.can_reveal_private_env_files = false;
                     caps.can_pull = false;
-                    caps.can_view_logs = false;
-                    caps.can_inspect = false;
-                    caps.can_open_terminal = false;
+                    caps.can_view_logs &= verified && admitted;
+                    caps.can_inspect &= verified && admitted;
+                    caps.can_open_terminal &= verified && admitted;
                 }
                 caps
             }),
@@ -275,6 +308,8 @@ impl From<citadel_stacks::StackConfig> for StackConfigView {
 #[serde(rename_all = "camelCase")]
 pub struct StackStreamItem {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_decision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     #[serde(rename = "type")]
     pub event_type: StackApplyEventType,
@@ -304,6 +339,7 @@ impl From<citadel_stacks::StackProgressItem> for StackStreamItem {
         };
         Self {
             service: value.service,
+            host_decision: None,
             event_type: value.event_type.into(),
             message,
             progress_message,

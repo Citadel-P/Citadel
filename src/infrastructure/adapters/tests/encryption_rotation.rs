@@ -68,12 +68,25 @@ async fn rotation_is_atomic_resume_safe_and_preserves_recovery_codes() {
     sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'Files',$2,'Host','{}','{}')")
         .bind(host).bind(SYSTEM_ACTOR_ID).execute(&pool).await.unwrap();
     let host_sealed = current.protect(br#"["private-host-input"]"#).unwrap();
-    sqlx::query("INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline)
-        VALUES($1,uuidv7(),$1,'daemon','app','project','mapping',$2)")
+    sqlx::query("INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,importmapping,desiredselection,sealedgraph)
+        VALUES($1,uuidv7(),$1,'daemon','app','project','mapping',$2,'mapping','{}',$2)")
         .bind(host).bind(&host_sealed).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
         VALUES($1,$2,uuidv7(),$1,'Link',now()+interval '1 minute',$3)")
         .bind(host).bind(SYSTEM_ACTOR_ID).bind(&host_sealed).execute(&pool).await.unwrap();
+
+    for statement in [
+        "INSERT INTO hoststackdecisions(generation,kind,revision,administratorid,sealedscope)
+         SELECT generation,'Automatic',1,$1,$2 FROM hoststacklinks WHERE stackid=$1",
+        "INSERT INTO hoststackmembers(generation,daemonid,containerid,service,replica,proof,sealedevidence)
+         SELECT generation,daemonid,repeat('a',64),'web',1,'Import',$2 FROM hoststacklinks WHERE stackid=$1",
+        "INSERT INTO hoststackholds(id,generation,service,replica,reason,scansequence,sealedevidence)
+         SELECT $1,generation,'web',1,'Declined',1,$2 FROM hoststacklinks WHERE stackid=$1",
+        "INSERT INTO hoststackattempts(id,generation,operationkey,actorid,credentialid,purpose,claimfence,grantrevision,deploymentrevision,membershiprevision,sealedevidence,sealedjournal,savestate)
+         SELECT $1,generation,uuidv7(),$1,uuidv7(),'Save',uuidv7(),0,0,0,$2,$2,'Prepared' FROM hoststacklinks WHERE stackid=$1",
+    ] {
+        sqlx::query(statement).bind(host).bind(&host_sealed).execute(&pool).await.unwrap();
+    }
 
     let lease = CoreJobLease::acquire(&url).await.unwrap();
     assert!(
@@ -165,13 +178,19 @@ async fn rotation_is_atomic_resume_safe_and_preserves_recovery_codes() {
     let rotated = read().await.unwrap();
     let envelopes: Vec<String> = sqlx::query_scalar(
         "SELECT sealedbaseline FROM hoststacklinks WHERE stackid=$1
-         UNION ALL SELECT sealedevidence FROM hoststackreviews WHERE id=$1",
+         UNION ALL SELECT sealedevidence FROM hoststackreviews WHERE id=$1
+         UNION ALL SELECT sealedgraph FROM hoststacklinks WHERE stackid=$1
+         UNION ALL SELECT sealedscope FROM hoststackdecisions WHERE administratorid=$1
+         UNION ALL SELECT sealedevidence FROM hoststackmembers JOIN hoststacklinks USING (generation,daemonid) WHERE stackid=$1
+         UNION ALL SELECT sealedevidence FROM hoststackattempts WHERE id=$1
+         UNION ALL SELECT sealedjournal FROM hoststackattempts WHERE id=$1
+         UNION ALL SELECT sealedevidence FROM hoststackholds WHERE id=$1",
     )
     .bind(host)
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(envelopes.len(), 2);
+    assert_eq!(envelopes.len(), 8);
     for value in envelopes {
         assert!(current.unprotect(&value).is_err());
         assert_eq!(

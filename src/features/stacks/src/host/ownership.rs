@@ -87,7 +87,13 @@ impl Inventory {
                     || self.revision != prior.revision
                     || self.sequence <= prior.sequence
             })
-            || reviewed.is_some_and(|review| review != self)
+            // The scans bracketing one inspection must match exactly. A
+            // confirmation may be a newer scan of the same approved facts.
+            || reviewed.is_some_and(|review| review.sequence > self.sequence
+                || review.revision!=self.revision
+                || review.generation!=self.generation
+                || review.daemon!=self.daemon
+                || review.members!=self.members)
         {
             return Err(StackError::ProjectIdentityChanged);
         }
@@ -209,6 +215,25 @@ mod tests {
                 .pending
                 .is_empty()
         );
+    }
+    #[test]
+    fn confirmation_accepts_only_newer_unchanged_evidence() {
+        let preview = scan(4, &[("a", "web")]);
+        let current = scan(5, &[("a", "web")]);
+        assert!(
+            current
+                .strict(&current, None, Some(&preview))
+                .unwrap()
+                .pending
+                .is_empty()
+        );
+        assert!(preview.strict(&preview, None, Some(&current)).is_err());
+        let lost = Inventory {
+            revision: current.revision + 1,
+            ..current.clone()
+        };
+        assert!(lost.strict(&lost, None, Some(&preview)).is_err());
+        assert!(current.strict(&preview, None, Some(&preview)).is_err());
     }
     #[test]
     fn overlapping_slots_suspend_both_and_cannot_be_approved() {

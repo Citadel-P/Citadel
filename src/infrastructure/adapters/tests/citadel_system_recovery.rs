@@ -152,7 +152,48 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         None,
         None,
     ));
+    // A normal recovery bundle has no update checkpoint to finalize. It
+    // must independently revoke authority without erasing the baseline.
+    let link = Uuid::now_v7();
+    let baseline = protector.protect(br#"{"project":"restore"}"#).unwrap();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES($1,$2,'Local',0,0,0,$2,0,'{}','Offline',0)")
+        .bind(link).bind(link.to_string()).execute(&source).await.unwrap();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'Host recovery',$2,'Host','{}','{}')")
+        .bind(link).bind(SYSTEM_ACTOR_ID).execute(&source).await.unwrap();
+    sqlx::query("INSERT INTO hoststacklinks(stackid,generation,platformid,daemonid,project,treeidentity,mappingrevision,sealedbaseline,importmapping,desiredselection,sealedgraph)
+        VALUES($1,uuidv7(),$1,'daemon','restore','project','mapping',$2,'mapping','{}',$2)")
+        .bind(link).bind(&baseline).execute(&source).await.unwrap();
+    sqlx::query(
+        "INSERT INTO hoststackdecisions(generation,kind,revision,administratorid,sealedscope)
+        SELECT generation,'Deployment',1,$2,$3 FROM hoststacklinks WHERE stackid=$1",
+    )
+    .bind(link)
+    .bind(SYSTEM_ACTOR_ID)
+    .bind(&baseline)
+    .execute(&source)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,purpose,expiresat,sealedevidence)
+        VALUES($1,$2,uuidv7(),$1,'Link',now()+interval '1 minute',$3)")
+        .bind(link).bind(SYSTEM_ACTOR_ID).bind(&baseline).execute(&source).await.unwrap();
     let bundle = builder.build(Uuid::now_v7(), &cancellation).await.unwrap();
+    // Return the source to the original seed-only scenario for the later bundles.
+    sqlx::query("DELETE FROM hoststackreviews WHERE platformid=$1")
+        .bind(link)
+        .execute(&source)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM stacks WHERE id=$1")
+        .bind(link)
+        .execute(&source)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM platforms WHERE id=$1")
+        .bind(link)
+        .execute(&source)
+        .await
+        .unwrap();
     let manifest: serde_json::Value =
         serde_json::from_slice(&tokio::fs::read(bundle.join("manifest.json")).await.unwrap())
             .unwrap();
@@ -407,6 +448,17 @@ async fn system_bundle_restores_state_into_a_clean_database() {
         .await
         .unwrap();
     assert_eq!(restored_name, marker_name);
+    let restored_link: (bool, bool, bool, bool, String) = sqlx::query_as(
+        "SELECT l.requiresreview,l.continuitylost,d.revokedat IS NOT NULL,
+            NOT EXISTS (SELECT FROM hoststackreviews WHERE platformid=$1), l.sealedbaseline
+         FROM hoststacklinks l JOIN hoststackdecisions d USING(generation)
+         WHERE l.stackid=$1 AND d.kind='Deployment'",
+    )
+    .bind(link)
+    .fetch_one(&restored)
+    .await
+    .unwrap();
+    assert_eq!(restored_link, (true, true, true, true, baseline));
     let restored_instance: Option<Uuid> =
         sqlx::query_scalar("SELECT instanceid FROM citadelinstanceidentity WHERE id=1")
             .fetch_optional(&restored)

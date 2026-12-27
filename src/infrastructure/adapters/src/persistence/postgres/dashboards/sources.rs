@@ -56,7 +56,7 @@ pub(super) async fn read(
             SELECT servicename FROM statisticsowners WHERE stackid=r.id AND kind='Workload'
             UNION SELECT servicename FROM statisticsowners WHERE servicestackid=r.id AND kind='Service'
             UNION SELECT coalesce(nullif(c.composeservicename,''),c.id::text)
-                FROM containers c WHERE c.stackid=r.id AND NOT c.isswarmtask
+                FROM containers c WHERE c.stackid=r.id AND verified_stack_owner(c)=r.id AND NOT c.isswarmtask
             UNION SELECT s.name FROM swarmserviceprojections s WHERE s.stackid=r.id
         ) names OFFSET 8)"#
     } else {

@@ -199,7 +199,7 @@ impl PlatformReader for PostgresPlatformReader {
     ) -> BoxFuture<'_, Result<Option<citadel_platforms::ContainerIdentity>, AuthorizedReadError>>
     {
         Box::pin(async move {
-            sqlx::query("SELECT id,platformid,deploymentid,stackid,dockercontainerid,dockernodeid FROM containers WHERE id=$1")
+            sqlx::query("SELECT id,platformid,deploymentid,verified_stack_owner(c) AS stackid,dockercontainerid,dockernodeid FROM containers c WHERE id=$1")
                 .bind(container)
                 .fetch_optional(&self.pool)
                 .await
@@ -222,7 +222,7 @@ impl PlatformReader for PostgresPlatformReader {
     ) -> BoxFuture<'_, Result<Vec<citadel_platforms::ContainerIdentity>, AuthorizedReadError>> {
         Box::pin(async move {
             sqlx::query(
-                "SELECT id,platformid,deploymentid,stackid,dockercontainerid,dockernodeid FROM containers WHERE platformid=$1",
+                "SELECT id,platformid,deploymentid,verified_stack_owner(c) AS stackid,dockercontainerid,dockernodeid FROM containers c WHERE platformid=$1",
             )
             .bind(platform)
             .fetch_all(&self.pool)
@@ -500,7 +500,7 @@ ORDER BY p.name, p.id
     ) -> BoxFuture<'_, Result<Vec<ContainerDetails>, AuthorizedReadError>> {
         Box::pin(async move {
             sqlx::query(AssertSqlSafe(format!(
-                "{CONTAINER_SELECT} WHERE container.stackid=$1 ORDER BY container.name,container.id"
+                "{CONTAINER_SELECT} WHERE container.stackid=$1 AND verified_stack_owner(container)=$1 ORDER BY container.name,container.id"
             )))
             .bind(stack_id)
             .fetch_all(&self.pool)

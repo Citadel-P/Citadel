@@ -649,6 +649,14 @@ pub enum StackUpdateState {
         source_state: crate::host::SourceState,
         #[serde(rename = "lastSuccessfulCheck", default)]
         last_successful_check: Option<DateTime<Utc>>,
+        #[serde(rename = "hasVerifiedMembers", default)]
+        has_verified_members: bool,
+        #[serde(rename = "automaticMembership", default)]
+        automatic_membership: bool,
+        #[serde(rename = "deploymentAuthorized", default)]
+        deployment_authorized: bool,
+        #[serde(rename = "pendingCount", default)]
+        pending_count: i64,
     },
     WebEditor {
         #[serde(rename = "recreateStackOnNewImageState")]
@@ -712,6 +720,10 @@ impl StackUpdateState {
             StackSpec::Host(_) => Self::Host {
                 source_state: crate::host::SourceState::Unchanged,
                 last_successful_check: None,
+                has_verified_members: false,
+                automatic_membership: false,
+                deployment_authorized: false,
+                pending_count: 0,
             },
             StackSpec::WebEditor { .. } => Self::WebEditor {
                 recreate_stack_on_new_image_state: RecreateStackOnNewImageState::default(),

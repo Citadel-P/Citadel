@@ -146,6 +146,27 @@ describe('container log history replay', () => {
     vi.useRealTimers();
   });
 
+  it('drops buffered and displayed Host logs on disconnect and on same-name replacement', () => {
+    const member = (id: string) => <StackLogs stackId="host" containers={['web']} memberIds={[id.repeat(64)]} />;
+    const view = renderCitadel(member('a'));
+    const stream = subscribe();
+    stream.emit(first, 'SendStackLogs');
+    expect(latestLogs()).toHaveLength(1);
+    stream.emit(second, 'SendStackLogsBatch', false);
+    stream.disconnect();
+    act(() => vi.advanceTimersByTime(100));
+    expect(latestLogs()).toEqual([]);
+    const reopened = subscribe();
+    reopened.emit(first, 'SendStackLogs');
+    expect(latestLogs()).toHaveLength(1);
+    view.rerender(member('b'));
+    expect(latestLogs()).toEqual([]);
+    reopened.disconnect();
+    view.unmount();
+    renderCitadel(member('a'));
+    expect(latestLogs()).toEqual([]);
+  });
+
   it('does not multiply cached history when the container tab is opened four times', () => {
     for (let visit = 0; visit < 4; visit++) {
       const view = renderCitadel(<ContainerLogs containerId="replay-remount" />);

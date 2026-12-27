@@ -207,7 +207,9 @@ async fn every_generated_command_reaches_its_protobuf_decoder() {
             count += 1;
         }
     }
-    assert_eq!(count, 83);
+    assert_eq!(EdgeCommandKind::StackReadHostSource as i32, 135);
+    assert_eq!(EdgeCommandKind::StackMutateHostStack as i32, 136);
+    assert_eq!(count, 85);
     for retired in [70, 80, 111, 112, 124] {
         assert!(EdgeCommandKind::try_from(retired).is_err());
     }

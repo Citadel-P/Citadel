@@ -98,6 +98,7 @@ mod tests {
 
     fn authenticated(kind: AuthenticatedPrincipalType, run: bool) -> AuthenticatedBearer {
         AuthenticatedBearer {
+            browser_session: None,
             principal: ActorPrincipal {
                 subject_id: Uuid::now_v7(),
                 actor_id: ActorId::new(Uuid::now_v7()),

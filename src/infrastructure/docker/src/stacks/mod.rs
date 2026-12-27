@@ -4,6 +4,8 @@ mod engine_access;
 mod environment;
 #[cfg(target_os = "linux")]
 pub mod host_mounts;
+#[cfg(target_os = "linux")]
+pub mod host_sources;
 mod source_access;
 pub use engine_access::{exposes_socket, swarm_volume_mount};
 mod protections;

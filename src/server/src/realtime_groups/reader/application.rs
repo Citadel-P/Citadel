@@ -1287,9 +1287,15 @@ impl ApplicationGroupReader {
                 if sample {
                     let change = e.unwrap();
                     let platform = change.platform_id.ok_or(RealtimeReadError::Authorization)?;
-                    let identities =
-                        crate::realtime::shared_reads::identities(&self.platforms, platform, e)
-                            .await?;
+                    let shared = e.filter(|_| {
+                        lease.is_some_and(|lease| lease.share_stack_identities(&g.name, platform))
+                    });
+                    let identities = crate::realtime::shared_reads::identities(
+                        &self.platforms,
+                        platform,
+                        shared,
+                    )
+                    .await?;
                     let values =
                         map_stats_for(change, identities.iter().filter(|c| c.stack_id == id));
                     let patches = values
@@ -1314,7 +1320,7 @@ impl ApplicationGroupReader {
                     .map_err(failure)?;
                 let platform = stack.platform_id.ok_or(RealtimeReadError::Authorization)?;
                 if let Some(lease) = lease {
-                    lease.set_scope(&g.name, platform);
+                    lease.set_stack_scope(&g.name, platform, stack.stack_source);
                 }
                 if e.and_then(|e| e.platform_id)
                     .is_some_and(|id| id != platform)

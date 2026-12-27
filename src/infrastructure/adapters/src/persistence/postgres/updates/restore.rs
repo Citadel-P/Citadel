@@ -2,15 +2,19 @@
 use super::{checkpoint::CHECKPOINT_PROBE_SQL, credentials::verify_credentials, *};
 use citadel_database::MigrationRunner;
 
-pub(crate) async fn verify_restored_credentials(
+pub(crate) async fn finish_system_restore(
     lease: &mut super::super::job_lease::CoreJobLease,
     key: &[u8],
     cancellation: &tokio_util::sync::CancellationToken,
 ) -> Result<(), UpdateError> {
     let mut tx = lease.begin().await.map_err(storage)?;
-    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL statement_timeout='30s';")
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; SET LOCAL statement_timeout='30s'; SET LOCAL lock_timeout='2s';")
         .execute(&mut *tx).await.map_err(storage)?;
     verify_credentials(&mut tx, key, cancellation).await?;
+    fence_restored_host_links(&mut tx).await?;
+    if cancellation.is_cancelled() {
+        return Err(UpdateError::Cancelled);
+    }
     tx.commit().await.map_err(storage)
 }
 
@@ -83,6 +87,7 @@ pub(crate) async fn finish_checkpoint_restore(
         ));
     }
     verify_credentials(&mut tx, encryption_key, cancellation).await?;
+    fence_restored_host_links(&mut tx).await?;
     restored.advance(restored.revision, UpdatePhase::Failed, Utc::now())?;
     restored.message = Some("Source checkpoint restored into a new database by an operator. The update was not installed.".into());
     operation_activity(&mut tx, &restored).await?;
@@ -100,4 +105,34 @@ pub(crate) async fn finish_checkpoint_restore(
     }
     tx.commit().await.map_err(storage)?;
     Ok(restored)
+}
+
+async fn fence_restored_host_links(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<(), UpdateError> {
+    // A restore moves the database back in time, not the daemon or its files.
+    // Invalidate all pending authority, including work that might already have
+    // run. Keep unresolved fences and the protected evidence for recovery.
+    sqlx::raw_sql(
+        "DELETE FROM hoststackreviews;
+         UPDATE hoststackdecisions SET revokedat=clock_timestamp() WHERE revokedat IS NULL;
+         UPDATE hoststackmembers SET suspended=true,interrupted=false WHERE retiredat IS NULL;
+         UPDATE containers SET stackid=NULL WHERE stackid IN (SELECT stackid FROM hoststacklinks);
+         -- The encrypted save journal identifies the original claim. Retain
+         -- that identity across repeated restores while rotating the execution
+         -- fence on every restore, even before an earlier recovery is reviewed.
+         UPDATE hoststackattempts a SET recovery='Blocked',claimfence=uuidv7(),
+            planid=CASE WHEN a.purpose='Save' AND NOT l.requiresreview THEN a.claimfence ELSE a.planid END,
+            permitid=CASE WHEN a.permitusedat IS NULL THEN NULL ELSE a.permitid END,
+            permitexpiresat=CASE WHEN a.permitusedat IS NULL THEN NULL ELSE a.permitexpiresat END
+            FROM hoststacklinks l WHERE a.generation=l.generation AND a.settledat IS NULL;
+         UPDATE hoststacklinks SET requiresreview=true,sourcestate='Unavailable',continuitylost=true,lastempty=NULL,
+            grantrevision=grantrevision+1,deploymentrevision=deploymentrevision+1,
+            membershiprevision=membershiprevision+1,scansequence=scansequence+1,
+            sourcesequence=sourcesequence+1;",
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
+    Ok(())
 }

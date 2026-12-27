@@ -365,6 +365,58 @@ async fn replay_is_shared_between_requests_and_services() {
     assert_eq!(host.state.created.lock().unwrap().len(), 1);
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn signed_plaintext_requests_cannot_open_an_executor_or_a_host_permit() {
+    use citadel_contracts::citadel::stacks::v1::{
+        HostMutationAction, HostMutationRequest, HostSourceAction, HostSourceRequest,
+        stack_service_client::StackServiceClient,
+    };
+    let host = Harness::start().await;
+    let mut client = StackServiceClient::new(host.channel().await);
+    let read = signed(
+        &host.id,
+        HostSourceRequest {
+            version: 1,
+            platform_id: host.id.to_string(),
+            request_id: uuid::Uuid::now_v7().to_string(),
+            action: HostSourceAction::Roots as i32,
+            daemon_id: "fixture".into(),
+            selection: br#""Roots""#.to_vec(),
+            ..Default::default()
+        },
+        "/citadel.stacks.v1.StackService/ReadHostSource",
+        [71; 16],
+    );
+    let mutation = signed(
+        &host.id,
+        HostMutationRequest {
+            version: 1,
+            platform_id: host.id.to_string(),
+            action: HostMutationAction::Apply as i32,
+            daemon_id: "fixture".into(),
+            generation: uuid::Uuid::now_v7().to_string(),
+            job: uuid::Uuid::now_v7().to_string(),
+            fence: uuid::Uuid::now_v7().to_string(),
+            permit: uuid::Uuid::now_v7().to_string(),
+            plan_digest: vec![42; 32],
+            expires: chrono::Utc::now().timestamp() + 30,
+            ..Default::default()
+        },
+        "/citadel.stacks.v1.StackService/MutateHostStack",
+        [72; 16],
+    );
+    assert_eq!(
+        client.read_host_source(read).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert_eq!(
+        client.mutate_host_stack(mutation).await.unwrap_err().code(),
+        tonic::Code::PermissionDenied
+    );
+    assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn every_direct_rpc_is_registered_and_requires_authentication() {
     let host = Harness::start().await;
@@ -412,8 +464,8 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
             count += 1;
         }
     }
-    // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 84);
+    // All 84 managed RPCs plus Host read and mutation require authentication.
+    assert_eq!(count, 86);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 

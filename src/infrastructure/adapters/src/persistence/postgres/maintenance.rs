@@ -261,6 +261,11 @@ fn protocol(error: impl std::fmt::Display) -> sqlx::Error {
 pub async fn recover_on_startup(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let before = chrono::Utc::now();
+    // Only the lease owner may close the observation interval. Keep the
+    // attempts and dispatch fences intact across all subsequent restarts.
+    sqlx::query("SELECT interrupt_host_observations(NULL)")
+        .execute(&mut *tx)
+        .await?;
     crate::persistence::postgres::scripts::recover_interrupted_with_mode(&mut tx, before, true)
         .await
         .map_err(protocol)?;

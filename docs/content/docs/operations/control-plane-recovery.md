@@ -242,8 +242,9 @@ and replace affected secrets and MFA factors.
    each older backup or checkpoint paired with its own key.
 2. Finish any managed update. Stop Core and all other database writers. Leave
    PostgreSQL running. Allow space for a transaction that rewrites all protected
-   fields, including retained Stack revisions, Host link baselines and pending
-   Host reviews, and the resulting PostgreSQL WAL.
+   fields and generates PostgreSQL WAL. These fields include retained Stack
+   revisions, Host source baselines, release inputs, approval records,
+   pending reviews and recovery journals.
 3. Generate a new random key in a private directory outside the installation.
    Preserve both keys until you have tested the result. For the standard Compose
    installation, run the following from the directory containing the Compose file.
@@ -471,6 +472,19 @@ Confirm that:
 Compare current workloads with the restored configuration before running a
 deployment or automatic reconciliation. Changes made after the snapshot are
 absent from Citadel's recovered history, even if they are still running on Docker.
+
+For [Host Stacks](/resources/stacks/host), a restore invalidates pending
+reviews and both administrator approvals. Container access through the
+Stack stays suspended. Preserve the executor's recovery directory. Check
+unresolved saves and deployment attempts before changing any files or
+repeating a command. For an interrupted save, an administrator can use
+**Check for interrupted saves** in the Stack's Config tab. Once any write
+permit expires, compare the current file and displaced copy on the original
+executor before accepting the disk state. This leaves monitoring paused.
+Verify the source mapping and review the current
+container IDs before enabling either approval again. The recovery bundle
+contains encrypted source history. Back up the host files, workload data
+and live secrets separately.
 
 Check **Administration → Updates**. The recovered installation uses manual
 updates until registration succeeds. For an eligible layout, follow

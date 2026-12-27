@@ -31,6 +31,30 @@ impl HostRuntime for CompletingStackRuntime {
         })
     }
 
+    fn inspect_project<'a>(
+        &'a self,
+        target: &'a Target,
+        selection: &'a HostSpec,
+        inspection: citadel_stacks::host::ProjectInspection,
+        cancel: CancellationToken,
+    ) -> SourceResult<'a, Capture> {
+        assert!(inspection == citadel_stacks::host::ProjectInspection::Review);
+        Box::pin(async move {
+            let mut captured = self.capture(target, selection, false, cancel).await?;
+            captured.project = Some(citadel_stacks::host::HostProject {
+                boot: Uuid::from_u128(42),
+                name: selection.project_name().to_owned(),
+                storage_breaks: Default::default(),
+                images: Default::default(),
+                resources: [1; 32],
+                continuity: [2; 32],
+                volume_identity: None,
+                instances: Default::default(),
+            });
+            Ok(captured)
+        })
+    }
+
     fn capture<'a>(
         &'a self,
         _: &'a Target,
@@ -38,10 +62,15 @@ impl HostRuntime for CompletingStackRuntime {
         require_empty: bool,
         _: CancellationToken,
     ) -> SourceResult<'a, Capture> {
+        self.host_reads.fetch_add(1, Ordering::Relaxed);
         Box::pin(async move {
             Ok(Capture {
+                private_inputs: Default::default(),
+                project: None,
+                model: None,
                 verified_project_mapping: None,
                 binds: vec![citadel_stacks::host::BindEvidence {
+                    object: None,
                     service: "web".into(),
                     target: "/data".into(),
                     source: if require_empty {
@@ -84,6 +113,10 @@ async fn post(
         .header("Content-Type", "application/json")
         .header("Authorization", "Bearer fixture")
         .extension(principal.clone())
+        .extension(citadel_stacks::host::SourceSession {
+            id: principal.subject_id,
+            expires: chrono::Utc::now().timestamp() + 3600,
+        })
         .extension(IngressTransport::Tls {
             version: "TLSv1.3",
             cipher: None,
@@ -108,6 +141,8 @@ pub(super) async fn verify(
     admin: &ActorPrincipal,
     runtime: &CompletingStackRuntime,
 ) {
+    sqlx::query("INSERT INTO refreshtokens(id,createdat,expiresat,userid) VALUES($1,now(),now()+interval '1 hour',$1)")
+        .bind(admin.subject_id).execute(pool).await.unwrap();
     let platform = Uuid::now_v7();
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
         VALUES($1,$2,'Local',1,0,1,$3,0,$4,'Online',0)")
@@ -134,7 +169,78 @@ pub(super) async fn verify(
             .status(),
         StatusCode::FORBIDDEN
     );
+    // A user-scoped automation credential and an unattended principal
+    // must not reach the executor even with a valid user session attached.
+    for principal in [
+        ActorPrincipal {
+            credential_id: Some(Uuid::now_v7()),
+            ..admin.clone()
+        },
+        ActorPrincipal {
+            principal_type: AuthenticatedPrincipalType::ServiceAccount,
+            ..admin.clone()
+        },
+    ] {
+        assert_eq!(
+            post(app, &principal, &route, review.clone(), false)
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    for (peer, ingress, forwarded, duplicate) in [
+        ("192.0.2.1:1234", IngressTransport::Cleartext, false, false),
+        ("127.0.0.1:1234", IngressTransport::Cleartext, true, false),
+        (
+            "127.0.0.1:1234",
+            IngressTransport::ReverseProxy {
+                https_reported: false,
+            },
+            true,
+            false,
+        ),
+        (
+            "192.0.2.1:1234",
+            IngressTransport::ReverseProxy {
+                https_reported: true,
+            },
+            true,
+            false,
+        ),
+        ("127.0.0.1:1234", IngressTransport::Cleartext, false, true),
+    ] {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri(&route)
+            .header("Content-Type", "application/json")
+            .header("Authorization", "Bearer fixture")
+            .extension(admin.clone())
+            .extension(citadel_stacks::host::SourceSession {
+                id: admin.subject_id,
+                expires: chrono::Utc::now().timestamp() + 3600,
+            })
+            .extension(axum::extract::ConnectInfo(
+                peer.parse::<std::net::SocketAddr>().unwrap(),
+            ))
+            .extension(ingress);
+        if forwarded {
+            req = req
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-For", "192.0.2.8");
+        }
+        if duplicate {
+            req = req.header("Authorization", "Bearer alternate");
+        }
+        let response = app
+            .clone()
+            .oneshot(req.body(Body::from(review.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    assert_eq!(runtime.host_reads.load(Ordering::Relaxed), 0);
     let response = post(app, admin, &route, review, false).await;
+    assert!(runtime.host_reads.load(Ordering::Relaxed) > 0);
     assert_eq!(response.status(), StatusCode::OK);
     assert!(
         response.headers()["cache-control"]
@@ -161,6 +267,167 @@ pub(super) async fn verify(
     assert_eq!(created["capabilities"]["canReviewHostSource"], true);
     assert_eq!(created["capabilities"]["canViewReleases"], false);
     let id = created["id"].as_str().unwrap();
+    let op = Uuid::now_v7();
+    let stolen = json!({"operationId":op,"reviewId":preview["linkReviewId"],"acknowledge":true});
+    let before = runtime.host_reads.load(Ordering::Relaxed);
+    for (body, expected) in [
+        (
+            json!({"operationId":op,"statusReviewId":Uuid::now_v7()}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            json!({"operationId":op,"rollbackReleaseId":Uuid::now_v7(),"statusReviewId":Uuid::now_v7()}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            json!({"statusReviewId":Uuid::now_v7()}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({"operationId":op,"history":true,"statusReviewId":Uuid::now_v7()}),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let response = post(
+            app,
+            admin,
+            &format!("/api/v1/stacks/{id}/host-source/review"),
+            body,
+            false,
+        )
+        .await;
+        assert_eq!(response.status(), expected);
+    }
+    assert_eq!(runtime.host_reads.load(Ordering::Relaxed), before);
+    {
+        use sha2::{Digest, Sha256};
+        let credential = Uuid::from_slice(&Sha256::digest(b"Bearer fixture")[..16]).unwrap();
+        let stack = Uuid::parse_str(id).unwrap();
+        let key =
+            citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                .unwrap();
+        sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+            .bind(platform)
+            .execute(pool)
+            .await
+            .unwrap();
+        for rollback in [None, Some(Uuid::now_v7())] {
+            let operation = Uuid::now_v7();
+            let review = Uuid::now_v7();
+            let request = citadel_stacks::host::DeployRequest {
+                stack,
+                operation,
+                review: Some(review),
+                rollback,
+            };
+            let proof = key.protect(&serde_json::to_vec(&request).unwrap()).unwrap();
+            sqlx::query("INSERT INTO hoststackattempts(id,generation,operationkey,actorid,credentialid,purpose,claimfence,
+                grantrevision,deploymentrevision,membershiprevision,sealedevidence,decision,settledat)
+                SELECT uuidv7(),generation,$2,$3,$4,$5,uuidv7(),0,0,0,$6,'Rejected',now() FROM hoststacklinks WHERE stackid=$1")
+                .bind(stack).bind(operation).bind(admin.actor_id.value()).bind(credential)
+                .bind(request.purpose()).bind(proof).execute(pool).await.unwrap();
+            let route = format!("/api/v1/stacks/{id}/host-source/review");
+            let mut query = json!({"operationId":operation,"statusReviewId":review,"rollbackReleaseId":rollback});
+            let response = post(app, admin, &route, query.clone(), false).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(
+                response.headers()["cache-control"]
+                    .to_str()
+                    .unwrap()
+                    .contains("no-store")
+            );
+            let status = response_json(response).await;
+            assert_eq!(status["outcome"], "Rejected");
+            assert!(status["reviewId"].is_null());
+            let fresh = json!({"operationId":Uuid::now_v7(),"rollbackReleaseId":rollback});
+            assert_eq!(
+                post(app, admin, &route, fresh, false).await.status(),
+                StatusCode::CONFLICT
+            );
+            query["statusReviewId"] = json!(Uuid::now_v7());
+            assert_eq!(
+                post(app, admin, &route, query, false).await.status(),
+                StatusCode::CONFLICT
+            );
+        }
+        sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+            .bind(platform)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(runtime.host_reads.load(Ordering::Relaxed), before);
+    }
+    for (path, body) in [
+        ("apply", json!({"id":id,"host":stolen})),
+        (
+            "rollback",
+            json!({"stackId":id,"releaseId":Uuid::now_v7(),"host":stolen}),
+        ),
+    ] {
+        let path = format!("/api/v1/stacks/{path}");
+        assert_eq!(
+            post(app, admin, &path, body.clone(), true).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let mut legacy = body.clone();
+        legacy.as_object_mut().unwrap().remove("host");
+        for payload in [legacy, body] {
+            let status = post(app, admin, &path, payload, false).await.status();
+            assert!(
+                matches!(
+                    status,
+                    StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST
+                ),
+                "{path} returned {status}"
+            );
+        }
+    }
+    for body in [
+        json!({"id":id,"host":stolen,"recreate":true}),
+        json!({"id":id,"host":stolen,"decision":"Confirmed"}),
+        json!({"id":id,"host":{"operationId":op,"reviewId":Uuid::now_v7(),"acknowledge":true,"platformId":platform}}),
+    ] {
+        let status = post(app, admin, "/api/v1/stacks/apply", body, false)
+            .await
+            .status();
+        assert!(
+            matches!(status, StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN),
+            "{status}"
+        );
+    }
+    for patch in [
+        json!({"stackSource":"WebEditor","spec":{"composeFile":"services: {}"}}),
+        json!({"spec":{"deploymentAuthorized":true}}),
+        json!({"spec":{"composePaths":["../new.yml"]}}),
+    ] {
+        let status = request(
+            app,
+            Method::PATCH,
+            &format!("/api/v1/stacks/{id}"),
+            Some(admin.clone()),
+            Some(patch),
+        )
+        .await
+        .status();
+        assert!(
+            matches!(
+                status,
+                StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN | StatusCode::CONFLICT
+            ),
+            "{status}"
+        );
+    }
+    assert!(runtime.apply_calls.lock().unwrap().is_empty());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM hoststackattempts WHERE operationkey=$1"
+        )
+        .bind(op)
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        0
+    );
     let response = post(
         app,
         admin,
@@ -186,6 +453,58 @@ pub(super) async fn verify(
     assert!(!comparison.to_string().contains("private-"));
     assert!(!preview.to_string().contains("private-"));
     assert!(!comparison.to_string().contains("private-canary"));
+    let change = format!("/api/v1/stacks/{id}/host-source/relink");
+    let mut next = selection.clone();
+    next["composePaths"] = json!(["deploy/new.yaml"]);
+    let mut body = json!({"selection":next});
+    assert_eq!(
+        post(app, admin, &change, body.clone(), true).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = post(app, admin, &change, body.clone(), false).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let reviewed = response_json(response).await;
+    assert_eq!(reviewed["selectionChanged"], true);
+    assert!(!reviewed.to_string().contains("private-"));
+    body["reviewId"] = reviewed["reviewId"].clone();
+    assert!(body["reviewId"].is_string());
+    let stale = json!({"selection":selection,"reviewId":body["reviewId"]});
+    assert_eq!(
+        post(app, admin, &change, stale, false).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        post(app, admin, &change, body.clone(), false)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(app, admin, &change, body, false).await.status(),
+        StatusCode::CONFLICT
+    );
+    let current = post(
+        app,
+        admin,
+        &format!("/api/v1/stacks/{id}/host-source/review"),
+        json!({}),
+        false,
+    )
+    .await;
+    let current = response_json(current).await;
+    assert_eq!(
+        current["selection"]["composePaths"],
+        json!(["deploy/new.yaml"])
+    );
+    assert_eq!(
+        current["changedFiles"],
+        json!(["deploy/compose.yaml", "deploy/new.yaml"])
+    );
+    assert_eq!(current["selectionChanged"], true);
+    let original:bool=sqlx::query_scalar("SELECT r.spec<>l.desiredselection AND l.sealedgraph IS NOT NULL AND l.confirmedreleaseid IS NULL AND r.status='Created'
+        FROM hoststacklinks l JOIN stackreleases r ON l.stackid=r.stackid WHERE l.stackid=$1")
+        .bind(Uuid::parse_str(id).unwrap()).fetch_one(pool).await.unwrap();
+    assert!(original);
     sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
         .bind(platform)
         .execute(pool)
@@ -195,7 +514,7 @@ pub(super) async fn verify(
         app,
         admin,
         &format!("/api/v1/stacks/{id}/unmanage"),
-        json!({"rowVersion":created["rowVersion"],"projectName":"family_photos"}),
+        json!({"rowVersion":created["rowVersion"].as_i64().unwrap()+1,"projectName":"family_photos"}),
         false,
     )
     .await;

@@ -45,6 +45,8 @@ pub struct UserSessionRecord {
 
 #[derive(Debug, Clone)]
 pub struct AuthenticatedBearer {
+    /// Verified browser session and signed access expiry for durable commands.
+    pub browser_session: Option<(Uuid, i64)>,
     pub principal: ActorPrincipal,
     pub script_run_id: Option<Uuid>,
 }

@@ -39,7 +39,7 @@ mod queries;
 mod recovery;
 mod restore;
 pub(crate) use restore::{
-    finish_checkpoint_restore, require_empty_restore_database, verify_restored_credentials,
+    finish_checkpoint_restore, finish_system_restore, require_empty_restore_database,
 };
 mod repository;
 mod reviews;

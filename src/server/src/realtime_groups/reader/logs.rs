@@ -82,6 +82,35 @@ impl ApplicationGroupReader {
         }
         Err(RealtimeReadError::Authorization)
     }
+    async fn verify_log_member(
+        &self,
+        p: &ActorPrincipal,
+        owner: Option<Uuid>,
+        row: Uuid,
+        expected: &(String, Option<String>, String),
+    ) -> Result<(), RealtimeReadError> {
+        let id = owner.ok_or(RealtimeReadError::Authorization)?;
+        self.permission(
+            p,
+            ResourceType::Stack,
+            Some(id),
+            Some(SpecificPermission::Logs),
+        )
+        .await?;
+        let current = self
+            .platforms
+            .container_identity(row)
+            .await
+            .map_err(failure)?
+            .ok_or(RealtimeReadError::Authorization)?;
+        if current.stack_id != Some(id)
+            || current.container_id != expected.0
+            || current.docker_node_id != expected.1
+        {
+            return Err(RealtimeReadError::Authorization);
+        }
+        Ok(())
+    }
     pub(super) async fn logs(
         &self,
         p: &ActorPrincipal,
@@ -95,6 +124,42 @@ impl ApplicationGroupReader {
         // are not lost. Only new/replaced containers open a new daemon stream.
         let mut changes = self.realtime.as_ref().map(|hub| hub.subscribe());
         let targets = self.log_targets(p, g).await?;
+        let owner = g
+            .id()
+            .filter(|_| matches!(g.topic(), Topic::StackLog(..)))
+            .or_else(|| targets.first().and_then(|c| c.stack_id));
+        // A separate Platform grant is independent of Stack membership.
+        let via_stack = matches!(g.topic(), Topic::StackLog(..))
+            || if let Some(target) = targets.first() {
+                self.permission(
+                    p,
+                    ResourceType::Platform,
+                    Some(target.platform_id),
+                    Some(SpecificPermission::Logs),
+                )
+                .await
+                .is_err()
+            } else {
+                false
+            };
+        let guarded = if let Some(id) = owner.filter(|_| via_stack) {
+            self.stacks
+                .get_authorized(p.actor_id, p.is_administrator(), id)
+                .await
+                .map_err(failure)?
+                .stack_source
+                == citadel_stacks::StackSource::Host
+        } else {
+            false
+        };
+        if guarded
+            && !matches!(g.topic(), Topic::StackLog(..))
+            && !targets
+                .first()
+                .is_some_and(|target| super::terminal::exact_reference(g, target))
+        {
+            return Err(RealtimeReadError::Authorization);
+        }
         let platform_id = if matches!(g.topic(), Topic::StackLog(..)) {
             self.stacks
                 .get_authorized(
@@ -112,6 +177,10 @@ impl ApplicationGroupReader {
         let mut identities = BTreeMap::new();
         let mut retired = BTreeSet::new();
         for target in &targets {
+            if guarded {
+                self.verify_log_member(p, owner, target.id, &log_identity(target))
+                    .await?;
+            }
             streams.insert(
                 target.id,
                 self.open_log(target, matches!(g.topic(), Topic::StackLog(..)), cancel)
@@ -133,7 +202,13 @@ impl ApplicationGroupReader {
                     else=>break,
                 };
                 if let Some(event)=match item {
-                    Some((id,item))=>forward_log_item(id,item,&mut streams,&mut retired)?,
+                    Some((id,item))=>{
+                        if guarded{
+                            let identity=identities.get(&id).ok_or(RealtimeReadError::Authorization)?;
+                            reader.verify_log_member(&principal,owner,id,identity).await?;
+                        }
+                        forward_log_item(id,item,&mut streams,&mut retired)?
+                    },
                     None=>None,
                 } {
                     yield event;
@@ -153,7 +228,13 @@ impl ApplicationGroupReader {
                             };
                             if let Some(targets)=targets {break targets;}
                             if let Some(event)=match item {
-                                Some((id,item))=>forward_log_item(id,item,&mut streams,&mut retired)?,
+                                Some((id,item))=>{
+                        if guarded{
+                            let identity=identities.get(&id).ok_or(RealtimeReadError::Authorization)?;
+                            reader.verify_log_member(&principal,owner,id,identity).await?;
+                        }
+                        forward_log_item(id,item,&mut streams,&mut retired)?
+                    },
                                 None=>None,
                             } {
                                 yield event;
@@ -172,6 +253,7 @@ impl ApplicationGroupReader {
                                 // Release the previous command/slot before opening its replacement.
                                 streams.remove(&target.id);
                                 retired.remove(&target.id);
+                                if guarded{reader.verify_log_member(&principal,owner,target.id,&identity).await?;}
                                 streams.insert(target.id,reader.open_log(&target,matches!(group.topic(), Topic::StackLog(..)),&cancel).await?);
                                 identities.insert(target.id,identity);
                             }

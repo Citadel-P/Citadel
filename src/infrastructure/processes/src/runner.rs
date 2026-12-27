@@ -31,20 +31,45 @@ pub async fn run(
     request: ProcessRequest,
     cancellation: &CancellationToken,
 ) -> Result<ProcessOutput, ProcessError> {
+    run_with_environment(request, cancellation, true, None).await
+}
+
+/// A child interpreting operator files must not see the service's proxy,
+/// certificate paths or locale through interpolation.
+pub async fn run_isolated(
+    request: ProcessRequest,
+    cancellation: &CancellationToken,
+    lease: std::fs::File,
+) -> Result<ProcessOutput, ProcessError> {
+    // The pinned CLI inherits a read-only, empty file as standard input.
+    // It receives EOF and holds the workspace lock even if its parent dies.
+    run_with_environment(request, cancellation, false, Some(lease)).await
+}
+
+async fn run_with_environment(
+    request: ProcessRequest,
+    cancellation: &CancellationToken,
+    tools: bool,
+    lease: Option<std::fs::File>,
+) -> Result<ProcessOutput, ProcessError> {
     validate_limits(request.limits)?;
     if cancellation.is_cancelled() {
         return Err(ProcessError::Cancelled);
     }
 
     let mut command = Command::new(&request.program);
+    command.env_clear();
+    if tools {
+        command.envs(tool_environment());
+    }
     command
-        .env_clear()
-        .envs(tool_environment())
         .args(&request.arguments)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if request.stdin.is_some() {
+    if let Some(empty) = lease {
+        command.stdin(Stdio::from(empty));
+    } else if request.stdin.is_some() {
         command.stdin(Stdio::piped());
     } else {
         command.stdin(Stdio::null());

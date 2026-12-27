@@ -115,6 +115,7 @@
           "StackRenamed",
           "StackDeleted",
           "StackUnmanaged",
+          "StackHostAuthorityChanged",
           "StackStarted",
           "StackStopped",
           "StackPaused",
@@ -1367,6 +1368,16 @@
       "ApplyStackInput": {
         "additionalProperties": false,
         "properties": {
+          "host": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10377,6 +10388,28 @@
         ],
         "type": "object"
       },
+      "HostConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledge": {
+            "type": "boolean"
+          },
+          "operationId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reviewId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "acknowledge",
+          "operationId",
+          "reviewId"
+        ],
+        "type": "object"
+      },
       "HostEnvironment": {
         "enum": [
           "Default",
@@ -10384,6 +10417,25 @@
           "None"
         ],
         "type": "string"
+      },
+      "HostImagesView": {
+        "properties": {
+          "prebuilt": {
+            "items": {
+              "$ref": "#/components/schemas/HostPrebuiltView"
+            },
+            "type": "array"
+          },
+          "registryId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "registryId",
+          "prebuilt"
+        ],
+        "type": "object"
       },
       "HostPackageView": {
         "properties": {
@@ -10427,6 +10479,31 @@
         },
         "type": "object"
       },
+      "HostPrebuiltView": {
+        "properties": {
+          "projectId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "runId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "projectId",
+          "runId",
+          "reference"
+        ],
+        "type": "object"
+      },
       "HostSelection": {
         "properties": {
           "composePaths": {
@@ -10446,6 +10523,16 @@
           },
           "envMode": {
             "$ref": "#/components/schemas/HostEnvironment"
+          },
+          "images": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostImagesView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "profiles": {
             "items": {
@@ -11426,6 +11513,9 @@
       "ImportRequest": {
         "additionalProperties": false,
         "properties": {
+          "acknowledgeAutomaticHostMembership": {
+            "type": "boolean"
+          },
           "description": {
             "type": [
               "string",
@@ -17013,6 +17103,24 @@
             "properties": {
               "$type": {
                 "enum": [
+                  "StackHostAuthorityChanged"
+                ],
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
                   "StackUnmanaged"
                 ],
                 "type": "string"
@@ -20017,6 +20125,16 @@
       "RollbackStackInput": {
         "additionalProperties": false,
         "properties": {
+          "host": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "releaseId": {
             "format": "uuid",
             "type": "string"
@@ -21593,6 +21711,9 @@
           "canApply": {
             "type": "boolean"
           },
+          "canChangeHostSelection": {
+            "type": "boolean"
+          },
           "canDelete": {
             "type": "boolean"
           },
@@ -21611,10 +21732,19 @@
           "canRead": {
             "type": "boolean"
           },
+          "canReadHostFiles": {
+            "type": "boolean"
+          },
           "canRevealPrivateEnvFiles": {
             "type": "boolean"
           },
+          "canReviewHostMembers": {
+            "type": "boolean"
+          },
           "canReviewHostSource": {
+            "type": "boolean"
+          },
+          "canRevokeHostDecisions": {
             "type": "boolean"
           },
           "canUnmanage": {
@@ -21643,6 +21773,10 @@
           "canDelete",
           "canUnmanage",
           "canReviewHostSource",
+          "canReadHostFiles",
+          "canChangeHostSelection",
+          "canRevokeHostDecisions",
+          "canReviewHostMembers",
           "canViewLogs",
           "canInspect",
           "canOpenTerminal",
@@ -22860,6 +22994,12 @@
               "null"
             ]
           },
+          "hostDecision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "message": {
             "type": [
               "string",
@@ -22922,12 +23062,25 @@
                 ],
                 "type": "string"
               },
+              "automaticMembership": {
+                "type": "boolean"
+              },
+              "deploymentAuthorized": {
+                "type": "boolean"
+              },
+              "hasVerifiedMembers": {
+                "type": "boolean"
+              },
               "lastSuccessfulCheck": {
                 "format": "date-time",
                 "type": [
                   "string",
                   "null"
                 ]
+              },
+              "pendingCount": {
+                "format": "int64",
+                "type": "integer"
               },
               "sourceState": {
                 "$ref": "#/components/schemas/HostSourceState"
@@ -26846,6 +26999,9 @@
       "ValidateImportRequest": {
         "additionalProperties": false,
         "properties": {
+          "automaticHostMembership": {
+            "type": "boolean"
+          },
           "importKind": {
             "oneOf": [
               {
@@ -65590,7 +65746,7 @@
             "Bearer": []
           }
         ],
-        "summary": "List previous healthy Stack releases",
+        "summary": "List previous confirmed Host releases or healthy managed Stack releases",
         "tags": [
           "Stacks"
         ],

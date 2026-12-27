@@ -25,7 +25,7 @@
            min(f.policyrevision) AS oldest, max(f.policyrevision) AS newest, max(f.evaluatedat) AS evaluatedat, array_agg(DISTINCT message ORDER BY message) AS findings
     FROM containerpolicyfindings f
     JOIN containers c ON c.id=f.containerid AND c.platformid=f.platformid AND c.dockercontainerid=f.dockercontainerid
-        AND c.deploymentid IS NOT DISTINCT FROM f.deploymentid AND c.stackid IS NOT DISTINCT FROM f.stackid
+        AND c.deploymentid IS NOT DISTINCT FROM f.deploymentid AND verified_stack_owner(c) IS NOT DISTINCT FROM f.stackid
     CROSS JOIN LATERAL unnest(f.findings) AS reason(value)
     CROSS JOIN LATERAL (SELECT concat_ws(' — ',c.composeservicename,reason.value) AS message) AS detail
     WHERE f.platformid=$2 GROUP BY 1,2

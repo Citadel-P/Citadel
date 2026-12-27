@@ -3,9 +3,18 @@ title: "Adopt existing workloads"
 description: "Bring supported Docker containers, Compose projects, Swarm Services, and Swarm Stacks under Citadel management."
 ---
 
-For files on a native Linux host with no Docker containers, networks or volumes
+For files on an eligible Linux host with no Docker containers, networks or volumes
 yet, see [Host Stack sources](/resources/stacks/host). Linking files leaves
 container access and deployments disabled.
+
+Choose **Import Stack → Host** to pair an unmanaged
+project with a reviewed selection and exact existing container IDs. A
+changed ID invalidates that review. Strict is the default. Administrators
+can opt in to Automatic for verified replacements when they import. A failed
+verification prevents that grant from taking effect. Deployments remain
+off in both cases. Importing the project creates no successful release.
+Keep using the same project name and file order when running Compose
+outside Citadel. Stop managing and reimporting requires a new review.
 
 Citadel can bring existing Docker Standalone containers, Compose projects,
 individual Docker Swarm Services, and complete Docker Stack namespaces under
@@ -154,11 +163,15 @@ A container with Docker Compose project membership cannot be adopted as a
 standalone Deployment. Import the complete project as one Stack so its
 services, networks, and volumes remain a coherent unit.
 
-From a Compose container or unmanaged project group:
+From a Compose container or unmanaged project group, follow these steps.
 
 1. Select **Import Stack**.
-2. Choose **Web Editor** or **Git** as the authoritative Compose source.
-3. Supply the Compose file or select the repository and Compose paths.
+2. Choose **Web Editor**, **Git** or, on an eligible Linux Standalone Platform,
+   [**Host**](/resources/stacks/host).
+3. Supply the Compose file, select the repository and Compose paths or choose
+   the Host root and project. For Host, match the CLI file order, environment
+   files, working directory and profiles. Select **Use selection** and
+   review included and excluded containers.
 4. Leave **Import detected values as Citadel secrets** off. Compose import
    cannot copy secrets from running containers.
 5. Select **Import Project** to compare the source with the running services.

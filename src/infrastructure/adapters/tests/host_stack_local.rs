@@ -149,6 +149,26 @@ async fn local_files_only_source() {
     inactive.identities = vec!["different".into()];
     assert!(again.bind_changes_since(&merged).is_empty());
 
+    // While the override wins, a changed identity stays silent. The
+    // previously shadowed source must be checked when it becomes active.
+    let mut reactivated = source
+        .capture(&target, &selection, true, cancel.clone())
+        .await
+        .unwrap();
+    reactivated
+        .binds
+        .iter_mut()
+        .find(|bind| bind.target == "/data")
+        .unwrap()
+        .identities = vec!["replaced".into()];
+    let changes = reactivated.bind_changes_since(&merged);
+    for kind in [BindChangeKind::SourceChanged, BindChangeKind::Replaced] {
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == kind && change.target == "/data")
+        );
+    }
     let mut long = selection.clone();
     long.compose_paths = vec!["deploy/absent-block.yaml".into()];
     let absent = source
@@ -161,6 +181,9 @@ async fn local_files_only_source() {
         .await
         .unwrap();
     assert_eq!(absent.binds[0].creation, None);
+    assert!(absent.binds[0].creates_host_path());
+    assert!(empty.binds[0].creates_host_path());
+    assert!(!at("/long").creates_host_path());
     assert_eq!(empty.binds[0].creation, Some(true));
     let options = empty.bind_changes_since(&absent);
     assert_eq!(options.len(), 1);
@@ -198,6 +221,7 @@ async fn local_files_only_source() {
     assert!(first.inputs[1].contents.is_none());
     assert_eq!(first.inputs[2].path, "app.env");
     target.link = Some(citadel_stacks::host::LinkIdentity {
+        private_inputs: Default::default(),
         generation: uuid::Uuid::now_v7(),
         sequence: 0,
         mapping: first.mapping.clone(),

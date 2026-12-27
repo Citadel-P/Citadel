@@ -117,7 +117,15 @@ async fn process_host_sources(
     sqlx::query(
         "DECLARE host_envelopes NO SCROLL CURSOR FOR
          SELECT 17, stackid, sealedbaseline FROM public.hoststacklinks
-         UNION ALL SELECT 18, id, sealedevidence FROM public.hoststackreviews",
+         UNION ALL SELECT 18, id, sealedevidence FROM public.hoststackreviews
+         UNION ALL SELECT 19, stackid, sealedgraph FROM public.hoststacklinks WHERE sealedgraph IS NOT NULL
+         UNION ALL SELECT 20, decisionid, sealedscope FROM public.hoststackdecisions
+         UNION ALL SELECT 21, memberid, sealedevidence FROM public.hoststackmembers
+         UNION ALL SELECT 22, id, sealedevidence FROM public.hoststackattempts
+         UNION ALL SELECT 23, id, sealedjournal FROM public.hoststackattempts WHERE sealedjournal IS NOT NULL
+         UNION ALL SELECT 24, id, sealedevidence FROM public.hoststackholds
+         UNION ALL SELECT 25, releaseid, sealedinputs FROM public.hoststacksnapshots
+         UNION ALL SELECT 26, stackid, sealedapplied FROM public.hoststacklinks WHERE sealedapplied IS NOT NULL",
     )
     .execute(&mut **tx)
     .await

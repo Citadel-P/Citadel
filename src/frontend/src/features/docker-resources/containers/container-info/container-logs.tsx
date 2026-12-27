@@ -20,6 +20,7 @@ type LogsProps = {
   logBatchEventName?: string;
   containerFilters?: string[];
   enableContainerFilter?: boolean;
+  cacheHistory?: boolean;
 };
 
 const Logs = memo(
@@ -33,6 +34,7 @@ const Logs = memo(
     logBatchEventName = 'SendContainerLogsBatch',
     containerFilters,
     enableContainerFilter,
+    cacheHistory = true,
   }: LogsProps) => {
     const nid = normalizeContainerReference(containerId);
     const effectiveGroupName = groupName ?? (nid ? `container-log:${nid}` : undefined);
@@ -45,6 +47,7 @@ const Logs = memo(
       hubMethodName,
       hubMethodArg,
       groupName: effectiveGroupName,
+      cacheHistory,
       logEventName,
       logBatchEventName,
     });
@@ -92,17 +95,21 @@ export const DeploymentLogs = memo(
 );
 DeploymentLogs.displayName = 'DeploymentLogs';
 
-export const StackLogs = memo(({ stackId, containers }: { stackId: string; containers?: string[] }) => (
-  <Logs
-    hubMethodName="StartStackLogs"
-    stackId={stackId}
-    groupName={`stack-log:${stackId}`}
-    logEventName="SendStackLogs"
-    logBatchEventName="SendStackLogsBatch"
-    containerFilters={containers}
-    enableContainerFilter
-  />
-));
+export const StackLogs = memo(
+  ({ stackId, containers, memberIds }: { stackId: string; containers?: string[]; memberIds?: string[] }) => (
+    <Logs
+      key={memberIds ? [stackId, ...memberIds.slice().sort()].join(':') : stackId}
+      cacheHistory={!memberIds}
+      hubMethodName="StartStackLogs"
+      stackId={stackId}
+      groupName={`stack-log:${stackId}`}
+      logEventName="SendStackLogs"
+      logBatchEventName="SendStackLogsBatch"
+      containerFilters={containers}
+      enableContainerFilter
+    />
+  ),
+);
 StackLogs.displayName = 'StackLogs';
 
 interface LogEntry {
@@ -163,17 +170,22 @@ export const useContainerLogGroup = ({
   groupName,
   logEventName,
   logBatchEventName,
+  cacheHistory = true,
 }: {
   hubMethodName: string;
   hubMethodArg?: string | undefined;
   groupName?: string | undefined;
   logEventName: string;
   logBatchEventName: string;
+  cacheHistory?: boolean;
 }) => {
-  const [logs, setLogs] = useState<LogEntry[]>(() => getCachedLogs(groupName));
+  // A Host Stack can keep its name and group while its authorized IDs change.
+  // Never reuse or populate a name-keyed cache for these subscriptions.
+  const cacheKey = cacheHistory ? groupName : undefined;
+  const [logs, setLogs] = useState<LogEntry[]>(() => getCachedLogs(cacheKey));
   const [errorMessage, setErrorMessage] = useState<string>();
 
-  const logsRef = useRef<LogEntry[]>(getCachedLogs(groupName));
+  const logsRef = useRef<LogEntry[]>(getCachedLogs(cacheKey));
   const replayRemainingRef = useRef(new Map<string, number>());
   const bufferRef = useRef<string[]>([]);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -193,7 +205,7 @@ export const useContainerLogGroup = ({
     if (groupName !== prevGroupNameRef.current) {
       prevGroupNameRef.current = groupName;
 
-      logsRef.current = getCachedLogs(groupName);
+      logsRef.current = getCachedLogs(cacheKey);
       bufferRef.current = [];
       if (flushTimerRef.current) {
         clearTimeout(flushTimerRef.current);
@@ -203,7 +215,7 @@ export const useContainerLogGroup = ({
       setLogs(logsRef.current);
       setErrorMessage(undefined);
     }
-  }, [groupName]);
+  }, [groupName, cacheKey]);
 
   const flush = useCallback(() => {
     flushTimerRef.current = null;
@@ -248,14 +260,14 @@ export const useContainerLogGroup = ({
     const next = mergeLogs(logsRef.current, incoming);
     logsRef.current = next;
 
-    if (groupName) {
-      cacheLogs(groupName, next);
+    if (cacheKey) {
+      cacheLogs(cacheKey, next);
     }
 
     if (mountedRef.current) {
       setLogs(next);
     }
-  }, [groupName]);
+  }, [cacheKey]);
 
   // max 50ms batching
   const handleLogs = useCallback(
@@ -315,9 +327,17 @@ export const useContainerLogGroup = ({
       // Commit pending lines before a remount can read the cache, and prevent
       // an old subscription's timer from overwriting a newer cached stream.
       if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
-      flush();
+      flushTimerRef.current = null;
+      if (cacheHistory) {
+        flush();
+      } else {
+        bufferRef.current = [];
+        replayRemainingRef.current.clear();
+        logsRef.current = [];
+        if (mountedRef.current) setLogs([]);
+      }
     },
-    [flush, handleLogs, handleStreamError, logBatchEventName, logEventName],
+    [cacheHistory, flush, handleLogs, handleStreamError, logBatchEventName, logEventName],
   );
 
   useRealtimeGroup({
@@ -336,11 +356,11 @@ export const useContainerLogGroup = ({
       clearTimeout(flushTimerRef.current);
       flushTimerRef.current = null;
     }
-    if (groupName) {
-      logsCache.delete(groupName);
+    if (cacheKey) {
+      logsCache.delete(cacheKey);
     }
     setLogs([]);
-  }, [groupName]);
+  }, [cacheKey]);
 
   return { containerLogs: logs, clearLogs, errorMessage };
 };

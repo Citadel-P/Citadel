@@ -11,11 +11,16 @@ use uuid::Uuid;
 type Key = (ResourceType, Option<Uuid>, i32, Option<i32>);
 const MAX_DECISIONS: usize = 1024;
 
+struct ResourceScope {
+    owner: Uuid,
+    stack_source: Option<citadel_stacks::StackSource>,
+}
+
 pub struct AuthorizationLease {
     actor: ActorId,
     generation: Option<watch::Receiver<Uuid>>,
     decisions: Mutex<BTreeMap<Key, bool>>,
-    scopes: Mutex<BTreeMap<String, Uuid>>,
+    scopes: Mutex<BTreeMap<String, ResourceScope>>,
 }
 impl AuthorizationLease {
     pub(super) fn new(actor: ActorId, generation: Option<watch::Receiver<Uuid>>) -> Self {
@@ -33,14 +38,53 @@ impl AuthorizationLease {
         self.decisions.lock().unwrap().clear();
     }
     pub(crate) fn set_scope(&self, group: &str, owner: Uuid) {
+        self.store_scope(
+            group,
+            ResourceScope {
+                owner,
+                stack_source: None,
+            },
+        );
+    }
+    pub(crate) fn set_stack_scope(
+        &self,
+        group: &str,
+        owner: Uuid,
+        source: citadel_stacks::StackSource,
+    ) {
+        self.store_scope(
+            group,
+            ResourceScope {
+                owner,
+                stack_source: Some(source),
+            },
+        );
+    }
+    fn store_scope(&self, group: &str, scope: ResourceScope) {
         let mut scopes = self.scopes.lock().unwrap();
         if scopes.len() >= 64 && !scopes.contains_key(group) {
             scopes.clear();
         }
-        scopes.insert(group.to_owned(), owner);
+        scopes.insert(group.to_owned(), scope);
+    }
+    // Host access can be suspended independently of the physical sample
+    // and actor lease. Only managed Stacks may reuse an earlier owner map.
+    pub(crate) fn share_stack_identities(&self, group: &str, platform: Uuid) -> bool {
+        use citadel_stacks::StackSource;
+        self.scopes.lock().unwrap().get(group).is_some_and(|scope| {
+            scope.owner == platform
+                && matches!(
+                    scope.stack_source,
+                    Some(StackSource::WebEditor | StackSource::Git)
+                )
+        })
     }
     pub(crate) fn scope(&self, group: &str) -> Option<Uuid> {
-        self.scopes.lock().unwrap().get(group).copied()
+        self.scopes
+            .lock()
+            .unwrap()
+            .get(group)
+            .map(|scope| scope.owner)
     }
     pub(crate) fn matches_scope(&self, group: &str, owner: Uuid) -> bool {
         self.scope(group).is_none_or(|id| id == owner)
@@ -229,6 +273,25 @@ mod tests {
             roles: vec![],
         }
     }
+    #[test]
+    fn host_membership_is_never_reused_across_subscribers_to_a_sample() {
+        use citadel_stacks::StackSource;
+        let lease = AuthorizationLease::new(ActorId::new(Uuid::now_v7()), None);
+        let platform = Uuid::now_v7();
+        let group = "stack-info";
+        assert!(!lease.share_stack_identities(group, platform));
+        lease.set_scope(group, platform);
+        assert!(!lease.share_stack_identities(group, platform));
+        for source in [StackSource::Git, StackSource::WebEditor] {
+            lease.set_stack_scope(group, platform, source);
+            assert!(lease.share_stack_identities(group, platform));
+            assert!(!lease.share_stack_identities(group, Uuid::now_v7()));
+        }
+        lease.set_stack_scope(group, platform, StackSource::Host);
+        assert_eq!(lease.scope(group), Some(platform));
+        assert!(!lease.share_stack_identities(group, platform));
+    }
+
     #[test]
     fn actor_fences_are_targeted_and_closed_watches_fail_closed() {
         let alice = principal(ActorId::new(Uuid::now_v7()));

@@ -16,8 +16,8 @@ const stackId = '00000000-0000-0000-0000-000000000001';
 const platformId = '00000000-0000-0000-0000-000000000200';
 const containerId = '0123456789abcdef';
 
-function StackContainersProbe() {
-  const { containersInfo } = useStackInfoGroup(stackId, platformId);
+function StackContainersProbe({ host }: { host: boolean }) {
+  const { containersInfo } = useStackInfoGroup(stackId, platformId, host);
   const container = containersInfo[0];
 
   return (
@@ -32,14 +32,14 @@ function StackContainersProbe() {
   );
 }
 
-function renderProbe(fake: FakeRealtimeConnection) {
+function renderProbe(fake: FakeRealtimeConnection, host = false) {
   return renderCitadel(
     <PlatformContext.Provider
       value={{
         isLoading: false,
         currentPlatform: undefined,
       }}>
-      <StackContainersProbe />
+      <StackContainersProbe host={host} />
     </PlatformContext.Provider>,
     {
       groups: {
@@ -51,6 +51,36 @@ function renderProbe(fake: FakeRealtimeConnection) {
 }
 
 describe('useStackInfoGroup', () => {
+  it('replaces the full Host set without reviving prior IDs through prefixes or stale statistics', async () => {
+    const fake = new FakeRealtimeConnection();
+    const first = { ...createContainer(ContainerStateStatus.Running), platformId, id: 'a'.repeat(64) };
+    const next = { ...first, id: 'a'.repeat(63) + 'b', state: ContainerStateStatus.Exited };
+    server.use(
+      http.get(`http://localhost/api/v1/stacks/${stackId}/data`, () => HttpResponse.json({ containers: [first] })),
+    );
+    renderProbe(fake, true);
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Running));
+    await waitFor(() => expect(fake.listenerCount('ReceiveStackContainersInfo')).toBe(1));
+    act(() => fake.emit('ReceiveStackContainersInfo', [next, { ...first, stackId: null }]));
+    act(() => fake.emit('ReceiveStackContainerStats', [{ id: first.id, containerStat: { cpuUsage: 99 } }]));
+    expect(screen.getByTestId('count')).toHaveTextContent('1');
+    expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Exited);
+    expect(screen.getByTestId('cpu')).toHaveTextContent('-');
+    act(() => fake.reconnecting());
+    await waitFor(() => expect(screen.getByTestId('count')).toHaveTextContent('0'));
+    act(() => fake.reconnected());
+    await waitFor(() => expect(fake.listenerCount('ReceiveStackContainersInfo')).toBe(1));
+    act(() => fake.emit('ReceiveStackContainerStats', [{ id: next.id, containerStat: { cpuUsage: 42 } }]));
+    expect(screen.getByTestId('count')).toHaveTextContent('0');
+    act(() => fake.emit('ReceiveStackContainersInfo', [next]));
+    await waitFor(() => expect(screen.getByTestId('count')).toHaveTextContent('1'));
+    act(() => {
+      fake.emit('ReceiveStackContainersInfo', []);
+      fake.emit('ReceiveStackContainerStats', [{ id: next.id, containerStat: { cpuUsage: 42 } }]);
+    });
+    expect(screen.getByTestId('count')).toHaveTextContent('0');
+  });
+
   it('applies compact statistics only to known containers and removes its listener on unmount', async () => {
     const fake = new FakeRealtimeConnection();
     const initial = createContainer(ContainerStateStatus.Exited);
