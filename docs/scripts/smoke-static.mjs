@@ -171,8 +171,12 @@ for (const [legacy, rule] of Object.entries(redirects)) {
     throw new Error(`${legacy} is missing its static redirect fallback link.`);
   }
 }
-if (!pages[0].includes(`src="${basePath}/logo.svg"`)) {
-  throw new Error('The documentation logo does not use the configured publication path.');
+for (const asset of ['logo.svg', 'logo-dark.svg', 'favicon.svg', 'favicon.ico', 'apple-touch-icon.png']) {
+  await access(path.join('out', asset));
+  const attr = asset.startsWith('logo') ? 'src' : 'href';
+  for (const html of [pages[0], apiPage]) {
+    assert(html.includes(`${attr}="${basePath}/${asset}"`), `Missing documentation asset at ${basePath}/${asset}.`);
+  }
 }
 if (!pages[0].includes(`href="${basePath}/getting-started/quick-start/"`)) {
   throw new Error('The quick-start link does not use the configured publication path.');

@@ -31,7 +31,7 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 | --- | --- |
 | Find an unhealthy resource | In **Needs attention**, select **Problems**, then a resource. For a failed or degraded workload, the panel shows the recorded diagnostic and observation time when available. For deployments and stacks, edits, renames, and security checks leave the last operation message in place. A successful retry clears it. A resource can also appear under **Updates** if a new image or revision is available. |
 | Investigate a security finding | Open **Needs attention → Security**. Select a workload to see its runtime findings by service or why its check could not finish. |
-| Find missing checks | Open **Needs attention → Coverage** to review stale or unavailable host reports and incomplete workload checks. |
+| Find missing checks | Open **Needs attention → Security** and review **Monitoring gaps**. Offline Platforms appear under **Problems**. |
 | Check backup protection | Open **Needs attention → Backups** to find policies with run or schedule problems and workloads with unprotected storage. |
 | Review an available update | In **Needs attention**, select **Updates**, then a resource. Each image is listed with its stack service, the running and available digests, and when Citadel last checked the registry. For a Git stack, the deployed and latest commits are shown. To go to the resource, use the button at the top of the panel, such as **Open stack**. |
 | See which resources make up a count | In **Resource state**, choose a resource type and select a state count. Search the resulting list by name, image, or platform, then open a resource for details. |
@@ -43,11 +43,13 @@ For a different starting point, choose **Overview** for fleet health, **Infrastr
 
 ### Review workload security
 
-**Security** counts affected Platforms, Deployments, Stacks and Swarm Services you can view. Select a Platform and choose **Open host updates** to review packages marked **Security**. Each Platform counts once, even when several Swarm nodes need updates.
+The **Security** badge counts resources with policy findings, pending host security updates or monitoring gaps. Each resource counts once, even if it has both a finding and a gap. Select a Platform and choose **Open host updates** to review packages marked **Security**.
+
+Confirmed findings appear first. **Monitoring gaps** lists unavailable Swarm nodes, missing or stale host reports, unknown security counts and pending, outdated or unverified workload checks.
 
 The package count comes from saved checks on online Platforms with current inventory and a successful query and metadata refresh within six hours. Swarm workers also need a connected, compatible Agent with a recent heartbeat. The Platform page checks live node availability, so its count can differ briefly during a disconnect.
 
-Host updates appear even when the alert rule or workload checks are disabled. An open warning can also appear under **Problems**. An expired package report drops out of **Security** without resolving any incident.
+Host updates appear even when the alert rule or workload checks are disabled. An open warning can also appear under **Problems**. An expired package report becomes a monitoring gap without resolving any incident.
 
 A Stack with six findings counts once. If it also has an update, it appears in both tabs and counts once in **All**.
 
@@ -59,7 +61,12 @@ Platforms with disabled workload checks are excluded from workload coverage. If 
 
 ### Find gaps in monitoring and backups
 
-**Coverage** lists offline Platforms, unavailable Swarm nodes, missing or stale host reports and unknown host security counts. It also lists workloads with pending, outdated or unverified security checks. An unverified check appears in both **Security** and **Coverage**. When an offline Platform is in scope, Citadel shows the outage once. If you filter to workloads, you can see which checks it affects.
+**All** includes every resource listed in **Problems**, **Security**, **Updates** or **Backups**. Each resource counts once, even when it appears in several tabs. Blue setup reminders appear after other issues and updates.
+
+- **No backup policies** appears for workloads with eligible storage when there are no unarchived backup policies in Citadel. Once you create a policy, uncovered storage appears in **All** as **Unprotected storage**.
+- **No host check recorded** means Citadel has no package report or previous successful check for that host. See [Set up host update monitoring](/operations/host-package-updates). A failed check or a missing report after a successful check appears in **All** as **Host checks unavailable**.
+
+**Problems** shows an offline Platform once. If you filter to workloads, **Security** shows which checks the outage affects.
 
 **Backups** lists enabled policies whose latest completed, non-cancelled run failed, timed out, was rejected or interrupted, or finished with warnings. **Backup overdue** means an idle policy is at least one minute past its scheduled time. Citadel uses the policy’s time zone and checks the next occurrence after the later of the policy update and the last scheduled run.
 

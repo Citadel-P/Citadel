@@ -851,7 +851,6 @@ export enum DashboardAttentionTab {
   Security = "Security",
   Updates = "Updates",
   Backups = "Backups",
-  Coverage = "Coverage",
 }
 
 export enum CurrentProfileAuthenticationType {
@@ -3426,15 +3425,21 @@ export interface DashboardFleetPage {
   backups: number;
   canConfigureSecurity: boolean;
   /** @format int64 */
-  coverage: number;
-  /** @format int64 */
   problems: number;
   rows: DashboardFleetRow[];
-  /** @format int64 */
+  /**
+   * Resources with confirmed policy findings or host security updates.
+   * @format int64
+   */
   security: number;
   /** @format uuid */
   securityPlatformId?: string | null;
   securityState?: DashboardSecurityState | null;
+  /**
+   * Distinct resources in Security, including monitoring gaps.
+   * @format int64
+   */
+  securityTotal: number;
   securityValidUntil?: string | null;
   states: DashboardStateCount[];
   /** @format int64 */

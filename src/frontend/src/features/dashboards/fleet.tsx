@@ -99,10 +99,9 @@ function attentionCounts(data: DashboardFleetPage) {
   return {
     All: data.total,
     Problems: data.problems,
-    Security: data.security,
+    Security: data.securityTotal,
     Updates: data.updates,
     Backups: data.backups,
-    Coverage: data.coverage,
   };
 }
 
@@ -111,22 +110,26 @@ const emptyAttention = {
   Problems: 'No matching resource issues.',
   Updates: 'No known updates.',
   Backups: 'No matching backup issues.',
-  Coverage: 'No matching monitoring gaps.',
 };
 
-function SecurityEmpty({ data }: { data: DashboardFleetPage }) {
+function SecurityStatus({ data }: { data: DashboardFleetPage }) {
   const state = data.securityState;
   const Icon = state === 'Disabled' ? ShieldOff : state === 'Checked' ? CircleCheck : Shield;
   const messages = {
     Disabled: 'Workload security checks are disabled on all matching platforms.',
     NoWorkloads: 'No deployed workloads to check.',
     Pending: 'Waiting for the first security check.',
-    Incomplete:
-      data.coverage > 0
-        ? 'Some security checks are incomplete. See Coverage for details.'
-        : 'Some security checks are pending or out of date.',
+    Incomplete: 'Some security checks are pending or out of date.',
     Checked: 'No security findings.',
   };
+  const configure = state === 'Disabled' && data.canConfigureSecurity && (
+    <Link
+      className="table-link text-primary"
+      to={data.securityPlatformId ? '/platforms/edit/' + data.securityPlatformId + '#security' : '/platforms'}>
+      Configure security
+    </Link>
+  );
+  if (data.rows.length) return configure && <p className="mt-2 text-center text-xs">{configure}</p>;
   return (
     <div className="dashboard-attention-empty">
       <span aria-hidden="true" className="dashboard-radar">
@@ -134,23 +137,22 @@ function SecurityEmpty({ data }: { data: DashboardFleetPage }) {
       </span>
       <div>
         <p className="font-medium text-foreground">{state ? messages[state] : 'Security checks unavailable.'}</p>
-        {state === 'Disabled' && data.canConfigureSecurity && (
-          <Link
-            className="table-link text-primary"
-            to={data.securityPlatformId ? '/platforms/edit/' + data.securityPlatformId + '#security' : '/platforms'}>
-            Configure security
-          </Link>
-        )}
+        {configure}
       </div>
     </div>
   );
 }
 
-function isSecurityReason(reason: DashboardFleetReason) {
-  return reason.code === 'Host security updates' || !!reason.findings;
+function isSecurityFinding(reason: DashboardFleetReason) {
+  return reason.code === 'Host security updates' || reason.code === 'Policy findings';
+}
+
+function isMonitoringGap(reason: DashboardFleetReason) {
+  return reason.code === 'Security check unverified' || !!coverageGuidance[reason.code];
 }
 
 const coverageGuidance: Record<string, string> = {
+  'No host check recorded': 'Citadel has no package report for this host. Connect PackageKit to monitor host updates.',
   'Host checks unavailable': 'Citadel has no usable package update report for this host.',
   'Host checks stale': 'The last package query or metadata refresh is at least six hours old.',
   'Host security count unknown': 'The host did not report how many updates are security updates.',
@@ -161,16 +163,19 @@ const coverageGuidance: Record<string, string> = {
   'Security check offline': 'The platform is offline. Citadel cannot verify this workload until it reconnects.',
 };
 
+const backupGuidance: Record<string, string> = {
+  'No backup policies': 'This workload has storage you can back up. Create a backup policy to protect it in Citadel.',
+  'Unprotected storage': 'At least one storage mount on this workload has no matching backup policy.',
+  'Backup overdue':
+    'Citadel has no record of a scheduled run starting for this time. Check the policy schedule and run history.',
+};
+
 function primaryReason(reasons: DashboardFleetReason[], tab?: DashboardAttentionTab) {
   switch (tab) {
     case 'Security':
-      return reasons.find(isSecurityReason);
+      return reasons.find(isSecurityFinding) ?? reasons.find(isMonitoringGap);
     case 'Backups':
-      return reasons.find(({ code }) => code.startsWith('Backup ') || code === 'Unprotected storage');
-    case 'Coverage':
-      return reasons.find(
-        ({ code }) => code === 'Offline' || code === 'Security check unverified' || coverageGuidance[code],
-      );
+      return reasons.find(({ code }) => code.startsWith('Backup ') || backupGuidance[code]);
     case 'Updates':
       return reasons.find(({ code }) => updateCodes.includes(code));
     default:
@@ -185,8 +190,10 @@ function hostUpdateLabel(reason: DashboardFleetReason) {
 function Reason({ reason }: { reason: DashboardFleetReason }) {
   const { code, findings, truncated } = reason;
   if (code === 'Host security updates') return <StateBadge tone="warning" value={hostUpdateLabel(reason)} />;
-  if (code === 'Backup overdue' || code === 'Unprotected storage' || coverageGuidance[code])
-    return <StateBadge tone="warning" value={code} />;
+  if (backupGuidance[code] || coverageGuidance[code]) {
+    const setup = code === 'No backup policies' || code === 'No host check recorded';
+    return <StateBadge tone={setup ? 'info' : 'warning'} value={code} />;
+  }
   if (findings) {
     const label =
       code === 'Policy findings'
@@ -326,22 +333,37 @@ function ProblemReason({ kind, reason }: { kind: string; reason: DashboardFleetR
   );
 }
 
+function AttentionRows({ rows, tab }: { rows: DashboardFleetRow[]; tab?: DashboardAttentionTab }) {
+  const items = rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} tab={tab} />);
+  if (tab !== 'Security') return items;
+  const start = rows.findIndex((row) => !row.reasons.some(isSecurityFinding));
+  if (start < 0) return items;
+  return (
+    <>
+      {start > 0 && <h3 className="py-1 text-xs font-medium text-muted-foreground">Findings</h3>}
+      {items.slice(0, start)}
+      <h3 className="py-1 text-xs font-medium text-muted-foreground">Monitoring gaps</h3>
+      {items.slice(start)}
+    </>
+  );
+}
+
 function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAttentionTab }) {
   const Icon = CitadelIcons[row.kind as keyof typeof CitadelIcons] ?? CitadelIcons.Activity;
   const first = primaryReason(row.reasons, tab);
   const second =
     (tab === 'All' || tab === 'Problems' || tab === 'Updates') &&
     row.reasons.find(
-      (r) => r.code !== first?.code && (updateCodes.includes(r.code) || (tab === 'All' && isSecurityReason(r))),
+      (r) => r.code !== first?.code && (updateCodes.includes(r.code) || (tab === 'All' && isSecurityFinding(r))),
     );
   return (
     <Sheet>
       <SheetTrigger asChild>
         <Button
           variant="ghost"
-          className="grid h-auto w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-center gap-x-3 gap-y-0.5 border-b px-1.5 py-1 text-left @min-[24rem]:flex @min-[24rem]:h-8 @min-[24rem]:py-0">
+          className="grid h-auto w-full grid-cols-[1rem_minmax(0,1fr)_1rem] items-center gap-x-3 gap-y-0.5 border-b px-1.5 py-1 text-left @min-[30rem]:flex @min-[30rem]:min-h-8 @min-[30rem]:py-0">
           <Icon className="shrink-0" />
-          <span className="min-w-0 flex-1 @min-[24rem]:flex @min-[24rem]:items-baseline @min-[24rem]:gap-2">
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
             <span title={row.name} className="block truncate font-medium">
               {row.name}
             </span>
@@ -349,8 +371,17 @@ function AttentionRow({ row, tab }: { row: DashboardFleetRow; tab?: DashboardAtt
               {row.kind.replace(/([a-z])([A-Z])/g, '$1 $2')}
             </span>
           </span>
-          <span className="col-start-2 row-start-2 flex flex-wrap gap-1 @min-[24rem]:justify-end">
-            {first && <Reason reason={first} />} {second && <Reason reason={second} />}
+          <span className="col-span-2 col-start-2 row-start-2 flex flex-wrap gap-1 @min-[30rem]:justify-end">
+            {first &&
+              (tab === 'Security' && isMonitoringGap(first) ? (
+                <StateBadge tone="info" value={first.code} />
+              ) : (
+                <Reason reason={first} />
+              ))}
+            {second && <Reason reason={second} />}
+            {tab === 'Security' && first && isSecurityFinding(first) && row.reasons.some(isMonitoringGap) && (
+              <StateBadge tone="info" value="Monitoring gap" />
+            )}
           </span>
           <ChevronRight className="col-start-3 row-start-1 size-3.5" />
         </Button>
@@ -396,15 +427,10 @@ function AttentionDetails({ row }: { row: DashboardFleetRow }) {
         {groupReasons(row.reasons).map((reasons) => {
           const reason = reasons[0];
           const gap = coverageGuidance[reason.code];
-          if (gap || reason.code === 'Backup overdue' || reason.code === 'Unprotected storage') {
+          if (gap || backupGuidance[reason.code]) {
             return (
               <DetailSection key={reason.code} title={reason.code} icon={gap ? Shield : DatabaseBackup}>
-                <p className="text-sm">
-                  {gap ||
-                    (reason.code === 'Backup overdue'
-                      ? 'Citadel has no record of a scheduled run starting for this time. Check the policy schedule and run history.'
-                      : 'At least one storage mount on this workload has no matching backup policy.')}
-                </p>
+                <p className="text-sm">{gap || backupGuidance[reason.code]}</p>
                 <Observed reason={reason} checked={!!gap} />
                 {reason === firstHostGap && (
                   <Button asChild size="sm" variant="outline" className="font-normal">
@@ -604,7 +630,7 @@ function Results({ query, title }: { query: Filter; title: string }) {
             })}
           </ul>
         ) : (
-          result.rows.map((row) => <AttentionRow key={row.kind + row.id} row={row} tab={query.tab} />)
+          <AttentionRows rows={result.rows} tab={query.tab} />
         )}
       </div>
       {pages > 0 && (page > pages || pages > 1) && (
@@ -927,10 +953,7 @@ export function FleetTile({
           value: v,
           label: (
             <>
-              {v}{' '}
-              {(v !== 'Security' || counts.Security > 0 || data.securityState === 'Checked') && (
-                <span className="dashboard-tab-count">{counts[v]}</span>
-              )}
+              {v} <span className="dashboard-tab-count">{counts[v]}</span>
             </>
           ),
         }))}
@@ -944,10 +967,8 @@ export function FleetTile({
             'dashboard-queue @container flex min-h-0 flex-1 flex-col overflow-auto',
             counts[tab] > 1 && 'px-4 py-0.5',
           )}>
-          {data.rows.slice(0, s.limit).map((row) => (
-            <AttentionRow key={row.kind + row.id} row={row} tab={tab} />
-          ))}
-          {!data.rows.length && tab === 'Security' && <SecurityEmpty data={data} />}
+          <AttentionRows rows={data.rows.slice(0, s.limit)} tab={tab} />
+          {tab === 'Security' && <SecurityStatus data={data} />}
           {!data.rows.length && tab !== 'Security' && (
             <div className="dashboard-attention-empty">
               <span aria-hidden="true" className="dashboard-radar">

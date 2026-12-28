@@ -208,7 +208,7 @@ async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_fi
         let initial = receive(socket).await;
         let page = &initial["arguments"][0];
         assert!(page.get("securityValidForMs").is_none());
-        assert_eq!(page["coverage"], 0);
+        assert_eq!(page["securityTotal"], if index == 3 { 0 } else { 1 });
         assert_eq!(page["security"], if index == 3 { 0 } else { 1 });
         if index != 3 {
             assert_eq!(page["securityState"], "Checked");
@@ -228,7 +228,7 @@ async fn attention_expiry_refreshes_only_active_scoped_sockets_and_rearms_for_fi
             assert_eq!(update["subscriptionId"], json!(id));
             let page = &update["arguments"][0];
             assert_eq!(page["securityState"], "Incomplete");
-            assert_eq!(page["coverage"], gaps);
+            assert_eq!(page["securityTotal"], gaps + count);
             assert_eq!(page["security"], count);
             assert_eq!(page["securityValidUntil"].is_string(), count == 1);
         }

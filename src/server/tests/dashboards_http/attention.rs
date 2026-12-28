@@ -191,13 +191,51 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,0,1,0)").bind(reader.actor_id.value()).bind(platform).execute(&pool).await.unwrap();
     let current = get(security).await;
     assert_eq!(current["security"], 1);
-    assert_eq!(current["coverage"], 0);
+    assert_eq!(current["securityTotal"], 1);
     assert_eq!(
         current["rows"][0]["reasons"][0]["code"],
         "Host security updates"
     );
     assert_eq!(current["rows"][0]["reasons"][0]["evidence"], "2");
     assert!(current["securityValidUntil"].is_string());
+    let all = "dashboards/fleet?read=Attention";
+    for (snapshot, reason) in [
+        (
+            json!({"checking":true,"unavailable":false}),
+            "No host check recorded",
+        ),
+        (
+            json!({"checking":false,"unavailable":true}),
+            "Host checks unavailable",
+        ),
+        (Value::Null, "No host check recorded"),
+    ] {
+        sqlx::query("UPDATE platforms SET platformdescriptor=$2 WHERE id=$1")
+            .bind(platform)
+            .bind(json!({"$type":"Docker","hostUpdates":snapshot}))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let first = get(all).await;
+        assert_eq!(first["total"], 1);
+        assert_eq!(first["securityTotal"], 1);
+        assert_eq!(first["rows"][0]["reasons"][0]["code"], reason);
+    }
+    // The host can lose its PackageKit connection and stop reporting entirely.
+    sqlx::query("INSERT INTO hostupdatealertstates(platformid,nodeid,queriedat,refreshedat) VALUES($1,'',now(),now())")
+        .bind(platform).execute(&pool).await.unwrap();
+    let lost = get(all).await;
+    assert_eq!(lost["total"], 1);
+    assert_eq!(
+        lost["rows"][0]["reasons"][0]["code"],
+        "Host checks unavailable"
+    );
+    sqlx::query("UPDATE platforms SET platformdescriptor=$2 WHERE id=$1")
+        .bind(platform)
+        .bind(json!({"$type":"Docker","hostUpdates":report}))
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         get("dashboards/fleet?read=Attention&tab=Security&tags=missing").await["security"],
         0
@@ -212,7 +250,7 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
         let result = get(security).await;
         assert_eq!(result["security"], 0);
         assert_eq!(
-            result["coverage"],
+            result["securityTotal"],
             if changes["securityCount"] == 0 { 0 } else { 1 }
         );
     }
@@ -237,12 +275,30 @@ async fn host_security_uses_readable_reports_independently_of_alerts() {
         SELECT gen_random_uuid(),platformid,platformid,gen_random_uuid(),dockernodeid,'test',dockernodeid,'Connected',$2,now()
         FROM swarmnodeprojections WHERE platformid=$1 AND dockernodeid<>'manager'")
         .bind(platform).bind(citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION).execute(&pool).await.unwrap();
-    let gaps = get("dashboards/fleet?read=Attention&tab=Coverage").await;
-    assert_eq!(gaps["coverage"], 1);
-    assert!(gaps.to_string().contains("Swarm node unavailable"));
     let swarm = get(security).await;
     assert_eq!(swarm["security"], 1);
+    assert_eq!(swarm["securityTotal"], 1);
+    assert_eq!(swarm["rows"].as_array().unwrap().len(), 1);
+    assert!(swarm.to_string().contains("Swarm node unavailable"));
     assert_eq!(swarm["rows"][0]["reasons"][0]["evidence"], "4");
+    // History for the standalone host must not turn a new worker into an outage.
+    sqlx::query("UPDATE swarmnoderuntimeprojectionstates SET hostupdates=NULL WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).execute(&pool).await.unwrap();
+    let mixed = get(all).await;
+    assert_eq!(mixed["total"], 1);
+    assert!(mixed.to_string().contains("Swarm node unavailable"));
+    assert_eq!(mixed["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        mixed["rows"][0]["reasons"][0]["code"],
+        "Host security updates"
+    );
+    assert!(mixed.to_string().contains("No host check recorded"));
+    let gaps = get(security).await;
+    assert_eq!(gaps["securityTotal"], 1);
+    assert!(gaps.to_string().contains("No host check recorded"));
+    assert!(!gaps.to_string().contains("Host checks unavailable"));
+    sqlx::query("UPDATE swarmnoderuntimeprojectionstates SET hostupdates=$2 WHERE platformid=$1 AND dockernodeid='worker'")
+        .bind(platform).bind(&report).execute(&pool).await.unwrap();
     for (status, protocol, age, revoked) in [
         (
             "Offline",
@@ -314,13 +370,58 @@ async fn backup_attention_uses_authorized_schedules_and_observed_storage() {
     sqlx::query(r#"INSERT INTO containers(id,name,platformid,deploymentid,dockercontainerid,dockerimageid,state,created,updated,ports,mounts)
         VALUES(gen_random_uuid(),'Store',$1,$2,'store','image','Running',0,0,'[]','[{"Type":"volume","Name":"data"}]')"#)
         .bind(platform).bind(deployment).execute(&pool).await.unwrap();
+    let read = |path| call(&app, &admin, Method::GET, path, Value::Null, StatusCode::OK);
+    let all = "dashboards/fleet?read=Attention";
+    let path = "dashboards/fleet?read=Attention&tab=Backups";
+    sqlx::query("UPDATE platforms SET platformdescriptor=$2, workloadpolicy=$3 WHERE id=$1")
+        .bind(platform)
+        .bind(json!({"$type":"Docker","hostUpdates":null}))
+        .bind(json!({"mode":"Disabled"}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let setup = read(all).await;
+    assert_eq!(setup["total"], 2);
+    assert_eq!(setup["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(setup["rows"][0]["reasons"][0]["code"], "No backup policies");
+    assert_eq!(
+        setup["rows"][1]["reasons"][0]["code"],
+        "No host check recorded"
+    );
+    assert_eq!(setup["backups"], 1);
+    assert_eq!(setup["securityTotal"], 1);
+    assert_eq!(setup["security"], 0);
+    assert_eq!(
+        read(path).await["rows"][0]["reasons"][0]["code"],
+        "No backup policies"
+    );
+    assert_eq!(
+        read("dashboards/fleet?read=Attention&tab=Security").await["rows"][0]["reasons"][0]["code"],
+        "No host check recorded"
+    );
     sqlx::query(r#"WITH secret AS (INSERT INTO secretdefinitions(id,name,providertype) VALUES(gen_random_uuid(),'Backup password','InternalEncrypted') RETURNING id),
         repo AS (INSERT INTO backuprepositories(id,name,normalizedname,passwordsecretid,spec,status,type,createdbyactorid)
         SELECT gen_random_uuid(),'Repo','repo',id,'{}','Ready','Local',$1 FROM secret RETURNING id)
         INSERT INTO backuppolicies(id,backuprepositoryid,createdbyactorid,name,normalizedname,runasactorid,source,cron,timezone,updatedat,createdat)
         SELECT $2,id,$1,'Nightly','nightly',$1,$3,'* * * * *','Europe/Paris',now()-interval '1 hour',now()-interval '1 hour' FROM repo"#)
         .bind(admin.actor_id.value()).bind(policy).bind(json!({"$type":"DockerVolume","platformId":platform,"volumeName":"other"})).execute(&pool).await.unwrap();
-    let path = "dashboards/fleet?read=Attention&tab=Backups";
+    let configured = read(all).await;
+    // The overdue policy belongs to both Problems and Backups, but appears once in All.
+    assert_eq!(configured["problems"], 1);
+    assert_eq!(configured["backups"], 2);
+    assert_eq!(configured["total"], 3);
+    assert_eq!(configured["rows"][0]["id"], json!(policy));
+    let last = read("dashboards/fleet?read=Attention&tab=All&limit=2&offset=2").await;
+    assert_eq!(last["total"], 3);
+    assert_eq!(last["rows"], json!([configured["rows"][2]]));
+    assert_eq!(
+        last["rows"][0]["reasons"][0]["code"],
+        "No host check recorded"
+    );
+    assert_eq!(
+        configured["rows"][1]["reasons"][0]["code"],
+        "Unprotected storage"
+    );
     let view = || {
         call(
             &app,

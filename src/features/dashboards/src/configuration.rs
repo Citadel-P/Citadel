@@ -123,7 +123,6 @@ pub enum AttentionTab {
     Security,
     Updates,
     Backups,
-    Coverage,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum FleetKind {

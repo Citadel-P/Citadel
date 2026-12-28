@@ -12,7 +12,11 @@ export const metadata: Metadata = {
     template: '%s | Citadel Documentation',
   },
   description: 'Install, configure, operate, and secure Citadel.',
-  icons: [{ rel: 'icon', url: docsAssetUrl('/favicon.svg'), type: 'image/svg+xml' }],
+  icons: [
+    { rel: 'icon', url: docsAssetUrl('/favicon.ico'), type: 'image/x-icon' },
+    { rel: 'icon', url: docsAssetUrl('/favicon.svg'), type: 'image/svg+xml', sizes: 'any' },
+    { rel: 'apple-touch-icon', url: docsAssetUrl('/apple-touch-icon.png'), sizes: '180x180' },
+  ],
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

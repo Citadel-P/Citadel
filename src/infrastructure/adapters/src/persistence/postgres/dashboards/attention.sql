@@ -61,7 +61,8 @@
     )
 ), host_reports AS (
     -- The connector owns the manager result even when a node projection exists for it.
-    SELECT p.id, (p.platformdescriptor->'hostUpdates')::jsonb AS report, NULL::timestamptz AS heartbeat_expiry,
+    SELECT p.id, coalesce(p.platformdescriptor->>'nodeID','') AS node_id,
+        (p.platformdescriptor->'hostUpdates')::jsonb AS report, NULL::timestamptz AS heartbeat_expiry,
         (p.platformdescriptor->>'$type' IS DISTINCT FROM 'DockerSwarm' OR EXISTS (
           SELECT FROM swarmnodeprojections n WHERE n.platformid=p.id
           AND n.dockernodeid=p.platformdescriptor->>'nodeID' AND NOT n.isstale)) AS reachable
@@ -69,8 +70,8 @@
     WHERE o.kind='Platform' AND o.state='Online'
       AND (p.platformdescriptor->>'$type' IN ('Docker','DockerSwarm') OR p.platformdescriptor->>'hostUpdates' IS NOT NULL)
     UNION ALL
-    -- Keep missing or expired worker reports for Coverage, never as current findings.
-    SELECT p.id, r.hostupdates, b.lastheartbeatatutc + interval '2 minutes',
+    -- Missing or expired worker reports are monitoring gaps, never current findings.
+    SELECT p.id, n.dockernodeid, r.hostupdates, b.lastheartbeatatutc + interval '2 minutes',
            NOT n.isstale AND b.connectionstatus='Connected' AND b.protocolversion=$9
            AND b.lastheartbeatatutc>now()-interval '2 minutes'
            AND NOT r.isstale AND r.lastsuccessfulreconciliationat IS NOT NULL
@@ -86,6 +87,11 @@
         least(heartbeat_expiry,least((report->>'queriedAt')::timestamptz,(report->>'refreshedAt')::timestamptz) + interval '6 hours') AS expires,
         heartbeat_expiry, (report->>'checking')::boolean AS checking,
         CASE WHEN reachable IS NOT TRUE THEN 'Swarm node unavailable'
+             -- PackageKit may publish an empty snapshot while its first query runs.
+             -- Keep explicit failures and a lost connection after success as warnings.
+             WHEN report->>'queriedAt' IS NULL AND (report->>'unavailable')::boolean IS NOT TRUE AND NOT EXISTS (
+                 SELECT FROM hostupdatealertstates h WHERE h.platformid=host_reports.id AND h.nodeid=host_reports.node_id
+             ) THEN 'No host check recorded'
              WHEN (report->>'unavailable')::boolean IS NOT FALSE OR report->>'queriedAt' IS NULL
                OR report->>'refreshedAt' IS NULL THEN 'Host checks unavailable'
              WHEN least((report->>'queriedAt')::timestamptz,(report->>'refreshedAt')::timestamptz)<=now()-interval '6 hours'
@@ -155,12 +161,19 @@
     SELECT 'BackupPolicy',id,1,4,'Backup overdue',NULL,due,NULL,NULL,NULL,NULL
     FROM schedules WHERE expires<=now()
     UNION ALL
-    SELECT kind,id,4,0,'Unprotected storage',NULL,NULL,NULL,NULL,NULL,NULL
-    FROM workload_owners WHERE (kind='Deployment' AND id=ANY($12::uuid[]))
+    -- Priority 6 is reserved for setup reminders. A tag filter must not
+    -- make a configured instance look empty. These owners already require
+    -- global backup policy visibility and complete inventory.
+    SELECT kind,id,CASE WHEN configured THEN 4 ELSE 6 END,0,
+           CASE WHEN configured THEN 'Unprotected storage' ELSE 'No backup policies' END,NULL,NULL,NULL,NULL,NULL,NULL
+    FROM workload_owners CROSS JOIN (
+        SELECT EXISTS (SELECT FROM backuppolicies WHERE archivedat IS NULL) AS configured
+    ) backup_setup
+    WHERE (kind='Deployment' AND id=ANY($12::uuid[]))
         OR (kind='Stack' AND id=ANY($13::uuid[]))
         OR (kind='SwarmService' AND id=ANY($14::uuid[]))
     UNION ALL
-    SELECT 'Platform',id,5,0,gap,NULL,checked,NULL,NULL,NULL,NULL
+    SELECT 'Platform',id,CASE WHEN gap='No host check recorded' THEN 6 ELSE 5 END,0,gap,NULL,checked,NULL,NULL,NULL,NULL
     FROM host_checks WHERE gap IS NOT NULL
     UNION ALL
     SELECT kind,id,5,1,'Security check '||lower(state),NULL,observedat,NULL,NULL,NULL,NULL
@@ -171,7 +184,7 @@
     SELECT 'Platform',id,2,0,'Host security updates',NULL,checked,pending::text,NULL,NULL,NULL
     FROM host_security
     UNION ALL
-    SELECT kind,id,2,CASE WHEN state='Current' THEN 0 ELSE 1 END,
+    SELECT kind,id,CASE WHEN state='Current' THEN 2 ELSE 5 END,CASE WHEN state='Current' THEN 0 ELSE 1 END,
            CASE WHEN state='Current' THEN 'Policy findings' ELSE 'Security check unverified' END,NULL,
            CASE WHEN state='Current' THEN observedat ELSE lastattemptat END,NULL,NULL,NULL,NULL
     FROM security_checks WHERE (state='Current' AND has_findings) OR state='Unverified'
@@ -198,13 +211,16 @@
     SELECT DISTINCT ON (kind,id) kind,id,priority,rank,at FROM reasons ORDER BY kind,id,priority,rank,at NULLS LAST,target
 ), classified AS (
     SELECT kind,id,bool_or(priority<2) AS problem,bool_or(priority=2) AS security,bool_or(priority=3) AS update,
-        bool_or(priority=4 OR code LIKE 'Backup %') AS backup,
-        bool_or(priority=5 OR code IN ('Offline','Security check unverified')) AS gap
+        bool_or(priority=4 OR code LIKE 'Backup %' OR code='No backup policies') AS backup,
+        bool_or(priority IN (2,5) OR code='No host check recorded') AS security_member
     FROM reasons GROUP BY kind,id
 ), page AS (
-    SELECT f.* FROM first_reason f JOIN classified c USING(kind,id)
-    WHERE $4='All' OR ($4='Problems' AND c.problem) OR ($4='Security' AND c.security) OR ($4='Updates' AND c.update)
-       OR ($4='Backups' AND c.backup) OR ($4='Coverage' AND c.gap)
+    -- Keep confirmed findings ahead of gaps on every Security page, even
+    -- when an unrelated problem is a resource's highest priority reason.
+    SELECT f.kind,f.id,CASE WHEN $4='Security' AND c.security THEN -1 ELSE f.priority END AS priority,f.rank,f.at
+    FROM first_reason f JOIN classified c USING(kind,id)
+    WHERE $4='All' OR ($4='Problems' AND c.problem) OR ($4='Security' AND c.security_member)
+       OR ($4='Updates' AND c.update) OR ($4='Backups' AND c.backup)
     ORDER BY priority,rank,at NULLS LAST,kind,id LIMIT $5 OFFSET $6
 ), preview_reasons AS (
     SELECT DISTINCT ON (r.kind,r.id,r.code,r.service,r.image) r.*,
@@ -294,7 +310,7 @@ SELECT jsonb_build_object('states','[]'::jsonb,'alerts',0,
                           FROM attention_deadline WHERE valid_until IS NOT NULL),
     'canConfigureSecurity',EXISTS(SELECT FROM configurable),
     'securityPlatformId',(SELECT min(id::text) FROM configurable HAVING count(*)=1),
-    'backups',count(*) FILTER(WHERE backup),'coverage',count(*) FILTER(WHERE gap),
+    'backups',count(*) FILTER(WHERE backup),'securityTotal',count(*) FILTER(WHERE security_member),
     'total',count(*),'problems',count(*) FILTER(WHERE problem),'updates',count(*) FILTER(WHERE update),
     'rows',coalesce((SELECT jsonb_agg(to_jsonb(d)-'priority'-'rank'-'at' ORDER BY priority,rank,at NULLS LAST,kind,id) FROM detail d),'[]'))
 FROM classified

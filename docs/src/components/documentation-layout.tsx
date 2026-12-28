@@ -4,10 +4,9 @@ import { DocsLayout, type DocsLayoutProps } from 'fumadocs-ui/layouts/docs';
 import type { MainItemType } from 'fumadocs-ui/layouts/shared';
 import { ThemeSwitch } from 'fumadocs-ui/layouts/shared/slots/theme-switch';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { appName, docsAssetUrl } from '@/lib/shared';
+import { DocsTitle } from '@/lib/layout.shared';
 import { AnalyticsPreferences } from '@/components/analytics/analytics';
 
 export function DocumentationLayout({ children, ...props }: DocsLayoutProps) {
@@ -61,9 +60,8 @@ export function DocumentationLayout({ children, ...props }: DocsLayoutProps) {
   return (
     <div className="min-w-0 w-full">
       <header className="sticky top-0 z-50 flex min-h-16 flex-wrap items-center justify-between gap-4 border-b border-fd-border bg-fd-background px-4 py-3 sm:px-6">
-        <Link href="/" className="flex items-center gap-2 font-semibold">
-          <Image src={docsAssetUrl('/logo.svg')} alt="" width={24} height={24} aria-hidden="true" />
-          {appName} Docs
+        <Link href="/">
+          <DocsTitle />
         </Link>
         <nav aria-label="API reference navigation" className="flex flex-wrap items-center gap-4">
           <Link href="/" className="flex items-center gap-2 text-sm text-fd-muted-foreground hover:text-fd-foreground">

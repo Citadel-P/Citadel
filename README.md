@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/public/logo.svg" alt="" width="72" height="72">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/logo-dark.svg">
+    <img src="docs/public/logo.svg" alt="" width="72" height="72">
+  </picture>
 </p>
 
 <h1 align="center">Citadel</h1>

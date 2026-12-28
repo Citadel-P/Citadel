@@ -1,4 +1,4 @@
-import LogoIcon from '@/assets/logo.svg?react';
+import { CitadelLogo } from '@/components/custom/citadel-logo';
 
 /**
  * Full-page screen shown while Citadel checks setup and the session, before any page can render.
@@ -11,7 +11,7 @@ export function AppLoadingScreen({ label = 'Loading Citadel…' }: { label?: str
       aria-live="polite"
       className="flex min-h-svh w-full flex-col items-center justify-center gap-5 bg-muted/20 px-4 motion-safe:animate-delayed-fade-in">
       <div className="flex items-center gap-2.5">
-        <LogoIcon aria-hidden="true" className="size-8 shrink-0" />
+        <CitadelLogo className="size-8 shrink-0" />
         <span className="text-xl font-semibold tracking-tight">Citadel</span>
       </div>
       <span className="flex items-center gap-2 text-xs text-muted-foreground">

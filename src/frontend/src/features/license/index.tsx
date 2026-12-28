@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, ChevronDown, Lock } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { LicenseStatus, type LicenseView } from '@/api/generated/api.types';
-import LogoIcon from '@/assets/logo.svg?react';
+import { CitadelLogo } from '@/components/custom/citadel-logo';
 import { AppContent } from '@/components/custom/app-content';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import { OverviewCard, OverviewRow } from '@/components/custom/overview-card';
@@ -95,7 +95,7 @@ function Edition({ license, coreVersion }: { license: LicenseView; coreVersion?:
   return (
     <OverviewCard title="Current edition">
       <div className="flex items-center gap-3 py-(--surface-padding)">
-        <LogoIcon className="size-10 shrink-0" />
+        <CitadelLogo className="size-10 shrink-0" />
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-medium wrap-anywhere">Citadel {license.effectiveEdition}</h3>

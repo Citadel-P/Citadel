@@ -206,7 +206,6 @@ pub(super) async fn read(
                     AttentionTab::Security => "Security",
                     AttentionTab::Updates => "Updates",
                     AttentionTab::Backups => "Backups",
-                    AttentionTab::Coverage => "Coverage",
                 })
                 .bind(f.limit)
                 .bind(f.offset)

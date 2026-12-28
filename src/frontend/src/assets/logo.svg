@@ -1,19 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Citadel">
   <defs>
-    <linearGradient id="citadel-fortress" x1="19" y1="15" x2="45" y2="50" gradientUnits="userSpaceOnUse">
-      <stop stop-color="var(--primary, #168BFF)" />
-      <stop offset="1" stop-color="color-mix(in srgb, var(--primary, #168BFF) 72%, #001B44)" />
-    </linearGradient>
+    <linearGradient id="citadel-l-0" x1="0" y1="1" x2="0.2" y2="0"><stop stop-color="#14258C"/><stop offset="1" stop-color="#233BDB"/></linearGradient>
+    <linearGradient id="citadel-l-1" x1="0" y1="0.7" x2="1" y2="0.2"><stop stop-color="#1761FF"/><stop offset="1" stop-color="#239CFF"/></linearGradient>
+    <linearGradient id="citadel-l-2" x1="0" y1="0.55" x2="1" y2="0.4"><stop stop-color="#243DE7"/><stop offset="1" stop-color="#1365FC"/></linearGradient>
+    <linearGradient id="citadel-l-3" x1="0" y1="0.5" x2="1" y2="0.5"><stop stop-color="#68E9FF"/><stop offset="1" stop-color="#30B8FF"/></linearGradient>
+    <linearGradient id="citadel-l-4" x1="1" y1="0" x2="0" y2="1"><stop stop-color="#2B9FFF"/><stop offset="1" stop-color="#126DF9"/></linearGradient>
+    <linearGradient id="citadel-l-5" x1="0" y1="0" x2="0.4" y2="1"><stop stop-color="#215BFF"/><stop offset="1" stop-color="#1B32C9"/></linearGradient>
   </defs>
-
-  <path fill="#0B2A66" d="M32 2 59 15v34L32 62 5 49V15L32 2Z" />
-  <path fill="#F8FAFC" d="m32 6.5 23 11v29l-23 11-23-11v-29l23-11Z" />
-  <path fill="#0B2A66" d="m9 43 23 11.5L55 43v4.5L32 59 9 47.5V43Z" />
-
-  <path
-    fill="url(#citadel-fortress)"
-    d="M13 39V18h3v-4h4v4h3v-4h4v4h2v11h2v-3h4v3h2V18h3v-4h4v4h3v-4h4v4h3v21L32 50 13 39Z"
-  />
-  <path fill="#F8FAFC" d="M17 32v-5a2 2 0 0 1 4 0v5h-4Zm26 0v-5a2 2 0 0 1 4 0v5h-4Z" />
-  <path fill="#F8FAFC" d="M28 47.7V42a4 4 0 0 1 8 0v5.7l-4 2.3-4-2.3Z" />
+  <path fill="url(#citadel-l-0)" d="M4 17.55L18 25.55V39.45L5.2 46.35L4 46.45Z"/>
+  <path fill="url(#citadel-l-1)" d="M4 18.55L4 17.55Q4 16 5.346 15.231L16.654 8.769Q18 8 18 9.55L18 13.45Q18 15 19.346 14.231L23.654 11.769Q25 11 25 9.45L25 5.55Q25 4 26.346 3.231L30.654 0.769Q32 0 33.346 0.769L37.654 3.231Q39 4 39 5.55L39 9.45Q39 11 40.346 11.769L44.654 14.231Q46 15 46 13.45L46 9.55Q46 8 47.346 8.769L58.654 15.231Q60 16 60 17.55L60 21.736Q60 23.286 58.654 24.055L52.846 27.374Q51.5 28.143 50.154 27.374L33.346 17.769Q32 17 30.654 17.769L19.346 24.231Q18 25 18 26.55Z"/>
+  <path fill="url(#citadel-l-2)" d="M18 38.45L18 39.45Q18 41 19.346 41.769L30.654 48.231Q32 49 33.346 48.231L50.154 38.626Q51.5 37.857 52.846 38.626L58.654 41.945Q60 42.714 60 44.264L60 46.45Q60 48 58.654 48.769L33.346 63.231Q32 64 30.654 63.231L5.346 48.769Q4 48 4 46.45Z"/>
+  <path fill="url(#citadel-l-5)" d="M23.25 28.82L23.962 27.593L32.8 32.6V42.5L32.712 42.593Q32 43 31.288 42.593L23.962 38.407Q23.25 38 23.25 37.18Z"/>
+  <path fill="url(#citadel-l-4)" d="M32 32.3L40.038 27.593L40.75 28.82V37.18Q40.75 38 40.038 38.407L32.712 42.593Q32.356 42.797 32 42.797Z"/>
+  <path fill="url(#citadel-l-3)" d="M32 33.82 23.25 28.82Q23.25 28 23.962 27.593L31.288 23.407Q32 23 32.712 23.407L40.038 27.593Q40.75 28 40.75 28.82Z"/>
 </svg>

@@ -154,6 +154,8 @@ async fn dashboard_visibility_revisions_and_defaults_follow_the_viewer() {
     assert_eq!(example["canDelete"], false);
     let example_id = example["id"].as_str().unwrap();
     let example_path = format!("dashboards/{example_id}");
+    sqlx::query(r#"UPDATE dashboards SET configuration=jsonb_set(configuration,'{widgets,1,settings,tab}','"Coverage"') WHERE id=$1"#)
+        .bind(Uuid::parse_str(example_id).unwrap()).execute(&pool).await.unwrap();
     let saved_example = call(
         &community,
         &admin,
@@ -166,6 +168,10 @@ async fn dashboard_visibility_revisions_and_defaults_follow_the_viewer() {
     assert_eq!(saved_example["summary"]["canEdit"], true);
     assert_eq!(saved_example["summary"]["canDelete"], true);
     let mut example_configuration = saved_example["configuration"].clone();
+    assert_eq!(
+        example_configuration["widgets"][1]["settings"]["tab"],
+        "Security"
+    );
     let kinds: Vec<_> = example_configuration["widgets"]
         .as_array()
         .unwrap()
@@ -1086,7 +1092,7 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
                 assert_eq!(result["problems"], 1);
                 assert_eq!(result["updates"], 1);
                 let pending = if viewer.is_administrator() { size } else { 1 };
-                assert_eq!(result["coverage"], pending);
+                assert_eq!(result["securityTotal"], pending);
                 assert_eq!(result["total"], pending);
                 assert_eq!(result["rows"][0]["reasons"].as_array().unwrap().len(), 3);
                 assert_eq!(
@@ -1136,7 +1142,7 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
     assert_eq!(result["total"], 1);
     assert_eq!(result["problems"], 0);
     assert_eq!(result["updates"], 0);
-    assert_eq!(result["coverage"], 1);
+    assert_eq!(result["securityTotal"], 1);
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('fixture.actor',$1,true),set_config('fixture.platform',$2,true),set_config('fixture.deployment',$3,true)").bind(admin.actor_id.value().to_string()).bind(platform.to_string()).bind(problem.to_string()).execute(&mut *tx).await.unwrap();
     sqlx::raw_sql(include_str!("fixtures/dashboard_attention.sql"))
@@ -1147,7 +1153,8 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
     let get =
         |path: &'static str| call(&app, &admin, Method::GET, path, Value::Null, StatusCode::OK);
     let all = get("dashboards/fleet?read=Attention").await;
-    assert_eq!(all["coverage"], 1);
+    // Platform outages are listed under Problems.
+    assert_eq!(all["securityTotal"], 0);
     assert_eq!(all["backups"], 1);
     assert_eq!(
         (&all["total"], &all["problems"], &all["updates"]),
@@ -1474,7 +1481,7 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         .unwrap();
     let pending = get(security).await;
     assert_eq!(pending["securityState"], "Pending");
-    assert_eq!(pending["coverage"], 2);
+    assert_eq!(pending["securityTotal"], 2);
     assert_eq!(pending["security"], 0);
     sqlx::query("UPDATE workloadsecuritychecks c SET outcome='Complete',revision=p.policyrevision,acknowledged=c.generation,
         observedat=now(),completedat=now(),validuntil=now()+interval '30 min',findings=ARRAY['First','Second']
@@ -1484,8 +1491,8 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     let all = get("dashboards/fleet?read=Attention").await;
     assert_eq!(all["total"], 2);
     assert_eq!(all["problems"], 1);
-    assert_eq!(all["security"], 2);
-    assert_eq!(all["coverage"], 1);
+    assert_eq!(all["security"], 1);
+    assert_eq!(all["securityTotal"], 2);
     assert_eq!(all["updates"], 1);
     let page = get("dashboards/fleet?read=Attention&tab=Security&limit=1&offset=1").await;
     assert_eq!(page["rows"][0]["id"], json!(stack));
@@ -1503,10 +1510,9 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         get("dashboards/fleet?read=Attention&tab=Security&tags=missing").await["security"],
         0
     );
-    assert_eq!(
-        get("dashboards/fleet?read=Attention&tab=Security&kinds=Stack").await["security"],
-        1
-    );
+    let unverified = get("dashboards/fleet?read=Attention&tab=Security&kinds=Stack").await;
+    assert_eq!(unverified["security"], 0);
+    assert_eq!(unverified["securityTotal"], 1);
     sqlx::query("UPDATE workloadsecuritychecks SET validuntil=now() WHERE id=$1")
         .bind(deployment)
         .execute(&pool)
@@ -1514,14 +1520,16 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         .unwrap();
     let stale = limited().await;
     assert_eq!(stale["securityState"], "Incomplete");
-    assert_eq!(stale["coverage"], 1);
+    assert_eq!(stale["securityTotal"], 1);
     assert!(stale["securityValidUntil"].is_null());
-    assert_eq!(stale["rows"], json!([]));
+    assert_eq!(stale["security"], 0);
+    assert_eq!(stale["rows"][0]["id"], json!(deployment));
+    assert!(stale["rows"].to_string().contains("Security check stale"));
     sqlx::query("UPDATE workloadsecuritychecks SET findings='{}',validuntil=now()+interval '30 min' WHERE id=$1")
         .bind(deployment).execute(&pool).await.unwrap();
     let clean = limited().await;
     assert_eq!(clean["securityState"], "Checked");
-    assert_eq!(clean["coverage"], 0);
+    assert_eq!(clean["securityTotal"], 0);
     assert_eq!(clean["security"], 0);
     // A clean workload is insufficient when the host result is stale, unavailable
     // or unclassified. The host can also expire before a clean workload does.
@@ -1536,7 +1544,7 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     update_host(host.clone()).await.unwrap();
     let host_clean = limited().await;
     assert_eq!(host_clean["securityState"], "Checked");
-    assert_eq!(host_clean["coverage"], 0);
+    assert_eq!(host_clean["securityTotal"], 0);
     let host_expiry =
         chrono::DateTime::parse_from_rfc3339(host_clean["securityValidUntil"].as_str().unwrap())
             .unwrap();
@@ -1554,7 +1562,7 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         update_host(report).await.unwrap();
         let incomplete = limited().await;
         assert_eq!(incomplete["securityState"], "Incomplete", "{field}");
-        assert_eq!(incomplete["coverage"], 1);
+        assert_eq!(incomplete["securityTotal"], 1);
         assert_eq!(incomplete["security"], 0);
         assert_eq!(
             get("dashboards/fleet?read=Attention&kinds=Deployment").await["securityState"],
@@ -1604,7 +1612,8 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
         .unwrap();
     let incomplete = get("dashboards/fleet?read=Attention&tab=Security&limit=1&offset=1").await;
     assert_eq!(incomplete["securityState"], "Incomplete");
-    assert_eq!(incomplete["rows"], json!([]));
+    assert_eq!(incomplete["rows"][0]["id"], json!(expired));
+    assert_eq!(incomplete["securityTotal"], 2);
     assert_eq!(incomplete["security"], 1);
     assert_eq!(
         incomplete["securityValidUntil"],
@@ -1612,16 +1621,18 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     );
     // Adding pending workloads must preserve the finding and its deadline
     // when the scope grows from three workloads to 32 and then 33.
-    let mut finding = get(security).await;
-    assert_eq!(finding["coverage"], 1);
+    let preview = "dashboards/fleet?read=Attention&tab=Security&limit=1";
+    let mut finding = get(preview).await;
+    assert_eq!(finding["rows"][0]["id"], json!(deployment));
+    assert_eq!(finding["securityTotal"], 2);
     for (first, last) in [(1, 29), (30, 30)] {
         sqlx::query("INSERT INTO deployments(id,createdbyactorid,name,platformid,spec,status)
             SELECT gen_random_uuid(),$1,'Pending check '||n,$2,'{}','Running' FROM generate_series($3::int,$4::int) n")
             .bind(admin.actor_id.value()).bind(platform).bind(first).bind(last)
             .execute(&pool).await.unwrap();
-        finding["coverage"] = json!(1 + last);
+        finding["securityTotal"] = json!(2 + last);
         finding["total"] = json!(2 + last);
-        assert_eq!(get(security).await, finding);
+        assert_eq!(get(preview).await, finding);
     }
     sqlx::query("UPDATE workloadsecuritychecks SET findings='{}' WHERE id=$1")
         .bind(deployment)
@@ -1655,8 +1666,10 @@ async fn attention_tracks_current_security_checks_for_visible_workloads() {
     .await
     .unwrap();
     let mixed = get(security).await;
-    assert_eq!(mixed["security"], 1);
-    assert_eq!(mixed["rows"][0]["id"], json!(service));
-    assert_eq!(mixed["rows"][0]["reasons"][0]["findings"], json!([]));
+    assert_eq!(mixed["security"], 0);
+    assert_eq!(mixed["securityTotal"], 2);
+    let rows = mixed["rows"].as_array().unwrap();
+    let worker = rows.iter().find(|row| row["id"] == json!(service)).unwrap();
+    assert_eq!(worker["reasons"][0]["findings"], json!([]));
     assert_eq!(limited().await["securityState"], "Disabled");
 }
