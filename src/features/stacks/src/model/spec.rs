@@ -239,6 +239,9 @@ pub enum StackSpec {
             skip_serializing_if = "Option::is_none"
         )]
         source_problem: Option<String>,
+        // Live inventory observation, never part of a saved release.
+        #[serde(rename = "needsContainerReview", default, skip_serializing)]
+        needs_container_review: bool,
         #[serde(
             default,
             rename = "changedFiles",

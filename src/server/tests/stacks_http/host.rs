@@ -2,6 +2,14 @@ use super::*;
 use citadel_stacks::host::{HostFile, HostRequest, HostSnapshot};
 
 pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, StackError> {
+    let new_input = sequence == 42
+        && matches!(
+            &request,
+            HostRequest::Read {
+                approved: Some(_),
+                ..
+            }
+        );
     let (mut host, project, known) = match request {
         HostRequest::Hint { project } if project.is_empty() => {
             return Ok(HostSnapshot {
@@ -31,6 +39,7 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
     }
     Ok(HostSnapshot {
         selection: host,
+        problem: new_input.then(|| "New input requires administrator review.".into()),
         project,
         services: vec!["web".into()],
         revision,
@@ -100,6 +109,74 @@ pub(super) async fn verify(
     let created = post("/api/v1/stacks", create.clone()).await;
     assert!(!created.to_string().contains("secret-marker"));
     let id = created["id"].as_str().unwrap();
+    assert_eq!(created["spec"]["needsContainerReview"], false);
+    let replacement = Uuid::now_v7();
+    sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,updated,controlstate)
+        VALUES($1,1,'replacement','image','web',$2,'[]','host-fixture','Running',1,'Idle')")
+        .bind(replacement).bind(platform).execute(pool).await.unwrap();
+    let review = response_json(
+        request(
+            app,
+            Method::GET,
+            &format!("/api/v1/stacks/{id}"),
+            Some(admin.clone()),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(review["spec"]["needsContainerReview"], true);
+    assert!(review["spec"]["sourceProblem"].is_null());
+    runtime.host_disk.store(42, Ordering::Relaxed);
+    let members = json!({"stackId":id,"action":"Members","rowVersion":review["rowVersion"]});
+    let blocked = post(&path, members.clone()).await;
+    assert_eq!(
+        blocked["problem"],
+        "New input requires administrator review."
+    );
+    let mut preview_members = members;
+    preview_members["action"] = json!("PreviewMembers");
+    let denied = request(
+        app,
+        Method::POST,
+        &path,
+        Some(platform_reader.clone()),
+        Some(preview_members.clone()),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let preview = post(&path, preview_members.clone()).await;
+    assert_eq!(preview["containers"], json!(["web"]));
+    assert_eq!(preview["files"][0]["path"], "compose.yaml");
+    assert!(!preview.to_string().contains("secret-marker"));
+    preview_members["revision"] = preview["revision"].clone();
+    runtime.host_disk.store(43, Ordering::Relaxed);
+    let stale = request(
+        app,
+        Method::POST,
+        &path,
+        Some(admin.clone()),
+        Some(preview_members.clone()),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    runtime.host_disk.store(42, Ordering::Relaxed);
+    post(&path, preview_members).await;
+    assert_eq!(
+        sqlx::query_scalar::<_, Uuid>("SELECT stackid FROM containers WHERE id=$1")
+            .bind(replacement)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            .to_string(),
+        id
+    );
+    runtime.host_disk.store(0, Ordering::Relaxed);
+    sqlx::query("DELETE FROM containers WHERE id=$1")
+        .bind(replacement)
+        .execute(pool)
+        .await
+        .unwrap();
     let deletes = runtime.delete_calls.load(Ordering::Relaxed);
     let blocked = request(
         app,
@@ -166,6 +243,84 @@ pub(super) async fn verify(
         .iter()
         .find(|r| r["version"] == "1")
         .unwrap();
+    let compare = format!("/api/v1/stacks/{id}/releases/host-files");
+    let selection = json!({"platformId":platform, "releaseId":history["releases"][0]["id"], "baseReleaseId":release["id"]});
+    runtime.host_disk.store(42, Ordering::Relaxed);
+    let response = request(
+        app,
+        Method::POST,
+        &compare,
+        Some(admin.clone()),
+        Some(selection.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let files = response_json(response).await;
+    assert_eq!(files[0]["path"], "compose.yaml");
+    assert_eq!(files[0]["changed"], true);
+    assert!(files[0]["original"].as_str().unwrap().contains("nginx:v0"));
+    assert!(files[0]["content"].as_str().unwrap().contains("nginx:v1"));
+    let first = post(
+        &compare,
+        json!({"platformId":platform,"releaseId":release["id"],"path":"compose.yaml"}),
+    )
+    .await;
+    assert_eq!(first[0]["content"], files[0]["original"]);
+    assert!(first[0]["original"].is_null());
+    assert_eq!(first[0]["changed"], false);
+    use citadel_primitives::{ResourceType, SpecificPermission};
+    let reviewer = import_authorization::actor(pool, admin, false, Some(platform), false).await;
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES($1,$2,2,$3,$4,$5)")
+        .bind(Uuid::now_v7()).bind(reviewer.actor_id.value()).bind(Uuid::parse_str(id).unwrap())
+        .bind(ResourceType::Stack as i32)
+        .bind(SpecificPermission::Releases as i32 | SpecificPermission::ResourceBindings as i32)
+        .execute(pool).await.unwrap();
+    let allowed = request(
+        app,
+        Method::GET,
+        &format!("/api/v1/stacks/{id}/releases"),
+        Some(reviewer.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    let denied = request(
+        app,
+        Method::POST,
+        &compare,
+        Some(reviewer),
+        Some(selection.clone()),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let reveals: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stackfileaudit WHERE stackid=$1 AND action='Reveal' AND paths=ARRAY['compose.yaml']")
+        .bind(Uuid::parse_str(id).unwrap()).fetch_one(pool).await.unwrap();
+    assert_eq!(reveals, 2);
+    for (field, value) in [
+        ("releaseId", json!(Uuid::now_v7())),
+        ("baseReleaseId", json!(Uuid::now_v7())),
+        ("platformId", json!(Uuid::now_v7())),
+        ("path", json!("../other")),
+    ] {
+        let mut invalid = selection.clone();
+        invalid[field] = value;
+        let response = request(
+            app,
+            Method::POST,
+            &compare,
+            Some(admin.clone()),
+            Some(invalid),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{field}");
+    }
+    runtime.host_disk.store(1, Ordering::Relaxed);
     let rolled = post(
         "/api/v1/stacks/rollback",
         json!({"stackId":id,"releaseId":release["id"]}),
@@ -246,6 +401,37 @@ pub(super) async fn verify(
     assert_eq!(detach(admin, "host-fixture").await, StatusCode::NO_CONTENT);
     assert_eq!(runtime.delete_calls.load(Ordering::Relaxed), deletes);
     let relinked = post("/api/v1/stacks", create).await;
+    let relinked_id = Uuid::parse_str(relinked["id"].as_str().unwrap()).unwrap();
+    let docker_hub = "00000000-0000-0000-0000-000000000100";
+    let updated = request(
+        app,
+        Method::PATCH,
+        &format!("/api/v1/stacks/{relinked_id}"),
+        Some(admin.clone()),
+        Some(json!({"spec":{"registryId":docker_hub, "updateBehavior":"Notify"}})),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let activity: Value = sqlx::query_scalar(
+        "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackUpdated'",
+    )
+    .bind(relinked_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let old = &activity["OldStack"]["StackRelease"]["Spec"];
+    let new = &activity["NewStack"]["StackRelease"]["Spec"];
+    assert_eq!(
+        old,
+        &json!({
+            "$type":"Host", "RegistryId":null, "UpdateBehavior":"Disabled",
+            "DestroyBeforeDeploy":false, "BuildImageBindings":[]
+        })
+    );
+    let mut expected = old.clone();
+    expected["RegistryId"] = json!(docker_hub);
+    expected["UpdateBehavior"] = json!("Notify");
+    assert_eq!(new, &expected);
     let deleted = request(
         app,
         Method::DELETE,

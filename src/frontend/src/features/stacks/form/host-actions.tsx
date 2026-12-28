@@ -2,8 +2,8 @@ import { useState, useLayoutEffect, useEffectEvent } from 'react';
 import { toast } from 'sonner';
 import { useAtomValue } from 'jotai';
 import { useBlocker } from 'react-router';
-import { ListChecks, Rocket } from 'lucide-react';
-import { StackReleaseStatus, type StackView, type HostFilesView } from '@/api/generated/api.types';
+import { FileDiff, ListChecks, Rocket } from 'lucide-react';
+import { PlatformStatus, StackReleaseStatus, type StackView, type HostFilesView } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import {
   Dialog,
@@ -15,15 +15,20 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { WorkloadFileTabs } from '@/components/custom/workload-file-editor';
 import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useTaskSheet } from '@/lib/atoms';
+import { useFormDraftKey } from '@/lib/form-drafts';
 import { useMutate, useRead } from '@/lib/hooks';
 import { requestErrorMessage } from '@/lib/request-error';
 import { hasCapabilities, hasCapability } from '@/lib/resource-capabilities';
 import { firstDeployHint } from '@/lib/workload-apply';
 import { stackRedeployHint } from './actions';
 import { dirtyHostStack } from './host-state';
+import { HostFileDiff } from './host-editor';
+import type { StackSnapshot } from './hooks/useStackGroup';
 import { isFirstStackDeploy, isProcessing } from '../actions';
+import { hasStackUpdateAvailable } from '../update-status';
 
 function DraftGuard() {
   const blocker = useBlocker(true);
@@ -52,13 +57,62 @@ function DraftGuard() {
   );
 }
 
+const newInputProblem = 'New input requires administrator review.';
+
+function HostChangesAction({ stack, paths }: { stack: StackView; paths: string[] }) {
+  const [selected, setSelected] = useState<string>();
+  const { id, platformId, spec } = stack;
+  const scope = useFormDraftKey(id);
+  const { data, dataUpdatedAt } = useRead<'getStack', StackSnapshot>('getStack', { stackId: id }, { enabled: false });
+  if (!platformId || spec?.$type !== 'Host') return null;
+  const path = selected && paths.includes(selected) ? selected : paths[0];
+  return (
+    <>
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        className="h-6 gap-1 has-[>svg]:px-0"
+        onClick={() => setSelected(paths[0])}>
+        <FileDiff className="size-3.5" />
+        View changes
+      </Button>
+      <Dialog open={!!selected} onOpenChange={(open) => !open && setSelected(undefined)}>
+        <DialogContent scrollBody className="max-h-[90dvh] sm:max-w-[1200px]">
+          <DialogHeader>
+            <DialogTitle icon={FileDiff}>Pending host changes</DialogTitle>
+            <DialogDescription>{stack.name} · Original files may contain credentials.</DialogDescription>
+          </DialogHeader>
+          {selected && (
+            <div className="flex min-h-0 min-w-0 flex-col">
+              <WorkloadFileTabs
+                tabs={paths.map((name) => ({ name, icon: FileDiff, selected: name === path }))}
+                onSelect={(index) => setSelected(paths[index])}
+              />
+              <div className="min-h-36 overflow-auto p-3 text-sm">
+                <HostFileDiff
+                  key={JSON.stringify([scope, id, platformId, path, data?.hostFilesUpdatedAt ?? dataUpdatedAt])}
+                  stackId={id}
+                  platformId={platformId}
+                  path={path}
+                  applied={!!spec.applied}
+                />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 function hostApplyHint(stack: StackView, dirty: boolean) {
   if (
     dirty ||
     isProcessing(stack) ||
     stack.status === StackReleaseStatus.Applying ||
     !hasCapabilities(stack, ['canRead', 'canApply']) ||
-    (stack.spec?.$type === 'Host' && stack.spec.sourceProblem)
+    (stack.spec?.$type === 'Host' && (stack.spec.sourceProblem || stack.spec.needsContainerReview))
   )
     return;
   return isFirstStackDeploy(stack) ? firstDeployHint(stack) : stackRedeployHint(stack);
@@ -70,18 +124,46 @@ export function HostStatus({ stack }: { stack: StackView }) {
   if (spec?.$type !== 'Host') return null;
   const changed = spec.changedFiles ?? [];
   const hint = hostApplyHint(stack, dirty);
+  const reviewInputs = spec.sourceProblem === newInputProblem;
+  const showReview =
+    spec.needsContainerReview &&
+    (!spec.sourceProblem || reviewInputs) &&
+    stack.platformStatus !== PlatformStatus.Offline &&
+    !isProcessing(stack);
   return (
     <>
       {dirty && <DraftGuard />}
-      {spec.sourceProblem ? (
-        <AlertMessage type="warning" defaultExpanded title="Host files need attention">
+      {showReview && (
+        <AlertMessage
+          type="warning"
+          defaultExpanded
+          title="Compose containers changed"
+          action={<HostAction key={stack.id + stack.rowVersion} stack={stack} action="Members" />}>
+          {reviewInputs
+            ? 'An administrator must review the new file references and containers before deployment.'
+            : 'Citadel found containers it couldn’t verify for this project. An administrator must review them before deployment.'}
+        </AlertMessage>
+      )}
+      {spec.sourceProblem && !showReview ? (
+        <AlertMessage
+          type={reviewInputs ? 'warning' : 'error'}
+          defaultExpanded
+          title={reviewInputs ? 'Host files need review' : 'Host file error'}>
           {spec.sourceProblem}
         </AlertMessage>
       ) : (
         changed.length > 0 && (
           <AlertMessage type="warning" defaultExpanded title="Pending host changes">
-            <code className="break-all">{changed.join(', ')}</code> {changed.length === 1 ? 'differs' : 'differ'} from{' '}
-            {spec.applied ? 'the last deployment' : 'the initial files'}.{hint && ' ' + hint}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                <code className="break-all">{changed.join(', ')}</code> {changed.length === 1 ? 'differs' : 'differ'}{' '}
+                from {spec.applied ? 'the last deployment' : 'the initial files'}.{hint && ' ' + hint}
+              </span>
+              {stack.capabilities?.canRevealPrivateEnvFiles &&
+                hasCapabilities(stack, ['canWrite', 'canViewResourceBindings']) && (
+                  <HostChangesAction stack={stack} paths={changed} />
+                )}
+            </div>
           </AlertMessage>
         )
       )}
@@ -107,6 +189,7 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   const dirty = useAtomValue(dirtyHostStack) === stackId;
   const deploy = action === 'Read';
   const project = stack.spec?.projectName;
+  const requestAction = preview ? (deploy ? 'Preview' : 'PreviewMembers') : action;
   const permitted = deploy
     ? hasCapabilities(stack, ['canRead', 'canApply'])
     : admin && hasCapability(stack, 'canWrite');
@@ -115,10 +198,10 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
     return savePrivate({
       platformId,
       data: {
-        action: preview ? 'Preview' : action,
+        action: requestAction,
         stackId,
         rowVersion,
-        ...(preview && stack.spec?.$type === 'Host' && { host: stack.spec.host, project }),
+        ...(deploy && preview && stack.spec?.$type === 'Host' && { host: stack.spec.host, project }),
       },
       params: { signal },
     })
@@ -148,18 +231,30 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   if (open && (!permitted || (preview && !admin))) changeOpen(false);
   if (!platformId || !permitted) return null;
   const first = isFirstStackDeploy(stack);
-  const title = deploy ? (first ? 'Deploy' : 'Redeploy') : 'Review changes';
+  const title = deploy ? (first ? 'Deploy' : 'Redeploy') : 'Review containers';
   const reason = dirty
     ? 'Save or reset your file edits first.'
     : isProcessing(stack) || stack.status === StackReleaseStatus.Applying
       ? 'Wait for the current operation to finish.'
-      : undefined;
+      : deploy && stack.spec?.$type === 'Host' && stack.spec.needsContainerReview
+        ? 'Review the Compose containers before deploying.'
+        : undefined;
+  const pendingHint = deploy ? hostApplyHint(stack, dirty) : undefined;
+  const emphasized = pendingHint || (deploy && !first && !reason && hasStackUpdateAvailable(stack));
   function description() {
     if (error || review?.problem) return error || review?.problem;
     if (!review) return 'Checking the Docker host…';
     if (!deploy)
       return (
-        'Associate the verified Compose containers with this Stack without deploying. ' + review.containers.join(', ')
+        <>
+          Confirm that these containers belong to this Stack. No containers will be restarted or recreated.
+          <span className="mt-2 block font-mono break-all">{review.containers.join(', ')}</span>
+          {preview && (
+            <span className="mt-2 block break-all">
+              Referenced files · {review.files.map((file) => file.path).join(', ')}
+            </span>
+          )}
+        </>
       );
     if (preview) return 'Review inputs · ' + review.files.map((f) => f.path).join(', ');
     if (review.changedFiles.length) return 'Changed files · ' + review.changedFiles.join(', ');
@@ -167,15 +262,15 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   return (
     <ActionWithDialog
       title={title}
-      pendingHint={deploy ? hostApplyHint(stack, dirty) : undefined}
+      pendingHint={pendingHint}
       icon={deploy ? <Rocket /> : <ListChecks />}
       iconPosition="left"
       name={stack.name}
-      variant={deploy ? 'default' : 'outline'}
+      variant={emphasized ? 'default' : 'outline'}
       open={open}
       onOpenChange={changeOpen}
       additional={
-        admin && !preview && review?.problem === 'New input requires administrator review.' ? (
+        admin && !preview && review?.problem === newInputProblem ? (
           <Button
             type="button"
             variant="outline"
@@ -191,15 +286,18 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
       disabledReason={reason}
       description={description()}
       onClick={async () => {
+        if (!review?.revision || review.problem) return;
         if (deploy) {
-          if (!review?.revision) return;
           openSheet({
             kind: 'stack',
             payload: { id: stackId, name: stack.name, recreate: !first, hostRevision: review.revision },
           });
           return;
         }
-        await savePrivate({ platformId, data: { action, stackId, rowVersion, revision: review?.revision } });
+        await savePrivate({
+          platformId,
+          data: { action: requestAction, stackId, rowVersion, revision: review.revision },
+        });
         toast.success('Stack containers updated');
         reconcile([stackId]);
       }}

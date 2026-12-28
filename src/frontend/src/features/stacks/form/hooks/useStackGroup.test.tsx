@@ -203,6 +203,7 @@ describe('useStackGroup recovery', () => {
     const pulse = 'motion-safe:animate-pending-action';
     await waitFor(() => expect(fake.listenerCount('StackInfoUpdated')).toBe(1));
     expect(button()).not.toHaveClass(pulse);
+    expect(button()).toHaveAttribute('data-variant', 'outline');
     const changed = { ...host, hasPendingDesiredChanges: true, spec: { ...spec, changedFiles: ['compose.yaml'] } };
     const snapshot = () =>
       queryClient.getQueryState<{ hostFilesUpdatedAt?: number }>(['getStack', { stackId: host.id }]);
@@ -219,26 +220,43 @@ describe('useStackGroup recovery', () => {
       'compose.yaml differs from the last deployment. Redeploy to apply the changes.',
     );
     expect(button()).toHaveClass(pulse);
+    expect(button()).toHaveAttribute('data-variant', 'default');
     act(() => fake.emit('StackInfoUpdated', { ...changed, platformStatus: PlatformStatus.Offline }, 'update'));
     await waitFor(() => expect(button()).not.toHaveClass(pulse));
+    expect(button()).toHaveAttribute('data-variant', 'outline');
     expect(screen.queryByText(/Redeploy to apply/)).not.toBeInTheDocument();
     act(() => fake.emit('StackInfoUpdated', changed, 'update'));
     await waitFor(() => expect(button()).toHaveClass(pulse));
     act(() => fake.emit('StackInfoUpdated', host, 'update'));
     await waitFor(() => expect(notice).not.toBeInTheDocument());
     expect(button()).not.toHaveClass(pulse);
+    expect(button()).toHaveAttribute('data-variant', 'outline');
+    act(() => fake.emit('StackInfoUpdated', { ...host, spec: { ...spec, needsContainerReview: true } }, 'update'));
+    const review = await screen.findByText('Compose containers changed');
+    expect(screen.queryByRole('button', { name: 'Review containers' })).toBeNull();
+    expect(button()).toBeDisabled();
+    act(() => fake.emit('StackInfoUpdated', host, 'update'));
+    await waitFor(() => expect(review).not.toBeInTheDocument());
+    expect(button()).toBeEnabled();
     act(() => fake.emit('StackInfoUpdated', { ...changed, rowVersion: 1 }, 'update'));
     expect(screen.queryByText('Pending host changes')).not.toBeInTheDocument();
   });
 
-  it('keeps Redeploy pulsing across a failed redeployment and a saved edit until full success', async () => {
+  it.each([StackSource.WebEditor, StackSource.Host])('clears %s emphasis after success', async (stackSource) => {
     const fake = new FakeRealtimeConnection();
-    const failed = createStack({ status: StackReleaseStatus.Failed, hasPendingDesiredChanges: true });
+    const failed = createStack({ stackSource, status: StackReleaseStatus.Failed, hasPendingDesiredChanges: true });
     server.use(http.get('http://localhost/api/v1/stacks/:id', () => HttpResponse.json(failed)));
-    const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+    const Actions = StackFormComponents.EditForm!.Header.PrimaryAction!;
     function Redeploy() {
       const { stack } = useStackGroup(failed.id);
-      return stack && <Actions resource={stack} />;
+      return (
+        stack && (
+          <>
+            <output>{stack.status}</output>
+            <Actions resource={stack} />
+          </>
+        )
+      );
     }
     const { user } = renderCitadel(<Redeploy />, {
       groups: {
@@ -249,10 +267,12 @@ describe('useStackGroup recovery', () => {
     const button = () => screen.getByRole('button', { name: 'Redeploy' });
     const pulse = 'motion-safe:animate-pending-action';
     await waitFor(() => expect(button()).toHaveClass(pulse));
+    expect(button()).toHaveAttribute('data-variant', 'default');
     await waitFor(() => expect(fake.listenerCount('StackInfoUpdated')).toBe(1));
 
     const edited = { ...failed, rowVersion: 2, status: StackReleaseStatus.Degraded };
     act(() => fake.emit('StackInfoUpdated', edited, 'update'));
+    await screen.findByText(StackReleaseStatus.Degraded);
     await user.hover(button());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Redeploy to apply the saved stack configuration');
     await user.unhover(button());
@@ -268,6 +288,7 @@ describe('useStackGroup recovery', () => {
     await waitFor(() => expect(button()).toHaveClass(pulse));
     act(() => fake.emit('StackInfoUpdated', { ...healthy, rowVersion: 5, hasPendingDesiredChanges: false }, 'update'));
     await waitFor(() => expect(button()).not.toHaveClass(pulse));
+    expect(button()).toHaveAttribute('data-variant', 'outline');
     act(() => fake.emit('StackInfoUpdated', edited, 'update'));
     expect(button()).not.toHaveClass(pulse);
   });

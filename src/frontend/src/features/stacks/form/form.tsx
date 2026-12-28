@@ -11,8 +11,7 @@ import {
   validateDiscoveredPathList,
   validateGitDiscoveredPathItem,
   GitBranchField,
-  GitSourceStateHint,
-  GitDiscoveredPathsField,
+  GitPathDiscovery,
 } from './git-source-fields';
 import { useAtomValue } from 'jotai';
 import { dirtyHostStack } from './host-state';
@@ -60,6 +59,7 @@ import {
   type FieldChange,
   defineField,
   defineGroupField,
+  defineRowField,
   defineSection,
   FieldInput,
   ItemSelector,
@@ -70,6 +70,7 @@ import type { StackSnapshot } from './hooks/useStackGroup';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
+import type { editor as Monaco } from 'monaco-editor';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Switch } from '@/components/ui/switch';
@@ -519,7 +520,10 @@ export const StackForm = ({
     currentGitRepository && stackView?.source?.gitRepositoryId === currentGitRepository.id
       ? getDeployedStackCommit(stackView)
       : undefined;
-  const synchronizedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
+  const selectedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
+  const synchronizedCommit = validateCommitSha(selectedCommit) ? undefined : selectedCommit;
+  const [composePathsEditor, setComposePathsEditor] = useState<Monaco.IStandaloneCodeEditor>();
+  const [envPathsEditor, setEnvPathsEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const canDiscoverGitPaths = currentStackSource === StackSource.Git && !!currentGitRepoId && !!currentGitBranch;
   const {
     data: gitComposeDiscoveryData,
@@ -891,201 +895,219 @@ export const StackForm = ({
                   navigation: { icon: CitadelIcons.GitRepository },
                   label: 'Git Stack',
                   title: 'Git Stack',
-                  description:
-                    'Select a repository branch and the Compose files that define this stack. Use one stack per Compose project in a monorepo.',
                   items: [
-                    defineField<StackInput, 'spec.gitRepoId'>({
-                      key: 'spec.gitRepoId',
-                      label: 'Git Repository',
-                      required: true,
-                      inlineDescription: true,
-                      description: 'Repository that contains the Compose project for this stack.',
-                      validate: (v) => (!v ? 'Git repository is required' : null),
-                      render: (value, set) => (
-                        <div className="flex w-full max-w-lg items-center gap-2">
-                          <ResourceSelectorField
-                            sourceType={LookupResourceType.Stack}
-                            targetType={LookupResourceType.GitRepository}
-                            sourceResourceId={id}
-                            selected={value}
-                            onSelect={(v: { id: string } | undefined) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...(prev.spec as any),
-                                  $type: 'Git',
-                                  gitRepoId: v?.id ?? '',
-                                  branch: undefined,
-                                } as any,
-                              }))
-                            }
-                            placeholder="Select Git Repository"
-                            className="max-w-none flex-1"
-                          />
-                          <GitRepositoryBrowseAction
-                            resource={currentGitRepository}
-                            title="Browse"
-                            branch={currentGitBranch}
-                            commitSha={currentPinnedCommit}
-                            loading={isGitRepositoryLoading}
-                            className="flex-none"
-                            disabledReason={
-                              currentGitRepoId
-                                ? 'The selected repository is unavailable.'
-                                : 'Select a repository to browse.'
-                            }
-                          />
-                        </div>
-                      ),
+                    defineRowField<StackInput>({
+                      id: 'git_repository_branch',
+                      fields: [
+                        defineField<StackInput, 'spec.gitRepoId'>({
+                          key: 'spec.gitRepoId',
+                          label: 'Git Repository',
+                          required: true,
+                          validate: (v) => (!v ? 'Git repository is required' : null),
+                          render: (value, set) => (
+                            <div className="flex w-full max-w-lg items-center gap-2">
+                              <ResourceSelectorField
+                                sourceType={LookupResourceType.Stack}
+                                targetType={LookupResourceType.GitRepository}
+                                sourceResourceId={id}
+                                selected={value}
+                                onSelect={(v: { id: string } | undefined) =>
+                                  set((prev) => ({
+                                    spec: {
+                                      ...(prev.spec as any),
+                                      $type: 'Git',
+                                      gitRepoId: v?.id ?? '',
+                                      branch: undefined,
+                                    } as any,
+                                  }))
+                                }
+                                placeholder="Select Git Repository"
+                                className="max-w-none flex-1"
+                              />
+                              <GitRepositoryBrowseAction
+                                resource={currentGitRepository}
+                                title="Browse"
+                                branch={currentGitBranch}
+                                commitSha={currentPinnedCommit}
+                                loading={isGitRepositoryLoading}
+                                className="flex-none"
+                                disabledReason={
+                                  currentGitRepoId
+                                    ? 'The selected repository is unavailable.'
+                                    : 'Select a repository to browse.'
+                                }
+                              />
+                            </div>
+                          ),
+                        }),
+                        defineField<StackInput, 'spec.branch'>({
+                          key: 'spec.branch',
+                          label: 'Branch',
+                          required: true,
+                          validate: (v) => (!v ? 'Branch is required' : null),
+                          render: (value, set) => (
+                            <GitBranchField
+                              repoId={currentGitRepoId}
+                              value={value}
+                              refs={gitRefs}
+                              disabled={disabled}
+                              onChange={(v) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'Git',
+                                    branch: v,
+                                  } as any,
+                                }))
+                              }
+                            />
+                          ),
+                        }),
+                      ],
                     }),
-                    defineField<StackInput, 'spec.branch'>({
-                      key: 'spec.branch',
-                      label: 'Branch',
-                      required: true,
-                      description:
-                        'Branch to fetch, discover paths from, and track for updates. Required even when a commit pin is set.',
-                      validate: (v) => (!v ? 'Branch is required' : null),
+                    defineField<StackInput, 'spec.commitSha'>({
+                      key: 'spec.commitSha',
+                      label: 'Pin Commit SHA',
+                      inlineDescription: true,
+                      description: currentPinnedCommit
+                        ? 'Clear the pin to resume branch updates and push webhooks.'
+                        : 'Pauses branch updates and push webhooks.',
+                      validate: validateCommitSha,
                       render: (value, set) => (
-                        <GitBranchField
-                          repoId={currentGitRepoId}
+                        <FieldInput
                           value={value}
-                          refs={gitRefs}
-                          disabled={disabled}
                           onChange={(v) =>
                             set((prev) => ({
                               spec: {
                                 ...(prev.spec as any),
                                 $type: 'Git',
-                                branch: v,
+                                commitSha: v || null,
                               } as any,
                             }))
                           }
+                          placeholder="Optional full commit SHA"
                         />
                       ),
                     }),
-                    defineField<StackInput, 'spec.commitSha'>({
-                      key: 'spec.commitSha',
-                      label: 'Pin Commit SHA',
-                      description:
-                        'Enter a full commit SHA to stay on that revision. Clear it to resume branch updates and Git push webhooks.',
-                      validate: validateCommitSha,
-                      render: (value, set) => (
-                        <div className="flex flex-col gap-2">
-                          <FieldInput
-                            value={value}
-                            onChange={(v) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...(prev.spec as any),
-                                  $type: 'Git',
-                                  commitSha: v || null,
-                                } as any,
-                              }))
-                            }
-                            placeholder="Optional commit SHA"
-                          />
-                          {value ? (
-                            <p className="text-xs text-muted-foreground">
-                              This stack will reapply this commit until the pin is removed or changed.
-                            </p>
-                          ) : null}
-                          <GitSourceStateHint
-                            currentCommitSha={deployedCommit}
-                            latestCommitSha={selectedBranchRef?.resolvedCommitSha}
-                            pinnedCommitSha={currentPinnedCommit}
-                          />
-                        </div>
-                      ),
-                    }),
-                    defineField<StackInput, 'spec.composePaths'>({
-                      key: 'spec.composePaths',
-                      label: 'Compose Paths',
-                      required: true,
-                      description:
-                        'Compose files relative to the repository root. Order matters: base file first, overrides after.',
-                      validate: (v) =>
-                        validateGitPathList(v, { required: true, requireFile: true }) ??
-                        validateDiscoveredPathList(
-                          v,
-                          discoveredComposePaths,
-                          gitComposeDiscoveryReady,
-                          'compose files',
-                        ),
-                      hideValidationMessage: true,
-                      render: (value, set) => (
-                        <GitDiscoveredPathsField
-                          canDiscover={canDiscoverGitPaths}
-                          discoveredPaths={discoveredComposePaths}
-                          discoveryReady={gitComposeDiscoveryReady}
-                          discovering={isDiscoveringGitPaths}
-                          discoveryError={gitComposeDiscoveryError}
-                          title="Discover compose paths"
-                          unavailableMessage="Select a repository and branch first."
-                          emptyMessage="No compose files were found on this branch."
-                          helperText="# compose.yml"
-                          requiredMessage="At least one path is required."
-                          completionItemDetail="Discovered compose file"
-                          validateItem={validateGitDiscoveredPathItem({
-                            requireFile: true,
-                            discoveredPaths: discoveredComposePaths,
-                            discoveryReady: gitComposeDiscoveryReady,
-                            label: 'compose files',
-                          })}
-                          disabled={disabled}
-                          value={value}
-                          onRefresh={refreshGitComposeDiscovery}
-                          onChange={(v: string[] | undefined) =>
-                            set((prev) => ({
-                              spec: {
-                                ...(prev.spec as any),
-                                $type: 'Git',
-                                composePaths: (v ?? []).map(normalizeGitPath).filter(Boolean),
-                              } as any,
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<StackInput, 'spec.composeEnvFilesFromRepo'>({
-                      key: 'spec.composeEnvFilesFromRepo',
-                      label: 'Compose Env Files',
-                      description:
-                        'Optional env files from the Git snapshot, passed to Docker Compose before Citadel-generated variables. Values from the Variables tab override duplicate keys.',
-                      validate: (v) =>
-                        validateGitPathList(v, { requireFile: true }) ??
-                        validateDiscoveredPathList(v, discoveredEnvFilePaths, gitComposeDiscoveryReady, 'env files'),
-                      hideValidationMessage: true,
-                      render: (value, set) => (
-                        <GitDiscoveredPathsField
-                          canDiscover={canDiscoverGitPaths}
-                          discoveredPaths={discoveredEnvFilePaths}
-                          discoveryReady={gitComposeDiscoveryReady}
-                          discovering={isDiscoveringGitPaths}
-                          discoveryError={gitComposeDiscoveryError}
-                          title="Discover env files"
-                          unavailableMessage="Select a repository and branch first."
-                          emptyMessage="No env files were found on this branch."
-                          value={value ?? (original.spec as any)?.additionalEnvFileFromRepo}
-                          helperText="# .env"
-                          completionItemDetail="Discovered env file"
-                          validateItem={validateGitDiscoveredPathItem({
-                            requireFile: true,
-                            discoveredPaths: discoveredEnvFilePaths,
-                            discoveryReady: gitComposeDiscoveryReady,
-                            label: 'env files',
-                          })}
-                          disabled={disabled}
-                          onRefresh={refreshGitComposeDiscovery}
-                          onChange={(v: string[] | undefined) =>
-                            set((prev) => ({
-                              spec: {
-                                ...(prev.spec as any),
-                                $type: 'Git',
-                                composeEnvFilesFromRepo: (v ?? []).map(normalizeGitPath).filter(Boolean),
-                              } as any,
-                            }))
-                          }
-                        />
-                      ),
+                    defineRowField<StackInput>({
+                      id: 'git_files',
+                      fields: [
+                        defineField<StackInput, 'spec.composePaths'>({
+                          key: 'spec.composePaths',
+                          label: 'Compose Paths',
+                          required: true,
+                          labelSuffix: (
+                            <GitPathDiscovery
+                              canDiscover={canDiscoverGitPaths}
+                              editor={composePathsEditor}
+                              discoveredPaths={discoveredComposePaths}
+                              discoveryReady={gitComposeDiscoveryReady}
+                              discovering={isDiscoveringGitPaths}
+                              discoveryError={gitComposeDiscoveryError}
+                              title="Discover Compose paths"
+                              emptyMessage="No Compose files found on this branch."
+                              disabled={disabled}
+                              onRefresh={refreshGitComposeDiscovery}
+                            />
+                          ),
+                          description: 'Paths from the repository root, one per line. List overrides last.',
+                          validate: (v) =>
+                            validateGitPathList(v, { required: true, requireFile: true }) ??
+                            validateDiscoveredPathList(
+                              v,
+                              discoveredComposePaths,
+                              gitComposeDiscoveryReady,
+                              'compose files',
+                            ),
+                          render: (value, set) => (
+                            <MonacoToArrayEditor
+                              className={formEditorClass}
+                              minHeight={68}
+                              language="string_list"
+                              unique
+                              duplicateMessage={duplicatePathMessage}
+                              helperText="# compose.yml"
+                              value={value}
+                              onEditor={setComposePathsEditor}
+                              completionItems={discoveredComposePaths}
+                              completionItemDetail="Discovered compose file"
+                              validateItem={validateGitDiscoveredPathItem({
+                                requireFile: true,
+                                discoveredPaths: discoveredComposePaths,
+                                discoveryReady: gitComposeDiscoveryReady,
+                                label: 'compose files',
+                              })}
+                              readOnly={disabled}
+                              onChange={(v: string[] | undefined) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'Git',
+                                    composePaths: (v ?? []).map(normalizeGitPath).filter(Boolean),
+                                  } as any,
+                                }))
+                              }
+                            />
+                          ),
+                        }),
+                        defineField<StackInput, 'spec.composeEnvFilesFromRepo'>({
+                          key: 'spec.composeEnvFilesFromRepo',
+                          label: 'Compose Env Files',
+                          labelSuffix: (
+                            <GitPathDiscovery
+                              canDiscover={canDiscoverGitPaths}
+                              editor={envPathsEditor}
+                              discoveredPaths={discoveredEnvFilePaths}
+                              discoveryReady={gitComposeDiscoveryReady}
+                              discovering={isDiscoveringGitPaths}
+                              discoveryError={gitComposeDiscoveryError}
+                              title="Discover environment files"
+                              emptyMessage="No environment files found on this branch."
+                              disabled={disabled}
+                              onRefresh={refreshGitComposeDiscovery}
+                            />
+                          ),
+                          description: 'Optional. Private project files and Bindings take precedence.',
+                          validate: (v) =>
+                            validateGitPathList(v, { requireFile: true }) ??
+                            validateDiscoveredPathList(
+                              v,
+                              discoveredEnvFilePaths,
+                              gitComposeDiscoveryReady,
+                              'env files',
+                            ),
+                          render: (value, set) => (
+                            <MonacoToArrayEditor
+                              className={formEditorClass}
+                              minHeight={68}
+                              language="string_list"
+                              unique
+                              duplicateMessage={duplicatePathMessage}
+                              helperText="# .env"
+                              value={value ?? (original.spec as any)?.additionalEnvFileFromRepo}
+                              onEditor={setEnvPathsEditor}
+                              completionItems={discoveredEnvFilePaths}
+                              completionItemDetail="Discovered env file"
+                              validateItem={validateGitDiscoveredPathItem({
+                                requireFile: true,
+                                discoveredPaths: discoveredEnvFilePaths,
+                                discoveryReady: gitComposeDiscoveryReady,
+                                label: 'env files',
+                              })}
+                              readOnly={disabled}
+                              onChange={(v: string[] | undefined) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'Git',
+                                    composeEnvFilesFromRepo: (v ?? []).map(normalizeGitPath).filter(Boolean),
+                                  } as any,
+                                }))
+                              }
+                            />
+                          ),
+                        }),
+                      ],
                     }),
                   ],
                 }),
@@ -1095,43 +1117,36 @@ export const StackForm = ({
                   ignoreFormDisabled: true,
                   dirtyKey: 'files',
                   label: 'Files',
-                  inlineDescription: true,
-                  description: 'Private attachments are staged after the selected Git env files.',
                   render: (_, set) => (
                     <div className="space-y-3">
-                      {!isComposeImport && currentGitRepository && (
+                      {!isComposeImport && currentGitRepository && deployedCommit && (
                         <div className="flex flex-wrap items-center gap-2 text-sm">
-                          <span>Source files</span>
-                          {deployedCommit && (
-                            <GitRepositoryBrowseAction
-                              resource={currentGitRepository}
-                              branch={currentGitBranch}
-                              commitSha={deployedCommit}
-                              title={'Deployed · ' + shortSha(deployedCommit)}
-                            />
-                          )}
-                          {synchronizedCommit && (
-                            <GitRepositoryBrowseAction
-                              resource={currentGitRepository}
-                              branch={currentGitBranch}
-                              commitSha={synchronizedCommit}
-                              title={
-                                (currentPinnedCommit ? 'Pinned' : deployedCommit ? 'Latest' : 'Synchronized source') +
-                                ' · ' +
-                                shortSha(synchronizedCommit)
-                              }
-                            />
-                          )}
-                          {deployedCommit && synchronizedCommit && deployedCommit !== synchronizedCommit && (
-                            <GitRepositoryCompareAction
-                              repositoryId={currentGitRepository.id}
-                              repositoryName={currentGitRepository.name}
-                              baseCommitSha={deployedCommit}
-                              headCommitSha={synchronizedCommit}
-                            />
-                          )}
-                          {synchronizedCommit && (
-                            <code className="break-all text-xs text-muted-foreground">{synchronizedCommit}</code>
+                          <span className="text-muted-foreground max-sm:basis-full">Source files</span>
+                          <GitRepositoryBrowseAction
+                            resource={currentGitRepository}
+                            branch={currentGitBranch}
+                            commitSha={deployedCommit}
+                            title={'Deployed · ' + shortSha(deployedCommit)}
+                            className="max-w-none flex-none"
+                          />
+                          {synchronizedCommit && synchronizedCommit !== deployedCommit && (
+                            <>
+                              <GitRepositoryBrowseAction
+                                resource={currentGitRepository}
+                                branch={currentGitBranch}
+                                commitSha={synchronizedCommit}
+                                title={
+                                  (currentPinnedCommit ? 'Pinned' : 'Latest') + ' · ' + shortSha(synchronizedCommit)
+                                }
+                                className="max-w-none flex-none"
+                              />
+                              <GitRepositoryCompareAction
+                                repositoryId={currentGitRepository.id}
+                                repositoryName={currentGitRepository.name}
+                                baseCommitSha={deployedCommit}
+                                headCommitSha={synchronizedCommit}
+                              />
+                            </>
                           )}
                         </div>
                       )}
@@ -1265,10 +1280,10 @@ export const StackForm = ({
                   key: 'spec.updateBehavior',
                   navigation: { icon: CitadelIcons.Updates, enabled: updatesEnabled },
                   label: 'Auto Update',
-                  inlineDescription: currentStackSource !== StackSource.Git,
+                  inlineDescription: true,
                   description:
                     currentStackSource === StackSource.Git
-                      ? 'Choose how to handle changes to the tracked Git source. Git stacks do not check image tags.'
+                      ? 'Choose how to handle Git and image updates.'
                       : 'Choose how to handle newer registry images for this stack.',
                   render: (value, set) => {
                     return (
@@ -1360,14 +1375,11 @@ export const StackForm = ({
                         navigation: { icon: FolderGit2 },
                         label: 'Git Source Paths',
                         title: 'Git Source Paths',
-                        description:
-                          'Advanced path controls for monorepos. Defaults work for most stacks when compose files live beside their assets.',
                         items: [
                           defineField<StackInput, 'spec.workingDirectory'>({
                             key: 'spec.workingDirectory',
                             label: 'Working Directory',
-                            description:
-                              'Repository path used as the Docker Compose project directory. Defaults to the first compose file folder.',
+                            description: 'Defaults to the folder containing the first Compose file.',
                             validate: (v) => validateGitPath(v),
                             render: (value, set) => (
                               <FieldInput
@@ -1389,7 +1401,7 @@ export const StackForm = ({
                             key: 'spec.watchPaths',
                             label: 'Watch Paths',
                             description:
-                              'Optional paths used to decide whether a commit affects this stack. Leave empty to watch the working directory, compose files, and repo env files.',
+                              'By default, Citadel watches the working directory, Compose files and Git env files.',
                             validate: (v) => validateGitPathList(v),
                             hideValidationMessage: true,
                             render: (value, set) => (
@@ -1485,6 +1497,8 @@ export const StackForm = ({
       formUpdate.driftPolicy,
       importing,
       canDiscoverGitPaths,
+      composePathsEditor,
+      envPathsEditor,
       discoveredComposePaths,
       discoveredEnvFilePaths,
       gitComposeDiscoveryReady,
@@ -1498,7 +1512,6 @@ export const StackForm = ({
       automatedOperationsEnabled,
       licensedUpdateBehaviors,
       operationalGuardrailsEnabled,
-      selectedBranchRef?.resolvedCommitSha,
       deployedCommit,
       synchronizedCommit,
       effectiveConfigurationNames,
@@ -1613,7 +1626,7 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
-      {original.filesPending && !bindingNotice && (
+      {original.filesPending && !isHost && !bindingNotice && (
         <AlertMessage type="info" title="File changes pending">
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>

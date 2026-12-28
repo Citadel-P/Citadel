@@ -207,6 +207,7 @@ impl From<citadel_stacks::StackSpec> for StackSpecSchema {
                 common,
                 update_behavior,
                 snapshot: _,
+                needs_container_review: _,
             } => Self::Host {
                 host,
                 revision,

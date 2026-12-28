@@ -273,7 +273,7 @@ describe('Stack Compose import configuration', () => {
 
     expect(screen.getByRole('button', { name: 'Webhook setting' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Drift setting' })).toBeDisabled();
-    expect(screen.getByText(/Choose how to handle changes to the tracked Git source/i)).toBeInTheDocument();
+    expect(screen.getByText(/Choose how to handle Git and image updates/i)).toBeInTheDocument();
   });
 
   it('offers the compact repository browser action', async () => {

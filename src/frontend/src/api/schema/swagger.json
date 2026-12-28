@@ -28628,6 +28628,68 @@
         ],
         "type": "string"
       },
+      "StackReleaseFileView": {
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "original": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "role",
+          "changed"
+        ],
+        "type": "object"
+      },
+      "StackReleaseFilesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "baseReleaseId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platformId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "releaseId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platformId",
+          "releaseId"
+        ],
+        "type": "object"
+      },
       "StackReleaseSource": {
         "properties": {
           "branch": {
@@ -29168,6 +29230,9 @@
                   },
                   "host": {
                     "$ref": "#/components/schemas/HostSelection"
+                  },
+                  "needsContainerReview": {
+                    "type": "boolean"
                   },
                   "revision": {
                     "type": "string"
@@ -83359,6 +83424,139 @@
         ],
         "x-citadel-principal": "actor",
         "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/stacks/{stackId}/releases/host-files": {
+      "post": {
+        "operationId": "compareStackReleaseFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "stackId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StackReleaseFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StackReleaseFileView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Release files with text for the selected path"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Compare a private Host file from deployed Stack releases",
+        "tags": [
+          "Stacks"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
         "x-citadel-setup-exempt": false
       }
     },

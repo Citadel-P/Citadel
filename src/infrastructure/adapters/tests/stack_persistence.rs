@@ -3961,6 +3961,7 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         services: vec![],
         applied: false,
         source_problem: None,
+        needs_container_review: false,
         changed_files: vec![],
         update_behavior: StackUpdateBehavior::Disabled,
         common: StackSpecCommon {
@@ -4222,6 +4223,18 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         container_names: vec![],
         services: vec![],
     };
+    let needs_review = async || {
+        let view = store.get_authorized(actor, true, id).await.unwrap();
+        matches!(
+            &view.spec,
+            Some(StackSpec::Host {
+                needs_container_review: true,
+                source_problem: None,
+                ..
+            })
+        )
+    };
+    assert!(needs_review().await);
     assert!(scheduled().await.is_err());
     assert!(
         store
@@ -4252,6 +4265,7 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         .refresh_host_members(actor, true, id, observed.row_version, membership.clone())
         .await
         .unwrap();
+    assert!(!needs_review().await);
     assert!(matches!(
         store.claim_apply(actor, true, id, None, None).await,
         Err(citadel_stacks::StackError::Validation(_))

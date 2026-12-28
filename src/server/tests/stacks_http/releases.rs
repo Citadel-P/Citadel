@@ -7,6 +7,7 @@ pub(super) async fn verify(
     platform_id: Uuid,
     runtime: &CompletingStackRuntime,
 ) {
+    Box::pin(verify_update_activity(app, pool, admin, platform_id)).await;
     let created = json_request(app, admin, Method::POST, "/api/v1/stacks", Some(json!({
         "name":format!("release-history-{}", Uuid::now_v7()),
         "platformId":platform_id, "stackSource":"WebEditor",
@@ -150,6 +151,61 @@ pub(super) async fn verify(
     )
     .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+async fn verify_update_activity(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    platform: Uuid,
+) {
+    let repo = Uuid::now_v7();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/activity.git','Idle')")
+        .bind(repo).bind(admin.actor_id.value()).bind(repo.to_string()).execute(pool).await.unwrap();
+    let docker_hub = "00000000-0000-0000-0000-000000000100";
+    let mut ids = Vec::new();
+    for spec in [
+        json!({"$type":"WebEditor","composeFile":compose("initial"),"updateBehavior":"Disabled"}),
+        json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":"Disabled"}),
+    ] {
+        let created = json_request(app,admin,Method::POST,"/api/v1/stacks",Some(json!({
+            "name":format!("activity-{}",Uuid::now_v7()),"platformId":platform,"stackSource":spec["$type"],"spec":spec
+        }))).await;
+        let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+        ids.push(id);
+        json_request(
+            app,
+            admin,
+            Method::PATCH,
+            &format!("/api/v1/stacks/{id}"),
+            Some(json!({"spec":{"registryId":docker_hub,"updateBehavior":"Notify"}})),
+        )
+        .await;
+        let event: Value = sqlx::query_scalar(
+            "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackUpdated'",
+        ).bind(id).fetch_one(pool).await.unwrap();
+        let mut expected = event["OldStack"]["StackRelease"]["Spec"].clone();
+        assert_eq!(expected["$type"], spec["$type"]);
+        assert_eq!(expected["UpdateBehavior"], "Disabled");
+        assert!(expected["RegistryId"].is_null());
+        expected["RegistryId"] = json!(docker_hub);
+        expected["UpdateBehavior"] = json!("Notify");
+        assert_eq!(event["NewStack"]["StackRelease"]["Spec"], expected);
+    }
+    let deleted = request(
+        app,
+        Method::DELETE,
+        "/api/v1/stacks",
+        Some(admin.clone()),
+        Some(json!(ids)),
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    sqlx::query("DELETE FROM gitrepositories WHERE id=$1")
+        .bind(repo)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 fn compose(tag: &str) -> String {

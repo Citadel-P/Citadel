@@ -791,14 +791,20 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </div>
   ),
 
-  StackUpdated: (info) => (
-    <MonacoDiff
-      original={stripStackReleaseSource(info.oldStack)}
-      modified={stripStackReleaseSource(info.newStack)}
-      format="yaml"
-      title="Configuration changes"
-    />
-  ),
+  StackUpdated: (info) => {
+    const original = stackUpdateSettings(info.oldStack);
+    const modified = stackUpdateSettings(info.newStack);
+    if (original === modified && info.oldStack?.stackSource === 'Host') {
+      return (
+        <p className="text-sm text-muted-foreground">
+          This activity contains no details about which Host settings changed.
+        </p>
+      );
+    }
+    return (
+      <MonacoDiff original={original} modified={modified} format="text" language="yaml" title="Configuration changes" />
+    );
+  },
 
   StackApplied: (info, activity) => {
     const containerIds = info.result.containerIds ?? [];
@@ -1323,6 +1329,14 @@ function formatWebhookReason(reason: string | null | undefined) {
     default:
       return reason;
   }
+}
+
+function stackUpdateSettings(stack: StackActivitySnapshot | null | undefined) {
+  if (!stack?.stackRelease) return serializeData(stack, 'yaml', { sortKeys: true });
+  // The event already identifies the editor. Older snapshots can put different
+  // actors in the two release records even though the release never changed.
+  const { source: _source, createdByActorId: _actor, ...release } = stack.stackRelease;
+  return serializeData({ ...stack, stackRelease: release }, 'yaml', { sortKeys: true });
 }
 
 function stripStackReleaseSource(

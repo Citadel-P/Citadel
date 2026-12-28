@@ -10,6 +10,8 @@ pub enum StackSpecView {
         revision: String,
         #[serde(rename = "sourceProblem", default)]
         source_problem: Option<String>,
+        #[serde(rename = "needsContainerReview", default)]
+        needs_container_review: bool,
         #[serde(rename = "changedFiles", default)]
         changed_files: Vec<String>,
         #[serde(default)]
@@ -74,6 +76,7 @@ impl From<citadel_stacks::StackSpec> for StackSpecView {
                 host,
                 revision,
                 source_problem,
+                needs_container_review,
                 changed_files,
                 applied,
                 services,
@@ -84,6 +87,7 @@ impl From<citadel_stacks::StackSpec> for StackSpecView {
                 host,
                 revision,
                 source_problem,
+                needs_container_review,
                 changed_files,
                 applied,
                 services,

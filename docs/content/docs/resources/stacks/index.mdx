@@ -130,9 +130,18 @@ error alone does not mean the Stack operation failed; check its status and histo
 ## Releases
 
 After the first successful full deployment, **Releases** shows the deployed
-version first with a green **Current** badge. Use **Preview Config** to compare
-the saved Stack settings with that deployment. Editing a draft leaves the
-deployed snapshot unchanged.
+version first with a green **Current** badge. Open **Preview Config** to
+compare deployments. The selected release is always on the right.
+
+- Select **Current** to see what changed since the previous successful release.
+- Select an older release to compare it with the current deployment on the left.
+- If a deployment failed and no release is marked **Current**, the preview
+  compares your selection with the most recent other successful release.
+- With only one release, the preview shows a read-only snapshot.
+
+Unsaved edits and saved drafts stay out of the comparison. For Git, the
+configuration includes the recorded commit. For [Host files](/resources/stacks/host-files),
+users with private file access can also compare the stored file text.
 
 **Rollback** is available only for previous healthy versions. After a successful
 rollback, the restored configuration appears as a new current version.

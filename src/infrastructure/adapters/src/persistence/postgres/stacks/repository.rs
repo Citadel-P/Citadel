@@ -25,6 +25,15 @@ impl PostgresStackRepository {
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn release_files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        query: citadel_stacks::host::ReleaseFilesQuery,
+    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::host::ReleaseFile>, StackError>> {
+        Box::pin(host::release_files(self, actor, administrator, id, query))
+    }
     fn host_reference(
         &self,
         id: Uuid,

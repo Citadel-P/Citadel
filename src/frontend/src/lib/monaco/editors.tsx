@@ -511,7 +511,7 @@ export const MonacoEditor = ({
 
 export interface MonacoToArrayEditorProps extends Pick<
   MonacoEditorProps,
-  'readOnly' | 'completionMode' | 'minHeight' | 'className' | 'options'
+  'readOnly' | 'completionMode' | 'minHeight' | 'className' | 'options' | 'onEditor'
 > {
   renderFooter?: (text: string, editor?: monaco.editor.IStandaloneCodeEditor) => React.ReactNode;
   value?: string[];
@@ -539,6 +539,7 @@ export const MonacoToArrayEditor = ({
   completionItems,
   completionItemDetail,
   onChange,
+  onEditor,
   renderFooter,
   ...editorProps
 }: MonacoToArrayEditorProps) => {
@@ -650,7 +651,10 @@ export const MonacoToArrayEditor = ({
     <>
       <MonacoEditor
         {...editorProps}
-        onEditor={renderFooter ? setEditor : undefined}
+        onEditor={(instance) => {
+          if (renderFooter) setEditor(instance);
+          onEditor?.(instance);
+        }}
         language={language}
         value={raw}
         diagnostics={diagnostics}
@@ -894,6 +898,8 @@ export function MonacoDiff({
         options={{
           automaticLayout: true,
           renderSideBySide: layout === 'side-by-side',
+          // Indentation and trailing spaces can change YAML and environment values.
+          ignoreTrimWhitespace: format !== 'text',
           wordWrap: mobile ? 'on' : 'off',
           scrollBeyondLastLine: false,
           minimap: { enabled: false },

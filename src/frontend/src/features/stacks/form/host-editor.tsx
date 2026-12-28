@@ -1,8 +1,9 @@
-import { useState, useId, useRef, useLayoutEffect, useEffectEvent, useMemo } from 'react';
+import { useState, useId, useRef, useLayoutEffect, useEffect, useEffectEvent, useMemo } from 'react';
 import { useSetAtom } from 'jotai';
 import type { editor as Monaco } from 'monaco-editor';
 import { FileCode2, FileText, LockKeyhole } from 'lucide-react';
 import type { HostFilesRequest, HostFilesView, LookupResourceInfo } from '@/api/generated/api.types';
+import { StateBadge } from '@/components/custom/state-badge';
 import {
   FileEditorPane,
   FileEditorToolbar,
@@ -13,7 +14,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { composeVariables } from '@/lib/compose-files';
-import { bindingEditorClass } from '@/lib/file-bindings';
+import { bindingEditorClass, highlightBindings } from '@/lib/file-bindings';
 import { useDraftUnloadWarning } from '@/lib/form-drafts';
 import { useMutate } from '@/lib/hooks';
 import { MonacoEditor, MonacoDiff } from '@/lib/monaco';
@@ -42,30 +43,58 @@ function tabs(files: File[]) {
   return [...paths.values()];
 }
 
-// A config, comment or command may contain a literal secret. Do not rely on
-// variable-name heuristics. Show changed lines until the reader opts in.
-function maskedLines(value: string, counterpart: string) {
-  const lines = counterpart.split('\n');
-  return value
-    .split('\n')
-    .map((line, i) => (line === lines[i] ? '••••' : '•••• (changed)'))
-    .join('\n');
+function fileLanguage(file: File) {
+  return file.role === 'compose' ? 'yaml' : isEnvironment(file) ? 'key_value' : languageFor(file.path);
 }
 
-function FileDiff({ before, after, title }: { before: string; after: string; title: string }) {
-  const [show, setShow] = useState(false);
+// Mount only for the selected file. Replacing the component on a host change
+// discards the old text before the next private read starts.
+export function HostFileDiff({
+  platformId,
+  stackId,
+  path,
+  applied,
+}: {
+  platformId: string;
+  stackId: string;
+  path: string;
+  applied: boolean;
+}) {
+  const { savePrivate } = useMutate('hostStackFiles', { meta: { suppressErrorToast: true } });
+  const [file, setFile] = useState<File>();
+  const [error, setError] = useState('');
+  const load = useEffectEvent((signal: AbortSignal) =>
+    savePrivate({ platformId, data: { action: 'Read', stackId, path }, params: { signal } })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        const current = tabs(data.files).find((f) => f.path === path);
+        if (data.problem) setError(data.problem);
+        else if (!data.changedFiles.includes(path)) setError('This file no longer differs from the saved version.');
+        else if (!current || protectedRole(current) || (current.original == null && current.content == null))
+          setError('No text comparison is available for this file.');
+        else if (current.role === 'configs' && current.original == null)
+          setError('Citadel does not store previous contents of host-mounted configuration files.');
+        else setFile(current);
+      })
+      .catch((e) => {
+        if (!signal.aborted) setError(requestErrorMessage(e));
+      }),
+  );
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, []);
+  if (error) return <p role="alert">{error}</p>;
+  if (!file) return <p role="status">Loading changes…</p>;
   return (
-    <>
-      <Button type="button" size="sm" variant="outline" onClick={() => setShow(!show)}>
-        {show ? 'Hide values' : 'Show original text'}
-      </Button>
-      <MonacoDiff
-        title={title}
-        format="text"
-        original={show ? before : maskedLines(before, before)}
-        modified={show ? after : maskedLines(after, before)}
-      />
-    </>
+    <MonacoDiff
+      title={applied ? 'Last deployed → Current host file' : 'Initial files → Current host file'}
+      format="text"
+      language={fileLanguage(file)}
+      original={file.original ?? ''}
+      modified={file.content ?? ''}
+    />
   );
 }
 
@@ -105,7 +134,7 @@ export function HostEditor({
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<Monaco.IStandaloneCodeEditor>();
-  const [compare, setCompare] = useState<'draft' | 'disk'>();
+  const [compare, setCompare] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
   const [outcome, setOutcome] = useState('');
@@ -138,16 +167,17 @@ export function HostEditor({
       : !protectedRole(active) && (active.present || changes.includes(active.path))
         ? path
         : undefined;
-  const references = useMemo(() => {
+  const variables = useMemo(() => {
     if (!active || active.role !== 'compose' || text == null) return;
     const project = files
       .filter((f) => f.present && f.role === 'project')
       .map((f) => ({ path: f.path, project: true }));
-    return {
-      rows: composeVariables(text, project, [], lookup).sources,
-      missingHint: 'Check project environment files and Stack bindings before deploying.',
-    };
+    return composeVariables(text, project, [], lookup);
   }, [active, text, files, lookup]);
+  useEffect(() => {
+    if (!variables || compare || !editor?.getModel()) return;
+    return highlightBindings(editor, variables.highlights, true);
+  }, [editor, variables, compare]);
 
   function failed(e: unknown) {
     if (!canShowCachedResource(e)) {
@@ -155,7 +185,7 @@ export function HostEditor({
       setSnapshot(undefined);
       setDenied(true);
       onInvalidPreview?.(requestErrorMessage(e));
-      setCompare(undefined);
+      setCompare(false);
     }
     setError(requestErrorMessage(e));
   }
@@ -242,7 +272,7 @@ export function HostEditor({
           .filter(Boolean)
           .join(' · '),
       );
-      setCompare(undefined);
+      setCompare(false);
     } catch (e) {
       if (!canShowCachedResource(e)) failed(e);
       else setOutcome(requestErrorMessage(e) + ' Check these files before retrying · ' + [...drafts.keys()].join(', '));
@@ -255,7 +285,7 @@ export function HostEditor({
   function reset() {
     if (dirty && !window.confirm('Discard all unsaved file edits and reload from the Docker host?')) return;
     setDrafts(new Map());
-    setCompare(undefined);
+    setCompare(false);
     setOutcome('');
     setDenied(false);
     setReload((n) => n + 1);
@@ -282,23 +312,6 @@ export function HostEditor({
           {outcome}
         </p>
       )}
-      {canView && changes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <strong>Changed files</strong>
-          {changes.join(', ')}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setSelected(changes.find((p) => files.some((f) => f.path === p)) ?? '');
-              setCompare('disk');
-              setReload((v) => v + 1);
-            }}>
-            View changes
-          </Button>
-        </div>
-      )}
       {!canView && <p>Private file access is required to open these files.</p>}
       {active && (
         <div className="overflow-hidden rounded-md border">
@@ -308,11 +321,18 @@ export function HostEditor({
               icon: f.role === 'compose' ? FileCode2 : isEnvironment(f) ? LockKeyhole : FileText,
               selected: active === f,
               dirty: drafts.has(f.path),
-              hint: !f.present ? 'Missing' : undefined,
+              hint: !f.present ? 'Missing' : changes.includes(f.path) ? 'Changed on host' : undefined,
+              status: changes.includes(f.path) && (
+                <StateBadge
+                  tone="warning"
+                  value={drafts.has(f.path) ? 'Changed · Unsaved' : 'Changed'}
+                  className="min-h-5 px-1.5 py-0"
+                />
+              ),
             }))}
             onSelect={(index) => {
               setSelected(files[index].path);
-              if (compare === 'draft') setCompare(undefined);
+              setCompare(false);
             }}
           />
           <FileEditorToolbar
@@ -334,7 +354,7 @@ export function HostEditor({
                   variant="outline"
                   disabled={busy}
                   onClick={() => {
-                    setCompare('draft');
+                    setCompare(true);
                     setReload((v) => v + 1);
                   }}>
                   {conflict ? 'Compare with disk' : 'Preview'}
@@ -357,33 +377,36 @@ export function HostEditor({
                     : null}
           </FileEditorToolbar>
           {compare && (
-            <Button type="button" size="sm" variant="ghost" onClick={() => setCompare(undefined)}>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setCompare(false)}>
               Back to editor
             </Button>
           )}
-          {canView &&
-          compare &&
-          !busy &&
-          !error &&
-          !protectedRole(active) &&
-          (disk != null || active.original != null) ? (
-            <FileDiff
-              key={compare + path}
-              title={compare === 'draft' ? 'Disk → draft' : 'Reference → disk'}
-              before={compare === 'draft' ? (disk ?? '') : (active.original ?? '')}
-              after={compare === 'draft' ? (text ?? '') : (disk ?? '')}
+          {canView && compare && !busy && !error && !protectedRole(active) && draft ? (
+            <MonacoDiff
+              key={path}
+              title="Current host file → Draft"
+              format="text"
+              language={fileLanguage(active)}
+              original={disk ?? ''}
+              modified={draft.content}
             />
           ) : !compare && text != null && !protectedRole(active) ? (
-            <FileEditorPane editor={editor} expanded={expanded} references={references}>
+            <FileEditorPane
+              editor={editor}
+              expanded={expanded}
+              references={
+                variables && {
+                  rows: variables.sources,
+                  missingHint: 'Check project environment files and Stack bindings before deploying.',
+                }
+              }>
               {/* Monaco owns the live buffer while typing. Dispose private text on tab change or unmount. */}
               <MonacoEditor
                 key={active.path + (draft?.revision ?? active.revision)}
                 modelPath={'file:///citadel-' + encodeURIComponent(scope) + '/input'}
                 keepCurrentModel={false}
                 options={fileOptions}
-                language={
-                  active.role === 'compose' ? 'yaml' : isEnvironment(active) ? 'key_value' : languageFor(active.path)
-                }
+                language={fileLanguage(active)}
                 value={text}
                 readOnly={!editable || saving}
                 onValueChange={edit}

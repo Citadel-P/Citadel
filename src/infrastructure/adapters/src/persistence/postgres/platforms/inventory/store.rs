@@ -665,6 +665,18 @@ pub(super) async fn persist_container_set(
             .bind(platform_id).bind(&incoming_ids).bind(node_id)
             .execute(&mut **transaction).await.map_err(storage)?;
     }
+    // Use the same label checks as live Compose review, including aliases.
+    // A missing entry is ineligible. JSON null denotes a verified absence of labels.
+    use crate::connectors::containers::ownership::{Owner, owner};
+    let compose_owners = containers
+        .iter()
+        .filter(|c| node_id.is_none() && c.stack.is_some() && !c.is_system && !c.is_swarm_task)
+        .filter_map(|c| match owner(&c.labels) {
+            Ok(Some(Owner::Stack(id))) => Some((c.id.as_str(), Some(id))),
+            Ok(None) if !c.has_citadel_ownership_labels => Some((c.id.as_str(), None)),
+            _ => None,
+        })
+        .collect::<std::collections::HashMap<_, _>>();
     let payload = Json(containers);
     let conflict = if node_id.is_some() {
         "(dockercontainerid, platformid, dockernodeid) WHERE dockernodeid IS NOT NULL"
@@ -705,18 +717,34 @@ WITH incoming AS (
            incoming."isSystem", incoming."systemRole",
            incoming."hasCitadelOwnershipLabels", incoming."isSwarmTask",
            COALESCE(incoming.ports, '[]'::jsonb)::json, incoming.mounts, 0, $3, $4,
-           release.stackid, deployment.id, image.id, NULLIF(incoming.health, 'null'::jsonb), incoming.labels->>'com.docker.compose.service',
+           COALESCE(release.stackid, reviewed.stackid), deployment.id, image.id, NULLIF(incoming.health, 'null'::jsonb), incoming.labels->>'com.docker.compose.service',
            CASE WHEN incoming.labels->>'com.docker.compose.container-number' ~ '^[1-9][0-9]*$'
                 THEN incoming.labels->>'com.docker.compose.container-number' END
     FROM incoming
     LEFT JOIN images image
       ON image.platformid=$1 AND image.dockerimageid=CASE WHEN NOT $5::boolean AND incoming."imageId"='' THEN incoming.image ELSE incoming."imageId" END
+    -- A Host container requires both a known ID and a compatible owner.
+    LEFT JOIN (
+        SELECT n.stackid,n.namespace,n.importedcontainers,n.importedownerid,s.lastappliedcontainers
+        FROM stackswarmnamespacereservations n
+        JOIN stackhostsources h ON h.stackid=n.stackid AND h.project=n.namespace
+        JOIN stacks s ON s.id=n.stackid
+        JOIN platforms p ON p.id=n.platformid
+          AND h.daemonid=COALESCE(p.platformdescriptor->>'daemonId',p.platformdescriptor->>'DaemonId')
+        WHERE n.platformid=$1 AND n.applyingreleaseid IS NULL
+          AND NOT EXISTS (SELECT FROM stacks WHERE id=n.importedownerid)
+    ) reviewed ON reviewed.namespace=incoming.stack AND $6::jsonb ? incoming.id
+      AND ((incoming.id=ANY(reviewed.importedcontainers)
+             AND (($6::jsonb->>incoming.id) IS NULL
+               OR ($6::jsonb->>incoming.id)::uuid IN (reviewed.stackid,reviewed.importedownerid)))
+        OR (incoming.id=ANY(reviewed.lastappliedcontainers)
+             AND ($6::jsonb->>incoming.id)::uuid=reviewed.stackid))
     LEFT JOIN stacks stack
       ON stack.id = CASE WHEN incoming.labels->>'com.citadel.stack-id'
           ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
           THEN (incoming.labels->>'com.citadel.stack-id')::uuid END
      AND incoming.labels->>'com.citadel.managed' = 'true'
-     AND (stack.stacksource<>'Host' OR incoming.id=ANY(stack.lastappliedcontainers))
+     AND stack.stacksource<>'Host'
      AND NOT (incoming.labels ? 'com.citadel.deployment-id')
     LEFT JOIN stackreleases release
       ON release.id = stack.currentstackreleaseid AND release.platformid = $1
@@ -777,6 +805,7 @@ SELECT EXISTS(SELECT 1 FROM upserted WHERE publish) OR EXISTS(SELECT 1 FROM dele
     .bind(observed)
     .bind(node_id)
     .bind(complete)
+    .bind(Json(compose_owners))
     .fetch_one(&mut **transaction)
     .await
     .map_err(storage)?;

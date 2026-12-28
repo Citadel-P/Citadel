@@ -24,24 +24,40 @@ impl StackService {
             if current.platform_id != Some(platform) {
                 return Err(StackError::Forbidden);
             }
-            let Some(StackSpec::Host { host, common, .. }) = &current.spec else {
+            let Some(StackSpec::Host {
+                host,
+                common,
+                needs_container_review,
+                ..
+            }) = &current.spec
+            else {
                 return Err(StackError::NotFound);
             };
             version = Some(current.row_version);
             let name = common.project_name.as_ref().ok_or(StackError::NotFound)?;
-            if matches!(action, "Save" | "Members") && query.version != version {
+            let members = matches!(action, "Members" | "PreviewMembers");
+            let requires_idle = members || action == "Save";
+            if requires_idle && query.version != version {
                 return Err(StackError::Conflict(
                     "The Stack changed. Reload and retry.".into(),
                 ));
             }
-            if matches!(action, "Save" | "Members")
+            if requires_idle
                 && current.control_state != citadel_primitives::ResourceControlState::Idle
             {
                 return Err(StackError::Conflict(
                     "Wait for the current Stack operation to finish.".into(),
                 ));
             }
-            if action == "Members" && admin {
+            if members && admin {
+                if !needs_container_review {
+                    return Err(StackError::Conflict(
+                        "No containers need review. Refresh this Stack.".into(),
+                    ));
+                }
+                // Like the Deploy preview, only an explicit administrator request
+                // can read new dependencies. Never accept a different host path.
+                let preview = action == "PreviewMembers";
                 let reference = self
                     .store
                     .host_reference(id, false)
@@ -55,13 +71,20 @@ impl StackService {
                             preview_path: None,
                             host: host.clone(),
                             project: name.clone(),
-                            approved: Some(reference.approved()),
+                            approved: (!preview).then(|| reference.approved()),
                         },
                         &cancel,
                     )
                     .await?;
-                if disk.target != reference.target || disk.problem.is_some() {
+                if disk.target != reference.target {
                     return Err(StackError::ProjectIdentityChanged);
+                }
+                if let Some(problem) = disk.problem {
+                    if query.revision.is_some() {
+                        return Err(StackError::ProjectIdentityChanged);
+                    }
+                    reply.disk.problem = Some(problem);
+                    return Ok(reply);
                 }
                 let claim = self
                     .runtime
@@ -79,6 +102,13 @@ impl StackService {
                 reply.disk.revision =
                     compose_digest(&[import_runtime_fingerprint(&claim), disk.review_revision()]);
                 reply.containers = claim.container_names.clone();
+                if preview && query.revision.is_none() {
+                    reply.disk.files = disk.files;
+                    for file in &mut reply.disk.files {
+                        file.content = None;
+                        file.writable = false;
+                    }
+                }
                 if let Some(revision) = query.revision {
                     if revision != reply.disk.revision {
                         return Err(StackError::ProjectIdentityChanged);

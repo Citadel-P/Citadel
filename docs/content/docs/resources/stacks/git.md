@@ -37,8 +37,7 @@ You need a connected Platform and a repository that has synced successfully in
    a single Vault binding supplies the password to both Compose services.
 6. Select **Deploy**. Wait for the operation to finish and check the **Services**
    tab, application logs and application endpoint.
-7. Record the deployed commit from **Config → Source files** or the release's
-   source details. This is the revision to use if you need to return to this deployment.
+7. Copy the full commit SHA from **Releases** so you can return to this revision.
 
 Pulling new Git code does not automatically deploy it unless an automatic update
 policy is enabled. Start with manual deployment while you check the configuration.
@@ -77,8 +76,8 @@ It can trigger other Stacks whose automatic deployment policies are enabled.
 2. Synchronize the repository in **Git Repositories** to refresh its cached source.
    On the Stack, select **Check for updates** to record relevant changes for that
    Stack. The check itself does not deploy or run repository hooks.
-3. In **Config → Source files**, compare the deployed and latest synchronized
-   source. **Compare** and source browsing also require Git Repository Read access.
+3. In **Config → Files**, select **View changes** to compare the deployed and
+   latest synchronized revisions. This requires Git Repository Read access.
 4. Record the deployed image digests for recovery. A Git commit can refer to
    a mutable tag that now points to a different image.
 5. Review changed Compose paths, bindings, and images. Save any Stack configuration
@@ -147,37 +146,26 @@ Path rules:
 - Watch paths may point to a file, a directory prefix, or a `path/**` subtree.
 - Empty watch paths are usually best unless the stack depends on shared files outside its compose directory.
 
-If the repository has already been synced, the stack form shows branch refs from the repository cache. It also shows the current deployed commit and the latest synced commit for the selected branch, so you can tell whether the stack is behind before deploying.
+After a sync, **Branch** shows the short commit SHA for each branch. Hover
+over the SHA to see the full revision. Use **Browse** beside **Git Repository**
+to inspect the selected branch or pinned commit.
 
-Use **Discover compose paths** to scan the selected repository branch and select the Compose files for this stack. Discovery suggests paths; it does not create stacks or automatically select all discovered files.
+Use **Discover Paths** beside **Compose Paths** or **Compose Env Files** to
+find files on the selected branch. Select a file to append its path to the
+matching editor. A checkmark identifies paths already in the list. Add the
+base Compose file first and overrides last. You can also edit the paths
+directly, one per line. Add private environment files under **Files**.
 
 ## Inspecting Deployed Source
 
-After a Git Stack is saved, its Config tab includes **Source files**. This panel
-shows:
+After deployment, open **Config → Files** and select **Deployed** to browse
+the revision running on the Stack. If the selected revision differs, select
+**Latest** or **Pinned** to inspect it. **View changes** opens a read-only
+comparison of the two commits across the repository.
 
-- the linked repository and branch;
-- the exact deployed commit;
-- the latest synchronized commit for that branch;
-- Compose and repository env files used by the deployed release.
-
-Before the first deployment, the panel can browse the latest synchronized
-revision from the saved repository and branch. Deployed source paths and
-comparison become available after the first successful deployment.
-
-Use **Browse deployed source** to inspect the immutable revision that produced
-the current Stack. Use **Browse latest source** to inspect the latest locally
-synchronized revision without applying it. Stack Read permission does not grant
-repository source access; Git Repository Read permission is also required.
-
-When the deployed and latest commits differ, **Compare** lists repository-wide
-path changes and opens supported text files in a read-only diff. Compose and
-repository env paths used by the Stack are highlighted. Added, deleted,
-renamed, and copied files use the appropriate old and new paths.
-
-The source browser remains bound to persisted source settings while the Stack
-form has unsaved repository, branch, commit, Compose path, working directory,
-or env-file changes. Save the Stack before browsing the updated configuration.
+Changing the repository, branch or pin in the form changes the browsing
+target. The deployed revision is shown only for its original repository.
+Browsing requires Git Repository Read permission.
 
 Browsing and comparison use the local Git object database. They do not
 synchronize the repository, run hooks, deploy the Stack, or change update
@@ -393,11 +381,15 @@ values in place. Review image tags, bindings, and external Docker Secrets and
 Configs separately.
 
 Open **Releases** to compare the current deployment with previous healthy configurations.
+**Source** shows the branch and working directory. **Commit** shows the first
+12 characters of the deployed revision. Use the copy button to copy the full SHA.
+On small screens, expand a row to see the source and commit.
 
 ![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases.png)
 ![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases-dark.png)
 
-Use the eye icon (**Preview Config**) to check the branch, commit and source files.
+Use the eye icon (**Preview Config**) to check the Compose files, environment
+files and watch paths recorded for that release.
 
 ![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source.png)
 ![Release v3 preview showing main at commit 7935da45bb24, the Storefront directory and two Compose paths](../../../../public/screenshots/stack-release-source-dark.png)
@@ -405,7 +397,7 @@ Use the eye icon (**Preview Config**) to check the branch, commit and source fil
 1. Select **Rollback** beside the release and confirm. The recorded commit must
    still be available to Citadel. If Git history was rewritten or the release
    lacks a usable commit, Citadel won't substitute the current branch head.
-2. Confirm the deployed SHA in **Config → Source files** and check service health.
+2. Confirm the deployed SHA in **Releases** and check service health.
    Repeat the user action that failed. For example, sign in and open a record
    created before the update. A container can be healthy while login is broken.
 3. Fix or revert the change in Git. Verify the branch and review the restored

@@ -1,9 +1,9 @@
 import * as yaml from 'js-yaml';
 
-export const serializeData = (data: unknown, format: 'json' | 'yaml' = 'yaml') => {
+export const serializeData = (data: unknown, format: 'json' | 'yaml' = 'yaml', options?: { sortKeys?: boolean }) => {
   try {
     if (format === 'yaml') {
-      return yaml.dump(data, { noRefs: true });
+      return yaml.dump(data, { noRefs: true, ...options });
     }
     return JSON.stringify(data, null, 2);
   } catch {

@@ -110,6 +110,35 @@ impl StackRuntime for CompletingStackRuntime {
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async { Ok(()) })
     }
+    fn host_members<'a>(
+        &'a self,
+        platform_id: Uuid,
+        _: Uuid,
+        project: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
+        Box::pin(async move {
+            Ok(StackImportClaim {
+                service_ids: vec![],
+                orphaned_owner_id: None,
+                platform_id,
+                platform_name: "test".into(),
+                project_name: project.into(),
+                import_kind: StackImportKind::ComposeProject,
+                runtime_fingerprint: "replacement".into(),
+                service_names: vec!["web".into()],
+                container_ids: vec!["replacement".into()],
+                container_names: vec!["web".into()],
+                services: vec![ComposeProjectRuntimeService {
+                    name: "web".into(),
+                    image: None,
+                    container_count: 1,
+                    states: vec!["running".into()],
+                }],
+            })
+        })
+    }
+
     fn host_files<'a>(
         &'a self,
         _: Uuid,

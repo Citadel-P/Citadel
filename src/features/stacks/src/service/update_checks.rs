@@ -380,8 +380,9 @@ impl StackService {
         let (checked, observation) = self
             .check_updates_mode(actor, true, candidate.id, mode, batch, cancellation)
             .await?;
-        let paused = matches!(&checked.spec,Some(StackSpec::Host{changed_files,source_problem,applied,..})
-            if !*applied || !changed_files.is_empty() || source_problem.is_some());
+        let paused = matches!(&checked.spec,
+            Some(StackSpec::Host { changed_files, source_problem, needs_container_review, applied, .. })
+            if !*applied || !changed_files.is_empty() || source_problem.is_some() || *needs_container_review);
         let mut action = crate::StackUpdateAction::try_from(checked.resource)?;
         if paused {
             action.behavior = StackUpdateBehavior::Notify;

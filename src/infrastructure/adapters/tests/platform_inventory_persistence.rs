@@ -442,6 +442,100 @@ async fn inventory_restores_only_platform_scoped_ownership_and_preserves_adoptio
             assert_eq!(container.deployment_id, None);
         }
     }
+
+    // Restore the exact unlabelled ID reviewed on this daemon after an
+    // inventory gap. A replacement with the same project still needs review.
+    sqlx::query("UPDATE stacks SET stacksource='Host',lastappliedcontainers=ARRAY['applied','conflicting-applied','wrong-namespace'] WHERE id=$1")
+        .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO stackhostsources(stackid,daemonid,project,initialrevision) VALUES ($1,$2,'photos','rev')")
+        .bind(stack).bind(&snapshot.info.daemon_id).execute(&pool).await.unwrap();
+    let former = Uuid::now_v7();
+    sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,importedownerid,importedcontainers)
+        VALUES($1,$2,'photos',$3,ARRAY['reviewed','protected','other-project','foreign','detached','ambiguous'])")
+        .bind(stack).bind(platform).bind(former).execute(&pool).await.unwrap();
+    snapshot.containers.clear();
+    let ids = [
+        "reviewed",
+        "replacement",
+        "protected",
+        "other-project",
+        "foreign",
+        "detached",
+        "ambiguous",
+        "applied",
+        "conflicting-applied",
+        "wrong-namespace",
+        "label-only",
+    ];
+    for id in ids {
+        let mut container = template.clone();
+        container.id = id.into();
+        container.stack = Some(
+            if matches!(id, "other-project" | "wrong-namespace") {
+                "other"
+            } else {
+                "photos"
+            }
+            .into(),
+        );
+        container.is_system = id == "protected";
+        if matches!(
+            id,
+            "detached"
+                | "ambiguous"
+                | "applied"
+                | "conflicting-applied"
+                | "wrong-namespace"
+                | "label-only"
+        ) {
+            let owner = if matches!(id, "detached" | "ambiguous") {
+                former
+            } else {
+                stack
+            };
+            container.has_citadel_ownership_labels = true;
+            container
+                .labels
+                .insert("com.citadel.managed".into(), "true".into());
+            container
+                .labels
+                .insert("com.citadel.stack-id".into(), owner.to_string());
+            if matches!(id, "ambiguous" | "conflicting-applied") {
+                container
+                    .labels
+                    .insert("x-citadel.managed".into(), "false".into());
+            }
+        }
+        if id == "foreign" {
+            container.has_citadel_ownership_labels = true;
+            container
+                .labels
+                .insert("com.citadel.managed".into(), "true".into());
+            container
+                .labels
+                .insert("com.citadel.stack-id".into(), Uuid::now_v7().to_string());
+        }
+        snapshot.containers.push(container);
+    }
+    snapshot.observed_at = Utc::now();
+    store.persist(&snapshot).await.unwrap();
+    let rows = reads.list_containers(platform).await.unwrap();
+    assert_eq!(rows.len(), ids.len());
+    for container in rows {
+        assert_eq!(
+            container.stack_id,
+            matches!(
+                container.container_id.as_str(),
+                "reviewed" | "detached" | "applied"
+            )
+            .then_some(stack),
+            "{}",
+            container.container_id
+        );
+    }
     pool.close().await;
 }
 

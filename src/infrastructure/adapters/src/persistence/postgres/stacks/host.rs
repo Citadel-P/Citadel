@@ -480,3 +480,58 @@ pub(super) async fn prepare(
     *snapshot = Some(selected);
     Ok(())
 }
+
+pub(super) async fn release_files(
+    repo: &PostgresStackRepository,
+    actor: ActorId,
+    admin: bool,
+    id: Uuid,
+    query: citadel_stacks::host::ReleaseFilesQuery,
+) -> Result<Vec<citadel_stacks::host::ReleaseFile>, StackError> {
+    let mut tx = repo.pool.begin().await.map_err(storage)?;
+    for requirement in [
+        policy::ViewStackReleases::REQUIREMENT,
+        policy::WriteStack::REQUIREMENT,
+        policy::ReadStackBindings::REQUIREMENT,
+        policy::RevealPrivateEnvFiles::REQUIREMENT,
+    ] {
+        ensure_access(&mut tx, actor, admin, id, requirement).await?;
+    }
+    // Resolve both sides from the same authorized release history, never from a draft.
+    let rows = sqlx::query_as::<_, (Uuid, String)>(AssertSqlSafe(format!(
+        "{RELEASE_HISTORY} SELECT id, spec->>'Revision' FROM history
+         WHERE platformid=$2 AND (id=$3 OR id=$4) AND spec->>'Applied'='true'
+         AND spec->>'Revision' IS NOT NULL AND EXISTS (SELECT 1 FROM stackhostsources WHERE stackid=$1)"
+    )))
+    .bind(id).bind(query.platform_id).bind(query.release_id).bind(query.base_release_id)
+    .fetch_all(&mut *tx).await.map_err(storage)?;
+    let revision = |release| {
+        rows.iter()
+            .find(|r| r.0 == release)
+            .map(|r| r.1.as_str())
+            .ok_or(StackError::NotFound)
+    };
+    let key = repo.protector.as_deref();
+    let release = read(&mut tx, key, id, revision(query.release_id)?).await?;
+    let base = match query.base_release_id {
+        Some(base) => Some(read(&mut tx, key, id, revision(base)?).await?),
+        None => None,
+    };
+    let files = citadel_stacks::host::release_files(base, release, query.path.as_deref())?;
+    if let Some(file) = files
+        .iter()
+        .find(|f| f.original.is_some() || f.content.is_some())
+    {
+        files::audit(
+            &mut tx,
+            actor,
+            id,
+            None,
+            "Reveal",
+            std::slice::from_ref(&file.path),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(storage)?;
+    Ok(files)
+}

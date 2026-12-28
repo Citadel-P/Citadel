@@ -877,8 +877,32 @@ pub(super) fn stack_snapshot(
     actor: ActorId,
     version: &str,
 ) -> StackActivitySnapshot {
-    let saved = if matches!(spec, StackSpec::Host { .. }) {
-        json!({"$type":"Host"})
+    let saved = if let StackSpec::Host {
+        common,
+        update_behavior,
+        ..
+    } = spec
+    {
+        // Activity readers may not have access to Host files. Keep paths, file
+        // contents, deployment commands and live observations out of the audit log.
+        let bindings: Vec<_> = common
+            .build_image_bindings
+            .iter()
+            .map(|binding| {
+                json!({
+                    "ServiceName": binding.service_name,
+                    "BuildProjectId": binding.build_project_id,
+                    "RedeployOnBuild": binding.redeploy_on_build,
+                })
+            })
+            .collect();
+        json!({
+            "$type": "Host",
+            "RegistryId": common.registry_id,
+            "UpdateBehavior": update_behavior,
+            "DestroyBeforeDeploy": common.destroy_before_deploy,
+            "BuildImageBindings": bindings,
+        })
     } else {
         spec.to_storage_value().unwrap_or_else(|_| json!({}))
     };

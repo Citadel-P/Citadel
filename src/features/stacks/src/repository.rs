@@ -30,6 +30,15 @@ pub enum StackStateOutcome<'a> {
 }
 
 pub trait StackRepository: Send + Sync {
+    fn release_files(
+        &self,
+        _actor: ActorId,
+        _administrator: bool,
+        _id: Uuid,
+        _query: crate::host::ReleaseFilesQuery,
+    ) -> BoxFuture<'_, Result<Vec<crate::host::ReleaseFile>, StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
     /// Encrypted original inputs for the last full Apply, or the initial link until then.
     fn host_reference(
         &self,

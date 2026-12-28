@@ -77,6 +77,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .workload_write(utoipa_axum::routes!(host_stack_files))
         .normalized_routes(utoipa_axum::routes!(duplicate_draft))
         .normalized_routes(utoipa_axum::routes!(releases))
+        .normalized_routes(utoipa_axum::routes!(release_files))
         .workload_write(utoipa_axum::routes!(update))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(update_metadata)))
         .normalized_routes(utoipa_axum::routes!(drift))
@@ -1653,6 +1654,75 @@ async fn host_stack_files(
             saved: d.saved,
             uncertain: d.uncertain,
         })
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/stacks/{stackId}/releases/host-files",
+    operation_id = "compareStackReleaseFiles",
+    tag = "Stacks",
+    summary = "Compare a private Host file from deployed Stack releases",
+    request_body = StackReleaseFilesRequest,
+    responses(
+        (status = 200, description = "Release files with text for the selected path", body = [StackReleaseFileView], content_type = "application/json"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    params(("stackId" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn release_files(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<StackReleaseFilesRequest>, JsonRejection>,
+) -> HttpResult {
+    let (principal, id) =
+        actor_and_id::<policy::ViewStackReleases>(&state, principal, path, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let check_access = async || {
+        authorize_import_platform(&state, &principal, input.platform_id, &headers).await?;
+        authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+        authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+        authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await
+    };
+    check_access().await?;
+    let files = api_result(
+        state
+            .stacks
+            .release_files(
+                principal.actor_id,
+                principal.is_administrator(),
+                id,
+                citadel_stacks::host::ReleaseFilesQuery {
+                    platform_id: input.platform_id,
+                    release_id: input.release_id,
+                    base_release_id: input.base_release_id,
+                    path: input.path,
+                },
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    check_access().await?;
+    authorize::<policy::ViewStackReleases>(&state, &principal, id, &headers).await?;
+    Ok(no_store(
+        Json(
+            files
+                .into_iter()
+                .map(|f| StackReleaseFileView {
+                    path: f.path,
+                    role: f.role,
+                    changed: f.changed,
+                    original: f.original,
+                    content: f.content,
+                })
+                .collect::<Vec<_>>(),
+        )
         .into_response(),
     ))
 }

@@ -95,7 +95,7 @@ import { useTaskSheet } from '@/lib/atoms';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { MonacoDiff } from '@/lib/monaco';
+import { StackReleaseConfig } from './release-config';
 import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import { hasActionableStackDrift } from '../actions';
@@ -106,6 +106,14 @@ import { ServicesTable } from '@/features/swarm-resources/services/table';
 import { ServiceInspect } from '@/features/swarm-resources/services/service-info/inspect';
 import { ServiceTerminal } from '@/features/swarm-services/form/service-terminal';
 
+function StackDeployAction({ resource }: { resource: StackView }) {
+  return resource.stackSource === StackSource.Host ? (
+    <HostAction key={resource.id + resource.rowVersion} stack={resource} action="Read" />
+  ) : (
+    <StackActions.deployToggle resource={resource} />
+  );
+}
+
 export const StackFormComponents: RequiredFormComponents<StackView> = {
   AddForm: {
     Content: () => <StackForm mode="add" />,
@@ -114,19 +122,12 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
     Header: {
       Indicator: WorkloadStatus,
       Footer: StackSummary,
-      PrimaryAction: ({ resource }: { resource: StackView }) =>
-        resource.stackSource === StackSource.Host ? (
-          <HostAction key={resource.id + resource.rowVersion} stack={resource} action="Read" />
-        ) : (
-          <StackActions.deployToggle resource={resource} />
-        ),
-      ActionButtons: resourceActions(StackActions, ['checkUpdates']),
+      PrimaryAction: StackDeployAction,
+      ActionButtons: resourceActions({ ...StackActions, deployToggle: StackDeployAction }, ['checkUpdates']),
       Tags: resourceTags('Stack'),
       SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {resource.stackSource === StackSource.Host ? (
-            <HostAction key={resource.id + 'members' + resource.rowVersion} stack={resource} action="Members" />
-          ) : (
+          {resource.stackSource !== StackSource.Host && (
             <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
           )}
           <ResourceRemovalActions>
@@ -478,6 +479,25 @@ const StackContainersRuntime = ({
   );
 };
 
+const gitCommitColumn: ColumnDef<StockFeatures, StackReleaseView> = {
+  id: 'commit',
+  header: () => <span>Commit</span>,
+  cell: ({ row }) => {
+    const { source, version } = row.original;
+    const sha = source?.resolvedCommitSha;
+    return source?.sourceType === StackSource.Git && sha && isFullCommitSha(sha) ? (
+      <CopyToClipboard
+        textToCopy={sha}
+        copyLabel={`Copy commit SHA for v${version}`}
+        transform={formatId}
+        textClassName="font-mono text-xs"
+      />
+    ) : (
+      <EmptyValue />
+    );
+  },
+};
+
 const StackReleasesTab = ({ stack }: { stack: StackView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
   const { data, isLoading, error } = useRead(
@@ -489,8 +509,15 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
     },
   );
   const { open: openSheet } = useTaskSheet('Stack');
-  const [previewRelease, setPreviewRelease] = useState<StackReleaseView | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const releases = data?.data.releases ?? [];
+  const previewRelease = releases.find((r) => r.id === previewId);
+  const current = releases.find((r) => r.id === stack.currentStackReleaseId);
+  // A failed Apply can leave only historical releases, newest first.
+  const base =
+    current && current !== previewRelease
+      ? current
+      : releases.find((r) => r !== previewRelease && isRollbackCandidateRelease(r));
   const canRollback =
     useAtomValue(dirtyHostStack) !== stack.id &&
     hasCapability(stack, 'canApply') &&
@@ -502,7 +529,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         accessorKey: 'version',
         header: () => <span>Version</span>,
         cell: ({ row }) => (
-          <span className="flex items-center gap-2 font-normal">
+          <span className="flex flex-wrap items-center gap-2 font-normal">
             v{row.original.version}
             {row.original.id === stack.currentStackReleaseId && <StateBadge value="Current" tone="success" />}
           </span>
@@ -514,6 +541,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         header: () => <span>Source</span>,
         cell: ({ row }) => <StackReleaseSourceCell release={row.original} />,
       },
+      ...(stack.stackSource === StackSource.Git ? [gitCommitColumn] : []),
       {
         accessorKey: 'actorName',
         header: () => <span>Created By</span>,
@@ -541,7 +569,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
                 size="icon"
                 variant="outline"
                 title="Preview Config"
-                onClick={() => setPreviewRelease(release)}>
+                onClick={() => setPreviewId(release.id)}>
                 <Eye className="size-3.5 " />
               </Button>
               <ActionWithDialog
@@ -583,7 +611,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         },
       },
     ],
-    [canRollback, openSheet, stack.currentStackReleaseId, stack.id, stack.name, formatDateTime],
+    [canRollback, openSheet, stack.currentStackReleaseId, stack.id, stack.name, stack.stackSource, formatDateTime],
   );
 
   if (error) {
@@ -602,11 +630,17 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         </div>
       ) : (
         <div>
-          <DataTable columns={columns} data={releases} isLoading={isLoading} />
+          <DataTable
+            columns={columns}
+            data={releases}
+            isLoading={isLoading}
+            mobileColumns={stack.stackSource === StackSource.Git ? ['version'] : undefined}
+            columnClassNames={stack.stackSource === StackSource.Git ? { actions: 'max-md:w-40' } : undefined}
+          />
         </div>
       )}
 
-      <Sheet open={!!previewRelease} onOpenChange={(open) => !open && setPreviewRelease(null)}>
+      <Sheet open={!!previewRelease} onOpenChange={(open) => !open && setPreviewId(null)}>
         <SheetContent
           onOpenAutoFocus={(event) => event.preventDefault()}
           side="top"
@@ -614,24 +648,13 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           <SheetHeader>
             <SheetTitle>Release v{previewRelease?.version} configuration</SheetTitle>
             <SheetDescription>
-              {previewRelease && previewRelease.id === stack.currentStackReleaseId
-                ? 'Configuration used for the current release.'
-                : previewRelease?.spec.$type === StackSource.Git
-                  ? rollbackCommit(previewRelease)
-                    ? 'Rollback applies these settings and pins the recorded Git commit.'
-                    : 'Rollback is unavailable because the Git commit could not be verified.'
-                  : 'Snapshot captured from a previously healthy stack release. Rollback applies this configuration.'}
+              {previewRelease && releasePreviewDescription(previewRelease, base, current)}
             </SheetDescription>
           </SheetHeader>
           {previewRelease && (
             <div className="flex flex-col gap-4 p-4 pt-0 pb-2">
               <StackReleaseSourceDetails release={previewRelease} />
-              <MonacoDiff
-                original={createStackPreviewConfig(stack)}
-                modified={createStackReleasePreviewConfig(stack, previewRelease)}
-                format="yaml"
-                title="Configuration snapshot"
-              />
+              <StackReleaseConfig stack={stack} release={previewRelease} base={base} />
             </div>
           )}
         </SheetContent>
@@ -640,23 +663,19 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
   );
 };
 
-const createStackPreviewConfig = (stack: StackView) => ({
-  name: stack.name,
-  description: stack.description,
-  stackSource: stack.stackSource,
-  platformId: stack.platformId,
-  spec: stack.spec,
-  resourceBindings: stack.resourceBindings,
-});
-
-const createStackReleasePreviewConfig = (stack: StackView, release: StackReleaseView) => ({
-  name: stack.name,
-  description: stack.description,
-  stackSource: stack.stackSource,
-  platformId: release.platformId,
-  spec: release.spec,
-  resourceBindings: release.resourceBindings,
-});
+function releasePreviewDescription(
+  selected: StackReleaseView,
+  base: StackReleaseView | undefined,
+  current: StackReleaseView | undefined,
+) {
+  if (!base) return 'Read-only snapshot. No other deployed version is available for comparison.';
+  if (!current) return `Comparing successful releases v${base.version} and v${selected.version}.`;
+  if (selected === current) return `Changes since the previous successful release, v${base.version}.`;
+  if (selected.spec.$type !== StackSource.Git) return 'Compare the current deployment with the selected release.';
+  return rollbackCommit(selected)
+    ? 'Rollback applies these settings and pins the recorded Git commit.'
+    : 'Rollback is unavailable because the Git commit could not be verified.';
+}
 
 const StackReleaseActorCell = ({ release }: { release: StackReleaseView }) => (
   <span className="flex min-w-0 items-center gap-2 text-sm " title={release.createdByActorId}>
@@ -674,30 +693,31 @@ const StackReleaseSourceCell = ({ release }: { release: StackReleaseView }) => {
   }
 
   if (source.sourceType === StackSource.Git) {
+    const { branch, gitRepositoryName, workingDirectory } = source;
     return (
-      <div className="flex min-w-0 flex-col py-1 gap-1.5">
-        <span className="truncate text-sm font-normal flex flex-row gap-1.5 items-center">
-          <GitBranch className="w-3.5 h-3.5 text-muted-foreground" />
-          {source.gitRepositoryName ?? 'Git repository'}
-          {source.branch ? `/${source.branch}` : ''}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm max-md:justify-end">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+          {gitRepositoryName && (
+            <span className="max-w-40 truncate text-muted-foreground" title={gitRepositoryName}>
+              {gitRepositoryName}
+            </span>
+          )}
+          {branch && (
+            <span className="max-w-48 truncate" title={branch}>
+              {branch}
+            </span>
+          )}
+          {!branch && !gitRepositoryName && 'Git'}
         </span>
-        <div className="flex min-w-0 flex-wrap gap-1.5">
-          {source.resolvedCommitSha ? (
-            <SourceBadge value={formatId(source.resolvedCommitSha)} title={source.resolvedCommitSha} />
-          ) : null}
-          {source.workingDirectory ? (
-            <SourceBadge value={source.workingDirectory} title={`Working directory: ${source.workingDirectory}`} />
-          ) : null}
-          {source.composePaths?.length ? (
-            <SourceBadge value={`${source.composePaths.length} compose`} title={source.composePaths.join('\n')} />
-          ) : null}
-          {source.envFilePaths?.length ? (
-            <SourceBadge value={`${source.envFilePaths.length} env`} title={source.envFilePaths.join('\n')} />
-          ) : null}
-          {source.watchPaths?.length ? (
-            <SourceBadge value={`${source.watchPaths.length} watch`} title={source.watchPaths.join('\n')} />
-          ) : null}
-        </div>
+        {workingDirectory && (
+          <span
+            className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
+            title={`Working directory: ${workingDirectory}`}>
+            <Folder className="size-3.5 shrink-0" />
+            <span className="max-w-48 truncate">{workingDirectory}</span>
+          </span>
+        )}
       </div>
     );
   }
@@ -741,23 +761,22 @@ const StackReleaseSourceDetails = ({ release }: { release: StackReleaseView }) =
           icon={<Calendar className="size-3.5" />}
           value={<Timestamp value={release.createdAt} formatDateTime={formatDateTime} className="text-inherit" />}
         />
-        <ReleaseMetaItem icon={<GitBranch className="size-3.5" />} value={source.gitRepositoryName ?? <EmptyValue />} />
-        <ReleaseMetaItem icon={<Route className="size-3.5" />} value={source.branch ?? <EmptyValue />} />
+        {source.gitRepositoryName && (
+          <ReleaseMetaItem icon={<Route className="size-3.5" />} value={source.gitRepositoryName} />
+        )}
+        <ReleaseMetaItem icon={<GitBranch className="size-3.5" />} value={source.branch ?? <EmptyValue />} />
         <ReleaseMetaItem
           icon={<GitCommitHorizontal className="size-3.5" />}
           value={source.resolvedCommitSha ? formatId(source.resolvedCommitSha) : <EmptyValue />}
           title={source.resolvedCommitSha}
         />
       </div>
-      <div className="grid content-start gap-3">
-        <SourcePathRow
-          icon={<Folder className="size-3.5" />}
-          paths={source.workingDirectory ? [source.workingDirectory] : []}
-        />
-        <SourcePathRow icon={<FileText className="size-3.5" />} paths={source.composePaths ?? []} />
-        <SourcePathRow icon={<FileText className="size-3.5" />} paths={source.envFilePaths ?? []} />
-        <SourcePathRow icon={<FileText className="size-3.5" />} paths={source.watchPaths ?? []} />
-      </div>
+      <dl className="grid min-w-0 content-start grid-cols-[auto_1fr] items-baseline gap-3">
+        <SourcePathRow label="Working directory" paths={source.workingDirectory ? [source.workingDirectory] : []} />
+        <SourcePathRow label="Compose files" paths={source.composePaths} />
+        <SourcePathRow label="Environment files" paths={source.envFilePaths} />
+        <SourcePathRow label="Watch paths" paths={source.watchPaths} />
+      </dl>
     </div>
   );
 };
@@ -773,29 +792,20 @@ const ReleaseMetaItem = ({ icon, value, title }: { icon: ReactNode; value: React
   </div>
 );
 
-const SourcePathRow = ({ icon, paths }: { icon: ReactNode; paths: string[] }) => (
-  <div className="flex min-w-0 items-center gap-2">
-    <span className="shrink-0 text-foreground/80">{icon}</span>
-    {paths.length ? (
-      <div className="flex min-w-0 flex-wrap gap-1.5">
+const SourcePathRow = ({ label, paths }: { label: string; paths?: string[] | null }) =>
+  paths?.length ? (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 font-mono text-xs wrap-anywhere">
         {paths.map((path) => (
-          <SourceBadge key={path} value={path} title={path} />
+          <div key={path}>{path}</div>
         ))}
-      </div>
-    ) : (
-      <EmptyValue />
-    )}
-  </div>
-);
+      </dd>
+    </>
+  ) : null;
 
 const getReleaseActorIcon = (actorType: ActorType) =>
   actorType === ActorType.System ? <Settings className="size-3.5" /> : <User className="size-3.5" />;
-
-const SourceBadge = ({ value, title }: { value: string; title?: string }) => (
-  <span className="max-w-full truncate rounded-xs bg-muted/25 px-2 py-0.5 text-xs" title={title ?? value}>
-    {value}
-  </span>
-);
 
 function rollbackCommit({ spec, source }: StackReleaseView) {
   if (spec.$type !== 'Git' || source?.sourceType !== StackSource.Git || source.gitRepositoryId !== spec.gitRepoId)

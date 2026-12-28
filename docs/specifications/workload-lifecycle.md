@@ -60,12 +60,35 @@ For regression cases compare [Deployment recovery](../../src/features/deployment
 
 ## Stack releases
 
+When saving settings, persist both sides of **Stack Updated** in the same
+transaction. Host activity snapshots include the registry ID, update behavior,
+destroy-before-deploy setting and configured build image bindings. Exclude
+Host paths, file text, hook commands and runtime observations. Compare recorded
+settings without actor differences. If a Host event has no recorded difference,
+explain the missing detail without inferring past settings from the current Stack.
+
 List the current version first when a successful full Apply established its
 snapshot. Read its deployed settings from the applied snapshot, since the
 editable release row can already contain a draft. Show one row per version.
 Only earlier healthy versions are rollback targets. Reject the current version
 even when a saved edit has created a separate snapshot with another ID.
 See the [Stack release tests](../../src/server/tests/stacks_http/releases.rs).
+
+**Preview Config** puts the selected release on the right. Compare the current
+release to its previous healthy version and older releases to the current
+deployment. When the current attempt has no deployed snapshot, compare with the
+newest other healthy release without marking it as current. Use a read-only
+snapshot when there is no comparison release. Show whitespace changes in file
+diffs, including YAML indentation. Preserve array order and embedded text,
+sort mapping keys and exclude live Host observations and drafts. Include the
+resolved Git commit when available.
+
+Host comparisons resolve both release IDs against the same Stack history and
+platform. Open only stored Compose, project environment, service environment
+and label inputs. Require release and private Host file permissions. Return one
+file's text per request with no-store caching and audit its path. Never read
+live disk or disclose mounted files through release history. Exercise these
+boundaries in the [Host HTTP tests](../../src/server/tests/stacks_http/host.rs).
 
 ## Compose import status
 
@@ -97,7 +120,18 @@ import must never fall back to Create.
 [Host selections](../decisions/0015-host-stack-source.md) belong to Linux
 Standalone Stacks. Confirm against a fresh executor read and current inventory.
 The import transaction associates the reviewed IDs without starting Docker
-operations. Review any replacement IDs on the same Stack.
+operations. Inventory restores only exact container IDs on the same Platform,
+daemon and Compose project. Reviewed IDs can be unlabelled or retain the
+verified former owner's labels after that Stack was detached. IDs from the
+last deployment require the current Stack's labels. Exclude system and Swarm
+containers and reject conflicting ownership labels.
+
+Expose unresolved membership as `needsContainerReview` on Stack detail
+snapshots, separately from file errors. Show **Review containers** to
+administrators in the warning only. If new dependencies block the review,
+let the administrator explicitly preview their names for the saved selection.
+Revalidate both the live files and membership on confirmation. This step
+does not approve new inputs for deployment.
 
 Use the shared single and bulk Delete path for every Stack source. Recover
 interrupted claims for Host files too. Verify ownership before removing

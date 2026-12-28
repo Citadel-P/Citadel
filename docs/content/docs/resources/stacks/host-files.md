@@ -145,15 +145,26 @@ Only administrators can save changes to a writable host directory.
   After an interrupted save, verify saved and uncertain files on disk before
   retrying. Keep any outstanding draft until you have compared both versions.
 
+After **Save Changes**, open **Activities → Stack Updated** to compare saved
+settings such as the registry ID and Auto Update mode. **Notify only** appears
+as `Notify`. This comparison excludes Host paths, file contents and hook
+commands. If an event did not record the changed settings, Citadel says so.
+
 ## Deploy and recover
 
 While the Stack page is open and connected, Citadel checks the host about
 every 10 seconds and updates the page automatically. Many open Stacks or
 slow hosts can delay a check. Background checks continue after you leave.
 
-**Pending host changes** lists files that differ from the last successful full
-deployment or, before the first deployment, the initial files. Use **View
-changes** to compare versions. A manual **Deploy** or **Redeploy** reviews
+Choose **View changes** in the **Pending host changes** banner on any Stack
+tab. Select a file to compare its current text on the host with the last
+successful full deployment, or with the initial files before the first
+deployment. The comparison shows actual values, including credentials, to
+people with file access. Citadel does not keep previous text for live-mounted
+configs. Secret and data mounts have no text preview.
+
+Under **Config → Files**, **Changed** marks files that differ on the host.
+Unsaved drafts stay separate. A manual **Deploy** or **Redeploy** reviews
 the current files. Save or reset local file drafts first. If the files change
 during review, reload and review them again.
 
@@ -170,9 +181,26 @@ Image checks require a configured registry and a tagged image in the applied
 Compose files. As with Git, unresolved image variables, digest pins and
 services managed through build bindings are excluded from tag checks.
 
-If a CLI deployment replaces containers, use **Review changes** to check
-the new members. A matching project name alone cannot establish ownership.
-External deployments do not advance Citadel's release history.
+Citadel reconnects previously verified containers when it recognizes their
+Docker IDs on the same host and project. If an external deployment replaces
+containers, **Compose containers changed** appears when Citadel cannot verify
+their ownership. An administrator can choose **Review containers** in that
+warning. If the Compose file also references new files, choose **Review new
+inputs** in the dialog and check the file names. Confirm which containers
+belong to this Stack. This updates which containers Citadel manages without
+restarting them, approving new files for deployment or creating a release.
+
+**Releases → Preview Config** opens the first changed Compose or environment
+file across two deployments. Select a file tab to inspect its original text,
+including comments, or **Configuration** to compare Stack settings. With one
+release, the preview shows the stored snapshot. Changes made on disk after
+deployment appear separately under **Pending host changes → View changes**.
+
+File previews can contain old credentials. They require release access, platform
+read access, Stack write access, permission to view bindings and permission to
+reveal private environment files. Citadel records each file opened in the file
+audit log. Mounted configuration files, secrets and data are outside the
+release file preview.
 
 **Releases → Rollback** deploys the stored inputs with current bindings.
 Newer edits stay on disk and appear as pending changes. A rollback cannot

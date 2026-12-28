@@ -604,3 +604,13 @@ pub struct HostFilesView {
     pub containers: Vec<String>,
     pub existing_stack_id: Option<Uuid>,
 }
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StackReleaseFileView {
+    pub path: String,
+    pub role: String,
+    pub changed: bool,
+    pub original: Option<String>,
+    pub content: Option<String>,
+}

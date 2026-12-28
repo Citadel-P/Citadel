@@ -9,7 +9,7 @@ import { chromium, expect } from '@playwright/test';
 const frontend = new URL('../../src/frontend/', import.meta.url);
 const { createServer } = await import(createRequire(new URL('package.json', frontend)).resolve('vite'));
 
-test('Host file editor, Monaco, protected changes and private save', async (t) => {
+test('Host file editor, Monaco draft and banner comparisons, and private save', async (t) => {
   const cacheDir = await mkdtemp(join(tmpdir(), 'citadel-stack-files-'));
   const server = await createServer({
     cacheDir,
@@ -24,13 +24,14 @@ test('Host file editor, Monaco, protected changes and private save', async (t) =
           if (!id.endsWith('/src/main.tsx')) return;
           return `
           import { createRoot } from 'react-dom/client';
-          import { MemoryRouter } from 'react-router';
+          import { createMemoryRouter, RouterProvider } from 'react-router';
           import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+          import { useRead } from '@/lib/hooks';
           import { ApiClientContext } from '@/api/api-client-context';
           import { createApiClient } from '@/api/api-client-provider';
           import { AppearanceContext } from '@/lib/appearance/appearance-context';
           import { HostEditor } from '@/features/stacks/form/host-editor';
-          import { HostAction } from '@/features/stacks/form/host-actions';
+          import { HostAction, HostStatus } from '@/features/stacks/form/host-actions';
           import './main.css';
           const client = new QueryClient();
           const stack = {
@@ -40,14 +41,23 @@ test('Host file editor, Monaco, protected changes and private save', async (t) =
             stackSource: 'Host',
             name: 'Storage',
             status: 'Created',
+            capabilities: { canRead: true, canApply: true, canWrite: true, canViewResourceBindings: true, canRevealPrivateEnvFiles: true },
+            spec: { $type: 'Host', changedFiles: [] },
           };
-          createRoot(document.getElementById('root')).render(
-            <MemoryRouter>
+          window.hostChanged = () => client.setQueryData(['getStack', { stackId: stack.id }], {
+            data: { ...stack, spec: { ...stack.spec, changedFiles: ['.env'] } },
+          });
+          function Banner() {
+            const { data } = useRead('getStack', { stackId: stack.id }, { enabled: false });
+            return <HostStatus stack={data?.data ?? stack} />;
+          }
+          const router = createMemoryRouter([{ path: '/', element: (
               <QueryClientProvider client={client}>
                 <ApiClientContext.Provider value={{ apiClient: createApiClient(location.origin) }}>
                   <AppearanceContext.Provider value={{ effectiveMode: 'light' }}>
                     <div className="p-6">
                       <HostAction stack={stack} action="Read" />
+                      <Banner />
                       <HostEditor
                         firstPath="compose.yaml"
                         request={{ stackId: 'stack' }}
@@ -60,8 +70,8 @@ test('Host file editor, Monaco, protected changes and private save', async (t) =
                   </AppearanceContext.Provider>
                 </ApiClientContext.Provider>
               </QueryClientProvider>
-            </MemoryRouter>,
-          );
+          ) }]);
+          createRoot(document.getElementById('root')).render(<RouterProvider router={router} />);
         `;
         },
       },
@@ -76,7 +86,7 @@ test('Host file editor, Monaco, protected changes and private save', async (t) =
   t.after(() => browser.close());
   const page = await browser.newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.stack ?? e.message));
   page.setDefaultTimeout(45000);
   const docs = [
     { path: 'compose.yaml', role: 'compose', content: 'services:\n  photos:\n    image: nginx', writable: true },
@@ -121,9 +131,8 @@ test('Host file editor, Monaco, protected changes and private save', async (t) =
   await expect(button('Deploy')).toBeDisabled();
   await button('Preview').click();
   await expect(page.locator('.monaco-diff-editor .view-lines').first()).not.toBeEmpty();
-  await expect(page.locator('.monaco-diff-editor')).not.toContainText('photo-fixture');
-  await button('Show original text').click();
   await expect(page.locator('.monaco-diff-editor')).toContainText('photo-fixture-modified');
+  await expect(page.locator('.monaco-diff-editor .char-insert').first()).toBeVisible({ timeout: 15000 });
   await button('Back to editor').click();
   await button('app.conf').click();
   await expect(lines).toContainText('protected-app-config');
@@ -131,7 +140,21 @@ test('Host file editor, Monaco, protected changes and private save', async (t) =
   await expect(lines).toContainText('photo-fixture-modified');
   await button('Save to host').click();
   await expect(button('Deploy')).toBeEnabled();
-  await expect(button('View changes')).toBeVisible();
+  await expect(button('.env')).toContainText('Changed');
+  await expect(lines).toContainText('photo-fixture-modified');
+  await page.evaluate(() => window.hostChanged());
+  await button('View changes').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Initial files → Current host file');
+  await expect(dialog.locator('.monaco-diff-editor')).toContainText('photo-fixture-modified');
+  await expect(dialog.locator('.monaco-diff-editor .char-insert').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  // Closing a second preview immediately must not leave the editor unusable.
+  await button('View changes').click();
+  await expect(dialog.locator('.monaco-diff-editor')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
   await expect(lines).toContainText('photo-fixture-modified');
   expect(calls.filter((c) => c.action === 'Save')).toEqual([
     {

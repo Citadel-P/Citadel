@@ -22721,6 +22721,9 @@
                   "host": {
                     "$ref": "#/components/schemas/HostSelection"
                   },
+                  "needsContainerReview": {
+                    "type": "boolean"
+                  },
                   "revision": {
                     "type": "string"
                   },

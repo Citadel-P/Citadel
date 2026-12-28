@@ -39,6 +39,18 @@ impl StackService {
         self.get(actor, administrator, id).await.map(Into::into)
     }
 
+    pub async fn release_files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        query: crate::host::ReleaseFilesQuery,
+    ) -> Result<Vec<crate::host::ReleaseFile>, StackError> {
+        self.store
+            .release_files(actor, administrator, id, query)
+            .await
+    }
+
     pub async fn releases(
         &self,
         actor: ActorId,

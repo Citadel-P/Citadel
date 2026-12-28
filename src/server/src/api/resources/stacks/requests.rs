@@ -339,3 +339,12 @@ pub struct HostFileEdit {
     pub revision: String,
     pub content: String,
 }
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseFilesRequest {
+    pub platform_id: Uuid,
+    pub release_id: Uuid,
+    pub base_release_id: Option<Uuid>,
+    pub path: Option<String>,
+}

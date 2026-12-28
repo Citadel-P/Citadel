@@ -43,6 +43,7 @@ export const foundationOperations = {
   checkSwarmServiceUpdates: { method: 'POST', path: '/api/v1/swarmServices/{id}/check-updates' },
   cleanupResourceCopy: { method: 'POST', path: '/api/v1/resource-copies/{id}/cleanup' },
   compareGitRepositoryCommits: { method: 'GET', path: '/api/v1/gitRepositories/{id}/compare' },
+  compareStackReleaseFiles: { method: 'POST', path: '/api/v1/stacks/{stackId}/releases/host-files' },
   completeOidcLogin: { method: 'GET', path: '/api/v1/authentication/oidc/{id}/callback' },
   confirmAuthenticationMfaSetup: { method: 'POST', path: '/api/v1/authentication/mfa/setup/confirm' },
   confirmProfileMfaSetup: { method: 'POST', path: '/api/v1/profile/mfa/setup/confirm' },

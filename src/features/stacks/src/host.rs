@@ -345,3 +345,154 @@ pub struct HostReview {
     pub containers: Vec<String>,
     pub owner: Option<uuid::Uuid>,
 }
+
+pub struct ReleaseFilesQuery {
+    pub platform_id: uuid::Uuid,
+    pub release_id: uuid::Uuid,
+    pub base_release_id: Option<uuid::Uuid>,
+    pub path: Option<String>,
+}
+
+pub struct ReleaseFile {
+    pub path: String,
+    pub role: String,
+    pub changed: bool,
+    pub original: Option<String>,
+    pub content: Option<String>,
+}
+
+/// Compare only stored inputs. Never open a bind source or return a secret mount.
+pub fn release_files(
+    base: Option<HostSnapshot>,
+    release: HostSnapshot,
+    path: Option<&str>,
+) -> Result<Vec<ReleaseFile>, StackError> {
+    let comparing = base.is_some();
+    let mut files = std::collections::BTreeMap::new();
+    let mut excluded = BTreeSet::new();
+    for (original, snapshot) in [(true, base), (false, Some(release))] {
+        let Some(snapshot) = snapshot else { continue };
+        for file in snapshot.files {
+            if !matches!(
+                file.role.as_str(),
+                "compose" | "project" | "env_file" | "label_file"
+            ) {
+                excluded.insert(file.path);
+                continue;
+            }
+            let Some(text) = file.content else { continue };
+            let entry = files
+                .entry(file.path.clone())
+                .or_insert_with(|| ReleaseFile {
+                    path: file.path,
+                    role: file.role,
+                    changed: false,
+                    original: None,
+                    content: None,
+                });
+            if original {
+                entry.original = Some(text);
+            } else {
+                entry.content = Some(text);
+            }
+            entry.changed = comparing && entry.original != entry.content;
+        }
+    }
+    let mut files: Vec<_> = files
+        .into_values()
+        .filter(|f| !excluded.contains(&f.path))
+        .collect();
+    files.sort_by_key(|f| f.role != "compose");
+    // Disclose one file at a time, starting with the first change.
+    let selected = match path {
+        Some(path) => files
+            .iter()
+            .position(|f| f.path == path)
+            .ok_or(StackError::NotFound)?,
+        None if comparing => files.iter().position(|f| f.changed).unwrap_or(files.len()),
+        None => 0,
+    };
+    for (index, file) in files.iter_mut().enumerate() {
+        if index != selected {
+            file.original = None;
+            file.content = None;
+        }
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    fn snapshot(files: &[(&str, &str, &str)]) -> HostSnapshot {
+        HostSnapshot {
+            files: files
+                .iter()
+                .map(|(path, role, text)| HostFile {
+                    path: (*path).into(),
+                    role: (*role).into(),
+                    content: Some((*text).into()),
+                    revision: String::new(),
+                    required: true,
+                    writable: false,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn compares_literal_inputs_and_only_opens_one_path() {
+        let base = snapshot(&[
+            ("compose.yml", "compose", "services: {}"),
+            (".env", "project", "A=1"),
+            ("old.env", "env_file", ""),
+        ]);
+        let release = snapshot(&[
+            ("compose.yml", "compose", "# comment\nservices: {}"),
+            (".env", "project", "A=2"),
+            ("new.env", "env_file", ""),
+        ]);
+        let compare = |path| release_files(Some(base.clone()), release.clone(), path).unwrap();
+        let files = compare(None);
+        assert!(files.iter().all(|f| f.changed));
+        assert_eq!(files[0].original.as_deref(), Some("services: {}"));
+        assert_eq!(files[0].content.as_deref(), Some("# comment\nservices: {}"));
+        assert!(
+            files[1..]
+                .iter()
+                .all(|f| f.original.is_none() && f.content.is_none())
+        );
+        for (path, before, after) in [
+            (".env", Some("A=1"), Some("A=2")),
+            ("old.env", Some(""), None),
+            ("new.env", None, Some("")),
+        ] {
+            let files = compare(Some(path));
+            let file = files.iter().find(|f| f.path == path).unwrap();
+            assert_eq!(
+                (file.original.as_deref(), file.content.as_deref()),
+                (before, after)
+            );
+        }
+        let unchanged = release_files(Some(base.clone()), base, None).unwrap();
+        assert!(
+            unchanged
+                .iter()
+                .all(|f| !f.changed && f.original.is_none() && f.content.is_none())
+        );
+    }
+
+    #[test]
+    fn never_reveals_mounts_even_when_their_role_changes() {
+        for role in ["configs", "bind", "secrets"] {
+            let mount = snapshot(&[("file", role, "protected")]);
+            let env = snapshot(&[("file", "env_file", "value")]);
+            assert!(matches!(
+                release_files(Some(mount), env, Some("file")),
+                Err(StackError::NotFound)
+            ));
+        }
+    }
+}

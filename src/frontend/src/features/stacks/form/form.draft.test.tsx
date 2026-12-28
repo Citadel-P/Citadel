@@ -1,4 +1,5 @@
 import { webcrypto } from 'node:crypto';
+import { useState } from 'react';
 import { StackFiles } from '@/components/custom/workload-files';
 import { StackForm } from './form';
 import { renderCitadel } from '@/test/render-citadel';
@@ -63,6 +64,40 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
         ? { isFetching: true }
         : { data: { data: [{ path: 'b.conf', kind: 'Config', content: 'other editor', revision: 'b' }] } };
     }
+    if (params.stackId === 'git') {
+      if (key === 'getStackConfig')
+        return {
+          data: {
+            data: {
+              id: 'git',
+              name: 'voting-app',
+              stackSource: 'Git',
+              platformId: 'p',
+              rowVersion: live.version,
+              spec: { $type: 'Git', gitRepoId: 'repo', branch: 'main', composePaths: ['compose.yaml'] },
+            },
+          },
+        };
+      if (key === 'getStack')
+        return {
+          data: { data: { status: 'Healthy', source: { gitRepositoryId: 'repo', resolvedCommitSha: 'b'.repeat(40) } } },
+        };
+    }
+    if (key === 'getGitRepository') return { data: { data: { id: 'repo', name: 'demo-stacks' } } };
+    if (key === 'getGitRepositoryRefs')
+      return { data: { data: { refs: [{ branch: 'main', resolvedCommitSha: 'a'.repeat(40) }] } } };
+    if (key === 'discoverGitRepositoryComposeProjects')
+      return {
+        data: { data: { projects: [{ composePaths: ['compose.yaml', 'override.yaml'], envFilePaths: ['dev.env'] }] } },
+        isSuccess: true,
+        refetch: vi.fn(),
+      };
+    if (
+      key === 'lookup' &&
+      'query' in params &&
+      (params.query as { TargetResourceType: string }).TargetResourceType === 'GitRepository'
+    )
+      return { data: { data: [{ id: 'repo', name: 'demo-stacks' }] } };
     if (key === 'getStackConfig' && params.stackId === 'host') {
       return {
         data: {
@@ -71,6 +106,7 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
             name: 'photos',
             platformId: 'p',
             stackSource: 'Host',
+            filesPending: true,
             rowVersion: live.version,
             spec: {
               $type: 'Host',
@@ -157,7 +193,35 @@ vi.mock('@/lib/monaco', () => ({
       onChange={(event) => onValueChange(event.target.value)}
     />
   ),
-  MonacoToArrayEditor: () => null,
+  MonacoToArrayEditor: ({ helperText, onEditor }: { helperText: string; onEditor?: (editor: unknown) => void }) => {
+    const [content, setContent] = useState(helperText);
+    const [editor] = useState(() => {
+      let text = helperText;
+      const model = {
+        getLinesContent: () => text.split('\n'),
+        getFullModelRange: () => ({ collapseToEnd: () => ({ startColumn: 2 }), getEndPosition: vi.fn() }),
+      };
+      return {
+        getModel: () => model,
+        executeEdits: (_: string, [edit]: { text: string }[]) => {
+          text += edit.text;
+          setContent(text);
+        },
+        pushUndoStop: vi.fn(),
+        setPosition: vi.fn(),
+        revealPositionInCenterIfOutsideViewport: vi.fn(),
+      };
+    });
+    return onEditor ? (
+      <pre
+        data-testid={helperText}
+        ref={(node) => {
+          if (node) onEditor(editor);
+        }}>
+        {content}
+      </pre>
+    ) : null;
+  },
   MonacoDiff: ({ original, modified }: { original: unknown; modified: unknown }) => (
     <output data-testid="changes">{JSON.stringify({ original, modified })}</output>
   ),
@@ -316,6 +380,48 @@ const mountEdit = (id = 'existing', accessToken = token) =>
     </Routes>,
     { route: '/stacks/edit/' + id, auth: { accessToken } },
   );
+
+it('keeps one repository browser on Add Stack and scopes discovery to each Git path editor', async () => {
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /^Git/ }));
+  const discover = screen.getByRole('button', { name: 'Discover Compose paths' });
+  expect(discover).toBeDisabled();
+  await user.click(screen.getByRole('combobox', { name: 'Git Repository' }));
+  await user.click(screen.getByText('demo-stacks'));
+  await user.click(screen.getByRole('combobox', { name: 'Branch' }));
+  await user.click(screen.getByRole('option', { name: /main/ }));
+  expect(screen.getByRole('button', { name: 'Browse' })).toBeEnabled();
+  expect(screen.queryByText('Source files')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Add environment file' })).toBeVisible();
+  expect(screen.queryByText('a'.repeat(40))).toBeNull();
+  await user.click(discover);
+  expect(screen.queryByRole('button', { name: 'Add dev.env' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Add compose.yaml' }));
+  await user.click(discover);
+  expect(screen.getByRole('button', { name: 'Added compose.yaml' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Add override.yaml' }));
+  await user.click(screen.getByRole('button', { name: 'Discover environment files' }));
+  await user.click(screen.getByRole('button', { name: 'Add dev.env' }));
+  await user.click(discover);
+  expect(screen.getByRole('button', { name: 'Added override.yaml' })).toBeDisabled();
+  expect(screen.getByTestId('# compose.yml').textContent).toBe('# compose.yml\ncompose.yaml\noverride.yaml');
+  expect(screen.getByTestId('# .env').textContent).toBe('# .env\ndev.env');
+});
+
+it('offers a comparison only for distinct deployed and selected Git commits', () => {
+  mountEdit('git');
+  expect(screen.getByRole('button', { name: /Deployed · b{12}/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /Latest · a{12}/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View changes' })).toBeVisible();
+  const pin = screen.getByRole('textbox', { name: 'Pin Commit SHA' });
+  fireEvent.change(pin, { target: { value: 'b'.repeat(40) } });
+  expect(screen.queryByRole('button', { name: 'View changes' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Pinned ·/ })).toBeNull();
+  fireEvent.change(pin, { target: { value: 'c'.repeat(40) } });
+  expect(screen.getByRole('button', { name: /Pinned · c{12}/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View changes' })).toBeVisible();
+});
 
 it.each(['empty', 'existing'])('clears only reverted file edits on a Stack with %s files', async (id) => {
   const { user } = mountEdit(id);
@@ -1044,6 +1150,7 @@ it('preserves host edits during token renewal and drops them on a new login or l
   try {
     const { rerender } = renderCitadel(<HostForm accessToken={token} />, { route: '/stacks/edit/host' });
     fireEvent.change(await screen.findByDisplayValue(content), { target: { value: 'services: {} # unsaved' } });
+    expect(screen.queryByText('File changes pending')).toBeNull();
     rerender(<HostForm accessToken={token + 'renewed'} />);
     expect(screen.getByDisplayValue('services: {} # unsaved')).toBeInTheDocument();
     rerender(<HostForm accessToken={sessionToken('b')} />);

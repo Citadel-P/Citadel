@@ -8810,6 +8810,24 @@ export interface StackReconciliationResult {
   status: StackReconciliationStatus;
 }
 
+export interface StackReleaseFileView {
+  changed: boolean;
+  content?: string | null;
+  original?: string | null;
+  path: string;
+  role: string;
+}
+
+export interface StackReleaseFilesRequest {
+  /** @format uuid */
+  baseReleaseId?: string | null;
+  path?: string | null;
+  /** @format uuid */
+  platformId: string;
+  /** @format uuid */
+  releaseId: string;
+}
+
 export interface StackReleaseSource {
   branch?: string | null;
   composeDigest?: string | null;
@@ -8920,6 +8938,7 @@ export type StackSpecView =
       applied?: boolean;
       changedFiles?: string[];
       host: HostSelection;
+      needsContainerReview?: boolean;
       revision: string;
       services?: string[];
       sourceProblem?: string | null;
@@ -22942,6 +22961,39 @@ export class Api<
         path: `/api/v1/stacks/${stackId}/releases`,
         method: "GET",
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name CompareStackReleaseFiles
+     * @summary Compare a private Host file from deployed Stack releases
+     * @request POST:/api/v1/stacks/{stackId}/releases/host-files
+     * @secure
+     * @response `200` `(StackReleaseFileView)[]` Release files with text for the selected path
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    compareStackReleaseFiles: (
+      stackId: string,
+      data: StackReleaseFilesRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<StackReleaseFileView[], ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/releases/host-files`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),
