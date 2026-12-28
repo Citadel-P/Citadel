@@ -10,6 +10,7 @@ import { WorkloadSummary, useWorkloadSnapshotTime } from '@/components/custom/wo
 import { CitadelIcons } from '@/lib/icons';
 
 function stackSource(stack: StackView) {
+  if (stack.stackSource === StackSource.Host) return 'Host files';
   if (stack.stackSource === StackSource.WebEditor) return 'Web Editor';
   const git = stack.spec?.$type === 'Git' ? stack.spec : undefined;
   const branch = stack.catalogGit?.branch || git?.branch || stack.source?.branch;
@@ -19,10 +20,10 @@ function stackSource(stack: StackView) {
 }
 
 // The health snapshot contains containers or tasks, which may be replicas of the same service.
-function runningMembers({ probeHealth, platformId, status }: StackView) {
+function runningMembers({ probeHealth, platformId, status, stackSource }: StackView) {
   const { members, membersTruncated, expected } = probeHealth;
   if (
-    status === StackReleaseStatus.Created ||
+    (status === StackReleaseStatus.Created && stackSource !== StackSource.Host) ||
     probeHealth.attention.includes(HealthAttention.ObservationStale) ||
     membersTruncated ||
     (!members.length && expected !== 0) ||
@@ -64,7 +65,13 @@ export function StackSummary({ resource }: { resource: StackView }) {
           icon: History,
           label: 'Release version',
           value:
-            resource.status === StackReleaseStatus.Created ? 'Draft' : resource.version ? `v${resource.version}` : null,
+            resource.hasApplied === false || resource.status === StackReleaseStatus.Created
+              ? resource.stackSource === StackSource.Host
+                ? 'Linked'
+                : 'Draft'
+              : resource.version
+                ? `v${resource.version}`
+                : null,
         },
       ]}
     />

@@ -28,6 +28,8 @@ pub struct Stack {
     /// Git commit acknowledged by the most recent successful full Apply on this platform.
     pub last_applied_git_commit: Option<String>,
     pub files_pending: bool,
+    /// A successful full Apply established a deployment on this Stack.
+    pub has_applied: bool,
     pub has_pending_desired_changes: bool,
     pub binding_status: Option<String>,
     pub catalog_git: Option<StackCatalogGit>,

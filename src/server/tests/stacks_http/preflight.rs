@@ -68,12 +68,20 @@ pub(super) async fn verify(
 }
 
 #[derive(Default)]
-pub(super) struct StateNotifications(Mutex<Vec<Uuid>>);
+pub(super) struct StateNotifications {
+    pub(super) processing: Mutex<Vec<Uuid>>,
+    pub(super) failed: Mutex<Vec<Uuid>>,
+    settled: Mutex<Vec<Uuid>>,
+}
 
 impl StackChangeNotifier for StateNotifications {
     fn changed(&self, id: Uuid, event: &'static str) {
-        if event == "stateChanged" {
-            self.0.lock().unwrap().push(id);
+        if event == "processing" {
+            self.processing.lock().unwrap().push(id);
+        } else if event == "failed" {
+            self.failed.lock().unwrap().push(id);
+        } else if event == "stateChanged" {
+            self.settled.lock().unwrap().push(id);
         }
     }
 }
@@ -94,7 +102,8 @@ pub(super) async fn denied_batch_releases_claims(
     let second = Uuid::parse_str(second["id"].as_str().unwrap()).unwrap();
     let later = first.max(second);
     *runtime.denied_start.lock().unwrap() = Some(later);
-    notifications.0.lock().unwrap().clear();
+    notifications.processing.lock().unwrap().clear();
+    notifications.settled.lock().unwrap().clear();
     let count = runtime.state_commands.load(Ordering::Relaxed);
     let response = request(
         app,
@@ -108,7 +117,11 @@ pub(super) async fn denied_batch_releases_claims(
     assert_eq!(runtime.state_commands.load(Ordering::Relaxed), count);
     let mut expected = [first, second];
     expected.sort();
-    assert_eq!(notifications.0.lock().unwrap().as_slice(), expected);
+    assert_eq!(
+        notifications.processing.lock().unwrap().as_slice(),
+        expected
+    );
+    assert_eq!(notifications.settled.lock().unwrap().as_slice(), expected);
     let failures: Vec<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT resourceid, createdbyactorid, status, info::jsonb FROM activityevents
          WHERE resourceid=ANY($1) AND eventtype='StackOperationRejected'",

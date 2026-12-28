@@ -95,7 +95,10 @@ pub fn build_stack_image_checks(
         ));
     }
     let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
-    let (StackSpec::Git {
+    let (StackSpec::Host {
+        update_behavior, ..
+    }
+    | StackSpec::Git {
         update_behavior, ..
     }
     | StackSpec::WebEditor {
@@ -147,6 +150,10 @@ pub fn stack_checks_for_compose(
     let checks = model
         .services
         .into_iter()
+        .filter(|service| {
+            !matches!(spec, StackSpec::Host { snapshot: Some(applied), .. }
+            if !applied.services.contains(&service.name))
+        })
         .filter(|service| !build_services.contains(&service.name.to_ascii_lowercase()))
         .filter_map(|service| {
             let image = service.image?;
@@ -336,6 +343,32 @@ mod tests {
     use super::*;
     use crate::{StackDriftPolicy, StackSource};
     use citadel_tags::TagSummary;
+
+    #[test]
+    fn host_image_checks_follow_the_applied_profiles() {
+        let mut spec: StackSpec = serde_json::from_value(serde_json::json!({
+            "$type":"Host", "host":{"directory":"/srv/apps","composePaths":["compose.yaml"]},
+            "registryId":Uuid::now_v7(),"projectName":"app"
+        }))
+        .unwrap();
+        let StackSpec::Host { snapshot, .. } = &mut spec else {
+            panic!()
+        };
+        *snapshot = Some(crate::host::HostSnapshot {
+            services: vec!["web".into()],
+            ..Default::default()
+        });
+        let files = ["services:
+  web:
+    image: nginx:stable
+  debug:
+    profiles: [debug]
+    image: busybox:latest"
+            .to_owned()];
+        let checks = stack_checks_for_compose(&spec, &files).unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].service_name, "web");
+    }
 
     #[test]
     fn update_behavior_support_matches_platform_and_source() {
@@ -682,6 +715,7 @@ mod tests {
         crate::Stack {
             last_applied_git_commit: None,
             files_pending: false,
+            has_applied: true,
             has_pending_desired_changes: false,
             binding_status: None,
             catalog_git: None,

@@ -614,7 +614,10 @@ pub(crate) async fn stack_image_checks(
     cancel: &CancellationToken,
 ) -> Result<Vec<citadel_stacks::ManualStackImageCheck>, StackError> {
     let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
-    let (StackSpec::Git {
+    let (StackSpec::Host {
+        update_behavior, ..
+    }
+    | StackSpec::Git {
         update_behavior, ..
     }
     | StackSpec::WebEditor {
@@ -639,6 +642,12 @@ pub(crate) async fn applied_compose_files(
     cancel: &CancellationToken,
 ) -> Result<Vec<String>, StackError> {
     let files = match spec {
+        StackSpec::Host { snapshot, .. } => {
+            let inputs = snapshot.as_ref().ok_or_else(|| {
+                StackError::Conflict("Deploy this Stack before checking its images.".into())
+            })?;
+            inputs.source(&inputs.selection)?.compose_contents()?
+        }
         StackSpec::WebEditor { compose_file, .. } => vec![compose_file.clone()],
         StackSpec::Git {
             git_repo_id,

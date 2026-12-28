@@ -9,6 +9,22 @@ pub(super) enum ProjectOperation {
     Delete,
 }
 
+/// A reviewed Host project may retain exact members of a detached Stack
+/// alongside unlabelled containers recreated by the CLI.
+pub(crate) fn verified_member(
+    evidence: &ProjectEvidence,
+    stack: Uuid,
+    container: &str,
+    owner: Option<Owner>,
+) -> bool {
+    if owner == Some(Owner::Stack(stack)) {
+        return true;
+    }
+    let expected = evidence.former_owner.map(Owner::Stack);
+    (owner == expected || (evidence.host && owner.is_none()))
+        && evidence.containers.iter().any(|id| id == container)
+}
+
 impl StackRuntimeRouter {
     /// Keep the original target through failure settlement or interrupted Apply
     /// recovery. Delete still verifies every live object before removing it.
@@ -142,18 +158,8 @@ impl StackRuntimeRouter {
                 evidence.former_owner = Some(owner);
             }
             for container in containers {
-                let owned = match container_owner(&container.labels) {
-                    Ok(Some(Owner::Stack(id))) => {
-                        id == stack
-                            || (Some(id) == evidence.former_owner
-                                && evidence.containers.contains(&container.id))
-                    }
-                    Ok(None) => {
-                        evidence.former_owner.is_none()
-                            && evidence.containers.contains(&container.id)
-                    }
-                    _ => false,
-                };
+                let owned = container_owner(&container.labels)
+                    .is_ok_and(|owner| verified_member(&evidence, stack, &container.id, owner));
                 if container.is_system || container.is_swarm_task || !owned {
                     let reason = if container.is_system {
                         "is protected by Citadel. Use a separate Compose project for this Stack."
@@ -314,4 +320,47 @@ fn unrecorded_owner<'a>(
     }
     ids.sort_unstable();
     (ids == recorded).then_some(former).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn former_owner_and_cli_replacements_require_reviewed_ids() {
+        let stack = Uuid::now_v7();
+        let former = Uuid::now_v7();
+        let mut evidence = ProjectEvidence {
+            former_owner: Some(former),
+            containers: vec!["old".into(), "reviewed".into()],
+            ..Default::default()
+        };
+        assert!(!verified_member(&evidence, stack, "reviewed", None));
+        evidence.host = true;
+        assert!(verified_member(
+            &evidence,
+            stack,
+            "old",
+            Some(Owner::Stack(former))
+        ));
+        assert!(verified_member(&evidence, stack, "reviewed", None));
+        assert!(!verified_member(&evidence, stack, "unreviewed", None));
+        assert!(!verified_member(
+            &evidence,
+            stack,
+            "new",
+            Some(Owner::Stack(former))
+        ));
+        assert!(!verified_member(
+            &evidence,
+            stack,
+            "old",
+            Some(Owner::Stack(Uuid::now_v7()))
+        ));
+        assert!(!verified_member(
+            &evidence,
+            stack,
+            "reviewed",
+            Some(Owner::Deployment(former))
+        ));
+    }
 }

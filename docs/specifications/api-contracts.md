@@ -50,3 +50,17 @@ alongside transport-specific tests.
 
 [API generation tests](../../test/release/test_api_generation.py) exercise the
 tooling. A clean generator diff alone cannot establish runtime interoperability.
+
+## Host Stack files
+
+Use the Platform-scoped `hostStackFiles` POST operation for selections and
+linked file actions. Responses carry `Cache-Control: no-store`. Ordinary Stack
+views expose selection and comparison metadata. Content requires a selected
+input and private-file authorization. Core resolves a linked selection from
+the Stack. Administrators may preview a proposed selection before saving.
+
+Submit the reviewed revision with create or import, and `hostRevision` with
+manual Apply. Save checks individual file revisions and the Stack row version.
+A conflict requires a new read. After an interrupted batch compare remaining
+drafts with disk before retrying. Membership review and detach also check
+the Stack version. See [the HTTP fixture](../../src/server/tests/stacks_http/host.rs).

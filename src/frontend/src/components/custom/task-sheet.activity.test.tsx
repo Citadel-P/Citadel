@@ -66,6 +66,56 @@ describe('TaskSheet activity details', () => {
     Object.assign(mocks, initial);
   });
 
+  function stackUpdate(source: string, previous: object, next: object, description = '') {
+    const snapshot = (spec: object, actor: string, text: string) => ({
+      id: 'stack',
+      name: 'test',
+      description: text,
+      stackSource: source,
+      driftPolicy: {},
+      stackRelease: { spec: { $type: source, ...spec }, createdByActorId: actor, source: null },
+    });
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      eventType: 'StackUpdated',
+      info: {
+        $type: 'StackUpdated',
+        oldStack: snapshot(previous, 'creator', ''),
+        newStack: snapshot(next, 'editor', description),
+      },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+  }
+
+  it.each(['Host', 'Git', 'WebEditor'])(
+    'compares saved %s registry and Auto Update settings without actor noise',
+    (source) => {
+      stackUpdate(
+        source,
+        { ...(source === 'Host' && { registryId: null }), updateBehavior: 'Disabled' },
+        { registryId: 'docker-hub', updateBehavior: 'Notify' },
+      );
+      if (source === 'Host') expect(screen.getByTestId('diff-original')).toHaveTextContent('registryId: null');
+      else expect(screen.getByTestId('diff-original')).not.toHaveTextContent('registryId:');
+      expect(screen.getByTestId('diff-original')).toHaveTextContent('updateBehavior: Disabled');
+      expect(screen.getByTestId('diff-modified')).toHaveTextContent('registryId: docker-hub');
+      expect(screen.getByTestId('diff-modified')).toHaveTextContent('updateBehavior: Notify');
+      expect(screen.getByTestId('monaco-diff')).not.toHaveTextContent('createdByActorId');
+    },
+  );
+
+  it('explains a Host event without recorded differences', () => {
+    stackUpdate('Host', {}, {});
+    expect(screen.getByText(/no details about which Host settings changed/)).toBeVisible();
+    expect(screen.queryByTestId('monaco-diff')).toBeNull();
+  });
+
+  it('still shows metadata changes when the Host spec only records the source type', () => {
+    stackUpdate('Host', {}, {}, 'Updated description');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('Updated description');
+  });
+
   it.each([
     ['DashboardCreated', 'Initial configuration', 'Visibility · Private'],
     ['DashboardDeleted', 'Deleted configuration', 'Visibility at deletion · Private'],

@@ -28,6 +28,13 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
         Box::pin(async move {
+            if let StackSpec::Host { host, snapshot, .. } = &claim.spec {
+                return snapshot
+                    .as_ref()
+                    .ok_or(StackError::NotFound)?
+                    .source(host)?
+                    .compose_contents();
+            }
             let StackSpec::Git {
                 git_repo_id,
                 commit_sha: Some(commit),
@@ -50,6 +57,7 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
                 .await
                 .map_err(|error| StackError::Runtime(error.to_string()))?;
             StackApplySource {
+                host: None,
                 config_volumes: Default::default(),
                 private_environment: false,
                 generated_env_path: None,
@@ -123,6 +131,9 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackApplySource, StackError>> {
         async move {
+            if let StackSpec::Host{host,snapshot,..}=&claim.spec{
+              return snapshot.as_ref().ok_or(StackError::NotFound)?.source(host);
+            }
             let StackSpec::Git {
                 git_repo_id,
                 branch,
@@ -195,6 +206,7 @@ impl StackSourceMaterializerPort for GitStackSourceMaterializer {
                 }
             }
             Ok(StackApplySource {
+            host:None,
                 config_volumes: Default::default(),
                 private_environment: false, generated_env_path:None,
                 files: snapshot

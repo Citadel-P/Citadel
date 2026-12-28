@@ -4,6 +4,32 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 pub trait StackRuntime: Send + Sync {
+    fn verify_host_members<'a>(
+        &'a self,
+        _platform: Uuid,
+        _stack: Uuid,
+        _project: &'a str,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
+    fn host_members<'a>(
+        &'a self,
+        _platform: Uuid,
+        _stack: Uuid,
+        _project: &'a str,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
+    fn host_files<'a>(
+        &'a self,
+        _platform: Uuid,
+        _request: crate::host::HostRequest,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<crate::host::HostSnapshot, StackError>> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
     fn apply<'a>(
         &'a self,
         claim: &'a StackOperationClaim,

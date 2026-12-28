@@ -52,6 +52,31 @@ impl StackService {
         input.spec = input.spec.for_create();
         caller.authorize_commands(&input.spec)?;
         input.spec.validate()?;
+        if matches!(input.spec, StackSpec::Host { .. }) {
+            if !administrator || input.duplicate_source.is_some() {
+                return Err(StackError::Forbidden);
+            }
+            let capture = self
+                .preview_host_spec(input.platform_id, &input.spec)
+                .await?;
+            if !self
+                .runtime
+                .runtime_snapshot(
+                    input.platform_id,
+                    &capture.project,
+                    StackOrchestrationMode::DockerCompose,
+                    &self.shutdown.child_token(),
+                )
+                .await?
+                .containers
+                .is_empty()
+            {
+                return Err(validation(
+                    "Import the existing Compose project before deploying.",
+                ));
+            }
+            input.spec.link_host(capture)?;
+        }
         input.drift_policy = Some(input.drift_policy.unwrap_or_default().normalized());
         if input.duplicate_source.is_some() {
             input
@@ -102,7 +127,7 @@ impl StackService {
             merge_json(&mut api, patch);
         }
         let attached = api.get("files").is_some();
-        let spec: StackSpec = serde_json::from_value(api).map_err(|error| {
+        let mut spec: StackSpec = serde_json::from_value(api).map_err(|error| {
             if attached {
                 validation("Invalid Stack specification. Check the attached files.")
             } else {
@@ -118,6 +143,49 @@ impl StackService {
         }
         caller.authorize_commands(&spec)?;
         spec.validate()?;
+        if let (
+            Some(StackSpec::Host { host: prior, .. }),
+            StackSpec::Host {
+                host,
+                revision,
+                common,
+                ..
+            },
+        ) = (&current.spec, &mut spec)
+        {
+            if host.target.is_empty() {
+                host.target.clone_from(&prior.target)
+            }
+            if host != prior {
+                if !administrator
+                    || host.target != prior.target
+                    || host.directory != prior.directory
+                {
+                    return Err(StackError::Forbidden);
+                }
+                let disk = self
+                    .runtime
+                    .host_files(
+                        current.platform_id.ok_or(StackError::NotFound)?,
+                        crate::host::HostRequest::Read {
+                            preview_path: None,
+                            host: host.clone(),
+                            project: common.project_name.clone().unwrap_or_default(),
+                            approved: None,
+                        },
+                        &self.shutdown.child_token(),
+                    )
+                    .await?;
+                if disk.problem.is_some()
+                    || disk.review_revision() != *revision
+                    || disk.target != prior.target
+                {
+                    return Err(StackError::Conflict(
+                        "The host selection changed. Reload and retry.".into(),
+                    ));
+                }
+            }
+        }
         let updated = self
             .store
             .update(caller, administrator, id, expected, &input, &spec)

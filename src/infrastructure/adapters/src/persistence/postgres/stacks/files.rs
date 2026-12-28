@@ -5,7 +5,7 @@ use citadel_stacks::files::{FileKind, FileRequest, StackFile};
 fn unavailable() -> StackError {
     StackError::Storage("A Stack file revision could not be opened.".into())
 }
-async fn audit(
+pub(super) async fn audit(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
     id: Uuid,

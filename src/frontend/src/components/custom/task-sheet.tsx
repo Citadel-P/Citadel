@@ -28,6 +28,7 @@ import { useResourceFilter, useTaskSheet } from '@/lib/atoms';
 import { useAlertFeed, usePlatformContext } from '@/lib/context/app-context';
 import { ActorCell, TargetCell, ResourceSelectorField } from '@/components/custom/common';
 import { StateBadge, isFailedRunStatus } from '@/components/custom/state-badge';
+import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useStreamProgress } from '@/lib/hooks';
 import {
   ActivityView,
@@ -790,14 +791,20 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </div>
   ),
 
-  StackUpdated: (info) => (
-    <MonacoDiff
-      original={stripStackReleaseSource(info.oldStack)}
-      modified={stripStackReleaseSource(info.newStack)}
-      format="yaml"
-      title="Configuration changes"
-    />
-  ),
+  StackUpdated: (info) => {
+    const original = stackUpdateSettings(info.oldStack);
+    const modified = stackUpdateSettings(info.newStack);
+    if (original === modified && info.oldStack?.stackSource === 'Host') {
+      return (
+        <p className="text-sm text-muted-foreground">
+          This activity contains no details about which Host settings changed.
+        </p>
+      );
+    }
+    return (
+      <MonacoDiff original={original} modified={modified} format="text" language="yaml" title="Configuration changes" />
+    );
+  },
 
   StackApplied: (info, activity) => {
     const containerIds = info.result.containerIds ?? [];
@@ -1322,6 +1329,14 @@ function formatWebhookReason(reason: string | null | undefined) {
     default:
       return reason;
   }
+}
+
+function stackUpdateSettings(stack: StackActivitySnapshot | null | undefined) {
+  if (!stack?.stackRelease) return serializeData(stack, 'yaml', { sortKeys: true });
+  // The event already identifies the editor. Older snapshots can put different
+  // actors in the two release records even though the release never changed.
+  const { source: _source, createdByActorId: _actor, ...release } = stack.stackRelease;
+  return serializeData({ ...stack, stackRelease: release }, 'yaml', { sortKeys: true });
 }
 
 function stripStackReleaseSource(
@@ -2017,10 +2032,17 @@ function getStackStage(item: StackStreamItem) {
   if (item.progressMessage === 'Saving Stack release...') return 'save';
 }
 
-function useApplyStackProgress(params: StackDeployParams) {
-  const { id, recreate } = params;
+function useStackStreamReconciliation(stackId: string, settled: boolean) {
+  const reconcile = useStackReconciliation();
+  useEffect(() => {
+    if (settled) reconcile([stackId]);
+  }, [stackId, settled, reconcile]);
+}
 
-  const request: ApplyStackInput = useMemo(() => ({ id, recreate }), [id, recreate]);
+function useApplyStackProgress(params: StackDeployParams) {
+  const { id, recreate, hostRevision } = params;
+
+  const request: ApplyStackInput = useMemo(() => ({ id, recreate, hostRevision }), [id, recreate, hostRevision]);
 
   const state = useStreamProgress<ApplyStackInput, StackStreamItem>({
     endpoint: 'api/v1/stacks/apply',
@@ -2039,6 +2061,7 @@ function useApplyStackProgress(params: StackDeployParams) {
     getPolicyFinding: getStackPolicyFinding,
   });
 
+  useStackStreamReconciliation(id, !state.isPending && (state.isSuccess || !!state.error));
   return state;
 }
 
@@ -2096,6 +2119,7 @@ function useRollbackStackProgress(params: StackRollbackParams) {
     getError: (item) => (item.exitCode != null && item.exitCode !== 0 ? item.message : undefined),
   });
 
+  useStackStreamReconciliation(stackId, !state.isPending && (state.isSuccess || !!state.error));
   return state;
 }
 

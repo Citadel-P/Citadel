@@ -148,7 +148,13 @@ impl WorkloadSelection {
         // A delete followed by recreation may leave both row version and binding
         // status unchanged. Reconcile the separate lookup on (re)join too.
         if event.is_none_or(|e| e.resource_type == "Binding") {
-            RowStyle::WorkloadBindings
+            RowStyle::WorkloadHint("bindings")
+        } else if event.is_some_and(|e| {
+            e.resource_type == "Stack" && matches!(e.event_kind, "driftChanged" | "reconciled")
+        }) {
+            RowStyle::WorkloadHint("drift")
+        } else if event.is_some_and(|e| e.resource_type == "Stack" && e.event_kind == "hostFiles") {
+            RowStyle::WorkloadHint("hostFiles")
         } else {
             self.style()
         }
@@ -1281,7 +1287,11 @@ impl ApplicationGroupReader {
                     Some(hint_deadline),
                 )
                 .await;
-                rows("StackInfoUpdated", vec![view], selection.detail_style(e))
+                let host = (view.stack_source == citadel_stacks::StackSource::Host)
+                    .then_some(SnapshotScope::HostStack(view.id));
+                let mut snapshot = rows("StackInfoUpdated", vec![view], selection.detail_style(e))?;
+                snapshot.scope = host;
+                Ok(snapshot)
             }
             Topic::StackInfo(..) => {
                 if sample {
@@ -1337,7 +1347,13 @@ impl ApplicationGroupReader {
                     .map(|c| container_data(c, e))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(failure)?;
-                event("ReceiveStackContainersInfo", containers)
+                Ok(GroupSnapshot {
+                    events: vec![ClientEvent::new(
+                        "ReceiveStackContainersInfo",
+                        vec![json!(containers), json!(id)],
+                    )],
+                    ..Default::default()
+                })
             }
             Topic::SwarmService(..) => {
                 // Use the authorized metadata projection. Only HTTP detail reads load file bodies.

@@ -26,7 +26,7 @@ export const canCheckStackUpdates = (stack: StackView | null | undefined): boole
 
 export const getStackUpdateCheckDisabledReason = (stack: StackView | null | undefined): string | undefined => {
   if (!stack) return 'Select a stack to check for updates.';
-  if (stack.status === StackReleaseStatus.Created) {
+  if (stack.hasApplied === false || stack.status === StackReleaseStatus.Created) {
     return 'Apply this stack before checking for updates.';
   }
   if (stack.controlState === ResourceControlState.Processing) {

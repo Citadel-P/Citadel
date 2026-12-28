@@ -87,14 +87,15 @@ impl StackService {
             .clone()
             .try_acquire_owned()
             .map_err(|_| StackError::Conflict("Stack operations are busy.".into()))?;
-        let snapshot = self.store.get_authorized(actor, administrator, id).await?;
+        let mut snapshot = self.store.get_authorized(actor, administrator, id).await?;
         // Authorize before admission. Hold the key through the final CAS, not
         // just through the external scan; no persistent result is cached here.
         let _check = self.update_checks.try_enter(id).ok_or_else(|| {
             self.notifier.update_check_duplicate();
             StackError::Conflict("A Stack update check is already running.".into())
         })?;
-        if snapshot.control_state != citadel_primitives::ResourceControlState::Idle
+        if !snapshot.has_applied
+            || snapshot.control_state != citadel_primitives::ResourceControlState::Idle
             || !matches!(
                 snapshot.status,
                 StackReleaseStatus::Healthy
@@ -112,6 +113,12 @@ impl StackService {
             .ok_or_else(|| StackError::Runtime("Stack update checks are unavailable.".into()))?;
         let cancel = cancellation.child_token();
         let _guard = cancel.clone().drop_guard();
+        if let Some(crate::StackSpec::Host {
+            snapshot: inputs, ..
+        }) = snapshot.resource.spec.as_mut()
+        {
+            *inputs = self.store.host_reference(id, true).await?;
+        }
         let scan = match mode {
             CheckMode::Manual => scanner.scan(&snapshot, &cancel),
             CheckMode::Git(_) => scanner.scan_cached(&snapshot, &cancel),
@@ -123,6 +130,12 @@ impl StackService {
             result=tokio::time::timeout(Duration::from_secs(60),scan)=>
                 result.map_err(|_|StackError::Runtime("Stack update check timed out.".into()))??,
         };
+        if let Some(crate::StackSpec::Host {
+            snapshot: inputs, ..
+        }) = snapshot.resource.spec.as_mut()
+        {
+            *inputs = None;
+        }
         // The scan only reads Docker/Git. Compare-and-swap at commit rejects a
         // concurrent Apply/edit; no durable processing lease needs crash recovery.
         self.store
@@ -287,6 +300,7 @@ impl StackService {
                                 None,
                                 None,
                                 crate::StackApplyOptions {
+                                    host_revision:None,
                                     source_commit: if images { checked.applied_commit.clone() } else { None },
                                     caller: None,
                                     expected_version: Some(checked.row_version),
@@ -366,7 +380,13 @@ impl StackService {
         let (checked, observation) = self
             .check_updates_mode(actor, true, candidate.id, mode, batch, cancellation)
             .await?;
+        let paused = matches!(&checked.spec,
+            Some(StackSpec::Host { changed_files, source_problem, needs_container_review, applied, .. })
+            if !*applied || !changed_files.is_empty() || source_problem.is_some() || *needs_container_review);
         let mut action = crate::StackUpdateAction::try_from(checked.resource)?;
+        if paused {
+            action.behavior = StackUpdateBehavior::Notify;
+        }
         action.image_observation = observation;
         Ok(Some((action, None)))
     }
@@ -499,7 +519,7 @@ pub(super) async fn refresh_applied_images(
     let cancel = cancellation.child_token();
     let _guard = cancel.clone().drop_guard();
     let refresh = async {
-        let snapshot = store
+        let mut snapshot = store
             .get_authorized(actor, administrator, claim.stack_id)
             .await?;
         if snapshot.current_stack_release_id != claim.release_id
@@ -519,6 +539,12 @@ pub(super) async fn refresh_applied_images(
         }
         // Compare against observed runtime digests, never assume the previously
         // advertised remote digest is what Docker actually deployed.
+        if let Some(crate::StackSpec::Host {
+            snapshot: inputs, ..
+        }) = snapshot.resource.spec.as_mut()
+        {
+            *inputs = store.host_reference(claim.stack_id, true).await?;
+        }
         let next = scanner.scan_images(&snapshot, &cancel).await?;
         store
             .save_update_check(actor, administrator, &snapshot, &next, None)

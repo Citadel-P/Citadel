@@ -238,13 +238,15 @@ async fn update_stack(
     let mut changed = false;
     let mut redeploy = false;
     let mut services = Vec::new();
+    // Host automation always checks and deploys a complete applied revision.
+    let full_stack = matches!(spec, StackSpec::Host { .. });
     for binding in &mut spec.common_mut().build_image_bindings {
         if binding.build_project_id != project {
             continue;
         }
         changed = true;
         redeploy |= binding.redeploy_on_build;
-        if binding.redeploy_on_build {
+        if binding.redeploy_on_build && !full_stack {
             services.push(binding.service_name.clone());
         }
         binding.resolved_image_reference = Some(reference.into());

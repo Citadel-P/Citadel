@@ -1,15 +1,15 @@
 import { editAction, singleSelection } from '@/components/custom/resource-actions';
 import { DuplicateWorkloadAction } from '@/components/custom/resource-copies/duplicate-actions';
-import { ResourceCopyKind } from '@/api/generated/api.types';
+import { ResourceCopyKind, StackSource } from '@/api/generated/api.types';
 import { Eye, Trash } from 'lucide-react';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
 import { firstDeployHint } from '@/lib/workload-apply';
-import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
+import { ActionConfig, CommandAction, ToggleAction } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
 import { showPolicyFindingsToast } from '@/lib/policy-action-feedback';
-import { useQueryClient } from '@tanstack/react-query';
+import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { toast } from 'sonner';
 import {
   StackReleaseStatus,
@@ -42,6 +42,9 @@ export const isProcessing = (resource: StackView) => resource.controlState === R
 const everyStack = (resources: StackView | StackView[], predicate: (resource: StackView) => boolean) =>
   Array.isArray(resources) ? resources.every(predicate) : predicate(resources);
 
+export const managedSource = (resources: StackView | StackView[]) =>
+  everyStack(resources, (stack) => stack.stackSource !== StackSource.Host);
+
 const hasStatus = (resource: StackView, ...statuses: StackReleaseStatus[]) => statuses.includes(resource.status);
 
 const canControl = (resource: StackView, ...statuses: StackReleaseStatus[]) =>
@@ -51,13 +54,21 @@ const isStandaloneStack = (resources: StackView | StackView[]) =>
   everyStack(resources, (resource) => resource.platformType !== PlatformType.DockerSwarm);
 
 const canCheckDrift = (resource: StackView) =>
+  resource.hasApplied &&
   resource.platformType !== PlatformType.DockerSwarm &&
   (resource.status === StackReleaseStatus.Healthy || resource.status === StackReleaseStatus.Degraded);
 
+// Docker can report Healthy or Failed before Citadel has deployed anything.
+// Only a redeploy should request forced container recreation.
+export const isFirstStackDeploy = (stack: StackView) =>
+  stack.status === StackReleaseStatus.Created ||
+  (stack.hasApplied === false && stack.status !== StackReleaseStatus.Applying);
+
 export const deployAction: ToggleAction<StackView, any> = {
   key: 'deployToggle',
+  isVisible: managedSource,
   type: 'toggle',
-  predicate: (r: StackView) => r.status !== StackReleaseStatus.Created,
+  predicate: (r: StackView) => !isFirstStackDeploy(r),
   primary: {
     title: 'Deploy',
     icon: Rocket,
@@ -104,6 +115,12 @@ export const deployAction: ToggleAction<StackView, any> = {
   },
 };
 
+function useStateReconciliation({ resources }: { resources: StackView | StackView[] }) {
+  const reconcile = useStackReconciliation();
+  const { data } = useVariables(resources);
+  return () => reconcile(data);
+}
+
 export const startAction: ActionConfig<StackView, 'startStacks'> = {
   key: 'start',
   type: 'command',
@@ -111,6 +128,7 @@ export const startAction: ActionConfig<StackView, 'startStacks'> = {
   icon: Play,
   isVisible: isStandaloneStack,
   mutateKey: 'startStacks',
+  useSettledHandler: useStateReconciliation,
   useVariables,
   canExecute: (r) => {
     return everyStack(r, (x) => canControl(x, StackReleaseStatus.Stopped));
@@ -125,7 +143,7 @@ export const syncAction: ActionConfig<StackView, any> = {
   isVisible: isStandaloneStack,
   requiredCapabilities: ['canWrite'],
   useHandler: ({ resources, title }) => {
-    const queryClient = useQueryClient();
+    const reconcile = useStackReconciliation();
     const { selected, multiSelect } = singleSelection(resources);
     const canCheck = !!selected && !multiSelect && canCheckDrift(selected);
     // Observe the report loaded by the stack page without issuing extra checks per table row.
@@ -166,7 +184,7 @@ export const syncAction: ActionConfig<StackView, any> = {
           return;
         }
 
-        const result = await mutateAsync({ stackId: selected.id });
+        const result = await mutateAsync({ stackId: selected.id }).finally(() => reconcile([selected.id]));
         const message = getStackReconciliationToast(result.data);
         const findings = [
           ...new Set(
@@ -185,16 +203,13 @@ export const syncAction: ActionConfig<StackView, any> = {
         } else {
           toast[message.kind](message.title, { description: message.description });
         }
-        queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: selected.id }] });
-        queryClient.invalidateQueries({ queryKey: ['getStackConfig', { stackId: selected.id }] });
-        queryClient.invalidateQueries({ queryKey: ['getStackDrift', { stackId: selected.id }] });
       },
     };
   },
 };
 
 export function useStackUpdateCheck(resources: StackView | StackView[]) {
-  const queryClient = useQueryClient();
+  const reconcile = useStackReconciliation();
   const { selected, multiSelect } = singleSelection(resources);
   const { mutateAsync, isPending } = useActionMutation('checkStackUpdates', { title: 'Check for updates', resources });
   const disabledReason = multiSelect
@@ -209,7 +224,7 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
     run: async () => {
       if (!selected || !canExecute) return;
 
-      const result = await mutateAsync({ stackId: selected.id });
+      const result = await mutateAsync({ stackId: selected.id }).finally(() => reconcile([selected.id], 'updates'));
       const updated = result.data;
 
       const gitState = getStackGitUpdateState(updated);
@@ -232,12 +247,6 @@ export function useStackUpdateCheck(resources: StackView | StackView[]) {
         const message = getStackImageUpdateCheckMessage(updated);
         toast[message.kind](message.title, { description: message.description });
       }
-
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['getStack'] }),
-        queryClient.invalidateQueries({ queryKey: ['getStackConfig'] }),
-        queryClient.invalidateQueries({ queryKey: ['listStacks'] }),
-      ]);
     },
   };
 }
@@ -248,6 +257,7 @@ export const stopAction: ActionConfig<StackView, 'stopStacks'> = {
   icon: Ban,
   isVisible: isStandaloneStack,
   mutateKey: 'stopStacks',
+  useSettledHandler: useStateReconciliation,
   useVariables,
   canExecute: (r) => {
     return everyStack(r, (x) => canControl(x, StackReleaseStatus.Healthy, StackReleaseStatus.Paused));
@@ -262,6 +272,7 @@ export const pauseAction: ActionConfig<StackView, 'pauseStacks' | 'resumeStacks'
     title: 'Pause',
     icon: Pause,
     mutateKey: 'pauseStacks',
+    useSettledHandler: useStateReconciliation,
     useVariables,
     canExecute: (r) => {
       return everyStack(r, (x) => canControl(x, StackReleaseStatus.Healthy));
@@ -271,11 +282,31 @@ export const pauseAction: ActionConfig<StackView, 'pauseStacks' | 'resumeStacks'
     title: 'Resume',
     icon: StepForward,
     mutateKey: 'resumeStacks',
+    useSettledHandler: useStateReconciliation,
     useVariables,
     canExecute: (r) => {
       return everyStack(r, (x) => canControl(x, StackReleaseStatus.Paused));
     },
   },
+};
+
+export const removingBlocked = (stack: StackView) =>
+  isProcessing(stack) || hasStatus(stack, StackReleaseStatus.Applying, StackReleaseStatus.Pending);
+
+export const deleteAction: CommandAction<StackView, 'deleteStacks'> = {
+  key: 'delete',
+  type: 'command',
+  icon: Trash,
+  mutateKey: 'deleteStacks',
+  useSettledHandler: useStackReconciliation,
+  separatorBefore: true,
+  confirm: true,
+  confirmationDescription:
+    'Deletes the selected Stacks and removes their containers or services and eligible networks. Volumes and host files are preserved. On offline platforms, Docker resources remain.',
+  destructive: true,
+  resourceType: 'Stack',
+  canExecute: (resources) => everyStack(resources, (stack) => !removingBlocked(stack)),
+  useVariables,
 };
 
 const { dropdown, group } = createActionsBuilder<StackView>()
@@ -285,20 +316,7 @@ const { dropdown, group } = createActionsBuilder<StackView>()
   .addAction(stopAction)
   .addAction(pauseAction)
   .addAction({ ...editAction((id) => `/stacks/edit/${id}/`), key: 'details', separatorBefore: true, icon: Eye })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash,
-    mutateKey: 'deleteStacks',
-    canExecute: () => true,
-    separatorBefore: true,
-    confirm: true,
-    confirmationDescription:
-      'Deletes the selected stacks. On offline platforms, containers, services and networks remain and must be removed manually.',
-    destructive: true,
-    resourceType: 'Stack',
-    useVariables,
-  })
+  .addAction(deleteAction)
   .build();
 
 const canApplyStackDrift = (policy: StackDriftPolicy | null | undefined, drift: StackDrift): boolean => {
@@ -375,11 +393,15 @@ const { details, delete: deleteDropdown, ...primaryDropdown } = dropdown;
 
 export const StackDropdownActions: typeof dropdown = {
   ...primaryDropdown,
-  duplicate: ({ resource }) => <DuplicateWorkloadAction resources={resource} kind={ResourceCopyKind.Stack} submenu />,
+  duplicate: ({ resource }) =>
+    managedSource(resource) ? (
+      <DuplicateWorkloadAction resources={resource} kind={ResourceCopyKind.Stack} submenu />
+    ) : null,
   details,
   delete: deleteDropdown,
 };
 export const StackGroupActions: typeof group = {
-  duplicate: ({ resources }) => <DuplicateWorkloadAction resources={resources} kind={ResourceCopyKind.Stack} />,
+  duplicate: ({ resources }) =>
+    managedSource(resources) ? <DuplicateWorkloadAction resources={resources} kind={ResourceCopyKind.Stack} /> : null,
   ...group,
 };

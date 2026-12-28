@@ -97,6 +97,8 @@ pub struct StackView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<crate::api::resources::schema_models::stacks::StackCatalogGitSchema>)]
     pub catalog_git: Option<citadel_stacks::StackCatalogGit>,
+    /// True after a successful full Apply, independently of observed container state.
+    pub has_applied: bool,
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
@@ -161,6 +163,7 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
         let value = value.resource;
         Ok(Self {
             catalog_git: value.catalog_git,
+            has_applied: value.has_applied,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
             published_ports: (!value.published_ports.bindings.is_empty())
@@ -569,4 +572,45 @@ impl From<citadel_stacks::files::StackFile> for StackFileView {
             content,
         }
     }
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFileView {
+    pub path: String,
+    pub role: String,
+    pub required: bool,
+    pub present: bool,
+    pub writable: bool,
+    pub revision: String,
+    pub content: Option<String>,
+    pub original: Option<String>,
+}
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFilesView {
+    pub project: String,
+    pub projects: Vec<String>,
+    /// Only returned for Hint. Discovery runs on explicit request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discovery_configured: Option<bool>,
+    pub revision: String,
+    pub files: Vec<HostFileView>,
+    pub services: Vec<String>,
+    pub problem: Option<String>,
+    pub changed_files: Vec<String>,
+    pub saved: Vec<String>,
+    pub uncertain: Vec<String>,
+    pub containers: Vec<String>,
+    pub existing_stack_id: Option<Uuid>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StackReleaseFileView {
+    pub path: String,
+    pub role: String,
+    pub changed: bool,
+    pub original: Option<String>,
+    pub content: Option<String>,
 }

@@ -155,9 +155,12 @@ describe('Stack Registry requirements', () => {
   it.each([40, 64])('clears a %i-character rollback pin and saves branch tracking', async (length) => {
     fixture.config.spec.commitSha = 'a'.repeat(length);
     const { user } = renderForm();
-    expect(screen.getByText('pinned aaaaaaaaaaaa')).toBeInTheDocument();
-    await user.clear(screen.getByPlaceholderText('Optional commit SHA'));
-    expect(screen.queryByText('pinned aaaaaaaaaaaa')).not.toBeInTheDocument();
+    const pin = screen.getByRole('textbox', { name: 'Pin Commit SHA' });
+    expect(pin).toHaveValue('a'.repeat(length));
+    expect(screen.getByText(/Clear the pin to resume branch updates/)).toBeVisible();
+    await user.clear(pin);
+    expect(pin).toHaveValue('');
+    expect(screen.queryByText(/Clear the pin to resume branch updates/)).toBeNull();
     await waitFor(() => expect(saveButtons()[0]).toBeEnabled());
     await user.click(saveButtons()[0]);
     await waitFor(() => expect(updateStack).toHaveBeenCalled());

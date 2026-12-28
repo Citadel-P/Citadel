@@ -225,7 +225,14 @@ class CanonicalConfigurationComposeTests(unittest.TestCase):
             self.assertEqual(server["build"]["args"]["CITADEL_CACHE_PREFIX"], "citadel-dev")
             self.assertEqual(server["build"]["args"]["VERSION"], "fixture")
             self.assertEqual(server["build"]["args"]["INFORMATIONAL_VERSION"], "fixture+sha")
-            self.assertEqual(server["build"]["args"]["CITADEL_COMPOSE_PROFILE"], "release")
+            self.assertEqual(server["build"]["args"]["CITADEL_COMPOSE_PROFILE"], "dev")
+            self.assertEqual(server["build"]["args"]["CARGO_BUILD_JOBS"], "4")
+            release = self.render(root, [".devcontainer/compose.yaml", ".devcontainer/compose.wsl.yaml",
+                                         "deploy/compose.development.yml"],
+                                  {"CITADEL_COMPOSE_PROFILE": "release", "CARGO_BUILD_JOBS": "2"})
+            args = release["services"]["core"]["build"]["args"]
+            self.assertEqual(args["CITADEL_COMPOSE_PROFILE"], "release")
+            self.assertEqual(args["CARGO_BUILD_JOBS"], "2")
             self.assertFalse(any(v["target"] == "/app/citadel-server" for v in server["volumes"]))
             self.assertEqual(server["environment"]["CITADEL_DOCKER_SOCKET"], "/var/run/docker.sock")
             self.assertEqual(server["environment"]["DOCKER_HOST"], "unix:///var/run/docker.sock")

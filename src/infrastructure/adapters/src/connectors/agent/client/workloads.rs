@@ -76,7 +76,11 @@ pub(crate) fn stack_request(
             ProtoStackOrchestrationMode::DockerCompose as i32
         },
         config_volumes: source.config_volumes.clone().into_iter().collect(),
-        private_environment: source.private_environment,
+        host_selection_json: source
+            .host
+            .as_ref()
+            .map(|selection| serde_json::to_vec(selection).expect("Host selection serializes")),
+        private_environment: source.private_environment || source.host.is_some(),
         source_files: source
             .files
             .iter()

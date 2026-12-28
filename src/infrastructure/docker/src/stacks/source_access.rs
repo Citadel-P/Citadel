@@ -142,6 +142,15 @@ pub(super) async fn check(
     working: &Path,
     staged: &Path,
 ) -> Result<(), StackError> {
+    check_project(files, working, staged, false).await
+}
+
+pub(super) async fn check_project(
+    files: &[PathBuf],
+    working: &Path,
+    staged: &Path,
+    host: bool,
+) -> Result<(), StackError> {
     let working = tokio::fs::canonicalize(working)
         .await
         .map_err(|_| invalid("working directory"))?;
@@ -153,7 +162,11 @@ pub(super) async fn check(
     } else {
         &working
     };
-    let project = files.first().and_then(|f| f.parent()).unwrap_or(&working);
+    let project = if host {
+        working.as_path()
+    } else {
+        files.first().and_then(|f| f.parent()).unwrap_or(&working)
+    };
     let mut pending = files
         .iter()
         .map(|f| (f.clone(), project.to_path_buf()))
@@ -179,6 +192,9 @@ pub(super) async fn check(
             serde_yaml_ng::from_slice(&input).map_err(|_| invalid("Compose YAML"))?;
         yaml.apply_merge()
             .map_err(|_| invalid("Compose YAML merge"))?;
+        if host && yaml.get("include").is_some() {
+            return Err(invalid("include"));
+        }
         // Includes change the base directory for relative paths in the included project.
         for include in entries(&yaml["include"]) {
             let paths = include.get("path").unwrap_or(include);
@@ -234,11 +250,24 @@ pub(super) async fn check(
                     } else {
                         root
                     };
-                    confined(&base, value, allowed, kind).await?;
+                    if host {
+                        // File-backed objects stay on the host. Compose config returns
+                        // their effective paths for the executor to verify before up.
+                        check_optional_file(&base, value, allowed, kind).await?;
+                    } else {
+                        confined(&base, value, allowed, kind).await?;
+                    }
                 }
             }
         }
         for (name, service) in yaml["services"].as_mapping().into_iter().flatten() {
+            if host
+                && ["extends", "build", "develop", "post_start", "pre_stop"]
+                    .iter()
+                    .any(|k| service.get(*k).is_some())
+            {
+                return Err(invalid("host service"));
+            }
             if !entries(&service["pre_start"]).is_empty() {
                 return Err(unsupported_init(name.as_str().unwrap_or("unknown")));
             }

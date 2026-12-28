@@ -204,6 +204,7 @@ export enum StackUpdateBehavior {
 export enum StackSource {
   WebEditor = "WebEditor",
   Git = "Git",
+  Host = "Host",
 }
 
 export enum StackReleaseStatus {
@@ -651,6 +652,12 @@ export enum ImageRelationship {
   SavedLocalImage = "SavedLocalImage",
   SavedDigest = "SavedDigest",
   SavedTag = "SavedTag",
+}
+
+export enum HostEnvMode {
+  Default = "Default",
+  Explicit = "Explicit",
+  None = "None",
 }
 
 export enum HealthStatus {
@@ -1778,6 +1785,7 @@ export interface ApplyDeploymentInput {
 }
 
 export interface ApplyStackInput {
+  hostRevision?: string | null;
   /** @format uuid */
   id: string;
   recreate?: boolean | null;
@@ -3885,6 +3893,12 @@ export interface DeploymentsView {
   deployments: DeploymentView[];
 }
 
+export interface DetachStackInput {
+  confirmation: string;
+  /** @format int64 */
+  rowVersion: number;
+}
+
 export interface DirectAgentPolicyInput {
   /** @format uuid */
   agentId: string;
@@ -4517,6 +4531,53 @@ export interface HistoryPlatformStatSnapshot {
   }[];
 }
 
+export interface HostFileEdit {
+  content: string;
+  path: string;
+  revision: string;
+}
+
+export interface HostFileView {
+  content?: string | null;
+  original?: string | null;
+  path: string;
+  present: boolean;
+  required: boolean;
+  revision: string;
+  role: string;
+  writable: boolean;
+}
+
+export interface HostFilesRequest {
+  action: string;
+  edits?: HostFileEdit[] | null;
+  host?: HostSelection | null;
+  path?: string | null;
+  project?: string | null;
+  revision?: string | null;
+  /** @format int64 */
+  rowVersion?: number | null;
+  /** @format uuid */
+  stackId?: string | null;
+}
+
+export interface HostFilesView {
+  changedFiles: string[];
+  containers: string[];
+  /** Only returned for Hint. Discovery runs on explicit request. */
+  discoveryConfigured?: boolean | null;
+  /** @format uuid */
+  existingStackId?: string | null;
+  files: HostFileView[];
+  problem?: string | null;
+  project: string;
+  projects: string[];
+  revision: string;
+  saved: string[];
+  services: string[];
+  uncertain: string[];
+}
+
 export interface HostPackageView {
   architecture: string;
   classification?: string | null;
@@ -4527,6 +4588,16 @@ export interface HostPackageView {
 export interface HostPortBinding {
   hostIP?: string | null;
   hostPort?: string | null;
+}
+
+export interface HostSelection {
+  composePaths: string[];
+  directory: string;
+  envFilePaths: string[];
+  envMode: HostEnvMode;
+  profiles: string[];
+  target?: string;
+  workingDirectory?: string | null;
 }
 
 export interface HostUpdatesSummary {
@@ -8739,6 +8810,24 @@ export interface StackReconciliationResult {
   status: StackReconciliationStatus;
 }
 
+export interface StackReleaseFileView {
+  changed: boolean;
+  content?: string | null;
+  original?: string | null;
+  path: string;
+  role: string;
+}
+
+export interface StackReleaseFilesRequest {
+  /** @format uuid */
+  baseReleaseId?: string | null;
+  path?: string | null;
+  /** @format uuid */
+  platformId: string;
+  /** @format uuid */
+  releaseId: string;
+}
+
 export interface StackReleaseSource {
   branch?: string | null;
   composeDigest?: string | null;
@@ -8798,6 +8887,17 @@ export interface StackServiceHistory {
 
 export type StackSpec =
   | (StackSpecCommon & {
+      applied?: boolean;
+      changedFiles?: string[];
+      host: HostSelection;
+      revision: string;
+      services?: string[];
+      sourceProblem?: string | null;
+      updateBehavior?: StackUpdateBehavior;
+    } & {
+      $type: "Host";
+    })
+  | (StackSpecCommon & {
       composeFile: string;
       updateBehavior?: StackUpdateBehavior;
     } & {
@@ -8834,6 +8934,18 @@ export interface StackSpecCommon {
 }
 
 export type StackSpecView =
+  | (StackSpecCommon & {
+      applied?: boolean;
+      changedFiles?: string[];
+      host: HostSelection;
+      needsContainerReview?: boolean;
+      revision: string;
+      services?: string[];
+      sourceProblem?: string | null;
+      updateBehavior: StackUpdateBehavior;
+    } & {
+      $type: "Host";
+    })
   | (StackSpecCommon & {
       composeFile: string;
       updateBehavior: StackUpdateBehavior;
@@ -8893,6 +9005,8 @@ export interface StackView {
   currentStackReleaseId: string;
   description: string | null;
   driftPolicy: StackDriftPolicy;
+  /** True after a successful full Apply, independently of observed container state. */
+  hasApplied: boolean;
   /** Copied storage fixes this Stack to its destination Platform. */
   hasCopiedStorage: boolean;
   hasPendingDesiredChanges: boolean;
@@ -18080,6 +18194,39 @@ export class Api<
      * No description
      *
      * @tags Platforms
+     * @name HostStackFiles
+     * @summary Review and edit selected Host Compose inputs
+     * @request POST:/api/v1/platforms/{platformId}/host-stack-files
+     * @secure
+     * @response `200` `HostFilesView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    hostStackFiles: (
+      platformId: string,
+      data: HostFilesRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostFilesView, ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-files`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Platforms
      * @name GetSwarmOverview
      * @summary Get Swarm inventory health and quorum
      * @request GET:/api/v1/platforms/{platformId}/swarm
@@ -22616,6 +22763,38 @@ export class Api<
      * No description
      *
      * @tags Stacks
+     * @name DetachStack
+     * @summary Stop managing a Stack without removing runtime resources
+     * @request POST:/api/v1/stacks/{stackId}/detach
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    detachStack: (
+      stackId: string,
+      data: DetachStackInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/detach`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
      * @name GetStackDrift
      * @summary Get Stack drift
      * @request GET:/api/v1/stacks/{stackId}/drift
@@ -22765,7 +22944,7 @@ export class Api<
      *
      * @tags Stacks
      * @name ListStackReleases
-     * @summary List previous healthy Stack releases
+     * @summary List the current deployed Stack release and previous healthy versions
      * @request GET:/api/v1/stacks/{stackId}/releases
      * @secure
      * @response `200` `StackReleasesView` Success
@@ -22782,6 +22961,39 @@ export class Api<
         path: `/api/v1/stacks/${stackId}/releases`,
         method: "GET",
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name CompareStackReleaseFiles
+     * @summary Compare a private Host file from deployed Stack releases
+     * @request POST:/api/v1/stacks/{stackId}/releases/host-files
+     * @secure
+     * @response `200` `(StackReleaseFileView)[]` Release files with text for the selected path
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    compareStackReleaseFiles: (
+      stackId: string,
+      data: StackReleaseFilesRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<StackReleaseFileView[], ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/releases/host-files`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

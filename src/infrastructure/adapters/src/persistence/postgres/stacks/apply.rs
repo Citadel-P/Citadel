@@ -99,6 +99,22 @@ impl PostgresStackRepository {
                 self.protector.as_deref(),
                 row.try_get("spec").map_err(storage)?,
             )?;
+            if matches!(spec, StackSpec::Host { .. }) && rollback_release_id.is_none() {
+                let scheduled = actor.value() == citadel_identity::SYSTEM_ACTOR_ID
+                    && options.expected_version.is_some()
+                    && options.caller.is_none()
+                    && options.host_revision.is_none();
+                if !scheduled
+                    && options
+                        .host_revision
+                        .as_deref()
+                        .is_none_or(|revision| revision.trim().is_empty())
+                {
+                    return Err(StackError::Validation(
+                        "Review the current host files before deploying.".into(),
+                    ));
+                }
+            }
             if let Some(job_id) = webhook_job_id {
                 if rollback_release_id.is_some() {
                     return Err(StackError::NotFound);
@@ -125,10 +141,16 @@ impl PostgresStackRepository {
             let mut platform_id = current_platform;
             let has_snapshot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackreleases snapshot JOIN stackreleases current ON current.id=$1 WHERE snapshot.stackid=current.stackid AND snapshot.id<>current.id AND snapshot.version=current.version AND snapshot.status='Healthy')")
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
+            let preserve_host = matches!(&spec, StackSpec::Host { applied: true, .. });
             let mut rollback_update_state = None;
             let operation = if let Some(selected) = rollback_release_id {
-                let rollback=sqlx::query("SELECT platformid,spec,source FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy'")
-                    .bind(selected).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
+                if selected == current_release {
+                    return Err(StackError::Validation(
+                        "Choose a previous successful Stack deployment.".into(),
+                    ));
+                }
+                let rollback=sqlx::query("SELECT platformid,spec,source FROM stackreleases WHERE id=$1 AND stackid=$2 AND status='Healthy' AND version<>$3")
+                    .bind(selected).bind(id).bind(row.try_get::<String, _>("version").map_err(storage)?).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| StackError::Validation("Only a previous healthy Stack release can be rolled back.".to_owned()))?;
                 platform_id = rollback.try_get("platformid").map_err(storage)?;
                 if !platforms.contains(&platform_id) {
                     return Err(StackError::Conflict(
@@ -159,6 +181,13 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
                 }
+                if let StackSpec::Host { host, common, .. } = &spec
+                    && (platform_id != current_platform
+                        || !matches!(&restored,StackSpec::Host{host:old,common:prior,..}
+                    if old.directory==host.directory && old.target==host.target && prior.project_name==common.project_name))
+                {
+                    return Err(StackError::ProjectIdentityChanged);
+                }
                 rollback_update_state = update_checks::after_spec_change(&row, &spec, &restored)?;
                 spec = restored;
                 "Rollback"
@@ -171,7 +200,16 @@ impl PostgresStackRepository {
                 .unwrap_or_else(|| actor.into())
                 .authorize_commands(&spec)?;
             authorize_host_commands(&mut tx, actor, administrator, &spec).await?;
-            if rollback_release_id.is_some() || has_snapshot {
+            host::prepare(
+                &mut tx,
+                self.protector.as_deref(),
+                &row,
+                &mut spec,
+                rollback_release_id.is_some(),
+                rollback_release_id.is_none() && options.host_revision.is_none(),
+            )
+            .await?;
+            if rollback_release_id.is_some() || has_snapshot || preserve_host {
                 // The preserved snapshot is the deployed definition. The edited
                 // row must never become a healthy historical release itself.
                 if has_snapshot {
@@ -181,10 +219,25 @@ impl PostgresStackRepository {
                         .await
                         .map_err(storage)?;
                 }
+                if preserve_host && !has_snapshot {
+                    // Runtime health can change after the full deployment succeeded.
+                    sqlx::query("UPDATE stackreleases r SET status='Healthy',spec=s.lastappliedspec
+                        FROM stacks s WHERE r.id=$1 AND s.id=r.stackid AND s.lastappliedspec IS NOT NULL")
+                        .bind(current_release)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(storage)?;
+                }
                 let next = next_version(row.try_get("version").map_err(storage)?);
                 release_id = Uuid::now_v7();
+                let mut draft = spec.to_storage_value()?;
+                if rollback_release_id.is_some() && matches!(spec, StackSpec::Host { .. }) {
+                    // A rollback deploys the frozen inputs without changing which host files we monitor.
+                    draft = row.try_get("spec").map_err(storage)?;
+                    draft["Applied"] = json!(false);
+                }
                 sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Applying',$4,$5,$6,$7)")
-                    .bind(release_id).bind(id).bind(platform_id).bind(next).bind(seal_spec(self.protector.as_deref(),spec.to_storage_value()?).map_err(storage)?).bind(Utc::now()).bind(actor.value())
+                    .bind(release_id).bind(id).bind(platform_id).bind(next).bind(seal_spec(self.protector.as_deref(),draft).map_err(storage)?).bind(Utc::now()).bind(actor.value())
                     .execute(&mut *tx).await.map_err(storage)?;
                 sqlx::query("UPDATE stacks SET currentstackreleaseid=$2,stackupdatestate=COALESCE($3::json,stackupdatestate) WHERE id=$1")
                     .bind(id)
@@ -239,6 +292,16 @@ impl PostgresStackRepository {
                 )
             });
             ensure_project_identity(&mut tx, id, platform_id, &project_name).await?;
+            if platform_type == citadel_platforms::PlatformKind::Docker {
+                host::guard_project(
+                    &mut tx,
+                    id,
+                    platform_id,
+                    &project_name,
+                    host::daemon(&spec)?,
+                )
+                .await?;
+            }
             // Imported projects can predate namespace reservations. Their inventory
             // still owns the project. The unique key serializes new claims and imports.
             let foreign_owner: bool = sqlx::query_scalar("SELECT EXISTS(
@@ -358,13 +421,16 @@ impl PostgresStackRepository {
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             let source = source.filter(|_| claim.service_names.is_empty());
+            let successful =
+                claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy;
+            let host_release = matches!(claim.spec, StackSpec::Host { .. });
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row=sqlx::query("SELECT s.name,s.description,s.stacksource,s.driftpolicy,s.stackupdatestate,s.applyfindings,r.spec,r.version FROM stacks s JOIN stackreleases r ON r.id=$2 AND r.stackid=s.id WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.controlstate='Processing' AND s.rowversion=$3 FOR NO KEY UPDATE OF s,r")
+            let row=sqlx::query("SELECT s.name,s.description,s.stacksource,s.driftpolicy,s.stackupdatestate,s.applyfindings,r.spec,r.version,s.lastappliedspec IS NULL AS first_apply FROM stacks s JOIN stackreleases r ON r.id=$2 AND r.stackid=s.id WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.controlstate='Processing' AND s.rowversion=$3 FOR NO KEY UPDATE OF s,r")
                 .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version).fetch_optional(&mut *tx).await.map_err(storage)?;
             let Some(row) = row else {
                 // A committed completion can be retried after its acknowledgement
                 // is lost. Accept only the same version and persisted outcome.
-                let stored: Option<Value> = sqlx::query_scalar("SELECT r.spec FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Idle' AND r.status=$4 AND r.resourcebindings::jsonb=$5::jsonb AND ($6::jsonb IS NULL OR r.source::jsonb=$6::jsonb)")
+                let stored: Option<Value> = sqlx::query_scalar("SELECT CASE WHEN s.stacksource='Host' AND r.spec->>'Applied'='true' THEN s.lastappliedspec ELSE r.spec END FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 AND r.id=$2 AND s.rowversion=$3 AND s.controlstate='Idle' AND r.status=$4 AND r.resourcebindings::jsonb=$5::jsonb AND ($6::jsonb IS NULL OR r.source::jsonb=$6::jsonb)")
                     .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version + 1)
                     .bind(result.status.as_str())
                     .bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?)
@@ -372,8 +438,11 @@ impl PostgresStackRepository {
                     .fetch_optional(&mut *tx).await.map_err(storage)?;
                 let completed = match stored {
                     Some(value) => {
-                        open_spec(self.protector.as_deref(), value).map_err(storage)?
-                            == claim.spec.to_storage_value()?
+                        let mut expected = claim.spec.to_storage_value()?;
+                        if host_release {
+                            expected["Applied"] = json!(successful);
+                        }
+                        open_spec(self.protector.as_deref(), value).map_err(storage)? == expected
                     }
                     None => false,
                 };
@@ -415,12 +484,30 @@ impl PostgresStackRepository {
             let source = source
                 .map(StackReleaseSource::to_storage_value)
                 .transpose()?;
-            let stored_spec = store_spec(
-                self.protector.as_deref(),
-                &claim.spec,
-                &row.try_get("spec").map_err(storage)?,
-            )?;
-            let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=$6 WHERE id=$1 AND stackid=$2 AND status='Applying'")
+            let previous: Value = row.try_get("spec").map_err(storage)?;
+            let stored_spec = if host_release && !successful {
+                previous
+            } else {
+                let mut value = store_spec(self.protector.as_deref(), &claim.spec, &previous)?;
+                if host_release {
+                    host::save(
+                        &mut tx,
+                        self.protector.as_deref(),
+                        claim.stack_id,
+                        actor,
+                        &claim.spec,
+                    )
+                    .await?;
+                    if row.try_get::<bool, _>("first_apply").map_err(storage)?
+                        && let StackSpec::Host { revision, .. } = &claim.spec
+                    {
+                        host::discard_initial(&mut tx, claim.stack_id, revision).await?;
+                    }
+                    value["Applied"] = json!(true);
+                }
+                value
+            };
+            let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=CASE WHEN spec->>'$type'='Host' THEN jsonb_set($6,'{Host}',spec->'Host') ELSE $6 END WHERE id=$1 AND stackid=$2 AND status='Applying'")
                 .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(source).bind(&stored_spec)
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
@@ -441,7 +528,28 @@ impl PostgresStackRepository {
             }
             // Only an acknowledged full Apply establishes effective membership. A
             // failed, interrupted or service-scoped Apply can leave mixed topology.
-            if claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy {
+            if host_release && result.status == StackReleaseStatus::Healthy {
+                if let Some(ids) = container_ids {
+                    sqlx::query("UPDATE containers SET stackid=$1 WHERE platformid=$2 AND stack=$3 AND dockercontainerid=ANY($4)
+                        AND stackid IS NULL AND deploymentid IS NULL AND NOT issystem AND NOT isswarmtask")
+                        .bind(claim.stack_id).bind(claim.platform_id).bind(&claim.project_name).bind(&ids.applied)
+                        .execute(&mut *tx).await.map_err(storage)?;
+                }
+                if successful {
+                    sqlx::query(
+                        "UPDATE stackhostsources SET changedfiles='{}',problem=$2 WHERE stackid=$1",
+                    )
+                    .bind(claim.stack_id)
+                    .bind(
+                        (claim.operation == "Rollback")
+                            .then_some("Check the host files against the restored revision."),
+                    )
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                }
+            }
+            if successful {
                 sqlx::query(
                     "UPDATE stacks SET healthappliedspec=$2,lastappliedspec=$2,lastappliedbindings=applyingbindings,applyingbindings=NULL,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6,lastappliedfilesetid=$7,mixedfiles=false WHERE id=$1",
                 )

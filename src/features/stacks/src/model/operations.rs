@@ -111,6 +111,7 @@ pub struct StackOperationClaim {
 /// transport before they are written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackApplySource {
+    pub host: Option<crate::host::HostSelection>,
     pub config_volumes: std::collections::BTreeMap<String, String>,
     pub private_environment: bool,
     pub generated_env_path: Option<String>,

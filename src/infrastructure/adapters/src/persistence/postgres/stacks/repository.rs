@@ -25,6 +25,65 @@ impl PostgresStackRepository {
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn release_files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        query: citadel_stacks::host::ReleaseFilesQuery,
+    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::host::ReleaseFile>, StackError>> {
+        Box::pin(host::release_files(self, actor, administrator, id, query))
+    }
+    fn host_reference(
+        &self,
+        id: Uuid,
+        applied_only: bool,
+    ) -> BoxFuture<'_, Result<Option<citadel_stacks::host::HostSnapshot>, StackError>> {
+        Box::pin(host::reference(self, id, applied_only))
+    }
+    fn host_candidates(
+        &self,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> BoxFuture<'_, Result<Vec<Uuid>, StackError>> {
+        Box::pin(host::candidates(&self.pool, after, limit))
+    }
+    fn record_host_check(
+        &self,
+        id: Uuid,
+        version: i64,
+        problem: Option<String>,
+        changed: Vec<String>,
+    ) -> BoxFuture<'_, Result<bool, StackError>> {
+        Box::pin(host::record(&self.pool, id, version, problem, changed))
+    }
+    fn detach(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        id: Uuid,
+        version: i64,
+        confirmation: String,
+    ) -> BoxFuture<'_, Result<(), StackError>> {
+        Box::pin(delete::detach(
+            self,
+            actor,
+            admin,
+            id,
+            version,
+            confirmation,
+        ))
+    }
+    fn refresh_host_members(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        id: Uuid,
+        version: i64,
+        claim: StackImportClaim,
+    ) -> BoxFuture<'_, Result<(), StackError>> {
+        Box::pin(host::refresh(self, actor, admin, id, version, claim))
+    }
     fn files(
         &self,
         actor: ActorId,

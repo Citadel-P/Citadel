@@ -93,7 +93,7 @@ fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow
                                     THEN 'A registry is required for image checks.' END, COALESCE(r.status,'Unknown') AS resourcestatus,
                                (p.status='Offline' OR (p.status='Online' AND r.status IN ('Healthy','Degraded'))) AS actionable
                         FROM stacks s LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
-                        LEFT JOIN platforms p ON p.id=r.platformid WHERE s.stacksource IN ('WebEditor','Git')",
+                        LEFT JOIN platforms p ON p.id=r.platformid WHERE s.stacksource IN ('WebEditor','Git','Host')",
         StackGit => "SELECT s.id, s.name, r.platformid, COALESCE(r.spec->>'UpdateBehavior' IN ('Notify','StackAutoDeploy','ServiceAutoDeploy'),false),
                             NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
                             CASE WHEN COALESCE(r.spec->>'CommitSha','')<>'' THEN 'The stack is pinned to a commit.'

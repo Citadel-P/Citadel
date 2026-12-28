@@ -11,9 +11,11 @@ import {
   validateDiscoveredPathList,
   validateGitDiscoveredPathItem,
   GitBranchField,
-  GitSourceStateHint,
-  GitDiscoveredPathsField,
+  GitPathDiscovery,
 } from './git-source-fields';
+import { useAtomValue } from 'jotai';
+import { dirtyHostStack } from './host-state';
+import { hostFromPath, useHostSelection } from './host-selection';
 import { deploymentFields } from './deployment-fields';
 import { getDeployedStackCommit } from '../update-status';
 import { StackBuildImageBindingsField, validateStackBuildImageBindings } from './build-image-bindings';
@@ -28,6 +30,7 @@ import { useConfigurationCopyReview } from '@/components/custom/use-configuratio
 import { draftFile, useFileDraft, withoutDraftId } from './file-draft';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
+  HostSelection,
   PlatformView,
   StackConfigView,
   CreateStackInput,
@@ -40,7 +43,7 @@ import {
   GitComposeProjectCandidate,
   AuthorizedProject,
   LicenseCapability,
-  AdoptionIssueSeverity,
+  StackAdoptionIssue,
   ImportRequest,
   StackSpec,
   ComposeProjectImportValidation,
@@ -56,15 +59,18 @@ import {
   type FieldChange,
   defineField,
   defineGroupField,
+  defineRowField,
   defineSection,
   FieldInput,
   ItemSelector,
 } from '@/components/custom/form-builder';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
+import type { StackSnapshot } from './hooks/useStackGroup';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
+import type { editor as Monaco } from 'monaco-editor';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { WebhookConfigField } from '@/components/custom/webhook-config-field';
 import { Switch } from '@/components/ui/switch';
@@ -96,6 +102,15 @@ const update_behaviors = {
   },
 };
 
+function supportsHostFiles(platform?: PlatformView) {
+  const descriptor = platform?.platformDescriptor;
+  return (
+    !platform ||
+    (platform.type === PlatformType.Docker &&
+      (descriptor?.$type !== 'Docker' || !descriptor.osType || descriptor.osType.toLowerCase() === 'linux'))
+  );
+}
+
 const stack_source = {
   [StackSource.WebEditor]: {
     label: 'Web Editor',
@@ -104,6 +119,10 @@ const stack_source = {
   [StackSource.Git]: {
     label: 'Git',
     description: 'Sync the stack configuration from a Git repository and track changes through version control.',
+  },
+  [StackSource.Host]: {
+    label: 'Host files',
+    description: 'Manage an existing Compose project using files on a Linux Standalone Docker host.',
   },
 };
 
@@ -117,13 +136,12 @@ const EMPTY_COMPOSE_PROJECTS: GitComposeProjectCandidate[] = [];
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_BUILD_PROJECTS: AuthorizedProject[] = [];
 
-const specTypeForSource = (stackSource?: StackSource): 'Git' | 'WebEditor' | undefined =>
-  stackSource === StackSource.Git ? 'Git' : stackSource === StackSource.WebEditor ? 'WebEditor' : undefined;
+const blocksImport = (issue: StackAdoptionIssue) => issue.severity === 'Error';
 
 const normalizeStackSpec = (spec: StackSpec, stackSource: StackSource): StackSpec => {
-  const { $type, ...values } = spec as StackSpec & { $type?: 'Git' | 'WebEditor' };
+  const { $type, ...values } = spec;
   return {
-    $type: $type ?? specTypeForSource(stackSource),
+    $type: $type ?? stackSource,
     ...values,
   } as StackSpec;
 };
@@ -219,7 +237,11 @@ export const StackForm = ({
     { enabled: mode === 'add' && isComposeImport },
   );
   // The parent subscribes to this Stack through useStackGroup. Observe its snapshot without another GET.
-  const { data: stackViewData } = useRead('getStack', { stackId: id }, { enabled: false });
+  const { data: stackViewData, dataUpdatedAt } = useRead<'getStack', StackSnapshot>(
+    'getStack',
+    { stackId: id },
+    { enabled: false },
+  );
   const { data: resourceBindingLookupData } = useRead('lookup', {
     query: {
       TargetResourceType: LookupResourceType.ResourceBinding,
@@ -246,9 +268,7 @@ export const StackForm = ({
     }),
   });
   const importIssues = [...(importDraft?.issues ?? []), ...(importValidation?.issues ?? [])];
-  const hasRuntimeImportBlocker = (importDraft?.issues ?? []).some(
-    (issue) => issue.severity === AdoptionIssueSeverity.Blocker,
-  );
+  const hasRuntimeImportBlocker = importDraft?.issues.some(blocksImport);
   const formDraftKey = isComposeImport
     ? `stack:import:${importPlatform}:${importProject}:${importKind ?? 'auto'}`
     : duplicateFrom
@@ -258,7 +278,11 @@ export const StackForm = ({
   const stackView = stackViewData?.data;
   const hasCopiedStorage = mode === 'edit' && stackView?.hasCopiedStorage === true;
   const canMoveDraftPlatform =
-    mode === 'add' || (stackView?.status === StackReleaseStatus.Created && !stackView.source && !hasCopiedStorage);
+    mode === 'add' ||
+    (stackView?.stackSource !== StackSource.Host &&
+      stackView?.status === StackReleaseStatus.Created &&
+      !stackView.source &&
+      !hasCopiedStorage);
   const { data: platformsData } = useRead('listPlatforms', undefined, { enabled: canMoveDraftPlatform });
   const latest = resource ?? EMPTY_STACK_CONFIG;
   const [fileEpoch, setFileEpoch] = useState(0);
@@ -284,13 +308,15 @@ export const StackForm = ({
     status: fileDraftStatus,
     draftStorage,
     scopeChanged,
+    accessGeneration,
   } = useFileDraft(scopedDraftKey, fileScope, update.files);
   if (scopeChanged) {
     setUpdate({});
     setFileEpoch((n) => n + 1);
   }
   // Keep the configuration and its attachments together while the next file set loads.
-  const dirty = Object.keys(update).length > 0;
+  const dirtyEditor = useAtomValue(dirtyHostStack);
+  const dirty = Object.keys(update).length > 0 || (!!id && dirtyEditor === id);
   const { original: baseline, stale } = useWorkloadDraft(
     id ? fileScope : undefined,
     { rowVersion: latest.rowVersion, config: latest, attachments: attachedFiles?.data },
@@ -359,7 +385,8 @@ export const StackForm = ({
   const updatesEnabled =
     (update.spec?.updateBehavior ?? original.spec?.updateBehavior ?? StackUpdateBehavior.Disabled) !==
     StackUpdateBehavior.Disabled;
-  const requiresImageRegistry = currentStackSource === StackSource.WebEditor && updatesEnabled;
+  const isHost = currentStackSource === StackSource.Host;
+  const requiresImageRegistry = (currentStackSource === StackSource.WebEditor || isHost) && updatesEnabled;
   const currentPlatformId = importedPlatformId ?? (update as Partial<StackInput>).platformId ?? original.platformId;
   const stackPlatforms = useMemo(
     () =>
@@ -390,20 +417,74 @@ export const StackForm = ({
   const currentPlatformType =
     stackPlatforms.find((platform) => platform.id === currentPlatformId)?.type ?? lockedPlatformType;
   const isSwarmStack = currentPlatformType === PlatformType.DockerSwarm;
+  const { data: profile } = useRead('getCurrentProfile', undefined, { enabled: mode === 'add' || isHost });
+  const admin = profile?.data?.authorization?.isAdministrator === true;
+  const hostAllowed =
+    admin && !isSwarmStack && supportsHostFiles(stackPlatforms.find((p) => p.id === currentPlatformId));
+  const savedHost = original.spec?.$type === 'Host' ? original.spec.host : undefined;
+  const selectedHost: HostSelection =
+    (update.spec?.$type === 'Host' && update.spec.host) || savedHost || hostFromPath('');
+  const host = useHostSelection({
+    stackId: id,
+    platformId: isHost ? (currentPlatformId ?? undefined) : undefined,
+    rowVersion: version,
+    host: selectedHost,
+    saved: savedHost,
+    project: importProject || update.spec?.projectName || original.spec?.projectName,
+    selectable: !!isHost && !!hostAllowed && !disabled,
+    writable: admin && canWriteEnv && !disabled && !conflict,
+    canView: !id || (canWriteFiles && canReveal),
+    // A silent token renewal must not discard unsaved Host files. Reuse the
+    // file draft's session and permission boundary without exposing its key.
+    access: JSON.stringify([accessGeneration, admin]),
+    lookup: resourceBindingLookupData?.data,
+    updatedAt: stackViewData?.hostFilesUpdatedAt ?? dataUpdatedAt,
+    importing: isComposeImport && isHost,
+    suggestName: (name) => setUpdate((previous) => (previous.name ? previous : { ...previous, name })),
+  });
+  const needsHostImport = isHost && host.needsImport;
+  // A loaded Host selection already identifies the project. Keep its file
+  // revision and form draft intact while using the normal import checks.
+  const importing = isComposeImport || needsHostImport;
+  const targetPlatform = needsHostImport ? currentPlatformId : importPlatform;
+  const targetProject = needsHostImport ? host.project : importProject;
+  const targetKind = needsHostImport ? StackImportKind.ComposeProject : importDraft?.importKind;
+  if (isHost && !host.revision && importValidation) setImportValidation(null);
+  const reviewedSpec = useCallback(
+    (spec: StackSpec): StackSpec =>
+      isHost && host.revision
+        ? {
+            ...spec,
+            $type: 'Host',
+            host: selectedHost,
+            projectName: host.project,
+            revision: host.revision,
+          }
+        : spec,
+    [host.project, host.revision, isHost, selectedHost],
+  );
   const composeEdited = useRef(false);
   const starter = isSwarmStack ? swarmStarter : standaloneStarter;
   const formUpdate = useMemo(() => {
     const draft = normalizeDisabledWebhook(update);
+    if (needsHostImport && draft.spec?.$type === 'Host') {
+      return {
+        ...draft,
+        driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
+        spec: { ...draft.spec, destroyBeforeDeploy: false },
+      };
+    }
     if (
       mode === 'add' &&
       currentStackSource === StackSource.WebEditor &&
       draft.spec?.$type !== 'Git' &&
+      draft.spec?.$type !== 'Host' &&
       draft.spec?.composeFile == null
     ) {
       return { ...draft, spec: { ...draft.spec, $type: 'WebEditor' as const, composeFile: starter } };
     }
     return draft;
-  }, [update, mode, currentStackSource, starter]);
+  }, [update, mode, currentStackSource, starter, needsHostImport]);
   const boundBuildServices = useMemo(
     () =>
       (
@@ -439,7 +520,10 @@ export const StackForm = ({
     currentGitRepository && stackView?.source?.gitRepositoryId === currentGitRepository.id
       ? getDeployedStackCommit(stackView)
       : undefined;
-  const synchronizedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
+  const selectedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
+  const synchronizedCommit = validateCommitSha(selectedCommit) ? undefined : selectedCommit;
+  const [composePathsEditor, setComposePathsEditor] = useState<Monaco.IStandaloneCodeEditor>();
+  const [envPathsEditor, setEnvPathsEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const canDiscoverGitPaths = currentStackSource === StackSource.Git && !!currentGitRepoId && !!currentGitBranch;
   const {
     data: gitComposeDiscoveryData,
@@ -533,7 +617,7 @@ export const StackForm = ({
           stackSource: source,
           spec: {
             ...(spec ?? {}),
-            $type: specTypeForSource(source),
+            $type: source,
             projectName: importProject,
             destroyBeforeDeploy: false,
           } as StackSpec,
@@ -556,12 +640,12 @@ export const StackForm = ({
       const createPayload = payload as CreateStackInput;
       const normalizedPayload = {
         ...createPayload,
-        spec: normalizeStackSpec(createPayload.spec, createPayload.stackSource),
+        spec: normalizeStackSpec(reviewedSpec(createPayload.spec), createPayload.stackSource),
       };
 
-      if (isComposeImport && importDraft && importPlatform && importProject) {
+      if (importing) {
         const previewFingerprint = validatedImportFingerprintRef.current;
-        if (!previewFingerprint) {
+        if (!targetPlatform || !targetProject || !targetKind || !previewFingerprint) {
           return Promise.reject(new Error('Validate the Compose source before importing it.'));
         }
 
@@ -572,15 +656,16 @@ export const StackForm = ({
           spec: normalizedPayload.spec,
           previewFingerprint,
           tagIds: normalizedPayload.tagIds,
-          importKind: importDraft.importKind,
+          importKind: targetKind,
           importSensitiveEnvironmentAsSecrets:
+            !isHost &&
             !isNativeSwarmImport &&
             canImportSensitiveEnvironmentValuesRef.current &&
             importSensitiveEnvironmentAsSecretsRef.current,
         };
         return importComposeProject({
-          platformId: importPlatform,
-          projectName: importProject,
+          platformId: targetPlatform,
+          projectName: targetProject,
           data: importPayload,
         });
       }
@@ -595,6 +680,7 @@ export const StackForm = ({
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
       if (conflict) throw new Error('The Stack changed. Reset the form before saving.');
       const data = toPatchStackInput(update, original);
+      if (data.spec && isHost) data.spec = reviewedSpec(data.spec);
       if (update.files)
         return updateWithFiles({
           stackId: id,
@@ -617,25 +703,25 @@ export const StackForm = ({
   }, []);
   const confirmComposeImport = useCallback(
     async (payload: StackInput) => {
-      if (!importPlatform || !importProject) return false;
+      if (!targetPlatform || !targetProject || !targetKind) return false;
 
       const createPayload = payload as CreateStackInput;
       const response = await validateComposeProjectImportDraft({
-        platformId: importPlatform,
-        projectName: importProject,
+        platformId: targetPlatform,
+        projectName: targetProject,
         data: {
           name: createPayload.name,
           stackSource: createPayload.stackSource,
-          spec: createPayload.spec,
-          importKind: importDraft?.importKind,
+          spec: reviewedSpec(createPayload.spec),
+          importKind: targetKind,
         },
       });
       const validation = response.data;
       setImportValidation(validation);
       canImportSensitiveEnvironmentValuesRef.current = validation.canImportSensitiveEnvironmentValues;
       validatedImportFingerprintRef.current = null;
-      if (validation.issues.some((issue) => issue.severity === AdoptionIssueSeverity.Blocker)) {
-        toast.error('The selected source does not match the running Compose project.');
+      if (validation.issues.some(blocksImport)) {
+        toast.error('The selected source does not match the existing Compose project.');
         return false;
       }
 
@@ -645,12 +731,12 @@ export const StackForm = ({
         setImportConfirmationOpen(true);
       });
     },
-    [importDraft?.importKind, importPlatform, importProject, validateComposeProjectImportDraft],
+    [targetKind, targetPlatform, targetProject, validateComposeProjectImportDraft, reviewedSpec],
   );
 
   const confirmSave = useCallback(
     async (payload: StackInput) => {
-      if (isComposeImport) return confirmComposeImport(payload);
+      if (importing) return confirmComposeImport(payload);
 
       const platformType =
         stackPlatforms.find((platform) => platform.id === payload.platformId)?.type ?? lockedPlatformType;
@@ -682,7 +768,7 @@ export const StackForm = ({
     },
     [
       confirmComposeImport,
-      isComposeImport,
+      importing,
       lockedPlatformType,
       original.name,
       original.platformId,
@@ -693,6 +779,7 @@ export const StackForm = ({
     ],
   );
 
+  const hostFields = isHost ? host : undefined;
   const schema = useMemo(
     () => ({
       general: defineSection<StackInput>({
@@ -715,7 +802,7 @@ export const StackForm = ({
                       sourceType={LookupResourceType.Stack}
                       targetType={LookupResourceType.Platform}
                       selected={importedPlatformSelection ?? value}
-                      items={selectablePlatforms}
+                      items={isHost ? selectablePlatforms.filter(supportsHostFiles) : selectablePlatforms}
                       renderItem={(platform) => (
                         <span className="flex min-w-0 items-center justify-between gap-3">
                           <span className="truncate">{platform.name}</span>
@@ -775,13 +862,24 @@ export const StackForm = ({
                   render: (val, set) => {
                     return (
                       <ItemSelector
-                        collection={stack_source}
+                        collection={{
+                          ...stack_source,
+                          [StackSource.Host]: { ...stack_source.Host, disabled: !hostAllowed },
+                        }}
                         value={val}
                         disabled={disabled || !!currentStackSource}
                         onChange={(v: StackSource) =>
                           set((previous) => ({
                             stackSource: v,
-                            spec: normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
+                            spec:
+                              v === StackSource.Host
+                                ? {
+                                    $type: 'Host',
+                                    host: hostFromPath(''),
+                                    revision: '',
+                                    destroyBeforeDeploy: false,
+                                  }
+                                : normalizeStackSpec((previous.spec ?? {}) as StackSpec, v),
                           }))
                         }
                       />
@@ -797,201 +895,219 @@ export const StackForm = ({
                   navigation: { icon: CitadelIcons.GitRepository },
                   label: 'Git Stack',
                   title: 'Git Stack',
-                  description:
-                    'Select a repository branch and the Compose files that define this stack. Use one stack per Compose project in a monorepo.',
                   items: [
-                    defineField<StackInput, 'spec.gitRepoId'>({
-                      key: 'spec.gitRepoId',
-                      label: 'Git Repository',
-                      required: true,
-                      inlineDescription: true,
-                      description: 'Repository that contains the Compose project for this stack.',
-                      validate: (v) => (!v ? 'Git repository is required' : null),
-                      render: (value, set) => (
-                        <div className="flex w-full max-w-lg items-center gap-2">
-                          <ResourceSelectorField
-                            sourceType={LookupResourceType.Stack}
-                            targetType={LookupResourceType.GitRepository}
-                            sourceResourceId={id}
-                            selected={value}
-                            onSelect={(v: { id: string } | undefined) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...(prev.spec as any),
-                                  $type: 'Git',
-                                  gitRepoId: v?.id ?? '',
-                                  branch: undefined,
-                                } as any,
-                              }))
-                            }
-                            placeholder="Select Git Repository"
-                            className="max-w-none flex-1"
-                          />
-                          <GitRepositoryBrowseAction
-                            resource={currentGitRepository}
-                            title="Browse"
-                            branch={currentGitBranch}
-                            commitSha={currentPinnedCommit}
-                            loading={isGitRepositoryLoading}
-                            className="flex-none"
-                            disabledReason={
-                              currentGitRepoId
-                                ? 'The selected repository is unavailable.'
-                                : 'Select a repository to browse.'
-                            }
-                          />
-                        </div>
-                      ),
+                    defineRowField<StackInput>({
+                      id: 'git_repository_branch',
+                      fields: [
+                        defineField<StackInput, 'spec.gitRepoId'>({
+                          key: 'spec.gitRepoId',
+                          label: 'Git Repository',
+                          required: true,
+                          validate: (v) => (!v ? 'Git repository is required' : null),
+                          render: (value, set) => (
+                            <div className="flex w-full max-w-lg items-center gap-2">
+                              <ResourceSelectorField
+                                sourceType={LookupResourceType.Stack}
+                                targetType={LookupResourceType.GitRepository}
+                                sourceResourceId={id}
+                                selected={value}
+                                onSelect={(v: { id: string } | undefined) =>
+                                  set((prev) => ({
+                                    spec: {
+                                      ...(prev.spec as any),
+                                      $type: 'Git',
+                                      gitRepoId: v?.id ?? '',
+                                      branch: undefined,
+                                    } as any,
+                                  }))
+                                }
+                                placeholder="Select Git Repository"
+                                className="max-w-none flex-1"
+                              />
+                              <GitRepositoryBrowseAction
+                                resource={currentGitRepository}
+                                title="Browse"
+                                branch={currentGitBranch}
+                                commitSha={currentPinnedCommit}
+                                loading={isGitRepositoryLoading}
+                                className="flex-none"
+                                disabledReason={
+                                  currentGitRepoId
+                                    ? 'The selected repository is unavailable.'
+                                    : 'Select a repository to browse.'
+                                }
+                              />
+                            </div>
+                          ),
+                        }),
+                        defineField<StackInput, 'spec.branch'>({
+                          key: 'spec.branch',
+                          label: 'Branch',
+                          required: true,
+                          validate: (v) => (!v ? 'Branch is required' : null),
+                          render: (value, set) => (
+                            <GitBranchField
+                              repoId={currentGitRepoId}
+                              value={value}
+                              refs={gitRefs}
+                              disabled={disabled}
+                              onChange={(v) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'Git',
+                                    branch: v,
+                                  } as any,
+                                }))
+                              }
+                            />
+                          ),
+                        }),
+                      ],
                     }),
-                    defineField<StackInput, 'spec.branch'>({
-                      key: 'spec.branch',
-                      label: 'Branch',
-                      required: true,
-                      description:
-                        'Branch to fetch, discover paths from, and track for updates. Required even when a commit pin is set.',
-                      validate: (v) => (!v ? 'Branch is required' : null),
+                    defineField<StackInput, 'spec.commitSha'>({
+                      key: 'spec.commitSha',
+                      label: 'Pin Commit SHA',
+                      inlineDescription: true,
+                      description: currentPinnedCommit
+                        ? 'Clear the pin to resume branch updates and push webhooks.'
+                        : 'Pauses branch updates and push webhooks.',
+                      validate: validateCommitSha,
                       render: (value, set) => (
-                        <GitBranchField
-                          repoId={currentGitRepoId}
+                        <FieldInput
                           value={value}
-                          refs={gitRefs}
-                          disabled={disabled}
                           onChange={(v) =>
                             set((prev) => ({
                               spec: {
                                 ...(prev.spec as any),
                                 $type: 'Git',
-                                branch: v,
+                                commitSha: v || null,
                               } as any,
                             }))
                           }
+                          placeholder="Optional full commit SHA"
                         />
                       ),
                     }),
-                    defineField<StackInput, 'spec.commitSha'>({
-                      key: 'spec.commitSha',
-                      label: 'Pin Commit SHA',
-                      description:
-                        'Enter a full commit SHA to stay on that revision. Clear it to resume branch updates and Git push webhooks.',
-                      validate: validateCommitSha,
-                      render: (value, set) => (
-                        <div className="flex flex-col gap-2">
-                          <FieldInput
-                            value={value}
-                            onChange={(v) =>
-                              set((prev) => ({
-                                spec: {
-                                  ...(prev.spec as any),
-                                  $type: 'Git',
-                                  commitSha: v || null,
-                                } as any,
-                              }))
-                            }
-                            placeholder="Optional commit SHA"
-                          />
-                          {value ? (
-                            <p className="text-xs text-muted-foreground">
-                              This stack will reapply this commit until the pin is removed or changed.
-                            </p>
-                          ) : null}
-                          <GitSourceStateHint
-                            currentCommitSha={deployedCommit}
-                            latestCommitSha={selectedBranchRef?.resolvedCommitSha}
-                            pinnedCommitSha={currentPinnedCommit}
-                          />
-                        </div>
-                      ),
-                    }),
-                    defineField<StackInput, 'spec.composePaths'>({
-                      key: 'spec.composePaths',
-                      label: 'Compose Paths',
-                      required: true,
-                      description:
-                        'Compose files relative to the repository root. Order matters: base file first, overrides after.',
-                      validate: (v) =>
-                        validateGitPathList(v, { required: true, requireFile: true }) ??
-                        validateDiscoveredPathList(
-                          v,
-                          discoveredComposePaths,
-                          gitComposeDiscoveryReady,
-                          'compose files',
-                        ),
-                      hideValidationMessage: true,
-                      render: (value, set) => (
-                        <GitDiscoveredPathsField
-                          canDiscover={canDiscoverGitPaths}
-                          discoveredPaths={discoveredComposePaths}
-                          discoveryReady={gitComposeDiscoveryReady}
-                          discovering={isDiscoveringGitPaths}
-                          discoveryError={gitComposeDiscoveryError}
-                          title="Discover compose paths"
-                          unavailableMessage="Select a repository and branch first."
-                          emptyMessage="No compose files were found on this branch."
-                          helperText="# compose.yml"
-                          requiredMessage="At least one path is required."
-                          completionItemDetail="Discovered compose file"
-                          validateItem={validateGitDiscoveredPathItem({
-                            requireFile: true,
-                            discoveredPaths: discoveredComposePaths,
-                            discoveryReady: gitComposeDiscoveryReady,
-                            label: 'compose files',
-                          })}
-                          disabled={disabled}
-                          value={value}
-                          onRefresh={refreshGitComposeDiscovery}
-                          onChange={(v: string[] | undefined) =>
-                            set((prev) => ({
-                              spec: {
-                                ...(prev.spec as any),
-                                $type: 'Git',
-                                composePaths: (v ?? []).map(normalizeGitPath).filter(Boolean),
-                              } as any,
-                            }))
-                          }
-                        />
-                      ),
-                    }),
-                    defineField<StackInput, 'spec.composeEnvFilesFromRepo'>({
-                      key: 'spec.composeEnvFilesFromRepo',
-                      label: 'Compose Env Files',
-                      description:
-                        'Optional env files from the Git snapshot, passed to Docker Compose before Citadel-generated variables. Values from the Variables tab override duplicate keys.',
-                      validate: (v) =>
-                        validateGitPathList(v, { requireFile: true }) ??
-                        validateDiscoveredPathList(v, discoveredEnvFilePaths, gitComposeDiscoveryReady, 'env files'),
-                      hideValidationMessage: true,
-                      render: (value, set) => (
-                        <GitDiscoveredPathsField
-                          canDiscover={canDiscoverGitPaths}
-                          discoveredPaths={discoveredEnvFilePaths}
-                          discoveryReady={gitComposeDiscoveryReady}
-                          discovering={isDiscoveringGitPaths}
-                          discoveryError={gitComposeDiscoveryError}
-                          title="Discover env files"
-                          unavailableMessage="Select a repository and branch first."
-                          emptyMessage="No env files were found on this branch."
-                          value={value ?? (original.spec as any)?.additionalEnvFileFromRepo}
-                          helperText="# .env"
-                          completionItemDetail="Discovered env file"
-                          validateItem={validateGitDiscoveredPathItem({
-                            requireFile: true,
-                            discoveredPaths: discoveredEnvFilePaths,
-                            discoveryReady: gitComposeDiscoveryReady,
-                            label: 'env files',
-                          })}
-                          disabled={disabled}
-                          onRefresh={refreshGitComposeDiscovery}
-                          onChange={(v: string[] | undefined) =>
-                            set((prev) => ({
-                              spec: {
-                                ...(prev.spec as any),
-                                $type: 'Git',
-                                composeEnvFilesFromRepo: (v ?? []).map(normalizeGitPath).filter(Boolean),
-                              } as any,
-                            }))
-                          }
-                        />
-                      ),
+                    defineRowField<StackInput>({
+                      id: 'git_files',
+                      fields: [
+                        defineField<StackInput, 'spec.composePaths'>({
+                          key: 'spec.composePaths',
+                          label: 'Compose Paths',
+                          required: true,
+                          labelSuffix: (
+                            <GitPathDiscovery
+                              canDiscover={canDiscoverGitPaths}
+                              editor={composePathsEditor}
+                              discoveredPaths={discoveredComposePaths}
+                              discoveryReady={gitComposeDiscoveryReady}
+                              discovering={isDiscoveringGitPaths}
+                              discoveryError={gitComposeDiscoveryError}
+                              title="Discover Compose paths"
+                              emptyMessage="No Compose files found on this branch."
+                              disabled={disabled}
+                              onRefresh={refreshGitComposeDiscovery}
+                            />
+                          ),
+                          description: 'Paths from the repository root, one per line. List overrides last.',
+                          validate: (v) =>
+                            validateGitPathList(v, { required: true, requireFile: true }) ??
+                            validateDiscoveredPathList(
+                              v,
+                              discoveredComposePaths,
+                              gitComposeDiscoveryReady,
+                              'compose files',
+                            ),
+                          render: (value, set) => (
+                            <MonacoToArrayEditor
+                              className={formEditorClass}
+                              minHeight={68}
+                              language="string_list"
+                              unique
+                              duplicateMessage={duplicatePathMessage}
+                              helperText="# compose.yml"
+                              value={value}
+                              onEditor={setComposePathsEditor}
+                              completionItems={discoveredComposePaths}
+                              completionItemDetail="Discovered compose file"
+                              validateItem={validateGitDiscoveredPathItem({
+                                requireFile: true,
+                                discoveredPaths: discoveredComposePaths,
+                                discoveryReady: gitComposeDiscoveryReady,
+                                label: 'compose files',
+                              })}
+                              readOnly={disabled}
+                              onChange={(v: string[] | undefined) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'Git',
+                                    composePaths: (v ?? []).map(normalizeGitPath).filter(Boolean),
+                                  } as any,
+                                }))
+                              }
+                            />
+                          ),
+                        }),
+                        defineField<StackInput, 'spec.composeEnvFilesFromRepo'>({
+                          key: 'spec.composeEnvFilesFromRepo',
+                          label: 'Compose Env Files',
+                          labelSuffix: (
+                            <GitPathDiscovery
+                              canDiscover={canDiscoverGitPaths}
+                              editor={envPathsEditor}
+                              discoveredPaths={discoveredEnvFilePaths}
+                              discoveryReady={gitComposeDiscoveryReady}
+                              discovering={isDiscoveringGitPaths}
+                              discoveryError={gitComposeDiscoveryError}
+                              title="Discover environment files"
+                              emptyMessage="No environment files found on this branch."
+                              disabled={disabled}
+                              onRefresh={refreshGitComposeDiscovery}
+                            />
+                          ),
+                          description: 'Optional. Private project files and Bindings take precedence.',
+                          validate: (v) =>
+                            validateGitPathList(v, { requireFile: true }) ??
+                            validateDiscoveredPathList(
+                              v,
+                              discoveredEnvFilePaths,
+                              gitComposeDiscoveryReady,
+                              'env files',
+                            ),
+                          render: (value, set) => (
+                            <MonacoToArrayEditor
+                              className={formEditorClass}
+                              minHeight={68}
+                              language="string_list"
+                              unique
+                              duplicateMessage={duplicatePathMessage}
+                              helperText="# .env"
+                              value={value ?? (original.spec as any)?.additionalEnvFileFromRepo}
+                              onEditor={setEnvPathsEditor}
+                              completionItems={discoveredEnvFilePaths}
+                              completionItemDetail="Discovered env file"
+                              validateItem={validateGitDiscoveredPathItem({
+                                requireFile: true,
+                                discoveredPaths: discoveredEnvFilePaths,
+                                discoveryReady: gitComposeDiscoveryReady,
+                                label: 'env files',
+                              })}
+                              readOnly={disabled}
+                              onChange={(v: string[] | undefined) =>
+                                set((prev) => ({
+                                  spec: {
+                                    ...(prev.spec as any),
+                                    $type: 'Git',
+                                    composeEnvFilesFromRepo: (v ?? []).map(normalizeGitPath).filter(Boolean),
+                                  } as any,
+                                }))
+                              }
+                            />
+                          ),
+                        }),
+                      ],
                     }),
                   ],
                 }),
@@ -1001,43 +1117,36 @@ export const StackForm = ({
                   ignoreFormDisabled: true,
                   dirtyKey: 'files',
                   label: 'Files',
-                  inlineDescription: true,
-                  description: 'Private attachments are staged after the selected Git env files.',
                   render: (_, set) => (
                     <div className="space-y-3">
-                      {!isComposeImport && currentGitRepository && (
+                      {!isComposeImport && currentGitRepository && deployedCommit && (
                         <div className="flex flex-wrap items-center gap-2 text-sm">
-                          <span>Source files</span>
-                          {deployedCommit && (
-                            <GitRepositoryBrowseAction
-                              resource={currentGitRepository}
-                              branch={currentGitBranch}
-                              commitSha={deployedCommit}
-                              title={'Deployed · ' + shortSha(deployedCommit)}
-                            />
-                          )}
-                          {synchronizedCommit && (
-                            <GitRepositoryBrowseAction
-                              resource={currentGitRepository}
-                              branch={currentGitBranch}
-                              commitSha={synchronizedCommit}
-                              title={
-                                (currentPinnedCommit ? 'Pinned' : deployedCommit ? 'Latest' : 'Synchronized source') +
-                                ' · ' +
-                                shortSha(synchronizedCommit)
-                              }
-                            />
-                          )}
-                          {deployedCommit && synchronizedCommit && deployedCommit !== synchronizedCommit && (
-                            <GitRepositoryCompareAction
-                              repositoryId={currentGitRepository.id}
-                              repositoryName={currentGitRepository.name}
-                              baseCommitSha={deployedCommit}
-                              headCommitSha={synchronizedCommit}
-                            />
-                          )}
-                          {synchronizedCommit && (
-                            <code className="break-all text-xs text-muted-foreground">{synchronizedCommit}</code>
+                          <span className="text-muted-foreground max-sm:basis-full">Source files</span>
+                          <GitRepositoryBrowseAction
+                            resource={currentGitRepository}
+                            branch={currentGitBranch}
+                            commitSha={deployedCommit}
+                            title={'Deployed · ' + shortSha(deployedCommit)}
+                            className="max-w-none flex-none"
+                          />
+                          {synchronizedCommit && synchronizedCommit !== deployedCommit && (
+                            <>
+                              <GitRepositoryBrowseAction
+                                resource={currentGitRepository}
+                                branch={currentGitBranch}
+                                commitSha={synchronizedCommit}
+                                title={
+                                  (currentPinnedCommit ? 'Pinned' : 'Latest') + ' · ' + shortSha(synchronizedCommit)
+                                }
+                                className="max-w-none flex-none"
+                              />
+                              <GitRepositoryCompareAction
+                                repositoryId={currentGitRepository.id}
+                                repositoryName={currentGitRepository.name}
+                                baseCommitSha={deployedCommit}
+                                headCommitSha={synchronizedCommit}
+                              />
+                            </>
                           )}
                         </div>
                       )}
@@ -1106,6 +1215,7 @@ export const StackForm = ({
                 ]
               : []),
 
+          ...(hostFields ? [hostFields.files] : []),
           ...(currentStackSource
             ? [
                 defineField<StackInput, 'spec.registryId'>({
@@ -1170,10 +1280,10 @@ export const StackForm = ({
                   key: 'spec.updateBehavior',
                   navigation: { icon: CitadelIcons.Updates, enabled: updatesEnabled },
                   label: 'Auto Update',
-                  inlineDescription: currentStackSource !== StackSource.Git,
+                  inlineDescription: true,
                   description:
                     currentStackSource === StackSource.Git
-                      ? 'Choose how to handle changes to the tracked Git source. Git stacks do not check image tags.'
+                      ? 'Choose how to handle Git and image updates.'
                       : 'Choose how to handle newer registry images for this stack.',
                   render: (value, set) => {
                     return (
@@ -1209,6 +1319,7 @@ export const StackForm = ({
                   navigation: { icon: Folder },
                   label: 'Compose Settings',
                   items: [
+                    ...(hostFields?.settings ?? []),
                     defineField<StackInput, 'spec.envFilePath'>({
                       key: 'spec.envFilePath',
                       label: 'Generated env file path',
@@ -1221,7 +1332,7 @@ export const StackForm = ({
                             set((prev) => ({
                               spec: {
                                 ...prev.spec!,
-                                $type: specTypeForSource(currentStackSource),
+                                $type: currentStackSource,
                                 envFilePath: v || null,
                               } as StackSpec,
                             }))
@@ -1237,7 +1348,7 @@ export const StackForm = ({
                       label: 'Project name',
                       inlineDescription: true,
                       description: 'Override the default Compose project name.',
-                      disabled: isComposeImport,
+                      disabled: isComposeImport || (!!id && isHost),
                       render: (value, set) => (
                         <FieldInput
                           value={value}
@@ -1251,7 +1362,7 @@ export const StackForm = ({
                           }
                           id="spec.projectName"
                           className="scroll-mt-24"
-                          placeholder="Optional project name"
+                          placeholder={hostFields?.project || 'Optional project name'}
                         />
                       ),
                     }),
@@ -1264,14 +1375,11 @@ export const StackForm = ({
                         navigation: { icon: FolderGit2 },
                         label: 'Git Source Paths',
                         title: 'Git Source Paths',
-                        description:
-                          'Advanced path controls for monorepos. Defaults work for most stacks when compose files live beside their assets.',
                         items: [
                           defineField<StackInput, 'spec.workingDirectory'>({
                             key: 'spec.workingDirectory',
                             label: 'Working Directory',
-                            description:
-                              'Repository path used as the Docker Compose project directory. Defaults to the first compose file folder.',
+                            description: 'Defaults to the folder containing the first Compose file.',
                             validate: (v) => validateGitPath(v),
                             render: (value, set) => (
                               <FieldInput
@@ -1293,7 +1401,7 @@ export const StackForm = ({
                             key: 'spec.watchPaths',
                             label: 'Watch Paths',
                             description:
-                              'Optional paths used to decide whether a commit affects this stack. Leave empty to watch the working directory, compose files, and repo env files.',
+                              'By default, Citadel watches the working directory, Compose files and Git env files.',
                             validate: (v) => validateGitPathList(v),
                             hideValidationMessage: true,
                             render: (value, set) => (
@@ -1356,9 +1464,9 @@ export const StackForm = ({
                   : []),
                 ...(!isSwarmStack
                   ? deploymentFields({
-                      draftPolicy: update.driftPolicy,
+                      draftPolicy: formUpdate.driftPolicy,
                       originalPolicy: original.driftPolicy,
-                      isComposeImport,
+                      isComposeImport: importing,
                       disabled,
                       duplicating: !!duplicateFrom,
                       operationalGuardrailsEnabled,
@@ -1375,6 +1483,9 @@ export const StackForm = ({
       mode,
       id,
       currentStackSource,
+      hostFields,
+      hostAllowed,
+      isHost,
       requiresImageRegistry,
       updatesEnabled,
       currentGitRepoId,
@@ -1383,8 +1494,11 @@ export const StackForm = ({
       currentGitRepository,
       isGitRepositoryLoading,
       original.driftPolicy,
-      update.driftPolicy,
+      formUpdate.driftPolicy,
+      importing,
       canDiscoverGitPaths,
+      composePathsEditor,
+      envPathsEditor,
       discoveredComposePaths,
       discoveredEnvFilePaths,
       gitComposeDiscoveryReady,
@@ -1398,7 +1512,6 @@ export const StackForm = ({
       automatedOperationsEnabled,
       licensedUpdateBehaviors,
       operationalGuardrailsEnabled,
-      selectedBranchRef?.resolvedCommitSha,
       deployedCommit,
       synchronizedCommit,
       effectiveConfigurationNames,
@@ -1447,13 +1560,12 @@ export const StackForm = ({
                 ? 'Import Docker Stack'
                 : 'Import Compose project'
           }>
-          Select the Web Editor or Git source that defines this {isNativeSwarmImport ? 'Docker Stack' : 'project'}.
-          Citadel will compare it with the running services, then associate the existing runtime without applying or
-          restarting it.{' '}
+          Select the source that defines this {isNativeSwarmImport ? 'Docker Stack' : 'project'}. Citadel will compare
+          it with the running services, then associate the existing runtime without applying or restarting it.{' '}
           {!isNativeSwarmImport && isSwarmStack && 'The first Apply will convert it to a native Docker Swarm Stack.'}
         </AlertMessage>
       )}
-      {isComposeImport && importDraft && !isNativeSwarmImport && (
+      {isComposeImport && importDraft && !isNativeSwarmImport && !isHost && (
         <div className="flex flex-col items-start gap-2 rounded-md border p-3">
           <div className="flex min-w-0 gap-3">
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -1478,8 +1590,8 @@ export const StackForm = ({
       {importIssues.map((issue) => (
         <AlertMessage
           key={`${issue.code}:${issue.fieldPath ?? ''}`}
-          type={issue.severity === AdoptionIssueSeverity.Blocker ? 'error' : 'warning'}
-          title={issue.severity === AdoptionIssueSeverity.Blocker ? 'Import blocked' : 'Review required'}>
+          type={blocksImport(issue) ? 'error' : 'warning'}
+          title={blocksImport(issue) ? 'Import blocked' : 'Review required'}>
           {issue.message}
         </AlertMessage>
       ))}
@@ -1490,7 +1602,8 @@ export const StackForm = ({
               (service) => Number(service.runtimeContainerCount) > 0 && service.definedInSource,
             ).length
           }{' '}
-          of {importDraft?.source.services.length ?? 0} running services match the selected source.
+          of {importValidation.services.filter((service) => Number(service.runtimeContainerCount) > 0).length} existing
+          services match the selected source.
         </AlertMessage>
       )}
       {isSwarmStack && !isComposeImport && (
@@ -1513,7 +1626,7 @@ export const StackForm = ({
           No compatibility issues were found.
         </AlertMessage>
       )}
-      {original.filesPending && !bindingNotice && (
+      {original.filesPending && !isHost && !bindingNotice && (
         <AlertMessage type="info" title="File changes pending">
           Apply the entire Stack to deploy the saved files to all affected services.
         </AlertMessage>
@@ -1568,29 +1681,30 @@ export const StackForm = ({
           clearFiles();
           setFileEpoch((n) => n + 1);
         }}
-        pending={isPending || isSwarmPreflightPending}
+        pending={isPending || isSwarmPreflightPending || isImportValidationPending}
         disabled={disabled}
         saveDisabled={
+          (isHost && (!host.ready || (!id && !hostAllowed))) ||
           incomplete.length > 0 ||
           conflict ||
           (!!update.files && (!!fileError || !!loadingFiles)) ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
-          (isComposeImport &&
-            (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
+          isImportValidationPending ||
+          (isComposeImport && (isImportDraftLoading || !importDraft || hasRuntimeImportBlocker))
         }
         saveLabel={
-          isComposeImport
-            ? isNativeSwarmImport
-              ? 'Import Stack'
-              : 'Import Project'
-            : duplicateFrom
-              ? 'Review & create'
-              : undefined
+          (importing && isHost) || isNativeSwarmImport
+            ? 'Import Stack'
+            : isComposeImport
+              ? 'Import Project'
+              : duplicateFrom
+                ? 'Review & create'
+                : undefined
         }
         confirmSave={
-          duplicateFrom
+          duplicateFrom && !importing
             ? async (payload) => (await confirmSave(payload)) && copyReview.confirmSave(payload)
-            : isComposeImport || isSwarmStack
+            : importing || isSwarmStack
               ? confirmSave
               : undefined
         }
@@ -1603,17 +1717,17 @@ export const StackForm = ({
         renderTrigger={false}
         open={importConfirmationOpen}
         onOpenChange={(open) => !open && resolveImportConfirmation(false)}
-        name={importProject ?? ''}
+        name={targetProject ?? ''}
         title="Import"
         icon={<FolderInput className="h-4 w-4" />}
-        disabled={!importProject}
+        disabled={!targetProject || (isHost && !host.ready)}
         onClick={() => resolveImportConfirmation(true)}
         description={
           <>
             Citadel will start managing the existing{' '}
             {isNativeSwarmImport ? 'Docker Stack Services' : 'project containers'} as one Stack. Docker will not be
             changed now. Future Apply operations will use the reviewed{' '}
-            {currentStackSource === StackSource.Git ? 'Git' : 'Web Editor'} source.
+            {currentStackSource && stack_source[currentStackSource].label} source.
             {!isNativeSwarmImport && isSwarmStack
               ? ' On first Apply, Citadel will stop the Compose project without deleting its volumes and deploy it through Docker Swarm.'
               : ''}

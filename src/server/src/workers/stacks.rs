@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 const OBSERVABLE_AFTER: Duration = Duration::from_secs(16 * 60);
 const MAXIMUM_BATCH: i64 = 25;
 const DRIFT_MONITOR_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const OPEN_HOST_INTERVAL: Duration = Duration::from_secs(10);
 const DRIFT_MONITOR_BATCH: i64 = 100;
 const DRIFT_EVENT_COALESCE_WINDOW: Duration = Duration::from_millis(50);
 const DRIFT_EVENT_MAX_PENDING: usize = 256;
@@ -80,17 +81,49 @@ pub(crate) async fn stack_drift_monitor(
     admission: citadel_runtime::admission::AdmissionGate,
     cancellation: CancellationToken,
     stacks: Arc<StackService>,
+    realtime: Option<crate::realtime::RealtimeHub>,
 ) -> Result<(), std::convert::Infallible> {
+    let mut host_cursor = None;
+    let mut open_cursor = 0;
+    let mut revisions = std::collections::BTreeMap::new();
+    let mut open_tick = tokio::time::interval(OPEN_HOST_INTERVAL);
+    open_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut ticker = super::schedule::phased_interval("stack-drift", DRIFT_MONITOR_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => return Ok(()),
-            _ = ticker.tick() => {}
+            _ = ticker.tick() => {},
+            _ = open_tick.tick() => {
+                let Some(hub) = &realtime else { continue; };
+                let mut ids = hub.watched_host_stacks();
+                revisions.retain(|id, _| ids.binary_search(id).is_ok());
+                if ids.is_empty() { continue; }
+                // Share the existing worker and concurrency limits. Rotate busy
+                // pages so one slow executor cannot starve the other viewers.
+                open_cursor %= ids.len();
+                ids.rotate_left(open_cursor);
+                ids.truncate(12);
+                open_cursor += ids.len();
+                let Some(_admission) = admission.enter("Open Host Stacks", &cancellation).await else {
+                    return Ok(());
+                };
+                if stacks.check_host_sources(&ids, &mut revisions).await.is_err() {
+                    return Ok(());
+                }
+                continue;
+            }
         }
         let Some(_admission) = admission.enter("Stack drift repair", &cancellation).await else {
             return Ok(());
+        };
+        host_cursor = match stacks.monitor_host_sources(host_cursor, 12).await {
+            Ok(next) => next,
+            Err(_) => {
+                tracing::warn!("Host Stack source checks interrupted");
+                None
+            }
         };
         let _iteration = citadel_runtime::runtime_metrics::RuntimeWork::StackDrift.start();
         let mut cursor = None;

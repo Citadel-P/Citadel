@@ -259,6 +259,12 @@ impl PostgresStackRepository {
             let old_spec_value: Value = row.try_get("release_spec").map_err(storage)?;
             let old_spec = read_spec(self.protector.as_deref(), old_spec_value.clone())?;
             let mut next = spec.clone();
+            host::preserve_source(
+                &old_spec,
+                &mut next,
+                administrator,
+                old_platform == new_platform,
+            )?;
             self.save_files(
                 &mut tx,
                 actor,
@@ -547,12 +553,14 @@ impl PostgresStackRepository {
     ) -> BoxFuture<'a, Result<AuthorizedResource<citadel_stacks::Stack>, StackError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR SHARE")
-                .bind(input.platform_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?
-                .ok_or(StackError::NotFound)?;
+            let offline = sqlx::query_scalar::<_, bool>(
+                "SELECT status='Offline' FROM platforms WHERE id=$1 FOR SHARE",
+            )
+            .bind(input.platform_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?
+            .ok_or(StackError::NotFound)?;
             let platform_kind =
                 ensure_platform(&mut tx, actor, administrator, input.platform_id).await?;
             authorize_host_commands(&mut tx, actor, administrator, &input.spec).await?;
@@ -576,15 +584,25 @@ impl PostgresStackRepository {
                     "The project is owned by an existing Citadel Stack.".into(),
                 ));
             }
-            if claim.import_kind == citadel_stacks::StackImportKind::ComposeProject {
-                let ids = sqlx::query_scalar::<_, String>("SELECT dockercontainerid FROM containers WHERE platformid=$1 AND stack=$2 FOR UPDATE")
+            let status = if claim.import_kind == citadel_stacks::StackImportKind::ComposeProject {
+                // Use the same locked inventory rows for identity and initial runtime status.
+                let members = sqlx::query_as::<_, (String, String)>("SELECT dockercontainerid,CASE WHEN projectionstalesince IS NULL THEN lower(state) ELSE 'unknown' END FROM containers WHERE platformid=$1 AND stack=$2 FOR UPDATE")
                     .bind(input.platform_id).bind(&claim.project_name).fetch_all(&mut *tx).await.map_err(storage)?;
-                if ids.iter().collect::<std::collections::BTreeSet<_>>()
+                if members
+                    .iter()
+                    .map(|(id, _)| id)
+                    .collect::<std::collections::BTreeSet<_>>()
                     != claim.container_ids.iter().collect()
                 {
                     return Err(StackError::Conflict(
                         "The Compose project changed while it was being imported.".into(),
                     ));
+                }
+                if offline {
+                    StackReleaseStatus::Degraded
+                } else {
+                    let states: Vec<_> = members.iter().map(|(_, state)| state.as_str()).collect();
+                    super::super::platforms::status::stack_status(&states)
                 }
             } else {
                 use crate::connectors::containers::ownership::{Owner, owner};
@@ -613,7 +631,8 @@ impl PostgresStackRepository {
                         ));
                     }
                 }
-            }
+                StackReleaseStatus::Created
+            };
             validate_references(&mut tx, &input.spec).await?;
             lock_name(&mut tx, &input.name).await?;
             ensure_name_available(&mut tx, &input.name, None).await?;
@@ -622,14 +641,30 @@ impl PostgresStackRepository {
             let release_id = Uuid::now_v7();
             let now = Utc::now();
             let drift_policy = StackDriftPolicy::default();
+            let selected = &input.spec;
+            if matches!(selected, StackSpec::Host { .. }) {
+                if !administrator
+                    || platform_kind != citadel_platforms::PlatformKind::Docker
+                    || selected.common().project_name.as_ref() != Some(&claim.project_name)
+                {
+                    return Err(StackError::Forbidden);
+                }
+                host::save(&mut tx, self.protector.as_deref(), id, actor, selected).await?;
+            }
             sqlx::query("INSERT INTO stacks(id,currentstackreleaseid,name,description,stacksource,stackupdatestate,driftpolicy,createdat,createdbyactorid,controlstate,rowversion) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'Idle',0)")
                 .bind(id).bind(release_id).bind(&input.name).bind(&input.description)
                 .bind(input.spec.source().as_str()).bind(StackUpdateState::new(&input.spec).to_storage_value()?)
                 .bind(drift_policy.to_storage_value()?).bind(now).bind(actor.value())
                 .execute(&mut *tx).await.map_err(database_error)?;
-            sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Created','1',$4,$5,$6)")
-                .bind(release_id).bind(id).bind(input.platform_id).bind(seal_spec(self.protector.as_deref(), input.spec.to_storage_value()?).map_err(storage)?)
-                .bind(now).bind(actor.value()).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,$7,'1',$4,$5,$6)")
+                .bind(release_id).bind(id).bind(input.platform_id).bind(seal_spec(self.protector.as_deref(), selected.to_storage_value()?).map_err(storage)?)
+                .bind(now).bind(actor.value()).bind(status.as_str()).execute(&mut *tx).await.map_err(database_error)?;
+            if matches!(selected, StackSpec::Host { .. }) {
+                host::link(&mut tx, id, input.platform_id, selected, false).await?;
+            } else if claim.import_kind == citadel_stacks::StackImportKind::ComposeProject {
+                host::guard_project(&mut tx, id, input.platform_id, &claim.project_name, None)
+                    .await?;
+            }
             insert_tags(&mut tx, id, actor, &input.tag_ids).await?;
             if claim.import_kind == citadel_stacks::StackImportKind::SwarmStack {
                 let changed=sqlx::query("UPDATE swarmserviceprojections SET stackid=$1,ownership='CitadelStack',ownershipdiagnostic=NULL WHERE platformid=$2 AND dockerstacknamespace=$3 AND stackid IS NULL AND swarmserviceid IS NULL AND ownership IN ('DockerStackExternal','Unmanaged') AND NOT isstale")
@@ -689,7 +724,18 @@ impl PostgresStackRepository {
     ) -> BoxFuture<'_, Result<Option<Uuid>, StackError>> {
         let project_name = project_name.to_owned();
         Box::pin(async move {
-            sqlx::query_scalar("SELECT stackid FROM stackswarmnamespacereservations WHERE platformid=$1 AND namespace=$2 UNION SELECT stackid FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 AND stackid IS NOT NULL UNION SELECT stackid FROM containers WHERE platformid=$1 AND stack=$2 AND NOT isswarmtask AND stackid IS NOT NULL LIMIT 1").bind(platform_id).bind(project_name).fetch_optional(&self.pool).await.map_err(storage)
+            sqlx::query_scalar("WITH target AS (
+                SELECT NULLIF(COALESCE(platformdescriptor->>'daemonId',platformdescriptor->>'DaemonId'),'') AS daemon
+                FROM platforms WHERE id=$1
+            )
+            SELECT stackid FROM stackswarmnamespacereservations WHERE platformid=$1 AND namespace=$2
+            UNION SELECT h.stackid FROM stackhostsources h JOIN target t ON t.daemon=h.daemonid WHERE h.project=$2
+            UNION SELECT n.stackid FROM stackswarmnamespacereservations n JOIN platforms p ON p.id=n.platformid
+                JOIN target t ON t.daemon=COALESCE(p.platformdescriptor->>'daemonId',p.platformdescriptor->>'DaemonId')
+                WHERE n.namespace=$2
+            UNION SELECT stackid FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 AND stackid IS NOT NULL
+            UNION SELECT stackid FROM containers WHERE platformid=$1 AND stack=$2 AND NOT isswarmtask AND stackid IS NOT NULL LIMIT 1")
+                .bind(platform_id).bind(project_name).fetch_optional(&self.pool).await.map_err(storage)
         })
     }
 }
@@ -831,6 +877,35 @@ pub(super) fn stack_snapshot(
     actor: ActorId,
     version: &str,
 ) -> StackActivitySnapshot {
+    let saved = if let StackSpec::Host {
+        common,
+        update_behavior,
+        ..
+    } = spec
+    {
+        // Activity readers may not have access to Host files. Keep paths, file
+        // contents, deployment commands and live observations out of the audit log.
+        let bindings: Vec<_> = common
+            .build_image_bindings
+            .iter()
+            .map(|binding| {
+                json!({
+                    "ServiceName": binding.service_name,
+                    "BuildProjectId": binding.build_project_id,
+                    "RedeployOnBuild": binding.redeploy_on_build,
+                })
+            })
+            .collect();
+        json!({
+            "$type": "Host",
+            "RegistryId": common.registry_id,
+            "UpdateBehavior": update_behavior,
+            "DestroyBeforeDeploy": common.destroy_before_deploy,
+            "BuildImageBindings": bindings,
+        })
+    } else {
+        spec.to_storage_value().unwrap_or_else(|_| json!({}))
+    };
     StackActivitySnapshot {
         id,
         name: name.to_owned(),
@@ -838,7 +913,7 @@ pub(super) fn stack_snapshot(
         stack_source: source.as_str().to_owned(),
         drift_policy: drift.to_storage_value().unwrap_or_else(|_| json!({})),
         stack_release: Some(
-            json!({"PlatformId":platform_id,"Spec":spec.to_storage_value().unwrap_or_else(|_|json!({})),"CreatedByActorId":actor.value(),"Version":version,"Source":null,"ResourceBindings":null}),
+            json!({"PlatformId":platform_id,"Spec":saved,"CreatedByActorId":actor.value(),"Version":version,"Source":null,"ResourceBindings":null}),
         ),
     }
 }
@@ -890,7 +965,17 @@ pub(crate) async fn create_in_transaction(
     validate_tags(tx, &input.tag_ids).await?;
     let release_id = Uuid::now_v7();
     let now = Utc::now();
-    let spec = seal_spec(key, input.spec.to_storage_value()?).map_err(storage)?;
+    let selected = &input.spec;
+    if matches!(selected, StackSpec::Host { .. }) {
+        if !administrator
+            || platform_kind != citadel_platforms::PlatformKind::Docker
+            || input.duplicate_source.is_some()
+        {
+            return Err(StackError::Forbidden);
+        }
+        host::save(tx, key, id, actor, selected).await?;
+    }
+    let spec = seal_spec(key, selected.to_storage_value()?).map_err(storage)?;
     let drift = input
         .drift_policy
         .clone()
@@ -904,6 +989,7 @@ pub(crate) async fn create_in_transaction(
     sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Created','1',$4,$5,$6)")
         .bind(release_id).bind(id).bind(input.platform_id).bind(&spec).bind(now).bind(actor.value())
         .execute(&mut **tx).await.map_err(database_error)?;
+    host::link(tx, id, input.platform_id, selected, true).await?;
     insert_tags(tx, id, actor, &input.tag_ids).await?;
     if let Some(source) = input.duplicate_source.as_ref() {
         copy_duplicate(tx, actor, administrator, id, source).await?;

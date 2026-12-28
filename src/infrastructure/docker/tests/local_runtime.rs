@@ -437,6 +437,7 @@ async fn build_rejects_unsafe_dockerfile_paths_and_cancels_running_process() {
 
 fn stack_source() -> StackApplySource {
     StackApplySource {
+        host: None,
         config_volumes: Default::default(),
         private_environment: false,
         generated_env_path: None,
@@ -890,6 +891,36 @@ async fn init_steps_are_rejected_before_full_or_scoped_apply() {
             );
             assert!(!fixture.0.join("mutation").exists());
         }
+    }
+}
+
+#[tokio::test]
+async fn private_apply_explains_blocked_home_binds_without_disclosing_the_rendered_path() {
+    let fixture = Fixture::new(
+        r#"case " $* " in
+        *' config --format json '*) cat compose.yml;;
+        *) touch "$(dirname "$0")/mutation";;
+        esac"#,
+    );
+    let mut runtime = stack(&fixture, StackOrchestrationMode::DockerCompose);
+    runtime.client = citadel_docker::client::DockerClient::new(
+        fixture.0.join("unused.sock"),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    let mut source = stack_source();
+    source.private_environment = true;
+    source.files[0].content = br#"{"services":{"web":{"image":"nginx:alpine","volumes":[{"type":"bind","source":"/home/private-sentinel/demo/data","target":"/usr/share/nginx/html","read_only":true}]}}}"#.to_vec();
+    for (admin, reason) in [(false, "administrator"), (true, "under /home")] {
+        runtime.admission.storage.use_host_binds = admin;
+        let error = runtime
+            .apply(&source, &[], None, &CancellationToken::new(), None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        assert!(!error.contains("private-sentinel"));
+        assert!(!fixture.0.join("mutation").exists());
     }
 }
 

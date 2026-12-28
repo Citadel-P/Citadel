@@ -7,6 +7,8 @@ import { ResourceResponse } from '@/api/types';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
 
+export type StackSnapshot = ResourceResponse<'getStack'> & { hostFilesUpdatedAt?: number };
+
 export const useStackGroup = (stackId: string) => {
   const { data, isLoading, error, refetch, isFetching } = useRead('getStack', { stackId });
   const queryClient = useQueryClient();
@@ -18,7 +20,9 @@ export const useStackGroup = (stackId: string) => {
         void queryClient.cancelQueries({ queryKey: driftQueryKey });
         return;
       }
-      const previous = queryClient.getQueryData<ResourceResponse<'getStack'>>(['getStack', { stackId }])?.data;
+      const filter = { queryKey: ['getStack', { stackId }], exact: true };
+      const cached = queryClient.getQueryState<StackSnapshot>(filter.queryKey);
+      const previous = cached?.data?.data;
       if (previous && stack.rowVersion < previous.rowVersion) return;
       refreshWorkloadBindings(
         queryClient,
@@ -29,10 +33,18 @@ export const useStackGroup = (stackId: string) => {
       refreshWorkloadConfig(queryClient, ['getStackConfig', { stackId }], stack.rowVersion, previous?.rowVersion);
       const activityInfo = stack.latestActivityView?.info;
       const info = Array.isArray(activityInfo) ? { ...activityInfo[1], $type: activityInfo[0] } : activityInfo;
-      const filter = { queryKey: ['getStack', { stackId }], exact: true };
+      // Reading the private editor also evaluates Compose on the host. A
+      // health or activity snapshot alone must not trigger that work.
+      const lastRead = cached?.data?.hostFilesUpdatedAt ?? cached?.dataUpdatedAt ?? 0;
+      const refreshFiles =
+        hint === 'hostFiles' ||
+        hint === 'bindings' ||
+        previous?.rowVersion !== stack.rowVersion ||
+        previous?.platformStatus !== stack.platformStatus;
       void queryClient.cancelQueries(filter);
-      queryClient.setQueryData<{ data: StackView }>(filter.queryKey, (current) => ({
+      queryClient.setQueryData<Pick<StackSnapshot, 'data' | 'hostFilesUpdatedAt'>>(filter.queryKey, (current) => ({
         ...current,
+        hostFilesUpdatedAt: refreshFiles ? Math.max(Date.now(), lastRead + 1) : lastRead,
         data: {
           ...current?.data,
           ...stack,
@@ -48,6 +60,7 @@ export const useStackGroup = (stackId: string) => {
       if (stack.controlState === ResourceControlState.Processing) {
         void queryClient.cancelQueries({ queryKey: driftQueryKey });
       } else if (
+        hint === 'drift' ||
         !previous ||
         previous.controlState !== stack.controlState ||
         previous.status !== stack.status ||
@@ -58,6 +71,8 @@ export const useStackGroup = (stackId: string) => {
         (previous.latestActivityView?.id !== stack.latestActivityView?.id &&
           stack.latestActivityView?.eventType?.startsWith('StackDrift'))
       ) {
+        // Invalidation alone reuses a pending first read from before the change.
+        void queryClient.cancelQueries({ queryKey: driftQueryKey, fetchStatus: 'fetching' });
         void queryClient.invalidateQueries({ queryKey: driftQueryKey });
       }
     },

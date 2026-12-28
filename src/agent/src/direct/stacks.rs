@@ -1,6 +1,8 @@
 use super::{Runtime, stack_source};
 use citadel_contracts::citadel::stacks::v1::{
-    StackApplyEventType, StackApplyRequest, StackApplyResponse, stack_service_server::StackService,
+    HostFilesError, HostFilesRequest, HostFilesResponse, StackApplyEventType, StackApplyRequest,
+    StackApplyResponse, host_files_response::Result as HostResult,
+    stack_service_server::StackService,
 };
 use citadel_docker::stacks::LocalStackApply;
 use citadel_stacks::{StackCommand, StackOrchestrationMode, StackProgress, StackReleaseStatus};
@@ -10,12 +12,58 @@ use tonic::{Request, Response, Status};
 mod tests;
 #[tonic::async_trait]
 impl StackService for Runtime {
+    async fn host_files(
+        &self,
+        request: Request<HostFilesRequest>,
+    ) -> Result<Response<HostFilesResponse>, Status> {
+        use citadel_stacks::StackError;
+        let request = request.into_inner();
+        let platform = self
+            .host_platform
+            .ok_or_else(|| Status::permission_denied("Host files require a Platform Agent"))?;
+        if platform.is_nil() || request.platform_id.parse() != Ok(platform) {
+            return Err(Status::permission_denied("Incorrect host file target"));
+        }
+        let _slot = self
+            .mutations
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("Agent operation limit reached"))?;
+        let operation = serde_json::from_slice(&request.operation_json)
+            .map_err(|_| Status::invalid_argument("Invalid Host file operation"))?;
+        let cancel = self.shutdown.child_token();
+        let _guard = cancel.clone().drop_guard();
+        // Keep path names, file contents and arbitrary executor errors out of gRPC status and logs.
+        let result =
+            match citadel_docker::stacks::host::execute(&self.docker, operation, &cancel).await {
+                Ok(snapshot) => HostResult::SnapshotJson(
+                    serde_json::to_vec(&snapshot)
+                        .map_err(|_| Status::internal("Cannot encode host file response"))?,
+                ),
+                Err(StackError::Conflict(_)) => HostResult::Error(HostFilesError::Conflict.into()),
+                Err(StackError::Validation(_)) => HostResult::Error(HostFilesError::Invalid.into()),
+                Err(StackError::NotFound) => HostResult::Error(HostFilesError::Missing.into()),
+                Err(StackError::Forbidden) => HostResult::Error(HostFilesError::Forbidden.into()),
+                Err(StackError::Cancelled) => {
+                    return Err(Status::cancelled("Host file operation cancelled"));
+                }
+                Err(_) => return Err(Status::unavailable("Host files unavailable")),
+            };
+        Ok(Response::new(HostFilesResponse {
+            result: Some(result),
+        }))
+    }
+
     type ApplyWithAdmissionStream = BoxStream<'static, Result<StackApplyResponse, Status>>;
     async fn apply_with_admission(
         &self,
         r: Request<StackApplyRequest>,
     ) -> Result<Response<Self::ApplyWithAdmissionStream>, Status> {
         let r = r.into_inner();
+        if r.host_selection_json.is_some() && self.host_platform.is_none() {
+            return Err(Status::permission_denied(
+                "Host files require a Platform Agent",
+            ));
+        }
         let permit = self
             .mutations
             .clone()

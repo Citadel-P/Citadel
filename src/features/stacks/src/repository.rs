@@ -30,6 +30,59 @@ pub enum StackStateOutcome<'a> {
 }
 
 pub trait StackRepository: Send + Sync {
+    fn release_files(
+        &self,
+        _actor: ActorId,
+        _administrator: bool,
+        _id: Uuid,
+        _query: crate::host::ReleaseFilesQuery,
+    ) -> BoxFuture<'_, Result<Vec<crate::host::ReleaseFile>, StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
+    /// Encrypted original inputs for the last full Apply, or the initial link until then.
+    fn host_reference(
+        &self,
+        _id: Uuid,
+        _applied_only: bool,
+    ) -> BoxFuture<'_, Result<Option<crate::host::HostSnapshot>, StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
+    fn host_candidates(
+        &self,
+        _after: Option<Uuid>,
+        _limit: i64,
+    ) -> BoxFuture<'_, Result<Vec<Uuid>, StackError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn record_host_check(
+        &self,
+        _id: Uuid,
+        _version: i64,
+        _problem: Option<String>,
+        _changed: Vec<String>,
+    ) -> BoxFuture<'_, Result<bool, StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
+    fn detach(
+        &self,
+        _actor: ActorId,
+        _admin: bool,
+        _id: Uuid,
+        _version: i64,
+        _confirmation: String,
+    ) -> BoxFuture<'_, Result<(), StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
+    fn refresh_host_members(
+        &self,
+        _actor: ActorId,
+        _admin: bool,
+        _id: Uuid,
+        _version: i64,
+        _claim: StackImportClaim,
+    ) -> BoxFuture<'_, Result<(), StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
     fn can_read_platform(
         &self,
         actor: ActorId,

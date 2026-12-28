@@ -184,6 +184,9 @@ fn network_hash_override<'a>(
         .map_err(|_| unreadable())
 }
 
+pub(super) const BIND_ADMIN_REQUIRED: &str =
+    "Host bind mounts require an administrator to execute this Stack.";
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn check_rendered(
     runtime: &LocalStackApply,
@@ -495,9 +498,7 @@ pub(super) async fn check_rendered(
         }
     }
     if !bind_sources.is_empty() && !runtime.admission.storage.use_host_binds {
-        return Err(StackError::Validation(
-            "Host bind mounts require an administrator to execute this Stack.".into(),
-        ));
+        return Err(StackError::Validation(BIND_ADMIN_REQUIRED.into()));
     }
     if !referenced.is_empty() || !continued.is_empty() || !bind_sources.is_empty() {
         let client = &runtime.client;
@@ -700,7 +701,7 @@ pub(super) async fn resolve_network_labels(
     Ok(())
 }
 
-async fn render(
+pub(super) async fn render(
     docker: &str,
     args: Vec<String>,
     directory: &Path,

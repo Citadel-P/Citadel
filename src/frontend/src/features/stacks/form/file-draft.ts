@@ -127,10 +127,10 @@ export function useFileDraft(storageKey: string | undefined, scope: string, draf
   const [state, setState] = useState<{ files?: StackFileView[]; status: 'saving' | 'saved' | 'failed' | 'missing' }>();
   const generation = useRef(0);
   // Never reuse live editor text after a change of identity or permissions.
-  const [previous, setPrevious] = useState({ scope, key });
+  const [previous, setPrevious] = useState({ scope, key, generation: 0 });
   const scopeChanged = previous.scope !== scope || previous.key !== key;
   if (scopeChanged) {
-    setPrevious({ scope, key });
+    setPrevious({ scope, key, generation: previous.generation + 1 });
     setState(undefined);
   }
   // Ignore a pending write if this mounted editor switches Stack or login.
@@ -207,5 +207,5 @@ export function useFileDraft(storageKey: string | undefined, scope: string, draf
 
   useDraftUnloadWarning(status === 'saving' || status === 'failed');
   const files = useMemo(() => state?.files ?? draft?.map(withoutDraftId), [draft, state?.files]);
-  return { files, status, scopeChanged, edit, clear, draftStorage };
+  return { files, status, scopeChanged, edit, clear, draftStorage, accessGeneration: previous.generation };
 }

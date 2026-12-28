@@ -31,6 +31,10 @@ impl DriftPass {
         let mut hash = Sha256::new();
         let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
         match spec {
+            StackSpec::Host { revision, .. } => {
+                hash.update([2]);
+                field(&mut hash, revision.as_bytes());
+            }
             StackSpec::WebEditor { compose_file, .. } => {
                 hash.update([0]);
                 field(&mut hash, compose_file.as_bytes());
@@ -60,6 +64,7 @@ impl DriftPass {
             return Ok(names.clone());
         }
         let names = Arc::new(match spec {
+            StackSpec::Host { services, .. } => services.iter().cloned().collect(),
             StackSpec::WebEditor { compose_file, .. } => {
                 compile(std::slice::from_ref(compose_file))?
             }

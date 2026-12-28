@@ -16,7 +16,12 @@ pub(crate) async fn reconcile(
     ).bind(snapshot.platform_id).fetch_all(&mut **tx).await?.into_iter().collect();
     // Do not wait for a resource while holding its observation rows.
     // Busy releases are revisited by the next inventory sweep.
-    let rows = sqlx::query("SELECT s.id,s.stacksource,s.stackupdatestate,r.id releaseid,r.status,r.spec,r.source FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE r.platformid=$1 AND s.controlstate='Idle' AND r.status IN ('Unknown','Healthy','Pending','Paused','Degraded','Stopped','TimedOut') ORDER BY s.id FOR NO KEY UPDATE OF s,r SKIP LOCKED")
+    let rows = sqlx::query("SELECT s.id,s.stacksource,s.stackupdatestate,r.id releaseid,r.status,r.spec,r.source FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE r.platformid=$1 AND s.controlstate='Idle' AND r.status IN ('Unknown','Healthy','Pending','Paused','Degraded','Stopped','TimedOut')
+        AND (s.lastappliedspec IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM stackswarmnamespacereservations n
+            WHERE n.stackid=s.id AND n.platformid=r.platformid AND cardinality(n.importedcontainers)>0
+                AND n.applyingreleaseid IS NULL))
+        ORDER BY s.id FOR NO KEY UPDATE OF s,r SKIP LOCKED")
         .bind(snapshot.platform_id).fetch_all(&mut **tx).await?;
     for row in rows {
         let stack_id: Uuid = row.try_get("id")?;

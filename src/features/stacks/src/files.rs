@@ -294,6 +294,23 @@ pub(crate) fn prepare_inputs(
         }
         private_paths.insert(path);
     }
+    if let StackSpec::Host { snapshot, .. } = &claim.spec {
+        // Host configs stay on the daemon. Only the generated bindings file
+        // belongs to this staging area, and it cannot fill an absent input.
+        let captured = snapshot
+            .as_ref()
+            .ok_or_else(|| validation("Missing host revision."))?;
+        if private_paths.iter().any(|path| {
+            !crate::host::valid_selector(path)
+                || captured.files.iter().any(|f| overlaps(&f.path, path))
+        }) {
+            return Err(validation(
+                "The generated Bindings file conflicts with a host input.",
+            ));
+        }
+        source.private_environment = true;
+        return Ok(());
+    }
     source.private_environment = !private_paths.is_empty();
     let linked = files
         .iter()
@@ -688,6 +705,7 @@ mod tests {
     fn fixture() -> (StackApplySource, crate::StackOperationClaim) {
         let compose = "services:\n  web:\n    image: caddy:${TAG}\n    env_file: [.env, ./env/web.env]\n    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro']\n";
         let source = StackApplySource {
+            host: None,
             private_environment: false,
             generated_env_path: None,
             config_volumes: Default::default(),
@@ -746,6 +764,41 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn generated_host_bindings_cannot_replace_an_optional_file_or_rewrite_live_configs() {
+        let (mut source, mut claim) = fixture();
+        claim.spec = serde_json::from_value(serde_json::json!({
+            "$type": "Host", "projectName": "web", "envFilePath": "generated.env",
+            "host": {"directory": "/srv/web", "composePaths": ["compose.yml"]}
+        }))
+        .unwrap();
+        let StackSpec::Host { host, snapshot, .. } = &mut claim.spec else {
+            unreachable!()
+        };
+        *snapshot = Some(crate::host::HostSnapshot {
+            files: vec![crate::host::HostFile {
+                path: ".env".into(),
+                role: "project".into(),
+                required: false,
+                writable: false,
+                revision: String::new(),
+                content: None,
+            }],
+            ..Default::default()
+        });
+        source.host = Some(host.clone());
+        source.private_environment = true;
+        let yaml =
+            b"services: {web: {image: nginx, configs: [app]}}\nconfigs: {app: {file: app.conf}}";
+        source.files[0].content = yaml.to_vec();
+        prepare(&mut source, &claim).unwrap();
+        assert_eq!(source.files[0].content, yaml);
+        assert!(source.private_environment);
+        assert_eq!(source.generated_env_path.as_deref(), Some("generated.env"));
+        claim.spec.common_mut().env_file_path = Some(".env".into());
+        assert!(prepare(&mut source, &claim).is_err());
+    }
+
     #[test]
     fn only_selected_service_env_files_can_receive_secret_links() {
         let (source, mut claim) = fixture();

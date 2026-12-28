@@ -1,5 +1,7 @@
 #[path = "stacks_http/contracts.rs"]
 mod contracts;
+#[path = "stacks_http/host.rs"]
+mod host;
 #[path = "support/tag_filters.rs"]
 mod tag_filters;
 use axum::{
@@ -74,6 +76,7 @@ struct ApplyCall {
 
 #[derive(Default)]
 struct CompletingStackRuntime {
+    host_disk: AtomicU8,
     group_checks: std::sync::atomic::AtomicUsize,
     snapshot_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
     unavailable_group: Mutex<Option<Uuid>>,
@@ -87,6 +90,8 @@ struct CompletingStackRuntime {
     apply_failure: AtomicU8,
     ownership_conflict: std::sync::atomic::AtomicBool,
     hold_apply: AtomicU8,
+    hold_delete: AtomicU8,
+    release_delete: tokio::sync::Notify,
     runtime_state: AtomicU8,
     observation_calls: AtomicU8,
     reconcile_calls: AtomicU8,
@@ -96,6 +101,52 @@ struct CompletingStackRuntime {
 }
 
 impl StackRuntime for CompletingStackRuntime {
+    fn verify_host_members<'a>(
+        &'a self,
+        _: Uuid,
+        _: Uuid,
+        _: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn host_members<'a>(
+        &'a self,
+        platform_id: Uuid,
+        _: Uuid,
+        project: &'a str,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
+        Box::pin(async move {
+            Ok(StackImportClaim {
+                service_ids: vec![],
+                orphaned_owner_id: None,
+                platform_id,
+                platform_name: "test".into(),
+                project_name: project.into(),
+                import_kind: StackImportKind::ComposeProject,
+                runtime_fingerprint: "replacement".into(),
+                service_names: vec!["web".into()],
+                container_ids: vec!["replacement".into()],
+                container_names: vec!["web".into()],
+                services: vec![ComposeProjectRuntimeService {
+                    name: "web".into(),
+                    image: None,
+                    container_count: 1,
+                    states: vec!["running".into()],
+                }],
+            })
+        })
+    }
+
+    fn host_files<'a>(
+        &'a self,
+        _: Uuid,
+        request: citadel_stacks::host::HostRequest,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::host::HostSnapshot, StackError>> {
+        Box::pin(async move { host::read(self.host_disk.load(Ordering::Relaxed), request) })
+    }
     fn apply<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -201,6 +252,9 @@ impl StackRuntime for CompletingStackRuntime {
     ) -> BoxFuture<'a, Result<(), StackError>> {
         Box::pin(async move {
             self.delete_calls.fetch_add(1, Ordering::Relaxed);
+            if self.hold_delete.swap(0, Ordering::Relaxed) != 0 {
+                self.release_delete.notified().await;
+            }
             if self.ownership_conflict.load(Ordering::Relaxed) {
                 return Err(failures::ownership_conflict());
             }
@@ -604,6 +658,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             .find(|r| r["id"] == created["id"])
             .unwrap();
         let mut health = row["probeHealth"].as_object().unwrap().clone();
+        assert_eq!(row["hasApplied"], false);
         let mut expected = created["probeHealth"].as_object().unwrap().clone();
         assert!(health.remove("evaluatedAt").unwrap().is_number());
         expected.remove("evaluatedAt");
@@ -669,6 +724,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     .unwrap();
     assert!(String::from_utf8_lossy(&bytes).contains("Container web Started"));
     assert!(!String::from_utf8_lossy(&bytes).contains("Stack deployment completed."));
+    assert!(notifications.processing.lock().unwrap().contains(&id));
     runtime.release_apply.notify_one();
     while let Some(chunk) = body.next().await {
         bytes.extend_from_slice(&chunk.unwrap());
@@ -739,6 +795,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     )
     .await;
     assert_eq!(detail["status"], "Healthy");
+    assert_eq!(detail["hasApplied"], true);
     let invalid_patch = request(
         &app,
         Method::PATCH,
@@ -1060,6 +1117,14 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         .await,
     )
     .await;
+    assert!(
+        notifications
+            .processing
+            .lock()
+            .unwrap()
+            .contains(&invalid_id)
+    );
+    assert!(notifications.failed.lock().unwrap().contains(&invalid_id));
     let final_item = rejected.as_array().unwrap().last().unwrap();
     assert_eq!(final_item["stackStatus"], "Failed");
     assert!(
@@ -1199,6 +1264,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     let imported_status = imported_response.status();
     let imported = response_json(imported_response).await;
     assert_eq!(imported_status, StatusCode::OK, "{imported}");
+    assert_eq!(imported["hasApplied"], false);
     assert_eq!(imported["spec"]["projectName"], import_namespace);
     let imported_id = Uuid::parse_str(imported["id"].as_str().unwrap()).unwrap();
     let activity: Value = sqlx::query_scalar(
@@ -1227,6 +1293,15 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     releases::verify(&app, &pool, &admin, platform_id, &runtime).await;
     task_ownership::verify(&pool, admin.actor_id, platform_id).await;
     failures::verify(&app, &pool, &admin, platform_id, &runtime).await;
+    Box::pin(host::verify(
+        &app,
+        &pool,
+        &admin,
+        platform_id,
+        &runtime,
+        &stacks,
+    ))
+    .await;
     let files_id = contracts::private_files(&app, &admin, platform_id).await;
     offline_delete::verify(
         &app,

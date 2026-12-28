@@ -21,7 +21,9 @@ npm run install:chromium
 ```
 
 To check the shared log viewer in Chromium, install the frontend dependencies and run
-`npm run test:log-viewer` from this directory. This check starts its own Vite server.
+`npm run test:log-viewer` from this directory. Run
+`npm run test:host-files` for the Monaco Host files editor with a mocked host API.
+Both checks start their own Vite server and run without Docker.
 
 Start the isolated environment and run the smoke suite:
 

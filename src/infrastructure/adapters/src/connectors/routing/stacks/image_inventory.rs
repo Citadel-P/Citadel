@@ -199,6 +199,7 @@ mod tests {
             connector: ConnectorKind::Local,
             address: "first".into(),
             node_id: None,
+            standalone: false,
             status: citadel_primitives::PlatformStatus::Online,
         };
         let first = page.swarm(&target, None).unwrap();

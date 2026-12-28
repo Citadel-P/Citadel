@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:host-files": "node --test host-files.test.mjs",
     "test:log-viewer": "node --test log-viewer.test.mjs",
     "test:smoke": "playwright test tests/smoke",
     "test:core-runtime": "playwright test tests/core-runtime",

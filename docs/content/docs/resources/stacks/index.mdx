@@ -32,6 +32,11 @@ A successful deploy or rollback can still have policy findings. The progress
 sheet groups them by service in a collapsible panel below the steps. You can
 review them again in the last operation warning or in **Activities**.
 
+When you import a Compose project, the Stack status reflects its existing
+containers. For example, if all containers are running, the Stack shows
+**Healthy**. The first action is still **Deploy**. Import leaves the containers
+untouched and adds no release to roll back to.
+
 The **Health** icon in the table and beside **Backup** summarizes current
 containers. Hover or select it for counts and coverage; **View details** lets you
 choose a container from a dropdown with health status icons and view its history.
@@ -42,7 +47,7 @@ The **Services** table also shows health for each container or Swarm service.
 Swarm service summaries use current task observations; missing observations remain
 **Unknown**. Expand a service to see health for its tasks.
 
-A Stack is **Healthy** only when all required active containers have fresh passing
+The **Health** icon shows **Healthy** only when all required active containers have fresh passing
 checks. Failures remain visible alongside unchecked, missing or stale members.
 For Standalone Stacks, the summary retains membership from a successful full
 Apply, even if the Stack later stops or becomes degraded. Saving an edit does
@@ -95,12 +100,16 @@ the selected period. Choose **Accumulated** to plot those totals over time.
 
 ## Interrupted commands
 
+Keep the Stack open to follow an operation started in another tab. The
+Stack status and **Services** list update automatically while connected.
+After a reconnect, Citadel refreshes the current state. Check **Activities**
+before retrying a command whose result you missed.
+
 On Unix, cancelling or interrupting a Stack command stops its CLI or hook process
 and children in the same process group. Commands that deliberately create a new
 process group or session are outside this cleanup. This does not roll back Docker
 changes already accepted by the daemon or stop the deployed application containers.
-Closing the browser does not cancel a claimed Stack operation; check its operation
-history before retrying.
+Closing the browser does not cancel a claimed Stack operation.
 
 If a Start, Stop, Pause, Resume, or Restart is interrupted, check **Activities**. A **Stack operation unconfirmed** warning shows the runtime state observed during recovery. For example, containers can still be healthy even when Citadel cannot confirm a Restart completed.
 
@@ -117,6 +126,25 @@ Expand **Technical logs** to follow individual services and review errors.
 Deploy and rollback progress stays connected during quiet periods, such as long
 image pulls, with keepalive data that does not add log entries. A connection
 error alone does not mean the Stack operation failed; check its status and history.
+
+## Releases
+
+After the first successful full deployment, **Releases** shows the deployed
+version first with a green **Current** badge. Open **Preview Config** to
+compare deployments. The selected release is always on the right.
+
+- Select **Current** to see what changed since the previous successful release.
+- Select an older release to compare it with the current deployment on the left.
+- If a deployment failed and no release is marked **Current**, the preview
+  compares your selection with the most recent other successful release.
+- With only one release, the preview shows a read-only snapshot.
+
+Unsaved edits and saved drafts stay out of the comparison. For Git, the
+configuration includes the recorded commit. For [Host files](/resources/stacks/host-files),
+users with private file access can also compare the stored file text.
+
+**Rollback** is available only for previous healthy versions. After a successful
+rollback, the restored configuration appears as a new current version.
 
 ## Docker project ownership conflicts
 
@@ -141,9 +169,10 @@ project name can also change which named volumes Compose uses.
 | --- | --- |
 | [Web Editor](/resources/stacks/web-editor) | You want to store and edit Compose content in Citadel |
 | [Git](/resources/stacks/git) | Your Compose files belong in a versioned repository |
+| [Host files](/resources/stacks/host-files) | Your existing Compose files live on the Docker host |
 
-Both sources support Standalone and Swarm Platforms. Source selection controls
-where Citadel gets the configuration; the Platform determines how it deploys it.
+Web Editor and Git support Standalone and Swarm Platforms. Host files requires
+Linux Docker Standalone. Choose the source where you want to maintain the files.
 
 ## Choose the deployment target
 
@@ -178,7 +207,7 @@ services:
     cgroup: private
 ```
 
-Save the Compose file in the Web Editor or commit it to the Stack’s Git source, then select **Redeploy**. Compose recreates the changed container with a private namespace. **Restart** keeps the existing namespace.
+Save the Compose file in the Web Editor, on the host or in the Stack’s Git source, then select **Redeploy**. Compose recreates the changed container with a private namespace. **Restart** keeps the existing namespace.
 
 ### No-new-privileges
 
@@ -193,7 +222,7 @@ services:
       - no-new-privileges
 ```
 
-The bare option means `true`. Omitting the option leaves the choice to the Docker daemon. Save the change in the Web Editor or commit it to the Stack’s Git source, then redeploy the Stack. Restarting keeps the existing container settings.
+The bare option means `true`. Omitting the option leaves the choice to the Docker daemon. Save the change in the Web Editor, on the host or in the Stack’s Git source, then redeploy the Stack. Restarting keeps the existing container settings.
 
 Docker’s Swarm Stack CLI cannot apply this option. If the workload needs this protection on Swarm, use a native [Swarm Service](/resources/swarm-services) on supported nodes.
 
@@ -231,6 +260,8 @@ If the status refresh fails, the deployment remains successful and its progress
 shows a warning. Use **Check for updates** to retry the check without redeploying.
 
 ## Duplicate
+
+Host files Stacks cannot be duplicated. To run an independent copy, prepare a separate host project with its own project name and review its mounts and ports.
 
 The same **Duplicate** options are available on the resource page, in each list
 row's action menu, and in the bottom action bar when one Stack is selected.
@@ -304,7 +335,21 @@ This reduces accidental secret inheritance; it does not sandbox shell commands.
 
 Keep Compose includes, environment files, build contexts, and Dockerfiles within the staged project. Use a Build Project for advanced build options and reference the resulting image from the Stack.
 
-Stack deletion checks Docker ownership before removing containers or Swarm services.
+## Remove a Stack
+
+Web Editor, Git and Host files all offer two actions with Stack Delete permission.
+
+- **Stop managing** removes the Stack from Citadel, including settings, tags,
+  bindings and release history. Docker resources and host files stay unchanged.
+  Open the Stack and confirm its name. For [Host files](/resources/stacks/host-files#stop-managing),
+  confirm the Compose project name.
+- **Delete** also removes verified containers or Swarm services and eligible
+  networks. Citadel keeps volumes, bind-mounted data and original host files.
+  You can delete several Stacks together from the list.
+
+On an offline Platform, **Delete** removes only Citadel's records. Docker
+resources remain until you remove them separately.
+
 If another container is attached to the Stack's local network or another Swarm
 service uses its network, review those connections before retrying deletion.
 

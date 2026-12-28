@@ -7,6 +7,7 @@ pub(super) async fn verify(
     platform_id: Uuid,
     runtime: &CompletingStackRuntime,
 ) {
+    Box::pin(verify_update_activity(app, pool, admin, platform_id)).await;
     let created = json_request(app, admin, Method::POST, "/api/v1/stacks", Some(json!({
         "name":format!("release-history-{}", Uuid::now_v7()),
         "platformId":platform_id, "stackSource":"WebEditor",
@@ -20,11 +21,15 @@ pub(super) async fn verify(
         1,
         "saving an initial draft reuses it"
     );
+    assert_eq!(history(app, admin, id).await, json!([]));
     apply(app, admin, id).await;
     let first = detail(app, admin, id).await;
     assert_eq!(first["version"], "1");
     assert_eq!(first["currentStackReleaseId"], initial_id);
-    assert_eq!(history(app, admin, id).await, json!([]));
+    let deployed = history(app, admin, id).await;
+    assert_eq!(deployed.as_array().unwrap().len(), 1);
+    assert_eq!(deployed[0]["id"], initial_id);
+    assert_eq!(deployed[0]["spec"]["composeFile"], compose("deployed"));
 
     edit(app, admin, id, "intermediate").await;
     assert_eq!(
@@ -34,8 +39,8 @@ pub(super) async fn verify(
     );
     assert_eq!(
         history(app, admin, id).await,
-        json!([]),
-        "a save must not add visible release history"
+        deployed,
+        "a save must not change the visible deployed release"
     );
     edit(app, admin, id, "final").await;
     assert_eq!(
@@ -44,7 +49,7 @@ pub(super) async fn verify(
         "repeated saves must not duplicate snapshots"
     );
     assert_eq!(detail(app, admin, id).await["version"], "1");
-    assert_eq!(history(app, admin, id).await, json!([]));
+    assert_eq!(history(app, admin, id).await, deployed);
 
     // Older Rust versions copied every save as Healthy. Keep those rows but
     // show only the first preserved snapshot of each historical version.
@@ -55,14 +60,16 @@ pub(super) async fn verify(
     assert_eq!(second["version"], "2");
     assert_ne!(second["currentStackReleaseId"], initial_id);
     let previous = history(app, admin, id).await;
-    assert_eq!(previous.as_array().unwrap().len(), 1);
-    assert_eq!(previous[0]["version"], "1");
+    assert_eq!(previous.as_array().unwrap().len(), 2);
+    assert_eq!(previous[0]["id"], second["currentStackReleaseId"]);
+    assert_eq!(previous[0]["spec"]["composeFile"], compose("final"));
+    assert_eq!(previous[1]["version"], "1");
     assert_eq!(
-        previous[0]["spec"]["composeFile"],
+        previous[1]["spec"]["composeFile"],
         compose("deployed"),
         "history must retain the deployed configuration, not an intermediate save"
     );
-    assert_eq!(previous[0]["status"], "Healthy");
+    assert_eq!(previous[1]["status"], "Healthy");
     let before = count(pool, id).await;
     apply(app, admin, id).await;
     assert_eq!(
@@ -144,6 +151,61 @@ pub(super) async fn verify(
     )
     .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+async fn verify_update_activity(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    platform: Uuid,
+) {
+    let repo = Uuid::now_v7();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/activity.git','Idle')")
+        .bind(repo).bind(admin.actor_id.value()).bind(repo.to_string()).execute(pool).await.unwrap();
+    let docker_hub = "00000000-0000-0000-0000-000000000100";
+    let mut ids = Vec::new();
+    for spec in [
+        json!({"$type":"WebEditor","composeFile":compose("initial"),"updateBehavior":"Disabled"}),
+        json!({"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":"Disabled"}),
+    ] {
+        let created = json_request(app,admin,Method::POST,"/api/v1/stacks",Some(json!({
+            "name":format!("activity-{}",Uuid::now_v7()),"platformId":platform,"stackSource":spec["$type"],"spec":spec
+        }))).await;
+        let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+        ids.push(id);
+        json_request(
+            app,
+            admin,
+            Method::PATCH,
+            &format!("/api/v1/stacks/{id}"),
+            Some(json!({"spec":{"registryId":docker_hub,"updateBehavior":"Notify"}})),
+        )
+        .await;
+        let event: Value = sqlx::query_scalar(
+            "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackUpdated'",
+        ).bind(id).fetch_one(pool).await.unwrap();
+        let mut expected = event["OldStack"]["StackRelease"]["Spec"].clone();
+        assert_eq!(expected["$type"], spec["$type"]);
+        assert_eq!(expected["UpdateBehavior"], "Disabled");
+        assert!(expected["RegistryId"].is_null());
+        expected["RegistryId"] = json!(docker_hub);
+        expected["UpdateBehavior"] = json!("Notify");
+        assert_eq!(event["NewStack"]["StackRelease"]["Spec"], expected);
+    }
+    let deleted = request(
+        app,
+        Method::DELETE,
+        "/api/v1/stacks",
+        Some(admin.clone()),
+        Some(json!(ids)),
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    sqlx::query("DELETE FROM gitrepositories WHERE id=$1")
+        .bind(repo)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 fn compose(tag: &str) -> String {

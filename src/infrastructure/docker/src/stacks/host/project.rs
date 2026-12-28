@@ -1,0 +1,390 @@
+use super::files::{Project, denied, discover};
+
+use crate::client::DockerClient;
+use citadel_stacks::{StackError, host::*};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use tokio_util::sync::CancellationToken;
+
+pub async fn execute(
+    client: &DockerClient,
+    request: HostRequest,
+    cancel: &CancellationToken,
+) -> Result<HostSnapshot, StackError> {
+    let info = client.info().await.map_err(|_| denied())?;
+    if info.os_type != "linux" || info.id.is_empty() {
+        return Err(denied());
+    }
+    let mut preview = None;
+    let mut previous = None;
+    let (host, name, approved, save) = match request {
+        HostRequest::Discover => return discover(),
+        HostRequest::Hint { project } => {
+            // Opening the file picker must not scan directories or enumerate containers.
+            let mut hints = HostSnapshot {
+                discovery_configured: Some(super::files::discovery_configured()),
+                ..Default::default()
+            };
+            if project.is_empty() {
+                return Ok(hints);
+            }
+            let rows = client.list_containers(true).await.map_err(|_| denied())?;
+            hints.projects = rows
+                .iter()
+                .filter(|r| r.labels.get("com.docker.compose.project") == Some(&project))
+                .find_map(|r| r.labels.get("com.docker.compose.project.config_files"))
+                .into_iter()
+                .flat_map(|s| s.split(','))
+                .filter(|p| p.strip_prefix('/').is_some_and(valid_selector))
+                .take(20)
+                .map(str::to_owned)
+                .collect();
+            return Ok(hints);
+        }
+        HostRequest::Check {
+            host,
+            project,
+            approved,
+            known_revision,
+        } => {
+            previous = Some(known_revision);
+            (host, project, Some(approved), None)
+        }
+        HostRequest::Read {
+            host,
+            project,
+            approved,
+            preview_path,
+        } => {
+            preview = preview_path;
+            (host, project, approved, None)
+        }
+        HostRequest::Save {
+            host,
+            project,
+            target,
+            approved,
+            edits,
+        } => (host, project, Some(approved), Some((target, edits))),
+    };
+    let project = Project::open(&host, &info.id)?;
+    let mut data = capture(&project, &host, &name, approved.as_deref())?;
+    // Only the monitor can request a conditional read. Never skip validation
+    // for an editor, deployment, save or the scheduled background pass.
+    if previous.as_ref() == Some(&data.revision) && data.problem.is_none() {
+        return Ok(HostSnapshot {
+            target: data.target,
+            revision: data.revision,
+            ..Default::default()
+        });
+    }
+    if let Some((target, edits)) = save {
+        if target != project.target || edits.is_empty() || edits.len() > 64 {
+            return Err(denied());
+        }
+        save_batch(&mut data, edits, |edit| {
+            if cancel.is_cancelled() {
+                return Err(StackError::Cancelled);
+            }
+            let live = Project::open(&host, &info.id)?;
+            if live.target != target || !live.writable {
+                return Err(denied());
+            }
+            live.replace(edit)
+        })?;
+        match capture(&project, &host, &name, approved.as_deref()) {
+            Ok(mut fresh) => {
+                fresh.saved = data.saved;
+                fresh.uncertain = data.uncertain;
+                if !fresh.uncertain.is_empty() {
+                    fresh.problem =
+                        Some("Save interrupted. Reload and compare remaining drafts.".into())
+                }
+                data = fresh;
+            }
+            Err(_) => data.problem = Some("Reload to verify the updated inputs.".into()),
+        }
+    }
+    if data.problem.is_none()
+        && let Err(error) = super::compose::preview(&mut data, &project, cancel).await
+    {
+        data.problem = Some(match error {
+            StackError::Validation(message) => message,
+            _ => "Cannot verify host paths or render the project with Docker Compose.".into(),
+        })
+    }
+    if let Some(path) = preview
+        && let Some(file) = data
+            .files
+            .iter_mut()
+            .find(|f| f.path == path && f.role == "configs" && !f.revision.is_empty())
+    {
+        file.content = project.entry(&path, "config_preview", true)?.content;
+    }
+    Ok(data)
+}
+
+fn relative(base: &str, value: &str) -> Result<String, StackError> {
+    if value.starts_with('/') || value.contains('$') {
+        return Err(denied());
+    }
+    let mut path = PathBuf::from(base);
+    for part in Path::new(value).components() {
+        match part {
+            std::path::Component::CurDir => (),
+            std::path::Component::Normal(s) => path.push(s),
+            std::path::Component::ParentDir if path.pop() => (),
+            _ => return Err(denied()),
+        }
+    }
+    path.to_str()
+        .filter(|v| valid_selector(v))
+        .map(str::to_owned)
+        .ok_or_else(denied)
+}
+fn declarations(yaml: &Value, base: &str) -> Result<Vec<(String, String, bool)>, StackError> {
+    let mut files = vec![];
+    if yaml.get("include").is_some() {
+        return Err(denied());
+    }
+    for service in yaml["services"]
+        .as_object()
+        .into_iter()
+        .flat_map(|o| o.values())
+    {
+        if [
+            "extends",
+            "build",
+            "provider",
+            "develop",
+            "post_start",
+            "pre_stop",
+            "pre_start",
+        ]
+        .iter()
+        .any(|k| service.get(k).is_some())
+        {
+            return Err(denied());
+        }
+        for role in ["env_file", "label_file"] {
+            let Some(value) = service.get(role) else {
+                continue;
+            };
+            let list = value
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+            for item in list {
+                let raw = item
+                    .as_str()
+                    .or_else(|| item["path"].as_str())
+                    .ok_or_else(denied)?;
+                files.push((relative(base, raw)?, role.into(), item["required"] != false));
+            }
+        }
+    }
+    for role in ["configs", "secrets"] {
+        for object in yaml[role].as_object().into_iter().flat_map(|m| m.values()) {
+            if let Some(raw) = object.get("file") {
+                files.push((
+                    relative(base, raw.as_str().ok_or_else(denied)?)?,
+                    role.into(),
+                    true,
+                ))
+            }
+            if object.get("environment").is_some() {
+                return Err(denied());
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(super) fn capture(
+    project: &Project,
+    host: &HostSelection,
+    name: &str,
+    approved: Option<&[(String, String)]>,
+) -> Result<HostSnapshot, StackError> {
+    let mut data = HostSnapshot {
+        selection: host.clone(),
+        target: project.target.clone(),
+        ..Default::default()
+    };
+    data.selection.target.clone_from(&project.target);
+    let mut budget = 12 * 1024 * 1024_usize;
+    let mut inputs = host
+        .compose_paths
+        .iter()
+        .map(|p| (p.clone(), "compose".to_owned(), true))
+        .collect::<Vec<_>>();
+    inputs.extend(
+        host.project_env()
+            .into_iter()
+            .map(|p| (p, "project".into(), host.env_mode == HostEnvMode::Explicit)),
+    );
+    let mut hint = None;
+    let selected = inputs.len();
+    let mut i = 0;
+    while i < inputs.len() {
+        if inputs.len() > 512 {
+            return Err(denied());
+        }
+        if i == selected {
+            // All Compose files have now been read. Capture text dependencies
+            // before live config references, regardless of override order.
+            inputs[selected..].sort_by_key(|(_, role, _)| role == "configs");
+        }
+        let (path, role, required) = inputs[i].clone();
+        i += 1;
+        if let Some(other) = data.files.iter_mut().find(|f| f.path == path) {
+            if role == "secrets" || other.role == "secrets" {
+                return Err(denied());
+            }
+            if required && other.revision.is_empty() {
+                data.problem = Some(format!("Required host input is missing: {path}"))
+            }
+            other.required |= required;
+            if role != other.role
+                && !matches!(
+                    (role.as_str(), other.role.as_str()),
+                    ("env_file", "project") | ("project", "env_file")
+                )
+            {
+                other.writable = false;
+            }
+            continue;
+        }
+        // The Stack selection itself was checked on create or settings update.
+        // An external YAML change cannot expand this set to new dependencies.
+        if !matches!(role.as_str(), "compose" | "project")
+            && approved.is_some_and(|p| !p.contains(&(path.clone(), role.clone())))
+        {
+            data.problem = Some("New input requires administrator review.".into());
+            continue;
+        }
+        let file = project.entry(&path, &role, required)?;
+        if file.required && file.revision.is_empty() {
+            data.problem = Some(format!("Required host input is missing: {path}"))
+        }
+        if let Some(text) = file.content.as_deref() {
+            budget = budget.checked_sub(text.len()).ok_or_else(denied)?;
+            if role == "compose" {
+                let parsed = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)
+                    .ok()
+                    .and_then(|mut doc| {
+                        doc.apply_merge().ok()?;
+                        serde_json::to_value(doc).ok()
+                    });
+                match parsed {
+                    Some(doc) => {
+                        if let Some(n) = doc["name"].as_str() {
+                            hint = Some(n.to_owned())
+                        }
+                        match declarations(&doc, host.base()) {
+                            Ok(mut deps) => inputs.append(&mut deps),
+                            Err(_) => {
+                                data.problem =
+                                    Some("Unsupported or unsafe Compose file reference.".into())
+                            }
+                        }
+                    }
+                    None => {
+                        data.problem =
+                            Some("Invalid Compose YAML. Correct the document and reload.".into())
+                    }
+                }
+            }
+            if role == "project"
+                && text.lines().any(|line| {
+                    let line = line.trim_start_matches('\u{feff}').trim_start();
+                    let key = line
+                        .strip_prefix("export")
+                        .filter(|tail| tail.starts_with(char::is_whitespace))
+                        .unwrap_or(line)
+                        .trim_start();
+                    ["COMPOSE_", "DOCKER_", "BUILDX_"]
+                        .iter()
+                        .any(|p| key.starts_with(p))
+                })
+            {
+                data.problem = Some("Reserved CLI variable in project environment.".into())
+            }
+        }
+        data.files.push(file);
+    }
+    data.project = if name.is_empty() {
+        hint.unwrap_or_else(|| {
+            (if host.base().is_empty() {
+                host.directory.as_str()
+            } else {
+                host.base()
+            })
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+        })
+    } else {
+        name.into()
+    };
+    if data.project.is_empty() || !valid_root_id(&data.project) {
+        data.problem = Some("Choose an explicit Compose project name.".into())
+    }
+    let mut hash = Sha256::new();
+    let mut selection = host.clone();
+    selection.target.clear();
+    hash.update(serde_json::to_vec(&(&selection, &data.project, &inputs)).map_err(|_| denied())?);
+    for f in &data.files {
+        hash.update(
+            serde_json::to_vec(&(&f.path, &f.role, !f.revision.is_empty(), &f.content))
+                .map_err(|_| denied())?,
+        )
+    }
+    data.revision = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(data)
+}
+
+// Decide the whole write set before replacing the first file. Each replacement
+// checks identity again. Only the caller can reconcile an interrupted batch.
+pub(super) fn save_batch(
+    data: &mut HostSnapshot,
+    edits: Vec<HostEdit>,
+    mut replace: impl FnMut(&HostEdit) -> Result<(), StackError>,
+) -> Result<(), StackError> {
+    let mut dirty = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for edit in edits {
+        if !seen.insert(edit.path.clone())
+            || edit.content.len() > 2097152
+            || edit.content.contains('\0')
+        {
+            return Err(denied());
+        }
+        let file = data
+            .files
+            .iter()
+            .find(|f| f.path == edit.path)
+            .filter(|f| f.writable && f.revision == edit.revision)
+            .ok_or_else(denied)?;
+        if file.content.as_ref() == Some(&edit.content) {
+            data.saved.push(edit.path);
+        } else {
+            dirty.push(edit)
+        }
+    }
+
+    for edit in dirty {
+        if replace(&edit).is_err() {
+            if data.saved.is_empty() {
+                return Err(StackError::Conflict(
+                    "File changed or save interrupted. Reload and compare with disk.".into(),
+                ));
+            }
+            data.uncertain.push(edit.path);
+            break;
+        }
+        data.saved.push(edit.path);
+    }
+    Ok(())
+}

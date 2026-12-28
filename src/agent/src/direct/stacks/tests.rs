@@ -58,6 +58,7 @@ esac
         let router = Router::new().fallback(move |request: axum::extract::Request| async move {
             Json(match request.uri().path() {
                 "/version" => json!({"Version":"28", "ApiVersion":"1.49", "MinAPIVersion":"1.41"}),
+                "/v1.49/info" => json!({"ID":"stack-fixture","OSType":"linux"}),
                 "/v1.49/containers/json" => json!([{"Id":"counter", "State":"running"}]),
                 "/v1.49/containers/counter/json" => json!({"Id":"counter", "State":{"Status":"running", "Running":true, "Health":{"Status":health}}}),
                 path => panic!("Unexpected Docker request {path}"),
@@ -114,6 +115,80 @@ esac
         .await
         .expect("Stack apply must terminate")
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn host_hint_reports_discovery_without_listing_paths() {
+    use citadel_stacks::host::{HostRequest, HostSnapshot};
+    let mut fixture = Fixture::new("healthy").await;
+    let platform = uuid::Uuid::now_v7();
+    fixture.runtime.host_platform = Some(platform);
+    let operation = HostRequest::Hint {
+        project: String::new(),
+    };
+    let result = fixture
+        .runtime
+        .host_files(Request::new(HostFilesRequest {
+            platform_id: platform.to_string(),
+            operation_json: serde_json::to_vec(&operation).unwrap(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(HostResult::SnapshotJson(bytes)) = result.result else {
+        panic!("expected host hints")
+    };
+    let hints: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert!(hints.discovery_configured.is_some());
+    assert!(hints.projects.is_empty() && hints.files.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "uses native host paths, a mock Docker endpoint and the installed Docker Compose CLI"]
+async fn conditional_host_check_only_returns_files_on_change() {
+    use citadel_stacks::host::{HostRequest, HostSelection, HostSnapshot};
+    let mut fixture = Fixture::new("healthy").await;
+    let platform = uuid::Uuid::now_v7();
+    fixture.runtime.host_platform = Some(platform);
+    let yaml = fixture.root.join("compose.yaml");
+    std::fs::write(&yaml, "services: {web: {image: nginx}}").unwrap();
+    let host = HostSelection {
+        directory: fixture.root.display().to_string(),
+        compose_paths: vec!["compose.yaml".into()],
+        ..Default::default()
+    };
+    let check = |known_revision: String| {
+        let operation = HostRequest::Check {
+            host: host.clone(),
+            project: "fixture".into(),
+            approved: vec![],
+            known_revision,
+        };
+        let result = fixture.runtime.host_files(Request::new(HostFilesRequest {
+            platform_id: platform.to_string(),
+            operation_json: serde_json::to_vec(&operation).unwrap(),
+        }));
+        async move {
+            let Some(HostResult::SnapshotJson(bytes)) = result.await.unwrap().into_inner().result
+            else {
+                panic!("expected a host observation")
+            };
+            serde_json::from_slice::<HostSnapshot>(&bytes).unwrap()
+        }
+    };
+    let first = check(String::new()).await;
+    assert!(first.problem.is_none(), "{:?}", first.problem);
+    assert!(!first.files.is_empty());
+    let unchanged = check(first.revision.clone()).await;
+    assert_eq!(unchanged.target, first.target);
+    assert_eq!(unchanged.revision, first.revision);
+    assert!(unchanged.files.is_empty());
+    std::fs::write(yaml, "services: {web: {image: nginx:alpine}}").unwrap();
+    let edited = check(first.revision.clone()).await;
+    assert_eq!(edited.changed_files(&first), ["compose.yaml"]);
+    assert_eq!(edited.services, ["web"]);
 }
 
 #[tokio::test]

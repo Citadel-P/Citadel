@@ -10,6 +10,7 @@ pub(super) fn compose_resolution_message(
     model: &ComposeModel,
     resolved: &ResolvedStackBindings,
     source_env_file_count: usize,
+    host_files: bool,
     redactions: &[String],
 ) -> String {
     // Use the same effective, case-insensitive lookup as environment resolution.
@@ -89,7 +90,14 @@ pub(super) fn compose_resolution_message(
     if source_env_file_count > 0 {
         message.push_str(&format!(
             " Included {}.",
-            count(source_env_file_count, "repo env file")
+            count(
+                source_env_file_count,
+                if host_files {
+                    "host env file"
+                } else {
+                    "repo env file"
+                }
+            )
         ));
     }
     message
@@ -136,6 +144,7 @@ mod tests {
                 entries: bindings,
             },
             env_files,
+            false,
             &redactions,
         )
     }

@@ -38,15 +38,27 @@ builds Core in Docker, starts Compose project `citadel-wsl`, then starts Vite af
 
 Development and production use the same pinned Rust builder so Core runs with
 the container's glibc on Linux and WSL. They share Cargo downloads and keep
-separate build directories. When Docker reruns the build, Cargo rebuilds the
-workspace crates and reuses compiled third-party dependencies.
+separate build directories. The default task generates contracts once, before
+the Docker build. **Citadel: Run UI only** also generates contracts first.
+Running `npm run dev` directly still runs its own `predev` hook.
 
-Development uses `runtime-base` with Vite serving the UI. The production
-`final` stage adds the bundled UI.
+The Compose development task uses the unoptimized `dev` profile, incremental
+compilation and four Cargo jobs by default. The first build populates both
+the native generator cache and Docker's Rust cache. Subsequent builds reuse
+unchanged workspace crates. Inside the Docker builder, a content check gives
+restored sources fresh timestamps when their bytes change. Release builds
+still clean workspace crates and reuse compiled third-party dependencies.
 
-Core defaults to the release profile. Set `CITADEL_COMPOSE_PROFILE=dev` for
-faster, unoptimized development builds. The runtime image supplies Docker CLI,
-Compose, Deno and backup tools. View logs with `docker logs -f citadel-wsl-core-1`.
+Like native debug builds, the `dev` profile accepts licenses signed with the
+development key. Set `CITADEL_COMPOSE_PROFILE=release` in
+`deploy/.env.development` to test optimized Core builds with production-only
+license verification. Set `CARGO_BUILD_JOBS=2` there to reduce parallel
+compilation.
+
+Development uses `runtime-base` with Vite serving the UI. For frontend-only
+edits, leave Vite running to pick up changes. The production `final` stage
+adds the bundled UI. The runtime image supplies Docker CLI, Compose, Deno and
+backup tools. View logs with `docker logs -f citadel-wsl-core-1`.
 
 ```bash
 bash src/tools/dev/dev.sh compose-stop

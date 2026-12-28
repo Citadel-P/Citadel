@@ -84,6 +84,7 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     crate::Stack {
         last_applied_git_commit: None,
         files_pending: false,
+        has_applied: true,
         has_pending_desired_changes: false,
         binding_status: None,
         catalog_git: None,
@@ -229,6 +230,9 @@ fn daemon_drift_detection_targets_idle_active_stacks_with_an_enabled_policy() {
     for status in [StackReleaseStatus::Healthy, StackReleaseStatus::Degraded] {
         let mut value = stack(status, policy.clone());
         assert!(event_drift_eligible(&value));
+        value.has_applied = false;
+        assert!(!event_drift_eligible(&value));
+        value.has_applied = true;
         value.control_state = citadel_primitives::ResourceControlState::Processing;
         assert!(!event_drift_eligible(&value));
     }

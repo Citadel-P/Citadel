@@ -4,7 +4,7 @@ use citadel_server::{
     config::RealtimeConfig,
     metrics::Metrics,
     realtime::{IdentityRealtimeReader, RealtimeHub, RealtimeService},
-    realtime_groups::{Group, GroupReadPort},
+    realtime_groups::{Group, GroupReadPort, RowStyle},
 };
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message;
@@ -134,8 +134,20 @@ async fn realtime_stack_statistics_do_not_reload_stack_configuration() {
     let initial = groups.read(&f.administrator, &group, None).await.unwrap();
     assert_eq!(initial.events[0].target, "ReceiveStackContainersInfo");
     assert_eq!(initial.events[0].arguments[0].as_array().unwrap().len(), 1);
+    assert_eq!(initial.events[0].arguments[1], json!(stack));
     let hub = RealtimeHub::new(8, Arc::new(Metrics::default()));
     let mut receiver = hub.subscribe();
+    let detail = Group::parse(&format!("stack:{stack}")).unwrap();
+    for (event, hint) in [("hostFiles", "hostFiles"), ("reconciled", "drift")] {
+        hub.publish_resource_change("Stack", stack, event);
+        let change = receiver.recv().await.unwrap();
+        assert_eq!(group.affected_by(&change), event != "hostFiles");
+        let snapshot = groups
+            .read(&f.administrator, &detail, Some(&change))
+            .await
+            .unwrap();
+        assert!(matches!(snapshot.rows[0].style, RowStyle::WorkloadHint(value) if value == hint));
+    }
     hub.publish_container_stats(
         f.platform_id,
         &[citadel_platforms::RuntimeContainerStat {

@@ -32,6 +32,7 @@ pub fn normalize_project_name(name: &str, id: Uuid) -> String {
 pub enum StackSource {
     #[serde(alias = "webEditor", alias = "webeditor")]
     WebEditor,
+    Host,
     #[serde(alias = "git")]
     Git,
 }
@@ -42,6 +43,7 @@ impl StackSource {
         match self {
             Self::WebEditor => "WebEditor",
             Self::Git => "Git",
+            Self::Host => "Host",
         }
     }
 }
@@ -225,6 +227,36 @@ pub struct StackWebhookConfig {
 // Boxing the Git fields would add heap indirection to every parse and clone.
 #[allow(clippy::large_enum_variant)]
 pub enum StackSpec {
+    Host {
+        host: crate::host::HostSelection,
+        #[serde(rename = "updateBehavior", default = "disabled_update")]
+        update_behavior: StackUpdateBehavior,
+        #[serde(default)]
+        revision: String,
+        #[serde(
+            default,
+            rename = "sourceProblem",
+            skip_serializing_if = "Option::is_none"
+        )]
+        source_problem: Option<String>,
+        // Live inventory observation, never part of a saved release.
+        #[serde(rename = "needsContainerReview", default, skip_serializing)]
+        needs_container_review: bool,
+        #[serde(
+            default,
+            rename = "changedFiles",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        changed_files: Vec<String>,
+        #[serde(default)]
+        applied: bool,
+        #[serde(default)]
+        services: Vec<String>,
+        #[serde(skip)]
+        snapshot: Option<crate::host::HostSnapshot>,
+        #[serde(flatten)]
+        common: StackSpecCommon,
+    },
     WebEditor {
         #[serde(rename = "composeFile")]
         compose_file: String,
@@ -330,7 +362,7 @@ impl StackSpec {
     pub fn git_tracking_changed(&self, next: &Self) -> bool {
         fn inputs(spec: &StackSpec) -> impl PartialEq + '_ {
             match spec {
-                StackSpec::WebEditor { .. } => None,
+                StackSpec::WebEditor { .. } | StackSpec::Host { .. } => None,
                 StackSpec::Git {
                     git_repo_id,
                     branch,
@@ -361,19 +393,24 @@ impl StackSpec {
         match self {
             Self::WebEditor { .. } => StackSource::WebEditor,
             Self::Git { .. } => StackSource::Git,
+            Self::Host { .. } => StackSource::Host,
         }
     }
 
     #[must_use]
     pub const fn common(&self) -> &StackSpecCommon {
         match self {
-            Self::WebEditor { common, .. } | Self::Git { common, .. } => common,
+            Self::Host { common, .. }
+            | Self::WebEditor { common, .. }
+            | Self::Git { common, .. } => common,
         }
     }
 
     pub fn common_mut(&mut self) -> &mut StackSpecCommon {
         match self {
-            Self::WebEditor { common, .. } | Self::Git { common, .. } => common,
+            Self::Host { common, .. }
+            | Self::WebEditor { common, .. }
+            | Self::Git { common, .. } => common,
         }
     }
 
@@ -381,7 +418,7 @@ impl StackSpec {
     pub fn compose_file(&self) -> Option<&str> {
         match self {
             Self::WebEditor { compose_file, .. } => Some(compose_file),
-            Self::Git { .. } => None,
+            Self::Git { .. } | Self::Host { .. } => None,
         }
     }
 
@@ -402,7 +439,10 @@ impl StackSpec {
         &self,
         platform: citadel_platforms::PlatformKind,
     ) -> Result<(), StackError> {
-        let (Self::WebEditor {
+        let (Self::Host {
+            update_behavior, ..
+        }
+        | Self::WebEditor {
             update_behavior, ..
         }
         | Self::Git {
@@ -466,6 +506,27 @@ impl StackSpec {
             ));
         }
         match self {
+            Self::Host {
+                host,
+                common,
+                update_behavior,
+                ..
+            } => {
+                host.validate()?;
+                if common.file_set_id.is_some()
+                    || common.files.is_some()
+                    || common.project_name.is_none()
+                {
+                    return Err(validation(
+                        "Host files require an explicit Compose project name and use files on the host.",
+                    ));
+                }
+                if *update_behavior != StackUpdateBehavior::Disabled
+                    && common.registry_id.is_none_or(|id| id.is_nil())
+                {
+                    return Err(validation("Select a Registry to enable image updates."));
+                }
+            }
             Self::WebEditor {
                 compose_file,
                 update_behavior,
@@ -545,7 +606,10 @@ impl StackSpec {
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
         match &mut copy {
-            Self::WebEditor {
+            Self::Host {
+                update_behavior, ..
+            }
+            | Self::WebEditor {
                 update_behavior, ..
             } => *update_behavior = StackUpdateBehavior::Disabled,
             Self::Git {
@@ -570,7 +634,10 @@ impl StackSpec {
     }
 
     pub fn validate_duplicate(&self, drift: &StackDriftPolicy) -> Result<(), StackError> {
-        let (Self::WebEditor {
+        let (Self::Host {
+            update_behavior, ..
+        }
+        | Self::WebEditor {
             update_behavior, ..
         }
         | Self::Git {
@@ -685,7 +752,7 @@ impl StackUpdateState {
     #[must_use]
     pub fn new(spec: &StackSpec) -> Self {
         match spec {
-            StackSpec::WebEditor { .. } => Self::WebEditor {
+            StackSpec::Host { .. } | StackSpec::WebEditor { .. } => Self::WebEditor {
                 recreate_stack_on_new_image_state: RecreateStackOnNewImageState::default(),
             },
             StackSpec::Git { commit_sha, .. } => Self::Git {

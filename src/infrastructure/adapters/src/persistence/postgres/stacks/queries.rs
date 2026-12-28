@@ -9,7 +9,8 @@ macro_rules! stack_projection {
 SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
        workload_binding_status('Stack',s.id,s.lastappliedbindings) AS binding_status,
-       (s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
+       (h.problem IS NOT NULL OR COALESCE(cardinality(h.changedfiles),0)>0 OR s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
+       s.lastappliedspec IS NOT NULL AS has_applied,
        r.spec->>'ProjectName' desired_project,
        CASE WHEN s.lastappliedspec IS NOT NULL THEN COALESCE(s.lastappliedspec->>'ProjectName', (
            SELECT min(n.namespace) FROM stackswarmnamespacereservations n
@@ -53,6 +54,7 @@ SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
 FROM stacks s
 JOIN stackreleases r ON r.id=s.currentstackreleaseid
 JOIN platforms p ON p.id=r.platformid
+LEFT JOIN stackhostsources h ON h.stackid=s.id
 LEFT JOIN global_permission g ON TRUE
 LEFT JOIN resource_permissions rp ON rp.resourceid=s.id
 LEFT JOIN LATERAL (
@@ -71,8 +73,11 @@ LEFT JOIN LATERAL (
 ) };
 }
 pub(super) const PROJECTION: &str = stack_projection!(
-    r#"r.spec,r.source,r.resourcebindings,NULL::jsonb catalog_git,
-    CASE WHEN r.status='Created' THEN NULL
+    r#"CASE WHEN h.stackid IS NOT NULL THEN r.spec || jsonb_build_object('SourceProblem',h.problem,
+      'NeedsContainerReview',EXISTS(SELECT FROM containers c WHERE c.platformid=r.platformid AND c.stack=h.project
+          AND c.stackid IS DISTINCT FROM s.id),
+      'ChangedFiles',h.changedfiles,'Applied',s.lastappliedspec IS NOT NULL) ELSE r.spec END spec,r.source,r.resourcebindings,NULL::jsonb catalog_git,
+    CASE WHEN r.status='Created' AND s.stacksource<>'Host' THEN NULL
     WHEN p.platformdescriptor->>'$type'='DockerSwarm' AND EXISTS (
         SELECT 1 FROM swarmserviceprojections sp WHERE sp.platformid=r.platformid AND sp.stackid=s.id
     ) THEN (
@@ -193,8 +198,23 @@ impl PostgresStackRepository {
                 policy::ViewStackReleases::REQUIREMENT,
             )
             .await?;
-            let rows=sqlx::query("WITH history AS (SELECT DISTINCT ON (r.version) r.* FROM stackreleases r JOIN stacks s ON s.id=r.stackid JOIN stackreleases current ON current.id=s.currentstackreleaseid WHERE r.stackid=$1 AND r.id<>current.id AND r.version<>current.version AND r.status='Healthy' ORDER BY r.version,r.createdat,r.id) SELECT r.*,p.status platform_status,p.name platform_name,a.type actor_type,COALESCE(u.name,sa.name,t.name,'Unknown') actor_name FROM history r JOIN platforms p ON p.id=r.platformid JOIN actors a ON a.id=r.createdbyactorid LEFT JOIN users u ON u.actorid=a.id LEFT JOIN serviceaccounts sa ON sa.actorid=a.id LEFT JOIN teams t ON t.actorid=a.id ORDER BY r.createdat DESC,r.id DESC")
-                .bind(id).fetch_all(&mut *tx).await.map_err(storage)?;
+            // The current release row doubles as the editable draft. Only a
+            // successful full Apply records the deployed spec for this version.
+            let rows = sqlx::query(AssertSqlSafe(format!(
+                r#"{RELEASE_HISTORY}
+                SELECT r.*, p.status platform_status, p.name platform_name,
+                       a.type actor_type, COALESCE(u.name,sa.name,t.name,'Unknown') actor_name
+                FROM history r JOIN platforms p ON p.id=r.platformid
+                JOIN actors a ON a.id=r.createdbyactorid
+                LEFT JOIN users u ON u.actorid=a.id
+                LEFT JOIN serviceaccounts sa ON sa.actorid=a.id
+                LEFT JOIN teams t ON t.actorid=a.id
+                ORDER BY r.is_current DESC,r.createdat DESC,r.id DESC"#
+            )))
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             rows.into_iter()
                 .map(|row| map_release(self.protector.as_deref(), row))
@@ -238,3 +258,20 @@ pub(super) async fn ensure_name_available(
         Ok(())
     }
 }
+
+pub(super) const RELEASE_HISTORY: &str = r#"WITH history AS (
+                    SELECT DISTINCT ON (r.version)
+                        r.id, r.stackid, r.version, r.status, r.source, r.resourcebindings,
+                        r.createdat, r.createdbyactorid, r.id=current.id AS is_current,
+                        CASE WHEN r.id=current.id THEN s.healthappliedspec ELSE r.spec END AS spec,
+                        CASE WHEN r.id=current.id THEN s.healthappliedplatformid ELSE r.platformid END AS platformid
+                    FROM stacks s
+                    JOIN stackreleases current ON current.id=s.currentstackreleaseid
+                    JOIN stackreleases r ON r.stackid=s.id
+                    WHERE s.id=$1 AND (
+                        (r.id=current.id AND s.healthappliedspec IS NOT NULL)
+                        OR (r.version<>current.version AND r.status='Healthy'
+                            AND (s.stacksource<>'Host' OR r.spec->>'Applied'='true'))
+                    )
+                    ORDER BY r.version,r.createdat,r.id
+                )"#;

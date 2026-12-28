@@ -20,6 +20,8 @@ impl OperationMounts {
     }
 }
 impl DockerClient {
+    pub(crate) const HOME_BIND_DENIED: &str = "Citadel blocks bind mounts under /home, including read-only mounts. Use a named volume or move the project and its data to a dedicated directory outside /home.";
+
     /// Local-driver storage has a different identity on every Swarm node.
     pub async fn verify_swarm_storage_placement(
         &self,
@@ -85,6 +87,13 @@ impl DockerClient {
         if sources.len() > 256 || !matches!(self.endpoint(), super::DockerEndpoint::Unix(_)) {
             return Err("Cannot verify bind sources on this Docker host. Use a managed volume.");
         }
+        // This restriction is independent of the daemon's current storage layout.
+        if sources
+            .iter()
+            .any(|source| std::path::Path::new(source).starts_with("/home"))
+        {
+            return Err(Self::HOME_BIND_DENIED);
+        }
         let info = self
             .info()
             .await
@@ -123,7 +132,6 @@ impl DockerClient {
                     "/bin",
                     "/sbin",
                     "/root",
-                    "/home",
                     "/var/spool",
                     "/var/lib/systemd",
                     "/var/lib/containers",

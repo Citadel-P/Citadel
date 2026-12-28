@@ -143,7 +143,10 @@ impl TryFrom<Stack> for StackUpdateAction {
                 branch,
                 ..
             } => (update_behavior, Some(branch)),
-            StackSpec::WebEditor {
+            StackSpec::Host {
+                update_behavior, ..
+            }
+            | StackSpec::WebEditor {
                 update_behavior, ..
             } => (update_behavior, None),
         };

@@ -49,6 +49,13 @@ impl StackService {
         id: Uuid,
     ) -> Result<StackDriftReport, StackError> {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
+        // Both explicit checks and repairs pass through this read. A running
+        // import has no deployed configuration to reconcile against yet.
+        if !stack.has_applied {
+            return Err(StackError::Conflict(
+                "Deploy this Stack before checking or repairing drift.".into(),
+            ));
+        }
         let context = stack.resource.into();
         let report = self.inspect_drift(&context, actor).await?;
         self.observe_drift(&context, &report).await;
@@ -148,8 +155,13 @@ impl StackService {
         administrator: bool,
         id: Uuid,
     ) -> Result<crate::StackReconciliationResult, StackError> {
-        self.reconcile_drift_with_mode(actor, administrator, id, true)
-            .await
+        let service = self.clone();
+        self.run_control("stack.reconcile", async move {
+            service
+                .reconcile_drift_with_mode(actor, administrator, id, true)
+                .await
+        })
+        .await
     }
 
     pub(super) async fn reconcile_drift_with_mode(
@@ -181,6 +193,9 @@ impl StackService {
         }
         let before = self.drift(actor, administrator, id).await?;
         if !before.has_drift {
+            if manual {
+                self.notifier.changed(id, "driftChanged");
+            }
             return Ok(crate::StackReconciliationResult {
                 stack_id: id,
                 status: crate::StackReconciliationStatus::NoDrift,
@@ -189,7 +204,45 @@ impl StackService {
                 actions: Vec::new(),
             });
         }
-        if before.has_structural_drift {
+        let mut paused = false;
+        if let Some(StackSpec::Host { host, common, .. }) = &stack.spec {
+            let platform = stack.platform_id.ok_or(StackError::NotFound)?;
+            let project = common
+                .project_name
+                .clone()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            let cancel = self.shutdown.child_token();
+            paused = self
+                .runtime
+                .verify_host_members(platform, id, &project, &cancel)
+                .await
+                .is_err();
+            if !manual && !paused {
+                paused = if let Some(applied) = self.store.host_reference(id, true).await? {
+                    let request = crate::host::HostRequest::Read {
+                        preview_path: None,
+                        host: host.clone(),
+                        project,
+                        approved: Some(applied.approved()),
+                    };
+                    !self
+                        .runtime
+                        .host_files(platform, request, &cancel)
+                        .await
+                        .is_ok_and(|d| {
+                            d.problem.is_none()
+                                && d.target == applied.target
+                                && d.revision == applied.revision
+                        })
+                } else {
+                    true
+                };
+            }
+        }
+        if before.has_structural_drift || paused {
+            if manual {
+                self.notifier.changed(id, "driftChanged");
+            }
             return Ok(crate::StackReconciliationResult {
                 stack_id: id,
                 status: crate::StackReconciliationStatus::RequiresReapply,
@@ -227,6 +280,7 @@ impl StackService {
                     "Repair outcome unconfirmed"
                 };
                 self.store.settle_repair(id, operation, outcome).await?;
+                self.notifier.changed(id, "driftChanged");
                 return Err(error);
             }
         };
@@ -239,6 +293,7 @@ impl StackService {
                     self.store
                         .settle_repair(id, operation, "Repair outcome unconfirmed")
                         .await?;
+                    self.notifier.changed(id, "driftChanged");
                     return Err(error);
                 }
             }
@@ -380,7 +435,8 @@ pub(super) fn stack_drift_observation(
 }
 
 pub(super) fn event_drift_eligible(stack: &crate::Stack) -> bool {
-    stack.drift_policy.mode != crate::StackDriftMode::Disabled
+    stack.has_applied
+        && stack.drift_policy.mode != crate::StackDriftMode::Disabled
         && stack.control_state == citadel_primitives::ResourceControlState::Idle
         && matches!(
             stack.status,
@@ -474,6 +530,15 @@ fn calculate_spec_drift(
             has_structural_drift: false,
             drifts: Vec::new(),
         });
+    }
+    if let Some(StackSpec::Host { services, .. }) = spec {
+        return Ok(compare_names(
+            id,
+            platform_id,
+            policy,
+            runtime,
+            &services.iter().cloned().collect(),
+        ));
     }
     let compose = spec
         .ok_or(StackError::NotFound)?

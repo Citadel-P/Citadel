@@ -76,8 +76,19 @@ pub(super) async fn finish(
     let containers = if deployment_ids.is_empty() && stack_ids.is_empty() {
         vec![]
     } else {
-        sqlx::query("SELECT dockercontainerid,lower(state) state,deploymentid,stackid FROM containers WHERE NOT isswarmtask AND (deploymentid=ANY($1) OR stackid=ANY($2)) ORDER BY updated DESC,id DESC")
-        .bind(&deployment_ids).bind(&stack_ids).fetch_all(&mut *tx).await.map_err(storage)?
+        sqlx::query(
+            "SELECT dockercontainerid,
+            CASE WHEN stackid IS NOT NULL AND projectionstalesince IS NOT NULL
+                 THEN 'unknown' ELSE lower(state) END state,
+            deploymentid,stackid FROM containers
+            WHERE NOT isswarmtask AND (deploymentid=ANY($1) OR stackid=ANY($2))
+            ORDER BY updated DESC,id DESC",
+        )
+        .bind(&deployment_ids)
+        .bind(&stack_ids)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage)?
     };
     for row in &deployments {
         let id: Uuid = row.get("id");
@@ -157,7 +168,7 @@ pub(super) async fn finish(
                 StackReleaseStatus::Healthy => c.get::<&str, _>("state") == "running",
                 StackReleaseStatus::Paused => c.get::<&str, _>("state") == "paused",
                 StackReleaseStatus::Stopped => {
-                    matches!(c.get::<&str, _>("state"), "exited" | "offline")
+                    matches!(c.get::<&str, _>("state"), "exited" | "stopped")
                 }
                 _ => false,
             })

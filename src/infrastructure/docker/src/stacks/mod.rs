@@ -2,6 +2,7 @@
 pub(crate) mod config_files;
 mod engine_access;
 mod environment;
+pub mod host;
 mod source_access;
 pub use engine_access::{exposes_socket, swarm_volume_mount};
 mod protections;
@@ -116,8 +117,31 @@ impl LocalStackApply {
             .map(|path| resolve_source_path(root, path))
             .collect::<Result<Vec<_>, _>>()?;
         let working_directory = resolve_source_path(root, &source.working_directory)?;
+        let host = source.host.as_ref();
+        if host.is_some()
+            && (swarm
+                || convert_compose_to_swarm
+                || !source.private_environment
+                || !working_directory.starts_with(root))
+        {
+            return Err(StackError::Forbidden);
+        }
+        #[cfg(not(target_os = "linux"))]
+        if host.is_some() {
+            return Err(StackError::Forbidden);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(selection) = host
+            && host::compose::stage_working_directory(root, selection).await? != working_directory
+        {
+            return Err(StackError::Forbidden);
+        }
         source_access::input_paths(&files, &working_directory, root).await?;
-        let (mut contents, mut entries) = environment::repository_inputs(&files, swarm).await?;
+        let (mut contents, mut entries) = if host.is_some() {
+            (String::new(), vec![])
+        } else {
+            environment::repository_inputs(&files, swarm).await?
+        };
         entries.extend_from_slice(environment);
         let (_, native) = environment::inputs(&entries)?;
         let bindings = environment::inputs(environment)?.0;
@@ -230,7 +254,7 @@ impl LocalStackApply {
                     return Ok(StackRuntimeResult { status, messages });
                 }
             }
-            if self.pre_deploy.is_some() {
+            if self.pre_deploy.is_some() && host.is_none() {
                 source_access::input_paths(&files, &working_directory, root).await?;
                 let (updated, selected) = environment::repository_inputs(&files, swarm).await?;
                 environment::inputs(&selected)?;
@@ -239,13 +263,63 @@ impl LocalStackApply {
             tokio::fs::write(&generated_env, contents)
                 .await
                 .map_err(runtime_io)?;
-            let env_paths = [generated_env];
+            let mut env_paths = if host.is_some() {
+                files.clone()
+            } else {
+                Vec::new()
+            };
+            env_paths.push(generated_env);
+            let compose_args = |paths: &[PathBuf],
+                                labels: Option<&Path>,
+                                env: &[PathBuf],
+                                project: &str,
+                                tail: &[&str]| {
+                let args = self::compose_args(paths, labels, env, project, tail);
+                #[cfg(target_os = "linux")]
+                if let Some(host) = host {
+                    return host::compose::arguments(args, host, &working_directory);
+                }
+                args
+            };
             let source_paths = compose_paths
                 .iter()
                 .chain(labels_override.iter())
                 .cloned()
                 .collect::<Vec<_>>();
-            source_access::check(&source_paths, &working_directory, root).await?;
+            if host.is_none() {
+                source_access::check(&source_paths, &working_directory, root).await?;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(host) = host {
+                let info = self.client.info().await.map_err(runtime_io)?;
+                if info.os_type != "linux" || info.id.is_empty() || host.target.is_empty() {
+                    return Err(StackError::Forbidden);
+                }
+                let project = host::Project::open(host, &info.id)?;
+                source_access::check_project(&source_paths, &working_directory, root, true).await?;
+                let args = compose_args(
+                    &compose_paths,
+                    None,
+                    &env_paths,
+                    &self.project_name,
+                    &["config", "--format", "json"],
+                );
+                let (overlay, _) = host::compose::prepare(
+                    &self.docker,
+                    &project,
+                    host,
+                    args,
+                    &working_directory,
+                    root,
+                    private.path(),
+                    environment,
+                    cancellation,
+                    self.pull_images,
+                    &[],
+                )
+                .await?;
+                compose_paths.extend(overlay);
+            }
             config_files::prepare(&mut prepared, self, source, root, cancellation).await?;
             let compose_config = |labels: Option<&Path>| {
                 let mut args = compose_args(
@@ -503,19 +577,22 @@ impl LocalStackApply {
                     labels_override.as_deref(),
                     &env_paths,
                     &self.project_name,
-                    &[
-                        "up",
-                        "-d",
-                        "--pull",
-                        if self.pull_images {
-                            "always"
-                        } else {
-                            "missing"
-                        },
-                    ],
+                    &["up", "-d"],
                 );
+                if host.is_none() {
+                    up.extend([
+                        "--pull".into(),
+                        if self.pull_images {
+                            "always".into()
+                        } else {
+                            "missing".into()
+                        },
+                    ]);
+                }
                 if self.service_names.is_empty() {
-                    up.push("--remove-orphans".into());
+                    if host.is_none() {
+                        up.push("--remove-orphans".into());
+                    }
                 } else {
                     up.push("--no-deps".into());
                     up.extend(self.service_names.iter().cloned());
@@ -598,6 +675,11 @@ impl LocalStackApply {
             Err(_) if submitted => Err(StackError::Runtime(
                 "Docker could not confirm the Stack Apply outcome.".into(),
             )),
+            // Only fixed admission messages are safe. A rendered path may contain a secret.
+            Err(StackError::Validation(reason)) if matches!(
+                reason.as_str(),
+                crate::client::DockerClient::HOME_BIND_DENIED | engine_access::BIND_ADMIN_REQUIRED
+            ) => Err(StackError::Validation(reason)),
             Err(_) => Err(StackError::Validation(
                 "Docker could not verify the Stack. Check Compose references, policy and attached files.".into(),
             )),

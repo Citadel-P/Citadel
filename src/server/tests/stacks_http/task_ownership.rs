@@ -174,7 +174,43 @@ pub(super) async fn verify(pool: &sqlx::PgPool, actor: ActorId, platform: Uuid) 
             .control_state,
         citadel_primitives::ResourceControlState::Idle
     );
-    service.delete(actor, true, &[stack.id]).await.unwrap();
+    // The drained owner must reject control work before claiming it.
+    assert!(matches!(
+        service.delete(actor, true, &[stack.id]).await,
+        Err(StackError::Cancelled)
+    ));
+    let shutdown = CancellationToken::new();
+    let owner = DynamicTasks::new(shutdown.clone());
+    let active = StackService::new(
+        Arc::new(TrackedStackTasks::new(owner.clone())),
+        repository.clone(),
+        runtime.clone(),
+        Arc::new(FixtureBindings),
+        Arc::new(NoopStackChangeNotifier),
+        shutdown,
+    );
+    runtime.hold_delete.store(1, Ordering::Relaxed);
+    let ids = [stack.id];
+    tokio::select! {
+        result = active.delete(actor, true, &ids) => panic!("delete terminated before release: {result:?}"),
+        () = async {
+            while runtime.hold_delete.load(Ordering::Relaxed) != 0 {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+        () = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("delete never started"),
+    }
+    // Dropping the request above must leave the worker responsible for settlement.
+    assert_eq!(owner.active(), 1);
+    runtime.release_delete.notify_one();
+    owner
+        .drain(std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert!(matches!(
+        repository.get_authorized(actor, true, stack.id).await,
+        Err(StackError::NotFound)
+    ));
 }
 
 async fn verify_failed_completion(
@@ -222,10 +258,6 @@ async fn verify_failed_completion(
     })
     .await
     .unwrap();
-    owner
-        .drain(std::time::Duration::from_secs(5))
-        .await
-        .unwrap();
     assert_eq!(last.stack_status, Some(StackReleaseStatus::Unknown));
     assert!(last.message.unwrap().contains("saving its result failed"));
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), 1);
@@ -314,6 +346,10 @@ async fn verify_failed_completion(
     let rejected: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM activityevents WHERE resourceid=$1 AND eventtype='StackOperationRejected' AND status='Failure' AND info::jsonb->>'Action'='Restart' AND info::jsonb->>'Reason' LIKE '%1 of 2 commands completed%')")
         .bind(id).fetch_one(pool).await.unwrap();
     assert!(rejected);
+    owner
+        .drain(std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
 }
 
 async fn webhook_worker_fixture() -> (
@@ -451,10 +487,14 @@ async fn editing_after_a_failed_git_rollout_never_promotes_the_failed_commit() {
         .unwrap();
     deploy("c".repeat(40)).await;
     let history = repository.releases(actor, true, id).await.unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0].id, stack.current_stack_release_id);
+    assert_eq!(history.len(), 2);
     assert_eq!(
         history[0].source.as_ref().unwrap().resolved_commit_sha,
+        "c".repeat(40)
+    );
+    assert_eq!(history[1].id, stack.current_stack_release_id);
+    assert_eq!(
+        history[1].source.as_ref().unwrap().resolved_commit_sha,
         "a".repeat(40)
     );
 }
@@ -491,7 +531,10 @@ async fn git_only_releases_preserve_history_and_rollback_pins_the_deployed_revis
             first.current_stack_release_id,
             stack.current_stack_release_id
         );
-        assert!(history().await.unwrap().is_empty());
+        let releases = history().await.unwrap();
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].id, first.current_stack_release_id);
+        assert_eq!(releases[0].source.as_ref().unwrap().resolved_commit_sha, a);
 
         branch.set_head(&b);
         if kind == "Docker" {
@@ -543,9 +586,11 @@ async fn git_only_releases_preserve_history_and_rollback_pins_the_deployed_revis
                 .contains(&second.current_stack_release_id.to_string())
         );
         let releases = history().await.unwrap();
-        assert_eq!(releases.len(), 1);
-        assert_eq!(releases[0].id, first.current_stack_release_id);
-        assert_eq!(releases[0].source.as_ref().unwrap().resolved_commit_sha, a);
+        assert_eq!(releases.len(), 2);
+        assert_eq!(releases[0].id, second.current_stack_release_id);
+        assert_eq!(releases[0].source.as_ref().unwrap().resolved_commit_sha, b);
+        assert_eq!(releases[1].id, first.current_stack_release_id);
+        assert_eq!(releases[1].source.as_ref().unwrap().resolved_commit_sha, a);
 
         branch.set_head(&c);
         let mut events = service
@@ -554,7 +599,7 @@ async fn git_only_releases_preserve_history_and_rollback_pins_the_deployed_revis
                 true,
                 citadel_stacks::RollbackStack {
                     stack_id: id,
-                    release_id: releases[0].id,
+                    release_id: releases[1].id,
                 },
             )
             .await
@@ -567,10 +612,9 @@ async fn git_only_releases_preserve_history_and_rollback_pins_the_deployed_revis
             matches!(rolled.spec.as_ref(), Some(citadel_stacks::StackSpec::Git {commit_sha: Some(pin), ..}) if pin == &a)
         );
         assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&a));
-        assert_eq!(
-            history().await.unwrap()[0].id,
-            second.current_stack_release_id
-        );
+        let releases = history().await.unwrap();
+        assert_eq!(releases[0].id, rolled.current_stack_release_id);
+        assert_eq!(releases[1].id, second.current_stack_release_id);
         apply().await;
         assert_eq!(installed_commit(&pool, id).await.as_ref(), Some(&a));
         assert_eq!(

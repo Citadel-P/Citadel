@@ -29,7 +29,7 @@ enum_schema!(
     StackSourceSchema,
     "StackSource",
     citadel_stacks::StackSource,
-    [WebEditor, Git]
+    [WebEditor, Git, Host]
 );
 
 enum_schema!(
@@ -131,6 +131,25 @@ schema_model! {
 // Schema-only mirror; preserve the native shape without adding boxed runtime fields.
 #[allow(clippy::large_enum_variant)]
 pub enum StackSpecSchema {
+    Host {
+        #[schema(value_type=crate::api::resources::schema_models::stacks::HostSelectionSchema)]
+        host: citadel_stacks::host::HostSelection,
+        revision: String,
+        #[serde(rename = "sourceProblem", default)]
+        source_problem: Option<String>,
+        #[serde(rename = "changedFiles", default)]
+        changed_files: Vec<String>,
+        #[serde(default)]
+        applied: bool,
+        #[serde(default)]
+        services: Vec<String>,
+        #[serde(rename = "updateBehavior", default = "disabled_update")]
+        #[schema(value_type = crate::api::resources::schema_models::stacks::StackUpdateBehaviorSchema)]
+        update_behavior: citadel_stacks::StackUpdateBehavior,
+        #[serde(flatten)]
+        #[schema(value_type = crate::api::resources::schema_models::stacks::StackSpecCommonSchema)]
+        common: citadel_stacks::StackSpecCommon,
+    },
     WebEditor {
         #[serde(rename = "composeFile")]
         compose_file: String,
@@ -178,6 +197,27 @@ pub enum StackSpecSchema {
 impl From<citadel_stacks::StackSpec> for StackSpecSchema {
     fn from(value: citadel_stacks::StackSpec) -> Self {
         match value {
+            citadel_stacks::StackSpec::Host {
+                host,
+                revision,
+                source_problem,
+                changed_files,
+                applied,
+                services,
+                common,
+                update_behavior,
+                snapshot: _,
+                needs_container_review: _,
+            } => Self::Host {
+                host,
+                revision,
+                source_problem,
+                changed_files,
+                applied,
+                services,
+                common,
+                update_behavior,
+            },
             citadel_stacks::StackSpec::WebEditor {
                 compose_file,
                 update_behavior,
@@ -458,3 +498,21 @@ schema_model! {
         pub can_import_sensitive_environment_values: bool,
     }
 }
+enum_schema!(
+    HostEnvModeSchema,
+    "HostEnvMode",
+    citadel_stacks::host::HostEnvMode,
+    [Default, Explicit, None]
+);
+schema_model!(citadel_stacks::host::HostSelection =>
+#[derive(utoipa::ToSchema)]
+#[schema(as=HostSelection)]
+#[serde(rename_all="camelCase")]
+pub struct HostSelectionSchema {
+pub directory:String,
+#[schema(required=false)] pub target:String,
+pub compose_paths:Vec<String>,
+pub working_directory:Option<String>,
+#[schema(value_type=HostEnvModeSchema)] pub env_mode:citadel_stacks::host::HostEnvMode,
+pub env_file_paths:Vec<String>,pub profiles:Vec<String>
+});

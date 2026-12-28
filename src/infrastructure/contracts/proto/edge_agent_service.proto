@@ -59,6 +59,7 @@ enum EdgeCommandKind {
   NETWORK_DELETE = 63;
   reserved 70; // Old Agents do not enforce workload admission.
   STACK_APPLY_WITH_ADMISSION_STREAM = 125;
+  STACK_HOST_FILES = 135;
   reserved 80;
   DEPLOYMENT_APPLY_WITH_ADMISSION = 129;
   reserved 124;

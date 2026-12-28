@@ -64,6 +64,9 @@ impl PostgresBackupSourcePlanner {
     ) -> Result<Vec<String>, BackupError> {
         match spec {
             StackSpec::WebEditor { compose_file, .. } => Ok(vec![compose_file.clone()]),
+            StackSpec::Host { .. } => Err(BackupError::Validation(
+                "Host files require Docker Standalone.".into(),
+            )),
             StackSpec::Git {
                 git_repo_id,
                 branch,

@@ -56,6 +56,7 @@ pub(crate) async fn swarm_snapshot(
 
 #[derive(Default, sqlx::FromRow)]
 pub(crate) struct ProjectEvidence {
+    pub host: bool,
     pub former_owner: Option<Uuid>,
     pub containers: Vec<String>,
     pub services: Vec<String>,
@@ -68,7 +69,8 @@ pub(crate) async fn project_evidence(
     platform: Uuid,
     project: &str,
 ) -> Result<ProjectEvidence, StackError> {
-    let evidence = sqlx::query_as("SELECT importedownerid AS former_owner, importedcontainers AS containers, importedservices AS services, verifiednetworks AS networks
+    let evidence = sqlx::query_as("SELECT EXISTS(SELECT FROM stackhostsources WHERE stackid=$1) AS host,
+        importedownerid AS former_owner, importedcontainers AS containers, importedservices AS services, verifiednetworks AS networks
         FROM stackswarmnamespacereservations WHERE stackid=$1 AND platformid=$2 AND namespace=$3
           AND NOT EXISTS (SELECT 1 FROM stacks WHERE id=importedownerid)")
         .bind(stack).bind(platform).bind(project).fetch_optional(pool).await.map_err(storage)?;
@@ -228,6 +230,7 @@ pub(crate) async fn validate_import_containers(
     platform_id: Uuid,
     project: &str,
     expected: std::collections::BTreeSet<String>,
+    allowed_owner: Option<Uuid>,
 ) -> Result<(), StackError> {
     let rows = sqlx::query("SELECT dockercontainerid,issystem,isswarmtask,deploymentid,stackid,controlstate FROM containers WHERE platformid=$1 AND stack=$2")
             .bind(platform_id).bind(project).fetch_all(pool).await.map_err(storage)?;
@@ -250,7 +253,7 @@ pub(crate) async fn validate_import_containers(
             || row
                 .try_get::<Option<Uuid>, _>("stackid")
                 .map_err(storage)?
-                .is_some()
+                .is_some_and(|id| Some(id) != allowed_owner)
             || row
                 .try_get::<Option<String>, _>("controlstate")
                 .map_err(storage)?

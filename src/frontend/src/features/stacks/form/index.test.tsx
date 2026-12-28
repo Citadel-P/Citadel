@@ -1,3 +1,6 @@
+import { http, HttpResponse } from 'msw';
+import { server } from '@/test/server';
+import * as viewport from '@/hooks/use-mobile';
 import {
   ActivityEventType,
   ActivityResourceType,
@@ -19,6 +22,7 @@ import {
   StackGitChange,
   StackUpdateBehavior,
 } from '@/api/generated/api.types';
+import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { renderCitadel } from '@/test/render-citadel';
 import { fireEvent, screen } from '@testing-library/react';
 import { StackFormComponents } from '.';
@@ -47,7 +51,7 @@ const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(
   useStackInfoGroupMock: vi.fn(() => ({
     containersInfo: [] as Array<Pick<ContainerRuntimeView, 'id' | 'name'> & Partial<ContainerRuntimeView>>,
     isLoading: false,
-    error: undefined,
+    error: undefined as string | undefined,
   })),
 }));
 
@@ -87,8 +91,13 @@ vi.mock('@/features/swarm-services/form/service-terminal', () => ({
 }));
 
 vi.mock('@/lib/monaco', () => ({
-  MonacoDiff: () => null,
-  MonacoEditor: () => null,
+  MonacoDiff: ({ title, original, modified }: { title: string; original: string; modified: string }) => (
+    <div aria-label={title}>
+      <pre data-testid="saved">{original}</pre>
+      <pre data-testid="release">{modified}</pre>
+    </div>
+  ),
+  MonacoEditor: ({ title, value }: { title: string; value: string }) => <pre aria-label={title}>{value}</pre>,
   MonacoToArrayEditor: () => null,
 }));
 vi.mock('@/features/git-repos/browser/compare-dialog', () => ({
@@ -127,12 +136,43 @@ const stack = (platformType: PlatformType): StackView =>
   ({
     id: '019f0000-0000-7000-8000-000000000001',
     platformType,
-    status: StackReleaseStatus.Created,
+    status: StackReleaseStatus.Healthy,
+    hasApplied: true,
     driftPolicy,
   }) as StackView;
 
 describe('Stack subheader', () => {
   beforeEach(() => useReadMock.mockReset());
+
+  it.each([StackSource.Host, StackSource.Git, StackSource.WebEditor])(
+    'shows one deployment action in both header layouts for %s',
+    async (stackSource) => {
+      const { ActionButtons, PrimaryAction } = StackFormComponents.EditForm!.Header;
+      const header = (hasApplied: boolean) => {
+        const resource = { ...stack(PlatformType.Docker), stackSource, platformId: 'platform', hasApplied };
+        return (
+          <ResourceDetailHeader
+            icon={null}
+            description="Test stack"
+            primaryAction={PrimaryAction && <PrimaryAction resource={resource} />}
+            actions={<ActionButtons resource={resource} />}>
+            Web
+          </ResourceDetailHeader>
+        );
+      };
+      const { user, rerender } = renderCitadel(header(false));
+      const button = (name: string) => screen.getByRole('button', { name });
+      expect(button('Deploy')).toBeEnabled();
+      await user.click(button('Collapse resource header'));
+      expect(button('Deploy')).toBeEnabled();
+      await user.click(button('More actions'));
+      expect(button('Deploy')).toBeEnabled();
+      rerender(header(true));
+      expect(button('Redeploy')).toBeEnabled();
+      await user.click(button('Expand resource header'));
+      expect(button('Redeploy')).toBeEnabled();
+    },
+  );
 
   it('compares the deployed source commit and emphasizes Redeploy for an available Git update', () => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;
@@ -262,9 +302,31 @@ describe('Stack subheader', () => {
 
   it.each([PlatformType.Docker, PlatformType.DockerSwarm])('highlights the first Deploy on %s', (type) => {
     const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
-    renderCitadel(<Actions resource={{ ...stack(type), name: 'web', hasPendingDesiredChanges: false }} />);
+    renderCitadel(
+      <Actions
+        resource={{
+          ...stack(type),
+          status: StackReleaseStatus.Created,
+          hasApplied: false,
+          name: 'web',
+          hasPendingDesiredChanges: false,
+        }}
+      />,
+    );
     expect(screen.getByRole('button', { name: 'Deploy' })).toHaveClass('motion-safe:animate-pending-action');
   });
+
+  it.each([StackReleaseStatus.Healthy, StackReleaseStatus.Failed, StackReleaseStatus.Stopped])(
+    'keeps the first Deploy action for a %s import until a full Apply succeeds',
+    (status) => {
+      const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+      const resource = { ...stack(PlatformType.Docker), status, hasApplied: false };
+      const { rerender } = renderCitadel(<Actions resource={resource} />);
+      expect(screen.getByRole('button', { name: 'Deploy' })).toBeVisible();
+      rerender(<Actions resource={{ ...resource, hasApplied: true }} />);
+      expect(screen.getByRole('button', { name: 'Redeploy' })).toBeVisible();
+    },
+  );
 
   it('highlights pending configuration independently of image and Git updates', async () => {
     const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
@@ -278,9 +340,10 @@ describe('Stack subheader', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('emphasizes Redeploy when a service image has an update', () => {
+  it.each([PlatformType.DockerSwarm, PlatformType.Docker])('emphasizes image updates on %s', (type) => {
     const ActionButtons = StackFormComponents.EditForm!.Header.ActionButtons;
-    const resource = { ...stack(PlatformType.DockerSwarm), name: 'web', status: StackReleaseStatus.Healthy };
+    const stackSource = type === PlatformType.Docker ? StackSource.Host : StackSource.WebEditor;
+    const resource = { ...stack(type), platformId: 'platform', name: 'web', stackSource };
     const { rerender } = renderCitadel(<ActionButtons resource={resource} />);
     expect(screen.getByRole('button', { name: 'Redeploy' })).toHaveAttribute('data-variant', 'outline');
     rerender(
@@ -612,12 +675,303 @@ describe('Stack tabs', () => {
   const servicesTab = StackFormComponents.EditForm!.Tabs!.find((tab) => tab.label === 'Services')!;
   const Releases = StackFormComponents.EditForm!.Tabs!.find((tab) => tab.label === 'Releases')!.Content;
 
+  function previewSettings(previous: object | null, deployed: object, index = 0, privateFiles = false) {
+    const release = {
+      id: 'release',
+      platformId: 'platform',
+      version: previous ? '2' : '1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: StackReleaseStatus.Healthy,
+      spec: deployed,
+    } as StackReleaseView;
+    const releases = [release];
+    if (previous) releases.push({ ...release, id: 'older', version: '1', spec: previous } as StackReleaseView);
+    useReadMock.mockReturnValue({ data: { data: { releases } }, error: undefined });
+    const resource = {
+      ...stack(PlatformType.Docker),
+      platformId: release.platformId,
+      currentStackReleaseId: release.id,
+      stackSource: release.spec.$type,
+      spec: { $type: release.spec.$type, projectName: 'unapplied-draft' },
+      capabilities: {
+        canViewReleases: true,
+        canWrite: true,
+        canViewResourceBindings: true,
+        canRevealPrivateEnvFiles: privateFiles,
+      },
+    } as StackView;
+    renderCitadel(<Releases resource={resource} />);
+    fireEvent.click(screen.getAllByTitle('Preview Config')[index]);
+  }
+
+  it('shows a snapshot for the first deployment even with a pending draft', () => {
+    previewSettings(null, { $type: 'WebEditor', composeFile: 'services: {}' });
+    expect(screen.getByLabelText('Configuration snapshot')).toHaveTextContent('services: {}');
+    expect(screen.queryByTestId('saved')).toBeNull();
+    expect(screen.queryByText(/unapplied-draft/)).toBeNull();
+  });
+
+  it('compares the current deployment on the left with an older rollback target on the right', () => {
+    previewSettings(
+      { $type: 'WebEditor', composeFile: 'older-text' },
+      { $type: 'WebEditor', composeFile: 'current-text' },
+      1,
+    );
+    expect(screen.getByLabelText('Release v2 → Release v1')).toBeVisible();
+    expect(screen.getByTestId('saved')).toHaveTextContent('current-text');
+    expect(screen.getByTestId('release')).toHaveTextContent('older-text');
+  });
+
+  it.each([
+    [0, 'Release v1 → Release v2'],
+    [1, 'Release v2 → Release v1'],
+  ] as const)('still compares successful releases after a failed deployment (row %i)', (index, title) => {
+    const releases = ['2', '1'].map(
+      (version) =>
+        ({
+          id: version,
+          version,
+          status: StackReleaseStatus.Healthy,
+          createdAt: '2026-01-01T00:00:00Z',
+          spec: { $type: 'WebEditor', composeFile: 'services: {}' },
+        }) as StackReleaseView,
+    );
+    useReadMock.mockReturnValue({ data: { data: { releases } }, error: undefined });
+    renderCitadel(
+      <Releases
+        resource={{ ...stack(PlatformType.Docker), currentStackReleaseId: 'failed', status: StackReleaseStatus.Failed }}
+      />,
+    );
+    fireEvent.click(screen.getAllByTitle('Preview Config')[index]);
+    expect(screen.getByLabelText(title)).toBeVisible();
+    expect(screen.queryByText('Current')).toBeNull();
+    expect(screen.queryByText(/current deployment/i)).toBeNull();
+  });
+
+  it.each([false, true])(
+    'copies the recorded Git revision and groups paths in the preview (mobile %s)',
+    async (mobile) => {
+      const viewportSpy = vi.spyOn(viewport, 'useIsMobile').mockReturnValue(mobile);
+      try {
+        const sha = 'e5d7c2ee2344' + 'a'.repeat(28);
+        const release = {
+          id: 'release',
+          version: '1',
+          status: StackReleaseStatus.Healthy,
+          createdAt: '2026-01-01T00:00:00Z',
+          spec: { $type: 'Git', gitRepoId: 'repo', branch: 'main' },
+          source: {
+            sourceType: StackSource.Git,
+            gitRepositoryId: 'repo',
+            branch: 'main',
+            resolvedCommitSha: sha,
+            workingDirectory: 'voting-app',
+            composePaths: ['voting-app/compose.yaml'],
+            envFilePaths: ['voting-app/.env'],
+            watchPaths: ['shared/**'],
+          },
+        } as StackReleaseView;
+        useReadMock.mockReturnValue({ data: { data: { releases: [release] } }, error: undefined });
+        const { user } = renderCitadel(
+          <Releases resource={{ ...stack(PlatformType.Docker), stackSource: StackSource.Git }} />,
+        );
+        if (mobile) {
+          expect(screen.getByTitle('Preview Config')).toBeVisible();
+          expect(screen.getByRole('button', { name: 'Rollback' })).toBeVisible();
+          await user.click(screen.getByRole('button', { name: 'Show row details' }));
+        }
+        expect(screen.getByText('main')).toBeVisible();
+        expect(screen.getByText('voting-app')).toBeVisible();
+        expect(screen.queryByText(/Git repository|1 compose|1 watch/)).toBeNull();
+        expect(screen.getByText('e5d7c2ee2344')).toHaveAttribute('title', sha);
+        await user.click(screen.getByRole('button', { name: 'Copy commit SHA for v1' }));
+        expect(await navigator.clipboard.readText()).toBe(sha);
+        await user.click(screen.getByTitle('Preview Config'));
+        for (const [label, path] of [
+          ['Compose files', 'voting-app/compose.yaml'],
+          ['Environment files', 'voting-app/.env'],
+          ['Watch paths', 'shared/**'],
+        ]) {
+          expect(screen.getByText(label).nextElementSibling).toHaveTextContent(path);
+        }
+      } finally {
+        viewportSpy.mockRestore();
+      }
+    },
+  );
+
+  it('compares recorded Git commits when the branch stays the same', () => {
+    const releases = ['b', 'a'].map(
+      (sha, index) =>
+        ({
+          id: sha,
+          version: String(2 - index),
+          status: StackReleaseStatus.Healthy,
+          createdAt: '2026-01-01T00:00:00Z',
+          spec: { $type: 'Git', gitRepoId: 'repo', branch: 'main' },
+          source: { sourceType: StackSource.Git, gitRepositoryId: 'repo', resolvedCommitSha: sha.repeat(40) },
+        }) as StackReleaseView,
+    );
+    useReadMock.mockReturnValue({ data: { data: { releases } }, error: undefined });
+    renderCitadel(<Releases resource={{ ...stack(PlatformType.Docker), currentStackReleaseId: 'b' }} />);
+    fireEvent.click(screen.getAllByTitle('Preview Config')[0]);
+    expect(screen.getByTestId('saved')).toHaveTextContent('a'.repeat(40));
+    expect(screen.getByTestId('release')).toHaveTextContent('b'.repeat(40));
+  });
+
+  it('compares original Host text one file at a time without the live draft', async () => {
+    const requests: unknown[] = [];
+    server.use(
+      http.post('*/api/v1/stacks/:id/releases/host-files', async ({ request }) => {
+        const body = (await request.json()) as { path?: string };
+        requests.push(body);
+        return HttpResponse.json([
+          {
+            path: 'compose.yaml',
+            role: 'compose',
+            changed: true,
+            ...(!body.path && { original: 'services: {}', content: '# comment\nservices: {}' }),
+          },
+          {
+            path: '.env',
+            role: 'project',
+            changed: true,
+            ...(body.path === '.env' && { original: 'KEY=old', content: 'KEY=new' }),
+          },
+        ]);
+      }),
+    );
+    previewSettings({ $type: 'Host', revision: 'a' }, { $type: 'Host', revision: 'b' }, 0, true);
+    expect(await screen.findByTestId('release')).toHaveTextContent('# comment services: {}');
+    expect(screen.getByTestId('saved')).toHaveTextContent('services: {}');
+    fireEvent.click(screen.getByRole('button', { name: '.env' }));
+    expect(await screen.findByTestId('release')).toHaveTextContent('KEY=new');
+    expect(screen.getByTestId('saved')).toHaveTextContent('KEY=old');
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(screen.getByTestId('release')).toHaveTextContent('revision: b');
+    expect(screen.queryByText(/KEY=/)).toBeNull();
+    const pair = { platformId: 'platform', releaseId: 'release', baseReleaseId: 'older' };
+    expect(requests).toEqual([pair, { ...pair, path: '.env' }]);
+  });
+
+  it('shows a single Host file snapshot with no comparison release', async () => {
+    server.use(
+      http.post('*/api/v1/stacks/:id/releases/host-files', () =>
+        HttpResponse.json([{ path: 'compose.yaml', role: 'compose', changed: false, content: 'services: {}' }]),
+      ),
+    );
+    previewSettings(null, { $type: 'Host' }, 0, true);
+    expect(await screen.findByText('services: {}')).toBeVisible();
+    expect(screen.queryByTestId('saved')).toBeNull();
+  });
+
+  it('opens the configuration tab for settings-only Host updates', async () => {
+    server.use(
+      http.post('*/api/v1/stacks/:id/releases/host-files', () =>
+        HttpResponse.json([{ path: 'compose.yaml', role: 'compose', changed: false }]),
+      ),
+    );
+    previewSettings({ $type: 'Host', projectName: 'old' }, { $type: 'Host', projectName: 'new' }, 0, true);
+    expect(await screen.findByTestId('release')).toHaveTextContent('projectName: new');
+    expect(screen.getByRole('button', { name: 'Configuration' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps configuration visible when private Host files cannot be opened', async () => {
+    server.use(http.post('*/api/v1/stacks/:id/releases/host-files', () => new HttpResponse(null, { status: 403 })));
+    previewSettings({ $type: 'Host', revision: 'a' }, { $type: 'Host', revision: 'b' }, 0, true);
+    expect(await screen.findByText(/Could not open release files/)).toBeVisible();
+    expect(screen.getByTestId('saved')).toHaveTextContent('revision: a');
+  });
+
+  it.each([
+    { $type: 'Host', host: { directory: '/apps', composePaths: ['compose.yaml'] }, revision: 'abc' },
+    { $type: 'Git', gitRepoId: 'repo', branch: 'main', composePaths: ['base.yml', 'override.yml'] },
+    { $type: 'WebEditor', composeFile: '# comment\nservices: {}' },
+  ])('ignores object order and live state in the $type release preview', (spec) => {
+    const saved = {
+      ...spec,
+      preDeploy: { commands: ['echo hello'], path: '/apps' },
+      ...(spec.$type === 'Host' && {
+        applied: true,
+        changedFiles: ['compose.yaml'],
+        needsContainerReview: true,
+        sourceProblem: 'Live warning',
+      }),
+    };
+    const deployed = {
+      preDeploy: { path: '/apps', commands: ['echo hello'] },
+      ...Object.fromEntries(Object.entries(spec).reverse()),
+      ...(spec.$type === 'Host' && {
+        applied: false,
+        changedFiles: [],
+        needsContainerReview: false,
+        sourceProblem: null,
+      }),
+    };
+    previewSettings(saved, deployed);
+    const config = screen.getByTestId('release');
+    expect(config).toHaveTextContent('echo hello');
+    expect(config).not.toHaveTextContent(/changedFiles|sourceProblem|needsContainerReview|applied:/);
+    expect(screen.getByTestId('saved').textContent).toEqual(config.textContent);
+    if (spec.$type === 'Host') expect(screen.getByText(/Private file access/)).toBeVisible();
+  });
+
+  it.each([
+    ['Host', { revision: 'new' }, { revision: 'previous' }, 'new', 'previous'],
+    [
+      'Git',
+      { composePaths: ['base.yml', 'last.yml'] },
+      { composePaths: ['last.yml', 'base.yml'] },
+      'base.yml - last.yml',
+      'last.yml - base.yml',
+    ],
+    ['WebEditor', { composeFile: '# added\nservices: {}' }, { composeFile: 'services: {}' }, '# added', 'services: {}'],
+  ] as const)(
+    'preserves actual %s changes and labels the comparison direction',
+    (source, saved, deployed, left, right) => {
+      previewSettings({ $type: source, ...saved }, { $type: source, ...deployed });
+      expect(screen.getByLabelText('Release v1 → Release v2')).toBeVisible();
+      expect(screen.getByTestId('saved')).toHaveTextContent(left);
+      expect(screen.getByTestId('release')).toHaveTextContent(right);
+    },
+  );
+
   it('distinguishes a release query failure from an empty history', () => {
     useReadMock.mockReturnValue({ error: { status: 403 } });
     renderCitadel(<Releases resource={stack(PlatformType.Docker)} />);
     expect(screen.getByText('Could not load Stack releases')).toBeVisible();
-    expect(screen.queryByText(/No rollback targets/)).toBeNull();
+    expect(screen.queryByText(/No releases yet/)).toBeNull();
   });
+
+  it.each([StackSource.Host, StackSource.Git, StackSource.WebEditor])(
+    'marks the deployed %s release as current and only offers rollback on older versions',
+    (source) => {
+      const release = {
+        id: 'current',
+        version: '2',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: StackReleaseStatus.Healthy,
+        spec: { $type: source, gitRepoId: 'repo', branch: 'main' },
+        source:
+          source === StackSource.Git
+            ? { sourceType: source, gitRepositoryId: 'repo', resolvedCommitSha: 'a'.repeat(40) }
+            : null,
+      } as StackReleaseView;
+      const releases = [release, { ...release, id: 'older', version: '1' }];
+      useReadMock.mockReturnValue({ data: { data: { releases } }, error: undefined });
+      renderCitadel(
+        <Releases
+          resource={{ ...stack(PlatformType.Docker), stackSource: source, currentStackReleaseId: 'current' }}
+        />,
+      );
+      expect(!!screen.queryByRole('columnheader', { name: 'Commit' })).toBe(source === StackSource.Git);
+      expect(screen.getByText('Current')).toBeVisible();
+      expect(screen.getAllByTitle('Preview Config')[0]).toBeEnabled();
+      const buttons = screen.getAllByRole('button', { name: 'Rollback' });
+      expect(buttons[0]).toBeDisabled();
+      expect(buttons[1]).toBeEnabled();
+    },
+  );
 
   it.each([
     ['repo', 'a'.repeat(40), true],
@@ -661,7 +1015,13 @@ describe('Stack tabs', () => {
   });
 
   it('keeps Services disabled for an unapplied draft', () => {
-    expect(servicesTab.disabled?.(stack(PlatformType.DockerSwarm))).toBe(true);
+    expect(
+      servicesTab.disabled?.({
+        ...stack(PlatformType.DockerSwarm),
+        status: StackReleaseStatus.Created,
+        hasApplied: false,
+      }),
+    ).toBe(true);
   });
 
   it('shows only Services owned by the current Stack', () => {
@@ -801,6 +1161,19 @@ describe('Stack tabs', () => {
     for (const name of ['Logs', 'Inspect', 'Terminal']) {
       expect(screen.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
     }
+  });
+
+  it('shows a failed Compose lookup instead of an empty Swarm inventory', () => {
+    const resource = { ...stack(PlatformType.DockerSwarm), platformId: 'p1' } as StackView;
+    useStackInfoGroupMock.mockReturnValue({
+      isLoading: false,
+      error: 'Could not load Stack containers.',
+      containersInfo: [],
+    });
+    const Content = servicesTab.Content;
+    renderCitadel(<Content resource={resource} />);
+    expect(screen.getByText('Could not load Stack containers.')).toBeVisible();
+    expect(screen.queryByText('No Stack services found.')).not.toBeInTheDocument();
   });
 
   it('does not present Swarm task containers as a pending Compose project', () => {

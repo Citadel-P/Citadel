@@ -329,6 +329,7 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 self.resume.notified().await;
             }
             Ok(StackApplySource {
+                host: None,
                 config_volumes: Default::default(),
                 private_environment: false,
                 generated_env_path: None,
@@ -406,6 +407,22 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
     let input: citadel_stacks::CreateStack = serde_json::from_value::<citadel_server::api::resources::stacks::requests::CreateStackInput>(json!({"name":format!("git-updates-{repo}"),"platformId":platform,"stackSource":"Git",
         "spec":{"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],"updateBehavior":"Notify"}})).unwrap().try_into().unwrap();
     let stack = store.create(admin.actor_id, true, &input).await.unwrap();
+    // A healthy runtime alone cannot opt a Stack into Git automation.
+    sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
+        .bind(stack.current_stack_release_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .update_check_candidates(Uuid::nil(), false, 100, None)
+            .await
+            .unwrap()
+            .iter()
+            .all(|candidate| candidate.id != stack.id)
+    );
+    sqlx::query("UPDATE stacks s SET lastappliedspec=r.spec FROM stackreleases r WHERE r.id=s.currentstackreleaseid AND s.id=$1")
+        .bind(stack.id).execute(pool).await.unwrap();
     let runtime = Arc::new(CompletingStackRuntime::default());
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
     let scanner = Arc::new(Scanner::new(pool.clone()));
@@ -928,6 +945,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
                 true,
                 id,
                 StackApplyOptions {
+                    host_revision: None,
                     git_inputs: None,
                     image_observation: None,
                     source_commit: None,
@@ -945,6 +963,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             true,
             id,
             StackApplyOptions {
+                host_revision: None,
                 git_inputs: None,
                 image_observation: None,
                 source_commit: None,
@@ -976,6 +995,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             None,
             None,
             StackApplyOptions {
+                host_revision: None,
                 git_inputs: None,
                 image_observation: None,
                 source_commit: None,

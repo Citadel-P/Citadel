@@ -150,6 +150,10 @@ A container with Docker Compose project membership cannot be adopted as a
 standalone Deployment. Import the complete project as one Stack so its
 services, networks, and volumes remain a coherent unit.
 
+For [Host files](../resources/stacks/host-files.md), you can start on
+**Add Stack**. Load the Compose file, choose **Import Stack** and confirm
+with the Compose project name, even if the Stack display name differs.
+
 From a Compose container or unmanaged project group:
 
 1. Select **Import Stack**.
@@ -256,7 +260,9 @@ Import drafts default to no automatic runtime changes:
 - Citadel does not deploy automatically
 
 You can enable update and webhook behavior while reviewing the import or later.
-Stack drift behavior can be enabled after import.
+You can configure Stack drift monitoring after import. Scheduled Stack update
+checks and drift monitoring start only after the first successful full
+deployment, even if the imported containers already show **Healthy**.
 
 ## The first Deploy or Redeploy
 
