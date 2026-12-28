@@ -1929,6 +1929,7 @@ async fn group_wire_acceptance_joins_once_delivers_committed_rows_and_leaves_wit
                 "canOpenTerminal": administrator,
                 "canPull": administrator,
                 "canManageNodeAgents": administrator,
+                "canManageHostStackFiles": administrator,
             })
         );
     }

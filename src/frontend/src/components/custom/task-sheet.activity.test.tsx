@@ -1,10 +1,11 @@
 import { UserDateDisplay, UserDateTimeFormat, type ActivityView } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { TaskSheet } from './task-sheet';
 import { formatDateTime } from '@/lib/date-time';
 
 const mocks = vi.hoisted(() => ({
+  savePrivate: vi.fn(),
   preferences: { dateDisplay: 'Relative', timeZone: 'UTC', dateTimeFormat: 'TwentyFourHour' },
   activity: {
     id: '019ffb55-f35e-7178-91f2-281696860dc8',
@@ -39,6 +40,7 @@ vi.mock('@/lib/atoms', () => ({
 }));
 
 vi.mock('@/lib/hooks', () => ({
+  useMutate: () => ({ savePrivate: mocks.savePrivate }),
   useRead: (resource: string) => ({
     data: { data: resource === 'getProfilePreferences' ? mocks.preferences : mocks.activity },
     isLoading: false,
@@ -64,20 +66,254 @@ describe('TaskSheet activity details', () => {
   const initial = { ...mocks };
   beforeEach(() => {
     Object.assign(mocks, initial);
+    mocks.savePrivate.mockReset();
   });
 
-  function stackUpdate(source: string, previous: object, next: object, description = '') {
+  function stackSnapshot(type: string, stackSource: string, release: object, failure = false) {
+    const stack = {
+      id: mocks.activity.resourceId,
+      name: 'project',
+      stackSource,
+      stackRelease: {
+        createdByActorId: 'private-id',
+        version: '4',
+        spec: { $type: stackSource, updateBehavior: 'Notify', fileSetId: 'internal-id' },
+        ...release,
+      },
+    };
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      platformId: 'platform',
+      eventType: type,
+      status: failure ? 'Failure' : 'Success',
+      info: {
+        $type: type,
+        ...(type === 'StackRollback' ? { newStack: stack } : { stack }),
+        result: failure ? { message: 'Port conflict' } : {},
+      },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+  }
+
+  it.each([
+    ['StackCreated', 'WebEditor', 'Initial configuration'],
+    ['StackImported', 'Host', 'Imported configuration'],
+    ['StackApplied', 'Git', 'Applied configuration'],
+  ])('opens a recorded %s file separately from configuration', async (type, source, title) => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: '.env', role: 'environment', changed: false, content: 'MODE=test' }],
+    });
+    stackSnapshot(type, source, { fileSnapshot: 'Snapshot' });
+    expect(await screen.findByText(title)).toBeVisible();
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('MODE=test');
+    expect(screen.queryByRole('radio', { name: 'Changes' })).toBeNull();
+    expect(mocks.savePrivate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stackId: mocks.activity.resourceId,
+        data: { stackSource: source, platformId: 'platform', activityId: mocks.activity.id, path: undefined },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('updateBehavior: Notify');
+    expect(screen.getByTestId('monaco-editor')).not.toHaveTextContent(
+      /MODE=test|fileSetId|fileSnapshot|createdByActorId/,
+    );
+  });
+
+  it('identifies a service-only Apply without suggesting that it replaced the full deployment', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'compose.yaml', role: 'compose', changed: false, content: 'services: {}' }],
+    });
+    stackSnapshot('StackApplied', 'Host', { fileSnapshot: 'Snapshot', serviceNames: ['worker'] });
+    expect(await screen.findByText('Selected services')).toBeVisible();
+    expect(screen.getByText('worker')).toBeVisible();
+    expect(screen.queryByRole('radio', { name: 'Changes' })).toBeNull();
+  });
+
+  it('keeps Web Editor tabs free of badges and compares only changed files and settings', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [
+        { path: 'compose.yml', role: 'compose', changed: false, original: '# same', content: '# same' },
+        { path: '.env', role: 'environment', changed: true },
+      ],
+    });
+    stackSnapshot('StackApplied', 'WebEditor', {
+      fileSnapshot: 'Compare',
+      previousSpec: { $type: 'WebEditor', updateBehavior: 'Disabled' },
+    });
+    expect(await screen.findByRole('button', { name: 'compose.yml' })).not.toHaveTextContent('Changed');
+    expect(screen.getByRole('button', { name: '.env' })).not.toHaveTextContent('Changed');
+    const config = screen.getByRole('button', { name: 'Configuration' });
+    expect(config).not.toHaveTextContent('Changed');
+    fireEvent.click(config);
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.getByTestId('diff-original')).toHaveTextContent('updateBehavior: Disabled');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('updateBehavior: Notify');
+    expect(screen.getByRole('button', { name: 'Configuration' })).not.toHaveTextContent('Changed');
+    expect(screen.queryByRole('button', { name: 'compose.yml' })).toBeNull();
+  });
+
+  it('switches between a deployed snapshot and the previous deployment without reloading private text', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'compose.yaml', role: 'compose', changed: true, original: '# first', content: '# second' }],
+    });
+    stackSnapshot('StackApplied', 'Host', {
+      fileSnapshot: 'Compare',
+      previousSpec: { $type: 'Host', updateBehavior: 'Disabled' },
+    });
+    expect(await screen.findByTestId('monaco-editor')).toHaveTextContent('# second');
+    expect(screen.getByTestId('monaco-editor')).not.toHaveTextContent('# first');
+    expect(screen.getByRole('button', { name: 'compose.yaml' })).not.toHaveTextContent('Changed');
+    expect(screen.getByRole('button', { name: 'Configuration' })).not.toHaveTextContent('Changed');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.getByTestId('diff-original')).toHaveTextContent('# first');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('# second');
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(screen.getByTestId('diff-original')).toHaveTextContent('updateBehavior: Disabled');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('updateBehavior: Notify');
+    expect(screen.getByTestId('monaco-diff')).not.toHaveTextContent(/previousSpec|fileSetId|driftPolicy/);
+    fireEvent.click(screen.getByRole('radio', { name: 'Snapshot' }));
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('name: project');
+    expect(mocks.savePrivate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['Disabled', 'Notify'])('skips unchanged Compose files when comparing a %s deployment', async (previous) => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'compose.yaml', role: 'compose', changed: false, original: '# same', content: '# same' }],
+    });
+    stackSnapshot('StackApplied', 'Host', {
+      fileSnapshot: 'Compare',
+      previousSpec: { $type: 'Host', updateBehavior: previous },
+    });
+    expect(await screen.findByTestId('monaco-editor')).toHaveTextContent('# same');
+    const config = screen.getByRole('button', { name: 'Configuration' });
+    expect(config).not.toHaveTextContent('Changed');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.queryByText('compose.yaml')).toBeNull();
+    if (previous === 'Disabled') {
+      expect(screen.getByTestId('diff-original')).toHaveTextContent('updateBehavior: Disabled');
+      expect(screen.getByTestId('diff-modified')).toHaveTextContent('updateBehavior: Notify');
+    } else {
+      expect(screen.getByText('No configuration changes recorded.')).toBeVisible();
+      expect(screen.queryByTestId('monaco-diff')).toBeNull();
+    }
+    fireEvent.click(screen.getByRole('radio', { name: 'Snapshot' }));
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('# same');
+    expect(mocks.savePrivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('selects the first changed file when the deployed snapshot opened an unchanged file', async () => {
+    const compose = { path: 'compose.yaml', role: 'compose', changed: false };
+    const env = { path: 'app.env', role: 'environment', changed: true };
+    mocks.savePrivate
+      .mockResolvedValueOnce({ data: [{ ...compose, content: 'services: {}' }, env] })
+      .mockResolvedValueOnce({ data: [compose, { ...env, original: 'MODE=test', content: null }] });
+    stackSnapshot('StackApplied', 'Host', { fileSnapshot: 'Compare' });
+    expect(await screen.findByTestId('monaco-editor')).toHaveTextContent('services: {}');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('MODE=test');
+    expect(screen.queryByText('compose.yaml')).toBeNull();
+    expect(mocks.savePrivate.mock.calls[1][0].data.path).toBe('app.env');
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+    expect(screen.getByText('Previous configuration is unavailable.')).toBeVisible();
+  });
+
+  it('opens a rollback on the recorded comparison and distinguishes removal from an empty file', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'app.env', role: 'environment', changed: true, original: 'MODE=test', content: null }],
+    });
+    stackSnapshot('StackRollback', 'Host', { fileSnapshot: 'Compare' });
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('MODE=test');
+    fireEvent.click(screen.getByRole('radio', { name: 'Snapshot' }));
+    expect(screen.getByText('This file was removed.')).toBeVisible();
+    expect(screen.queryByTestId('monaco-editor')).toBeNull();
+    expect(screen.queryByText('Changed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('updateBehavior: Notify');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.getByText('Previous configuration is unavailable.')).toBeVisible();
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('MODE=test');
+    expect(screen.queryByTestId('monaco-editor')).toBeNull();
+    expect(screen.queryByText('Changed')).toBeNull();
+  });
+
+  it('switches from unchanged Git configuration to the attachment diff', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: '.env', role: 'environment', changed: true, original: 'APP=one', content: 'APP=two' }],
+    });
+    stackSnapshot('StackApplied', 'Git', {
+      fileSnapshot: 'Compare',
+      previousSpec: { $type: 'Git', updateBehavior: 'Notify' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Configuration' }));
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('updateBehavior: Notify');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('APP=one');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('APP=two');
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+    expect(screen.queryByText('Changed')).toBeNull();
+    expect(mocks.savePrivate.mock.calls[1][0].data.path).toBe('.env');
+  });
+
+  it('cancels a pending private file read when switching to configuration', async () => {
+    const compose = { path: 'compose.yaml', role: 'compose', changed: false };
+    const env = { path: '.env', role: 'environment', changed: false };
+    mocks.savePrivate
+      .mockResolvedValueOnce({ data: [{ ...compose, content: 'services: {}' }, env] })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    stackSnapshot('StackApplied', 'Host', { fileSnapshot: 'Snapshot' });
+    fireEvent.click(await screen.findByRole('button', { name: '.env' }));
+    expect(screen.queryByText('services: {}')).toBeNull();
+    expect(mocks.savePrivate).toHaveBeenCalledTimes(2);
+    const { data, params } = mocks.savePrivate.mock.calls[1][0];
+    expect(data.path).toBe('.env');
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(params.signal.aborted).toBe(true);
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('updateBehavior: Notify');
+    expect(mocks.savePrivate).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains the attempted configuration and failure when file access is denied', async () => {
+    mocks.savePrivate.mockRejectedValue(new Error('Forbidden'));
+    stackSnapshot('StackApplied', 'Host', { fileSnapshot: 'Snapshot' }, true);
+    expect(await screen.findByText('Private files are unavailable.')).toBeVisible();
+    expect(screen.getByText('Attempted configuration')).toBeVisible();
+    expect(screen.getByText('Port conflict')).toBeVisible();
+  });
+
+  it('does not request live files for an older Host activity', () => {
+    stackSnapshot('StackApplied', 'Host', {});
+    expect(screen.getByTestId('monaco-editor')).toHaveTextContent('updateBehavior: Notify');
+    expect(mocks.savePrivate).not.toHaveBeenCalled();
+  });
+
+  function stackUpdate(
+    source: string,
+    previous: object,
+    next: object,
+    description = '',
+    hostFileSave?: object,
+    hasFileChanges = false,
+  ) {
     const snapshot = (spec: object, actor: string, text: string) => ({
       id: 'stack',
       name: 'test',
       description: text,
       stackSource: source,
       driftPolicy: {},
-      stackRelease: { spec: { $type: source, ...spec }, createdByActorId: actor, source: null },
+      stackRelease: {
+        spec: { $type: source, ...spec },
+        createdByActorId: actor,
+        source: null,
+        ...(actor === 'editor' && hostFileSave && { hostFileSave }),
+        ...(actor === 'editor' && hasFileChanges && { hasFileChanges }),
+      },
     });
     mocks.activity = {
       ...mocks.activity,
       resourceType: 'Stack',
+      platformId: 'platform',
       eventType: 'StackUpdated',
       info: {
         $type: 'StackUpdated',
@@ -104,6 +340,143 @@ describe('TaskSheet activity details', () => {
       expect(screen.getByTestId('monaco-diff')).not.toHaveTextContent('createdByActorId');
     },
   );
+
+  it('explains an attachment settings change without attempting to open a nonexistent text diff', () => {
+    const stack = { name: 'app', stackSource: 'Git', stackRelease: { spec: { $type: 'Git' } } };
+    const newStack = { ...stack, stackRelease: { ...stack.stackRelease, attachmentSettingsChanged: true } };
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      eventType: 'StackUpdated',
+      info: { $type: 'StackUpdated', oldStack: stack, newStack },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Attachments were updated without changing their text.')).toBeVisible();
+    expect(screen.queryByTestId('monaco-diff')).toBeNull();
+    expect(mocks.savePrivate).not.toHaveBeenCalled();
+  });
+
+  it('keeps a platform move visible without unrelated release metadata', () => {
+    const stack = (platformId: string) => ({
+      name: 'app',
+      stackSource: 'Git',
+      stackRelease: { platformId, spec: { $type: 'Git' } },
+    });
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      eventType: 'StackUpdated',
+      info: { $type: 'StackUpdated', oldStack: stack('edge'), newStack: stack('local') },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByTestId('diff-original')).toHaveTextContent('platformId: edge');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('platformId: local');
+  });
+
+  it('opens the exact saved Host file diff and loads another path on demand', async () => {
+    const compose = { path: 'compose.yaml', role: 'compose', changed: true };
+    const env = { path: '.env', role: 'project', changed: true };
+    mocks.savePrivate.mockImplementation(({ data }) =>
+      Promise.resolve({
+        data:
+          data.path === '.env'
+            ? [compose, { ...env, original: 'VERSION=1', content: 'VERSION=2' }]
+            : [{ ...compose, original: '# before', content: '# after' }, env],
+      }),
+    );
+    stackUpdate('Host', {}, {}, '', { saved: 2, hasDiff: true });
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('# before');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('# after');
+    expect(mocks.savePrivate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stackId: mocks.activity.resourceId,
+        data: { stackSource: 'Host', platformId: 'platform', activityId: mocks.activity.id, path: undefined },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '.env' }));
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('VERSION=1');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('VERSION=2');
+    expect(screen.queryByText('Host files saved')).toBeNull();
+  });
+
+  it.each(['WebEditor', 'Git', 'Host'])('separates changed %s files from actual settings', async (source) => {
+    const file =
+      source === 'WebEditor' ? { path: 'compose.yml', role: 'compose' } : { path: '.env', role: 'environment' };
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ ...file, changed: true, original: '# first', content: '# second' }],
+    });
+    stackUpdate(
+      source,
+      { fileSetId: 'old', updateBehavior: 'Disabled' },
+      { fileSetId: 'new', updateBehavior: 'Notify' },
+      '',
+      source === 'Host' ? { saved: 1, hasDiff: true } : undefined,
+      source !== 'Host',
+    );
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('# first');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('# second');
+    expect(mocks.savePrivate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { stackSource: source, platformId: 'platform', activityId: mocks.activity.id, path: undefined },
+      }),
+    );
+    expect(screen.getByRole('button', { name: 'Configuration' })).toHaveTextContent('Changed');
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('Notify');
+    expect(screen.getByTestId('monaco-diff')).not.toHaveTextContent(/fileSetId|hasFileChanges|# second/);
+    fireEvent.click(screen.getByRole('button', { name: file.path }));
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('# first');
+  });
+
+  it('keeps a failed settings update visible alongside saved Host files', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'compose.yaml', role: 'compose', changed: true, original: '# first', content: '# second' }],
+    });
+    stackUpdate('Host', {}, {}, '', { saved: 1, hasDiff: true, settingsFailed: true });
+    expect(await screen.findByTestId('diff-modified')).toHaveTextContent('# second');
+    expect(screen.getByText('Not saved')).toBeVisible();
+  });
+
+  it('shows only a file tab for a config deletion and preserves an empty file', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'app.json', role: 'config', changed: true, original: '{}', content: null }],
+    });
+    stackUpdate('WebEditor', { fileSetId: 'old' }, {}, '', undefined, true);
+    expect(await screen.findByTestId('diff-original')).toHaveTextContent('{}');
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('""');
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+  });
+
+  it('still shows settings when private changes cannot be opened', async () => {
+    mocks.savePrivate.mockResolvedValue({ data: [] });
+    stackUpdate('Git', { fileSetId: 'old' }, { fileSetId: 'new' }, 'changed settings', undefined, true);
+    expect(await screen.findByText('Private file changes are unavailable.')).toBeVisible();
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('changed settings');
+    expect(screen.queryByRole('group', { name: 'Project files' })).toBeNull();
+  });
+
+  it('keeps the count when access to private file changes is denied', async () => {
+    mocks.savePrivate.mockRejectedValue(new Error('Forbidden'));
+    stackUpdate('Host', {}, {}, '', { saved: 1, hasDiff: true });
+    expect(await screen.findByText('Host files saved')).toBeVisible();
+    expect(screen.queryByTestId('monaco-diff')).toBeNull();
+  });
+
+  it('shows Host file save counts without an empty settings diff', () => {
+    stackUpdate('Host', {}, {}, '', { saved: 2, unsaved: 1, uncertain: 3 });
+    expect(screen.getByText('Host files saved')).toBeVisible();
+    expect(screen.getByText('2')).toBeVisible();
+    expect(screen.getByText('Unsaved')).toBeVisible();
+    expect(screen.getByText('Unconfirmed')).toBeVisible();
+    expect(screen.queryByTestId('monaco-diff')).toBeNull();
+  });
+
+  it('shows changed settings when the saved Host file was already identical', () => {
+    stackUpdate('Host', {}, {}, 'Changed description', { saved: 1, hasDiff: false });
+    expect(screen.getByText('Host files saved')).toBeVisible();
+    expect(screen.getByTestId('diff-modified')).toHaveTextContent('Changed description');
+    expect(mocks.savePrivate).not.toHaveBeenCalled();
+  });
 
   it('explains a Host event without recorded differences', () => {
     stackUpdate('Host', {}, {});

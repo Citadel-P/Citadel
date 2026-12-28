@@ -342,7 +342,14 @@ export function BackupRunSheet({
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading run details and logs...</p>
         ) : hasLogs ? (
-          !onlyFailure && <TechnicalLogs logs={logs} live={live} enableSearch={enableLogSearch} />
+          !onlyFailure && (
+            <TechnicalLogs
+              logs={logs}
+              live={live}
+              enableSearch={enableLogSearch}
+              failed={!!failure && (elapsedMs != null || followingRun != null)}
+            />
+          )
         ) : (
           !unavailable &&
           !live && (

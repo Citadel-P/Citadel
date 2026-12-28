@@ -173,6 +173,14 @@ class CanonicalConfigurationComposeTests(unittest.TestCase):
                                      [("127.0.0.1", str(port), 8000)])
                     settings = server["environment"]
                     self.assertEqual(settings["CITADEL_UPDATE_STATE_DIRECTORY"], "/var/lib/citadel-updates")
+                    roots = json.loads(settings["CITADEL_STACK_HOST_ROOTS"])
+                    self.assertEqual(roots, [dict(id="default", hostPath="/srv/citadel/stacks",
+                                                  executorPath="/mnt/stack-roots/default", access="readWrite")])
+                    mounts = {v["target"]: v for v in server["volumes"]}
+                    self.assertTrue(mounts["/host"]["read_only"])
+                    writable = mounts[roots[0]["executorPath"]]
+                    self.assertEqual(writable["source"], roots[0]["hostPath"])
+                    self.assertFalse(writable.get("read_only", False))
                     state_mount = [v for v in server["volumes"] if v["target"] == "/var/lib/citadel-updates"]
                     self.assertEqual(len(state_mount), 1)
                     self.assertEqual(state_mount[0]["source"], str(root / ".citadel-updates"))
@@ -210,17 +218,27 @@ class CanonicalConfigurationComposeTests(unittest.TestCase):
     def test_development_mount_source_is_separate_from_container_socket(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for file in (".devcontainer/compose.yaml", ".devcontainer/compose.wsl.yaml", "deploy/compose.development.yml"):
+            base = [".devcontainer/compose.yaml", ".devcontainer/compose.wsl.yaml", "deploy/compose.development.yml"]
+            overlay = "deploy/compose.development-stacks.yml"
+            for file in [*base, overlay]:
                 (root / file).parent.mkdir(parents=True, exist_ok=True)
                 (root / file).write_text((ROOT / file).read_text())
             env = self.configuration(root) + (
                 "CITADEL_DEV_UID=1000\nCITADEL_DEV_GID=1000\nCITADEL_DEV_DOCKER_GID=999\n"
                 "CITADEL_DEV_DOCKER_SOCKET=/tmp/custom host/docker.sock\n"
+                "CITADEL_DEV_STACK_DIR=/tmp/host projects\n"
+                "CITADEL_STACK_HOST_ROOTS=[]\n"
                 "CITADEL_DOCKER_SOCKET=/tmp/native.sock\nCITADEL_DATA_ROOT=/tmp/citadel-data\n"
                 "CITADEL_VERSION=fixture\nCITADEL_INFORMATIONAL_VERSION=fixture+sha\n")
             (root / "fixture.env").write_text(env)
             (root / "deploy/.env.development").write_text(env)
-            server = self.render(root, [".devcontainer/compose.yaml", ".devcontainer/compose.wsl.yaml", "deploy/compose.development.yml"])["services"]["core"]
+            disabled = self.render(root, base)["services"]["core"]
+            self.assertEqual(disabled["environment"]["CITADEL_STACK_HOST_ROOTS"], "[]")
+            self.assertFalse(any(v["target"] == "/mnt/stack-roots/default" for v in disabled["volumes"]))
+            roots = [dict(id="default", hostPath="/tmp/host projects",
+                          executorPath="/mnt/stack-roots/default", access="readWrite")]
+            server = self.render(root, [*base, overlay],
+                                 {"CITADEL_STACK_HOST_ROOTS": json.dumps(roots)})["services"]["core"]
             self.assertEqual(server["build"]["target"], "runtime-base")
             self.assertEqual(server["build"]["args"]["CITADEL_CACHE_PREFIX"], "citadel-dev")
             self.assertEqual(server["build"]["args"]["VERSION"], "fixture")
@@ -238,6 +256,10 @@ class CanonicalConfigurationComposeTests(unittest.TestCase):
             self.assertEqual(server["environment"]["DOCKER_HOST"], "unix:///var/run/docker.sock")
             socket = next(v for v in server["volumes"] if v["target"] == "/var/run/docker.sock")
             self.assertEqual(socket["source"], "/tmp/custom host/docker.sock")
+            stacks = next(v for v in server["volumes"] if v["target"] == "/mnt/stack-roots/default")
+            self.assertEqual(stacks["source"], "/tmp/host projects")
+            self.assertFalse(stacks.get("read_only", False))
+            self.assertEqual(json.loads(server["environment"]["CITADEL_STACK_HOST_ROOTS"]), roots)
             self.assertEqual({int(p["published"]): p["target"] for p in server["ports"]}, {18443: 8443, 18444: 8444})
             self.assertEqual(server["environment"]["CITADEL_STATIC_ROOT"], "/custom/frontend")
 

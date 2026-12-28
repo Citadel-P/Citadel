@@ -35,7 +35,7 @@ export function TaskProgress({ label, percent, children }: { label: string; perc
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        className="task-progress-track relative h-2.5 overflow-hidden rounded-full text-status-info">
+        className="task-progress-track relative h-1.5 overflow-hidden rounded-full text-status-info">
         {percent == null ? (
           <div className="task-progress-activity h-full" />
         ) : (
@@ -54,19 +54,23 @@ export function TechnicalLogs({
   logs,
   live,
   enableSearch = false,
+  failed = false,
 }: {
   logs: string | LogEntry[];
   live: boolean;
   enableSearch?: boolean;
+  failed?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  // A failure opens the diagnostics once. The user can collapse them again.
+  const [toggle, setToggle] = useState<{ failed: boolean; open: boolean }>();
+  const open = toggle?.failed === failed ? toggle.open : failed;
   return (
     <section className="overflow-hidden rounded-lg border bg-background">
       <button
         type="button"
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-4 py-3 text-sm font-medium hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        onClick={() => setOpen(!open)}>
+        onClick={() => setToggle({ failed, open: !open })}>
         <SquareTerminal aria-hidden className="size-4 text-muted-foreground" />
         Technical logs
         <ChevronDown

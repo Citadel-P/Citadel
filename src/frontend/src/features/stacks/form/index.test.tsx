@@ -26,6 +26,7 @@ import { ResourceDetailHeader } from '@/components/custom/resource-detail-header
 import { renderCitadel } from '@/test/render-citadel';
 import { fireEvent, screen } from '@testing-library/react';
 import { StackFormComponents } from '.';
+import { StackGroupActions } from '../actions';
 
 const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(() => ({
   useReadMock: vi.fn(
@@ -173,6 +174,52 @@ describe('Stack subheader', () => {
       expect(button('Redeploy')).toBeEnabled();
     },
   );
+
+  it.each([StackSource.Host, StackSource.Git, StackSource.WebEditor])(
+    'separates Write, Execute and Apply for %s actions',
+    (stackSource) => {
+      const { ActionButtons } = StackFormComponents.EditForm!.Header;
+      const actions = (status: StackReleaseStatus, canExecute: boolean, canApply = false) => (
+        <ActionButtons
+          resource={{
+            ...stack(PlatformType.Docker),
+            stackSource,
+            status,
+            platformId: 'platform',
+            capabilities: { canRead: true, canWrite: true, canExecute, canApply } as StackView['capabilities'],
+          }}
+        />
+      );
+      const { rerender } = renderCitadel(actions(StackReleaseStatus.Healthy, false));
+      const button = (name: string) => screen.getByRole('button', { name });
+      expect(button('Redeploy')).toBeDisabled();
+      expect(button('Stop')).toBeDisabled();
+      expect(button('Pause')).toBeDisabled();
+      rerender(actions(StackReleaseStatus.Stopped, false));
+      expect(button('Start')).toBeDisabled();
+      rerender(actions(StackReleaseStatus.Paused, false));
+      expect(button('Resume')).toBeDisabled();
+      rerender(actions(StackReleaseStatus.Healthy, true));
+      expect(button('Stop')).toBeEnabled();
+      expect(button('Pause')).toBeEnabled();
+      expect(button('Redeploy')).toBeDisabled();
+      rerender(actions(StackReleaseStatus.Healthy, true, true));
+      expect(button('Redeploy')).toBeEnabled();
+    },
+  );
+
+  it('requires Execute on every selected Stack for bulk controls', () => {
+    const resource = (canExecute: boolean) => ({
+      ...stack(PlatformType.Docker),
+      id: canExecute ? 'executor' : 'writer',
+      capabilities: { canWrite: true, canExecute } as StackView['capabilities'],
+    });
+    const selections = [resource(true), resource(false)];
+    const { rerender } = renderCitadel(<StackGroupActions.stop resources={selections} />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+    rerender(<StackGroupActions.stop resources={[selections[0]]} />);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
 
   it('compares the deployed source commit and emphasizes Redeploy for an available Git update', () => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;

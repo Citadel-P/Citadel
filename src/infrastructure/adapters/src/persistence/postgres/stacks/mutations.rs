@@ -168,6 +168,27 @@ impl PostgresStackRepository {
         spec: &'a StackSpec,
     ) -> BoxFuture<'a, Result<AuthorizedResource<citadel_stacks::Stack>, StackError>> {
         Box::pin(async move {
+            let update = self
+                .stage_update(caller, administrator, id, expected_row_version, input, spec)
+                .await?;
+            update
+                .commit(self, caller.actor(), ActivityStatus::Success)
+                .await?;
+            self.get_authorized_impl(caller.actor(), administrator, id)
+                .await
+        })
+    }
+
+    pub(super) fn stage_update<'a>(
+        &'a self,
+        caller: citadel_stacks::StackCaller,
+        administrator: bool,
+        id: Uuid,
+        expected_row_version: i64,
+        input: &'a UpdateStack,
+        spec: &'a StackSpec,
+    ) -> BoxFuture<'a, Result<PendingStackUpdate, StackError>> {
+        Box::pin(async move {
             let actor = caller.actor();
             let mut tx = self.pool.begin().await.map_err(storage)?;
             ensure_access(
@@ -364,6 +385,15 @@ impl PostgresStackRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;
+            let changes = self
+                .compare_inputs(
+                    &mut tx,
+                    id,
+                    Some((&old_spec).into()),
+                    (&*spec).into(),
+                    files::InputComparison::Save,
+                )
+                .await?;
             if let Some(old) = old_spec.common().file_set_id
                 && Some(old) != spec.common().file_set_id
             {
@@ -385,7 +415,7 @@ impl PostgresStackRepository {
                 ActorId::new(row.try_get("createdbyactorid").map_err(storage)?),
                 &version,
             );
-            let new_snapshot = stack_snapshot(
+            let mut new_snapshot = stack_snapshot(
                 id,
                 next_name,
                 next_description,
@@ -396,21 +426,27 @@ impl PostgresStackRepository {
                 actor,
                 &version,
             );
-            insert_stack_activity(
-                &mut tx,
-                id,
-                next_name,
-                new_platform,
-                actor,
-                ActivityEventInfo::StackUpdated {
-                    old_stack: old_snapshot,
-                    new_stack: new_snapshot,
-                },
-                ActivityStatus::Success,
-            )
-            .await?;
-            tx.commit().await.map_err(storage)?;
-            self.get_authorized_impl(actor, administrator, id).await
+            let release = new_snapshot
+                .stack_release
+                .as_mut()
+                .ok_or(StackError::NotFound)?;
+            if !changes.is_empty() {
+                release["HasFileChanges"] = json!(true);
+            }
+            // Interpolation, bindings or ordering can change without a text diff.
+            // Keep private names, binding details and revision IDs out of the feed.
+            if old_spec.common().file_set_id != spec.common().file_set_id
+                && changes.iter().all(|file| file.role == "compose")
+            {
+                release["AttachmentSettingsChanged"] = json!(true);
+            }
+            Ok(PendingStackUpdate {
+                tx,
+                platform: new_platform,
+                old_stack: old_snapshot,
+                new_stack: new_snapshot,
+                changes,
+            })
         })
     }
 }
@@ -643,8 +679,10 @@ impl PostgresStackRepository {
             let drift_policy = StackDriftPolicy::default();
             let selected = &input.spec;
             if matches!(selected, StackSpec::Host { .. }) {
-                if !administrator
-                    || platform_kind != citadel_platforms::PlatformKind::Docker
+                if !administrator {
+                    ensure_host_files(&mut tx, actor, input.platform_id, None).await?;
+                }
+                if platform_kind != citadel_platforms::PlatformKind::Docker
                     || selected.common().project_name.as_ref() != Some(&claim.project_name)
                 {
                     return Err(StackError::Forbidden);
@@ -697,18 +735,21 @@ impl PostgresStackRepository {
                 actor,
                 "1",
             );
-            insert_stack_activity(
+            insert_snapshot_activity(
                 &mut tx,
-                id,
-                &input.name,
+                self.protector.as_deref(),
                 input.platform_id,
                 actor,
-                ActivityEventInfo::StackImported {
-                    stack: snapshot,
+                snapshot,
+                &input.spec,
+                None,
+                &[],
+                ActivityStatus::Information,
+                |stack| ActivityEventInfo::StackImported {
+                    stack,
                     project_name: claim.project_name.clone(),
                     service_names: claim.service_names.clone(),
                 },
-                ActivityStatus::Information,
             )
             .await?;
             tx.commit().await.map_err(storage)?;
@@ -877,35 +918,7 @@ pub(super) fn stack_snapshot(
     actor: ActorId,
     version: &str,
 ) -> StackActivitySnapshot {
-    let saved = if let StackSpec::Host {
-        common,
-        update_behavior,
-        ..
-    } = spec
-    {
-        // Activity readers may not have access to Host files. Keep paths, file
-        // contents, deployment commands and live observations out of the audit log.
-        let bindings: Vec<_> = common
-            .build_image_bindings
-            .iter()
-            .map(|binding| {
-                json!({
-                    "ServiceName": binding.service_name,
-                    "BuildProjectId": binding.build_project_id,
-                    "RedeployOnBuild": binding.redeploy_on_build,
-                })
-            })
-            .collect();
-        json!({
-            "$type": "Host",
-            "RegistryId": common.registry_id,
-            "UpdateBehavior": update_behavior,
-            "DestroyBeforeDeploy": common.destroy_before_deploy,
-            "BuildImageBindings": bindings,
-        })
-    } else {
-        spec.to_storage_value().unwrap_or_else(|_| json!({}))
-    };
+    let saved = activity_spec(spec);
     StackActivitySnapshot {
         id,
         name: name.to_owned(),
@@ -947,13 +960,12 @@ pub(super) async fn copy_duplicate(
     Ok(())
 }
 
-/// Shared atomic creation used by ordinary creates and copy finalization.
-pub(crate) async fn create_in_transaction(
-    key: Protector<'_>,
+// Check the same constraints before publishing host files and inside the
+// transaction that creates the Stack. No transaction spans executor I/O.
+pub(super) async fn validate_creation(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
     administrator: bool,
-    id: Uuid,
     input: &CreateStack,
 ) -> Result<(), StackError> {
     let platform_kind = ensure_platform(tx, actor, administrator, input.platform_id).await?;
@@ -963,16 +975,34 @@ pub(crate) async fn create_in_transaction(
     lock_name(tx, &input.name).await?;
     ensure_name_available(tx, &input.name, None).await?;
     validate_tags(tx, &input.tag_ids).await?;
-    let release_id = Uuid::now_v7();
-    let now = Utc::now();
     let selected = &input.spec;
     if matches!(selected, StackSpec::Host { .. }) {
-        if !administrator
-            || platform_kind != citadel_platforms::PlatformKind::Docker
+        if !administrator {
+            ensure_host_files(tx, actor, input.platform_id, None).await?;
+        }
+        if platform_kind != citadel_platforms::PlatformKind::Docker
             || input.duplicate_source.is_some()
         {
             return Err(StackError::Forbidden);
         }
+    }
+    Ok(())
+}
+
+/// Shared atomic creation used by ordinary creates and copy finalization.
+pub(crate) async fn create_in_transaction(
+    key: Protector<'_>,
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    administrator: bool,
+    id: Uuid,
+    input: &CreateStack,
+) -> Result<(), StackError> {
+    validate_creation(tx, actor, administrator, input).await?;
+    let release_id = Uuid::now_v7();
+    let now = Utc::now();
+    let selected = &input.spec;
+    if matches!(selected, StackSpec::Host { .. }) {
         host::save(tx, key, id, actor, selected).await?;
     }
     let spec = seal_spec(key, selected.to_storage_value()?).map_err(storage)?;
@@ -1005,15 +1035,17 @@ pub(crate) async fn create_in_transaction(
         actor,
         "1",
     );
-    let info = duplicate_activity_info(input, snapshot)?;
-    insert_stack_activity(
+    insert_snapshot_activity(
         tx,
-        id,
-        &input.name,
+        key,
         input.platform_id,
         actor,
-        info,
+        snapshot,
+        &input.spec,
+        None,
+        &[],
         ActivityStatus::Information,
+        |stack| duplicate_activity_info(input, stack),
     )
     .await?;
     Ok(())
@@ -1039,4 +1071,44 @@ pub(super) async fn ensure_project_identity(
         return Err(StackError::ProjectIdentityChanged);
     }
     Ok(())
+}
+
+pub(super) fn activity_spec(spec: &StackSpec) -> Value {
+    let mut saved = if let StackSpec::Host {
+        common,
+        update_behavior,
+        ..
+    } = spec
+    {
+        // Activity readers may not have access to Host files. Keep paths, file
+        // contents, deployment commands and live observations out of the audit log.
+        let bindings: Vec<_> = common
+            .build_image_bindings
+            .iter()
+            .map(|binding| {
+                json!({
+                    "ServiceName": binding.service_name,
+                    "BuildProjectId": binding.build_project_id,
+                    "RedeployOnBuild": binding.redeploy_on_build,
+                })
+            })
+            .collect();
+        json!({
+            "$type": "Host",
+            "RegistryId": common.registry_id,
+            "UpdateBehavior": update_behavior,
+            "DestroyBeforeDeploy": common.destroy_before_deploy,
+            "BuildImageBindings": bindings,
+        })
+    } else {
+        spec.to_storage_value().unwrap_or_else(|_| json!({}))
+    };
+    if let Some(fields) = saved.as_object_mut() {
+        fields.remove("ComposeFile");
+        fields.remove("FileSetId");
+        if let Some(webhook) = fields.get_mut("Webhook").and_then(Value::as_object_mut) {
+            webhook.remove("Secret");
+        }
+    }
+    saved
 }

@@ -18,6 +18,7 @@ const capabilities = {
   canWrite: false,
   canExecute: false,
   canManageNodeAgents: false,
+  canManageHostStackFiles: false,
   canOpenTerminal: false,
   canPull: false,
   canViewLogs: false,

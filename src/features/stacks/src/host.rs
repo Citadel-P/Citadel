@@ -1,4 +1,5 @@
 //! Host selections are project scoped. Original text never enters the public spec.
+use crate::files::{FileComparison, select_file};
 use crate::{StackApplySource, StackError, StackSourceFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -158,12 +159,18 @@ pub struct HostSnapshot {
     pub projects: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discovery_configured: Option<bool>,
+    /// Only Inspect can offer a new project. Creation rechecks the target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_project: bool,
     #[serde(default)]
     pub saved: Vec<String>,
+    /// Private pre-write bytes for confirmed edits only. Consumed by Core's audit write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub save_originals: Vec<HostFile>,
     #[serde(default)]
     pub uncertain: Vec<String>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct HostEdit {
     pub path: String,
     pub revision: String,
@@ -174,6 +181,17 @@ pub enum HostRequest {
     Discover,
     Hint {
         project: String,
+        restricted: bool,
+    },
+    Inspect {
+        directory: String,
+        restricted: bool,
+    },
+    Create {
+        host: HostSelection,
+        project: String,
+        target: String,
+        edits: Vec<HostEdit>,
     },
     /// Read for an open Stack. Unchanged inputs need only a target and revision.
     Check {
@@ -183,6 +201,7 @@ pub enum HostRequest {
         known_revision: String,
     },
     Read {
+        restricted: bool,
         #[serde(default)]
         preview_path: Option<String>,
         host: HostSelection,
@@ -190,6 +209,7 @@ pub enum HostRequest {
         approved: Option<Vec<(String, String)>>,
     },
     Save {
+        restricted: bool,
         host: HostSelection,
         project: String,
         target: String,
@@ -257,6 +277,16 @@ impl HostSnapshot {
 }
 
 impl HostSnapshot {
+    /// Save replies already carry the full pre-write text. Use only digests
+    /// for the post-write comparison so two projects never share one Agent frame.
+    pub fn compact_for_comparison(&mut self) {
+        for file in &mut self.files {
+            if let Some(text) = &mut file.content {
+                *text = crate::compose_digest(std::slice::from_ref(text));
+            }
+        }
+    }
+
     pub fn changed_files(&self, before: &Self) -> Vec<String> {
         let mut paths = BTreeSet::new();
         for (a, b) in [(&self.files, &before.files), (&before.files, &self.files)] {
@@ -328,7 +358,15 @@ impl crate::StackSpec {
         Ok(())
     }
 }
+pub struct HostSettingsUpdate {
+    pub caller: crate::StackCaller,
+    pub administrator: bool,
+    pub patch: crate::UpdateStack,
+    pub spec: crate::StackSpec,
+}
+
 pub struct HostQuery {
+    pub settings: Option<(crate::StackCaller, crate::UpdateStack)>,
     pub stack: Option<uuid::Uuid>,
     pub selection: Option<HostSelection>,
     pub project: String,
@@ -339,6 +377,7 @@ pub struct HostQuery {
 }
 #[derive(Default)]
 pub struct HostReview {
+    pub settings_error: Option<StackError>,
     pub disk: HostSnapshot,
     pub changed: Vec<String>,
     pub original: Option<String>,
@@ -353,12 +392,35 @@ pub struct ReleaseFilesQuery {
     pub path: Option<String>,
 }
 
-pub struct ReleaseFile {
-    pub path: String,
-    pub role: String,
-    pub changed: bool,
-    pub original: Option<String>,
-    pub content: Option<String>,
+/// Only confirmed replacements have a before/after pair. A subsequent read
+/// could already include a different writer's changes.
+pub fn saved_files(disk: &HostSnapshot, edits: &[HostEdit]) -> Vec<FileComparison> {
+    let mut files: Vec<_> = disk
+        .save_originals
+        .iter()
+        .filter_map(|prior| {
+            let edit = edits
+                .iter()
+                .find(|e| e.path == prior.path && e.revision == prior.revision)?;
+            if !prior.writable
+                || !matches!(prior.role.as_str(), "compose" | "project" | "env_file")
+                || !disk.saved.contains(&prior.path)
+                || disk.uncertain.contains(&prior.path)
+                || prior.content.as_ref().is_none_or(|t| t == &edit.content)
+            {
+                return None;
+            }
+            Some(FileComparison {
+                path: prior.path.clone(),
+                role: prior.role.clone(),
+                changed: true,
+                original: prior.content.clone(),
+                content: Some(edit.content.clone()),
+            })
+        })
+        .collect();
+    files.sort_by_key(|file| file.role != "compose");
+    files
 }
 
 /// Compare only stored inputs. Never open a bind source or return a secret mount.
@@ -366,7 +428,12 @@ pub fn release_files(
     base: Option<HostSnapshot>,
     release: HostSnapshot,
     path: Option<&str>,
-) -> Result<Vec<ReleaseFile>, StackError> {
+) -> Result<Vec<FileComparison>, StackError> {
+    let comparing = base.is_some();
+    select_file(snapshot_files(base, release), path, comparing)
+}
+
+pub fn snapshot_files(base: Option<HostSnapshot>, release: HostSnapshot) -> Vec<FileComparison> {
     let comparing = base.is_some();
     let mut files = std::collections::BTreeMap::new();
     let mut excluded = BTreeSet::new();
@@ -383,7 +450,7 @@ pub fn release_files(
             let Some(text) = file.content else { continue };
             let entry = files
                 .entry(file.path.clone())
-                .or_insert_with(|| ReleaseFile {
+                .or_insert_with(|| FileComparison {
                     path: file.path,
                     role: file.role,
                     changed: false,
@@ -403,22 +470,7 @@ pub fn release_files(
         .filter(|f| !excluded.contains(&f.path))
         .collect();
     files.sort_by_key(|f| f.role != "compose");
-    // Disclose one file at a time, starting with the first change.
-    let selected = match path {
-        Some(path) => files
-            .iter()
-            .position(|f| f.path == path)
-            .ok_or(StackError::NotFound)?,
-        None if comparing => files.iter().position(|f| f.changed).unwrap_or(files.len()),
-        None => 0,
-    };
-    for (index, file) in files.iter_mut().enumerate() {
-        if index != selected {
-            file.original = None;
-            file.content = None;
-        }
-    }
-    Ok(files)
+    files
 }
 
 #[cfg(test)]

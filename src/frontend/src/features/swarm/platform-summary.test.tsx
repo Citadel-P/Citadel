@@ -457,6 +457,7 @@ function emptyInventory(): SwarmInventoryUpdate {
         canOpenTerminal: false,
         canPull: false,
         canManageNodeAgents: false,
+        canManageHostStackFiles: false,
       },
     },
     services: {
@@ -470,6 +471,7 @@ function emptyInventory(): SwarmInventoryUpdate {
         canOpenTerminal: false,
         canPull: false,
         canManageNodeAgents: false,
+        canManageHostStackFiles: false,
       },
     },
     tasks: {
@@ -483,6 +485,7 @@ function emptyInventory(): SwarmInventoryUpdate {
         canOpenTerminal: false,
         canPull: false,
         canManageNodeAgents: false,
+        canManageHostStackFiles: false,
       },
     },
     networks: {
@@ -496,6 +499,7 @@ function emptyInventory(): SwarmInventoryUpdate {
         canOpenTerminal: false,
         canPull: false,
         canManageNodeAgents: false,
+        canManageHostStackFiles: false,
       },
     },
     secrets: {
@@ -509,6 +513,7 @@ function emptyInventory(): SwarmInventoryUpdate {
         canOpenTerminal: false,
         canPull: false,
         canManageNodeAgents: false,
+        canManageHostStackFiles: false,
       },
     },
     configs: {
@@ -522,6 +527,7 @@ function emptyInventory(): SwarmInventoryUpdate {
         canOpenTerminal: false,
         canPull: false,
         canManageNodeAgents: false,
+        canManageHostStackFiles: false,
       },
     },
   };
@@ -562,6 +568,7 @@ function overview() {
       canOpenTerminal: false,
       canPull: false,
       canManageNodeAgents: false,
+      canManageHostStackFiles: false,
     },
     message: null,
     isStale: false,

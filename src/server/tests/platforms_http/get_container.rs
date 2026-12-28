@@ -27,7 +27,7 @@ async fn get_container_ports_the_complete_dotnet_summary_snapshot_without_deploy
             "createdByActorId":Uuid::nil(),"status":"Created","controlState":"Idle","platformStatus":"Offline",
             "autoUpdateState":{"lastCheckedAt":"0001-01-01T00:00:00Z","status":"Unknown"}},
         "capabilities":{"canViewLogs":true,"canInspect":true,"canOpenTerminal":true,"canPull":true,
-            "canManageNodeAgents":true,"canRead":true,"canWrite":true,"canExecute":true}
+            "canManageNodeAgents":true,"canManageHostStackFiles":true,"canRead":true,"canWrite":true,"canExecute":true}
     });
     for reference in [id.to_string(), docker_id.clone(), docker_id[..12].into()] {
         let response = send(

@@ -6767,6 +6767,17 @@
           "name": {
             "type": "string"
           },
+          "newHostFiles": {
+            "description": "Original Compose and environment files for a new Host project only.",
+            "items": {
+              "$ref": "#/components/schemas/NewHostFile",
+              "writeOnly": true
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "platformId": {
             "format": "uuid",
             "type": "string"
@@ -7702,6 +7713,7 @@
               "null"
             ]
           },
+          "previousSpec": {},
           "resourceBindings": {}
         },
         "type": "object"
@@ -12673,6 +12685,22 @@
         ],
         "type": "object"
       },
+      "NewHostFile": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "type": "object"
+      },
       "NewRegistry": {
         "additionalProperties": false,
         "properties": {
@@ -13595,6 +13623,9 @@
           "canInspect": {
             "type": "boolean"
           },
+          "canManageHostStackFiles": {
+            "type": "boolean"
+          },
           "canManageNodeAgents": {
             "type": "boolean"
           },
@@ -13622,7 +13653,8 @@
           "canInspect",
           "canOpenTerminal",
           "canPull",
-          "canManageNodeAgents"
+          "canManageNodeAgents",
+          "canManageHostStackFiles"
         ],
         "type": "object"
       },
@@ -17377,6 +17409,8 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "previousSpec": {},
+              "spec": {},
               "warnings": {
                 "items": {
                   "type": "string"
@@ -17484,6 +17518,7 @@
               "reason": {
                 "type": "string"
               },
+              "spec": {},
               "warnings": {
                 "items": {
                   "type": "string"

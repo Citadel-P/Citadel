@@ -13,10 +13,11 @@ import { scopedDraftKey } from '@/lib/form-drafts';
 import { ResourceFormActionContext } from '@/lib/context/resource-form';
 
 const live = { version: 12, loading: false, saving: false };
-const reader = { active: false, reveal: false, admin: true };
+const reader = { active: false, reveal: false, admin: true, host: false, createHost: false, shared: false };
 const savePrivate = vi.hoisted(() => vi.fn());
 const hostHint = vi.hoisted(() => vi.fn());
-const { createStack, validateImport, importProject } = vi.hoisted(() => ({
+const { createStack, updateStack, validateImport, importProject } = vi.hoisted(() => ({
+  updateStack: vi.fn(),
   createStack: vi.fn(),
   validateImport: vi.fn(),
   importProject: vi.fn(),
@@ -32,7 +33,9 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
           ? importProject
           : key === 'createStack'
             ? createStack
-            : vi.fn(),
+            : key === 'updateStack'
+              ? updateStack
+              : vi.fn(),
     savePrivate: (request: { data?: { action?: string } }) =>
       request.data?.action === 'Hint' ? hostHint(request) : savePrivate(request),
     isPending: false,
@@ -74,13 +77,29 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
               stackSource: 'Git',
               platformId: 'p',
               rowVersion: live.version,
-              spec: { $type: 'Git', gitRepoId: 'repo', branch: 'main', composePaths: ['compose.yaml'] },
+              spec: {
+                $type: 'Git',
+                gitRepoId: 'repo',
+                branch: 'main',
+                composePaths: ['compose.yaml'],
+                fileSetId: reader.reveal ? 'set' : undefined,
+              },
             },
           },
         };
       if (key === 'getStack')
         return {
-          data: { data: { status: 'Healthy', source: { gitRepositoryId: 'repo', resolvedCommitSha: 'b'.repeat(40) } } },
+          data: {
+            data: {
+              status: 'Healthy',
+              capabilities: {
+                canWriteFiles: true,
+                canViewResourceBindings: true,
+                canRevealPrivateEnvFiles: reader.reveal,
+              },
+              source: { gitRepositoryId: 'repo', resolvedCommitSha: 'b'.repeat(40) },
+            },
+          },
         };
     }
     if (key === 'getGitRepository') return { data: { data: { id: 'repo', name: 'demo-stacks' } } };
@@ -112,6 +131,7 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
               $type: 'Host',
               projectName: 'photos',
               revision: 'previous',
+              envFilePath: null,
               host: {
                 directory: '/opt/apps/photos',
                 composePaths: ['compose.yaml'],
@@ -125,7 +145,11 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
       };
     }
     const values: Record<string, unknown> = {
-      getCurrentProfile: { authorization: { isAdministrator: reader.admin } },
+      getCurrentProfile: {
+        authentication: { isSharedAccount: reader.shared },
+        authorization: { isAdministrator: reader.admin, canCreateHostStack: reader.admin || reader.createHost },
+      },
+      getPlatfom: { capabilities: { canManageHostStackFiles: reader.host } },
       getStackConfig: {
         id: 'existing',
         name: 'counter',
@@ -156,7 +180,12 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
       listPlatforms: {
         platforms: [
           { id: '019f0000-0000-7000-8000-000000000010', name: 'Production Swarm', type: PlatformType.DockerSwarm },
-          { id: '019f0000-0000-7000-8000-000000000011', name: 'Local Docker', type: PlatformType.Docker },
+          {
+            id: '019f0000-0000-7000-8000-000000000011',
+            name: 'Local Docker',
+            type: PlatformType.Docker,
+            capabilities: { canManageHostStackFiles: reader.host },
+          },
           {
             id: '019f0000-0000-7000-8000-000000000012',
             name: 'Windows Docker',
@@ -229,6 +258,10 @@ vi.mock('@/lib/monaco', () => ({
 vi.mock('monaco-editor', () => ({ MarkerSeverity: { Error: 8, Warning: 4 } }));
 
 beforeEach(() => {
+  reader.admin = true;
+  reader.host = false;
+  reader.createHost = false;
+  reader.shared = false;
   hostHint.mockResolvedValue({ data: { discoveryConfigured: false, projects: [] } });
 });
 
@@ -479,6 +512,90 @@ it('keeps an explicit empty file list when removing the last saved Stack file', 
   );
 });
 
+it.each(['existing', 'git'])('separates changed files from settings before saving %s', async (id) => {
+  reader.reveal = true;
+  try {
+    const original = {
+      path: 'saved.env',
+      kind: 'Environment',
+      project: false,
+      revision: 'saved',
+      content: 'APP=before',
+    };
+    const read = vi.fn().mockResolvedValue({ data: [original] });
+    const app = mountEdit(id);
+    app.apiClient.api.getStackFiles = read;
+    if (id === 'existing') {
+      fireEvent.change(screen.getByDisplayValue('services: {}'), { target: { value: 'services: {} # changed' } });
+      await app.user.click(screen.getByRole('button', { name: 'saved.env' }));
+    }
+    fireEvent.change(await screen.findByDisplayValue('APP=before'), { target: { value: 'APP=after' } });
+    const setting =
+      id === 'git'
+        ? screen.getByRole('textbox', { name: 'Pin Commit SHA' })
+        : screen.getByPlaceholderText('Default generated path');
+    const value = id === 'git' ? 'c'.repeat(40) : 'generated.env';
+    fireEvent.change(setting, { target: { value } });
+    read.mockClear();
+    await app.user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
+    const dialog = within(screen.getByRole('dialog'));
+    const tabs = within(dialog.getByRole('group', { name: 'Project files' }));
+    expect(tabs.getAllByRole('button')).toHaveLength(id === 'existing' ? 3 : 2);
+    if (id === 'existing') {
+      expect(JSON.parse(dialog.getByTestId('changes').textContent!)).toEqual({
+        original: 'services: {}',
+        modified: 'services: {} # changed',
+      });
+    }
+    expect(read).not.toHaveBeenCalled();
+    await app.user.click(tabs.getByRole('button', { name: 'saved.env' }));
+    expect(JSON.parse((await dialog.findByTestId('changes')).textContent!)).toEqual({
+      original: 'APP=before',
+      modified: 'APP=after',
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0][1]).toEqual({ revision: 'saved', download: false });
+    await app.user.click(tabs.getByRole('button', { name: 'Stack settings' }));
+    expect(dialog.getByTestId('changes')).toHaveTextContent(value);
+    expect(dialog.getByTestId('changes')).not.toHaveTextContent(/APP=|services:|composeFile|draftId/);
+    expect(JSON.stringify([app.queryClient.getQueriesData({}), localStorage, sessionStorage])).not.toContain('APP=');
+  } finally {
+    reader.reveal = false;
+  }
+});
+
+it('cancels a private preview on tab switch and rejects a different saved revision', async () => {
+  reader.reveal = true;
+  try {
+    const app = mountEdit();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [{ revision: 'saved', content: 'APP=before' }] })
+      .mockImplementationOnce(
+        (_id, _query, { signal }) =>
+          new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+      )
+      .mockResolvedValueOnce({ data: [{ revision: 'another', content: 'APP=wrong' }] });
+    app.apiClient.api.getStackFiles = read;
+    fireEvent.change(screen.getByDisplayValue('services: {}'), { target: { value: 'services: {} # changed' } });
+    await app.user.click(screen.getByRole('button', { name: 'saved.env' }));
+    fireEvent.change(await screen.findByDisplayValue('APP=before'), { target: { value: 'APP=after' } });
+    await app.user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryByRole('button', { name: 'Stack settings' })).toBeNull();
+    await app.user.click(dialog.getByRole('button', { name: 'saved.env' }));
+    expect(dialog.getByRole('status')).toHaveTextContent('Loading changes');
+    await app.user.click(dialog.getByRole('button', { name: 'compose.yml' }));
+    expect(read.mock.calls[1][2].signal.aborted).toBe(true);
+    expect(dialog.getByTestId('changes')).toHaveTextContent('# changed');
+    await app.user.click(dialog.getByRole('button', { name: 'saved.env' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('revision is unavailable');
+    expect(dialog.queryByTestId('changes')).toBeNull();
+  } finally {
+    reader.reveal = false;
+  }
+});
+
 it('previews and restores file-only Stack edits, then discards them with the form', async () => {
   const first = mountEdit();
   const button = (name: string) => screen.getByRole('button', { name });
@@ -493,9 +610,17 @@ it('previews and restores file-only Stack edits, then discards them with the for
   fireEvent.change(editor(), { target: { value: 'ARBITRARY=private-sentinel' } });
   await screen.findByText(/Private edits are encrypted/);
   await first.user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
-  const preview = JSON.parse(screen.getByTestId('changes').textContent!);
-  expect(preview.original.files).toMatchObject([{ path: 'saved.env', revision: 'saved' }]);
-  expect(preview.modified.files).toMatchObject([{ path: 'saved.env' }, { path: 'app.json', content: '{"port":8080}' }]);
+  const dialog = within(screen.getByRole('dialog'));
+  await first.user.click(dialog.getByRole('button', { name: 'saved.env' }));
+  expect(dialog.getByText(/permission to reveal/)).toBeVisible();
+  expect(dialog.queryByTestId('changes')).toBeNull();
+  await first.user.click(dialog.getByRole('button', { name: 'app.json' }));
+  expect(JSON.parse(dialog.getByTestId('changes').textContent!)).toEqual({ original: '', modified: '{"port":8080}' });
+  await first.user.click(dialog.getByRole('button', { name: 'Stack settings' }));
+  const preview = JSON.parse(dialog.getByTestId('changes').textContent!);
+  expect(preview.original.files).toMatchObject([{ path: 'saved.env' }]);
+  expect(preview.modified.files).toMatchObject([{ path: 'saved.env' }, { path: 'app.json' }]);
+  expect(JSON.stringify(preview)).not.toMatch(/8080|composeFile|revision/);
   expect(JSON.stringify(preview)).not.toContain('private-sentinel');
   expect(JSON.stringify(preview)).not.toContain('draftId');
   expect(JSON.stringify(localStorage)).not.toContain('private-sentinel');
@@ -902,7 +1027,7 @@ it.each(['running', 'stopped'])('offers Import Stack as the primary action for %
     );
   const path = '/opt/stacks/photos/compose.yaml';
   const first = mount();
-  const file = () => screen.getByRole('textbox', { name: 'Compose file on host' });
+  const file = () => screen.getByRole('textbox', { name: 'Project directory' });
   await first.user.click(screen.getByRole('combobox', { name: 'Platform' }));
   await first.user.click(screen.getByRole('option', { name: /Local Docker/ }));
   await first.user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
@@ -926,7 +1051,7 @@ it.each(['running', 'stopped'])('offers Import Stack as the primary action for %
     savePrivate
       .mockResolvedValueOnce({ data: preview })
       .mockResolvedValueOnce({ data: { ...preview, files: [{ ...preview.files[0], content: text }] } });
-    await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+    await user.click(screen.getByRole('button', { name: 'Load' }));
     expect(await screen.findByDisplayValue(text)).toHaveAttribute('readonly');
   };
   const sidebar = within(screen.getByRole('complementary'));
@@ -948,7 +1073,7 @@ it.each(['running', 'stopped'])('offers Import Stack as the primary action for %
   expect(screen.queryByRole('button', { name: 'Import Stack' })).toBeNull();
   expect(screen.queryByText('Previous selection')).toBeNull();
   savePrivate.mockResolvedValueOnce({ data: { ...preview, existingStackId: 'managed' } });
-  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  await user.click(screen.getByRole('button', { name: 'Load' }));
   expect(await screen.findByRole('link', { name: 'Open existing Stack' })).toHaveAttribute(
     'href',
     '/stacks/edit/managed/',
@@ -1056,7 +1181,7 @@ it('browses only on request, then loads the selected Compose file and optional o
       });
     await user.click(await screen.findByRole('button', { name: label }));
     expect(await screen.findByDisplayValue(text)).toHaveAttribute('readonly');
-    expect(screen.getByRole('textbox', { name: 'Compose file on host' })).toHaveValue(path);
+    expect(screen.getByRole('textbox', { name: 'Project directory' })).toHaveValue(path);
     expect(savePrivate.mock.calls.map(([r]) => r.data.action)).toEqual(['Preview', 'Read']);
     expect(savePrivate.mock.calls[0][0].data.host.composePaths).toEqual(paths);
   }
@@ -1069,22 +1194,185 @@ it('distinguishes Host file errors from an empty discovery result', async () => 
   await user.click(screen.getByRole('option', { name: /Local Docker/ }));
   await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
   await user.click(screen.getByRole('option', { name: /Host files/ }));
-  const file = screen.getByRole('textbox', { name: 'Compose file on host' });
+  const file = screen.getByRole('textbox', { name: 'Project directory' });
   fireEvent.change(file, { target: { value: '/opt/stacks/photos' } });
   savePrivate.mockClear().mockResolvedValueOnce({ data: { projects: [] } });
   await user.click(screen.getByRole('button', { name: 'Browse projects' }));
   expect(await screen.findByText(/No projects found/)).toHaveClass('text-muted-foreground');
-  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('including the filename');
+  savePrivate.mockRejectedValueOnce(new Error('Directory is not empty'));
+  await user.click(screen.getByRole('button', { name: 'Load' }));
+  expect(savePrivate.mock.calls[1][0].data).toEqual({ action: 'Inspect', path: '/opt/stacks/photos' });
+  expect(await screen.findByRole('alert')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveClass('text-destructive');
   expect(screen.queryByText(/No projects found/)).toBeNull();
-  expect(savePrivate).toHaveBeenCalledTimes(1);
+  expect(savePrivate).toHaveBeenCalledTimes(2);
   fireEvent.change(file, { target: { value: '/opt/stacks/photos/compose.yml' } });
   expect(screen.queryByRole('alert')).toBeNull();
   savePrivate.mockRejectedValueOnce(new Error('Host unavailable'));
-  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  await user.click(screen.getByRole('button', { name: 'Load' }));
   expect(await screen.findByRole('alert')).toHaveClass('text-destructive');
-  expect(savePrivate).toHaveBeenCalledTimes(2);
+  expect(savePrivate).toHaveBeenCalledTimes(3);
+});
+
+async function delegatedHost(configured: boolean) {
+  reader.admin = false;
+  reader.host = true;
+  reader.createHost = true;
+  hostHint.mockResolvedValue({ data: { discoveryConfigured: configured, projects: [] } });
+  savePrivate.mockClear();
+  const view = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+  await view.user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await view.user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await view.user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await view.user.click(screen.getByRole('option', { name: /Host files/ }));
+  return {
+    ...view,
+    path: screen.getByRole('textbox', { name: 'Project directory' }),
+    load: screen.getByRole('button', { name: 'Load' }),
+  };
+}
+
+it.each([
+  [false, true],
+  [true, false],
+])('requires both Host permissions for selection (platform %s, creation %s)', async (platform, creation) => {
+  reader.admin = false;
+  reader.host = platform;
+  reader.createHost = creation;
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  expect(screen.getByRole('option', { name: /Host files/ })).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('lets a delegated user recheck Host directories after setup or a failed check', async () => {
+  const { path, load, user } = await delegatedHost(false);
+  expect(await screen.findByText(/No host directories are available/)).toBeVisible();
+  expect(path).toBeDisabled();
+  expect(load).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Browse projects' })).toBeNull();
+  hostHint.mockRejectedValueOnce(new Error('Host unavailable'));
+  await user.click(screen.getByRole('button', { name: 'Check again' }));
+  expect(await screen.findByRole('alert')).toHaveClass('text-destructive');
+  expect(path).toBeDisabled();
+  hostHint.mockResolvedValueOnce({ data: { discoveryConfigured: true, projects: [] } });
+  await user.click(screen.getByRole('button', { name: 'Check again' }));
+  expect(await screen.findByRole('button', { name: 'Browse projects' })).toBeEnabled();
+  expect(path).toBeEnabled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(savePrivate).not.toHaveBeenCalled();
+});
+
+it('keeps administrator path entry available when the directory check fails', async () => {
+  hostHint.mockRejectedValueOnce(new Error('Host unavailable'));
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Host files/ }));
+  expect(await screen.findByRole('button', { name: 'Check again' })).toBeEnabled();
+  const path = screen.getByRole('textbox', { name: 'Project directory' });
+  expect(path).toBeEnabled();
+  fireEvent.change(path, { target: { value: '/opt/apps/photos/compose.yaml' } });
+  expect(screen.getByRole('button', { name: 'Load' })).toBeEnabled();
+});
+
+it('loads the existing Compose file from a project directory before offering import', async () => {
+  const { path, load, user } = await delegatedHost(true);
+  const directory = '/opt/apps/photos';
+  const composePath = directory + '/docker-compose.yml';
+  const file = { path: 'docker-compose.yml', role: 'compose', present: true };
+  const preview = { project: 'photos', services: ['web'], containers: ['web'], revision: 'disk', files: [file] };
+  savePrivate
+    .mockResolvedValueOnce({ data: { composePath } })
+    .mockResolvedValueOnce({ data: preview })
+    .mockResolvedValueOnce({ data: { ...preview, files: [{ ...file, content: 'services: {} # existing' }] } });
+  fireEvent.change(path, { target: { value: directory } });
+  await user.click(load);
+  expect(await screen.findByDisplayValue('services: {} # existing')).toHaveAttribute('readonly');
+  expect(screen.getByText('Existing Compose project detected')).toBeVisible();
+  expect(screen.queryByText('Unsaved host files')).toBeNull();
+  expect(path).toHaveValue(composePath);
+  expect(savePrivate.mock.calls.map(([r]) => r.data.action)).toEqual(['Inspect', 'Preview', 'Read']);
+  expect(savePrivate.mock.calls[0][0].data).toEqual({ action: 'Inspect', path: directory });
+});
+
+it('discards Host edits only on confirmed directory changes and preserves shared settings', async () => {
+  const { path, load, user } = await delegatedHost(true);
+  savePrivate
+    .mockResolvedValueOnce({ data: { newProject: true } })
+    .mockResolvedValueOnce({ data: { newProject: true } });
+  fireEvent.change(path, { target: { value: '/opt/apps/first' } });
+  await user.click(load);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Generated env file path' }), {
+    target: { value: 'generated.env' },
+  });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Compose editor' }), {
+    target: { value: 'services: {} # first-private' },
+  });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    const change = screen.getByRole('button', { name: 'Change directory' });
+    await user.click(change);
+    expect(screen.getByDisplayValue('services: {} # first-private')).toBeVisible();
+    expect(path).toBeDisabled();
+    await user.click(change);
+    expect(screen.queryByDisplayValue('services: {} # first-private')).toBeNull();
+    expect(path).toBeEnabled();
+    fireEvent.change(path, { target: { value: '/opt/apps/second' } });
+    await user.click(screen.getByRole('button', { name: 'Load' }));
+    expect(screen.getByDisplayValue('second')).toBeVisible();
+    expect(screen.getByDisplayValue('generated.env')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+it('keeps new Host project bytes in memory and submits them only on private creation', async () => {
+  const { path, load, user } = await delegatedHost(true);
+  const directory = '/opt/apps/photos';
+  const compose = 'name: photo-gallery\nservices:\n  web: { image: nginx } # private-comment';
+  const env = 'MODE=private-env';
+  createStack.mockClear();
+  savePrivate.mockResolvedValueOnce({ data: { newProject: true } });
+  fireEvent.change(path, { target: { value: directory + '/' } });
+  await user.click(load);
+  const notice = screen.getByText('Unsaved host files').closest('[role="status"]');
+  expect(notice).toBeVisible();
+  expect(notice).toHaveTextContent('Choose Create Stack to write these files to the Docker host.');
+  expect(notice).toHaveTextContent('Reloading this page discards your edits.');
+  const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
+  expect(editor()).toHaveValue(standaloneStarter);
+  fireEvent.change(editor(), { target: { value: compose } });
+  expect(path).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Add file menu' }));
+  await user.click(screen.getByRole('menuitem', { name: /Environment file/ }));
+  await user.click(screen.getByRole('button', { name: 'Create file' }));
+  fireEvent.change(editor(), { target: { value: env } });
+  expect(savePrivate).toHaveBeenCalledTimes(1);
+  expect(savePrivate.mock.calls[0][0].data).toEqual({ action: 'Inspect', path: directory });
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/private-comment|private-env/);
+  savePrivate.mockResolvedValueOnce({ data: {} });
+  await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  expect(createStack).not.toHaveBeenCalled();
+  expect(savePrivate).toHaveBeenLastCalledWith({
+    data: expect.objectContaining({
+      name: 'photos',
+      stackSource: 'Host',
+      spec: expect.objectContaining({
+        $type: 'Host',
+        projectName: 'photo-gallery',
+        revision: '',
+        host: { directory, composePaths: ['compose.yaml'], envMode: 'Default', envFilePaths: [], profiles: [] },
+      }),
+      newHostFiles: [
+        { path: 'compose.yaml', content: compose },
+        { path: '.env', content: env },
+      ],
+    }),
+  });
 });
 
 it('creates an unused Host Stack through Create Stack with the reviewed selection and no original bytes', async () => {
@@ -1093,7 +1381,7 @@ it('creates an unused Host Stack through Create Stack with the reviewed selectio
   await user.click(screen.getByRole('option', { name: /Local Docker/ }));
   await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
   await user.click(screen.getByRole('option', { name: /Host files/ }));
-  const file = screen.getByRole('textbox', { name: 'Compose file on host' });
+  const file = screen.getByRole('textbox', { name: 'Project directory' });
   expect(screen.queryByRole('button', { name: 'Browse projects' })).toBeNull();
   savePrivate.mockClear();
   fireEvent.change(file, { target: { value: '/opt/apps/example/compose.yaml' } });
@@ -1110,7 +1398,7 @@ it('creates an unused Host Stack through Create Stack with the reviewed selectio
   savePrivate.mockResolvedValueOnce({ data: response }).mockResolvedValueOnce({
     data: { ...response, files: [{ ...response.files[0], content: 'services: {} # inline-private' }] },
   });
-  await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
+  await user.click(screen.getByRole('button', { name: 'Load' }));
   await screen.findByDisplayValue('services: {} # inline-private');
   expect(save()).toBeEnabled();
   await user.click(save());
@@ -1128,6 +1416,69 @@ it('creates an unused Host Stack through Create Stack with the reviewed selectio
   });
   expect(JSON.stringify(createStack.mock.calls)).not.toContain('inline-private');
 });
+
+it.each(['untouched', 'reverted', 'changed', 'settings-failure'])(
+  'saves private Host drafts with FormBuilder (settings %s)',
+  async (settings) => {
+    const mixed = settings === 'changed' || settings === 'settings-failure';
+    reader.reveal = true;
+    updateStack.mockReset();
+    let content = 'services: {} # disk version';
+    const draft = 'services: {} # private draft';
+    const actions: string[] = [];
+    savePrivate.mockImplementation(async ({ data }) => {
+      actions.push(data.action);
+      if (data.action === 'Save') content = data.edits[0].content;
+      return {
+        data: {
+          saved: data.action === 'Save' ? ['compose.yaml'] : [],
+          settingsError: data.action === 'Save' && settings === 'settings-failure' ? 'Settings changed' : undefined,
+          uncertain: [],
+          files: [{ path: 'compose.yaml', role: 'compose', content, writable: true, present: true, revision: 'file' }],
+        },
+      };
+    });
+    const button = (name: string) => screen.getAllByRole('button', { name })[0];
+    try {
+      const { user } = mountEdit('host');
+      fireEvent.change(await screen.findByDisplayValue(content), { target: { value: draft } });
+      expect(screen.queryByRole('button', { name: 'Save to host' })).toBeNull();
+      if (settings !== 'untouched') {
+        const field = screen.getByPlaceholderText('Default generated path');
+        fireEvent.change(field, { target: { value: 'generated.env' } });
+        if (!mixed) fireEvent.change(field, { target: { value: '' } });
+      }
+      expect(JSON.stringify([sessionStorage, localStorage])).not.toContain('private draft');
+      await user.click(button('Preview Changes'));
+      expect(await screen.findByTestId('changes')).toHaveTextContent(/disk version.*private draft/);
+      if (mixed) {
+        await user.click(button('Stack settings'));
+        expect(screen.getByTestId('changes')).toHaveTextContent('generated.env');
+        expect(screen.getByTestId('changes')).not.toHaveTextContent('private draft');
+      }
+      await user.keyboard('{Escape}');
+      await user.click(button('Save'));
+      await waitFor(() => expect(actions).toContain('Save'));
+      const sent = savePrivate.mock.calls.find(([v]) => v.data.action === 'Save')?.[0].data.settings;
+      if (mixed) expect(sent.spec.envFilePath).toBe('generated.env');
+      else expect(sent).toBeUndefined();
+      expect(updateStack).not.toHaveBeenCalled();
+      if (settings === 'settings-failure') {
+        await waitFor(() => expect(button('Save')).toBeEnabled());
+        expect(screen.getByDisplayValue('generated.env')).toBeVisible();
+        await user.click(button('Save'));
+        expect(updateStack).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(updateStack.mock.calls)).not.toContain('private draft');
+      }
+      await waitFor(() => expect(button('Save')).toBeDisabled());
+      expect(actions.filter((a) => a === 'Save')).toHaveLength(1);
+      expect(screen.getByDisplayValue(draft)).toBeVisible();
+    } finally {
+      reader.reveal = false;
+      savePrivate.mockReset();
+    }
+  },
+);
 
 it('preserves host edits during token renewal and drops them on a new login or lost write access', async () => {
   function HostForm({ accessToken }: { accessToken: string }) {
@@ -1148,7 +1499,7 @@ it('preserves host edits during token renewal and drops them on a new login or l
     },
   });
   try {
-    const { rerender } = renderCitadel(<HostForm accessToken={token} />, { route: '/stacks/edit/host' });
+    const { user, rerender } = renderCitadel(<HostForm accessToken={token} />, { route: '/stacks/edit/host' });
     fireEvent.change(await screen.findByDisplayValue(content), { target: { value: 'services: {} # unsaved' } });
     expect(screen.queryByText('File changes pending')).toBeNull();
     rerender(<HostForm accessToken={token + 'renewed'} />);
@@ -1156,7 +1507,21 @@ it('preserves host edits during token renewal and drops them on a new login or l
     rerender(<HostForm accessToken={sessionToken('b')} />);
     expect(await screen.findByDisplayValue(content)).not.toHaveAttribute('readonly');
     reader.admin = false;
+    reader.host = true;
+    reader.shared = true;
     rerender(<HostForm accessToken={sessionToken('b')} />);
+    expect(await screen.findByDisplayValue(content)).toHaveAttribute('readonly');
+    reader.shared = false;
+    rerender(<HostForm accessToken={sessionToken('b')} />);
+    expect(await screen.findByDisplayValue(content)).not.toHaveAttribute('readonly');
+    expect(screen.getByRole('textbox', { name: 'Compose file on host' })).toBeDisabled();
+    fireEvent.change(screen.getByDisplayValue(content), { target: { value: 'services: {} # delegated edit' } });
+    await user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
+    expect(await screen.findByTestId('changes')).toHaveTextContent('delegated edit');
+    reader.host = false;
+    rerender(<HostForm accessToken={sessionToken('b')} />);
+    expect(screen.queryByText(/delegated edit/)).toBeNull();
+    await user.keyboard('{Escape}');
     expect(await screen.findByDisplayValue(content)).toHaveAttribute('readonly');
     expect(screen.getByRole('textbox', { name: 'Compose file on host' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Browse projects' })).toBeNull();

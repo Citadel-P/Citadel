@@ -58,7 +58,7 @@ pub(super) async fn verify(
         assert_eq!(item["severity"], "error");
     }
 
-    let info: Value = sqlx::query_scalar("SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied' AND status='Failure' ORDER BY createdat DESC LIMIT 1")
+    let (event, info): (Uuid,Value) = sqlx::query_as("SELECT id,info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackApplied' AND status='Failure' ORDER BY createdat DESC LIMIT 1")
         .bind(id).fetch_one(pool).await.unwrap();
     assert!(
         info["Result"]["Message"]
@@ -72,10 +72,20 @@ pub(super) async fn verify(
     assert!(!summary.contains("Container demo-app-agent"));
     assert_eq!(summary.matches("Error response from daemon").count(), 1);
 
-    assert_eq!(
-        info["Stack"]["StackRelease"]["Spec"]["ComposeFile"],
-        compose
-    );
+    assert!(info["Stack"]["StackRelease"]["Spec"]["ComposeFile"].is_null());
+    assert_eq!(info["Stack"]["StackRelease"]["FileSnapshot"], "Snapshot");
+    let attempted = request(
+        app,
+        Method::POST,
+        &format!("/api/v1/stacks/{id}/activities/files"),
+        Some(admin.clone()),
+        Some(json!({"activityId":event, "platformId":platform_id, "stackSource":"WebEditor"})),
+    )
+    .await;
+    assert_eq!(attempted.status(), StatusCode::OK);
+    let inputs = response_json(attempted).await;
+    assert_eq!(inputs[0]["content"], compose);
+    assert!(inputs[0]["original"].is_null());
     let detail = response_json(
         request(
             app,

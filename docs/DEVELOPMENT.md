@@ -99,8 +99,18 @@ Vite commands do not regenerate contracts automatically. For in-app update testi
 | `deploy/.env.development` | Ignored development configuration, created once from the example |
 | `deploy/.env` | Separate release-style Compose configuration |
 | `~/.local/share/citadel-wsl/` | Default development runtime state and keys |
+| `~/citadel-stacks/` | Writable Host Stack directory for the development Core container |
 | `citadel-wsl_postgres-data` | Development PostgreSQL 19 volume |
 | `target/` | Disposable Cargo output, not application state |
+
+The development Compose task creates `~/citadel-stacks` for the current
+user. In Add Stack, enter the absolute path, for example
+`/home/alex/citadel-stacks/photos`. An explicit `CITADEL_STACK_HOST_ROOTS`
+in `deploy/.env.development` replaces this default. Use `[]` to disable
+discovery and writes. The task only creates and mounts `~/citadel-stacks`
+when the active settings map it to `/mnt/stack-roots/default` with
+`readWrite` access. Custom writable paths need their own bind mounts.
+The native debug process requires explicit roots.
 
 Environment files contain literal `KEY=value` entries, without shell expansion.
 Use `dev.sh exec` to load development settings. Compose selects its own PostgreSQL

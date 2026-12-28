@@ -446,6 +446,11 @@ async fn resource_endpoints_authorize_validate_and_persist_lifecycles() {
             .unwrap()
             .contains("-e 'CITADEL_EDGE_AGENT_PROFILE=edge-build-agent'")
     );
+    assert!(
+        enrollment["instructions"]["environment"]
+            .get("CITADEL_STACK_HOST_ROOTS")
+            .is_none()
+    );
     let command = enrollment["instructions"]["dockerRunCommand"]
         .as_str()
         .unwrap();

@@ -52,11 +52,13 @@ pub(super) async fn insert_apply_activity(
 }
 
 pub(super) fn apply_result(
+    previous_spec: Option<Value>,
     container_ids: Option<Vec<String>>,
     message: Option<String>,
     bindings: &[DeploymentBindingSnapshot],
 ) -> Result<DeploymentResultActivitySnapshot, DeploymentError> {
     Ok(DeploymentResultActivitySnapshot {
+        previous_spec,
         container_ids,
         message,
         resource_bindings: if bindings.is_empty() {

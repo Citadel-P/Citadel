@@ -1,5 +1,5 @@
 //! Host inputs share Stack file encryption, backup, key rotation and deletion.
-//! Only the daemon reservation and the latest disk observation outlive a release.
+//! Save comparisons are private revisions keyed by the corresponding activity.
 use super::*;
 use citadel_stacks::host::HostSnapshot;
 use sha2::{Digest, Sha256};
@@ -18,7 +18,7 @@ fn revision_id(revision: &str) -> Uuid {
     Uuid::from_bytes(bytes)
 }
 
-async fn read(
+pub(super) async fn read(
     tx: &mut Transaction<'_, Postgres>,
     key: Protector<'_>,
     id: Uuid,
@@ -105,35 +105,21 @@ pub(super) async fn save(
     Ok(())
 }
 
-// The link snapshot is only a comparison point until the first full Apply.
-// A different initial revision was never deployed, so it has no rollback value.
-pub(super) async fn discard_initial(
+// Keep the initial encrypted input for the creation/import activity. The live
+// comparison baseline still advances to the first successful deployment.
+pub(super) async fn advance_initial(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     deployed: &str,
 ) -> Result<(), StackError> {
-    let initial: String =
-        sqlx::query_scalar("SELECT initialrevision FROM stackhostsources WHERE stackid=$1")
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(storage)?;
-    if initial != deployed {
-        sqlx::query("UPDATE stackhostsources SET initialrevision=$2 WHERE stackid=$1")
-            .bind(id)
-            .bind(deployed)
-            .execute(&mut **tx)
-            .await
-            .map_err(storage)?;
-        sqlx::query(
-            "DELETE FROM stackfilerevisions WHERE stackid=$1 AND id=$2 AND kind='Environment'",
-        )
-        .bind(id)
-        .bind(revision_id(&initial))
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
-    }
+    sqlx::query(
+        "UPDATE stackhostsources SET initialrevision=$2 WHERE stackid=$1 AND initialrevision<>$2",
+    )
+    .bind(id)
+    .bind(deployed)
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
     Ok(())
 }
 
@@ -249,12 +235,117 @@ pub(super) async fn candidates(
      .bind(after).bind(limit.clamp(1,101)).fetch_all(pool).await.map_err(storage)
 }
 
+// The filesystem has already acknowledged the save. Record its outcome even
+// if the list of pending files is unchanged or a newer Stack version won.
+pub(super) async fn record_save(
+    repo: &PostgresStackRepository,
+    actor: ActorId,
+    stack: &citadel_stacks::Stack,
+    disk: &HostSnapshot,
+    changed: &[String],
+    edits: &[citadel_stacks::host::HostEdit],
+    settings: Option<&citadel_stacks::host::HostSettingsUpdate>,
+) -> Result<Option<StackError>, StackError> {
+    let platform = stack.platform_id.ok_or(StackError::NotFound)?;
+    let saved = disk.saved.len();
+    let uncertain = disk.uncertain.len();
+    let complete = saved == edits.len()
+        && uncertain == 0
+        && edits.iter().all(|edit| disk.saved.contains(&edit.path));
+    let mut settings_error = None;
+    let mut version = stack.row_version;
+    let staged = if let Some(settings) = settings {
+        if complete {
+            match repo
+                .stage_update(
+                    settings.caller,
+                    settings.administrator,
+                    stack.id,
+                    version,
+                    &settings.patch,
+                    &settings.spec,
+                )
+                .await
+            {
+                Ok(update) => {
+                    version += 1;
+                    Some(update)
+                }
+                Err(error) => {
+                    // The uncommitted settings transaction rolled back. The
+                    // executor already wrote the files, so retain that result.
+                    settings_error = Some(error);
+                    None
+                }
+            }
+        } else {
+            settings_error = Some(StackError::Conflict(
+                "Check the host file results before retrying.".into(),
+            ));
+            None
+        }
+    } else {
+        None
+    };
+    let mut update = match staged {
+        Some(update) => update,
+        None => {
+            let old_stack = stack_snapshot(
+                stack.id,
+                &stack.name,
+                stack.description.clone(),
+                StackSource::Host,
+                stack.drift_policy.clone(),
+                platform,
+                stack.spec.as_ref().ok_or(StackError::NotFound)?,
+                actor,
+                stack.version.as_deref().unwrap_or_default(),
+            );
+            PendingStackUpdate {
+                tx: repo.pool.begin().await.map_err(storage)?,
+                platform,
+                new_stack: old_stack.clone(),
+                old_stack,
+                changes: Vec::new(),
+            }
+        }
+    };
+    update.changes = citadel_stacks::host::saved_files(disk, edits);
+    let release = update
+        .new_stack
+        .stack_release
+        .as_mut()
+        .ok_or_else(unavailable)?;
+    release["HostFileSave"] = json!({
+        "HasDiff": !update.changes.is_empty(), "Saved": saved, "Uncertain": uncertain,
+        "Unsaved": edits.len().saturating_sub(saved + uncertain)
+    });
+    if settings_error.is_some() {
+        release["HostFileSave"]["SettingsFailed"] = json!(true);
+    }
+    record(
+        &mut *update.tx,
+        stack.id,
+        version,
+        disk.problem.as_deref(),
+        changed,
+    )
+    .await?;
+    let status = if complete && settings_error.is_none() {
+        ActivityStatus::Success
+    } else {
+        ActivityStatus::Warning
+    };
+    update.commit(repo, actor, status).await?;
+    Ok(settings_error)
+}
+
 pub(super) async fn record(
-    pool: &PgPool,
+    pool: impl sqlx::PgExecutor<'_>,
     id: Uuid,
     version: i64,
-    problem: Option<String>,
-    changed: Vec<String>,
+    problem: Option<&str>,
+    changed: &[String],
 ) -> Result<bool, StackError> {
     let update=sqlx::query("WITH current AS (SELECT id FROM stacks WHERE id=$1 AND rowversion=$2 AND controlstate='Idle' FOR SHARE)
         UPDATE stackhostsources h SET problem=$3,changedfiles=$4 FROM current WHERE h.stackid=current.id
@@ -381,6 +472,7 @@ pub(super) async fn refresh(
         .await
         .map_err(storage)?;
     let name: String = row.try_get("name").map_err(storage)?;
+    let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
     let stack = stack_snapshot(
         id,
         &name,
@@ -388,22 +480,25 @@ pub(super) async fn refresh(
         StackSource::Host,
         StackDriftPolicy::from_storage_value(row.try_get("driftpolicy").map_err(storage)?)?,
         claim.platform_id,
-        &StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?,
+        &spec,
         actor,
         row.try_get("version").map_err(storage)?,
     );
-    insert_stack_activity(
+    insert_snapshot_activity(
         &mut tx,
-        id,
-        &name,
+        repo.protector.as_deref(),
         claim.platform_id,
         actor,
-        ActivityEventInfo::StackImported {
+        stack,
+        &spec,
+        None,
+        &[],
+        ActivityStatus::Information,
+        |stack| ActivityEventInfo::StackImported {
             stack,
             project_name: claim.project_name,
             service_names: claim.service_names,
         },
-        ActivityStatus::Information,
     )
     .await?;
     tx.commit().await.map_err(storage)
@@ -487,7 +582,7 @@ pub(super) async fn release_files(
     admin: bool,
     id: Uuid,
     query: citadel_stacks::host::ReleaseFilesQuery,
-) -> Result<Vec<citadel_stacks::host::ReleaseFile>, StackError> {
+) -> Result<Vec<citadel_stacks::files::FileComparison>, StackError> {
     let mut tx = repo.pool.begin().await.map_err(storage)?;
     for requirement in [
         policy::ViewStackReleases::REQUIREMENT,
@@ -518,20 +613,5 @@ pub(super) async fn release_files(
         None => None,
     };
     let files = citadel_stacks::host::release_files(base, release, query.path.as_deref())?;
-    if let Some(file) = files
-        .iter()
-        .find(|f| f.original.is_some() || f.content.is_some())
-    {
-        files::audit(
-            &mut tx,
-            actor,
-            id,
-            None,
-            "Reveal",
-            std::slice::from_ref(&file.path),
-        )
-        .await?;
-    }
-    tx.commit().await.map_err(storage)?;
-    Ok(files)
+    files::audit_comparison(tx, actor, id, files).await
 }

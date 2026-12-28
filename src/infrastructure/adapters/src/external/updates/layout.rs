@@ -7,6 +7,18 @@ use citadel_updates::UpdateError;
 use serde_json::Value;
 use std::path::Path;
 
+pub(super) const STACKS_SOURCE: &str = "/srv/citadel/stacks";
+pub(super) const STACKS_TARGET: &str = "/mnt/stack-roots/default";
+
+// Old installations can omit this bind. Both configuration and live inspection
+// still validate the exact source, destination, type and write access.
+pub(super) fn packaged_stacks(config: &Value, rootless: bool) -> bool {
+    !rootless
+        && config["services"]["server"]["volumes"]
+            .as_array()
+            .is_some_and(|mounts| mounts.iter().any(|m| m["target"] == STACKS_TARGET))
+}
+
 pub(super) const PACKAGEKIT_SOURCE: &str = "/var/lib/citadel-packagekit";
 pub(super) const PACKAGEKIT_TARGET: &str = "/run/citadel-packagekit";
 

@@ -445,8 +445,8 @@ impl PostgresDeploymentRepository {
                 return if completed { Ok(()) } else { Err(error) };
             }
             let container_id = upsert_apply_container(&mut tx, claim, result).await?;
-            let affected = sqlx::query(
-                "UPDATE deployments SET status=$6,applystoprequestedat=NULL,spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3",
+            let previous_spec = sqlx::query_scalar::<_, Option<Value>>(
+                "UPDATE deployments SET status=$6,applystoprequestedat=NULL,spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3 RETURNING OLD.lastappliedspec",
             )
             .bind(claim.id)
             .bind(claim.row_version)
@@ -454,15 +454,12 @@ impl PostgresDeploymentRepository {
             .bind(&spec_value)
             .bind(digest.filter(|_| matches!(spec.image, DeploymentImageInfo::External { .. })))
             .bind(status)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(storage)?
-            .rows_affected();
-            if affected != 1 {
-                return Err(DeploymentError::Conflict(
+            .ok_or_else(|| DeploymentError::Conflict(
                     "The Deployment changed while Apply was completing.".to_owned(),
-                ));
-            }
+                ))?;
             if let Some(digest) =
                 digest.filter(|_| matches!(spec.image, DeploymentImageInfo::External { .. }))
             {
@@ -492,6 +489,7 @@ impl PostgresDeploymentRepository {
                     ActivityStatus::Success
                 },
                 apply_result(
+                    previous_spec,
                     Some(vec![result.docker_container_id.clone()]),
                     (!claim.admission_messages.is_empty()).then(|| {
                         claim
@@ -591,6 +589,7 @@ impl PostgresDeploymentRepository {
                 claim,
                 ActivityStatus::Failure,
                 apply_result(
+                    None,
                     result.map(|value| vec![value.docker_container_id.clone()]),
                     Some(
                         std::iter::once(message)

@@ -25,6 +25,7 @@ const capabilities = {
   canInspect: true,
   canOpenTerminal: false,
   canManageNodeAgents: false,
+  canManageHostStackFiles: false,
   canPull: false,
 };
 

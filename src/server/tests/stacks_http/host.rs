@@ -10,14 +10,83 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
                 ..
             }
         );
+    let save_originals = match &request {
+        HostRequest::Save { edits, .. } => edits
+            .iter()
+            .map(|edit| HostFile {
+                path: edit.path.clone(),
+                role: "compose".into(),
+                revision: edit.revision.clone(),
+                content: Some("# previous-secret-marker".into()),
+                required: true,
+                writable: true,
+            })
+            .collect(),
+        _ => vec![],
+    };
+    let mut saved: Vec<_> = match &request {
+        HostRequest::Save { edits, .. } => edits.iter().map(|edit| edit.path.clone()).collect(),
+        _ => vec![],
+    };
+    let uncertain = if sequence == 43 {
+        saved.pop().into_iter().collect()
+    } else {
+        vec![]
+    };
     let (mut host, project, known) = match request {
-        HostRequest::Hint { project } if project.is_empty() => {
+        HostRequest::Hint { project, .. } if project.is_empty() => {
             return Ok(HostSnapshot {
                 discovery_configured: Some(true),
                 ..Default::default()
             });
         }
-        HostRequest::Read { host, project, .. } => (host, project, None),
+        HostRequest::Inspect {
+            directory,
+            restricted: true,
+        } if directory == "/srv/apps/new" => {
+            return Ok(HostSnapshot {
+                new_project: true,
+                target: "fixture:missing:1:2".into(),
+                ..Default::default()
+            });
+        }
+        HostRequest::Create {
+            host,
+            project,
+            edits,
+            target,
+        } => {
+            assert_eq!(target, "fixture:missing:1:2");
+            assert_eq!(edits.len(), 1);
+            assert_eq!(edits[0].path, "compose.yaml");
+            assert!(edits[0].content.contains("secret-marker"));
+            (host, project, None)
+        }
+        HostRequest::Save {
+            host,
+            project,
+            restricted: true,
+            approved,
+            ..
+        } => {
+            assert_eq!(
+                approved,
+                vec![("compose.yaml".to_owned(), "compose".to_owned())]
+            );
+            (host, project, None)
+        }
+        HostRequest::Read {
+            host,
+            project,
+            restricted,
+            approved,
+            ..
+        } => {
+            if host.directory == "/srv/apps/new" && approved.is_none() {
+                assert!(restricted);
+            }
+            (host, project, None)
+        }
         HostRequest::Check {
             host,
             project,
@@ -39,6 +108,9 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
     }
     Ok(HostSnapshot {
         selection: host,
+        saved,
+        uncertain,
+        save_originals,
         problem: new_input.then(|| "New input requires administrator review.".into()),
         project,
         services: vec!["web".into()],
@@ -70,7 +142,7 @@ pub(super) async fn verify(
     let preview = json!({"action":"Preview","host":selection,"project":"host-fixture"});
     let platform_reader =
         import_authorization::actor(pool, admin, false, Some(platform), false).await;
-    for action in ["Hint", "Discover", "Read", "Preview", "Save"] {
+    for action in ["Hint", "Discover", "Inspect", "Read", "Preview", "Save"] {
         let response = request(
             app,
             Method::POST,
@@ -344,6 +416,54 @@ pub(super) async fn verify(
     let after = post(&path, read).await;
     assert_eq!(after["changedFiles"], json!(["compose.yaml"]));
     let stack = Uuid::parse_str(id).unwrap();
+    // The disk now differs from the restored version. Each activity must
+    // resolve its own protected inputs, including the direction of rollback.
+    let events: Vec<(Uuid,String,Value)> = sqlx::query_as(
+        "SELECT id,eventtype,info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype IN ('StackCreated','StackApplied','StackRollback') ORDER BY createdat,id",
+    ).bind(stack).fetch_all(pool).await.unwrap();
+    assert_eq!(events.len(), 4);
+    let activity_path = format!("/api/v1/stacks/{id}/activities/files");
+    for ((event, kind, info), (original, current)) in
+        events
+            .into_iter()
+            .zip([(None, 0), (None, 0), (Some(0), 1), (Some(1), 0)])
+    {
+        let release = &info[if kind == "StackRollback" {
+            "NewStack"
+        } else {
+            "Stack"
+        }]["StackRelease"];
+        assert_eq!(
+            release["FileSnapshot"],
+            if original.is_some() {
+                "Compare"
+            } else {
+                "Snapshot"
+            }
+        );
+        assert_eq!(release["PreviousSpec"].is_object(), original.is_some());
+        assert!(!info.to_string().contains("secret-marker"));
+        let input = json!({"platformId":platform, "stackSource":"Host", "activityId":event});
+        let files = post(&activity_path, input).await;
+        assert_eq!(files[0]["path"], "compose.yaml");
+        assert_eq!(files[0]["changed"], original.is_some());
+        assert!(
+            files[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("nginx:v{current}"))
+        );
+        if let Some(old) = original {
+            assert!(
+                files[0]["original"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("nginx:v{old}"))
+            );
+        } else {
+            assert!(files[0]["original"].is_null());
+        }
+    }
     let policy = citadel_stacks::StackDriftPolicy {
         mode: citadel_stacks::StackDriftMode::AutoFix,
         auto_start_stopped_containers: true,
@@ -442,6 +562,327 @@ pub(super) async fn verify(
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
     assert_eq!(runtime.delete_calls.load(Ordering::Relaxed), deletes + 1);
+    Box::pin(delegated_creation(app, pool, admin, platform, runtime)).await;
+}
+
+async fn delegated_creation(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    admin: &ActorPrincipal,
+    platform: Uuid,
+    runtime: &CompletingStackRuntime,
+) {
+    use citadel_primitives::{ResourceType, SpecificPermission as Flag};
+    let path = format!("/api/v1/platforms/{platform}/host-stack-files");
+    let actor = import_authorization::actor(pool, admin, true, Some(platform), false).await;
+    let grant = async |actor: &ActorPrincipal| {
+        sqlx::query(
+            "UPDATE resourceaccesses SET specificpermissions=$1 WHERE actorid=$2 AND resourceid=$3",
+        )
+        .bind(Flag::ManageHostStackFiles as i32)
+        .bind(actor.actor_id.value())
+        .bind(platform)
+        .execute(pool)
+        .await
+        .unwrap();
+    };
+    let private = Flag::ResourceBindings as i32 | Flag::RevealPrivateEnvFiles as i32;
+    let inspect = json!({"action":"Inspect","path":"/srv/apps/new"});
+    let call = async |principal: &ActorPrincipal, url: &str, input: Value, status: StatusCode| {
+        let response = request(app, Method::POST, url, Some(principal.clone()), Some(input)).await;
+        let actual = response.status();
+        let body = response_json(response).await;
+        assert_eq!(actual, status, "{url} {body}");
+        body
+    };
+    let create = json!({"name":"host-new","platformId":platform, "stackSource":"Host",
+        "spec":{"$type":"Host","host":{"directory":"/srv/apps/new","composePaths":["compose.yaml"]},"projectName":"host-new","revision":""},
+        "newHostFiles":[{"path":"compose.yaml","content":"services: {web: {image: nginx}} # secret-marker"}]});
+    let applies = runtime.apply_calls.lock().unwrap().len();
+    grant(&actor).await;
+    // A Platform grant cannot read new private selections without the Stack grants.
+    call(
+        &actor,
+        "/api/v1/stacks",
+        create.clone(),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    // Apply the grant through the role repository so the cached denial is invalidated.
+    use citadel_identity::{RolePermissionDetails, RoleRepository};
+    let role: Uuid = sqlx::query_scalar("SELECT roleid FROM actorroles WHERE actorid=$1")
+        .bind(actor.actor_id.value())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    citadel_adapters::persistence::postgres::identity::roles::repository::PostgresRoleRepository::new(pool.clone())
+        .patch_permissions(role, Some(&[RolePermissionDetails {
+            resource_type: ResourceType::Stack, permission_level: citadel_primitives::PermissionLevel::Write,
+            specific_permissions: vec![Flag::ResourceBindings, Flag::RevealPrivateEnvFiles],
+        }]), admin.actor_id, chrono::Utc::now(), true).await.unwrap();
+    let review = call(&actor, &path, inspect.clone(), StatusCode::OK).await;
+    assert_eq!(review["newProject"], true);
+    runtime.runtime_state.store(1, Ordering::Relaxed);
+    call(
+        &actor,
+        "/api/v1/stacks",
+        create.clone(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    runtime.runtime_state.store(0, Ordering::Relaxed);
+    let created = call(&actor, "/api/v1/stacks", create, StatusCode::OK).await;
+    assert!(!created.to_string().contains("secret-marker"));
+    let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let status: String = sqlx::query_scalar("SELECT r.status FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1")
+        .bind(id).fetch_one(pool).await.unwrap();
+    assert_eq!(status, "Created");
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), applies);
+    assert_eq!(created["capabilities"]["canApply"], false);
+    let linked_editor = async || {
+        let editor = import_authorization::actor(pool, admin, false, Some(platform), false).await;
+        sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,2,$2,$3,$4)")
+        .bind(editor.actor_id.value()).bind(id).bind(ResourceType::Stack as i32).bind(private).execute(pool).await.unwrap();
+        editor
+    };
+    let editor = linked_editor().await;
+    let save = json!({"action":"Save","stackId":id,"rowVersion":created["rowVersion"],"edits":[{"path":"compose.yaml","revision":"file-0","content":"services: {web: {image: nginx}}"}]});
+    call(&editor, &path, save.clone(), StatusCode::FORBIDDEN).await;
+    let editor = linked_editor().await;
+    grant(&editor).await;
+    call(&editor, &path, inspect, StatusCode::FORBIDDEN).await;
+    // A successful host save must be visible even when the pending list
+    // stays the same. Neither denied writes nor editor reads create events.
+    let result = call(&editor, &path, save.clone(), StatusCode::OK).await;
+    assert!(!result.to_string().contains("previous-secret-marker"));
+    let mut second = save.clone();
+    second["edits"][0]["content"] = json!("# second save");
+    call(&editor, &path, second.clone(), StatusCode::OK).await;
+    call(
+        &editor,
+        &path,
+        json!({"stackId":id,"action":"Read","path":"compose.yaml"}),
+        StatusCode::OK,
+    )
+    .await;
+    let events: Vec<(Uuid,Uuid,String,Value)> = sqlx::query_as(
+        "SELECT id,createdbyactorid,status,info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackUpdated' ORDER BY createdat,id",
+    ).bind(id).fetch_all(pool).await.unwrap();
+    assert_eq!(events.len(), 2);
+    let url = format!("/api/v1/stacks/{id}/activities/files");
+    // A Stack writer with no permission to reveal private files sees only counts.
+    let reader = import_authorization::actor(pool, admin, true, Some(platform), false).await;
+    let initial: Uuid = sqlx::query_scalar(
+        "SELECT id FROM activityevents WHERE resourceid=$1 AND eventtype='StackCreated'",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let input = json!({"platformId":platform, "stackSource":"Host","activityId":initial});
+    call(&reader, &url, input.clone(), StatusCode::FORBIDDEN).await;
+    call(
+        &editor,
+        &url,
+        json!({"platformId":platform, "stackSource":"WebEditor","activityId":initial}),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let snapshot = call(&editor, &url, input, StatusCode::OK).await;
+    assert!(
+        snapshot[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("secret-marker")
+    );
+    for ((event, author, status, info), expected) in events.into_iter().zip([save, second]) {
+        let input = json!({"platformId":platform, "stackSource":"Host","activityId":event});
+        call(&reader, &url, input.clone(), StatusCode::FORBIDDEN).await;
+        let diff = call(&editor, &url, input, StatusCode::OK).await;
+        assert_eq!(diff[0]["path"], "compose.yaml");
+        assert_eq!(diff[0]["original"], "# previous-secret-marker");
+        assert_eq!(diff[0]["content"], expected["edits"][0]["content"]);
+        call(
+            &editor,
+            &url,
+            json!({"platformId":platform,"stackSource":"Host","activityId":event,"path":"other.env"}),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+        let encrypted: String = sqlx::query_scalar(
+            "SELECT encryptedcontent FROM stackfilerevisions WHERE stackid=$1 AND id=$2",
+        )
+        .bind(id)
+        .bind(event)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert!(!encrypted.contains("previous-secret-marker"));
+        assert_eq!(author, editor.actor_id.value());
+        assert_eq!(status, "Success");
+        assert_eq!(
+            info["NewStack"]["StackRelease"]["HostFileSave"],
+            json!({"HasDiff":true,"Saved":1,"Uncertain":0,"Unsaved":0})
+        );
+        for private in ["compose.yaml", "/srv/apps", "secret-marker", "nginx"] {
+            assert!(!info.to_string().contains(private));
+        }
+    }
+    // One click, one event with both the settings and the encrypted file diff.
+    let mut combined = json!({
+        "action":"Save", "stackId":id, "rowVersion":created["rowVersion"],
+        "edits":[{"path":"compose.yaml","revision":"file-0","content":"# combined"}],
+        "settings":{"description":"combined settings","spec":{
+            "registryId":"00000000-0000-0000-0000-000000000100","updateBehavior":"Notify"
+        }}
+    });
+    let mut moved = combined.clone();
+    moved["settings"]["spec"]["projectName"] = json!("different-project");
+    call(&editor, &path, moved, StatusCode::CONFLICT).await;
+    let outcome = call(&editor, &path, combined.clone(), StatusCode::OK).await;
+    assert!(outcome["settingsError"].is_null(), "{outcome}");
+    call(&editor, &path, combined.clone(), StatusCode::CONFLICT).await;
+    let updates = async || {
+        sqlx::query_as::<_, (Uuid,String,Value)>(
+        "SELECT id,status,info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackUpdated' ORDER BY createdat,id",
+    ).bind(id).fetch_all(pool).await.unwrap()
+    };
+    let events = updates().await;
+    assert_eq!(events.len(), 3);
+    let (event, status, info) = &events[2];
+    assert_eq!(status, "Success");
+    let release = &info["NewStack"]["StackRelease"];
+    assert_eq!(release["Spec"]["UpdateBehavior"], "Notify");
+    assert_eq!(release["HostFileSave"]["HasDiff"], true);
+    assert!(!info.to_string().contains("# combined"));
+    let diff = call(
+        &editor,
+        &url,
+        json!({"platformId":platform, "stackSource":"Host","activityId":event}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(diff[0]["original"], "# previous-secret-marker");
+    assert_eq!(diff[0]["content"], "# combined");
+
+    // A reference can disappear before the settings transaction commits.
+    let version = created["rowVersion"].as_i64().unwrap() + 1;
+    combined["rowVersion"] = json!(version);
+    combined["settings"] = json!({"description":"not saved","spec":{"registryId":Uuid::now_v7()}});
+    let outcome = call(&editor, &path, combined.clone(), StatusCode::OK).await;
+    assert!(outcome["settingsError"].is_string());
+    assert_eq!(outcome["saved"], json!(["compose.yaml"]));
+    let events = updates().await;
+    assert_eq!(events.len(), 4);
+    let (_, status, info) = &events[3];
+    assert_eq!(status, "Warning");
+    assert_eq!(
+        info["NewStack"]["StackRelease"]["HostFileSave"]["SettingsFailed"],
+        true
+    );
+    // A valid settings change must wait for confirmation of every file.
+    combined["settings"] = json!({"description":"not confirmed"});
+    runtime.host_disk.store(43, Ordering::Relaxed);
+    let outcome = call(&editor, &path, combined, StatusCode::OK).await;
+    runtime.host_disk.store(0, Ordering::Relaxed);
+    assert_eq!(outcome["uncertain"], json!(["compose.yaml"]));
+    assert!(outcome["settingsError"].is_string());
+    let events = updates().await;
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[4].1, "Warning");
+    assert_eq!(
+        events[4].2["NewStack"]["StackRelease"]["HostFileSave"]["HasDiff"],
+        false
+    );
+    let persisted: (i64, String) =
+        sqlx::query_as("SELECT rowversion,description FROM stacks WHERE id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(persisted, (version, "combined settings".into()));
+    call(
+        &editor,
+        &path,
+        json!({"action":"Members","stackId":id}),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let detach = async |id: Uuid| {
+        let detail = response_json(
+            request(
+                app,
+                Method::GET,
+                &format!("/api/v1/stacks/{id}"),
+                Some(admin.clone()),
+                None,
+            )
+            .await,
+        )
+        .await;
+        let response = request(
+            app,
+            Method::POST,
+            &format!("/api/v1/stacks/{id}/detach"),
+            Some(admin.clone()),
+            Some(json!({"confirmation":"host-new","rowVersion":detail["rowVersion"]})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    };
+    detach(id).await;
+
+    // Reuse the project through the ordinary unmanaged-container import flow.
+    let mut claim = runtime
+        .host_members(platform, id, "host-new", &CancellationToken::new())
+        .await
+        .unwrap();
+    claim.container_ids = vec!["delegated-web".into()];
+    let previous = runtime.import_claim.lock().unwrap().replace(claim);
+    sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,updated,controlstate)
+        VALUES($1,1,'delegated-web','image','web',$2,'[]','host-new','Running',1,'Idle')")
+        .bind(Uuid::now_v7()).bind(platform).execute(pool).await.unwrap();
+    let host = json!({"directory":"/srv/apps/new","composePaths":["compose.yaml"]});
+    let preview = call(
+        &actor,
+        &path,
+        json!({"action":"Preview","host":host,"project":"host-new"}),
+        StatusCode::OK,
+    )
+    .await;
+    let url = format!("/api/v1/platforms/{platform}/unmanaged-compose-projects/host-new");
+    let mut input = json!({"name":"host-import","stackSource":"Host","importKind":"ComposeProject",
+        "spec":{"$type":"Host","projectName":"host-new","host":host,"revision":preview["revision"]}});
+    let draft = call(
+        &actor,
+        &format!("{url}/import-draft"),
+        input.clone(),
+        StatusCode::OK,
+    )
+    .await;
+    input["previewFingerprint"] = draft["previewFingerprint"].clone();
+    call(
+        &editor,
+        &format!("{url}/import"),
+        input.clone(),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let imported = call(&actor, &format!("{url}/import"), input, StatusCode::OK).await;
+    assert!(!imported.to_string().contains("secret-marker"));
+    let owner: Uuid = sqlx::query_scalar(
+        "SELECT stackid FROM containers WHERE platformid=$1 AND dockercontainerid='delegated-web'",
+    )
+    .bind(platform)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(imported["id"], json!(owner));
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), applies);
+    detach(owner).await;
+    sqlx::query("DELETE FROM containers WHERE platformid=$1 AND dockercontainerid='delegated-web' AND stackid IS NULL")
+        .bind(platform).execute(pool).await.unwrap();
+    *runtime.import_claim.lock().unwrap() = previous;
 }
 
 async fn automatic_images(pool: &sqlx::PgPool, id: Uuid) {

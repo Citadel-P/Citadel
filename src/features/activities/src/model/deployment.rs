@@ -15,6 +15,8 @@ pub struct DeploymentActivitySnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeploymentResultActivitySnapshot {
+    #[serde(rename = "PreviousSpec", default)]
+    pub previous_spec: Option<Value>,
     #[serde(rename = "ContainerIds")]
     pub container_ids: Option<Vec<String>>,
     #[serde(rename = "Message")]

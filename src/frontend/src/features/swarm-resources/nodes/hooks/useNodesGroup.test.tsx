@@ -160,6 +160,7 @@ const platformCapabilities = {
   canInspect: true,
   canOpenTerminal: false,
   canManageNodeAgents: false,
+  canManageHostStackFiles: false,
   canPull: false,
 };
 

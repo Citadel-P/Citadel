@@ -51,8 +51,8 @@ import {
 import { cn } from '@/lib/utils';
 import { fileLocationError, WorkloadFileDialog } from './workload-file-dialog';
 import { composeVariables, fileReferences } from '@/lib/compose-files';
-import { MonacoEditor } from '@/lib/monaco';
-import { notifyRequestError } from '@/lib/request-error';
+import { MonacoEditor, MonacoDiff } from '@/lib/monaco';
+import { notifyRequestError, requestErrorMessage } from '@/lib/request-error';
 
 const interpolationHelp =
   'Use values from this file to resolve ${VARIABLE} in compose.yml. To pass values to a container, add the file to the service’s env_file. Turn off interpolation to use Citadel secrets.';
@@ -61,6 +61,7 @@ const privateFileHint = 'Opening this file requires the Reveal private env files
 type Draft = StackFileView & { target?: string };
 type Props = {
   managed?: boolean;
+  host?: boolean;
   fileDraftStatus?: 'saving' | 'saved' | 'failed' | 'missing' | 'restoring';
   compose?: string;
   savedCompose?: string;
@@ -78,8 +79,76 @@ type Props = {
   children?: ReactElement<ComponentProps<typeof MonacoEditor>>;
 };
 
+// Both the editor and draft comparison open one authorized revision outside the query cache.
+async function readStackFile(
+  apiClient: ReturnType<typeof useApiClientContext>['apiClient'],
+  stackId: string,
+  revision: string,
+  signal: AbortSignal,
+  download = false,
+) {
+  const { data } = await invokeResource(
+    apiClient,
+    'getStackFiles',
+    { stackId, query: { revision, download } },
+    { signal },
+  );
+  const result = data[0];
+  if (!signal.aborted && result?.revision === revision && result.content != null) return result;
+}
+
+export function FileDraftDiff({
+  stackId,
+  before,
+  after,
+}: {
+  stackId: string;
+  before?: StackFileView;
+  after?: StackFileView;
+}) {
+  const { apiClient } = useApiClientContext();
+  const [saved, setSaved] = useState<StackFileView>();
+  const [error, setError] = useState('');
+  const revision = before?.revision;
+  useEffect(() => {
+    if (!revision) return;
+    const controller = new AbortController();
+    readStackFile(apiClient, stackId, revision, controller.signal)
+      .then((file) => {
+        if (controller.signal.aborted) return;
+        if (file) setSaved(file);
+        else setError('The saved file revision is unavailable.');
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(requestErrorMessage(e));
+      });
+    return () => controller.abort();
+  }, [apiClient, stackId, revision]);
+
+  if (error) return <p role="alert">{error}</p>;
+  if (revision && !saved) return <p role="status">Loading changes…</p>;
+  const original = saved?.content ?? before?.content ?? '';
+  const modified = after?.content ?? (after?.revision === revision && revision ? original : undefined);
+  if (after && modified == null) return <p role="alert">Re-enter the file contents to preview this change.</p>;
+  const file = (after ?? before)!;
+  const bindingsChanged = after?.bindings && JSON.stringify(after.bindings) !== JSON.stringify(saved?.bindings ?? []);
+  return (
+    <>
+      {bindingsChanged && <p>File bindings changed.</p>}
+      <MonacoDiff
+        title={!before ? 'Added file' : !after ? 'Removed file' : 'Saved file → Draft'}
+        format="text"
+        language={file.kind === 'Environment' ? 'key_value' : languageFor(file.path)}
+        original={original}
+        modified={modified ?? ''}
+      />
+    </>
+  );
+}
+
 export function StackFiles({
   managed = false,
+  host = false,
   fileDraftStatus,
   compose,
   savedCompose,
@@ -96,6 +165,11 @@ export function StackFiles({
   change,
   children,
 }: Props) {
+  const composePath = host ? 'compose.yaml' : 'compose.yml';
+  const fileLimit = host ? 63 : 64;
+  const interpolationHint = host
+    ? 'Use this file to resolve ${VARIABLE} in Compose. To pass values to a container, add the file to the service’s env_file.'
+    : interpolationHelp;
   const { apiClient } = useApiClientContext();
   const scope = useId();
   const [models] = useState(() => new Map<string, { dispose: () => void }>());
@@ -107,9 +181,10 @@ export function StackFiles({
     },
     [models],
   );
-  const [selection, select] = useState(children ? -1 : 0);
+  const [selection, select] = useState<number>();
   const [opened, setOpened] = useState<Record<string, StackFileView>>({});
-  const [read, setRead] = useState<{ revision: string; loading: boolean }>();
+  const [requested, setRequested] = useState<string>();
+  const [failedRead, setFailedRead] = useState<string>();
   const unreadRevision = (item?: Draft) =>
     stackId &&
     item?.revision &&
@@ -120,10 +195,35 @@ export function StackFiles({
       : undefined;
   // Writers can replace a private file without reading its saved contents.
   const isLocked = (item?: Draft) => item?.kind === 'Environment' && !canReveal && !(writable && canWriteEnv);
-  // A default selection (including a Git Stack's first tab) must never reveal private text.
-  const selectedIndex = selection < files.length ? selection : children ? -1 : 0;
-  const unread = unreadRevision(files[selectedIndex]);
-  const active = isLocked(files[selectedIndex]) || (unread && unread !== read?.revision) ? -1 : selectedIndex;
+  // Git has no Compose editor. Prefer .env without changing interpolation order.
+  const envIndex = git ? files.findIndex((f) => f.path === '.env') : -1;
+  const defaultIndex = children ? -1 : Math.max(0, envIndex);
+  const selectedIndex = selection != null && selection < files.length ? selection : defaultIndex;
+  const selectedFile = files[selectedIndex];
+  const unread = unreadRevision(selectedFile);
+  const autoOpen = git && writable && canWriteEnv && canReveal && selectedFile?.kind === 'Environment';
+  const active = isLocked(selectedFile) || (unread && !autoOpen && unread !== requested) ? -1 : selectedIndex;
+  const revision = active >= 0 && unread !== failedRead ? unread : undefined;
+  useEffect(() => {
+    if (!stackId || !revision) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Skip a selection discarded during mount before issuing an audited private read.
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      try {
+        const result = await readStackFile(apiClient, stackId, revision, signal);
+        if (signal.aborted) return;
+        if (result) setOpened((old) => ({ ...old, [revision]: result }));
+        else setFailedRead(revision);
+      } catch (e) {
+        if (signal.aborted) return;
+        setFailedRead(revision);
+        notifyRequestError(e);
+      }
+    });
+    return () => controller.abort();
+  }, [apiClient, stackId, revision]);
   const [editor, setEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const [dialog, setDialog] = useState<'Config' | 'Environment' | 'rename'>();
   const [expanded, setExpanded] = useState(false);
@@ -131,11 +231,9 @@ export function StackFiles({
   const nextId = useRef(0);
   const expected = useRef<(typeof references)[number] | null>(null);
   const upload = useRef<HTMLInputElement>(null);
-  const request = useRef<AbortController | null>(null);
   const downloadRequest = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
-      request.current?.abort();
       downloadRequest.current?.abort();
     },
     [],
@@ -188,6 +286,7 @@ export function StackFiles({
     fileLocationError(
       item,
       files.filter((_, i) => i !== index),
+      composePath,
     ),
   );
   const services = [
@@ -209,8 +308,14 @@ export function StackFiles({
   const content = file?.content ?? revealed?.content ?? (file && !file.revision ? '' : undefined);
   const links = useMemo(() => file?.bindings ?? revealed?.bindings ?? [], [file?.bindings, revealed?.bindings]);
   const review = useMemo(
-    () => bindingReview(scanReferences(content ?? '', environment), lookup ?? [], links, environment && !file?.project),
-    [content, environment, lookup, links, file?.project],
+    () =>
+      bindingReview(
+        scanReferences(host ? '' : (content ?? ''), environment),
+        host ? [] : (lookup ?? []),
+        links,
+        !host && environment && !file?.project,
+      ),
+    [host, content, environment, lookup, links, file?.project],
   );
   // Color the original text without changing its width, cursor positions or clipboard value.
   useEffect(() => {
@@ -229,8 +334,10 @@ export function StackFiles({
       : composeHighlights;
     return highlightBindings(editor, references, !file);
   }, [editor, file, review, composeHighlights]);
-  const patch = (changes: Partial<Draft>) =>
+  const patch = (changes: Partial<Draft>) => {
+    select(active);
     change(files.map((item, i) => (i === active ? { ...item, ...changes } : item)));
+  };
   const add = (items: Draft[]) => {
     if (!items.length) return;
     if (!managed && !canWriteEnv && items.some((item) => item.kind === 'Environment')) {
@@ -238,8 +345,8 @@ export function StackFiles({
       return;
     }
     const all = [...files];
-    if (files.length + items.length > 64) {
-      setError('Attach at most 64 files.');
+    if (files.length + items.length > fileLimit) {
+      setError(`Attach at most ${fileLimit} files.`);
       return;
     }
     for (const item of items) {
@@ -248,7 +355,7 @@ export function StackFiles({
         item.target ??= '/etc/' + item.path;
       }
       if (item.kind === 'Environment' && item.path === '.env' && !all.some((f) => f.project)) item.project = true;
-      const issue = fileLocationError(item, all);
+      const issue = fileLocationError(item, all, composePath);
       if (issue) {
         setError(item.path + ' — ' + issue);
         return;
@@ -271,33 +378,18 @@ export function StackFiles({
   };
   function selectFile(index: number, item = files[index]) {
     select(index);
-    const revision = unreadRevision(item);
-    if (read?.loading && revision === read.revision) return;
-    if (!revision) request.current?.abort();
-    setRead(revision ? { revision, loading: true } : undefined);
-    if (revision) void readFile(revision);
+    setRequested(unreadRevision(item));
+    setFailedRead(undefined);
   }
-  async function readFile(revision: string, download = false) {
+  async function authorizeDownload(revision: string) {
     if (!stackId) return;
-    const pending = download ? downloadRequest : request;
-    pending.current?.abort();
+    downloadRequest.current?.abort();
     const controller = new AbortController();
-    pending.current = controller;
+    downloadRequest.current = controller;
     try {
-      const response = await invokeResource(
-        apiClient,
-        'getStackFiles',
-        { stackId, query: { revision, download } },
-        { signal: controller.signal },
-      );
-      const result = response.data[0];
-      if (controller.signal.aborted || result?.revision !== revision || result.content == null) return;
-      if (!download) setOpened((old) => ({ ...old, [revision]: result }));
-      return result.content;
+      return await readStackFile(apiClient, stackId, revision, controller.signal, true);
     } catch (e) {
       if (!controller.signal.aborted) notifyRequestError(e);
-    } finally {
-      if (!download && !controller.signal.aborted) setRead({ revision, loading: false });
     }
   }
 
@@ -313,10 +405,10 @@ export function StackFiles({
     if (file && content != null) {
       // Reauthorize saved private content and audit the download.
       // Keep unsaved edits in the downloaded copy.
-      if (file.kind === 'Environment' && file.revision && (await readFile(file.revision, true)) == null) return;
+      if (file.kind === 'Environment' && file.revision && (await authorizeDownload(file.revision)) == null) return;
       downloadText(file.path, content);
     } else if (!file && compose != null) {
-      downloadText('compose.yml', compose);
+      downloadText(composePath, compose);
     }
   };
   return (
@@ -324,15 +416,22 @@ export function StackFiles({
       <div
         className={cn(
           'flex flex-wrap items-center justify-between gap-2',
-          (children || files.length > 0) && 'border-b pb-3',
+          !git && (children || files.length > 0) && 'border-b pb-3',
         )}>
-        <span className="text-sm text-muted-foreground">
-          {managed
-            ? 'Mount read-only configuration files in the container.'
-            : git
-              ? 'Private environment files'
-              : 'Manage Compose, environment and configuration files.'}
-        </span>
+        {git ? (
+          <h4 className="flex items-center gap-2 text-sm font-medium">
+            <LockKeyhole aria-hidden className="size-4 text-primary" />
+            Private environment files
+          </h4>
+        ) : (
+          <span className="text-sm text-muted-foreground">
+            {managed
+              ? 'Mount read-only configuration files in the container.'
+              : host
+                ? 'Add environment and configuration files referenced by this project.'
+                : 'Manage Compose, environment and configuration files.'}
+          </span>
+        )}
         {canWrite && (
           <div className="flex flex-wrap gap-2">
             {!git && canWriteEnv ? (
@@ -346,13 +445,19 @@ export function StackFiles({
                   <DropdownMenuItem onSelect={() => setDialog('Environment')}>
                     <LockKeyhole />
                     <div>
-                      Environment file<p className="text-xs text-muted-foreground">Private variables and credentials</p>
+                      Environment file
+                      <p className="text-xs text-muted-foreground">
+                        {host ? 'Compose or service environment' : 'Private variables and credentials'}
+                      </p>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setDialog('Config')}>
                     <FileText />
                     <div>
-                      Configuration file<p className="text-xs text-muted-foreground">Text visible to Stack readers</p>
+                      Configuration file
+                      <p className="text-xs text-muted-foreground">
+                        {host ? 'Configuration referenced by Compose' : 'Text visible to Stack readers'}
+                      </p>
                     </div>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
@@ -381,11 +486,11 @@ export function StackFiles({
                 expected.current = null;
                 event.currentTarget.value = '';
                 if (
-                  picked.length + files.length > 64 ||
+                  picked.length + files.length > fileLimit ||
                   picked.some((f) => f.size > 500 * 1024) ||
                   picked.reduce((sum, f) => sum + f.size, 0) > 4 * 1024 * 1024
                 ) {
-                  setError('Select up to 64 text files, 500 KiB each and 4 MiB total.');
+                  setError(`Select up to ${fileLimit} text files, 500 KiB each and 4 MiB total.`);
                   return;
                 }
                 try {
@@ -439,6 +544,7 @@ export function StackFiles({
       {dialog && canWrite && (dialog !== 'rename' || (file && editable)) && (
         <WorkloadFileDialog
           managed={managed}
+          host={host}
           environment={dialog === 'rename' ? environment : dialog === 'Environment'}
           initial={dialog === 'rename' ? file : undefined}
           others={dialog === 'rename' ? files.filter((_, i) => i !== active) : files}
@@ -491,7 +597,7 @@ export function StackFiles({
             onSelect={(index) => selectFile(children ? index - 1 : index)}
             tabs={[...(children ? [-1] : []), ...files.map((_, i) => i)].map((i) => {
               const item = files[i];
-              const name = item?.path || (item ? 'Untitled' : 'compose.yml');
+              const name = item?.path || (item ? 'Untitled' : composePath);
               const dirty = item ? changed[i] : savedCompose !== undefined && compose !== savedCompose;
               const Icon = !item ? FileCode2 : item.kind === 'Environment' ? LockKeyhole : FileText;
               const selected = item ? active === i : !file;
@@ -551,8 +657,8 @@ export function StackFiles({
                     <DropdownMenuItem
                       variant="destructive"
                       onSelect={() => {
-                        request.current?.abort();
-                        setRead(undefined);
+                        setRequested(undefined);
+                        setFailedRead(undefined);
                         setIds(fileIds.filter((_, i) => i !== active));
                         change(files.filter((_, i) => i !== active));
                         select(children ? -1 : Math.max(0, active - 1));
@@ -586,7 +692,7 @@ export function StackFiles({
                   variant="secondary"
                   className="font-normal"
                   title={
-                    environment
+                    environment || host
                       ? undefined
                       : `Visible to ${managed ? 'workload' : 'Stack'} readers. Keep credentials out of this file.`
                   }>
@@ -616,9 +722,18 @@ export function StackFiles({
               <span className="font-medium">
                 Compose file <span className="text-destructive">*</span>
               </span>
+            ) : git && unread ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="max-w-full"
+                onClick={() => selectFile(selectedIndex)}>
+                <span className="truncate">Open {selectedFile.path}</span>
+              </Button>
             ) : (
               <span className="text-muted-foreground">
-                {isLocked(files[selectedIndex]) ? privateFileHint : 'Select a file to view its contents.'}
+                {isLocked(selectedFile) ? privateFileHint : 'Select a file to view its contents.'}
               </span>
             )}
             {environment && (
@@ -644,10 +759,10 @@ export function StackFiles({
                       <Info />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>{interpolationHelp}</TooltipContent>
+                  <TooltipContent>{interpolationHint}</TooltipContent>
                 </Tooltip>
                 <span className="sr-only" id={scope + '-project-help'}>
-                  {interpolationHelp}
+                  {interpolationHint}
                 </span>
               </div>
             )}
@@ -682,7 +797,7 @@ export function StackFiles({
           {file && content == null && (
             <div className="flex flex-wrap items-center justify-center gap-3 border-t bg-muted/20 p-6 text-sm">
               {unread ? (
-                read?.loading ? (
+                failedRead !== unread ? (
                   <p role="status" className="flex items-center gap-2 text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" /> Loading file…
                   </p>
@@ -724,7 +839,7 @@ export function StackFiles({
               references={{
                 rows: file ? review.rows : sources,
                 links,
-                editable,
+                editable: editable && !host,
                 change: (bindings) => patch({ bindings }),
               }}>
               {file ? (

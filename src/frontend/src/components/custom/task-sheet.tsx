@@ -2,7 +2,10 @@ import { canManageAlertEvents } from '@/lib/resource-capabilities';
 import { latestAlertEvent } from '@/lib/alert-events';
 import { canShowCachedResource } from '@/lib/request-error';
 import { serializeData } from '@/lib/serialize-data';
+import { ActivityConfiguration, ActivityConfigurationView } from './activity-configuration';
+import { TabActions } from './tab-actions';
 import { EmptyValue } from '@/features/tags/components';
+import { formatRunDuration } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { memo, ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
@@ -29,6 +32,8 @@ import { useAlertFeed, usePlatformContext } from '@/lib/context/app-context';
 import { ActorCell, TargetCell, ResourceSelectorField } from '@/components/custom/common';
 import { StateBadge, isFailedRunStatus } from '@/components/custom/state-badge';
 import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
+import { StackFileComparison } from './stack-file-comparison';
+import { useFormDraftKey } from '@/lib/form-drafts';
 import { useMutate, useRead, useStreamProgress } from '@/lib/hooks';
 import {
   ActivityView,
@@ -45,7 +50,6 @@ import {
   AuthorizedRegistryView,
   LookupResourceType,
   ActivityStatus,
-  BuildProjectActivitySnapshot,
   ApplyStackInput,
   ScriptProgress,
   BackupRunItemView,
@@ -59,12 +63,13 @@ import {
   StackReleaseStatus,
   StackReleaseSource,
   StackActivitySnapshot,
+  StackSource,
   StackStreamItem,
   ScaleSwarmServiceInput,
   SwarmServiceProgressItem,
   NodeAgentProgress,
 } from '@/api/generated/api.types';
-import { formatActivityEvent, formatActivityTitle } from '@/lib/utils';
+import { cn, formatActivityEvent, formatActivityTitle } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -92,10 +97,10 @@ interface PullImageParams {
   registryId?: string;
 }
 
-type DeployParams = { name: string } & ApplyDeploymentInput;
-type SwarmServiceMutationParams = {
+type WorkloadTarget = { name: string; platformName?: string | null };
+type DeployParams = WorkloadTarget & ApplyDeploymentInput;
+type SwarmServiceMutationParams = WorkloadTarget & {
   id: string;
-  name: string;
   action: 'apply' | 'scale' | 'force-update';
   replicas?: number;
 };
@@ -104,8 +109,8 @@ type SwarmNodeAgentParams = {
   name: string;
   action: 'install' | 'repair' | 'remove';
 };
-type StackDeployParams = { name: string } & ApplyStackInput;
-type StackRollbackParams = { name: string; version?: string } & RollbackStackInput;
+type StackDeployParams = WorkloadTarget & ApplyStackInput;
+type StackRollbackParams = WorkloadTarget & { version?: string } & RollbackStackInput;
 type BackupRunParams = { id: string; name: string } & ServerBackupsHttpQueueInput;
 type BackupRunLogsParams = {
   id: string;
@@ -152,40 +157,59 @@ interface TaskStreamLayoutProps {
   type: ResourceType;
   state: ReturnType<typeof useStreamProgress>;
   dockerProgress?: DockerOperation;
+  platformName?: string | null;
   stages?: ReactNode;
   actions?: ReactNode;
 }
 
-function TaskStreamLayout({ title, refName, type, state, dockerProgress, stages, actions }: TaskStreamLayoutProps) {
-  const { status, elapsedLabel } = state;
+function TaskStreamLayout({
+  title,
+  refName,
+  type,
+  state,
+  dockerProgress,
+  platformName,
+  stages,
+  actions,
+}: TaskStreamLayoutProps) {
+  const { status, elapsedMs } = state;
+  const running = !state.isSuccess && !state.error;
+  const resourceLabel = type === 'SwarmService' ? 'Swarm Service' : type;
   const Icon = CitadelIcons[type] ?? CitadelIcons.Platform;
   const iconClassName = getTaskStreamIconClassName(state);
 
   return (
     <>
-      <SheetHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <SheetTitle>{title}</SheetTitle>
-          {actions}
-        </div>
-        <SheetDescription>
-          <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
-            <span className="inline-flex flex-row gap-2 items-center">
-              {status === 'pending' && !dockerProgress && !stages && (
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+      <SheetHeader className="flex-row flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1 space-y-1">
+          <SheetTitle className="flex items-center gap-2">
+            <Icon aria-hidden className={cn('size-4 shrink-0', iconClassName)} />
+            <span className="min-w-0 wrap-anywhere">
+              {dockerProgress ? (
+                <>
+                  {running && title + ' '}
+                  {refName}
+                </>
+              ) : (
+                title
               )}
-              <span className={iconClassName}>
-                <Icon className="w-3.5 h-3.5" />
-              </span>
-              <span className="wrap-anywhere">{refName}</span>
             </span>
-
-            <span className="inline-flex flex-row gap-2 items-center">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{elapsedLabel} seconds</span>
-            </span>
-          </span>
-        </SheetDescription>
+          </SheetTitle>
+          <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere">
+            {status === 'pending' && !dockerProgress && !stages && (
+              <LoaderCircle aria-hidden className="size-3.5 motion-safe:animate-spin" />
+            )}
+            {dockerProgress ? resourceLabel : refName}
+            {platformName && <span className="border-l pl-2">{platformName}</span>}
+          </SheetDescription>
+        </div>
+        <span
+          className="mt-1 inline-flex shrink-0 items-center gap-1.5 self-start text-xs text-muted-foreground tabular-nums"
+          title="Elapsed time">
+          <Clock aria-hidden className="size-3.5" />
+          <span>{formatRunDuration(elapsedMs)}</span>
+        </span>
+        {actions}
       </SheetHeader>
       {stages}
       {dockerProgress || state.policyFindings.length ? (
@@ -211,7 +235,8 @@ function TaskStreamLayout({ title, refName, type, state, dockerProgress, stages,
 }
 
 function getTaskStreamIconClassName(state: ReturnType<typeof useStreamProgress>) {
-  if (state.status === 'error') return 'text-destructive';
+  if (state.error) return 'text-destructive';
+  if (!state.isSuccess) return 'text-primary';
   if (state.status === 'warning') return 'text-status-warning';
   if (state.status === 'success') return 'text-status-success';
   return '';
@@ -236,7 +261,12 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
           eventLabel="activity"
         />
         <SheetDescription asChild>
-          <div className={releaseSource ? 'flex flex-between items-start gap-x-8 gap-y-4' : 'flex flex-col gap-3'}>
+          <div
+            className={
+              releaseSource
+                ? 'flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between'
+                : 'flex flex-col gap-3'
+            }>
             <div className="flex flex-col gap-3">
               <ActorCell type={activity.actorType} name={activity.actorName} />
               <TargetCell
@@ -253,7 +283,7 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
 
       <div className="p-4 pt-0 pb-2">
         <div className="rounded-lg border p-4">
-          <ActivityInfo activity={activity} />
+          <ActivityInfo key={activity.id} activity={activity} />
         </div>
       </div>
     </div>
@@ -383,7 +413,7 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   );
 }
 
-function SpecViewer({ spec, title, resourceId }: { spec: unknown; title: string; resourceId: string | null }) {
+function SpecViewer({ spec, title, resourceId }: { spec: unknown; title?: string; resourceId: string | null }) {
   return (
     <MonacoEditor
       value={serializeData(spec)}
@@ -562,6 +592,15 @@ function renderSwarmServiceCompleted(
 ) {
   return (
     <div className="flex flex-col gap-3">
+      {info.$type === 'SwarmServiceApplied' && info.spec && (
+        <ActivityConfiguration
+          kind="workload"
+          value={info.spec}
+          previous={info.previousSpec}
+          applied
+          title="Applied configuration"
+        />
+      )}
       {info.$type === 'SwarmServiceScaled' && <InlineDetail label="Replicas" value={info.replicas} />}
       <MessageAlerts type="warning" title="Warning" messages={info.warnings} />
       <MessageAlerts type="info" title="Notice" messages={info.notices} />
@@ -590,34 +629,37 @@ function renderRename(resource: string, { oldName, newName }: { oldName: string;
 }
 
 const activityInfoRenderers: ActivityInfoRendererMap = {
-  DashboardCreated: (info, activity) => (
+  DashboardCreated: (info) => (
     <div className="flex flex-col gap-4">
       <p>Visibility · {info.visibility}</p>
       {info.configuration && (
-        <SpecViewer spec={info.configuration} resourceId={activity.resourceId} title="Initial configuration" />
+        <ActivityConfiguration kind="dashboard" value={info.configuration} title="Initial configuration" />
       )}
     </div>
   ),
+
   DashboardUpdated: (info) =>
     info.previousConfiguration && info.configuration ? (
-      <MonacoDiff
-        original={info.previousConfiguration}
-        modified={info.configuration}
-        format="yaml"
+      <ActivityConfiguration
+        kind="dashboard"
+        previous={info.previousConfiguration}
+        value={info.configuration}
         title="Configuration changes"
       />
     ) : (
       <p>Changed · {info.changes.join(', ')}</p>
     ),
+
   DashboardSharingChanged: (info) => <p>Visibility · {info.visibility}</p>,
-  DashboardDeleted: (info, activity) => (
+  DashboardDeleted: (info) => (
     <div className="flex flex-col gap-4">
       <p>Visibility at deletion · {info.visibility}</p>
       {info.configuration && (
-        <SpecViewer spec={info.configuration} resourceId={activity.resourceId} title="Deleted configuration" />
+        <ActivityConfiguration kind="dashboard" value={info.configuration} title="Deleted configuration" />
       )}
     </div>
   ),
+
   InstanceHomeDashboardChanged: (info) => <p>Instance home · {info.dashboardName ?? 'No instance default'}</p>,
   InstanceConfigurationUpdated: (info) => (
     <MonacoDiff
@@ -645,57 +687,99 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </p>
   ),
 
-  BackupPolicyCreated: (info, activity) => (
-    <SpecViewer spec={info.policy} resourceId={activity.resourceId} title="Initial configuration" />
+  BackupPolicyCreated: (info) => (
+    <ActivityConfiguration kind="backup" value={info.policy} title="Initial configuration" />
   ),
-  BackupRunQueued: (info) => <BackupRunActivityDetails info={info} />,
-  BackupRunStarted: (info) => <BackupRunActivityDetails info={info} />,
-  BackupRunCompleted: (info) => <BackupRunActivityDetails info={info} />,
-  DeploymentUpdated: (info) => (
-    <MonacoDiff
-      original={info.oldDeployment}
-      modified={info.newDeployment}
-      format="yaml"
+  BackupPolicyUpdated: (info) => (
+    <ActivityConfiguration
+      kind="backup"
+      previous={info.oldPolicy}
+      value={info.newPolicy}
       title="Configuration changes"
     />
   ),
 
-  DeploymentCreated: (info, activity) => (
-    <SpecViewer spec={info.deployment} resourceId={activity.resourceId} title="Initial configuration" />
+  BackupRunQueued: (info) => <BackupRunActivityDetails info={info} />,
+  BackupRunStarted: (info) => <BackupRunActivityDetails info={info} />,
+  BackupRunCompleted: (info) => <BackupRunActivityDetails info={info} />,
+  DeploymentUpdated: (info) => (
+    <ActivityConfiguration
+      kind="workload"
+      previous={info.oldDeployment}
+      value={info.newDeployment}
+      title="Configuration changes"
+    />
   ),
 
-  DeploymentDuplicated: (info, activity) => (
+  DeploymentCreated: (info) => (
+    <ActivityConfiguration kind="workload" value={info.deployment} title="Initial configuration" />
+  ),
+
+  DeploymentDuplicated: (info) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
       <DuplicateSource source={info.source} />
-      <SpecViewer spec={info.deployment} resourceId={activity.resourceId} title="Duplicated configuration" />
+      <ActivityConfiguration kind="workload" value={info.deployment} title="Duplicated configuration" />
     </div>
   ),
 
-  SwarmServiceDuplicated: (info, activity) => (
+  SwarmServiceDuplicated: (info) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
       <DuplicateSource source={info.source} />
-      <SpecViewer spec={info.service} resourceId={activity.resourceId} title="Duplicated configuration" />
+      <ActivityConfiguration kind="workload" value={info.service} title="Duplicated configuration" />
     </div>
   ),
 
-  DeploymentAdopted: (info, activity) => (
+  SwarmServiceCreated: (info) => (
+    <ActivityConfiguration kind="workload" value={info.service} title="Initial configuration" />
+  ),
+  SwarmServiceUpdated: (info) => (
+    <ActivityConfiguration
+      kind="workload"
+      previous={info.oldService}
+      value={info.newService}
+      title="Configuration changes"
+    />
+  ),
+  SwarmServiceDeleted: (info) => (
+    <ActivityConfiguration kind="workload" value={info.service} title="Deleted configuration" />
+  ),
+  SwarmServiceAdopted: (info) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
-      <SpecViewer spec={info.deployment} resourceId={activity.resourceId} title="Adopted configuration" />
+      <ActivityConfiguration kind="workload" value={info.service} title="Adopted configuration" />
+      <KeyValueBlock label="Existing service" value={info.dockerServiceId} />
+    </div>
+  ),
+  SwarmServiceRenamed: (info) => renderRename('Swarm service', info),
+
+  DeploymentAdopted: (info) => (
+    <div className="flex flex-col gap-4 text-sm text-muted-foreground">
+      <ActivityConfiguration kind="workload" value={info.deployment} title="Adopted configuration" />
       <KeyValueBlock label="Existing container" value={`${info.containerName} (${info.containerId})`} />
     </div>
   ),
 
-  DeploymentDeleted: (info, activity) => (
-    <SpecViewer spec={info.deployment} resourceId={activity.resourceId} title="Deleted configuration" />
+  DeploymentDeleted: (info) => (
+    <ActivityConfiguration kind="workload" value={info.deployment} title="Deleted configuration" />
   ),
 
   DeploymentApplied: (info, activity) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
-      <SpecViewer spec={info.deployment} resourceId={activity.resourceId} title="Applied configuration" />
-      {activity.status === ActivityStatus.Success && (
-        <KeyValueBlock label="Container ID" value={info.result.containerIds ?? []} />
-      )}
       <ActivityAlertZone info={info} activity={activity} expanded />
+      {info.deployment && (
+        <ActivityConfiguration
+          kind="workload"
+          value={info.deployment.spec}
+          previous={info.result.previousSpec}
+          applied
+          title={activity.status === ActivityStatus.Failure ? 'Attempted configuration' : 'Applied configuration'}
+        />
+      )}
+      {activity.status === ActivityStatus.Success && !!info.result.containerIds?.length && (
+        <KeyValueBlock
+          label={info.result.containerIds.length === 1 ? 'Container ID' : 'Container IDs'}
+          value={info.result.containerIds}
+        />
+      )}
     </div>
   ),
 
@@ -709,51 +793,49 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   DeploymentRenamed: (info) => renderRename('Deployment', info),
 
+  ServiceAccountCreated: (info) => (
+    <ActivityConfiguration kind="access" value={info.account} title="Initial access configuration" />
+  ),
+  ServiceAccountUpdated: (info) => (
+    <ActivityConfiguration kind="access" previous={info.oldAccount} value={info.newAccount} title="Access changes" />
+  ),
   ServiceAccountRenamed: (info) => renderRename('Service Account', info),
 
-  UserCreated: (info, activity) => (
-    <SpecViewer spec={info.user} resourceId={activity.resourceId} title="Initial access configuration" />
-  ),
+  UserCreated: (info) => <ActivityConfiguration kind="access" value={info.user} title="Initial access configuration" />,
 
   UserUpdated: (info) => (
     <div className="flex flex-col gap-4">
-      <MonacoDiff original={info.oldUser} modified={info.newUser} format="json" title="Access changes" />
+      <ActivityConfiguration kind="access" previous={info.oldUser} value={info.newUser} title="Access changes" />
       {info.passwordChanged && <KeyValueBlock label="Password" value="Changed" />}
     </div>
   ),
 
   UserRenamed: (info) => renderRename('User', info),
 
-  UserDeleted: (info, activity) => (
-    <SpecViewer spec={info.user} resourceId={activity.resourceId} title="Deleted access configuration" />
-  ),
+  UserDeleted: (info) => <ActivityConfiguration kind="access" value={info.user} title="Deleted access configuration" />,
 
-  TeamCreated: (info, activity) => (
-    <SpecViewer spec={info.team} resourceId={activity.resourceId} title="Initial access configuration" />
-  ),
+  TeamCreated: (info) => <ActivityConfiguration kind="access" value={info.team} title="Initial access configuration" />,
 
   TeamUpdated: (info) => (
-    <MonacoDiff original={info.oldTeam} modified={info.newTeam} format="json" title="Access changes" />
+    <ActivityConfiguration kind="access" previous={info.oldTeam} value={info.newTeam} title="Access changes" />
   ),
 
   TeamRenamed: (info) => renderRename('Team', info),
 
-  TeamDeleted: (info, activity) => (
-    <SpecViewer spec={info.team} resourceId={activity.resourceId} title="Deleted access configuration" />
-  ),
+  TeamDeleted: (info) => <ActivityConfiguration kind="access" value={info.team} title="Deleted access configuration" />,
 
-  RoleCreated: (info, activity) => (
-    <SpecViewer spec={info.role} resourceId={activity.resourceId} title="Initial permission configuration" />
+  RoleCreated: (info) => (
+    <ActivityConfiguration kind="access" value={info.role} title="Initial permission configuration" />
   ),
 
   RoleUpdated: (info) => (
-    <MonacoDiff original={info.oldRole} modified={info.newRole} format="json" title="Permission changes" />
+    <ActivityConfiguration kind="access" previous={info.oldRole} value={info.newRole} title="Permission changes" />
   ),
 
   RoleRenamed: (info) => renderRename('Role', info),
 
-  RoleDeleted: (info, activity) => (
-    <SpecViewer spec={info.role} resourceId={activity.resourceId} title="Deleted permission configuration" />
+  RoleDeleted: (info) => (
+    <ActivityConfiguration kind="access" value={info.role} title="Deleted permission configuration" />
   ),
 
   DeploymentStarted: (info) => <KeyValueBlock label="Container id" value={info.containerIds} />,
@@ -761,98 +843,79 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   DeploymentPaused: (info) => <KeyValueBlock label="Container id" value={info.containerIds} />,
 
   StackCreated: (info, activity) => (
-    <SpecViewer
-      spec={stripStackReleaseSource(info.stack)}
-      resourceId={activity.resourceId}
-      title="Initial configuration"
-    />
+    <StackSnapshot stack={info.stack} activity={activity} title="Initial configuration" />
   ),
-
   StackDuplicated: (info, activity) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
       <DuplicateSource source={info.source} />
-      <SpecViewer
-        spec={stripStackReleaseSource(info.stack)}
-        resourceId={activity.resourceId}
-        title="Duplicated configuration"
-      />
+      <StackSnapshot stack={info.stack} activity={activity} title="Duplicated configuration" />
     </div>
   ),
-
   StackImported: (info, activity) => (
     <div className="flex flex-col gap-4 text-sm text-muted-foreground">
-      <SpecViewer
-        spec={stripStackReleaseSource(info.stack)}
-        resourceId={activity.resourceId}
-        title="Imported configuration"
-      />
+      <StackSnapshot stack={info.stack} activity={activity} title="Imported configuration" />
       <KeyValueBlock label="Compose project" value={info.projectName} />
       <KeyValueBlock label="Imported services" value={info.serviceNames} />
     </div>
   ),
-
-  StackUpdated: (info) => {
-    const original = stackUpdateSettings(info.oldStack);
-    const modified = stackUpdateSettings(info.newStack);
-    if (original === modified && info.oldStack?.stackSource === 'Host') {
+  StackUpdated: (info, activity) => {
+    const release = info.newStack?.stackRelease;
+    const source = info.newStack?.stackSource;
+    const files = source === StackSource.Host ? release?.hostFileSave : undefined;
+    const counts = typeof files?.saved === 'number' && (
+      <div className="flex flex-col gap-4 text-sm text-muted-foreground">
+        <KeyValueBlock label="Host files saved" value={String(files.saved)} />
+        {files.settingsFailed && <KeyValueBlock label="Stack settings" value="Not saved" />}
+        {files.unsaved > 0 && <KeyValueBlock label="Unsaved" value={String(files.unsaved)} />}
+        {files.uncertain > 0 && <KeyValueBlock label="Unconfirmed" value={String(files.uncertain)} />}
+      </div>
+    );
+    const moved = info.oldStack.stackRelease?.platformId !== info.newStack.stackRelease?.platformId;
+    const original = stackSettings(info.oldStack, moved);
+    const modified = stackSettings(info.newStack, moved);
+    if (original.composeFile != null || modified.composeFile != null)
+      return <ActivityConfiguration kind="stack" value={modified} previous={original} title="Configuration changes" />;
+    const settings = stackSettingsDiff(original, modified);
+    const attachmentNotice = release?.attachmentSettingsChanged && (
+      <p className="text-sm text-muted-foreground">Attachments were updated without changing their text.</p>
+    );
+    if (files?.hasDiff || release?.hasFileChanges) {
+      const partial = files?.unsaved > 0 || files?.uncertain > 0 || files?.settingsFailed;
       return (
-        <p className="text-sm text-muted-foreground">
-          This activity contains no details about which Host settings changed.
-        </p>
+        <div className="flex min-w-0 flex-col gap-4">
+          {partial && counts}
+          {attachmentNotice}
+          <StackActivityFiles
+            activity={activity}
+            source={source}
+            title="Configuration changes"
+            comparing
+            fallback={!partial && counts}>
+            {settings}
+          </StackActivityFiles>
+        </div>
       );
     }
+    if (counts || attachmentNotice)
+      return (
+        <>
+          {counts}
+          {attachmentNotice}
+          {settings}
+        </>
+      );
+    if (settings) return settings;
     return (
-      <MonacoDiff original={original} modified={modified} format="text" language="yaml" title="Configuration changes" />
+      <p className="text-sm text-muted-foreground">
+        {source === StackSource.Host
+          ? 'This activity contains no details about which Host settings changed.'
+          : 'No file or configuration diff is available for this activity.'}
+      </p>
     );
   },
 
-  StackApplied: (info, activity) => {
-    const containerIds = info.result.containerIds ?? [];
-    const label = containerIds.length <= 1 ? 'Container ID' : 'Container IDs';
-    return (
-      <div className="flex flex-col gap-4 text-sm text-muted-foreground">
-        {info.stack && (
-          <SpecViewer
-            spec={stripStackReleaseSource(info.stack)}
-            resourceId={activity.resourceId}
-            title={activity.status === ActivityStatus.Failure ? 'Attempted configuration' : 'Applied configuration'}
-          />
-        )}
-        {activity.status === ActivityStatus.Success && containerIds.length > 0 && (
-          <KeyValueBlock label={label} value={containerIds} />
-        )}
-        <StackResultAlerts result={info.result} activity={activity} />
-      </div>
-    );
-  },
-  StackRollback: (info, activity) => {
-    const containerIds = info.result.containerIds ?? [];
-    const label = containerIds.length <= 1 ? 'Container ID' : 'Container IDs';
-    return (
-      <div className="flex flex-col gap-4 text-sm text-muted-foreground">
-        {info.oldStack && info.newStack ? (
-          <MonacoDiff
-            original={stripStackReleaseSource(info.oldStack)}
-            modified={stripStackReleaseSource(info.newStack)}
-            format="yaml"
-            title="Rollback configuration changes"
-          />
-        ) : info.newStack ? (
-          <SpecViewer
-            spec={stripStackReleaseSource(info.newStack)}
-            resourceId={activity.resourceId}
-            title={
-              activity.status === ActivityStatus.Failure ? 'Attempted rollback configuration' : 'Rollback configuration'
-            }
-          />
-        ) : null}
-        {activity.status === ActivityStatus.Success && containerIds.length > 0 && (
-          <KeyValueBlock label={label} value={containerIds} />
-        )}
-        <StackResultAlerts result={info.result} activity={activity} />
-      </div>
-    );
-  },
+  StackApplied: renderStackResult,
+  StackRollback: renderStackResult,
   StackOperationRejected: renderOperationRejected,
   StackOperationUnconfirmed: (info) => <KeyValueBlock label={info.action} value={info.reason} />,
   StackDegraded: (info) => <span className="text-sm text-muted-foreground">{info.reason}</span>,
@@ -865,38 +928,23 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   StackRenamed: (info) => renderRename('Stack', info),
   StackDeleted: (info, activity) => (
-    <SpecViewer spec={info.stack} resourceId={activity.resourceId} title="Deleted configuration" />
+    <StackSnapshot stack={info.stack} activity={activity} title="Deleted configuration" />
   ),
 
-  BuildCreated: (info, activity) => (
-    <>
+  BuildCreated: (info) => (
+    <div className="flex flex-col gap-4">
       {info.source && <DuplicateSource source={info.source} />}
-      <SpecViewer
-        spec={stripBuildProjectSecrets(info.build)}
-        resourceId={activity.resourceId}
-        title="Initial configuration"
-      />
-    </>
+      <ActivityConfiguration kind="build" value={info.build} title="Initial configuration" />
+    </div>
   ),
 
   BuildUpdated: (info) => (
-    <MonacoDiff
-      original={stripBuildProjectSecrets(info.oldBuild)}
-      modified={stripBuildProjectSecrets(info.newBuild)}
-      format="yaml"
-      title="Configuration changes"
-    />
+    <ActivityConfiguration kind="build" previous={info.oldBuild} value={info.newBuild} title="Configuration changes" />
   ),
 
   BuildRenamed: (info) => renderRename('Build', info),
 
-  BuildDeleted: (info, activity) => (
-    <SpecViewer
-      spec={stripBuildProjectSecrets(info.build)}
-      resourceId={activity.resourceId}
-      title="Deleted configuration"
-    />
-  ),
+  BuildDeleted: (info) => <ActivityConfiguration kind="build" value={info.build} title="Deleted configuration" />,
 
   BuildRunQueued: (info) => <BuildRunActivityDetails info={info} status="Queued" />,
 
@@ -984,9 +1032,17 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   DeploymentSecurityOverridesChanged: overrideChanges,
   StackSecurityOverridesChanged: overrideChanges,
   SwarmServiceSecurityOverridesChanged: overrideChanges,
-  PlatformProtectionsChanged: (info) => (
-    <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
-  ),
+  PlatformProtectionsChanged: (info) =>
+    info.previous?.restrictLimits || info.policy?.restrictLimits ? (
+      <ActivityConfiguration
+        kind="protections"
+        previous={info.previous}
+        value={info.policy}
+        title="Protection changes"
+      />
+    ) : (
+      <MonacoDiff original={info.previous} modified={info.policy} format="yaml" title="Protection changes" />
+    ),
 
   PlatformDeleted: (info, activity) => (
     <SpecViewer spec={info.platform} resourceId={activity.resourceId} title="Deleted configuration" />
@@ -1067,6 +1123,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <div className="flex flex-col gap-3">
       <RequestedCommand command={info.kind} />
       <ActivityAlertZone info={info} activity={activity} expanded title="Failed" />
+      {info.spec && <ActivityConfiguration kind="workload" value={info.spec} title="Attempted configuration" />}
       <MessageAlerts type="warning" title="Warning" messages={info.warnings} />
       <MessageAlerts type="info" title="Notice" messages={info.notices} />
     </div>
@@ -1086,22 +1143,25 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     <SpecViewer spec={info.provider} resourceId={activity.resourceId} title="Deleted configuration" />
   ),
 
-  ScriptCreated: (info, activity) => (
-    <>
+  ScriptCreated: (info) => (
+    <div className="flex flex-col gap-4">
       {info.source && <DuplicateSource source={info.source} />}
-      <SpecViewer spec={info.script} resourceId={activity.resourceId} title="Initial configuration" />
-    </>
+      <ActivityConfiguration kind="script" value={info.script} title="Initial configuration" />
+    </div>
   ),
 
   ScriptUpdated: (info) => (
-    <MonacoDiff original={info.oldScript} modified={info.newScript} format="json" title="Configuration changes" />
+    <ActivityConfiguration
+      kind="script"
+      previous={info.oldScript}
+      value={info.newScript}
+      title="Configuration changes"
+    />
   ),
 
   ScriptRenamed: (info) => renderRename('Script', info),
 
-  ScriptDeleted: (info, activity) => (
-    <SpecViewer spec={info.script} resourceId={activity.resourceId} title="Deleted configuration" />
-  ),
+  ScriptDeleted: (info) => <ActivityConfiguration kind="script" value={info.script} title="Deleted configuration" />,
 
   ScriptRunQueued: (info) => <ScriptRunDetails info={info} status="Queued" />,
 
@@ -1206,7 +1266,7 @@ function KeyValueBlock({ label, value }: { label: string; value: string | string
       <div className="border p-2 rounded-lg">
         {Array.isArray(value) ? (
           value.length > 0 ? (
-            <ul className="list-disc pl-4 space-y-1">
+            <ul className="list-disc pl-4 space-y-1 wrap-anywhere">
               {value.map((item, index) => (
                 <li key={`${item}-${index}`}>{item}</li>
               ))}
@@ -1331,38 +1391,180 @@ function formatWebhookReason(reason: string | null | undefined) {
   }
 }
 
-function stackUpdateSettings(stack: StackActivitySnapshot | null | undefined) {
-  if (!stack?.stackRelease) return serializeData(stack, 'yaml', { sortKeys: true });
-  // The event already identifies the editor. Older snapshots can put different
-  // actors in the two release records even though the release never changed.
-  const { source: _source, createdByActorId: _actor, ...release } = stack.stackRelease;
-  return serializeData({ ...stack, stackRelease: release }, 'yaml', { sortKeys: true });
+function renderStackResult(info: InfoOf<'StackApplied' | 'StackRollback'>, activity: ActivityView) {
+  const rollback = info.$type === 'StackRollback';
+  const stack = rollback ? info.newStack : info.stack;
+  const services = stack?.stackRelease?.serviceNames;
+  const failed = activity.status === ActivityStatus.Failure;
+  const containerIds = info.result.containerIds ?? [];
+  const title = rollback
+    ? failed
+      ? 'Attempted rollback configuration'
+      : 'Rollback configuration'
+    : failed
+      ? 'Attempted configuration'
+      : 'Applied configuration';
+  return (
+    <div className="flex min-w-0 flex-col gap-4 text-sm text-muted-foreground">
+      {Array.isArray(services) && services.length > 0 && <KeyValueBlock label="Selected services" value={services} />}
+      <StackSnapshot stack={stack} previous={rollback ? info.oldStack : undefined} activity={activity} title={title} />
+      {activity.status === ActivityStatus.Success && containerIds.length > 0 && (
+        <KeyValueBlock label={containerIds.length === 1 ? 'Container ID' : 'Container IDs'} value={containerIds} />
+      )}
+      <StackResultAlerts result={info.result} activity={activity} />
+    </div>
+  );
 }
 
-function stripStackReleaseSource(
-  stack: StackActivitySnapshot | null | undefined,
-): StackActivitySnapshot | null | undefined {
-  if (!stack?.stackRelease || !('source' in stack.stackRelease)) return stack;
+function stackSpecSettings(spec?: Record<string, unknown>) {
+  const { fileSetId: _fileSetId, $type: _type, composeFile: _compose, ...settings } = spec ?? {};
+  return settings;
+}
 
-  const { source: _source, ...stackRelease } = stack.stackRelease;
+function stackSettings(stack?: StackActivitySnapshot | null, includePlatform = false) {
+  const release = stack?.stackRelease;
   return {
-    ...stack,
-    stackRelease,
+    name: stack?.name,
+    description: stack?.description,
+    stackSource: stack?.stackSource,
+    ...(includePlatform && { platformId: release?.platformId }),
+    driftPolicy: stack?.driftPolicy,
+    spec: stackSpecSettings(release?.spec),
+    ...(release?.resourceBindings != null && { resourceBindings: release.resourceBindings }),
+    // Earlier Web Editor activities embedded Compose in the event.
+    composeFile: release?.fileSnapshot ? undefined : release?.spec?.composeFile,
   };
 }
 
-function stripBuildProjectSecrets(
-  build: BuildProjectActivitySnapshot | null | undefined,
-): BuildProjectActivitySnapshot | null | undefined {
-  if (!build?.webhook?.secret) return build;
+function stackSettingsDiff(before: unknown, after: unknown, applied = false) {
+  const original = serializeData(before, 'yaml', { sortKeys: true });
+  const modified = serializeData(after, 'yaml', { sortKeys: true });
+  return (
+    original !== modified && (
+      <MonacoDiff
+        original={original}
+        modified={modified}
+        format="text"
+        language="yaml"
+        title={applied ? undefined : 'Configuration changes'}
+        layoutSlot={applied ? TabActions : undefined}
+      />
+    )
+  );
+}
 
-  return {
-    ...build,
-    webhook: {
-      ...build.webhook,
-      secret: '********',
-    },
-  };
+function StackSnapshot({
+  stack,
+  previous,
+  activity,
+  title,
+}: {
+  stack?: StackActivitySnapshot | null;
+  previous?: StackActivitySnapshot | null;
+  activity: ActivityView;
+  title: string;
+}) {
+  const [changes, setChanges] = useState(activity.info.$type === 'StackRollback');
+  if (!stack) return null;
+  const release = stack.stackRelease;
+  const settings = stackSettings(stack);
+  const files = release?.fileSnapshot;
+  const recorded = files === 'Compare' || files === 'Snapshot';
+  if (!recorded && (settings.composeFile != null || previous?.stackRelease?.spec?.composeFile != null))
+    return (
+      <ActivityConfiguration
+        kind="stack"
+        title={title}
+        value={settings}
+        previous={previous ? stackSettings(previous) : undefined}
+      />
+    );
+
+  // A prior deployed spec does not describe the old Stack name, drift policy or description.
+  const diff = previous
+    ? stackSettingsDiff(stackSettings(previous), settings, true)
+    : release?.previousSpec && stackSettingsDiff(stackSpecSettings(release.previousSpec), settings.spec, true);
+  const canCompare = files === 'Compare' || !!diff;
+  const comparing = canCompare && changes;
+  const config = comparing ? (
+    diff
+  ) : (
+    <SpecViewer spec={settings} resourceId={activity.resourceId} title={canCompare ? undefined : title} />
+  );
+  return (
+    <ActivityConfigurationView title={title} comparing={comparing} onChange={canCompare ? setChanges : undefined}>
+      {comparing && !previous && !release?.previousSpec && (
+        <p className="text-sm text-muted-foreground">Previous configuration is unavailable.</p>
+      )}
+      {recorded && (!comparing || files === 'Compare') ? (
+        <StackActivityFiles
+          activity={activity}
+          source={stack.stackSource}
+          title={canCompare ? undefined : title}
+          comparing={comparing}>
+          {config}
+        </StackActivityFiles>
+      ) : (
+        config
+      )}
+    </ActivityConfigurationView>
+  );
+}
+
+function StackActivityFiles({
+  source,
+  activity,
+  children,
+  comparing,
+  title,
+  fallback,
+}: {
+  source?: string;
+  activity: ActivityView;
+  children: ReactNode;
+  comparing: boolean;
+  title?: string;
+  fallback?: ReactNode;
+}) {
+  const { resourceId: stackId, platformId, id: activityId } = activity;
+  const scope = useFormDraftKey(stackId ?? '');
+  const { savePrivate } = useMutate('compareStackActivityFiles', { meta: { suppressErrorToast: true } });
+  const unavailable = (
+    <>
+      {fallback}
+      <p className="text-sm text-muted-foreground">
+        {comparing ? 'Private file changes are unavailable.' : 'Private files are unavailable.'}
+      </p>
+    </>
+  );
+  if (
+    !platformId ||
+    !stackId ||
+    (source !== StackSource.Host && source !== StackSource.Git && source !== StackSource.WebEditor)
+  )
+    return (
+      <>
+        {unavailable}
+        {children}
+      </>
+    );
+  return (
+    <StackFileComparison
+      key={JSON.stringify([scope, stackId, platformId, activityId, source])}
+      title={title}
+      comparing={comparing}
+      activityView={activity.info.$type === 'StackUpdated' ? 'update' : 'deployment'}
+      loadFile={(path, signal) =>
+        savePrivate({
+          stackId,
+          data: { stackSource: source, platformId, activityId, path },
+          params: { signal },
+        })
+      }
+      unavailable={unavailable}>
+      {children}
+    </StackFileComparison>
+  );
 }
 
 function getActivityReleaseSource(activity: ActivityView): StackReleaseSource | null | undefined {
@@ -1378,7 +1580,7 @@ function getActivityReleaseSource(activity: ActivityView): StackReleaseSource | 
 
 function ReleaseSourceHeader({ source }: { source: StackReleaseSource }) {
   return (
-    <div className="flex flex-col gap-3 ">
+    <div className="flex min-w-0 flex-col gap-3">
       <SourceMetaItem
         icon={<GitBranch className="h-3.5 w-3.5 text-muted-foreground" />}
         value={source.gitRepositoryName}
@@ -1574,7 +1776,14 @@ function PullImageAttempt({
   }, [state.isSuccess, state.error, queryClient, platformId]);
   return (
     <>
-      <TaskStreamLayout dockerProgress="pull" title="Pull Image" refName={payload.imageTag} type={type} state={state} />
+      <TaskStreamLayout
+        dockerProgress="pull"
+        title="Pulling"
+        platformName={currentPlatform?.id === platformId ? currentPlatform?.name : undefined}
+        refName={payload.imageTag}
+        type={type}
+        state={state}
+      />
       {state.error && payload.sourceImageId && (
         <div className="px-4 pb-4">
           <DetailSection
@@ -1629,29 +1838,61 @@ function PullImageAttempt({
 
 function ApplyDeployTaskRenderer({ payload, type }: { payload: DeployParams; type: ResourceType }) {
   const state = useApplyDeploymentProgress(payload);
-  return <TaskStreamLayout dockerProgress="deploy" title="Deploy" refName={payload.name} type={type} state={state} />;
+  return (
+    <TaskStreamLayout
+      dockerProgress="deploy"
+      title="Deploying"
+      platformName={payload.platformName}
+      refName={payload.name}
+      type={type}
+      state={state}
+    />
+  );
 }
 
 function SwarmServiceTaskRenderer({ payload, type }: { payload: SwarmServiceMutationParams; type: ResourceType }) {
   const state = useSwarmServiceProgress(payload);
   const title =
-    payload.action === 'scale'
-      ? 'Scale Service'
-      : payload.action === 'force-update'
-        ? 'Restart Tasks'
-        : 'Apply Service';
-  return <TaskStreamLayout title={title} refName={payload.name} type={type} state={state} />;
+    payload.action === 'scale' ? 'Scaling' : payload.action === 'force-update' ? 'Restarting tasks for' : 'Deploying';
+  return (
+    <TaskStreamLayout
+      dockerProgress="swarm"
+      platformName={payload.platformName}
+      title={title}
+      refName={payload.name}
+      type={type}
+      state={state}
+    />
+  );
 }
 
 function ApplyStackTaskRenderer({ payload, type }: { payload: StackDeployParams; type: ResourceType }) {
   const state = useApplyStackProgress(payload);
-  return <TaskStreamLayout dockerProgress="stack" title="Stack" refName={payload.name} type={type} state={state} />;
+  return (
+    <TaskStreamLayout
+      dockerProgress="stack"
+      title="Deploying"
+      platformName={payload.platformName}
+      refName={payload.name}
+      type={type}
+      state={state}
+    />
+  );
 }
 
 function RollbackStackTaskRenderer({ payload, type }: { payload: StackRollbackParams; type: ResourceType }) {
   const state = useRollbackStackProgress(payload);
-  const refName = payload.version ? `${payload.name} -> ${payload.version}` : payload.name;
-  return <TaskStreamLayout dockerProgress="rollback" title="Rollback" refName={refName} type={type} state={state} />;
+  const refName = payload.version ? `${payload.name} · v${payload.version}` : payload.name;
+  return (
+    <TaskStreamLayout
+      dockerProgress="rollback"
+      title="Rolling back"
+      platformName={payload.platformName}
+      refName={refName}
+      type={type}
+      state={state}
+    />
+  );
 }
 
 function RecoveredBackupRun({
@@ -1963,7 +2204,7 @@ function useApplyDeploymentProgress(params: DeployParams) {
     request,
     successMessage: 'Deployment applied successfully',
     errorMessageDefault: 'Failed to deploy',
-    pendingMessage: 'Preparing deployment image...',
+    pendingMessage: 'Preparing the container image…',
     getStage: (item) => {
       switch (item.status) {
         case 'Configuring':
@@ -1991,6 +2232,7 @@ function useSwarmServiceProgress(params: SwarmServiceMutationParams) {
   return useStreamProgress<ScaleSwarmServiceInput | Record<string, never>, SwarmServiceProgressItem>({
     endpoint: `api/v1/swarmServices/${params.id}/${params.action}`,
     request,
+    pendingMessage: 'Preparing the service…',
     successMessage: 'Swarm Service request processed',
     errorMessageDefault: 'Swarm Service operation failed',
     getCompletionMessage: (item) => (item.isCompleted && !item.errorMessage ? (item.message ?? undefined) : undefined),
@@ -2049,7 +2291,7 @@ function useApplyStackProgress(params: StackDeployParams) {
     request,
     successMessage: 'Stack applied successfully',
     errorMessageDefault: 'Failed to deploy',
-    pendingMessage: 'Preparing stack operation...',
+    pendingMessage: 'Preparing the stack…',
     compactDockerComposeOutput: true,
     getStage: getStackStage,
     getError: (item) => (item.exitCode != null && item.exitCode !== 0 ? item.message : undefined),
@@ -2113,7 +2355,7 @@ function useRollbackStackProgress(params: StackRollbackParams) {
         : undefined,
     getMessageSeverity: getStackStreamMessageSeverity,
     getPolicyFinding: getStackPolicyFinding,
-    pendingMessage: 'Preparing stack operation...',
+    pendingMessage: 'Preparing rollback…',
     compactDockerComposeOutput: true,
     getStage: getStackStage,
     getError: (item) => (item.exitCode != null && item.exitCode !== 0 ? item.message : undefined),

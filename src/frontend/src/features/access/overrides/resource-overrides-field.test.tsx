@@ -5,7 +5,7 @@ import {
   ResourceType,
   SpecificPermission,
 } from '@/api/generated/api.types';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { ResourceOverridesField } from './resource-overrides-field';
@@ -27,7 +27,12 @@ vi.mock('@/lib/hooks', () => ({
               Platform: {
                 label: 'Platform',
                 maximumLevel: PermissionLevel.Execute,
-                specificPermissions: { ManageNodeAgents: PermissionLevel.Execute, Inspect: PermissionLevel.Read },
+                specificPermissionLabels: { ManageHostStackFiles: 'Manage Host Stack files' },
+                specificPermissions: {
+                  ManageNodeAgents: PermissionLevel.Execute,
+                  ManageHostStackFiles: PermissionLevel.Read,
+                  Inspect: PermissionLevel.Read,
+                },
               },
               Dashboard: { label: 'Dashboard', maximumLevel: PermissionLevel.Write, specificPermissions: {} },
             }
@@ -65,48 +70,98 @@ it('keeps dashboard grants when editing overrides and only offers shareable boar
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByText('Operations')).toBeVisible();
   expect(dialog.queryByText('Personal notes')).toBeNull();
-  await user.click(dialog.getByRole('button', { name: 'Save' }));
+  await user.click(dialog.getByRole('button', { name: 'Apply to form' }));
   expect(onChange).toHaveBeenCalledWith([grant]);
 });
 vi.mock('@/components/custom/common', () => ({ SelectField: () => null }));
 vi.mock('@/components/ui/multi-select', () => ({
-  MultiSelect: ({ options, defaultValue }: { options: { value: string }[]; defaultValue: string[] }) => (
+  MultiSelect: ({ options, defaultValue }: { options: { value: string; label: string }[]; defaultValue: string[] }) => (
     <div>
+      <span data-testid="labels">{options.map((option) => option.label).join(',')}</span>
       <span data-testid="options">{options.map((option) => option.value).join(',')}</span>
       <span data-testid="selected">{defaultValue.join(',')}</span>
     </div>
   ),
 }));
 
-it('offers and displays node-agent management only for Swarm platform overrides', async () => {
+it.each([PermissionLevel.Read, PermissionLevel.Execute])(
+  'offers Host Stack files on Standalone (%s) and node management on Swarm platform overrides',
+  async (level) => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <MemoryRouter>
+        <ResourceOverridesField
+          value={platforms.map((platform) => ({
+            resourceType: ResourceType.Platform,
+            resourceId: platform.id,
+            resourceName: platform.name,
+            permissionLevel: platform.type === PlatformType.Docker ? level : PermissionLevel.Execute,
+            specificPermissions: [
+              SpecificPermission.ManageNodeAgents,
+              SpecificPermission.ManageHostStackFiles,
+              SpecificPermission.Inspect,
+            ],
+          }))}
+          onChange={onChange}
+        />
+      </MemoryRouter>,
+    );
+    const checkRows = (scope: ReturnType<typeof within> | typeof screen) => {
+      const standalone = within(scope.getByRole('link', { name: 'Standalone' }).closest('tr')!);
+      const swarm = within(scope.getByRole('link', { name: 'Swarm' }).closest('tr')!);
+      expect(standalone.getByTestId('labels')).toHaveTextContent('Manage Host Stack files');
+      for (const field of ['options', 'selected']) {
+        expect(standalone.getByTestId(field)).not.toHaveTextContent('ManageNodeAgents');
+        expect(standalone.getByTestId(field)).toHaveTextContent('ManageHostStackFiles');
+        expect(swarm.getByTestId(field)).not.toHaveTextContent('ManageHostStackFiles');
+        expect(standalone.getByTestId(field)).toHaveTextContent('Inspect');
+        expect(swarm.getByTestId(field)).toHaveTextContent('ManageNodeAgents');
+      }
+    };
+    checkRows(screen);
+    await user.click(screen.getByRole('button', { name: /Grant Access/ }));
+    checkRows(within(screen.getByRole('dialog')));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onChange).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps compatible capabilities and filtered grants, and removes only the grant set to None', async () => {
   const user = userEvent.setup();
   const onChange = vi.fn();
+  const grants = platforms.map((platform) => ({
+    resourceType: ResourceType.Platform,
+    resourceId: platform.id,
+    resourceName: platform.name,
+    permissionLevel: PermissionLevel.Execute,
+    specificPermissions:
+      platform.type === PlatformType.Docker
+        ? [SpecificPermission.ManageHostStackFiles]
+        : [SpecificPermission.ManageNodeAgents, SpecificPermission.Inspect],
+  }));
   render(
     <MemoryRouter>
-      <ResourceOverridesField
-        value={platforms.map((platform) => ({
-          resourceType: ResourceType.Platform,
-          resourceId: platform.id,
-          resourceName: platform.name,
-          permissionLevel: PermissionLevel.Execute,
-          specificPermissions: [SpecificPermission.ManageNodeAgents, SpecificPermission.Inspect],
-        }))}
-        onChange={onChange}
-      />
+      <ResourceOverridesField value={grants} onChange={onChange} />
     </MemoryRouter>,
   );
-  const checkRows = (scope: ReturnType<typeof within> | typeof screen) => {
-    const standalone = within(scope.getByRole('link', { name: 'Standalone' }).closest('tr')!);
-    const swarm = within(scope.getByRole('link', { name: 'Swarm' }).closest('tr')!);
-    for (const field of ['options', 'selected']) {
-      expect(standalone.getByTestId(field)).not.toHaveTextContent('ManageNodeAgents');
-      expect(standalone.getByTestId(field)).toHaveTextContent('Inspect');
-      expect(swarm.getByTestId(field)).toHaveTextContent('ManageNodeAgents');
-    }
-  };
-  checkRows(screen);
   await user.click(screen.getByRole('button', { name: /Grant Access/ }));
-  checkRows(within(screen.getByRole('dialog')));
-  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  const dialog = within(screen.getByRole('dialog'));
+  const search = dialog.getByRole('searchbox');
+  await user.type(search, 'SWARM');
+  await waitFor(() => expect(dialog.queryByText('Standalone')).toBeNull());
+  expect(dialog.getByText('2 resources selected')).toBeVisible();
+  await user.click(dialog.getByRole('combobox', { name: 'Access level for Swarm' }));
+  await user.click(screen.getByRole('option', { name: 'Read' }));
+  expect(dialog.getByTestId('selected')).toHaveTextContent(/^Inspect$/);
+  await user.clear(search);
+  await dialog.findByText('Standalone');
+  await user.click(dialog.getByRole('combobox', { name: 'Access level for Standalone' }));
+  await user.click(screen.getByRole('option', { name: 'None' }));
+  expect(dialog.getByText('1 resource selected')).toBeVisible();
   expect(onChange).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole('button', { name: 'Apply to form' }));
+  expect(onChange).toHaveBeenCalledWith([
+    { ...grants[1], permissionLevel: PermissionLevel.Read, specificPermissions: [SpecificPermission.Inspect] },
+  ]);
 });

@@ -6,7 +6,7 @@ import { TaskSheet } from './task-sheet';
 
 const task = vi.hoisted(() => ({
   kind: 'stack',
-  payload: { id: 'app', stackId: 'app', releaseId: 'release', name: 'Application' },
+  payload: { id: 'app', stackId: 'app', releaseId: 'release', name: 'Application', platformName: 'p-01' },
 }));
 vi.mock('@/lib/atoms', async (original) => ({
   ...(await original<typeof import('@/lib/atoms')>()),
@@ -39,8 +39,10 @@ it.each([
                     exitCode: 0,
                   },
                   {
-                    ...(deploy ? { status: 'Applying' } : { type: 'StdOut' }),
-                    progressMessage: deploy ? 'Applying deployment to local...' : 'Container web Starting',
+                    ...(deploy ? { status: 'Applying' } : { type: 'SystemMessage' }),
+                    progressMessage: deploy
+                      ? 'Applying deployment to local...'
+                      : 'Submitting Stack deployment to Docker...',
                     exitCode: 0,
                   },
                 ]).slice(0, -1),
@@ -52,11 +54,20 @@ it.each([
   );
   server.use(http.post('http://localhost/api/v1/' + path, start));
   const { user } = renderCitadel(<TaskSheet type={deploy ? 'Deployment' : 'Stack'} />);
+  if (!deploy) {
+    const label = kind === 'stackRollback' ? 'Restoring the selected release…' : 'Deploying services to Docker…';
+    expect(await screen.findByRole('progressbar', { name: label })).not.toHaveAttribute('aria-valuenow');
+    stream.enqueue(encoder.encode(',{"type":"StdOut","progressMessage":"Container web Starting","exitCode":0}'));
+  }
   const bar = await screen.findByRole('progressbar', {
     name: deploy ? 'Applying deployment to local...' : 'Starting container web...',
   });
   const stages = screen.getByRole('navigation', { name: /stages/ });
   expect(stages).toAppearBefore(bar);
+  const action = kind === 'stackRollback' ? 'Rolling back' : 'Deploying';
+  expect(screen.getByRole('heading', { name: action + ' Application' })).toBeVisible();
+  expect(screen.getByText('p-01')).toBeVisible();
+  expect(screen.getByTitle('Elapsed time')).toHaveTextContent(/s$/);
   expect(stages.querySelector('[aria-current]')).toHaveTextContent(kind === 'stackRollback' ? 'Rollback' : 'Deploy');
   expect(bar).not.toHaveAttribute('aria-valuenow');
   expect(screen.getByText('Review the memory limit.')).toBeVisible();
@@ -119,11 +130,14 @@ it('keeps an explicit error on the failing stage and ignores milestone text from
       ]),
     ),
   );
-  renderCitadel(<TaskSheet type="Stack" />);
+  const { user } = renderCitadel(<TaskSheet type="Stack" />);
   const stages = await screen.findByRole('navigation', { name: 'Stack stages' });
-  expect(await screen.findByText(/Compose failed/)).toAppearBefore(stages);
+  expect(await screen.findByText(/Compose failed/, { selector: '[role="alert"]' })).toAppearBefore(stages);
   expect(screen.queryByText(/Health checks may still be running/)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'false');
+  const logs = screen.getByRole('button', { name: 'Technical logs' });
+  expect(logs).toHaveAttribute('aria-expanded', 'true');
+  await user.click(logs);
+  expect(logs).toHaveAttribute('aria-expanded', 'false');
   expect(stages).toHaveTextContent('Deploy — failed');
   expect(stages).toHaveTextContent('Save — upcoming');
 });
@@ -139,7 +153,7 @@ it('marks a failed save without retrying the deployment', async () => {
   );
   server.use(http.post('http://localhost/api/v1/deployments/apply', deploy));
   renderCitadel(<TaskSheet type="Deployment" />);
-  const error = await screen.findByText(/Could not save result/);
+  const error = await screen.findByText(/Could not save result/, { selector: '[role="alert"]' });
   const stages = screen.getByRole('navigation', { name: 'Deployment stages' });
   expect(error).toAppearBefore(stages);
   expect(stages).toHaveTextContent('Deploy — completed');
@@ -202,7 +216,9 @@ it('preserves a blocked apply and Swarm-specific guidance', async () => {
     ),
   );
   renderCitadel(<TaskSheet type="Stack" />);
-  expect((await screen.findByText('Blocked by policy.')).closest('.bg-status-danger-subtle')).toBeVisible();
+  expect(
+    (await screen.findByText('Blocked by policy.', { selector: '[role="alert"]' })).closest('.bg-status-danger-subtle'),
+  ).toBeVisible();
   expect(screen.getByText(warning)).toBeVisible();
   expect(screen.queryByText('no-new-privileges:true')).toBeNull();
 });

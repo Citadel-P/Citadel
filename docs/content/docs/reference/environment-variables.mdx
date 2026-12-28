@@ -103,6 +103,7 @@ database password in `.env` does not reset the password of an existing database.
 | --- | --- | --- |
 | `PG_PORT` | `5432` | PostgreSQL port used with the `PG_*` connection settings |
 | `CITADEL_DATA_ROOT` | `/app/data` | Persistent Core data and generated recovery keys; match the container's data mount |
+| `CITADEL_STACK_HOST_ROOTS` | Empty unless configured | [Host file directories](/resources/stacks/host-files#discovery-and-editing) for Core or Platform Agents. Rootful installation templates configure `/srv/citadel/stacks` with write access. |
 | `CITADEL_HOST_ROOT` | `/host` | Read-only host mount used for Docker storage filesystem metrics |
 | `CITADEL_PG_DUMP_PATH` | `pg_dump` | PostgreSQL dump executable for control-plane backups |
 | `CITADEL_PG_RESTORE_PATH` | `pg_restore` | PG19 executable for inspecting backup archives and restoring a system |

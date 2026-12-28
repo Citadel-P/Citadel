@@ -1,6 +1,6 @@
 use super::*;
 use citadel_primitives::file_binding::{FileBinding, INVALID};
-use citadel_stacks::files::{FileKind, FileRequest, StackFile};
+use citadel_stacks::files::{FileComparison, FileKind, FileRequest, StackFile};
 
 fn unavailable() -> StackError {
     StackError::Storage("A Stack file revision could not be opened.".into())
@@ -41,6 +41,11 @@ async fn descriptors(
             .await
             .map_err(storage)?;
     serde_json::from_value(files).map_err(|_| unavailable())
+}
+
+pub(super) enum InputComparison {
+    Save,
+    Snapshot { include_private: bool },
 }
 
 impl PostgresStackRepository {
@@ -105,6 +110,118 @@ impl PostgresStackRepository {
         }
         spec.common_mut().files = Some(files);
         Ok(())
+    }
+
+    // Saves capture just the changes before collecting a displaced draft.
+    // Snapshots include unchanged files so each revision remains browsable.
+    pub(super) async fn compare_inputs(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+        before: Option<ManagedInputs>,
+        after: ManagedInputs,
+        mode: InputComparison,
+    ) -> Result<Vec<FileComparison>, StackError> {
+        let (changes_only, include_private) = match mode {
+            InputComparison::Save => (true, true),
+            InputComparison::Snapshot { include_private } => (false, include_private),
+        };
+        let mut changes = Vec::new();
+        let comparing = before.is_some();
+        let (old, new) = (before.as_ref().and_then(|input| input.set), after.set);
+        let original = before.and_then(|input| input.compose);
+        let content = after.compose;
+        let changed = comparing && original != content;
+        if (original.is_some() || content.is_some()) && (changed || !changes_only) {
+            changes.push(FileComparison {
+                path: "compose.yml".into(),
+                role: "compose".into(),
+                changed,
+                original,
+                content,
+            });
+        }
+        if old == new && (changes_only || old.is_none()) {
+            return Ok(changes);
+        }
+        let previous = descriptors(tx, id, old).await?;
+        let current = if old == new {
+            previous.clone()
+        } else {
+            descriptors(tx, id, new).await?
+        };
+        let mut pairs = Vec::new();
+        let mut revisions = Vec::new();
+        for file in current.iter().chain(
+            previous
+                .iter()
+                .filter(|old| !current.iter().any(|f| f.path == old.path)),
+        ) {
+            let left = previous.iter().find(|f| f.path == file.path);
+            let right = current.iter().find(|f| f.path == file.path);
+            if changes_only && left == right {
+                continue;
+            }
+            // Check both sides before fetching ciphertext. A change of kind
+            // must never expose the previous private revision.
+            let private = [left, right]
+                .into_iter()
+                .flatten()
+                .any(|f| f.kind == FileKind::Environment);
+            if private && !include_private {
+                continue;
+            }
+            revisions.extend(
+                [left, right]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|f| f.revision),
+            );
+            pairs.push((file, left, right, private));
+        }
+        if pairs.is_empty() {
+            return Ok(changes);
+        }
+        let rows: Vec<(Uuid,String,String)> = sqlx::query_as(
+            "SELECT id,kind,encryptedcontent FROM stackfilerevisions WHERE stackid=$1 AND id=ANY($2)")
+            .bind(id).bind(&revisions).fetch_all(&mut **tx).await.map_err(storage)?;
+        let key = self.protector.as_deref().ok_or_else(unavailable)?;
+        let text = |file: &StackFile| {
+            let kind = if file.kind == FileKind::Environment {
+                "Environment"
+            } else {
+                "Config"
+            };
+            let (_, _, encrypted) = rows
+                .iter()
+                .find(|(rev, k, _)| Some(*rev) == file.revision && k == kind)
+                .ok_or_else(unavailable)?;
+            let bytes = key.unprotect(encrypted).map_err(|_| unavailable())?;
+            Ok::<_, StackError>(
+                std::str::from_utf8(&bytes)
+                    .map_err(|_| unavailable())?
+                    .to_owned(),
+            )
+        };
+        for (file, left, right, private) in pairs {
+            let original = left.map(text).transpose()?;
+            let content = if left == right {
+                original.clone()
+            } else {
+                right.map(text).transpose()?
+            };
+            if changes_only && original == content {
+                continue;
+            }
+            changes.push(FileComparison {
+                path: file.path.clone(),
+                role: if private { "environment" } else { "config" }.into(),
+                changed: comparing && original != content,
+                original,
+                content,
+            });
+        }
+        Ok(changes)
     }
 
     pub(super) async fn save_files(
@@ -394,4 +511,28 @@ pub(super) async fn discard_draft(
         .map_err(storage)?;
     }
     Ok(())
+}
+
+pub(super) async fn audit_comparison(
+    mut tx: Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+    files: Vec<citadel_stacks::files::FileComparison>,
+) -> Result<Vec<citadel_stacks::files::FileComparison>, StackError> {
+    if let Some(file) = files
+        .iter()
+        .find(|f| f.original.is_some() || f.content.is_some())
+    {
+        audit(
+            &mut tx,
+            actor,
+            id,
+            None,
+            "Reveal",
+            std::slice::from_ref(&file.path),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(storage)?;
+    Ok(files)
 }

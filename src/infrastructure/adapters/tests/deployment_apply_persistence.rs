@@ -645,7 +645,7 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         images.matches(&ProjectionWrite::begin(platform_id, None, ProjectionKind::Images).await)
     );
     let persisted = index.lookup(platform_id, None, "docker-running").unwrap();
-    assert_activity(&pool, completed.id, "Success", None).await;
+    let first = assert_activity(&pool, completed.id, "Success", None).await;
     let applied_spec: Value = sqlx::query_scalar("SELECT spec FROM deployments WHERE id=$1")
         .bind(completed.id)
         .fetch_one(&pool)
@@ -657,20 +657,8 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
             .and_then(Value::as_str),
         Some("example/web@sha256:current")
     );
-    let activity_info: String = sqlx::query_scalar(
-        "SELECT info FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentApplied' ORDER BY createdat DESC,id DESC LIMIT 1",
-    )
-    .bind(completed.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let activity_info: Value = serde_json::from_str(&activity_info).unwrap();
-    assert_eq!(
-        activity_info
-            .pointer("/Deployment/Spec/Image/ResolvedDigest")
-            .and_then(Value::as_str),
-        Some("example/web@sha256:current")
-    );
+    assert_eq!(first["Deployment"]["Spec"], applied_spec);
+    assert!(first["Result"]["PreviousSpec"].is_null());
 
     let before: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentApplied'",
@@ -763,6 +751,15 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         )
         .await
         .unwrap();
+    let second = assert_activity(&pool, completed.id, "Success", None).await;
+    assert_eq!(
+        second["Result"]["PreviousSpec"],
+        first["Deployment"]["Spec"]
+    );
+    assert_eq!(
+        second["Deployment"]["Spec"]["Command"],
+        serde_json::json!(["sleep", "3600"])
+    );
 
     assert!(
         !store
@@ -811,7 +808,12 @@ async fn apply_claim_completion_failure_and_recovery_are_transactional() {
         deployment_state(&pool, failed.id).await,
         ("Failed".to_owned(), "Idle".to_owned())
     );
-    assert_activity(&pool, failed.id, "Failure", Some("container exited")).await;
+    let failure = assert_activity(&pool, failed.id, "Failure", Some("container exited")).await;
+    assert_eq!(
+        failure["Deployment"]["Spec"],
+        failed_claim.spec.to_storage_value().unwrap()
+    );
+    assert!(failure["Result"]["PreviousSpec"].is_null());
 
     let retry = store.claim_apply(actor, true, failed.id).await.unwrap();
     let created = RuntimeDeploymentResult {
@@ -1236,7 +1238,7 @@ async fn assert_activity(
     deployment_id: Uuid,
     expected_status: &str,
     expected_message: Option<&str>,
-) {
+) -> Value {
     let (status, info) = sqlx::query_as::<_, (String, String)>(
         "SELECT status,info FROM activityevents WHERE resourceid=$1 AND eventtype='DeploymentApplied' ORDER BY createdat DESC,id DESC LIMIT 1",
     )
@@ -1264,4 +1266,5 @@ async fn assert_activity(
         info.pointer("/Result/Message").and_then(Value::as_str),
         expected_message
     );
+    info
 }

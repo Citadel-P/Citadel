@@ -444,7 +444,6 @@ interface StreamProgressState {
   status: StreamStatus;
   error?: string;
   elapsedMs: number;
-  elapsedLabel: string;
 }
 
 interface UseStreamProgressOptions<TRequest, TItem> {
@@ -1018,7 +1017,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   const logs = useMemo<StreamLogEntry[]>(() => {
     const activeLogs = Array.from(activeItems.values()).map((message) => ({ message }));
     const combined = [...history, ...activeLogs];
-    if (combined.length === 0 && isPending) return [{ message: pendingMessage ?? 'Connecting to registry...' }];
+    if (combined.length === 0 && isPending) return [{ message: pendingMessage ?? 'Connecting to the registry…' }];
     if (outcomeError && !combined.some((entry) => entry.message === outcomeError)) {
       return [...combined, { message: outcomeError, severity: 'error' }];
     }
@@ -1052,6 +1051,10 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
         }
         setElapsedMs(Math.max(0, performance.now() - (startRef.current ?? 0)));
       }, 100);
+    } else if (startRef.current != null) {
+      // Include the last partial tick, even for operations shorter than 100 ms.
+      setElapsedMs(Math.max(0, performance.now() - startRef.current));
+      startRef.current = null;
     }
 
     return () => {
@@ -1074,8 +1077,6 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     return 'success';
   }, [hasWarning, isPending, outcomeError]);
 
-  const elapsedLabel = useMemo(() => (Math.floor(elapsedMs / 100) / 10).toFixed(1).replace('.', ','), [elapsedMs]);
-
   return {
     logs,
     warnings,
@@ -1089,7 +1090,6 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     status,
     error: outcomeError,
     elapsedMs,
-    elapsedLabel,
   };
 }
 

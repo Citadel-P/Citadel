@@ -26,6 +26,30 @@ See the [permission model](../../src/features/identity/src/permissions.rs),
 [resource access validation](../../src/features/identity/src/resource_access.rs)
 and [access examples](../content/docs/guides/access-control.md).
 
+## Platform security
+
+Use the same [management permission](../../src/features/identity/src/authentication/service.rs)
+for policy edits, manual workload scans and manual host package checks. Allow
+administrators or human delegates with Custom access control, Platform Write
+and `ManagePlatformSecurity` on the target Platform. Platform Read still
+allows viewing saved results subject to workload visibility. Scheduled checks
+run independently of these requests. See the [HTTP tests](../../src/server/tests/platforms_http/security.rs).
+
+## Host Stack files
+
+For delegated access, require Platform Read with `ManageHostStackFiles` on
+the selected Platform. Combine this with Stack Write, `ResourceBindings` and
+`RevealPrivateEnvFiles`. Discovery, loading an unlinked project, creation and
+import use global Stack grants. Saving files for an existing Stack can use
+overrides on that Stack. Check the Platform and Stack independently, including
+when the client supplies both IDs. File access never grants Apply.
+
+The profile's `canCreateHostStack` reports the global Stack checks. The
+Platform's `canManageHostStackFiles` reports the Platform grant in list, detail
+and realtime responses. The executor separately enforces configured directories
+and file access. See the [Platform override tests](../../src/server/tests/platforms_http/resource_capabilities.rs)
+and [global grant tests](../../src/features/identity/src/tests.rs).
+
 ## Viewer and Operator alert visibility
 
 The [owner-based event decision](../decisions/0014-operator-alerts.md) applies to direct

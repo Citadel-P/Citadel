@@ -1,9 +1,37 @@
 import { CircleCheck, CircleHelp, Clock, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { ActionButton } from '@/components/custom/action-with-dialog';
 import { statusBadgeClass, statusIconClass } from '@/components/custom/status-tone';
 import { cn } from '@/lib/utils';
 
 const icons = { success: CircleCheck, warning: TriangleAlert, unknown: CircleHelp, info: Clock };
+
+export function SecurityCheckButton({
+  canCheck,
+  disabled,
+  title,
+  icon,
+  onClick,
+}: {
+  canCheck: boolean;
+  disabled: boolean;
+  title: string;
+  icon: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <ActionButton
+      variant="outline"
+      size="sm"
+      iconPosition="left"
+      title={title}
+      icon={icon}
+      disabled={!canCheck || disabled}
+      disabledReason={canCheck ? undefined : 'Requires Platform Write and Manage Platform security.'}
+      onClick={onClick}
+    />
+  );
+}
 
 export function SecurityCheckSummary({
   tone,

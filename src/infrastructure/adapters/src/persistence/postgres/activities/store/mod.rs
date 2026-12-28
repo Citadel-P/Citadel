@@ -269,18 +269,48 @@ impl ActivityQueryStore for PostgresActivityStore {
     }
 }
 
+// A comparison is optional. A large pair of specs must never prevent an
+// already executed operation from recording its outcome and releasing its claim.
+fn encode_info(mut info: Value, kind: ActivityEventType) -> Result<String, IdentityError> {
+    let mut encoded = serde_json::to_string(&info).map_err(storage)?;
+    let optional: &[&str] = match kind {
+        ActivityEventType::DeploymentApplied => &["/Result/PreviousSpec"],
+        ActivityEventType::SwarmServiceApplied => &["/PreviousSpec", "/Spec"],
+        ActivityEventType::SwarmServiceOperationFailed => &["/Spec"],
+        ActivityEventType::StackApplied => &[
+            "/Stack/StackRelease/PreviousSpec",
+            "/Stack/StackRelease/Source",
+        ],
+        ActivityEventType::StackRollback => &[
+            "/NewStack/StackRelease/PreviousSpec",
+            "/NewStack/StackRelease/Source",
+        ],
+        _ => &[],
+    };
+    for path in optional {
+        if encoded.len() <= MAXIMUM_ACTIVITY_INFO_BYTES {
+            break;
+        }
+        if let Some(value) = info.pointer_mut(path) {
+            *value = Value::Null;
+            encoded = serde_json::to_string(&info).map_err(storage)?;
+        }
+    }
+    if encoded.len() > MAXIMUM_ACTIVITY_INFO_BYTES {
+        return Err(IdentityError::Storage(
+            "Activity info exceeded the persisted size limit.".to_owned(),
+        ));
+    }
+    Ok(encoded)
+}
+
 pub(crate) async fn insert_activity(
     transaction: &mut Transaction<'_, Postgres>,
     activity: &ActivityEvent,
 ) -> Result<(), IdentityError> {
     let mut info = serde_json::to_value(activity.info()).map_err(storage)?;
     redact_webhook_credentials(&mut info);
-    let info_json = serde_json::to_string(&info).map_err(storage)?;
-    if info_json.len() > MAXIMUM_ACTIVITY_INFO_BYTES {
-        return Err(IdentityError::Storage(
-            "Activity info exceeded the persisted size limit.".to_owned(),
-        ));
-    }
+    let info_json = encode_info(info, activity.event_type())?;
     let affected = sqlx::query(
         r#"
 INSERT INTO activityevents (
@@ -494,6 +524,28 @@ mod tests {
                     "NewValue": "New owner"
                 }]
             })
+        );
+    }
+
+    #[test]
+    fn oversized_comparisons_keep_the_operation_outcome_and_enforce_the_limit() {
+        let large = "x".repeat(MAXIMUM_ACTIVITY_INFO_BYTES);
+        let info = json!({"PreviousSpec": large, "Spec":{"Image":"app"}, "Warnings":["notice"]});
+        let encoded = encode_info(info, ActivityEventType::SwarmServiceApplied).unwrap();
+        let data: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(data["Spec"]["Image"], "app");
+        assert_eq!(data["Warnings"][0], "notice");
+        assert!(data["PreviousSpec"].is_null());
+        let info =
+            json!({"Stack":{"StackRelease":{"PreviousSpec":large, "Spec":{"$type":"Host"}}}});
+        let encoded = encode_info(info, ActivityEventType::StackApplied).unwrap();
+        assert!(encoded.contains("Host"));
+        assert!(
+            encode_info(
+                json!({"Result":{"Message":large}}),
+                ActivityEventType::DeploymentApplied
+            )
+            .is_err()
         );
     }
 

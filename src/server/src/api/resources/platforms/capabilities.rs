@@ -3,13 +3,14 @@ use crate::api::resources::capabilities::ResourceCapabilitiesView;
 use citadel_platforms::EffectivePlatformPermission;
 use citadel_primitives::{PermissionLevel, SpecificPermission};
 use uuid::Uuid;
-const ALL_LEVELS: i32 =
+pub(crate) const ALL_LEVELS: i32 =
     PermissionLevel::Read as i32 | PermissionLevel::Write as i32 | PermissionLevel::Execute as i32;
-const ALL_PLATFORM_SPECIFIC: i32 = SpecificPermission::Logs as i32
+pub(crate) const ALL_PLATFORM_SPECIFIC: i32 = SpecificPermission::Logs as i32
     | SpecificPermission::Inspect as i32
     | SpecificPermission::Pull as i32
     | SpecificPermission::Terminal as i32
-    | SpecificPermission::ManageNodeAgents as i32;
+    | SpecificPermission::ManageNodeAgents as i32
+    | SpecificPermission::ManageHostStackFiles as i32;
 pub(crate) fn resource_capabilities(
     permission: EffectivePlatformPermission,
 ) -> ResourceCapabilitiesView {
@@ -40,6 +41,8 @@ pub(crate) fn platform_capabilities(
             && permission.specific_mask & SpecificPermission::Pull as i32 != 0,
         can_manage_node_agents: common.can_execute
             && permission.specific_mask & SpecificPermission::ManageNodeAgents as i32 != 0,
+        can_manage_host_stack_files: common.can_read
+            && permission.specific_mask & SpecificPermission::ManageHostStackFiles as i32 != 0,
     }
 }
 

@@ -83,7 +83,11 @@ export const deployAction: ToggleAction<StackView, any> = {
       return {
         canExecute:
           !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
-        run: () => openSheet({ kind: 'stack', payload: { id: selected.id, name: selected.name } }),
+        run: () =>
+          openSheet({
+            kind: 'stack',
+            payload: { id: selected.id, name: selected.name, platformName: selected.platformName },
+          }),
       };
     },
   },
@@ -107,6 +111,7 @@ export const deployAction: ToggleAction<StackView, any> = {
             payload: {
               id: selected.id,
               name: selected.name,
+              platformName: selected.platformName,
               recreate: selected.platformType !== PlatformType.DockerSwarm,
             },
           }),
@@ -127,6 +132,7 @@ export const startAction: ActionConfig<StackView, 'startStacks'> = {
   emphasized: true,
   icon: Play,
   isVisible: isStandaloneStack,
+  requiredCapabilities: ['canExecute'],
   mutateKey: 'startStacks',
   useSettledHandler: useStateReconciliation,
   useVariables,
@@ -141,7 +147,7 @@ export const syncAction: ActionConfig<StackView, any> = {
   type: 'command',
   icon: RefreshCw,
   isVisible: isStandaloneStack,
-  requiredCapabilities: ['canWrite'],
+  requiredCapabilities: ['canExecute'],
   useHandler: ({ resources, title }) => {
     const reconcile = useStackReconciliation();
     const { selected, multiSelect } = singleSelection(resources);
@@ -256,6 +262,7 @@ export const stopAction: ActionConfig<StackView, 'stopStacks'> = {
   type: 'command',
   icon: Ban,
   isVisible: isStandaloneStack,
+  requiredCapabilities: ['canExecute'],
   mutateKey: 'stopStacks',
   useSettledHandler: useStateReconciliation,
   useVariables,
@@ -271,6 +278,7 @@ export const pauseAction: ActionConfig<StackView, 'pauseStacks' | 'resumeStacks'
   primary: {
     title: 'Pause',
     icon: Pause,
+    requiredCapabilities: ['canExecute'],
     mutateKey: 'pauseStacks',
     useSettledHandler: useStateReconciliation,
     useVariables,
@@ -281,6 +289,7 @@ export const pauseAction: ActionConfig<StackView, 'pauseStacks' | 'resumeStacks'
   secondary: {
     title: 'Resume',
     icon: StepForward,
+    requiredCapabilities: ['canExecute'],
     mutateKey: 'resumeStacks',
     useSettledHandler: useStateReconciliation,
     useVariables,

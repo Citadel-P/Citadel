@@ -1,12 +1,9 @@
-import { useEffectEvent, useLayoutEffect, useState, type ReactNode } from 'react';
-import { FileCode2, LockKeyhole, Settings } from 'lucide-react';
-import type { StackReleaseFileView, StackReleaseView, StackView } from '@/api/generated/api.types';
-import { StateBadge } from '@/components/custom/state-badge';
-import { WorkloadFileTabs } from '@/components/custom/workload-file-editor';
+import type { ReactNode } from 'react';
+import type { StackReleaseView, StackView } from '@/api/generated/api.types';
+import { StackFileComparison } from '@/components/custom/stack-file-comparison';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import { useMutate } from '@/lib/hooks';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
-import { requestErrorMessage } from '@/lib/request-error';
 import { hasCapabilities } from '@/lib/resource-capabilities';
 import { serializeData } from '@/lib/serialize-data';
 
@@ -72,83 +69,18 @@ export function StackReleaseConfig({ stack, release, base }: Preview) {
 
 function HostReleaseFiles({ stack, release, base, title, children }: Preview & { title: string; children: ReactNode }) {
   const { savePrivate } = useMutate('compareStackReleaseFiles', { meta: { suppressErrorToast: true } });
-  // Undefined requests the default file. Null selects the configuration tab.
-  const [path, setPath] = useState<string | null>();
-  const [files, setFiles] = useState<StackReleaseFileView[]>([]);
-  const [error, setError] = useState('');
-  const load = useEffectEvent((signal: AbortSignal) =>
-    savePrivate({
-      stackId: stack.id,
-      data: { platformId: release.platformId, releaseId: release.id, baseReleaseId: base?.id, path },
-      params: { signal },
-    })
-      .then(({ data }) => {
-        if (signal.aborted) return;
-        setFiles(data);
-        if (!data.some((f) => f.content != null || f.original != null)) setPath(null);
-      })
-      .catch((e) => {
-        if (signal.aborted) return;
-        setPath(null);
-        setError(requestErrorMessage(e));
-      }),
-  );
-  useLayoutEffect(() => {
-    if (path === null) return;
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [path]);
-  const active = files.find((f) => f.original != null || f.content != null);
-  const language = active?.role === 'compose' ? 'yaml' : 'key_value';
-  const status = !base ? '' : active?.original == null ? ' · Added' : active.content == null ? ' · Removed' : '';
   return (
-    <div className="min-w-0">
-      {files.length > 0 && (
-        <WorkloadFileTabs
-          tabs={[
-            ...files.map((f) => ({
-              name: f.path,
-              icon: f.role === 'compose' ? FileCode2 : LockKeyhole,
-              selected: f.path === (active?.path ?? path),
-              status: f.changed && <StateBadge tone="warning" value="Changed" className="min-h-5 px-1.5 py-0" />,
-            })),
-            { name: 'Configuration', icon: Settings, selected: path === null },
-          ]}
-          onSelect={(index) => {
-            const next = files[index]?.path ?? null;
-            if (next === active?.path || next === path) return;
-            setFiles(files.map(({ path, role, changed }) => ({ path, role, changed })));
-            setError('');
-            setPath(next);
-          }}
-        />
-      )}
-      {error && <p role="alert">Could not open release files. {error}</p>}
-      {path === null || error ? (
-        children
-      ) : !active ? (
-        <p role="status">Loading release files…</p>
-      ) : base ? (
-        <MonacoDiff
-          key={active.path}
-          title={title + status}
-          original={active.original ?? ''}
-          modified={active.content ?? ''}
-          language={language}
-          format="text"
-        />
-      ) : (
-        <MonacoEditor
-          key={active.path}
-          readOnly
-          folding
-          className="mx-0"
-          language={language}
-          title={active.path}
-          value={active.content ?? ''}
-        />
-      )}
-    </div>
+    <StackFileComparison
+      title={title}
+      comparing={!!base}
+      loadFile={(path, signal) =>
+        savePrivate({
+          stackId: stack.id,
+          data: { platformId: release.platformId, releaseId: release.id, baseReleaseId: base?.id, path },
+          params: { signal },
+        })
+      }>
+      {children}
+    </StackFileComparison>
   );
 }

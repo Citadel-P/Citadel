@@ -1,0 +1,189 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { renderCitadel } from '@/test/render-citadel';
+import { TaskSheet } from './task-sheet';
+
+const activity = vi.hoisted(() => ({
+  id: 'event',
+  resourceId: 'target',
+  resourceName: 'example',
+  eventType: '',
+  resourceType: '',
+  actorName: 'Operator',
+  actorType: 'User',
+  createdAt: '2026-08-13T12:00:00Z',
+  status: 'Success',
+  info: {},
+}));
+
+vi.mock('@/lib/atoms', () => ({
+  useTaskSheet: () => ({
+    state: { open: true, task: { kind: 'activity', payload: { id: activity.id } } },
+    close: vi.fn(),
+  }),
+}));
+vi.mock('@/lib/hooks', () => ({
+  useRead: (resource: string) => ({ data: { data: resource === 'getActivity' ? activity : {} } }),
+}));
+vi.mock('@/lib/monaco', () => ({
+  MonacoEditor: ({ title, value, readOnly }: { title: string; value: string; readOnly: boolean }) => (
+    <pre data-testid="snapshot" aria-label={title} aria-readonly={readOnly}>
+      {value}
+    </pre>
+  ),
+  MonacoDiff: ({ original, modified, language }: { original: unknown; modified: unknown; language: string }) => (
+    <div data-testid="changes" data-language={language}>
+      <pre>{JSON.stringify(original)}</pre>
+      <pre>{JSON.stringify(modified)}</pre>
+    </div>
+  ),
+}));
+
+function open(resourceType: string, eventType: string, info: object, status = 'Success') {
+  Object.assign(activity, { resourceType, eventType, info: { $type: eventType, ...info }, status });
+  renderCitadel(<TaskSheet type="Activity" />);
+}
+
+function select(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }));
+}
+
+describe('Recorded activity configuration', () => {
+  it.each(['Deployment', 'SwarmService'])('compares only changed sections of a %s Apply', (resource) => {
+    const env = resource === 'Deployment' ? 'environmentVariables' : 'environment';
+    const previousSpec = { image: 'v1', [env]: ['APP=old'], ports: ['80'], mounts: ['data:/data'] };
+    const spec = { ...previousSpec, [env]: ['APP=new'], ports: [] };
+    if (resource === 'Deployment') {
+      open(resource, 'DeploymentApplied', { deployment: { spec }, result: { previousSpec, containerIds: ['web'] } });
+    } else {
+      open(resource, 'SwarmServiceApplied', { spec, previousSpec, warnings: ['Check this service'] });
+      expect(screen.getByText('Check this service')).toBeVisible();
+    }
+    expect(screen.getByText('Applied configuration')).toBeVisible();
+    const editor = screen.getByTestId('snapshot');
+    expect(screen.queryByText('Changed')).toBeNull();
+    expect(screen.queryByTestId('changes')).toBeNull();
+    expect(editor).toHaveAttribute('aria-readonly', 'true');
+    expect(editor).toHaveTextContent('image: v1');
+    expect(editor).not.toHaveTextContent('APP=');
+    select('Environment');
+    expect(screen.getByLabelText('Applied configuration')).toHaveTextContent('APP=new');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.queryByText('Changed')).toBeNull();
+    expect(screen.queryByLabelText('Applied configuration')).toBeNull();
+    expect(screen.getByText('Changes since previous deployment')).toBeVisible();
+    expect(screen.queryByTestId('snapshot')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Storage' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+    expect(screen.getByTestId('changes')).toHaveTextContent('APP=old');
+    expect(screen.getByTestId('changes')).toHaveTextContent('APP=new');
+    select('Networking');
+    expect(screen.getByTestId('changes')).toHaveTextContent('80');
+  });
+
+  it('distinguishes an attempted service configuration from a successful deployment', () => {
+    open(
+      'SwarmService',
+      'SwarmServiceOperationFailed',
+      {
+        kind: 'Apply',
+        reason: 'Rejected service',
+        spec: { image: 'unavailable' },
+      },
+      'Failure',
+    );
+    expect(screen.getByLabelText('Attempted configuration')).toHaveTextContent('unavailable');
+    expect(screen.getByText('Rejected service')).toBeVisible();
+    expect(screen.queryByRole('radio')).toBeNull();
+  });
+
+  it('keeps script source and recorded arguments separate from unchanged settings', () => {
+    const oldScript = { code: 'console.log(1)', defaultArgsJson: '{"name":"old"}', enabled: true };
+    const newScript = { ...oldScript, code: 'console.log(2)', defaultArgsJson: '{"name":"next"}' };
+    open('Script', 'ScriptUpdated', { oldScript, newScript });
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+    expect(screen.getByTestId('changes')).toHaveAttribute('data-language', 'typescript');
+    expect(screen.getByTestId('changes')).toHaveTextContent('console.log(1)');
+    select('Arguments');
+    expect(screen.getByTestId('changes')).toHaveAttribute('data-language', 'json');
+    expect(screen.getByTestId('changes')).toHaveTextContent('next');
+    expect(screen.getByTestId('changes')).not.toHaveTextContent('console.log');
+  });
+
+  it('preserves distinct argument values above the safe integer range', () => {
+    const oldScript = { defaultArgsJson: '{"id":9007199254740992}', enabled: true };
+    const newScript = { ...oldScript, defaultArgsJson: '{"id":9007199254740993}' };
+    open('Script', 'ScriptUpdated', { oldScript, newScript });
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+    expect(screen.getByTestId('changes')).toHaveTextContent('9007199254740993');
+  });
+
+  it('shows recorded file metadata without including hidden webhook values', () => {
+    const service = {
+      id: 'internal-id',
+      name: 'api',
+      spec: { configFiles: [{ path: 'app.json', target: '/app' }], webhook: { enabled: true, secret: 'hidden-value' } },
+    };
+    open('SwarmService', 'SwarmServiceCreated', { service });
+    const editor = screen.getByLabelText('Initial configuration');
+    expect(editor).not.toHaveTextContent('internal-id');
+    expect(editor).not.toHaveTextContent('hidden-value');
+    expect(editor).toHaveTextContent('enabled: true');
+    select('Config files');
+    expect(screen.getByLabelText('Initial configuration')).toHaveTextContent('app.json');
+    expect(service.spec.webhook.secret).toBe('hidden-value');
+  });
+
+  it('shows removed overrides alongside role changes', () => {
+    const oldUser = { roleIds: ['reader'], resourceAccesses: [{ level: 'Write' }] };
+    const newUser = { roleIds: ['operator'], resourceAccesses: [] };
+    open('User', 'UserUpdated', { oldUser, newUser, passwordChanged: true });
+    expect(screen.getByText('Password')).toBeVisible();
+    select('Roles');
+    expect(screen.getByTestId('changes')).toHaveTextContent('operator');
+    select('Overrides');
+    expect(screen.getByTestId('changes')).toHaveTextContent('Write');
+  });
+
+  it('keeps build webhook credentials masked across tabs', () => {
+    const build = {
+      name: 'image',
+      branch: 'main',
+      imageRepository: 'example/api',
+      webhook: { enabled: true, secret: 'private-value' },
+    };
+    open('Build', 'BuildCreated', { build });
+    const editor = () => screen.getByLabelText('Initial configuration');
+    expect(editor()).toHaveTextContent('enabled: true');
+    expect(editor()).not.toHaveTextContent('private-value');
+    select('Source');
+    expect(editor()).toHaveTextContent('main');
+    select('Image');
+    expect(editor()).toHaveTextContent('example/api');
+  });
+
+  it('separates changed backup inputs and schedule from unchanged settings', () => {
+    const oldPolicy = { enabled: true, cron: '0 1 * * *', sourceKey: 'before' };
+    const newPolicy = { ...oldPolicy, cron: '0 2 * * *', sourceKey: 'after' };
+    open('BackupPolicy', 'BackupPolicyUpdated', { oldPolicy, newPolicy });
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
+    select('Schedule');
+    expect(screen.getByTestId('changes')).toHaveTextContent('0 2 * * *');
+    select('Source');
+    expect(screen.getByTestId('changes')).toHaveTextContent('before');
+    expect(screen.getByTestId('changes')).toHaveTextContent('after');
+  });
+
+  it('reports an unchanged redeployment without a blank diff', () => {
+    const spec = { image: 'v1', labels: { a: 'one', b: 'two' } };
+    open('SwarmService', 'SwarmServiceApplied', {
+      spec,
+      previousSpec: { ...spec, labels: { b: 'two', a: 'one' } },
+      warnings: [],
+    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.getByText('No configuration changes recorded.')).toBeVisible();
+    expect(screen.queryByTestId('changes')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Snapshot' }));
+    expect(screen.getByLabelText('Applied configuration')).toHaveTextContent('v1');
+  });
+});

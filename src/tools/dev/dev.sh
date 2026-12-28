@@ -93,7 +93,7 @@ development_compose() {
     --project-name citadel-wsl \
     -f "$repo_root/.devcontainer/compose.yaml" \
     -f "$repo_root/.devcontainer/compose.wsl.yaml" \
-    -f "$repo_root/deploy/compose.development.yml" "$@"
+    -f "$repo_root/deploy/compose.development.yml" "${stack_overlay[@]}" "$@"
 }
 
 configure_compose() {
@@ -108,6 +108,7 @@ configure_compose() {
     exit 1
   fi
   export CITADEL_DEV_UID="$(id -u)" CITADEL_DEV_GID="$(id -g)"
+  stack_overlay=()
   export CITADEL_DEV_DOCKER_SOCKET="$CITADEL_DOCKER_SOCKET"
   export CITADEL_DEV_DOCKER_GID="$(stat -c %g "$CITADEL_DOCKER_SOCKET")"
   export CITADEL_COMPOSE_PROFILE="${CITADEL_COMPOSE_PROFILE:-dev}"
@@ -117,9 +118,43 @@ configure_compose() {
   esac
 }
 
+prepare_stack_directory() {
+  export CITADEL_DEV_STACK_DIR="$HOME/citadel-stacks"
+  # Only the built-in path can request a bind. Custom roots never supply Docker mount sources.
+  local mapping
+  mapping=$(python3 - <<'PYTHON'
+import json, os, sys
+default = dict(hostPath=os.environ["CITADEL_DEV_STACK_DIR"], executorPath="/mnt/stack-roots/default", access="readWrite")
+if "CITADEL_STACK_HOST_ROOTS" not in os.environ:
+    print(json.dumps([dict(id="default", **default)]))
+else:
+    try:
+        roots = json.loads(os.environ["CITADEL_STACK_HOST_ROOTS"] or "[]")
+        if not isinstance(roots, list) or not all(isinstance(root, dict) for root in roots):
+            raise ValueError
+    except ValueError:
+        sys.exit("Set CITADEL_STACK_HOST_ROOTS to a JSON array of directory entries.")
+    if any(default.items() <= root.items() for root in roots):
+        print(os.environ["CITADEL_STACK_HOST_ROOTS"])
+PYTHON
+  )
+  if [[ -z "$mapping" ]]; then return; fi
+  export CITADEL_STACK_HOST_ROOTS="$mapping"
+  stack_overlay=(-f "$repo_root/deploy/compose.development-stacks.yml")
+  if [[ ! -e "$CITADEL_DEV_STACK_DIR" && ! -L "$CITADEL_DEV_STACK_DIR" ]]; then
+    mkdir -m 700 "$CITADEL_DEV_STACK_DIR"
+  fi
+  if [[ ! -d "$CITADEL_DEV_STACK_DIR" || -L "$CITADEL_DEV_STACK_DIR" || ! -O "$CITADEL_DEV_STACK_DIR" ]] ||
+    (( 8#$(stat -c %a -- "$CITADEL_DEV_STACK_DIR") & 0022 )); then
+    echo "Expected a directory you own without group or public write access at $CITADEL_DEV_STACK_DIR." >&2
+    exit 1
+  fi
+}
+
 compose_up() {
   configure_compose
   prepare
+  prepare_stack_directory
   export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
   CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=true bash "$repo_root/src/tools/build/generate-api.sh"
   development_compose build core

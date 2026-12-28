@@ -53,6 +53,7 @@ describe('SwarmLogs', () => {
             canOpenTerminal: false,
             canPull: false,
             canManageNodeAgents: false,
+            canManageHostStackFiles: false,
           }}
         />
       </PlatformInventoryContext.Provider>,
@@ -82,6 +83,7 @@ describe('SwarmLogs', () => {
             canOpenTerminal: false,
             canPull: false,
             canManageNodeAgents: false,
+            canManageHostStackFiles: false,
           }}
         />
       </PlatformInventoryContext.Provider>,
@@ -104,6 +106,7 @@ describe('SwarmLogs', () => {
     canOpenTerminal: false,
     canPull: false,
     canManageNodeAgents: false,
+    canManageHostStackFiles: false,
   };
   const line =
     '2026-12-01T10:15:10Z com.docker.swarm.node.id=n1,com.docker.swarm.service.id=s1,com.docker.swarm.task.id=t1 ready';

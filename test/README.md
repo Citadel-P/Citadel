@@ -245,9 +245,10 @@ Swarm manager. The zero-replica cases inspect manager state without starting tas
 ### Host files
 
 Run `bash test/scripts/test-host-files.sh` separately for each disposable
-Local, Direct and Edge Platform. The script creates one temporary Compose
-project, discovers and links it through Core, reads a private file, saves an
-edit, checks stale-write rejection and detaches the Stack. It never deploys.
+Local, Direct and Edge Platform. The script creates a project through Core,
+detaches it, checks overwrite rejection, discovers and links the files,
+reads a private file, saves an edit, checks stale-write rejection and
+detaches the Stack. It never deploys.
 Use a fresh disposable database and the following fixture settings.
 
 - Set `CITADEL_TEST_API` to the loopback Core URL including `/api/v1`.
@@ -258,6 +259,20 @@ Use a fresh disposable database and the following fixture settings.
   a matching writable root configured on the executor. Run the script where
   that directory is visible at the same absolute path. Containerized
   executors also need the normal read-only host view.
+
+For a Linux Edge command test with a mock Docker endpoint and the installed
+Compose CLI, use a disposable native directory and a matching writable root.
+
+```bash
+(
+  set -eu
+  CITADEL_TEST_HOST_ROOT=$(mktemp -d /tmp/citadel-host-XXXXXXXX)
+  trap 'rm -rf -- "$CITADEL_TEST_HOST_ROOT"' EXIT
+  CITADEL_STACK_HOST_ROOTS=$(jq -cn --arg dir "$CITADEL_TEST_HOST_ROOT" '[{id:"apps",hostPath:$dir,access:"readWrite"}]')
+  export CITADEL_TEST_HOST_ROOT CITADEL_STACK_HOST_ROOTS
+  SQLX_OFFLINE=true cargo test --locked -p citadel-agent --lib host_files_create_through_edge -- --ignored
+)
+```
 
 ### Agent tests
 

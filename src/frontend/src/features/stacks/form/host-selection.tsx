@@ -1,4 +1,5 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { parse } from 'yaml';
 import { Link } from 'react-router';
 import { CircleAlert, Files, FileText } from 'lucide-react';
 import { useAtomValue } from 'jotai';
@@ -7,6 +8,7 @@ import {
   type HostSelection,
   type HostFilesView,
   type LookupResourceInfo,
+  type StackFileView,
   type StackSpec,
 } from '@/api/generated/api.types';
 import {
@@ -19,12 +21,15 @@ import {
 } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { StackFiles } from '@/components/custom/workload-files';
+import { useDraftUnloadWarning } from '@/lib/form-drafts';
 import { useMutate } from '@/lib/hooks';
-import { MonacoToArrayEditor } from '@/lib/monaco';
+import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { requestErrorMessage } from '@/lib/request-error';
 import { dirtyHostStack } from './host-state';
 import type { StackInput } from './form';
-import { HostEditor } from './host-editor';
+import { HostEditor, useHostEditor } from './host-editor';
+import starter from './standalone-starter.yaml?raw';
 
 export function hostFromPath(path: string, prior?: HostSelection): HostSelection {
   const slash = path.lastIndexOf('/');
@@ -44,7 +49,27 @@ function absolute(host: HostSelection) {
   return (host.directory === '/' ? '/' : host.directory ? host.directory + '/' : '') + (host.composePaths[0] ?? '');
 }
 
+function projectName(directory: string, compose?: string) {
+  if (compose) {
+    try {
+      const name = parse(compose, { merge: true, maxAliasCount: 50 })?.name;
+      if (typeof name === 'string' && !name.includes('$') && name.trim()) return name.trim();
+    } catch {
+      // The Compose document may be incomplete while typing.
+    }
+  }
+  return directory
+    .split('/')
+    .pop()!
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .replace(/^[-_]+/, '');
+}
+
+type NewProject = { target: string; compose: string; files: StackFileView[] };
+
 type Props = {
+  admin: boolean;
   stackId?: string;
   rowVersion: number;
   canView: boolean;
@@ -62,6 +87,7 @@ type Props = {
 };
 
 export function useHostSelection({
+  admin,
   stackId,
   rowVersion,
   canView,
@@ -83,7 +109,9 @@ export function useHostSelection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [projects, setProjects] = useState<string[]>();
-  const [canBrowse, setCanBrowse] = useState(false);
+  const [canBrowse, setCanBrowse] = useState<boolean>();
+  const [hintError, setHintError] = useState('');
+  const [hintAttempt, setHintAttempt] = useState(0);
   const discovery = JSON.stringify([platformId, access, importing, selectable, importing && project]);
   const [suggestions, setSuggestions] = useState(discovery);
   if (selection !== scope) {
@@ -95,23 +123,38 @@ export function useHostSelection({
   if (suggestions !== discovery) {
     setSuggestions(discovery);
     setProjects(undefined);
-    setCanBrowse(false);
+    setCanBrowse(undefined);
+    setHintError('');
   }
   const operation = useRef<AbortController>(undefined);
   const picked = useRef<string | undefined>(undefined);
   const pickKey = (value: HostSelection) => JSON.stringify([discovery, stackId, value.directory, value.composePaths]);
   const { savePrivate } = useMutate('hostStackFiles', { meta: { suppressErrorToast: true } });
+  const editor = useHostEditor();
   const dirty = useAtomValue(dirtyHostStack);
-  const locked = !selectable || (!!stackId && dirty === stackId);
   const path = absolute(host);
+  const isComposePath = /\.ya?ml$/.test(path);
+  const directory = path.replace(/\/+$/, '');
+  const target = JSON.stringify([discovery, stackId, directory]);
+  // Host source text can contain credentials. Keep it out of FormBuilder's
+  // persisted draft and discard it if the user or platform changes.
+  const [draft, setDraft] = useState<NewProject>();
+  if (draft && draft.target !== target) setDraft(undefined);
+  const draftDirty = !!draft && (draft.compose !== starter || draft.files.length > 0);
+  useDraftUnloadWarning(draftDirty);
+  const name = useMemo(() => project || projectName(directory, draft?.compose), [directory, draft?.compose, project]);
+  const bindings = useMemo(() => lookup?.map((item) => item.name), [lookup]);
+  const locked = !selectable || (!!stackId && dirty === stackId) || (!admin && !canBrowse);
   const linked = !!stackId && JSON.stringify(saved) === JSON.stringify(host);
   const existing = view?.existingStackId && view.existingStackId !== stackId ? view.existingStackId : undefined;
-  const ready = linked || (!!view?.revision && !view.problem && !existing);
+  const ready =
+    linked || (!locked && (draft ? !!draft.compose.trim() && !!name : !!view?.revision && !view.problem && !existing));
   const needsImport = ready && !stackId && !importing && !!view?.containers.length;
 
-  async function load(action: 'Discover' | 'Preview') {
-    if (!platformId || !selectable) return;
-    if (action === 'Preview' && !/\.ya?ml$/.test(path)) {
+  async function load(action: 'Discover' | 'Preview', set?: FieldChange<StackInput>) {
+    if (!platformId || locked) return;
+    const inspect = action === 'Preview' && !isComposePath;
+    if (inspect && (stackId || !set)) {
       setError('Enter the full path to a .yaml or .yml file, including the filename.');
       return;
     }
@@ -126,6 +169,26 @@ export function useHostSelection({
       if (!projects?.length) setProjects(undefined);
     }
     try {
+      if (inspect && set) {
+        const { data } = await savePrivate({
+          platformId,
+          data: { action: 'Inspect', path: directory || '/' },
+          params: { signal },
+        });
+        if (signal.aborted) return;
+        if (data.composePath) {
+          const next = { ...hostFromPath(data.composePath), profiles: host.profiles };
+          picked.current = pickKey(next);
+          change(set, next);
+        } else if (data.newProject && !importing) {
+          setProjects(undefined);
+          setDraft({ target, compose: starter, files: [] });
+          suggestName(name);
+        } else {
+          setError('Choose a directory with an existing Compose file.');
+        }
+        return;
+      }
       const { data } = await savePrivate({
         platformId,
         data: {
@@ -169,14 +232,14 @@ export function useHostSelection({
         if (data.projects.length) setProjects(data.projects);
       })
       .catch((e) => {
-        if (hintProject && !signal.aborted) setError(requestErrorMessage(e));
+        if (!signal.aborted) setHintError(requestErrorMessage(e));
       });
   });
   useLayoutEffect(() => {
     const controller = new AbortController();
     void hints(controller.signal);
     return () => controller.abort();
-  }, [discovery]);
+  }, [discovery, hintAttempt]);
 
   function change(set: FieldChange<StackInput>, patch: Partial<HostSelection>) {
     set((prev) => ({ spec: { ...prev.spec, $type: 'Host', host: { ...host, ...patch } } as StackSpec }));
@@ -190,32 +253,45 @@ export function useHostSelection({
     items: [
       defineField<StackInput>({
         key: 'spec.host',
-        label: 'Compose file on host',
-        description: 'Use the full path on the Linux Docker host. Original files may contain credentials.',
-        ignoreFormDisabled: true,
+        label: stackId ? 'Compose file on host' : 'Project directory',
+        description: stackId
+          ? 'Use the full path on the Linux Docker host. Original files may contain credentials.'
+          : 'Enter a directory or paste a Compose file path on the Docker host. Files may contain credentials.',
+        ignoreFormDisabled: !!stackId,
         render: (_, set) => (
           <div className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <FieldInput
                 value={path}
-                disabled={locked}
-                placeholder="/opt/stacks/photos/compose.yaml"
+                disabled={locked || draftDirty}
+                placeholder={stackId ? '/srv/citadel/stacks/photos/compose.yaml' : '/srv/citadel/stacks/photos'}
                 className="min-w-0 flex-[1_1_18rem] font-mono"
                 onChange={(v: string) => change(set, hostFromPath(v, host))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    if (canLoad) void load('Preview');
+                    if (canLoad && !draft) void load('Preview', set);
                   }
                 }}
               />
-              {!linked && (
-                <Button type="button" disabled={!canLoad} onClick={() => load('Preview')}>
+              {!linked && !draft && (
+                <Button type="button" disabled={!canLoad} onClick={() => load('Preview', set)}>
                   <FileText />
-                  Load Compose file
+                  Load
                 </Button>
               )}
-              {selectable && canBrowse && (
+              {draftDirty && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (window.confirm('Discard the unsaved files and choose another project directory?'))
+                      setDraft(undefined);
+                  }}>
+                  Change directory
+                </Button>
+              )}
+              {selectable && canBrowse && !draft && (
                 <Button
                   type="button"
                   variant="outline"
@@ -225,6 +301,33 @@ export function useHostSelection({
                 </Button>
               )}
             </div>
+            {selectable && platformId && !stackId && !view && !draft && (hintError || canBrowse === false) && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                {hintError ? (
+                  <p role="alert" className="text-destructive">
+                    {hintError}
+                  </p>
+                ) : (
+                  <p role="status" className="text-muted-foreground">
+                    {admin
+                      ? 'Enter an existing project path. Configure CITADEL_STACK_HOST_ROOTS to browse projects or create files.'
+                      : 'No host directories are available. Ask an administrator to configure CITADEL_STACK_HOST_ROOTS on this platform.'}
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setHintError('');
+                    setCanBrowse(undefined);
+                    setHintAttempt((attempt) => attempt + 1);
+                  }}>
+                  Check again
+                </Button>
+              </div>
+            )}
             {error && (
               <p role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
                 <CircleAlert aria-hidden="true" className="size-4 shrink-0" />
@@ -242,7 +345,7 @@ export function useHostSelection({
                 )}
                 {projects.map((p) => {
                   const extra =
-                    path && host.directory && p.startsWith(host.directory + '/')
+                    isComposePath && host.directory && p.startsWith(host.directory + '/')
                       ? p.slice(host.directory.length + 1)
                       : undefined;
                   const append = extra && host.composePaths[0] && (importing || extra.includes('.override.'));
@@ -267,6 +370,47 @@ export function useHostSelection({
               </div>
             )}
             {busy && <p role="status">Checking the Docker host…</p>}
+            {draft && !locked && (
+              <>
+                <div role="status">
+                  <AlertMessage type="info" title="Unsaved host files" defaultExpanded className="my-0">
+                    Choose <strong>Create Stack</strong> to write these files to the Docker host. Reloading this page
+                    discards your edits.
+                  </AlertMessage>
+                </div>
+                {!name && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Enter a project name under Compose Settings.
+                  </p>
+                )}
+                <StackFiles
+                  key={target}
+                  host
+                  git={false}
+                  compose={draft.compose}
+                  files={draft.files}
+                  canWrite
+                  canWriteEnv
+                  canReveal
+                  lookup={lookup}
+                  bindings={bindings}
+                  change={(files) =>
+                    setDraft((current) => (current?.files === draft.files ? { ...current, files } : current))
+                  }>
+                  <MonacoEditor
+                    language="yaml"
+                    filename="compose.yaml"
+                    value={draft.compose}
+                    completionItems={bindings}
+                    completionItemDetail="Citadel variable or secret"
+                    completionMode="variable"
+                    onValueChange={(compose) =>
+                      setDraft((current) => (current?.target === target ? { ...current, compose } : current))
+                    }
+                  />
+                </StackFiles>
+              </>
+            )}
             {view && (
               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm wrap-anywhere">
                 <strong>{view.project}</strong>
@@ -296,6 +440,7 @@ export function useHostSelection({
             )}
             {platformId && (linked || view) && !existing && (
               <HostEditor
+                controller={editor}
                 key={scope + (view?.revision ?? '')}
                 platformId={platformId}
                 request={linked ? { stackId } : { host, project: project || undefined }}
@@ -337,16 +482,16 @@ export function useHostSelection({
         />
       ),
     });
-  const settings = [
+  const sourceSettings = [
     defineField<StackInput>({
       key: 'spec.host.directory',
-      label: 'Project directory',
+      label: stackId ? 'Project directory' : 'Project root',
       description: 'All file paths below are relative to this directory.',
       disabled: locked,
       render: (_, set) => (
         <FieldInput
           value={host.directory}
-          placeholder="/opt/stacks/photos"
+          placeholder="/srv/citadel/stacks/photos"
           onChange={(directory) => change(set, { directory })}
         />
       ),
@@ -383,7 +528,38 @@ export function useHostSelection({
     ...(host.envMode === HostEnvMode.Explicit
       ? [paths('envFilePaths', 'Environment files', '# .env\n# production.env')]
       : []),
+  ];
+  const settings = [
+    ...(!draft && (stackId || isComposePath) ? sourceSettings : []),
     paths('profiles', 'Profiles', '# production'),
   ];
-  return { files, settings, ready, needsImport, revision: view?.revision, project: view?.project };
+  const env = draft?.files.filter((f) => f.project).map((f) => f.path) ?? [];
+  const explicit = env.length > 1 || (env.length === 1 && env[0] !== '.env');
+  const newSelection: HostSelection | undefined = draft && {
+    directory,
+    composePaths: ['compose.yaml'],
+    profiles: host.profiles,
+    envMode: explicit
+      ? HostEnvMode.Explicit
+      : draft.files.some((f) => f.path === '.env' && !f.project)
+        ? HostEnvMode.None
+        : HostEnvMode.Default,
+    envFilePaths: explicit ? env : [],
+  };
+  return {
+    editor,
+    files,
+    settings,
+    ready,
+    needsImport,
+    revision: view?.revision,
+    project: draft ? name : view?.project,
+    dirty: draftDirty,
+    resetDraft: () => setDraft(undefined),
+    newSelection,
+    newHostFiles: draft && [
+      { path: 'compose.yaml', content: draft.compose },
+      ...draft.files.map((file) => ({ path: file.path, content: file.content ?? '' })),
+    ],
+  };
 }

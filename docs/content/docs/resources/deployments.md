@@ -436,8 +436,9 @@ protection is active.
 During **Deploy** or **Redeploy**, the sheet follows **Image → Configure → Deploy → Save**.
 Citadel prepares the image, resolves configuration, applies the container changes
 and saves the result. Policy warnings remain visible throughout the operation.
-When the operation finishes, the result appears above the stages. Expand
-**Technical logs** for the full output. If you have closed the sheet, open the Deployment's **Activities** tab
+When the operation finishes, the result appears above the stages.
+**Technical logs** opens automatically on failure when details are available.
+If you have closed the sheet, open the Deployment's **Activities** tab
 or the main **Activities** page and select the failed **Deployment Applied** event.
 The event details show the recorded configuration and failure message.
 
@@ -450,9 +451,14 @@ check the Deployment's status and **Activities** before retrying.
 ![Deployment Applied activity details showing the configured image and a manifest unknown failure for a missing image tag](../../../public/screenshots/deployment-failure-details.png)
 
 This demo failure refers to `nginx:demo-missing`. Compare the image reference in
-**Applied configuration** with the failure message, correct the image tag under
-**Config**, save, and deploy again. An activity named **Deployment Applied** can
-have **Failure** status; its name alone does not indicate success.
+**Attempted configuration** with the failure message, correct the image tag under
+**Config**, save, and deploy again. Check the status of **Deployment Applied**
+to confirm whether it succeeded.
+
+On a successful deployment, open **Snapshot** for the recorded configuration.
+When Citadel recorded a previous deployment, choose **Changes** for the diff.
+Use the tabs to inspect sections such as environment, storage and networking.
+The **Config files** tab shows file metadata.
 
 Container logs describe the application's output after a container starts. A
 failure while pulling an image can occur before there is a container to inspect.

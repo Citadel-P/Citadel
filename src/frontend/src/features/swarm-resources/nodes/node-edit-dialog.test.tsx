@@ -70,6 +70,7 @@ const node: SwarmNodeView = {
     canInspect: true,
     canOpenTerminal: false,
     canManageNodeAgents: false,
+    canManageHostStackFiles: false,
     canPull: false,
   },
 };

@@ -150,6 +150,39 @@ fn authorization_requires_level_and_specific_bit() {
 }
 
 #[test]
+fn host_stack_creation_needs_global_stack_write_bindings_and_private_access() {
+    let mut snapshot = AuthorizationSnapshot {
+        actor_id: ActorId::new(Uuid::now_v7()),
+        enabled: true,
+        direct_and_team_permissions: vec![
+            PermissionGrant {
+                resource_type: ResourceType::Stack,
+                level: PermissionLevel::Write,
+                specifics: Default::default(),
+            },
+            PermissionGrant {
+                resource_type: ResourceType::Stack,
+                level: PermissionLevel::Read,
+                specifics: SpecificPermission::ResourceBindings.into(),
+            },
+            PermissionGrant {
+                resource_type: ResourceType::Stack,
+                level: PermissionLevel::Read,
+                specifics: SpecificPermission::RevealPrivateEnvFiles.into(),
+            },
+        ],
+    };
+    assert!(snapshot.can_create_host_stack());
+    for index in 0..3 {
+        let mut missing = snapshot.clone();
+        missing.direct_and_team_permissions.remove(index);
+        assert!(!missing.can_create_host_stack());
+    }
+    snapshot.enabled = false;
+    assert!(!snapshot.can_create_host_stack());
+}
+
+#[test]
 fn writable_resource_types_follow_effective_global_grants() {
     let grant = |resource_type, level| PermissionGrant {
         resource_type,

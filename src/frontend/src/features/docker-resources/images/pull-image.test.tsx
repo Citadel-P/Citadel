@@ -34,6 +34,7 @@ const readAndPull: PlatformCapabilitiesView = {
   canViewLogs: false,
   canOpenTerminal: false,
   canManageNodeAgents: false,
+  canManageHostStackFiles: false,
 };
 
 function PullControls({ capabilities }: { capabilities: PlatformCapabilitiesView | null }) {

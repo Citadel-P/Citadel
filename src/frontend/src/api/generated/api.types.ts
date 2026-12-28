@@ -278,6 +278,7 @@ export enum SpecificPermission {
   ManageCredentials = "ManageCredentials",
   ManagePlatformSecurity = "ManagePlatformSecurity",
   RevealPrivateEnvFiles = "RevealPrivateEnvFiles",
+  ManageHostStackFiles = "ManageHostStackFiles",
 }
 
 export enum SecretProviderType {
@@ -3230,6 +3231,8 @@ export interface CreateStackInput {
   driftPolicy?: StackDriftPolicy | null;
   duplicateSource?: DuplicateSourceInput | null;
   name: string;
+  /** Original Compose and environment files for a new Host project only. */
+  newHostFiles?: NewHostFile[] | null;
   /** @format uuid */
   platformId: string;
   spec: StackSpec;
@@ -3379,6 +3382,8 @@ export interface CurrentProfileAuthenticationView {
 export interface CurrentProfileAuthorizationView {
   alertRules: ResourceCapabilitiesView;
   bindings: ResourceCapabilitiesView;
+  /** Global Stack permissions only. Check the selected Platform's file capability separately. */
+  canCreateHostStack: boolean;
   isAdministrator: boolean;
   tags: ResourceCapabilitiesView;
   writableResourceTypes: ResourceType[];
@@ -3820,6 +3825,7 @@ export type DeploymentImageInfo =
 export interface DeploymentResultActivitySnapshot {
   containerIds?: string[] | null;
   message?: string | null;
+  previousSpec?: any;
   resourceBindings?: any;
 }
 
@@ -4562,24 +4568,31 @@ export interface HostFilesRequest {
   revision?: string | null;
   /** @format int64 */
   rowVersion?: number | null;
+  /** Apply this settings patch only after every requested file is confirmed. */
+  settings?: PatchStackInput | null;
   /** @format uuid */
   stackId?: string | null;
 }
 
 export interface HostFilesView {
   changedFiles: string[];
+  composePath?: string | null;
   containers: string[];
   /** Only returned for Hint. Discovery runs on explicit request. */
   discoveryConfigured?: boolean | null;
   /** @format uuid */
   existingStackId?: string | null;
   files: HostFileView[];
+  /** Inspect found a missing or empty project in an authorized writable directory. */
+  newProject: boolean;
   problem?: string | null;
   project: string;
   projects: string[];
   revision: string;
   saved: string[];
   services: string[];
+  /** Present only when files reached disk but the settings update failed. */
+  settingsError?: string | null;
   uncertain: string[];
 }
 
@@ -5745,6 +5758,11 @@ export interface NewGitRepository {
   webhook?: WebhookConfig | null;
 }
 
+export interface NewHostFile {
+  content: string;
+  path: string;
+}
+
 export interface NewRegistry {
   authentication: Authentication;
   configuration: RegistrySpec;
@@ -6304,6 +6322,7 @@ export interface PlatformBackupSummary {
 export interface PlatformCapabilitiesView {
   canExecute: boolean;
   canInspect: boolean;
+  canManageHostStackFiles: boolean;
   canManageNodeAgents: boolean;
   canOpenTerminal: boolean;
   canPull: boolean;
@@ -7209,6 +7228,8 @@ export type PublicActivityEventInfo =
       notices?: string[];
       /** @format uuid */
       operationId: string;
+      previousSpec?: any;
+      spec?: any;
       warnings: string[];
     }
   | {
@@ -7234,6 +7255,7 @@ export type PublicActivityEventInfo =
       /** @format uuid */
       operationId: string;
       reason: string;
+      spec?: any;
       warnings?: string[];
     }
   | {
@@ -8629,6 +8651,15 @@ export interface SetupStatusView {
   requiresSetup: boolean;
   updateChecksAllowed: boolean;
   updateChecksEnabled: boolean;
+}
+
+export interface StackActivityFilesRequest {
+  /** @format uuid */
+  activityId: string;
+  path?: string | null;
+  /** @format uuid */
+  platformId: string;
+  stackSource: StackSource;
 }
 
 export interface StackActivitySnapshot {
@@ -22643,6 +22674,39 @@ export class Api<
         path: `/api/v1/stacks/${stackId}/_cfg`,
         method: "GET",
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name CompareStackActivityFiles
+     * @summary Read a historical Stack file or compare its recorded revisions
+     * @request POST:/api/v1/stacks/{stackId}/activities/files
+     * @secure
+     * @response `200` `(StackReleaseFileView)[]` Saved files with text for the selected path
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    compareStackActivityFiles: (
+      stackId: string,
+      data: StackActivityFilesRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<StackReleaseFileView[], ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/activities/files`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),

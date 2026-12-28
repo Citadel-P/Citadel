@@ -17,6 +17,15 @@ use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+// The production repository encrypts Compose activity files even for
+// Web Editor stacks without private attachments.
+fn protected_store(pool: &sqlx::PgPool) -> PostgresStackRepository {
+    PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ))
+}
+
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
@@ -28,7 +37,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .connect(&database_url)
         .await
         .unwrap();
-    let store = PostgresStackRepository::new(pool.clone());
+    let store = protected_store(&pool);
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     let suffix = Uuid::now_v7().simple().to_string();
     let platform_id = Uuid::now_v7();
@@ -1302,7 +1311,7 @@ async fn concurrency_fixture() -> (
         .connect(&url)
         .await
         .unwrap();
-    let store = PostgresStackRepository::new(pool.clone());
+    let store = protected_store(&pool);
     let actor = ActorId::new(SYSTEM_ACTOR_ID);
     let platform = Uuid::now_v7();
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'Local',1,0,1024,$2,0,'{\"$type\":\"Docker\"}','Online',0)")
@@ -3214,10 +3223,7 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
     let id = Uuid::now_v7();
     sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,'unix:///run/files.sock','Local',1,0,1048576,$2,0,'{"$type":"Docker"}'::json,'Online',0)"#)
  .bind(id).bind(format!("files-{id}")).execute(&pool).await.unwrap();
-    let store = PostgresStackRepository::new(pool.clone()).with_protector(std::sync::Arc::new(
-        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
-            .unwrap(),
-    ));
+    let store = protected_store(&pool);
     let mut input = CreateStack {
         name: format!("web-{id}"),
         platform_id: id,
@@ -3308,13 +3314,18 @@ async fn stack_file_revisions_are_private_and_owner_scoped() {
                 assert!(saved.has_pending_desired_changes);
             }
             if step == 2 {
-                let count: i64 =
-                    sqlx::query_scalar("SELECT count(*) FROM stackfilerevisions WHERE stackid=$1")
-                        .bind(mixed.id)
-                        .fetch_one(&pool)
-                        .await
-                        .unwrap();
-                assert_eq!(count, 1);
+                // Displaced drafts are still collected. Creation, Apply and
+                // each of the three saves own separate encrypted activity records.
+                let counts: (i64, i64) = sqlx::query_as(
+                    "SELECT count(*) FILTER (WHERE a.id IS NULL), count(a.id)
+                     FROM stackfilerevisions r LEFT JOIN activityevents a
+                     ON a.resourceid=r.stackid AND a.id=r.id WHERE r.stackid=$1",
+                )
+                .bind(mixed.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert_eq!(counts, (1, 5));
                 let options = citadel_stacks::StackApplyOptions {
                     service_names: if scoped {
                         vec!["web".into(), "worker".into()]
@@ -3917,10 +3928,6 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         host::{HostFile, HostSelection, HostSnapshot},
     };
     let (pool, store, actor, other) = concurrency_fixture().await;
-    let store = store.with_protector(std::sync::Arc::new(
-        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
-            .unwrap(),
-    ));
     let platform = other.platform_id.unwrap();
     let project = format!("demo-{platform}");
     let host = HostSelection {
@@ -4191,8 +4198,50 @@ async fn host_apply_rollback_membership_and_offline_detach() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(encrypted.len(), 2);
+    // Three durable revisions (link, A, B) plus seven activity records.
+    // Failed and service-only C inputs must not become rollback points.
+    assert_eq!(encrypted.len(), 10);
     assert!(encrypted.iter().all(|s| !s.contains("hidden-value")));
+    let events: Vec<(Uuid,String,serde_json::Value)> = sqlx::query_as(
+        "SELECT id,status,info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype IN ('StackCreated','StackApplied','StackRollback') ORDER BY createdat,id",
+    ).bind(id).fetch_all(&pool).await.unwrap();
+    let expected = ["link", "A", "B", "C", "C", "A", "A"];
+    assert_eq!(events.len(), expected.len());
+    for (index, ((activity_id, status, info), rev)) in events.into_iter().zip(expected).enumerate()
+    {
+        assert_eq!(status == "Failure", matches!(index, 3 | 5));
+        assert!(!info.to_string().contains("hidden-value"));
+        if index == 4 {
+            assert_eq!(
+                info["Stack"]["StackRelease"]["ServiceNames"],
+                serde_json::json!(["web"])
+            );
+        }
+        let files = store
+            .activity_files(
+                actor,
+                true,
+                id,
+                citadel_stacks::files::ActivityFilesQuery {
+                    stack_source: StackSource::Host,
+                    platform_id: platform,
+                    activity_id,
+                    path: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(files[0].content, capture(rev).files[0].content);
+        let prior = match index {
+            2 => Some("A"),
+            6 => Some("B"),
+            _ => None,
+        };
+        assert_eq!(
+            files[0].original,
+            prior.map(|old| capture(old).files[0].content.clone().unwrap())
+        );
+    }
     let desired = store.get_authorized(actor, true, id).await.unwrap();
     assert!(matches!(&desired.spec,Some(StackSpec::Host{host,..}) if host.profiles==["preview"]));
     assert!(desired.has_pending_desired_changes);

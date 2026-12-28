@@ -24,7 +24,7 @@ async function retrySavedChanges(page: Page, name: string) {
   await dialog.getByRole('button', { name: 'Redeploy', exact: true }).click();
   // Wait for the confirmation's exit animation and focus restoration.
   await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
-  await expect(page.getByRole('dialog', { name: /^(Deploy|Stack)$/ })).toBeFocused();
+  await expect(page.getByRole('dialog', { name })).toBeFocused();
   await expect(page.locator('[data-slot="tooltip-content"]:visible')).toHaveCount(0);
 }
 

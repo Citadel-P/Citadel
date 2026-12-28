@@ -202,7 +202,7 @@ it('shows HTTP failure details and removes cached security settings when access 
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
   const { queryClient } = renderCitadel(
-    <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
+    <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} />,
   );
   expect(await screen.findByText(unavailable)).toBeVisible();
   expect(await screen.findByRole('button', { name: 'Add override' })).toBeVisible();
@@ -232,7 +232,7 @@ it.each([
       security: { securityOptions: options },
     },
   } as PlatformView;
-  renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  renderCitadel(<PlatformSecurityTab platform={platform} />);
   const url = `https://docs.citadelplane.com/operations/${page}/`;
   expect(await screen.findByRole('link', { name: 'Host setup guide' })).toHaveAttribute('href', url);
   expect(screen.getByRole('link', { name: 'Platform security guide' })).toHaveAttribute('href', url);
@@ -254,7 +254,7 @@ it('displays every protection and keeps edits in a discardable draft', async () 
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 2 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
-  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} />);
   const hostAccess = await screen.findByRole('button', { name: /^Host access/ });
   const privileges = screen.getByRole('button', { name: /^Container privileges/ });
   expect(hostAccess).toHaveTextContent('1 of 5 on');
@@ -299,7 +299,7 @@ it("limits resource ceilings to Docker's minimums and the standalone host's capa
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
-  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} />);
   await user.click(await screen.findByRole('switch', { name: 'Restrict resource limits' }));
   const save = screen.getByRole('button', { name: 'Save protections' });
   expect(screen.getByText('Set a CPU or memory ceiling to save.')).toBeVisible();
@@ -348,7 +348,7 @@ it.each([
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
   const platform = { id: 'docker-1', status: 'Online', ...capacity } as PlatformView;
-  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} />);
   await user.click(await screen.findByRole('switch', { name: 'Restrict resource limits' }));
   const input = screen.getByLabelText(label);
   await user.type(input, value);
@@ -386,7 +386,7 @@ it('discards an in-flight workload check when disabling the platform policy', as
   }
   const { user } = renderCitadel(
     <>
-      <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />
+      <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} />
       <Workload />
     </>,
   );
@@ -415,7 +415,7 @@ it('keeps a saved out-of-range ceiling editable so the policy can be disabled', 
     http.get(security + '/findings', () => HttpResponse.json({ items: [], unevaluated: 0 })),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
-  const { user, queryClient } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { user, queryClient } = renderCitadel(<PlatformSecurityTab platform={platform} />);
   const protectionsKey = (id: string) => ['getWorkloadProtections', { id, kind: 'Stack', resourceId: 's' }];
   for (const id of [platform.id, 'other']) queryClient.setQueryData(protectionsKey(id), { data: { policy } });
   const memory = await screen.findByLabelText('Maximum memory (MiB)');
@@ -467,7 +467,7 @@ it('shows stale package data for a disconnected Swarm node', async () => {
     ),
     http.get(base + '/security/hostUpdates', () => HttpResponse.json({ ...observation, packages: [] })),
   );
-  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { user } = renderCitadel(<PlatformSecurityTab platform={platform} />);
   expect(await screen.findByText('Update status incomplete · 0/1 nodes checked')).toBeVisible();
   await user.click(screen.getByRole('button', { name: /worker-1/ }));
   expect(await screen.findByText(/Last successful check/)).toBeVisible();
@@ -670,7 +670,7 @@ it('skips findings when disabled and hides cached results only after saving the 
   const { user, queryClient } = renderCitadel(
     <>
       <PlatformSecurityCount resource={platform} />
-      <PlatformSecurityTab platform={platform} canCheck />
+      <PlatformSecurityTab platform={platform} />
     </>,
   );
   const mode = await screen.findByRole('combobox', { name: 'Policy mode' });
@@ -737,7 +737,7 @@ it('shows which policy was checked and labels capped results', async () => {
     ),
   );
   const { user } = renderCitadel(
-    <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} canCheck={false} />,
+    <PlatformSecurityTab platform={{ id: 'docker-1', status: 'Online' } as PlatformView} />,
   );
   expect(await screen.findByText('Some findings come from earlier policy revisions')).toBeVisible();
   expect(screen.getByText('2 findings')).toBeVisible();
@@ -855,9 +855,7 @@ it('lists workload findings and failed verifications while counting clean checks
       }),
     ),
   );
-  const { user } = renderCitadel(
-    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />,
-  );
+  const { user } = renderCitadel(<PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} />);
   expect(await screen.findByText('Checked 3 of 5 deployed managed workloads.')).toBeVisible();
   expect(screen.getByText('1 workload with current findings')).toBeVisible();
   expect(screen.getByText('2 awaiting verification')).toBeVisible();
@@ -886,7 +884,7 @@ it('queues a runtime check on request and disables Run now while the platform is
   });
   server.use(
     http.get(security, () =>
-      HttpResponse.json({ revision: 1, canManage: false, policy: { mode: 'Evaluate', protections: [] } }),
+      HttpResponse.json({ revision: 1, canManage: true, policy: { mode: 'Evaluate', protections: [] } }),
     ),
     http.get(security + '/findings', () =>
       HttpResponse.json({
@@ -916,12 +914,15 @@ it('queues a runtime check on request and disables Run now while the platform is
       }),
     ),
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
+    http.get(security + '/overrides', () => HttpResponse.json({ items: [] })),
     http.post(security + '/scan', post),
   );
   const { user, queryClient } = renderCitadel(
-    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck />,
+    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} />,
   );
   const button = await screen.findByRole('button', { name: 'Run now' });
+  expect(button).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
   expect(post).not.toHaveBeenCalled();
   expect(await screen.findByText('Checked 0 of 1 deployed managed workloads.')).toBeVisible();
   expect(screen.getByText('Unverified')).toBeVisible();
@@ -975,9 +976,7 @@ it('shows only additional operation findings for current services without refetc
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
     http.get(security + '/findings', read),
   );
-  const { user } = renderCitadel(
-    <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />,
-  );
+  const { user } = renderCitadel(<PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} />);
   await user.click(await screen.findByRole('button', { name: 'Policy findings for Counter stack' }));
   expect(screen.getAllByText('2 findings').filter((el) => !el.closest('details'))).toHaveLength(1);
   expect(screen.getByText('No-new-privileges is disabled.')).toBeVisible();
@@ -1040,9 +1039,7 @@ it.each(['Current', 'Stale', 'Unverified'])(
         }),
       ),
     );
-    const { user } = renderCitadel(
-      <PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} canCheck={false} />,
-    );
+    const { user } = renderCitadel(<PlatformSecurityTab platform={{ id: 'p', status: 'Online' } as PlatformView} />);
     await user.click(await screen.findByRole('button', { name: 'Policy findings for Counter stack' }));
     expect(screen.getByText('No-new-privileges is disabled.')).toBeVisible();
     expect(screen.getByText('Cgroup namespace is shared with the host.')).toBeVisible();
@@ -1066,20 +1063,18 @@ it('shows the local socket under Host & daemon and keeps the Direct connection s
     http.get(security + '/hostUpdates', () => HttpResponse.json(null)),
   );
   const platform = { id: 'docker-1', status: 'Online', connectorType: 'Local' } as PlatformView;
-  const { rerender } = renderCitadel(<PlatformSecurityTab platform={platform} canCheck={false} />);
+  const { rerender } = renderCitadel(<PlatformSecurityTab platform={platform} />);
   const host = within(screen.getByRole('heading', { name: 'Host & daemon' }).closest('section')!);
   expect(host.getByText('Connection').nextElementSibling).toHaveTextContent('Unix socket');
   expect(screen.queryByText('Local connection')).not.toBeInTheDocument();
   expect(screen.queryByText('Key exchange')).not.toBeInTheDocument();
 
   const direct = { ...platform, connectorType: PlatformConnectorType.Agent, address: 'https://example.test' };
-  rerender(<PlatformSecurityTab platform={direct} canCheck={false} />);
+  rerender(<PlatformSecurityTab platform={direct} />);
   expect(await screen.findByRole('heading', { name: 'Direct Agent connection' })).toBeVisible();
   expect(screen.queryByText('Unix socket')).not.toBeInTheDocument();
 
-  rerender(
-    <PlatformSecurityTab platform={{ ...platform, connectorType: PlatformConnectorType.EdgeAgent }} canCheck={false} />,
-  );
+  rerender(<PlatformSecurityTab platform={{ ...platform, connectorType: PlatformConnectorType.EdgeAgent }} />);
   expect(
     screen
       .getAllByRole('heading', { name: /^(Host updates|Edge Agent connection|Host & daemon)$/ })
@@ -1282,7 +1277,7 @@ it('counts fresh Swarm node security updates with workload policy disabled', asy
   expect(await screen.findByText('4')).toHaveTextContent('4 pending host security updates');
 });
 
-it('shows saved rules and ceilings as text for readers without offering edit or scan controls', async () => {
+it('keeps both manual checks disabled for Platform writers without security management', async () => {
   const path = 'http://localhost/api/v1/platforms/:id/security';
   server.use(
     http.get(path, () =>
@@ -1298,13 +1293,25 @@ it('shows saved rules and ceilings as text for readers without offering edit or 
         },
       }),
     ),
-    http.get(path + '/findings', () => HttpResponse.json({ items: [] })),
+    http.get(path + '/findings', () =>
+      HttpResponse.json({
+        items: [],
+        runtime: {
+          total: 0,
+          drafts: 0,
+          complete: 0,
+          deviations: 0,
+          running: false,
+          queued: false,
+          items: [],
+        },
+      }),
+    ),
     http.get(path + '/hostUpdates', () => HttpResponse.json(null)),
   );
   const { user } = renderCitadel(
     <PlatformSecurityTab
-      platform={{ id: 'p', status: 'Online', connectorType: 'Local' } as PlatformView}
-      canCheck={false}
+      platform={{ id: 'p', status: 'Online', connectorType: 'Local', capabilities: { canWrite: true } } as PlatformView}
     />,
   );
   await user.click(await screen.findByRole('button', { name: /Host access/ }));
@@ -1320,5 +1327,14 @@ it('shows saved rules and ceilings as text for readers without offering edit or 
   expect(within(screen.getByRole('group', { name: 'Host access' })).getByText('On')).toBeVisible();
   expect(screen.queryByRole('switch')).toBeNull();
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.queryByRole('button', { name: /Save protections|Run now|Check again/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save protections' })).toBeNull();
+  for (const name of ['Run now', 'Check again']) {
+    const button = screen.getByRole('button', { name });
+    expect(button).toBeDisabled();
+    await user.hover(button.parentElement!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Requires Platform Write and Manage Platform security.',
+    );
+    await user.unhover(button.parentElement!);
+  }
 });

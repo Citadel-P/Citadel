@@ -19,6 +19,7 @@ const pendingCapabilities: PlatformCapabilitiesView = {
   canInspect: false,
   canOpenTerminal: false,
   canManageNodeAgents: false,
+  canManageHostStackFiles: false,
   canPull: false,
 };
 

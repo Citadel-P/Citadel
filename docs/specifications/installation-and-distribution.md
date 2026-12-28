@@ -26,6 +26,16 @@ known existing state. If startup fails after creation, retain the installation
 directory, environment and volumes. Repeated fresh setup can obscure the
 original failure or attach a different database.
 
+## Host Stack storage
+
+Rootful installations keep `/:/host:ro` and add a single writable bind from
+`/srv/citadel/stacks` to `/mnt/stack-roots/default`. The automated installer
+creates a private directory and refuses existing trees. Generated Platform
+Agent commands include the same mapping. Build agents and rootless Core
+installations omit it. The updater accepts the exact bind on rootful Core,
+checks the running mount and continues to accept installations without it.
+[Host file permissions](../decisions/0016-host-file-access.md) still apply.
+
 ## First use and continuity
 
 1. Verify [database admission](../decisions/0009-postgresql.md) and Core

@@ -229,16 +229,18 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   // Losing permission must discard the confirmation, even if a later
   // refresh restores the same capabilities without changing rowVersion.
   if (open && (!permitted || (preview && !admin))) changeOpen(false);
-  if (!platformId || !permitted) return null;
+  if (!platformId || (!deploy && !permitted)) return null;
   const first = isFirstStackDeploy(stack);
   const title = deploy ? (first ? 'Deploy' : 'Redeploy') : 'Review containers';
-  const reason = dirty
-    ? 'Save or reset your file edits first.'
-    : isProcessing(stack) || stack.status === StackReleaseStatus.Applying
-      ? 'Wait for the current operation to finish.'
-      : deploy && stack.spec?.$type === 'Host' && stack.spec.needsContainerReview
-        ? 'Review the Compose containers before deploying.'
-        : undefined;
+  const reason = !permitted
+    ? 'Requires Stack Execute and Apply.'
+    : dirty
+      ? 'Save or reset your file edits first.'
+      : isProcessing(stack) || stack.status === StackReleaseStatus.Applying
+        ? 'Wait for the current operation to finish.'
+        : deploy && stack.spec?.$type === 'Host' && stack.spec.needsContainerReview
+          ? 'Review the Compose containers before deploying.'
+          : undefined;
   const pendingHint = deploy ? hostApplyHint(stack, dirty) : undefined;
   const emphasized = pendingHint || (deploy && !first && !reason && hasStackUpdateAvailable(stack));
   function description() {
@@ -290,7 +292,13 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
         if (deploy) {
           openSheet({
             kind: 'stack',
-            payload: { id: stackId, name: stack.name, recreate: !first, hostRevision: review.revision },
+            payload: {
+              id: stackId,
+              name: stack.name,
+              platformName: stack.platformName,
+              recreate: !first,
+              hostRevision: review.revision,
+            },
           });
           return;
         }

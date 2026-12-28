@@ -102,6 +102,12 @@ impl AuthorizationLease {
                 Some(ManageNodeAgents),
             )
             .await?,
+            can_manage_host_stack_files: allowed(
+                ResourceType::Platform,
+                Read,
+                Some(ManageHostStackFiles),
+            )
+            .await?,
         };
         Ok(platform)
     }

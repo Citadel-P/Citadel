@@ -26,6 +26,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /:/host:ro
+      - /srv/citadel/stacks:/mnt/stack-roots/default:rw
       - citadel_data:/app/data
       - ./.citadel-updates:/var/lib/citadel-updates:ro
     ports:

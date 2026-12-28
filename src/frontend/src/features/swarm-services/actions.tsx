@@ -42,7 +42,10 @@ export const applySwarmServiceAction: ActionConfig<ManagedSwarmServiceView, any>
       isPending: !!service && !idle(service) && service.currentOperation?.kind === SwarmServiceOperationKind.Apply,
       run: () => {
         if (canExecute)
-          open({ kind: 'swarmService', payload: { id: service.id, name: service.name, action: 'apply' } });
+          open({
+            kind: 'swarmService',
+            payload: { id: service.id, name: service.name, platformName: service.platformName, action: 'apply' },
+          });
       },
     };
   },
@@ -65,7 +68,10 @@ export const forceUpdateSwarmServiceAction: ActionConfig<ManagedSwarmServiceView
       isPending: false,
       run: () => {
         if (canExecute)
-          open({ kind: 'swarmService', payload: { id: service.id, name: service.name, action: 'force-update' } });
+          open({
+            kind: 'swarmService',
+            payload: { id: service.id, name: service.name, platformName: service.platformName, action: 'force-update' },
+          });
       },
     };
   },

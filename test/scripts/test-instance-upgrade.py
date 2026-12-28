@@ -131,6 +131,7 @@ class UpgradeFixture(registration.Fixture):
             self.execute("chown", "1000:1000", self.installation, self.state)
             content = content.replace("/var/run/docker.sock:/var/run/docker.sock", f"{self.socket}:/var/run/docker.sock")
             content = content.replace("/:/host:ro", f"{self.docker_root}:/host{self.docker_root}:ro")
+            content = content.replace('      - /srv/citadel/stacks:/mnt/stack-roots/default:rw\n', '')
             # Exercise the volume replacement tag used by rootless Compose overlays.
             content = content.replace("    volumes:", "    volumes: !override", 1)
         self.write(self.installation + "/docker-compose.yml", content)

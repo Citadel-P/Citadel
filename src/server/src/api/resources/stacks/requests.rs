@@ -23,11 +23,29 @@ pub struct CreateStackInput {
     pub tag_ids: Vec<Uuid>,
     #[serde(default)]
     pub duplicate_source: Option<DuplicateSourceInput>,
+    /// Original Compose and environment files for a new Host project only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(write_only)]
+    pub new_host_files: Option<Vec<NewHostFile>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewHostFile {
+    pub path: String,
+    pub content: String,
+}
+
+impl std::fmt::Debug for NewHostFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewHostFile").finish_non_exhaustive()
+    }
 }
 
 impl From<citadel_stacks::CreateStack> for CreateStackInput {
     fn from(value: citadel_stacks::CreateStack) -> Self {
         Self {
+            new_host_files: None,
             name: value.name,
             platform_id: value.platform_id,
             description: value.description,
@@ -47,6 +65,11 @@ impl From<citadel_stacks::CreateStack> for CreateStackInput {
 impl TryFrom<CreateStackInput> for citadel_stacks::CreateStack {
     type Error = citadel_stacks::StackError;
     fn try_from(value: CreateStackInput) -> Result<Self, Self::Error> {
+        if value.new_host_files.is_some() {
+            return Err(citadel_stacks::StackError::Validation(
+                "New Host files must be submitted with a new Host Stack.".into(),
+            ));
+        }
         let duplicate_source = value
             .duplicate_source
             .map(|source| {
@@ -322,6 +345,8 @@ pub struct StackFilesQuery {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostFilesRequest {
+    /// Apply this settings patch only after every requested file is confirmed.
+    pub settings: Option<PatchStackInput>,
     pub action: String,
     pub stack_id: Option<Uuid>,
     #[schema(value_type=Option<crate::api::resources::schema_models::stacks::HostSelectionSchema>)]
@@ -338,6 +363,16 @@ pub struct HostFileEdit {
     pub path: String,
     pub revision: String,
     pub content: String,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackActivityFilesRequest {
+    #[schema(value_type = crate::api::resources::schema_models::stacks::StackSourceSchema)]
+    pub stack_source: StackSource,
+    pub platform_id: Uuid,
+    pub activity_id: Uuid,
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]

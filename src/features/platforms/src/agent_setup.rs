@@ -1,6 +1,10 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+/// Shared by the generated Direct and Edge Platform Agent install commands.
+pub const STACK_ROOTS: &str = r#"[{"id":"default","hostPath":"/srv/citadel/stacks","executorPath":"/mnt/stack-roots/default","access":"readWrite"}]"#;
+pub const STACK_MOUNT: &str = "  -v /srv/citadel/stacks:/mnt/stack-roots/default:rw";
+
 /// Public installation instructions. The signing private key never enters this model.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +79,10 @@ impl AgentSetupInstructions {
             "  -v /var/run/docker.sock:/var/run/docker.sock".into(),
             "  -v /:/host:ro".into(),
         ];
+        if !target.pool {
+            environment.insert("CITADEL_STACK_HOST_ROOTS".into(), STACK_ROOTS.into());
+            lines.push(STACK_MOUNT.into());
+        }
         if requires_tls {
             lines.push("  -v /path/to/agent-tls:/etc/citadel/tls:ro".into());
         }
@@ -114,6 +122,22 @@ fn quote(value: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn build_agents_do_not_receive_host_stack_storage() {
+        let setup = AgentSetupInstructions::for_target(
+            "public-key".into(),
+            "image".into(),
+            false,
+            crate::management::DirectTarget {
+                id: uuid::Uuid::now_v7(),
+                pool: true,
+            },
+            false,
+        );
+        assert!(!setup.environment.contains_key("CITADEL_STACK_HOST_ROOTS"));
+        assert!(!setup.docker_run_command.contains(STACK_MOUNT));
+    }
+
     // Ports GetAgentSetupTests.Handle_ShouldReturnRegularAgentSetupWithoutPrivateKeyMaterial.
     #[test]
     fn regular_agent_setup_preserves_the_dotnet_ui_contract() {
@@ -124,6 +148,8 @@ mod tests {
         );
         assert_eq!(setup.environment["CITADEL_CORE_PUBLIC_KEY"], "public-key");
         assert!(!setup.requires_tls);
+        assert_eq!(setup.environment["CITADEL_STACK_HOST_ROOTS"], STACK_ROOTS);
+        assert!(setup.docker_run_command.contains(STACK_MOUNT));
         for expected in [
             "-p 9000:9000",
             "-v /var/run/docker.sock:/var/run/docker.sock",

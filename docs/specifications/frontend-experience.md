@@ -16,6 +16,17 @@ for a workload with runtime state.
 | Complete one focused task | [Dialog primitives](../../src/frontend/src/components/ui/dialog.tsx). Keep the action and its consequences visible. Explain when a nested operation, such as creating a credential, persists independently. |
 | Review account or license state | [Profile](../../src/frontend/src/features/profile/index.tsx) and [License](../../src/frontend/src/features/license/index.tsx). Pair summaries with focused actions. Avoid a page-wide draft or preview for independently saved preferences. |
 
+## Operation progress
+
+Use the shared [task sheet](../../src/frontend/src/components/custom/task-sheet.tsx)
+for streamed operations. Identify the action and resource, show the platform
+when known and retain the elapsed time after completion. Reflect reported
+stages and use percentages only for measured work. A Swarm request can be
+accepted while the rollout continues. Keep that distinction in the result.
+Show warnings separately and expand available diagnostics on failure.
+Cover these states in the task sheet tests and check the completed Stack
+sheet on desktop and mobile in the visual suite.
+
 ## Form layout
 
 - Respect the user's layout width, density and appearance. On workload
@@ -36,12 +47,34 @@ for a workload with runtime state.
   with sticky page tabs and a short viewport. On smaller screens the form
   provides inline navigation and a bottom action bar.
 
+## Roles
+
+List system roles first, then custom roles. Sort each group alphabetically
+and preserve the selected role by ID.
+Share the permission table between role creation and editing. Count granted
+resource types separately from their capabilities. Search **All** for available
+permissions and **Granted** for assigned permissions. Filtering preserves hidden
+grants. Existing roles save immediately and restore saved selections on failure.
+Show the Admin system role's implicit Dashboard **Write** access in the table,
+resource count and **Granted** filter. Explain that private dashboards remain
+owner-only. Keep system roles read-only and preserve the ability to reduce access when
+expansion is unavailable. Cover both flows in the [Roles tests](../../src/frontend/src/features/access/roles/index.test.tsx).
+
+## Resource overrides
+
+Filter resources by type and name without losing draft grants. The selection
+count includes hidden rows across types. Changing a level retains compatible
+capabilities. **None** removes the direct grant and leaves inherited access
+unchanged. **Apply to form** updates the draft. Saving the parent form
+persists the changes.
+
 ## Platform security
 
 Lead with policy findings and host security updates. Keep the two checks and
 their actions separate. On narrow screens show both checks above the policy
-editor. Platform Write controls manual checks. Readers without policy management
-access can inspect the saved configuration, including each rule and ceiling.
+editor. Use the Platform security response's `canManage` flag for both manual
+checks. Without it, show disabled buttons with a permission tooltip. Readers
+can inspect the saved configuration, including each rule and ceiling.
 
 Use the reported security count independently of the bounded package list.
 Open lists containing security packages and initially filter mixed lists to
@@ -78,6 +111,12 @@ selected path once to the matching editor as a single undoable edit.
 Preserve existing lines and override order. Use **Browse** for the selected revision. Show **Deployed** under **Files** after deployment
 and offer a comparison only for distinct revisions of the same repository.
 
+Under **Files**, distinguish private attachments from Git source links.
+For editors with reveal permission, open the attached `.env` or the first
+attachment without reordering files. Load only the selected revision through
+the audited file read. Read-only users select files explicitly. Preserve
+replacement without reveal and keep locked tabs disabled.
+
 ## Git Stack releases
 
 Show the recorded branch and working directory in **Source**. Give Git
@@ -88,31 +127,79 @@ Keep Compose, environment and watch paths grouped by purpose in **Preview Config
 ## Host Stack editor
 
 Show load failures and file conflicts as inline errors. An empty discovery
-result is informational. If the path lacks a Compose filename, prompt for
-a `.yaml` or `.yml` file before contacting the host.
+result is informational. Allow a directory check to be retried after a
+failure or a configuration change without reloading the form. Retrying
+must not read any project files. Load a directory or an explicit Compose path.
+Use the shared Stack file editor for a new writable directory and keep
+draft file text in memory until creation. Show an expanded info banner
+above the editor explaining when files are written and what reloading discards.
 
 On Add Stack, a preview with existing unmanaged containers changes the
 primary action from **Create Stack** to **Import Stack**. Explain the change
 beside the preview. Carry the file selection and settings into import review
 without creating a Stack. Changing the selection requires a new preview.
 
-Keep the Stack form and shared file tabs. Separate **Save Changes** for
-settings, **Save to host** for selected file drafts and **Deploy** for persisted
-inputs. Load text on demand. Keep it out of persisted form drafts and shared
+In **Preview Changes**, Web Editor and Git share the Host draft tabs.
+Compare Web Editor Compose and attached files separately from masked Stack
+settings. Keep file order, names and interpolation changes in settings.
+Read only the selected saved revision through the authorized file endpoint,
+outside the query cache. Never expose a private comparison without reveal
+permission. A stale or denied file read must leave the settings tab usable.
+Git repository files remain in the Git comparison.
+
+Use the Stack FormBuilder actions for Host file drafts and settings.
+**Preview** compares edited files against disk alongside the masked settings
+diff. **Reset** discards both after confirmation when files are dirty.
+**Save Changes** sends edited files and changed settings together. Show
+file comparisons and the configuration diff in one **Stack Updated** activity
+for Host, Web Editor and Git. Retain unsaved drafts on failure. Retry only
+settings if all Host writes succeeded. Omit reverted settings. After a save, discard the
+previous file text before reloading. A failed refresh must never reopen that
+old revision for editing. Hide drafts for temporarily unlisted inputs and
+block saving until the inputs return or the user resets. A denied comparison
+clears the private editor just like a denied download. Keep **Deploy**
+separate. Load text on demand. Keep it out of persisted form drafts and shared
 query caches. Refresh clean tabs and preserve dirty ones on external edits.
 Keep unsaved text through routine token renewal, scoped to the same login,
 actor, Stack and permissions. Clear private state on access loss or a new
 login. A pending or failed comparison must never reveal the underlying
 editor. A lost Apply permission cancels the deployment review.
 
-Require administrator access for path selection and file saves. Linked file
+Activity details reuse the read-only Monaco editors and file tabs for
+workload settings, scripts, builds, access, platform protections, backup
+policies and dashboards. Render only recorded sections. Updates compare
+changed sections. Completed applies start on **Snapshot** and offer
+**Changes** when a baseline exists. Open a current file in the Stack
+snapshot when one exists. Keep both views free of **Changed** badges
+for Stack, Deployment and Swarm Service applies and Stack rollbacks.
+In **Changes**, show only modified files and settings as Monaco diffs.
+Place the inline and side-by-side controls beside the view selector
+only while a diff is visible. Let the toolbar wrap on narrow screens.
+If the selected tab has no changes, open the first visible difference.
+Show a message when no changes were recorded.
+Rollbacks start on the comparison.
+Keep failed attempts distinct from deployed state. Do not fetch current
+resource data to fill missing history. Load protected Stack files through
+the same permission-checked single-file reader as **Stack Updated**.
+
+For **Stack Updated**, open the first visible file change in the Monaco
+comparison used by Releases. Load one file at a time. Show **Configuration**
+when the same save changed Stack settings. Omit internal file set IDs and
+comparison flags. Keep settings available if file access fails. Show counts
+for older Host saves and when Host file access is denied. Keep partial-save
+warnings visible above the diff.
+
+Gate selection and file saves on administrator access or the delegated
+[Host file permissions](../decisions/0016-host-file-access.md). Linked file
 text also requires Stack Write, binding access and private file visibility.
 Respect the executor's per-file write flag and Stack binding write permission.
 Highlight resolved Citadel bindings in Host Compose files using the Web Editor
 rules. In expressions such as `${APP_MODE:-development}`, highlight only the
 bound name. Refresh highlights when bindings change without rereading files.
 Show **Deploy** or **Redeploy** once in both expanded and collapsed Stack
-headers for every source, subject to the same permissions in both layouts.
+headers for every source. Keep the action disabled without Stack Execute and
+Apply. Require Execute for lifecycle controls and drift reconciliation on
+every selected Stack, including in row menus and bulk actions.
 Return **Redeploy** to its outline style when the Stack has no pending
 changes or available updates. An image update alone highlights the button
 without a pending configuration animation.

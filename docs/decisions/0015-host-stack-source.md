@@ -1,6 +1,6 @@
 # 0015 · Keep Host files in the Stack lifecycle
 
-**Status** · Accepted
+**Status** · Accepted. [0016](0016-host-file-access.md) supersedes the administrator-only selection and write rule.
 
 ## Context
 

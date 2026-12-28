@@ -416,6 +416,7 @@ const fn permission_name(permission: SpecificPermission) -> &'static str {
         SpecificPermission::Use => "Use",
         SpecificPermission::ManageCredentials => "ManageCredentials",
         SpecificPermission::ManagePlatformSecurity => "ManagePlatformSecurity",
+        SpecificPermission::ManageHostStackFiles => "ManageHostStackFiles",
     }
 }
 
@@ -424,6 +425,7 @@ const fn specific_permission_label(permission: SpecificPermission) -> &'static s
         SpecificPermission::RevealPrivateEnvFiles => "Reveal private env files",
         SpecificPermission::ResourceBindings => "Resource Bindings",
         SpecificPermission::ManagePlatformSecurity => "Manage Platform security",
+        SpecificPermission::ManageHostStackFiles => "Manage Host Stack files",
         _ => permission_name(permission),
     }
 }

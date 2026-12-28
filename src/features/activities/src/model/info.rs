@@ -680,6 +680,10 @@ pub enum ActivityEventInfo {
         service: SwarmServiceActivitySnapshot,
     },
     SwarmServiceApplied {
+        #[serde(rename = "Spec", default)]
+        spec: Option<serde_json::Value>,
+        #[serde(rename = "PreviousSpec", default)]
+        previous_spec: Option<serde_json::Value>,
         #[serde(rename = "OperationId")]
         operation_id: Uuid,
         #[serde(rename = "Warnings")]
@@ -706,6 +710,8 @@ pub enum ActivityEventInfo {
         notices: Vec<String>,
     },
     SwarmServiceOperationFailed {
+        #[serde(rename = "Spec", default)]
+        spec: Option<serde_json::Value>,
         #[serde(rename = "OperationId")]
         operation_id: Uuid,
         #[serde(rename = "Kind")]
@@ -1418,6 +1424,8 @@ impl ActivityEventInfo {
         kind: &str,
         operation_id: Uuid,
         replicas: Option<i32>,
+        spec: serde_json::Value,
+        previous_spec: Option<serde_json::Value>,
         messages: AdmissionMessages,
     ) -> Self {
         let AdmissionMessages { warnings, notices } = messages;
@@ -1434,6 +1442,8 @@ impl ActivityEventInfo {
                 notices,
             },
             _ => Self::SwarmServiceApplied {
+                spec: Some(spec),
+                previous_spec,
                 operation_id,
                 warnings,
                 notices,
@@ -1446,10 +1456,12 @@ impl ActivityEventInfo {
         operation_id: Uuid,
         kind: String,
         reason: String,
+        spec: serde_json::Value,
         messages: AdmissionMessages,
     ) -> Self {
         let AdmissionMessages { warnings, notices } = messages;
         Self::SwarmServiceOperationFailed {
+            spec: (kind == "Apply").then_some(spec),
             operation_id,
             kind,
             reason,

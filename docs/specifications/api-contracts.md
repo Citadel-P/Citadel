@@ -59,8 +59,29 @@ views expose selection and comparison metadata. Content requires a selected
 input and private-file authorization. Core resolves a linked selection from
 the Stack. Administrators may preview a proposed selection before saving.
 
-Submit the reviewed revision with create or import, and `hostRevision` with
+Use `Inspect` with a directory to resolve an existing Compose path or check a
+new destination without creating files. Only Stack creation accepts
+`newHostFiles` (project-relative path and text pairs) for an empty or missing
+project. Keep these out of settings, responses and logs. Core selects the
+root restriction from the actor and rechecks access at persistence.
+
+Submit the reviewed revision when linking or importing, and `hostRevision` with
 manual Apply. Save checks individual file revisions and the Stack row version.
+A linked Host `Save` can include a `settings` Stack patch for the same Platform,
+Compose project and file selection.
+Core validates the patch and applies it only after all writes are confirmed.
+On a partial save, check `saved`, `uncertain` and `settingsError` in the
+response. A settings error does not undo confirmed writes.
+To compare a saved file, POST `platformId`, `stackSource`, `activityId` and an
+optional `path` to `/api/v1/stacks/{stackId}/activities/files`. Match the
+source, Stack, Platform and update event in storage. Require Stack read
+access. For Web Editor and Git, omit environment file names and text unless
+the actor has binding read and private file reveal permissions. A change
+between private and config files at one path remains private. Host files
+require both permissions plus Platform read and Stack write. Audit the
+selected file and return only its text with `Cache-Control: no-store`.
+Keep changed file text out of activity feeds and query caches.
+
 A conflict requires a new read. After an interrupted batch compare remaining
 drafts with disk before retrying. Membership review and detach also check
 the Stack version. See [the HTTP fixture](../../src/server/tests/stacks_http/host.rs).

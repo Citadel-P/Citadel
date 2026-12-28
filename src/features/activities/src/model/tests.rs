@@ -184,6 +184,8 @@ fn swarm_service_activity_uses_the_existing_dotnet_payload_shape() {
             "Scale",
             operation_id,
             Some(3),
+            serde_json::json!({}),
+            None,
             crate::AdmissionMessages {
                 warnings: vec!["warning".to_owned()],
                 notices: vec!["notice".to_owned()],
@@ -203,6 +205,26 @@ fn swarm_service_activity_uses_the_existing_dotnet_payload_shape() {
     assert_eq!(json["Replicas"], 3);
     assert_eq!(json["Warnings"], serde_json::json!(["warning"]));
     assert_eq!(json["Notices"], serde_json::json!(["notice"]));
+}
+
+#[test]
+fn failed_swarm_operations_only_capture_the_attempted_spec_for_apply() {
+    let spec = serde_json::json!({"Replicas": 3});
+    for kind in ["Apply", "Scale", "ForceUpdate", "Delete"] {
+        let info = ActivityEventInfo::swarm_service_operation_failed(
+            Uuid::now_v7(),
+            kind.to_owned(),
+            "Rejected".to_owned(),
+            spec.clone(),
+            crate::AdmissionMessages::default(),
+        );
+        let json = serde_json::to_value(info).unwrap();
+        if kind == "Apply" {
+            assert_eq!(json["Spec"], spec);
+        } else {
+            assert!(json["Spec"].is_null());
+        }
+    }
 }
 
 #[test]

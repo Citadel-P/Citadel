@@ -1,16 +1,38 @@
-import { Check, LoaderCircle, Minus, X } from 'lucide-react';
+import { Check, Minus, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export type WizardStep = { id: string; title: string; description?: string; skipped?: boolean };
 
 type StepProgress = 'active' | 'failed' | 'complete';
 
+// Move the gap around a fixed circle so subpixel positioning cannot shift its center.
+function StepSpinner({ className }: { className: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round">
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        pathLength="100"
+        strokeDasharray="80 20"
+        className="motion-safe:animate-step-progress"
+      />
+    </svg>
+  );
+}
+
 function stepState(step: WizardStep, index: number, current: number, progress?: StepProgress) {
   if (step.skipped) return { state: 'skipped', Icon: Minus };
   if (index < current) return { state: 'completed', Icon: Check };
   if (index !== current) return { state: 'upcoming' };
   if (progress === 'failed') return { state: 'failed', Icon: X };
-  return { state: 'current step', Icon: progress ? LoaderCircle : undefined };
+  return { state: 'current step', Icon: progress ? StepSpinner : undefined };
 }
 
 /** Displays progress; only completed steps can be revisited without validation. */
@@ -48,18 +70,17 @@ export function StepIndicator({
                   'border-border bg-background text-muted-foreground',
                   completed && 'border-primary/25 bg-primary/10 text-primary',
                   failed && 'border-status-danger-border bg-status-danger-subtle text-status-danger-foreground',
-                  active &&
-                    (progress
-                      ? 'border-status-info-border bg-status-info-subtle text-status-info-foreground'
-                      : 'border-primary bg-primary text-primary-foreground'),
+                  active && 'border-primary bg-primary text-primary-foreground',
+                  active && progress && 'ring-4 ring-primary/10',
                 )}>
-                {Icon ? <Icon className={cn('size-3.5', active && 'motion-safe:animate-spin')} /> : index + 1}
+                {Icon ? <Icon className="size-3.5" /> : index + 1}
               </span>
               <span className="min-w-0">
                 <span
                   className={cn(
                     'block wrap-anywhere text-xs font-medium sm:text-sm',
                     failed ? 'text-status-danger-foreground' : active ? 'text-foreground' : 'text-muted-foreground',
+                    active && progress && 'font-semibold text-primary',
                   )}>
                   {step.title}
                 </span>
@@ -98,7 +119,12 @@ export function StepIndicator({
               {index < steps.length - 1 && (
                 <span
                   aria-hidden="true"
-                  className={cn('hidden h-px min-w-3 flex-1 sm:block', completed ? 'bg-primary/30' : 'bg-border')}
+                  className={cn(
+                    'hidden h-px min-w-3 flex-1 sm:block',
+                    completed ? 'bg-primary/30' : 'bg-border',
+                    progress && 'h-0.5 rounded-full',
+                    progress && completed && 'bg-primary/60',
+                  )}
                 />
               )}
             </li>

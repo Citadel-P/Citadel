@@ -37,6 +37,7 @@
   --layout-content-width: var(--content-max-width);
   --layout-header-height: 4rem;
   /* Animations */
+  --animate-step-progress: step-progress 1s linear infinite;
   --animate-pending-action: pending-action 1.6s ease-out infinite;
   --animate-wiggle: wiggle 1s ease-in-out infinite;
   --animate-fade-in-down: fade-in-down 0.3s ease-out;
@@ -138,6 +139,12 @@
   --color-status-special-foreground: var(--status-special-foreground);
 
   /* Keyframes */
+  @keyframes step-progress {
+    to {
+      stroke-dashoffset: -100;
+    }
+  }
+
   @keyframes pending-action {
     0% {
       box-shadow:

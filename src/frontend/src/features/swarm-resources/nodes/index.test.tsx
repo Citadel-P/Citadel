@@ -126,6 +126,7 @@ const node = (overrides: Partial<SwarmNodeView> = {}): SwarmNodeView => ({
     canInspect: true,
     canOpenTerminal: false,
     canManageNodeAgents: false,
+    canManageHostStackFiles: false,
     canPull: false,
   },
   ...overrides,

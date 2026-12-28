@@ -30,13 +30,43 @@ pub enum StackStateOutcome<'a> {
 }
 
 pub trait StackRepository: Send + Sync {
+    /// Check a delegated Host file action. None requires type-wide Stack permissions.
+    fn authorize_host_files(
+        &self,
+        _actor: ActorId,
+        _platform: Uuid,
+        _stack: Option<Uuid>,
+    ) -> BoxFuture<'_, Result<(), StackError>> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
+
+    /// Reject known conflicts before publishing a new directory on the executor.
+    fn check_host_creation<'a>(
+        &'a self,
+        _actor: ActorId,
+        _administrator: bool,
+        _input: &'a CreateStack,
+        _daemon: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async { Err(StackError::Forbidden) })
+    }
+
+    fn activity_files(
+        &self,
+        _actor: ActorId,
+        _administrator: bool,
+        _id: Uuid,
+        _query: crate::files::ActivityFilesQuery,
+    ) -> BoxFuture<'_, Result<Vec<crate::files::FileComparison>, StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
+    }
     fn release_files(
         &self,
         _actor: ActorId,
         _administrator: bool,
         _id: Uuid,
         _query: crate::host::ReleaseFilesQuery,
-    ) -> BoxFuture<'_, Result<Vec<crate::host::ReleaseFile>, StackError>> {
+    ) -> BoxFuture<'_, Result<Vec<crate::files::FileComparison>, StackError>> {
         Box::pin(async { Err(StackError::NotFound) })
     }
     /// Encrypted original inputs for the last full Apply, or the initial link until then.
@@ -53,6 +83,17 @@ pub trait StackRepository: Send + Sync {
         _limit: i64,
     ) -> BoxFuture<'_, Result<Vec<Uuid>, StackError>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+    fn record_host_save<'a>(
+        &'a self,
+        _actor: ActorId,
+        _stack: &'a Stack,
+        _disk: &'a crate::host::HostSnapshot,
+        _changed: &'a [String],
+        _edits: &'a [crate::host::HostEdit],
+        _settings: Option<&'a crate::host::HostSettingsUpdate>,
+    ) -> BoxFuture<'a, Result<Option<StackError>, StackError>> {
+        Box::pin(async { Err(StackError::NotFound) })
     }
     fn record_host_check(
         &self,

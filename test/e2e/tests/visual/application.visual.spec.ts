@@ -141,12 +141,12 @@ test('completed stack task sheet', async ({ page, request }) => {
     await confirmation.getByRole('textbox').fill(fixture.name);
     await confirmation.getByRole('button', { name: 'Deploy', exact: true }).click();
 
-    const sheet = page.getByRole('dialog', { name: 'Stack' });
+    const sheet = page.getByRole('dialog', { name: fixture.name, exact: true });
     await expect(sheet.getByText('Stack applied successfully.', { exact: true })).toBeVisible();
     await expect(page.locator('[data-sonner-toast]')).toBeHidden({ timeout: 10_000 });
     // Keep the duration deterministic without forcing the mobile header to wrap.
-    await sheet.getByText(/^\d+,\d seconds$/).evaluate((element) => {
-      element.textContent = '0,1 seconds';
+    await sheet.getByTitle('Elapsed time').locator('span').evaluate((element) => {
+      element.textContent = '0.1s';
     });
     await page.evaluate(async () => {
       await document.fonts.ready;

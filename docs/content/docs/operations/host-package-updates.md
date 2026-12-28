@@ -182,7 +182,7 @@ docker exec "$container" sh -c 'test -S "${CITADEL_PACKAGEKIT_DBUS_ADDRESS#unix:
 
 ## 4. Verify the result in Citadel
 
-Open **Platforms → your Platform → Security → Host updates**. The collector checks automatically at startup and refreshes metadata every six hours. Opening the page shows the saved result. With Platform Write permission, select **Check again** to request a refresh while the Platform is online. Requests during the one-minute cooldown are combined.
+Open **Platforms → your Platform → Security → Host updates**. The collector checks automatically at startup and refreshes metadata every six hours. Opening the page shows the saved result. Administrators and users with Platform Write and **Manage Platform security** can select **Check again** to request a refresh while the Platform is online. Requests during the one-minute cooldown are combined.
 
 Look for **Up to date** or an available update count **and** a **Last successful check** time after setup. **Last known** can show an earlier result after a failure. Seeing the socket inside the container only confirms that the mount is visible.
 

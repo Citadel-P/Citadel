@@ -18,6 +18,20 @@ use citadel_swarm_services::{
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
+async fn operation_activity(
+    pool: &sqlx::PgPool,
+    claim: &citadel_swarm_services::ServiceOperationClaim,
+) -> serde_json::Value {
+    sqlx::query_scalar(
+        "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND info::jsonb->>'OperationId'=$2",
+    )
+    .bind(claim.id)
+    .bind(claim.operation_id.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted() {
@@ -389,6 +403,20 @@ async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted
             .await
             .unwrap();
         let observed = store.get_authorized(actor, true, created.id).await.unwrap();
+        let activity = operation_activity(&pool, &claim).await;
+        if full {
+            let mut baseline = current.spec.clone();
+            baseline.replicas = Some(3);
+            assert_eq!(
+                activity["PreviousSpec"],
+                baseline.to_storage_value().unwrap()
+            );
+            assert_eq!(activity["Spec"], observed.spec.to_storage_value().unwrap());
+            assert!(!activity.to_string().contains("new revision"));
+        } else {
+            assert!(activity.get("PreviousSpec").is_none());
+            assert!(activity.get("Spec").is_none());
+        }
         if kind == ServiceOperationKind::Scale {
             let mut version = observed.row_version;
             for replicas in [3, 1] {
@@ -696,11 +724,15 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     assert_eq!(duplicate.binding_status, pending.binding_status);
     let count: i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
-    let (warnings, notices): (serde_json::Value, serde_json::Value) = sqlx::query_as("SELECT info::jsonb->'Warnings',info::jsonb->'Notices' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceApplied'")
-        .bind(created.id).fetch_one(&pool).await.unwrap();
-    assert_eq!(warnings, serde_json::json!(["Set a memory ceiling."]));
+    let success = operation_activity(&pool, &claim).await;
+    assert_eq!(success["Spec"], created.spec.to_storage_value().unwrap());
+    assert!(success["PreviousSpec"].is_null());
     assert_eq!(
-        notices,
+        success["Warnings"],
+        serde_json::json!(["Set a memory ceiling."])
+    );
+    assert_eq!(
+        success["Notices"],
         serde_json::json!([citadel_platforms::security::NO_NEW_PRIVILEGES_NOTICE])
     );
     inventory.persist(&snapshot).await.unwrap();
@@ -752,11 +784,15 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'").bind(created.id).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
-    let (reason, warnings, notices): (String, serde_json::Value, serde_json::Value) = sqlx::query_as("SELECT info::jsonb->>'Reason',info::jsonb->'Warnings',info::jsonb->'Notices' FROM activityevents WHERE resourceid=$1 AND eventtype='SwarmServiceOperationFailed'")
-        .bind(created.id).fetch_one(&pool).await.unwrap();
+    let failure = operation_activity(&pool, &next).await;
+    assert_eq!(failure["Spec"], next.spec.to_storage_value().unwrap());
+    let reason = failure["Reason"].as_str().unwrap();
     assert!(!reason.contains("Set a memory ceiling."), "{reason}");
-    assert_eq!(warnings, serde_json::json!(["Set a memory ceiling."]));
-    assert_eq!(notices, serde_json::json!([]));
+    assert_eq!(
+        failure["Warnings"],
+        serde_json::json!(["Set a memory ceiling."])
+    );
+    assert_eq!(failure["Notices"], serde_json::json!([]));
 
     let denied = store
         .claim_operation(
@@ -794,6 +830,8 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         )
         .await
         .unwrap();
+    let rejection = operation_activity(&pool, &denied).await;
+    assert_eq!(rejection["Spec"], denied.spec.to_storage_value().unwrap());
     let findings: Vec<String> =
         sqlx::query_scalar("SELECT findings FROM workloadassessments WHERE swarmserviceid=$1")
             .bind(created.id)
@@ -1343,14 +1381,29 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         spec: serde_json::from_value(serde_json::json!({"$type":"WebEditor","composeFile":"services:\n  web:\n    image: nginx:latest\n","registryId":registry,"updateBehavior":"Notify"})).unwrap(),
         description: None, drift_policy: None, tag_ids: vec![], duplicate_source: None,
     };
-    let stack =
-        citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(pool.clone())
-            .create(actor, true, &input)
+    let stack_store =
+        citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(pool.clone());
+    let stack = stack_store.create(actor, true, &input).await.unwrap();
+    // A created Stack has no deployed configuration to scan. Exercise the
+    // real completion path so the applied baseline and its activity agree.
+    assert!(
+        !stack_store
+            .update_check_candidates(Uuid::nil(), true, 100, None)
             .await
-            .unwrap();
-    sqlx::query("UPDATE stackreleases SET status='Healthy' WHERE id=$1")
-        .bind(stack.current_stack_release_id)
-        .execute(&pool)
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.id == stack.id)
+    );
+    let claim = stack_store
+        .claim_apply(actor, true, stack.id, None, None)
+        .await
+        .unwrap();
+    let result = citadel_stacks::StackRuntimeResult {
+        status: citadel_stacks::StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    stack_store
+        .complete_apply(actor, &claim, &result, &[], None, None)
         .await
         .unwrap();
     let inspector = Arc::new(Inspector::default());
@@ -1383,8 +1436,6 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         vec!["docker.io/library/nginx:latest"]
     );
     inspector.0.lock().unwrap().clear();
-    let stack_store =
-        citadel_adapters::persistence::postgres::stacks::PostgresStackRepository::new(pool.clone());
     assert!(
         stack_store
             .update_check_candidates(Uuid::nil(), true, 100, None)

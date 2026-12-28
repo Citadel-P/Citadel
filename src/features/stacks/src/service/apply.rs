@@ -436,16 +436,20 @@ pub(super) async fn execute_apply(
             "Resolving Stack variables and secrets...",
         ))
         .await;
-    if let StackSpec::Host { host, snapshot, .. } = &claim.spec
+    if let StackSpec::Host { host, snapshot, .. } = &mut claim.spec
         && claim.operation != "Rollback"
     {
+        // The baseline authorizes this read. Only a verified capture can
+        // describe the inputs of this attempt if preparation fails.
+        let baseline = snapshot.take();
         let captured = async {
-            let baseline = snapshot.as_ref().ok_or(StackError::NotFound)?;
+            let baseline = baseline.as_ref().ok_or(StackError::NotFound)?;
             let automatic = host_revision.is_none();
             let disk = runtime
                 .host_files(
                     claim.platform_id,
                     crate::host::HostRequest::Read {
+                        restricted: false,
                         preview_path: None,
                         host: host.clone(),
                         project: claim.project_name.clone(),
