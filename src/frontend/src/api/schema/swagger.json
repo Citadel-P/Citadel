@@ -8097,8 +8097,7 @@
           "Problems",
           "Security",
           "Updates",
-          "Backups",
-          "Coverage"
+          "Backups"
         ],
         "type": "string"
       },
@@ -8209,10 +8208,6 @@
           "canConfigureSecurity": {
             "type": "boolean"
           },
-          "coverage": {
-            "format": "int64",
-            "type": "integer"
-          },
           "problems": {
             "format": "int64",
             "type": "integer"
@@ -8224,6 +8219,7 @@
             "type": "array"
           },
           "security": {
+            "description": "Resources with confirmed policy findings or host security updates.",
             "format": "int64",
             "type": "integer"
           },
@@ -8243,6 +8239,11 @@
                 "type": "null"
               }
             ]
+          },
+          "securityTotal": {
+            "description": "Distinct resources in Security, including monitoring gaps.",
+            "format": "int64",
+            "type": "integer"
           },
           "securityValidUntil": {
             "type": [
@@ -8274,7 +8275,7 @@
           "canConfigureSecurity",
           "updates",
           "backups",
-          "coverage",
+          "securityTotal",
           "rows"
         ],
         "type": "object"

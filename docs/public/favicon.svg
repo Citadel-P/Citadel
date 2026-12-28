@@ -1,19 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="citadel-fortress" x1="19" y1="15" x2="45" y2="50" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#168BFF" />
-      <stop offset="1" stop-color="#0752B8" />
-    </linearGradient>
-  </defs>
-
-  <path fill="#0B2A66" d="M32 2 59 15v34L32 62 5 49V15L32 2Z" />
-  <path fill="#F8FAFC" d="m32 6.5 23 11v29l-23 11-23-11v-29l23-11Z" />
-  <path fill="#0B2A66" d="m9 43 23 11.5L55 43v4.5L32 59 9 47.5V43Z" />
-
-  <path
-    fill="url(#citadel-fortress)"
-    d="M13 39V18h3v-4h4v4h3v-4h4v4h2v11h2v-3h4v3h2V18h3v-4h4v4h3v-4h4v4h3v21L32 50 13 39Z"
-  />
-  <path fill="#F8FAFC" d="M17 32v-5a2 2 0 0 1 4 0v5h-4Zm26 0v-5a2 2 0 0 1 4 0v5h-4Z" />
-  <path fill="#F8FAFC" d="M28 47.7V42a4 4 0 0 1 8 0v5.7l-4 2.3-4-2.3Z" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Citadel">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      path:nth-of-type(1) {fill:#3755F2}
+      path:nth-of-type(2) {fill:#30A3FF}
+      path:nth-of-type(3) {fill:#2864FF}
+      path:nth-of-type(4) {fill:#4560FF}
+      path:nth-of-type(5) {fill:#2C9BFF}
+      path:nth-of-type(6) {fill:#66E3FF}
+    }
+  </style>
+  <path fill="#192FAE" d="M8 0 10 1v2l2 1V2l3 2v2l-2 1.125L8 4.25 4.5 6.25v4L8 12.25l5-2.875 2 1.125V12l-7 4-7-4V4l3-2v2l2-1V1Z"/>
+  <path fill="#147AFF" d="M1 4 4 2v2l2-1V1l2-1 2 1v2l2 1V2l3 2v2l-2 1.125L8 4.25 4.5 6.25Z"/>
+  <path fill="#2847EE" d="M4.5 10.25 8 12.25l5-2.875 2 1.125V12l-7 4-7-4Z"/>
+  <path fill="#2245E8" d="M8 6 10 7v2.5L8 10.5 6 9.5V7Z"/>
+  <path fill="#1485FE" d="M8 8 10 7v2.5l-2 1Z"/>
+  <path fill="#56D9FF" d="M8 6 10 7 8 8 6 7Z"/>
 </svg>

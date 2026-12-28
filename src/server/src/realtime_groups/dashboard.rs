@@ -303,7 +303,7 @@ mod tests {
         assert!(!summary.affected_by(&e));
         let platforms = parse(&scope(
             "getDashboardFleet",
-            json!({"read":"Attention","kinds":"Platform","tab":"Coverage"}),
+            json!({"read":"Attention","kinds":"Platform","tab":"Security"}),
         ))
         .unwrap();
         e.event_kind = "resourceChanged";

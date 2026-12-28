@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowLeftToLine, ArrowRightFromLine, Info, X } from 'lucide-react';
-import LogoIcon from '@/assets/logo.svg?react';
+import { CitadelLogo } from '@/components/custom/citadel-logo';
 import { SidebarMenu } from './sidebar-menu';
 import { SidebarUtilities } from './sidebar-utilities';
 import { Link, useLocation } from 'react-router';
@@ -45,7 +45,7 @@ export const Sidebar = () => {
             to="/"
             aria-label="Citadel home"
             className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-            <LogoIcon className="size-7 shrink-0" />
+            <CitadelLogo className="size-7 shrink-0" />
             <b className="truncate text-base font-semibold tracking-tight text-sidebar-foreground">Citadel</b>
           </Link>
         )}
@@ -64,10 +64,7 @@ export const Sidebar = () => {
               '[@media(hover:hover)]:opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100',
           )}>
           {sidebarMinimized && (
-            <LogoIcon
-              aria-hidden="true"
-              className="size-7 group-hover/toggle:opacity-0 group-focus-visible/toggle:opacity-0 motion-safe:transition-opacity"
-            />
+            <CitadelLogo className="size-7 group-hover/toggle:opacity-0 group-focus-visible/toggle:opacity-0 motion-safe:transition-opacity" />
           )}
           <ToggleIcon
             aria-hidden="true"

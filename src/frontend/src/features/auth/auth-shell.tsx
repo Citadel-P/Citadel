@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import LogoIcon from '@/assets/logo.svg?react';
+import { CitadelLogo } from '@/components/custom/citadel-logo';
 import { useDocumentTitle } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
@@ -20,7 +20,7 @@ export function AuthShell({
     <main className="flex min-h-svh w-full items-center justify-center bg-muted/20 px-4 py-10 sm:px-6">
       <div className={cn('w-full max-w-104', panelClassName)}>
         <div className="mb-8 flex items-center justify-center gap-2.5">
-          <LogoIcon aria-hidden="true" className="size-8 shrink-0" />
+          <CitadelLogo className="size-8 shrink-0" />
           <span className="text-xl font-semibold tracking-tight">Citadel</span>
         </div>
         <section className="rounded-xl border bg-card p-6 shadow-sm sm:p-8" aria-labelledby="auth-title">

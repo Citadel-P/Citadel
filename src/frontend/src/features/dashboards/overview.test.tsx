@@ -904,7 +904,7 @@ const emptyFleet = {
   updates: 0,
   problems: 0,
   backups: 0,
-  coverage: 0,
+  securityTotal: 0,
 };
 const securityScope = JSON.stringify({
   group: 'dashboard',
@@ -925,7 +925,7 @@ function renderAttention(page: Record<string, unknown>, live = false, onRead = v
   server.use(
     http.get('*/api/v1/dashboards/fleet', async () => {
       await onRead();
-      return HttpResponse.json({ ...emptyFleet, ...page });
+      return HttpResponse.json({ ...emptyFleet, securityTotal: page.security ?? 0, ...page });
     }),
     http.get('*/api/v1/application/info', () => HttpResponse.json(live ? { realtimeTransport: 'WebSocketV1' } : {})),
     http.get('*/api/v1/profile', () => HttpResponse.json({ authorization: { writableResourceTypes: [] } })),
@@ -948,21 +948,44 @@ it.each([
   ['Checked', 'No security findings.'],
 ])('distinguishes %s security coverage from a clean check', async (securityState, message) => {
   const { user } = renderAttention({ securityState });
-  await user.click(await screen.findByRole('radio', { name: securityState === 'Checked' ? 'Security 0' : 'Security' }));
+  await user.click(await screen.findByRole('radio', { name: 'Security 0' }));
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Configure security' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Review open alerts/ })).toBeNull();
 });
 
+it('shows Security and Backups setup reminders in All as informational rows', async () => {
+  renderAttention({
+    total: 2,
+    backups: 1,
+    securityTotal: 1,
+    securityState: 'Incomplete',
+    rows: [
+      { kind: 'Stack', id: 'api', name: 'API', reasons: [{ code: 'No backup policies', occurrences: 1 }] },
+      { kind: 'Platform', id: 'host', name: 'Host', reasons: [{ code: 'No host check recorded', occurrences: 1 }] },
+    ],
+  });
+  expect(await screen.findByText('No backup policies')).toHaveClass('bg-status-info-subtle');
+  expect(screen.getByText('No host check recorded')).toHaveClass('bg-status-info-subtle');
+  expect(screen.getAllByRole('radio')).toHaveLength(5);
+  for (const name of ['All 2', 'Problems 0', 'Security 1', 'Updates 0', 'Backups 1']) {
+    expect(screen.getByRole('radio', { name })).toBeVisible();
+  }
+  expect(screen.getByRole('button', { name: 'View all 2 resources' })).toBeVisible();
+});
+
 it.each([
+  ['Backups', 'Stack', 'No backup policies', 'Create a backup policy', 'info'],
+  ['Security', 'Platform', 'No host check recorded', 'Connect PackageKit', 'info'],
+  ['Security', 'Platform', 'Host checks unavailable', 'no usable package update report', 'info'],
   ['Backups', 'Deployment', 'Unprotected storage', 'At least one storage mount'],
   ['Backups', 'BackupPolicy', 'Backup overdue', 'Scheduled for'],
-  ['Coverage', 'Platform', 'Host checks stale', 'at least six hours old'],
-  ['Coverage', 'Deployment', 'Security check pending', 'first completed workload security check'],
-])('prioritizes the %s reason on a %s with %s', async (tab, kind, code, detail) => {
+  ['Security', 'Platform', 'Host checks stale', 'at least six hours old', 'info'],
+  ['Security', 'Deployment', 'Security check pending', 'first completed workload security check', 'info'],
+])('prioritizes the %s reason on a %s with %s', async (tab, kind, code, detail, tone = 'warning') => {
   const { user } = renderAttention({
     total: 1,
-    [tab.toLowerCase()]: 1,
+    [tab === 'Security' ? 'securityTotal' : 'backups']: 1,
     rows: [
       {
         id: 'owner',
@@ -976,7 +999,8 @@ it.each([
       },
     ],
   });
-  await user.click(await screen.findByRole('radio', { name: tab + ' 1' }));
+  await user.click(await screen.findByRole('radio', { name: `${tab} 1` }));
+  expect(await screen.findByText(code)).toHaveClass('bg-status-' + tone + '-subtle');
   await user.click(await screen.findByRole('button', { name: new RegExp('Production.*' + code) }));
   const sheet = await screen.findByRole('dialog', { name: 'Production' });
   expect(sheet).toHaveTextContent(detail);
@@ -988,21 +1012,25 @@ it.each([
   expect(within(sheet).queryByRole('link', { name: 'Open backup run' })).toBeNull();
 });
 
-it.each([
-  ['Backups', 'No matching backup issues.'],
-  ['Coverage', 'No matching monitoring gaps.'],
-])('does not imply a clean security check for an empty %s filter', async (tab, message) => {
+it('does not imply a clean security check for an empty Backups filter', async () => {
   const { user } = renderAttention({});
-  await user.click(await screen.findByRole('radio', { name: tab + ' 0' }));
-  expect(await screen.findByText(message)).toBeVisible();
+  await user.click(await screen.findByRole('radio', { name: 'Backups 0' }));
+  expect(await screen.findByText('No matching backup issues.')).toBeVisible();
   expect(screen.queryByRole('button', { name: /Review open alerts/ })).toBeNull();
 });
 
-it('points to missing coverage when there are no confirmed security findings', async () => {
-  const { user } = renderAttention({ securityState: 'Incomplete', coverage: 1 });
-  await user.click(await screen.findByRole('radio', { name: 'Security' }));
-  expect(await screen.findByText('Some security checks are incomplete. See Coverage for details.')).toBeVisible();
-  expect(screen.getByRole('radio', { name: 'Coverage 1' })).toBeVisible();
+it('counts monitoring gaps in Security without claiming a clean check', async () => {
+  const { user } = renderAttention({
+    securityState: 'Incomplete',
+    securityTotal: 2,
+    rows: [
+      { kind: 'Platform', id: 'host', name: 'Host', reasons: [{ code: 'No host check recorded', occurrences: 1 }] },
+      { kind: 'Stack', id: 'api', name: 'API', reasons: [{ code: 'Security check pending', occurrences: 1 }] },
+    ],
+  });
+  await user.click(await screen.findByRole('radio', { name: 'Security 2' }));
+  expect(await screen.findByRole('heading', { name: 'Monitoring gaps' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View all 2 resources' })).toBeVisible();
   expect(screen.queryByText('No security findings.')).toBeNull();
 });
 
@@ -1012,7 +1040,7 @@ it('links directly to a configurable disabled platform', async () => {
     canConfigureSecurity: true,
     securityPlatformId: 'host',
   });
-  await user.click(await screen.findByRole('radio', { name: 'Security' }));
+  await user.click(await screen.findByRole('radio', { name: 'Security 0' }));
   expect(await screen.findByRole('link', { name: 'Configure security' })).toHaveAttribute(
     'href',
     '/platforms/edit/host#security',
@@ -1158,7 +1186,8 @@ it('shows the security reason for a failed stack and groups findings by service'
   const { user } = renderAttention({
     total: 2,
     problems: 1,
-    security: 2,
+    security: 1,
+    securityTotal: 2,
     rows: [
       {
         id: 'counter',
@@ -1184,6 +1213,9 @@ it('shows the security reason for a failed stack and groups findings by service'
     ],
   });
   await user.click(await screen.findByRole('radio', { name: 'Security 2' }));
+  expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Monitoring gaps' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View all 2 resources' })).toBeVisible();
   const counter = await screen.findByRole('button', { name: /Counter.*2 policy findings/ });
   expect(screen.getByText('Security check unverified')).toBeVisible();
   await user.click(counter);
@@ -1227,6 +1259,7 @@ it('clears a finding on the saved Security tab when the dashboard receives a cle
   await waitFor(() => expect(live.listenerCount(securitySnapshot)).toBe(1));
   act(() => live.emit(securitySnapshot, { ...emptyFleet, securityState: 'Checked' }));
   expect(await screen.findByText('No security findings.')).toBeVisible();
+  expect(screen.getByRole('radio', { name: 'Security 0' })).toBeChecked();
   expect(screen.queryByText('1 policy finding')).toBeNull();
 });
 
@@ -1246,7 +1279,7 @@ it.each([
     state: 'Running',
     reasons: [{ code: 'Policy findings', occurrences: 1, findings: ['Missing limit.'] }],
   };
-  const { user } = renderAttention({ rows: [row], security: initial, total: initial }, true, onRead);
+  const { user } = renderAttention({ rows: [row], security: 1, securityTotal: initial, total: initial }, true, onRead);
   await user.click(await screen.findByRole('button', { name: `View all ${initial} resources` }));
   const sheet = within(await screen.findByRole('dialog', { name: 'Needs attention' }));
   await user.click(await sheet.findByRole('link', { name: String(page) }));
@@ -1265,7 +1298,7 @@ it.each([
   await sheet.findByText('API');
   onRead.mockClear();
   live.invoke.mockClear();
-  const remaining = { ...emptyFleet, total, security: total, securityState: 'Incomplete' };
+  const remaining = { ...emptyFleet, total, securityTotal: total, securityState: 'Incomplete' };
   act(() => live.emit(current, remaining));
   await sheet.findByText(`${total} matching resources`);
   expect(sheet.getByText('No resources remain on this page.')).toBeVisible();
@@ -1368,7 +1401,7 @@ it('keeps the existing minute fallback while the dashboard subscription is disco
   }
 });
 
-it('opens host security from a platform even with policy checks disabled and no open alert', async () => {
+it('shows a platform with both a host finding and a monitoring gap once, even with policy checks disabled', async () => {
   const { user } = renderAttention({
     securityState: 'Disabled',
     total: 1,
@@ -1379,13 +1412,19 @@ it('opens host security from a platform even with policy checks disabled and no 
         id: 'local',
         name: 'Host',
         state: 'Online',
-        reasons: [{ code: 'Host security updates', occurrences: 1, evidence: '3' }],
+        reasons: [
+          { code: 'Host security updates', occurrences: 1, evidence: '3' },
+          { code: 'Swarm node unavailable', occurrences: 1 },
+        ],
       },
     ],
   });
   await user.click(await screen.findByRole('radio', { name: 'Security 1' }));
+  expect(await screen.findByText('Monitoring gap')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /View all/ })).toBeNull();
   await user.click(await screen.findByRole('button', { name: /Host.*3 host security updates/ }));
   const drawer = within(await screen.findByRole('dialog', { name: 'Host' }));
+  expect(drawer.getByRole('link', { name: 'Review host checks' })).toBeVisible();
   expect(drawer.getByRole('link', { name: 'Open host updates' })).toHaveAttribute(
     'href',
     '/platforms/edit/local#security',

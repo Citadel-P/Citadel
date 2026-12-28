@@ -45,11 +45,13 @@ and shows package and workload counts separately. Display expiry cannot resolve
 an incident. [Dashboard tests](../../src/server/tests/dashboards_http/attention.rs)
 cover disabled policies, tag scope, expiry, binding changes and Swarm aggregation.
 
-Coverage counts each authorized owner once for unavailable, stale or
-unclassified host reports, unreachable nodes and incomplete workload checks.
-An offline Platform in scope represents the outage for its workloads.
-Unverified checks also remain visible under Security. Disabled workload
-checks contribute no gaps. A clean workload assessment requires complete
+The Security badge and pagination both use `securityTotal`. It counts the
+union of owners with confirmed findings (`security`) and owners
+with missing, stale or unclassified reports, unreachable nodes and
+incomplete or unverified workload checks. Rank confirmed findings first
+and show each owner once. Saved Coverage selections open on Security.
+An offline Platform in scope represents the outage under Problems.
+Disabled workload checks contribute no gaps. A clean workload assessment requires complete
 host coverage for Platforms in scope. Include zero-count host reports in
 the clean assessment deadline. An unknown count becomes stale when the
 report expires. The six-hour display deadline is independent
@@ -65,6 +67,15 @@ count as Problems. Require global policy visibility and complete workload
 inventory before reporting unprotected storage. Use the same mount matching
 as backup coverage, including separate volume policies. Do not return mount
 paths or policy sources through this filter.
+
+Include setup reminders in **All** and their respective tabs. **Security** includes
+a missing report on a reachable host with no successful check recorded for
+that Platform and node. It still prevents a clean security assessment.
+Explicit failures and missing reports after success remain warnings.
+**Backups** includes eligible unprotected workloads as reminders until the
+instance has a non-archived policy, regardless of tag or resource filters.
+Group reasons by resource before counting and paginating **All**. Rank
+reminders last so a resource with another issue leads with that issue.
 
 The [host update store](../../src/infrastructure/adapters/src/persistence/postgres/alerts/host_updates.rs)
 ignores replays, checks in progress and unavailable results. The

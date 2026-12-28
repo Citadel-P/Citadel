@@ -103,9 +103,24 @@ async fn read(
         .await
         .map_err(storage)?
         .ok_or(Error::Unavailable)?;
+    let mut configuration: serde_json::Value = row.try_get("configuration").map_err(storage)?;
+    // Upgrade saved widget selections on read without changing revisions or unknown layouts.
+    if configuration["schemaVersion"] == 2
+        && let Some(widgets) = configuration
+            .get_mut("widgets")
+            .and_then(|v| v.as_array_mut())
+    {
+        for widget in widgets {
+            if widget["settings"]["kind"] == "NeedsAttention"
+                && widget["settings"]["tab"] == "Coverage"
+            {
+                widget["settings"]["tab"] = "Security".into();
+            }
+        }
+    }
     Ok(SavedDashboard {
         summary: summary(&row, viewer)?,
-        configuration: row.try_get("configuration").map_err(storage)?,
+        configuration,
     })
 }
 

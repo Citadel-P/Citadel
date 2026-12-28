@@ -211,7 +211,7 @@ enum_schema!(
     DashboardAttentionTabSchema,
     "DashboardAttentionTab",
     domain::AttentionTab,
-    [All, Problems, Security, Updates, Backups, Coverage]
+    [All, Problems, Security, Updates, Backups]
 );
 enum_schema!(
     DashboardSecurityStateSchema,
@@ -283,6 +283,7 @@ pub states: Vec<domain::StateCount>,
 pub alerts: i64,
 pub total: i64,
 pub problems: i64,
+/// Resources with confirmed policy findings or host security updates.
 pub security: i64,
 #[schema(value_type=Option<crate::api::resources::schema_models::dashboards::DashboardSecurityStateSchema>)]
 pub security_state: Option<domain::SecurityState>,
@@ -293,7 +294,8 @@ pub can_configure_security: bool,
 pub security_platform_id: Option<Uuid>,
 pub updates: i64,
 pub backups: i64,
-pub coverage: i64,
+/// Distinct resources in Security, including monitoring gaps.
+pub security_total: i64,
 #[schema(value_type=Vec<crate::api::resources::schema_models::dashboards::DashboardFleetRowSchema>)]
 pub rows: Vec<domain::FleetRow>,
 }}

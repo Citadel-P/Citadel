@@ -70,7 +70,7 @@ pub struct FleetPage {
     #[serde(default)]
     pub backups: i64,
     #[serde(default)]
-    pub coverage: i64,
+    pub security_total: i64,
     pub rows: Vec<FleetRow>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
