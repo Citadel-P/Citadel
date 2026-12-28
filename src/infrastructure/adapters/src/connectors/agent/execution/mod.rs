@@ -763,8 +763,28 @@ impl AgentExecutionClient {
         id: &str,
         cancellation: &CancellationToken,
     ) -> Result<(), RuntimeCapabilityError> {
+        self.remove_container(id, true, cancellation).await
+    }
+    pub async fn remove_container(
+        &self,
+        id: &str,
+        remove_volumes: bool,
+        cancellation: &CancellationToken,
+    ) -> Result<(), RuntimeCapabilityError> {
         match self {
-            Self::Direct(client) => client.delete_container(id, cancellation).await,
+            Self::Direct(client) => {
+                client
+                    .delete_container_with_options(
+                        id,
+                        citadel_platforms::containers::DeleteContainerOptions {
+                            v: remove_volumes,
+                            force: true,
+                            link: false,
+                        },
+                        cancellation,
+                    )
+                    .await
+            }
             Self::Edge(session) => {
                 unary(
                     session,
@@ -772,7 +792,7 @@ impl AgentExecutionClient {
                     DeleteContainerRequest {
                         ids: vec![id.into()],
                         force: Some(true),
-                        v: Some(true),
+                        v: Some(remove_volumes),
                         link: Some(false),
                     },
                     cancellation,

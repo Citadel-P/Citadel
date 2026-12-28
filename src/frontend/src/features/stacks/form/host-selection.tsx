@@ -83,6 +83,7 @@ export function useHostSelection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [projects, setProjects] = useState<string[]>();
+  const [canBrowse, setCanBrowse] = useState(false);
   const discovery = JSON.stringify([platformId, access, importing, selectable, importing && project]);
   const [suggestions, setSuggestions] = useState(discovery);
   if (selection !== scope) {
@@ -94,8 +95,11 @@ export function useHostSelection({
   if (suggestions !== discovery) {
     setSuggestions(discovery);
     setProjects(undefined);
+    setCanBrowse(false);
   }
   const operation = useRef<AbortController>(undefined);
+  const picked = useRef<string | undefined>(undefined);
+  const pickKey = (value: HostSelection) => JSON.stringify([discovery, stackId, value.directory, value.composePaths]);
   const { savePrivate } = useMutate('hostStackFiles', { meta: { suppressErrorToast: true } });
   const dirty = useAtomValue(dirtyHostStack);
   const locked = !selectable || (!!stackId && dirty === stackId);
@@ -117,7 +121,10 @@ export function useHostSelection({
     const { signal } = controller;
     setBusy(true);
     setError('');
-    if (action === 'Preview') setReview(undefined);
+    if (action === 'Preview') {
+      setReview(undefined);
+      if (!projects?.length) setProjects(undefined);
+    }
     try {
       const { data } = await savePrivate({
         platformId,
@@ -141,22 +148,34 @@ export function useHostSelection({
       if (!signal.aborted) setBusy(false);
     }
   }
-  useLayoutEffect(() => () => operation.current?.abort(), [scope]);
-  const hints = useEffectEvent(() => {
-    if (!platformId || !selectable || !importing || absolute(host)) return;
-    const controller = new AbortController();
-    operation.current = controller;
-    const { signal } = controller;
-    return savePrivate({ platformId, data: { action: 'Hint', project }, params: { signal } })
+  // Preview only a deliberate pick, after FormBuilder commits the selection.
+  // Typing and restoring a local draft must never read a file automatically.
+  const previewPick = useEffectEvent(() => {
+    const next = picked.current;
+    picked.current = undefined;
+    if (next && next === pickKey(host) && !locked && !linked) void load('Preview');
+  });
+  useLayoutEffect(() => {
+    previewPick();
+    return () => operation.current?.abort();
+  }, [scope]);
+  const hints = useEffectEvent((signal: AbortSignal) => {
+    if (!platformId || !selectable) return;
+    const hintProject = importing && !absolute(host) ? project : undefined;
+    return savePrivate({ platformId, data: { action: 'Hint', project: hintProject }, params: { signal } })
       .then(({ data }) => {
-        if (!signal.aborted && data.projects.length) setProjects(data.projects);
+        if (signal.aborted) return;
+        setCanBrowse(!!data.discoveryConfigured);
+        if (data.projects.length) setProjects(data.projects);
       })
       .catch((e) => {
-        if (!signal.aborted) setError(requestErrorMessage(e));
+        if (hintProject && !signal.aborted) setError(requestErrorMessage(e));
       });
   });
   useLayoutEffect(() => {
-    void hints();
+    const controller = new AbortController();
+    void hints(controller.signal);
+    return () => controller.abort();
   }, [discovery]);
 
   function change(set: FieldChange<StackInput>, patch: Partial<HostSelection>) {
@@ -196,13 +215,13 @@ export function useHostSelection({
                   Load Compose file
                 </Button>
               )}
-              {selectable && (
+              {selectable && canBrowse && (
                 <Button
                   type="button"
                   variant="outline"
                   disabled={!platformId || busy || locked}
                   onClick={() => load('Discover')}>
-                  Discover projects
+                  Browse projects
                 </Button>
               )}
             </div>
@@ -212,11 +231,11 @@ export function useHostSelection({
                 {error}
               </p>
             )}
-            {projects && (projects.length > 0 || (!busy && !error && !view)) && (
+            {projects && (projects.length > 0 || (!busy && !error)) && (
               <div className="flex flex-wrap items-center gap-1 text-xs">
                 {!projects.length ? (
                   <span role="status" className="text-muted-foreground">
-                    No projects found. Enter a Compose file path or configure CITADEL_STACK_HOST_ROOTS for discovery.
+                    No projects found. Enter a Compose file path instead.
                   </span>
                 ) : (
                   'Suggested files'
@@ -233,10 +252,14 @@ export function useHostSelection({
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={locked || (!!extra && host.composePaths.includes(extra))}
-                      onClick={() =>
-                        change(set, append ? { composePaths: [...host.composePaths, extra!] } : hostFromPath(p))
-                      }>
+                      disabled={locked || busy || p === path || (!!extra && host.composePaths.includes(extra))}
+                      onClick={() => {
+                        const next = append
+                          ? { ...host, composePaths: [...host.composePaths, extra!] }
+                          : hostFromPath(p);
+                        picked.current = pickKey(next);
+                        change(set, next);
+                      }}>
                       {append ? 'Add ' + extra : p}
                     </Button>
                   );

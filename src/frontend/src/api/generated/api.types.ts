@@ -3893,6 +3893,12 @@ export interface DeploymentsView {
   deployments: DeploymentView[];
 }
 
+export interface DetachStackInput {
+  confirmation: string;
+  /** @format int64 */
+  rowVersion: number;
+}
+
 export interface DirectAgentPolicyInput {
   /** @format uuid */
   agentId: string;
@@ -4558,6 +4564,8 @@ export interface HostFilesRequest {
 export interface HostFilesView {
   changedFiles: string[];
   containers: string[];
+  /** Only returned for Hint. Discovery runs on explicit request. */
+  discoveryConfigured?: boolean | null;
   /** @format uuid */
   existingStackId?: string | null;
   files: HostFileView[];
@@ -8978,6 +8986,8 @@ export interface StackView {
   currentStackReleaseId: string;
   description: string | null;
   driftPolicy: StackDriftPolicy;
+  /** True after a successful full Apply, independently of observed container state. */
+  hasApplied: boolean;
   /** Copied storage fixes this Stack to its destination Platform. */
   hasCopiedStorage: boolean;
   hasPendingDesiredChanges: boolean;
@@ -22727,6 +22737,38 @@ export class Api<
         method: "GET",
         secure: true,
         format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name DetachStack
+     * @summary Stop managing a Stack without removing runtime resources
+     * @request POST:/api/v1/stacks/{stackId}/detach
+     * @secure
+     * @response `204` `void` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    detachStack: (
+      stackId: string,
+      data: DetachStackInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<void, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/detach`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         ...params,
       }),
 

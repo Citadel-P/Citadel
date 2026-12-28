@@ -629,6 +629,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             .find(|r| r["id"] == created["id"])
             .unwrap();
         let mut health = row["probeHealth"].as_object().unwrap().clone();
+        assert_eq!(row["hasApplied"], false);
         let mut expected = created["probeHealth"].as_object().unwrap().clone();
         assert!(health.remove("evaluatedAt").unwrap().is_number());
         expected.remove("evaluatedAt");
@@ -765,6 +766,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     )
     .await;
     assert_eq!(detail["status"], "Healthy");
+    assert_eq!(detail["hasApplied"], true);
     let invalid_patch = request(
         &app,
         Method::PATCH,
@@ -1233,6 +1235,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     let imported_status = imported_response.status();
     let imported = response_json(imported_response).await;
     assert_eq!(imported_status, StatusCode::OK, "{imported}");
+    assert_eq!(imported["hasApplied"], false);
     assert_eq!(imported["spec"]["projectName"], import_namespace);
     let imported_id = Uuid::parse_str(imported["id"].as_str().unwrap()).unwrap();
     let activity: Value = sqlx::query_scalar(

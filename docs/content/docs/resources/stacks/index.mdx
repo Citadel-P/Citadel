@@ -32,6 +32,11 @@ A successful deploy or rollback can still have policy findings. The progress
 sheet groups them by service in a collapsible panel below the steps. You can
 review them again in the last operation warning or in **Activities**.
 
+When you import a Compose project, the Stack status reflects its existing
+containers. For example, if all containers are running, the Stack shows
+**Healthy**. The first action is still **Deploy**. Import leaves the containers
+untouched and adds no release to roll back to.
+
 The **Health** icon in the table and beside **Backup** summarizes current
 containers. Hover or select it for counts and coverage; **View details** lets you
 choose a container from a dropdown with health status icons and view its history.
@@ -42,7 +47,7 @@ The **Services** table also shows health for each container or Swarm service.
 Swarm service summaries use current task observations; missing observations remain
 **Unknown**. Expand a service to see health for its tasks.
 
-A Stack is **Healthy** only when all required active containers have fresh passing
+The **Health** icon shows **Healthy** only when all required active containers have fresh passing
 checks. Failures remain visible alongside unchecked, missing or stale members.
 For Standalone Stacks, the summary retains membership from a successful full
 Apply, even if the Stack later stops or becomes degraded. Saving an edit does
@@ -321,9 +326,21 @@ This reduces accidental secret inheritance; it does not sandbox shell commands.
 
 Keep Compose includes, environment files, build contexts, and Dockerfiles within the staged project. Use a Build Project for advanced build options and reference the resulting image from the Stack.
 
-For Host files, use [Stop managing](/resources/stacks/host-files#stop-managing) to preserve the project.
+## Remove a Stack
 
-For other sources, Stack deletion checks Docker ownership before removing containers or Swarm services.
+Web Editor, Git and Host files all offer two actions with Stack Delete permission.
+
+- **Stop managing** removes the Stack from Citadel, including settings, tags,
+  bindings and release history. Docker resources and host files stay unchanged.
+  Open the Stack and confirm its name. For [Host files](/resources/stacks/host-files#stop-managing),
+  confirm the Compose project name.
+- **Delete** also removes verified containers or Swarm services and eligible
+  networks. Citadel keeps volumes, bind-mounted data and original host files.
+  You can delete several Stacks together from the list.
+
+On an offline Platform, **Delete** removes only Citadel's records. Docker
+resources remain until you remove them separately.
+
 If another container is attached to the Stack's local network or another Swarm
 service uses its network, review those connections before retrying deletion.
 

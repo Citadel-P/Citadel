@@ -5,6 +5,9 @@ import { ResourceTabs } from '@/components/custom/resource-tabs';
 import { renderCitadelRoutes, renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { useTaskSheet } from '@/lib/atoms';
+import { StackSource } from '@/api/generated/api.types';
+import { StackGroupActions } from '../actions';
+import { StopManagingStack, StackActions } from './actions';
 import { HostAction, HostStatus } from './host-actions';
 import { HostEditor } from './host-editor';
 import { hostFromPath } from './host-selection';
@@ -222,23 +225,27 @@ it('keeps an unchanged first deployment free of host notices and file lists', as
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('"hostRevision":"disk"'));
 });
 
-it('deploys the reviewed disk revision through the standard Apply task', async () => {
-  const { calls, state } = host();
-  state.changes = ['.env'];
-  const { user } = renderCitadel(
-    <>
-      <HostAction stack={stack} action="Read" />
-      <CurrentTask />
-    </>,
-  );
-  await user.click(button('Deploy'));
-  const dialog = await screen.findByRole('dialog');
-  await within(dialog).findByText(/Changed files/);
-  await user.type(within(dialog).getByRole('textbox'), 'test');
-  await user.click(within(dialog).getByRole('button', { name: 'Deploy' }));
-  expect(calls).toEqual([{ action: 'Read', stackId: 's', rowVersion: 3 }]);
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('"hostRevision":"disk"'));
-});
+it.each(['Created', 'Failed'])(
+  'deploys the reviewed disk revision without forcing recreation for a %s Stack',
+  async (status) => {
+    const { calls, state } = host();
+    state.changes = ['.env'];
+    const { user } = renderCitadel(
+      <>
+        <HostAction stack={{ ...stack, status, hasApplied: false } as StackView} action="Read" />
+        <CurrentTask />
+      </>,
+    );
+    await user.click(button('Deploy'));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText(/Changed files/);
+    await user.type(within(dialog).getByRole('textbox'), 'test');
+    await user.click(within(dialog).getByRole('button', { name: 'Deploy' }));
+    expect(calls).toEqual([{ action: 'Read', stackId: 's', rowVersion: 3 }]);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('"hostRevision":"disk"'));
+    expect(screen.getByRole('status')).toHaveTextContent('"recreate":false');
+  },
+);
 
 it('compares disk with the stored reference and masks inline values until deliberately shown', async () => {
   const { state } = host();
@@ -262,22 +269,43 @@ it('does not open a file reused as a secret even when an env reference appears f
   expect(screen.queryByRole('button', { name: 'Download file' })).toBeNull();
 });
 
-it('allows non-admin Detach only with Stack Delete and the actual project name while offline', async () => {
-  const { calls } = host();
-  const action = (canDelete: boolean) => (
-    <HostAction stack={{ ...stack, capabilities: { canDelete } as StackCapabilities }} action="Detach" />
-  );
-  const { user, rerender } = renderCitadel(action(false));
-  expect(screen.queryByRole('button', { name: 'Stop managing' })).toBeNull();
-  rerender(action(true));
-  await user.click(await screen.findByRole('button', { name: 'Stop managing' }));
-  const dialog = await screen.findByRole('dialog');
-  const confirm = within(dialog).getByRole('button', { name: 'Stop managing' });
-  expect(confirm).toBeDisabled();
-  await user.type(within(dialog).getByRole('textbox'), 'photos');
-  await user.click(confirm);
-  await waitFor(() => expect(calls).toEqual([{ action: 'Detach', stackId: 's', rowVersion: 3, project: 'photos' }]));
+it('shows Deploy for a running Host import until its first successful deployment', () => {
+  const imported = { ...stack, status: 'Healthy', hasApplied: false } as StackView;
+  const { rerender } = renderCitadel(<HostAction stack={imported} action="Read" />);
+  expect(button('Deploy')).toBeEnabled();
+  rerender(<HostAction stack={{ ...imported, hasApplied: true }} action="Read" />);
+  expect(button('Redeploy')).toBeEnabled();
 });
+
+it.each([
+  [StackSource.Host, 'photos'],
+  [StackSource.WebEditor, 'test'],
+  [StackSource.Git, 'test'],
+] as const)(
+  'stops managing an offline %s Stack only with Delete permission and confirmation',
+  async (stackSource, confirmation) => {
+    const calls: unknown[] = [];
+    server.use(
+      http.post('*/api/v1/stacks/s/detach', async ({ request }) => {
+        calls.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const action = (canDelete: boolean) => (
+      <StopManagingStack stack={{ ...stack, stackSource, capabilities: { canDelete } as StackCapabilities }} />
+    );
+    const { user, rerender } = renderCitadel(action(false));
+    expect(screen.queryByRole('button', { name: 'Stop managing' })).toBeNull();
+    rerender(action(true));
+    await user.click(await screen.findByRole('button', { name: 'Stop managing' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Stop managing' });
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByRole('textbox'), confirmation);
+    await user.click(confirm);
+    await waitFor(() => expect(calls).toEqual([{ rowVersion: 3, confirmation }]));
+  },
+);
 
 it('keeps unsaved Host drafts and the deployment guard active when a tab change is cancelled', async () => {
   host();
@@ -353,4 +381,37 @@ it('discards the deployment review on lost Apply permission and requires a fresh
   await user.click(button('Deploy'));
   await screen.findByText(/Changed files · compose.yaml/);
   expect(calls.map((c) => c.action)).toEqual(['Read', 'Read']);
+});
+
+it('exposes the shared Delete action on Host Stacks and explains volume and file preservation', async () => {
+  const { user } = renderCitadel(<StackActions.delete resource={stack} />);
+  await user.click(button('Delete'));
+  expect(await screen.findByText(/Volumes and host files are preserved/)).toBeInTheDocument();
+});
+
+it('protects unsaved Host changes from both removal actions', async () => {
+  host();
+  renderCitadel(
+    <>
+      {page()}
+      <StackActions.delete resource={stack} />
+      <StopManagingStack stack={{ ...stack, capabilities: { canDelete: true } as StackCapabilities }} />
+    </>,
+  );
+  await screen.findByDisplayValue(documents[0].content);
+  expect(button('Delete')).toBeEnabled();
+  expect(button('Stop managing')).toBeEnabled();
+  edit('services: {} # unsaved');
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  expect(button('Stop managing')).toBeDisabled();
+});
+
+it('offers bulk deletion for mixed Stack sources and blocks the selection while any Stack is busy', () => {
+  const sources = Object.values(StackSource).map((stackSource) => ({ ...stack, stackSource, id: stackSource }));
+  const { rerender } = renderCitadel(<StackGroupActions.delete resources={sources} />);
+  expect(button('Delete')).toBeEnabled();
+  rerender(
+    <StackGroupActions.delete resources={[...sources, { ...stack, controlState: 'Processing' } as StackView]} />,
+  );
+  expect(button('Delete')).toBeDisabled();
 });

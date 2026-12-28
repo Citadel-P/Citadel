@@ -707,6 +707,8 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .import(actor, true, &compose_input, &compose_claim)
         .await
         .unwrap();
+    assert_eq!(compose_imported.status, StackReleaseStatus::Healthy);
+    assert!(!compose_imported.has_applied);
     assert!(
         store
             .import(actor, true, &compose_input, &compose_claim)
@@ -871,32 +873,38 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .execute(&pool)
         .await
         .unwrap();
-    let git_stack = store
-        .create(
+    let mut git_input = CreateStack {
+        name: format!("git-stack-{suffix}"),
+        platform_id,
+        description: None,
+        stack_source: StackSource::Git,
+        spec: StackSpec::Git {
+            git_repo_id: git_repository_id,
+            branch: "main".to_owned(),
+            commit_sha: None,
+            update_behavior: StackUpdateBehavior::Notify,
+            webhook: None,
+            compose_paths: vec!["compose.yml".to_owned()],
+            working_directory: None,
+            compose_env_files_from_repo: Vec::new(),
+            watch_paths: Vec::new(),
+            additional_env_file_from_repo: Vec::new(),
+            common: StackSpecCommon::default(),
+        },
+        drift_policy: Some(StackDriftPolicy::default()),
+        tag_ids: Vec::new(),
+        duplicate_source: None,
+    };
+    let git_stack = store.create(actor, true, &git_input).await.unwrap();
+    git_input.name.push_str("-detach");
+    let detached = store.create(actor, true, &git_input).await.unwrap();
+    store
+        .detach(
             actor,
             true,
-            &CreateStack {
-                name: format!("git-stack-{suffix}"),
-                platform_id,
-                description: None,
-                stack_source: StackSource::Git,
-                spec: StackSpec::Git {
-                    git_repo_id: git_repository_id,
-                    branch: "main".to_owned(),
-                    commit_sha: None,
-                    update_behavior: StackUpdateBehavior::Notify,
-                    webhook: None,
-                    compose_paths: vec!["compose.yml".to_owned()],
-                    working_directory: None,
-                    compose_env_files_from_repo: Vec::new(),
-                    watch_paths: Vec::new(),
-                    additional_env_file_from_repo: Vec::new(),
-                    common: StackSpecCommon::default(),
-                },
-                drift_policy: Some(StackDriftPolicy::default()),
-                tag_ids: Vec::new(),
-                duplicate_source: None,
-            },
+            detached.id,
+            detached.row_version,
+            detached.name.clone(),
         )
         .await
         .unwrap();
@@ -3996,12 +4004,43 @@ async fn host_apply_rollback_membership_and_offline_detach() {
     assert!(store.host_reference(id, true).await.unwrap().is_none());
     assert!(store.releases(actor, true, id).await.unwrap().is_empty());
     assert!(scheduled().await.is_err());
+    let claims = store
+        .claim_delete(actor, true, &[other.id, id])
+        .await
+        .unwrap();
+    assert_eq!(claims.len(), 2);
+    assert!(
+        claims
+            .iter()
+            .any(|c| c.stack_id == id && c.project_name == project)
+    );
     assert!(
         store
-            .claim_delete(actor, true, &[other.id, id])
+            .stale_delete_claims(i64::MAX, 100)
+            .await
+            .unwrap()
+            .iter()
+            .any(|(_, c)| c.stack_id == id && c.project_name == project)
+    );
+    let busy = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(
+        store
+            .detach(actor, true, id, busy.row_version, project.clone())
             .await
             .is_err()
     );
+    store.release_delete(&[other.id, id]).await.unwrap();
+    let web = store.get_authorized(actor, true, other.id).await.unwrap();
+    assert!(
+        store
+            .detach(actor, true, web.id, web.row_version, "wrong".into())
+            .await
+            .is_err()
+    );
+    store
+        .detach(actor, true, web.id, web.row_version, web.name.clone())
+        .await
+        .unwrap();
     let alias = Uuid::now_v7();
     sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) SELECT $1,$2,connectortype,cpucount,imagecount,memtotal,$2,networkcount,platformdescriptor,status,volumecount FROM platforms WHERE id=$3")
         .bind(alias).bind(alias.to_string()).bind(platform).execute(&pool).await.unwrap();
@@ -4249,18 +4288,18 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         .unwrap();
     assert!(
         store
-            .detach_host(actor, true, id, version - 1, project.clone())
+            .detach(actor, true, id, version - 1, project.clone())
             .await
             .is_err()
     );
     assert!(
         store
-            .detach_host(actor, true, id, version, "wrong".into())
+            .detach(actor, true, id, version, "wrong".into())
             .await
             .is_err()
     );
     store
-        .detach_host(actor, true, id, version, project.clone())
+        .detach(actor, true, id, version, project.clone())
         .await
         .unwrap();
     assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM stackhostsources WHERE stackid=$1 UNION ALL SELECT FROM stackfilerevisions WHERE stackid=$1 UNION ALL SELECT FROM stackswarmnamespacereservations WHERE stackid=$1)").bind(id).fetch_one(&pool).await.unwrap());
@@ -4281,27 +4320,49 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         .execute(&pool)
         .await
         .unwrap();
+    let import = ImportComposeProject {
+        name: project.clone(),
+        platform_id: platform,
+        project_name: project.clone(),
+        description: None,
+        spec: input.spec,
+        tag_ids: vec![],
+        import_kind: StackImportKind::ComposeProject,
+        preview_fingerprint: membership.runtime_fingerprint.clone(),
+        detected_secret_values: Default::default(),
+    };
     let linked = store
-        .import(
-            actor,
-            true,
-            &ImportComposeProject {
-                name: project.clone(),
-                platform_id: platform,
-                project_name: project.clone(),
-                description: None,
-                spec: input.spec,
-                tag_ids: vec![],
-                import_kind: StackImportKind::ComposeProject,
-                preview_fingerprint: membership.runtime_fingerprint.clone(),
-                detected_secret_values: Default::default(),
-            },
-            &membership,
-        )
+        .import(actor, true, &import, &membership)
         .await
         .unwrap();
     assert_eq!(owner().await, Some(linked.id));
     assert_ne!(id, linked.id);
+    // Both the running web container and the stopped worker were reattached.
+    assert_eq!(linked.status, StackReleaseStatus::Degraded);
+    assert!(!linked.has_applied);
+    assert!(
+        store
+            .releases(actor, true, linked.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    store
+        .detach(actor, true, linked.id, linked.row_version, project.clone())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE containers SET state='Running' WHERE platformid=$1 AND stack=$2")
+        .bind(platform)
+        .bind(&project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let linked = store
+        .import(actor, true, &import, &membership)
+        .await
+        .unwrap();
+    assert_eq!(linked.status, StackReleaseStatus::Healthy);
+    assert!(!linked.has_applied);
     assert!(
         store
             .host_reference(linked.id, true)

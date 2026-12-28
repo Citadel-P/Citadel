@@ -126,6 +126,13 @@ impl From<PatchStackInput> for citadel_stacks::UpdateStack {
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DetachStackInput {
+    pub row_version: i64,
+    pub confirmation: String,
+}
+
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenameStackInput {
     pub id: Uuid,
     pub name: String,

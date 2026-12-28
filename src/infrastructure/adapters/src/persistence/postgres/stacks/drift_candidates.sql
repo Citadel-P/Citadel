@@ -11,7 +11,7 @@ LEFT JOIN LATERAL (
       AND a.eventtype NOT IN ('StackUpdated','StackRenamed')
     ORDER BY a.createdat DESC,a.id DESC LIMIT 1
 ) last ON true
-WHERE s.controlstate='Idle' AND r.status IN ('Healthy','Degraded') AND (s.stacksource<>'Host' OR s.lastappliedspec IS NOT NULL)
+WHERE s.controlstate='Idle' AND r.status IN ('Healthy','Degraded') AND s.lastappliedspec IS NOT NULL
   AND COALESCE(s.driftpolicy->>'Mode','Disabled')<>'Disabled'
   AND ($1::uuid IS NULL OR s.id>$1)
 ORDER BY s.id LIMIT $2

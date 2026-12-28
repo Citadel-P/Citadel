@@ -67,13 +67,47 @@ Only earlier healthy versions are rollback targets. Reject the current version
 even when a saved edit has created a separate snapshot with another ID.
 See the [Stack release tests](../../src/server/tests/stacks_http/releases.rs).
 
+## Compose import status
+
+Initialize the Stack status from the locked container rows used to verify
+the import. Use the same state rules as inventory reconciliation. A complete
+inventory sweep also reconciles imports still marked Created while preserving
+unattached drafts. On a Swarm manager, imported Compose containers remain
+the source of status until conversion to native services.
+
+The Stack view exposes `hasApplied` from the saved full Apply baseline.
+Import and inventory alone cannot establish that baseline, create a rollback
+target, or enable scheduled image or Git checks. Drift checks and repairs
+require that baseline for scheduled scans, Docker events and direct requests.
+Keep Docker health check coverage separate from the lifecycle status.
+
 ## Host files
+
+Show **Browse projects** only when the selected executor reports configured
+roots. Scan directories on request. Selecting a result previews that selection
+through the same checks as **Load Compose file**. Typing a path or restoring an
+Add Stack draft must not trigger a file read.
+
+When Add Stack detects an unmanaged Compose project, **Import Stack** validates
+the current Host selection and opens the standard import confirmation in place.
+Keep the loaded revision and form settings through cancellation. Validate again
+on retry and submit the returned fingerprint with the same selection. A blocked
+import must never fall back to Create.
 
 [Host selections](../decisions/0015-host-stack-source.md) belong to Linux
 Standalone Stacks. Confirm against a fresh executor read and current inventory.
 The import transaction associates the reviewed IDs without starting Docker
-operations. Review any replacement IDs on the same Stack. Use **Stop managing**
-to release the project. Reject ordinary and bulk Delete for Host sources.
+operations. Review any replacement IDs on the same Stack.
+
+Use the shared single and bulk Delete path for every Stack source. Recover
+interrupted claims for Host files too. Verify ownership before removing
+Docker resources. Preserve named and anonymous volumes on Local, Direct and
+Edge connectors. Offline deletion leaves Docker untouched.
+
+**Stop managing** requires Stack Delete permission, the current row version
+and the exact Stack name (Compose project name for Host files). Reject busy
+Stacks. Remove the record and release ownership in one transaction without
+calling Docker. Publish the deletion only after commit.
 
 Serialize competing Host reservations by daemon and project, including
 imports and Apply from another Platform using Git or Web Editor. Keep the

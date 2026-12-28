@@ -95,7 +95,7 @@ describe('useStackGroup recovery', () => {
       http.get('*/api/v1/stacks/:id/_cfg', read),
       http.get('*/api/v1/stacks/:id/drift', read),
       http.post(
-        '*/api/v1/platforms/p/host-stack-files',
+        '*/api/v1/stacks/:id/detach',
         () =>
           new Promise<Response>((resolve) => {
             replies.push(resolve);
@@ -162,7 +162,7 @@ describe('useStackGroup recovery', () => {
     const readsBeforeRemoval = read.mock.calls.length;
     removed = true;
     await act(() => queryClient.invalidateQueries());
-    replies[1](HttpResponse.json({}));
+    replies[1](new HttpResponse(null, { status: 204 }));
     await screen.findByText('Stack list');
     expect(read).toHaveBeenCalledTimes(readsBeforeRemoval);
     expect(errors).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe('useStackGroup recovery', () => {
     expect(screen.queryByText('Pending host changes')).not.toBeInTheDocument();
   });
 
-  it('keeps Redeploy pulsing across a failed first apply and a saved edit until full success', async () => {
+  it('keeps Redeploy pulsing across a failed redeployment and a saved edit until full success', async () => {
     const fake = new FakeRealtimeConnection();
     const failed = createStack({ status: StackReleaseStatus.Failed, hasPendingDesiredChanges: true });
     server.use(http.get('http://localhost/api/v1/stacks/:id', () => HttpResponse.json(failed)));

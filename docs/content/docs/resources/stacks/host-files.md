@@ -16,15 +16,19 @@ Stack capabilities keep their usual license requirements.
 2. Enter the absolute path on that Docker host, for example
    `/opt/apps/photos/compose.yaml`. Choose **Load Compose file**.
    You can do this for a single project without setting up discovery.
+   If **Browse projects** is available, you can instead select a suggested
+   Compose file. Citadel loads it immediately. Selecting an override in the
+   same directory adds it to the preview.
 3. Check the project name, file tabs and services. For multiple files, change
    **Advanced → Compose Settings** and load again. Enter the Compose project
    name you used on the command line if it differs from the suggested name.
    The Stack display name can be different.
 4. For an unused project, choose **Create Stack**. If Citadel detects unmanaged
    running or stopped containers, the button changes to **Import Stack**.
-   Choose it to review the existing project. Load the selected files again,
-   choose **Import Project** and confirm. Import leaves the containers in
-   their current state. You can also start from the unmanaged project's
+   Choose **Import Stack**, then enter the Compose project name to confirm.
+   Citadel checks the files against Docker and leaves the containers in
+   their current state. If you close the dialog, the files stay loaded.
+   You can also start from the unmanaged project's
    Import action. Treat paths suggested from Docker labels as hints and correct
    them if you moved the files.
 5. Check **Services**. Choose **Deploy** when you're ready to start the
@@ -91,11 +95,13 @@ need the read-only `/:/host:ro` mount. If a path is unavailable, check this
 mount on the correct container and verify permissions on the host. Always
 enter the actual host path in Citadel, even when the process uses a mapped path.
 
-For **Discover projects**, set the optional `CITADEL_STACK_HOST_ROOTS`
+To enable **Browse projects**, set the optional `CITADEL_STACK_HOST_ROOTS`
 environment variable to a JSON array, for example
 `[{"id":"apps","hostPath":"/srv/compose","access":"read"}]`. Discovery
-checks conventional filenames under immediate project subdirectories on
-request. Enter the full path if a project does not appear.
+checks conventional filenames under immediate project subdirectories when
+you click **Browse projects**. The button appears only when the selected
+Core or Agent has discovery directories configured. Enter the full path
+if a project does not appear.
 
 For editing in a packaged installation, add a separate writable mount of the
 specific directory. The following excerpt goes on the Core or Agent service.
@@ -175,9 +181,14 @@ independent backups and pin important images by digest.
 
 ## Stop managing
 
-With Stack Delete permission, choose **Stop managing** and confirm the Compose
-project name. This removes
-Citadel settings, tag associations, bindings and release history for the Stack.
+With Stack Delete and Platform Read permissions, choose **Stop managing**
+and confirm the Compose project name. This removes Citadel settings, tag
+associations, bindings and release history for the Stack.
 Docker and host files stay unchanged. You can do this while the Platform is
 offline once outstanding operations have been resolved. To manage the same
 project again, import it as a new Stack.
+
+To remove the project's containers and eligible networks too, choose
+[Delete](/resources/stacks#remove-a-stack) while the Platform is online.
+Citadel checks ownership first. It keeps the Compose files, environment
+files, configuration, bind-mounted data and volumes on the host.

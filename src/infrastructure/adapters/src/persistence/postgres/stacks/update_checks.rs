@@ -147,7 +147,7 @@ pub(super) async fn candidates(
         let ids = sqlx::query_scalar("SELECT s.id FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
             JOIN platforms p ON p.id=r.platformid WHERE s.id>$1 AND s.controlstate='Idle' AND p.status='Online'
             AND r.status IN ('Healthy','Degraded') AND r.spec->>'UpdateBehavior' IN ('Notify','StackAutoDeploy','ServiceAutoDeploy')
-            AND (s.stacksource IN ('WebEditor','Git') OR (s.stacksource='Host' AND s.lastappliedspec IS NOT NULL)) AND COALESCE(r.spec->>'RegistryId','') NOT IN ('','00000000-0000-0000-0000-000000000000')
+            AND s.lastappliedspec IS NOT NULL AND COALESCE(r.spec->>'RegistryId','') NOT IN ('','00000000-0000-0000-0000-000000000000')
             AND p.platformdescriptor->>'$type' IN ('Docker','DockerStandalone','DockerSwarm') ORDER BY s.id LIMIT $2")
             .bind(after).bind(limit).fetch_all(pool).await.map_err(storage)?;
         return Ok(ids

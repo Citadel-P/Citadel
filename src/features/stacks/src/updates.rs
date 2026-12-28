@@ -715,6 +715,7 @@ mod tests {
         crate::Stack {
             last_applied_git_commit: None,
             files_pending: false,
+            has_applied: true,
             has_pending_desired_changes: false,
             binding_status: None,
             catalog_git: None,

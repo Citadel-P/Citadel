@@ -60,6 +60,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .normalized_routes(utoipa_axum::routes!(list))
         .workload_write(affects_tag_usage(utoipa_axum::routes!(create)))
         .normalized_routes(utoipa_axum::routes!(delete))
+        .normalized_routes(affects_tag_usage(utoipa_axum::routes!(detach)))
         .normalized_routes(utoipa_axum::routes!(rename))
         .normalized_routes(utoipa_axum::routes!(apply))
         .normalized_routes(utoipa_axum::routes!(rollback))
@@ -946,6 +947,49 @@ async fn rename(
 }
 
 #[utoipa::path(
+    post,
+    path = "/api/v1/stacks/{stackId}/detach",
+    operation_id = "detachStack",
+    tag = "Stacks",
+    summary = "Stop managing a Stack without removing runtime resources",
+    request_body = DetachStackInput,
+    responses(
+        (status = 204, description = "Success"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    params(("stackId" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn detach(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<DetachStackInput>, JsonRejection>,
+) -> HttpResult {
+    let (principal, id) =
+        actor_and_id::<policy::DeleteStack>(&state, principal, path, &headers).await?;
+    authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    api_result(
+        state
+            .stacks
+            .detach(
+                principal.actor_id,
+                principal.is_administrator(),
+                id,
+                input.row_version,
+                input.confirmation,
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(
     delete,
     path = "/api/v1/stacks",
     operation_id = "deleteStacks",
@@ -1536,11 +1580,8 @@ async fn host_stack_files(
         if input.action == "Save" {
             authorize::<policy::WriteStackBindings>(&state, &principal, id, &headers).await?
         }
-        if input.action == "Detach" {
-            authorize::<policy::DeleteStack>(&state, &principal, id, &headers).await?
-        }
     }
-    if !admin && (input.stack_id.is_none() || !matches!(input.action.as_str(), "Read" | "Detach")) {
+    if !admin && (input.stack_id.is_none() || input.action != "Read") {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
     let path = input.path.clone();
@@ -1603,6 +1644,7 @@ async fn host_stack_files(
             project: d.project,
             revision: d.revision,
             projects: d.projects,
+            discovery_configured: d.discovery_configured,
             services: d.services,
             changed_files: data.changed,
             problem: d.problem,

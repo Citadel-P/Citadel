@@ -36,7 +36,8 @@ use citadel_contracts::citadel::stacks::v1::stack_service_server::{
     StackService as AgentStackService, StackServiceServer,
 };
 use citadel_contracts::citadel::stacks::v1::{
-    StackApplyEventType, StackApplyRequest, StackApplyResponse, StackOrchestrationMode,
+    HostFilesRequest, HostFilesResponse, StackApplyEventType, StackApplyRequest,
+    StackApplyResponse, StackOrchestrationMode,
 };
 use citadel_contracts::citadel::volumes::v1::volume_service_server::{
     VolumeService, VolumeServiceServer,
@@ -183,10 +184,11 @@ impl ContainerService for MutationFixture {
         let request = request.get_ref();
         assert!(
             request.ids == ["container-1"]
+                || request.ids == ["stack-container"]
                 || request.ids == ["backup-helper"]
                 || request.ids == ["container-1", "container-2"]
         );
-        assert_eq!(request.v, Some(true));
+        assert_eq!(request.v, Some(request.ids != ["stack-container"]));
         assert_eq!(request.force, Some(true));
         assert_eq!(request.link, Some(false));
         self.container_delete_calls.fetch_add(1, Ordering::Relaxed);
@@ -368,6 +370,13 @@ impl ContainerService for MutationFixture {
 impl AgentStackService for MutationFixture {
     type ApplyWithAdmissionStream = TestStream<StackApplyResponse>;
 
+    async fn host_files(
+        &self,
+        _: Request<HostFilesRequest>,
+    ) -> Result<Response<HostFilesResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
+
     async fn apply_with_admission(
         &self,
         request: Request<StackApplyRequest>,
@@ -422,9 +431,10 @@ impl AgentStackService for MutationFixture {
 impl NetworkService for MutationFixture {
     async fn list(
         &self,
-        _: Request<ListNetworksRequest>,
+        request: Request<ListNetworksRequest>,
     ) -> Result<Response<ListNetworksResponse>, Status> {
-        Err(Status::unimplemented("not used"))
+        require_signature(&request)?;
+        Ok(Response::new(ListNetworksResponse::default()))
     }
 
     async fn create(
@@ -1144,7 +1154,7 @@ async fn grouped_drift_discards_successful_reply_from_replaced_direct_client() {
         (Some("true"), Some("false")),
     ] {
         let mut container = ContainerMessage {
-            id: "container-1".into(),
+            id: "stack-container".into(),
             stack_id: claim.stack_id.to_string(),
             labels: [
                 ("com.citadel.stack-id".into(), claim.stack_id.to_string()),
@@ -1173,5 +1183,15 @@ async fn grouped_drift_discards_successful_reply_from_replaced_direct_client() {
         ));
         assert_eq!(deletes.load(Ordering::Relaxed), 0);
     }
+    // Stack deletion preserves anonymous volumes, just like local Docker.
+    gate.container
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .labels
+        .remove("x-citadel.managed");
+    stacks.delete(&claim, &cancel).await.unwrap();
+    assert_eq!(deletes.load(Ordering::Relaxed), 1);
     shutdown.cancel();
 }

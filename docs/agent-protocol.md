@@ -74,6 +74,10 @@ For Linux Standalone, `StackService.HostFiles` (Edge 135) carries a
 Platform ID and a typed project request for discovery, path suggestions, reading or saving.
 It uses the same Direct authentication or current Edge session as Stack
 Apply. The executor checks the Platform identity and project mapping.
+An administrator's `Hint` request reports `discoveryConfigured` without
+scanning directories or disclosing root paths. A project name also requests
+Compose file suggestions from container labels. Only `Discover` lists files
+under configured roots.
 For open Stack pages, Core can send a conditional read (`Check`) with
 the last observed revision. The executor recaptures approved inputs and
 returns only the target and revision for an unchanged, readable project.

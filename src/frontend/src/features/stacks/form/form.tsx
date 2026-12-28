@@ -44,7 +44,7 @@ import {
   GitComposeProjectCandidate,
   AuthorizedProject,
   LicenseCapability,
-  AdoptionIssueSeverity,
+  StackAdoptionIssue,
   ImportRequest,
   StackSpec,
   ComposeProjectImportValidation,
@@ -135,6 +135,8 @@ const EMPTY_COMPOSE_PROJECTS: GitComposeProjectCandidate[] = [];
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_BUILD_PROJECTS: AuthorizedProject[] = [];
 
+const blocksImport = (issue: StackAdoptionIssue) => issue.severity === 'Error';
+
 const normalizeStackSpec = (spec: StackSpec, stackSource: StackSource): StackSpec => {
   const { $type, ...values } = spec;
   return {
@@ -179,13 +181,7 @@ export const StackForm = ({
   disabled?: boolean;
 }) => {
   const id = useParams().id;
-  const [searchParams, setSearchParams] = useSearchParams();
-  const handoff = useRef<{
-    host: HostSelection;
-    project: string;
-    platformId: string;
-    settings: Partial<StackInput>;
-  } | null>(null);
+  const [searchParams] = useSearchParams();
   const duplicateFrom = mode === 'add' ? searchParams.get('duplicateFrom') : null;
   const importPlatform = mode === 'add' ? searchParams.get('importPlatform') : null;
   const importProject = mode === 'add' ? searchParams.get('importProject') : null;
@@ -271,9 +267,7 @@ export const StackForm = ({
     }),
   });
   const importIssues = [...(importDraft?.issues ?? []), ...(importValidation?.issues ?? [])];
-  const hasRuntimeImportBlocker = (importDraft?.issues ?? []).some(
-    (issue) => issue.severity === AdoptionIssueSeverity.Blocker,
-  );
+  const hasRuntimeImportBlocker = importDraft?.issues.some(blocksImport);
   const formDraftKey = isComposeImport
     ? `stack:import:${importPlatform}:${importProject}:${importKind ?? 'auto'}`
     : duplicateFrom
@@ -448,17 +442,13 @@ export const StackForm = ({
     suggestName: (name) => setUpdate((previous) => (previous.name ? previous : { ...previous, name })),
   });
   const needsHostImport = isHost && host.needsImport;
-  async function beginHostImport() {
-    if (!currentPlatformId || !host.project) return false;
-    handoff.current = { host: selectedHost, project: host.project, platformId: currentPlatformId, settings: update };
-    setSearchParams({
-      importPlatform: currentPlatformId,
-      importProject: host.project,
-      importKind: StackImportKind.ComposeProject,
-    });
-    // Continue in the import review without submitting Create or clearing the draft.
-    return false;
-  }
+  // A loaded Host selection already identifies the project. Keep its file
+  // revision and form draft intact while using the normal import checks.
+  const importing = isComposeImport || needsHostImport;
+  const targetPlatform = needsHostImport ? currentPlatformId : importPlatform;
+  const targetProject = needsHostImport ? host.project : importProject;
+  const targetKind = needsHostImport ? StackImportKind.ComposeProject : importDraft?.importKind;
+  if (isHost && !host.revision && importValidation) setImportValidation(null);
   const reviewedSpec = useCallback(
     (spec: StackSpec): StackSpec =>
       isHost && host.revision
@@ -476,6 +466,13 @@ export const StackForm = ({
   const starter = isSwarmStack ? swarmStarter : standaloneStarter;
   const formUpdate = useMemo(() => {
     const draft = normalizeDisabledWebhook(update);
+    if (needsHostImport && draft.spec?.$type === 'Host') {
+      return {
+        ...draft,
+        driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
+        spec: { ...draft.spec, destroyBeforeDeploy: false },
+      };
+    }
     if (
       mode === 'add' &&
       currentStackSource === StackSource.WebEditor &&
@@ -486,7 +483,7 @@ export const StackForm = ({
       return { ...draft, spec: { ...draft.spec, $type: 'WebEditor' as const, composeFile: starter } };
     }
     return draft;
-  }, [update, mode, currentStackSource, starter]);
+  }, [update, mode, currentStackSource, starter, needsHostImport]);
   const boundBuildServices = useMemo(
     () =>
       (
@@ -596,25 +593,7 @@ export const StackForm = ({
     if (importDraftLoadedRef.current === draftId) return;
 
     importDraftLoadedRef.current = draftId;
-    const transfer = handoff.current;
-    handoff.current = null;
-    if (transfer && transfer.platformId === importPlatform && transfer.project === importProject) {
-      setUpdate({
-        ...importDraft.draft,
-        ...transfer.settings,
-        driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
-        platformId: importPlatform,
-        stackSource: StackSource.Host,
-        spec: {
-          ...transfer.settings.spec,
-          $type: 'Host',
-          projectName: importProject,
-          host: transfer.host,
-          destroyBeforeDeploy: false,
-          revision: '',
-        } as StackSpec,
-      });
-    } else setUpdate(importDraft.draft as Partial<StackInput>);
+    setUpdate(importDraft.draft as Partial<StackInput>);
   }, [isComposeImport, importDraft?.draft, importPlatform, importProject]);
 
   const setFormUpdate = useCallback(
@@ -660,9 +639,9 @@ export const StackForm = ({
         spec: normalizeStackSpec(reviewedSpec(createPayload.spec), createPayload.stackSource),
       };
 
-      if (isComposeImport && importDraft && importPlatform && importProject) {
+      if (importing) {
         const previewFingerprint = validatedImportFingerprintRef.current;
-        if (!previewFingerprint) {
+        if (!targetPlatform || !targetProject || !targetKind || !previewFingerprint) {
           return Promise.reject(new Error('Validate the Compose source before importing it.'));
         }
 
@@ -673,7 +652,7 @@ export const StackForm = ({
           spec: normalizedPayload.spec,
           previewFingerprint,
           tagIds: normalizedPayload.tagIds,
-          importKind: importDraft.importKind,
+          importKind: targetKind,
           importSensitiveEnvironmentAsSecrets:
             !isHost &&
             !isNativeSwarmImport &&
@@ -681,8 +660,8 @@ export const StackForm = ({
             importSensitiveEnvironmentAsSecretsRef.current,
         };
         return importComposeProject({
-          platformId: importPlatform,
-          projectName: importProject,
+          platformId: targetPlatform,
+          projectName: targetProject,
           data: importPayload,
         });
       }
@@ -720,25 +699,25 @@ export const StackForm = ({
   }, []);
   const confirmComposeImport = useCallback(
     async (payload: StackInput) => {
-      if (!importPlatform || !importProject) return false;
+      if (!targetPlatform || !targetProject || !targetKind) return false;
 
       const createPayload = payload as CreateStackInput;
       const response = await validateComposeProjectImportDraft({
-        platformId: importPlatform,
-        projectName: importProject,
+        platformId: targetPlatform,
+        projectName: targetProject,
         data: {
           name: createPayload.name,
           stackSource: createPayload.stackSource,
           spec: reviewedSpec(createPayload.spec),
-          importKind: importDraft?.importKind,
+          importKind: targetKind,
         },
       });
       const validation = response.data;
       setImportValidation(validation);
       canImportSensitiveEnvironmentValuesRef.current = validation.canImportSensitiveEnvironmentValues;
       validatedImportFingerprintRef.current = null;
-      if (validation.issues.some((issue) => issue.severity === AdoptionIssueSeverity.Blocker)) {
-        toast.error('The selected source does not match the running Compose project.');
+      if (validation.issues.some(blocksImport)) {
+        toast.error('The selected source does not match the existing Compose project.');
         return false;
       }
 
@@ -748,12 +727,12 @@ export const StackForm = ({
         setImportConfirmationOpen(true);
       });
     },
-    [importDraft?.importKind, importPlatform, importProject, validateComposeProjectImportDraft, reviewedSpec],
+    [targetKind, targetPlatform, targetProject, validateComposeProjectImportDraft, reviewedSpec],
   );
 
   const confirmSave = useCallback(
     async (payload: StackInput) => {
-      if (isComposeImport) return confirmComposeImport(payload);
+      if (importing) return confirmComposeImport(payload);
 
       const platformType =
         stackPlatforms.find((platform) => platform.id === payload.platformId)?.type ?? lockedPlatformType;
@@ -785,7 +764,7 @@ export const StackForm = ({
     },
     [
       confirmComposeImport,
-      isComposeImport,
+      importing,
       lockedPlatformType,
       original.name,
       original.platformId,
@@ -1473,9 +1452,9 @@ export const StackForm = ({
                   : []),
                 ...(!isSwarmStack
                   ? deploymentFields({
-                      draftPolicy: update.driftPolicy,
+                      draftPolicy: formUpdate.driftPolicy,
                       originalPolicy: original.driftPolicy,
-                      isComposeImport,
+                      isComposeImport: importing,
                       disabled,
                       duplicating: !!duplicateFrom,
                       operationalGuardrailsEnabled,
@@ -1503,7 +1482,8 @@ export const StackForm = ({
       currentGitRepository,
       isGitRepositoryLoading,
       original.driftPolicy,
-      update.driftPolicy,
+      formUpdate.driftPolicy,
+      importing,
       canDiscoverGitPaths,
       discoveredComposePaths,
       discoveredEnvFilePaths,
@@ -1597,8 +1577,8 @@ export const StackForm = ({
       {importIssues.map((issue) => (
         <AlertMessage
           key={`${issue.code}:${issue.fieldPath ?? ''}`}
-          type={issue.severity === AdoptionIssueSeverity.Blocker ? 'error' : 'warning'}
-          title={issue.severity === AdoptionIssueSeverity.Blocker ? 'Import blocked' : 'Review required'}>
+          type={blocksImport(issue) ? 'error' : 'warning'}
+          title={blocksImport(issue) ? 'Import blocked' : 'Review required'}>
           {issue.message}
         </AlertMessage>
       ))}
@@ -1609,7 +1589,8 @@ export const StackForm = ({
               (service) => Number(service.runtimeContainerCount) > 0 && service.definedInSource,
             ).length
           }{' '}
-          of {importDraft?.source.services.length ?? 0} running services match the selected source.
+          of {importValidation.services.filter((service) => Number(service.runtimeContainerCount) > 0).length} existing
+          services match the selected source.
         </AlertMessage>
       )}
       {isSwarmStack && !isComposeImport && (
@@ -1687,7 +1668,7 @@ export const StackForm = ({
           clearFiles();
           setFileEpoch((n) => n + 1);
         }}
-        pending={isPending || isSwarmPreflightPending}
+        pending={isPending || isSwarmPreflightPending || isImportValidationPending}
         disabled={disabled}
         saveDisabled={
           (isHost && (!host.ready || (!id && !hostAllowed))) ||
@@ -1695,11 +1676,11 @@ export const StackForm = ({
           conflict ||
           (!!update.files && (!!fileError || !!loadingFiles)) ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
-          (isComposeImport &&
-            (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
+          isImportValidationPending ||
+          (isComposeImport && (isImportDraftLoading || !importDraft || hasRuntimeImportBlocker))
         }
         saveLabel={
-          needsHostImport || isNativeSwarmImport
+          (importing && isHost) || isNativeSwarmImport
             ? 'Import Stack'
             : isComposeImport
               ? 'Import Project'
@@ -1708,13 +1689,11 @@ export const StackForm = ({
                 : undefined
         }
         confirmSave={
-          needsHostImport
-            ? beginHostImport
-            : duplicateFrom
-              ? async (payload) => (await confirmSave(payload)) && copyReview.confirmSave(payload)
-              : isComposeImport || isSwarmStack
-                ? confirmSave
-                : undefined
+          duplicateFrom && !importing
+            ? async (payload) => (await confirmSave(payload)) && copyReview.confirmSave(payload)
+            : importing || isSwarmStack
+              ? confirmSave
+              : undefined
         }
         draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
         draftStorage={draftStorage}
@@ -1725,10 +1704,10 @@ export const StackForm = ({
         renderTrigger={false}
         open={importConfirmationOpen}
         onOpenChange={(open) => !open && resolveImportConfirmation(false)}
-        name={importProject ?? ''}
+        name={targetProject ?? ''}
         title="Import"
         icon={<FolderInput className="h-4 w-4" />}
-        disabled={!importProject}
+        disabled={!targetProject || (isHost && !host.ready)}
         onClick={() => resolveImportConfirmation(true)}
         description={
           <>

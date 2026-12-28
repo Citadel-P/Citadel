@@ -54,13 +54,13 @@ pub trait StackRepository: Send + Sync {
     ) -> BoxFuture<'_, Result<bool, StackError>> {
         Box::pin(async { Err(StackError::NotFound) })
     }
-    fn detach_host(
+    fn detach(
         &self,
         _actor: ActorId,
         _admin: bool,
         _id: Uuid,
         _version: i64,
-        _project: String,
+        _confirmation: String,
     ) -> BoxFuture<'_, Result<(), StackError>> {
         Box::pin(async { Err(StackError::NotFound) })
     }

@@ -6,7 +6,7 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { Ban, Pause, Play, RefreshCw, Rocket, StepForward } from 'lucide-react';
 import { useTaskSheet } from '@/lib/atoms';
 import { firstDeployHint } from '@/lib/workload-apply';
-import { ActionConfig, ToggleAction } from '@/components/custom/actions-builder';
+import { ActionConfig, CommandAction, ToggleAction } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
 import { showPolicyFindingsToast } from '@/lib/policy-action-feedback';
 import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
@@ -54,14 +54,21 @@ const isStandaloneStack = (resources: StackView | StackView[]) =>
   everyStack(resources, (resource) => resource.platformType !== PlatformType.DockerSwarm);
 
 const canCheckDrift = (resource: StackView) =>
+  resource.hasApplied &&
   resource.platformType !== PlatformType.DockerSwarm &&
   (resource.status === StackReleaseStatus.Healthy || resource.status === StackReleaseStatus.Degraded);
+
+// Docker can report Healthy or Failed before Citadel has deployed anything.
+// Only a redeploy should request forced container recreation.
+export const isFirstStackDeploy = (stack: StackView) =>
+  stack.status === StackReleaseStatus.Created ||
+  (stack.hasApplied === false && stack.status !== StackReleaseStatus.Applying);
 
 export const deployAction: ToggleAction<StackView, any> = {
   key: 'deployToggle',
   isVisible: managedSource,
   type: 'toggle',
-  predicate: (r: StackView) => r.status !== StackReleaseStatus.Created,
+  predicate: (r: StackView) => !isFirstStackDeploy(r),
   primary: {
     title: 'Deploy',
     icon: Rocket,
@@ -283,6 +290,25 @@ export const pauseAction: ActionConfig<StackView, 'pauseStacks' | 'resumeStacks'
   },
 };
 
+export const removingBlocked = (stack: StackView) =>
+  isProcessing(stack) || hasStatus(stack, StackReleaseStatus.Applying, StackReleaseStatus.Pending);
+
+export const deleteAction: CommandAction<StackView, 'deleteStacks'> = {
+  key: 'delete',
+  type: 'command',
+  icon: Trash,
+  mutateKey: 'deleteStacks',
+  useSettledHandler: useStackReconciliation,
+  separatorBefore: true,
+  confirm: true,
+  confirmationDescription:
+    'Deletes the selected Stacks and removes their containers or services and eligible networks. Volumes and host files are preserved. On offline platforms, Docker resources remain.',
+  destructive: true,
+  resourceType: 'Stack',
+  canExecute: (resources) => everyStack(resources, (stack) => !removingBlocked(stack)),
+  useVariables,
+};
+
 const { dropdown, group } = createActionsBuilder<StackView>()
   .addAction(deployAction)
   .addAction(syncAction)
@@ -290,21 +316,7 @@ const { dropdown, group } = createActionsBuilder<StackView>()
   .addAction(stopAction)
   .addAction(pauseAction)
   .addAction({ ...editAction((id) => `/stacks/edit/${id}/`), key: 'details', separatorBefore: true, icon: Eye })
-  .addAction({
-    key: 'delete',
-    type: 'command',
-    icon: Trash,
-    mutateKey: 'deleteStacks',
-    useSettledHandler: useStackReconciliation,
-    isVisible: managedSource,
-    separatorBefore: true,
-    confirm: true,
-    confirmationDescription:
-      'Deletes the selected stacks. On offline platforms, containers, services and networks remain and must be removed manually.',
-    destructive: true,
-    resourceType: 'Stack',
-    useVariables,
-  })
+  .addAction(deleteAction)
   .build();
 
 const canApplyStackDrift = (policy: StackDriftPolicy | null | undefined, drift: StackDrift): boolean => {

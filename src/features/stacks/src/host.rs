@@ -156,6 +156,8 @@ pub struct HostSnapshot {
     pub services: Vec<String>,
     pub problem: Option<String>,
     pub projects: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discovery_configured: Option<bool>,
     #[serde(default)]
     pub saved: Vec<String>,
     #[serde(default)]

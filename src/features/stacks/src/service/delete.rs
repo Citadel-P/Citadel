@@ -1,5 +1,25 @@
 use super::*;
 impl StackService {
+    pub async fn detach(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        version: i64,
+        confirmation: String,
+    ) -> Result<(), StackError> {
+        let service = self.clone();
+        self.run_control("stack.detach", async move {
+            service
+                .store
+                .detach(actor, administrator, id, version, confirmation)
+                .await?;
+            service.notifier.changed(id, "deleted");
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn delete(
         &self,
         actor: ActorId,

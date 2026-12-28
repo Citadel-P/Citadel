@@ -21,8 +21,16 @@ pub async fn execute(
     let (host, name, approved, save) = match request {
         HostRequest::Discover => return discover(),
         HostRequest::Hint { project } => {
+            // Opening the file picker must not scan directories or enumerate containers.
+            let mut hints = HostSnapshot {
+                discovery_configured: Some(super::files::discovery_configured()),
+                ..Default::default()
+            };
+            if project.is_empty() {
+                return Ok(hints);
+            }
             let rows = client.list_containers(true).await.map_err(|_| denied())?;
-            let projects = rows
+            hints.projects = rows
                 .iter()
                 .filter(|r| r.labels.get("com.docker.compose.project") == Some(&project))
                 .find_map(|r| r.labels.get("com.docker.compose.project.config_files"))
@@ -32,10 +40,7 @@ pub async fn execute(
                 .take(20)
                 .map(str::to_owned)
                 .collect();
-            return Ok(HostSnapshot {
-                projects,
-                ..Default::default()
-            });
+            return Ok(hints);
         }
         HostRequest::Check {
             host,

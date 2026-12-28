@@ -1226,6 +1226,66 @@ async fn stack_sync_preserves_active_releases_and_recovers_stale_processing() {
             (expected_status.into(), expected_control.into()),
             "{status}/{control}"
         );
+        if status == "Created" {
+            // A pre-existing import may still have the initial draft status. A
+            // complete sweep must recover it even without a new Docker event.
+            inventory.containers = snapshot(platform, false).containers;
+            inventory.observed_at += chrono::Duration::seconds(1);
+            store.persist(&inventory).await.unwrap();
+            sqlx::query("UPDATE containers SET stackid=$1 WHERE platformid=$2")
+                .bind(stack)
+                .bind(platform)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,importedcontainers)
+                SELECT $1,$2,'imported',array_agg(dockercontainerid) FROM containers WHERE stackid=$1")
+                .bind(stack).bind(platform).execute(&pool).await.unwrap();
+            for (state, expected) in [
+                ("running", "Healthy"),
+                ("paused", "Paused"),
+                ("exited", "Stopped"),
+            ] {
+                inventory.containers[0].state = state.into();
+                inventory.observed_at += chrono::Duration::seconds(1);
+                store.persist(&inventory).await.unwrap();
+                let observed: (String, bool) = sqlx::query_as("SELECT r.status,s.lastappliedspec IS NULL FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1")
+                    .bind(stack).fetch_one(&pool).await.unwrap();
+                assert_eq!(observed, (expected.into(), true));
+            }
+            // A recovered container action must not promote stale observations
+            // to Healthy while waiting for the next authoritative inventory.
+            use citadel_adapters::persistence::postgres::platforms::containers::repository::PostgresContainerRepository;
+            use citadel_platforms::containers::ContainerRepository;
+            let operation = Uuid::now_v7();
+            sqlx::query(
+                "UPDATE stacks SET controlstate='Processing',containeroperationid=$2 WHERE id=$1",
+            )
+            .bind(stack)
+            .bind(operation)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE containers SET state='running',projectionstalesince=1 WHERE stackid=$1",
+            )
+            .bind(stack)
+            .execute(&pool)
+            .await
+            .unwrap();
+            PostgresContainerRepository::new(pool.clone())
+                .finish_committed(operation)
+                .await
+                .unwrap();
+            let status: String = sqlx::query_scalar("SELECT status FROM stackreleases WHERE id=$1")
+                .bind(release)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(status, "Unknown");
+            inventory.containers.clear();
+            inventory.observed_at += chrono::Duration::seconds(1);
+        }
     }
     pool.close().await;
 }

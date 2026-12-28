@@ -11,7 +11,7 @@ impl StackService {
         query: HostQuery,
     ) -> Result<HostReview, StackError> {
         let cancel = self.shutdown.child_token();
-        if !admin && !matches!(action, "Read" | "Detach") {
+        if !admin && action != "Read" {
             return Err(StackError::Forbidden);
         }
         let mut reply = HostReview::default();
@@ -29,7 +29,7 @@ impl StackService {
             };
             version = Some(current.row_version);
             let name = common.project_name.as_ref().ok_or(StackError::NotFound)?;
-            if matches!(action, "Detach" | "Save" | "Members") && query.version != version {
+            if matches!(action, "Save" | "Members") && query.version != version {
                 return Err(StackError::Conflict(
                     "The Stack changed. Reload and retry.".into(),
                 ));
@@ -40,16 +40,6 @@ impl StackService {
                 return Err(StackError::Conflict(
                     "Wait for the current Stack operation to finish.".into(),
                 ));
-            }
-            if action == "Detach" {
-                if project != *name {
-                    return Err(validation("Confirm the exact Compose project name."));
-                }
-                self.store
-                    .detach_host(actor, admin, id, current.row_version, project)
-                    .await?;
-                self.notifier.changed(id, "deleted");
-                return Ok(reply);
             }
             if action == "Members" && admin {
                 let reference = self

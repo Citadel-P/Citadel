@@ -10,6 +10,7 @@ SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
        workload_binding_status('Stack',s.id,s.lastappliedbindings) AS binding_status,
        (h.problem IS NOT NULL OR COALESCE(cardinality(h.changedfiles),0)>0 OR s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
+       s.lastappliedspec IS NOT NULL AS has_applied,
        r.spec->>'ProjectName' desired_project,
        CASE WHEN s.lastappliedspec IS NOT NULL THEN COALESCE(s.lastappliedspec->>'ProjectName', (
            SELECT min(n.namespace) FROM stackswarmnamespacereservations n

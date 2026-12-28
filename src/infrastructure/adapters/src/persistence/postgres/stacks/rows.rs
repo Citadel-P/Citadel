@@ -44,6 +44,7 @@ pub(super) fn map_stack(
             last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
             files_pending,
             binding_status: binding_status.clone(),
+            has_applied: row.try_get("has_applied").map_err(storage)?,
             has_pending_desired_changes: binding_status.is_some()
                 || files_pending
                 || project_changed

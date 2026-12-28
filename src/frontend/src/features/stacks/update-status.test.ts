@@ -32,6 +32,7 @@ describe('Stack update status', () => {
 
   it('does not allow update checks before the stack is applied', () => {
     expect(canCheckStackUpdates({ status: StackReleaseStatus.Created } as StackView)).toBe(false);
+    expect(canCheckStackUpdates({ status: StackReleaseStatus.Healthy, hasApplied: false } as StackView)).toBe(false);
     expect(
       canCheckStackUpdates({
         status: StackReleaseStatus.Healthy,

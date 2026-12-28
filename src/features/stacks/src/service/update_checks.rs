@@ -94,7 +94,8 @@ impl StackService {
             self.notifier.update_check_duplicate();
             StackError::Conflict("A Stack update check is already running.".into())
         })?;
-        if snapshot.control_state != citadel_primitives::ResourceControlState::Idle
+        if !snapshot.has_applied
+            || snapshot.control_state != citadel_primitives::ResourceControlState::Idle
             || !matches!(
                 snapshot.status,
                 StackReleaseStatus::Healthy

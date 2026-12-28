@@ -184,6 +184,38 @@ pub(super) async fn verify(
         .update_drift_policy(admin.actor_id, true, id, policy.clone())
         .await
         .unwrap();
+    // An imported runtime can be active with AutoFix configured before its
+    // first deployment. No entry point should act on it without a baseline.
+    let baseline: serde_json::Value =
+        sqlx::query_scalar("SELECT lastappliedspec FROM stacks WHERE id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE stacks SET lastappliedspec=NULL WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    stacks.monitor_container_event(id).await.unwrap();
+    for (method, path) in [(Method::GET, "drift"), (Method::POST, "reconcile")] {
+        let response = request(
+            app,
+            method,
+            &format!("/api/v1/stacks/{id}/{path}"),
+            Some(admin.clone()),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{path}");
+    }
+    assert_eq!(runtime.reconcile_calls.load(Ordering::Relaxed), calls);
+    sqlx::query("UPDATE stacks SET lastappliedspec=$2 WHERE id=$1")
+        .bind(id)
+        .bind(baseline)
+        .execute(pool)
+        .await
+        .unwrap();
     let denied_runtime = Arc::new(CompletingStackRuntime::default());
     denied_runtime.runtime_state.store(1, Ordering::Relaxed);
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
@@ -389,8 +421,8 @@ async fn verify_monitor_pagination(
         SELECT gen_random_uuid(),item,r.createdbyactorid,r.platformid,'Healthy',1,
           CASE WHEN i=1 THEN jsonb_set(r.spec,'{ComposeFile}',to_jsonb('invalid: ['::text)) ELSE r.spec END
         FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
-        CROSS JOIN unnest($2::uuid[]) WITH ORDINALITY page(item,i) WHERE s.id=$1 RETURNING id,stackid)
-        UPDATE stacks s SET currentstackreleaseid=r.id FROM releases r WHERE s.id=r.stackid")
+        CROSS JOIN unnest($2::uuid[]) WITH ORDINALITY page(item,i) WHERE s.id=$1 RETURNING id,stackid,spec)
+        UPDATE stacks s SET currentstackreleaseid=r.id,lastappliedspec=r.spec FROM releases r WHERE s.id=r.stackid")
         .bind(template).bind(&ids).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
     let before_groups = runtime.group_checks.load(Ordering::Relaxed);

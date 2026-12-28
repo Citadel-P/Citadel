@@ -80,13 +80,13 @@ export function useMutate<TResource extends KnownResourceName>(
   const resDef = resources[resource];
   if (!resDef) throw new Error(`Unknown resource: ${String(resource)}`);
 
+  const removesResource =
+    resource === 'detachStack' ||
+    (resDef.method === 'DELETE' && (resource.startsWith('delete') || resource.startsWith('archive')));
   const mutation = useMutation<ResourceResponse<TResource>, Error, UseMutateVariables<TResource>>({
     mutationKey: [resource],
     ...options,
-    meta:
-      removalScope && resDef.method === 'DELETE' && (resource.startsWith('delete') || resource.startsWith('archive'))
-        ? { ...options?.meta, removalScope }
-        : options?.meta,
+    meta: removalScope && removesResource ? { ...options?.meta, removalScope } : options?.meta,
     mutationFn: (variables) => invokeResource<TResource>(apiClient, resource, variables),
   });
 

@@ -801,7 +801,8 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
         }))
         .route(
             "/v1.49/containers/fixture-container",
-            axum::routing::delete(move || {
+            axum::routing::delete(move |axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String,String>>| {
+                assert_eq!(query.get("v").map(String::as_str), Some("false"));
                 deleted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 async { axum::http::StatusCode::NO_CONTENT }
             }),
@@ -858,8 +859,9 @@ async fn local_compose_delete_requires_live_ownership_before_sending_mutations()
 async fn edge_compose_snapshot_requests_only_the_project_including_stopped_containers() {
     use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
     use citadel_contracts::citadel::{
-        containers::v1::{ListContainersRequest, ListContainersResponse},
+        containers::v1::{DeleteContainerRequest, ListContainersRequest, ListContainersResponse},
         edge::v1::{EdgeCommandKind, core_envelope},
+        networks::v1::ListNetworksResponse,
     };
     use prost::Message;
 
@@ -914,7 +916,9 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
         (None, None),
         (Some("false"), None),
         (Some("true"), Some("false")),
+        (Some("true"), None),
     ] {
+        let owned = managed == Some("true") && alias.is_none();
         let (result, ()) = tokio::join!(router.delete(&claim, &fixture.cancellation), async {
             let envelope = tokio::time::timeout(Duration::from_secs(5), outbound.recv())
                 .await
@@ -946,12 +950,43 @@ async fn edge_compose_snapshot_requests_only_the_project_including_stopped_conta
             let id = Uuid::parse_str(&envelope.command_id).unwrap();
             session.output(id, response.encode_to_vec());
             session.complete(id, true);
+            if owned {
+                for kind in [
+                    EdgeCommandKind::NetworkList,
+                    EdgeCommandKind::ContainerDelete,
+                ] {
+                    let envelope = tokio::time::timeout(Duration::from_secs(5), outbound.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let Some(core_envelope::Body::Command(command)) = envelope.body else {
+                        panic!("expected Stack cleanup");
+                    };
+                    assert_eq!(command.kind(), kind);
+                    let id = Uuid::parse_str(&envelope.command_id).unwrap();
+                    if kind == EdgeCommandKind::NetworkList {
+                        session.output(id, ListNetworksResponse::default().encode_to_vec());
+                    } else {
+                        let request =
+                            DeleteContainerRequest::decode(command.payload.as_slice()).unwrap();
+                        assert_eq!(request.ids, ["fixture-container"]);
+                        assert_eq!(request.v, Some(false));
+                        session.output(id, ().encode_to_vec());
+                    }
+                    session.complete(id, true);
+                }
+                return;
+            }
             assert!(
                 tokio::time::timeout(Duration::from_millis(100), outbound.recv())
                     .await
                     .is_err()
             );
         });
+        if owned {
+            result.unwrap();
+            continue;
+        }
         assert!(matches!(
             result,
             Err(citadel_stacks::StackError::ProjectOwnership { .. })

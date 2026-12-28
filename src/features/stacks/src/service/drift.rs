@@ -49,6 +49,13 @@ impl StackService {
         id: Uuid,
     ) -> Result<StackDriftReport, StackError> {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
+        // Both explicit checks and repairs pass through this read. A running
+        // import has no deployed configuration to reconcile against yet.
+        if !stack.has_applied {
+            return Err(StackError::Conflict(
+                "Deploy this Stack before checking or repairing drift.".into(),
+            ));
+        }
         let context = stack.resource.into();
         let report = self.inspect_drift(&context, actor).await?;
         self.observe_drift(&context, &report).await;
@@ -428,7 +435,8 @@ pub(super) fn stack_drift_observation(
 }
 
 pub(super) fn event_drift_eligible(stack: &crate::Stack) -> bool {
-    stack.drift_policy.mode != crate::StackDriftMode::Disabled
+    stack.has_applied
+        && stack.drift_policy.mode != crate::StackDriftMode::Disabled
         && stack.control_state == citadel_primitives::ResourceControlState::Idle
         && matches!(
             stack.status,

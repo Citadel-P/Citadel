@@ -331,6 +331,10 @@ fn read(handle: &File) -> Result<(String, String), StackError> {
     .collect();
     Ok((bytes, revision))
 }
+pub(super) fn discovery_configured() -> bool {
+    roots().is_ok_and(|roots| !roots.is_empty())
+}
+
 pub(super) fn discover() -> Result<HostSnapshot, StackError> {
     let mut projects = Vec::new();
     for root in roots()? {

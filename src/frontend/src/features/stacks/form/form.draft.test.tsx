@@ -5,7 +5,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { PlatformType } from '@/api/generated/api.types';
-import { screen, fireEvent, within } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Routes, Route } from 'react-router';
 import { AuthContext, useAuthContext } from '@/features/auth/auth-context';
 import { scopedDraftKey } from '@/lib/form-drafts';
@@ -14,13 +14,26 @@ import { ResourceFormActionContext } from '@/lib/context/resource-form';
 const live = { version: 12, loading: false, saving: false };
 const reader = { active: false, reveal: false, admin: true };
 const savePrivate = vi.hoisted(() => vi.fn());
-const createStack = vi.hoisted(() => vi.fn());
+const hostHint = vi.hoisted(() => vi.fn());
+const { createStack, validateImport, importProject } = vi.hoisted(() => ({
+  createStack: vi.fn(),
+  validateImport: vi.fn(),
+  importProject: vi.fn(),
+}));
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/hooks')>()),
   useMutate: (key: string) => ({
-    mutateAsync: key === 'createStack' ? createStack : vi.fn(),
-    savePrivate,
+    mutateAsync:
+      key === 'validateComposeProjectImportDraft'
+        ? validateImport
+        : key === 'importComposeProject'
+          ? importProject
+          : key === 'createStack'
+            ? createStack
+            : vi.fn(),
+    savePrivate: (request: { data?: { action?: string } }) =>
+      request.data?.action === 'Hint' ? hostHint(request) : savePrivate(request),
     isPending: false,
   }),
   useSaveResource: ({
@@ -150,6 +163,10 @@ vi.mock('@/lib/monaco', () => ({
   ),
 }));
 vi.mock('monaco-editor', () => ({ MarkerSeverity: { Error: 8, Warning: 4 } }));
+
+beforeEach(() => {
+  hostHint.mockResolvedValue({ data: { discoveryConfigured: false, projects: [] } });
+});
 
 beforeAll(() => {
   vi.stubGlobal('crypto', webcrypto);
@@ -813,8 +830,17 @@ it.each(['running', 'stopped'])('offers Import Stack as the primary action for %
   expect(JSON.stringify(localStorage)).not.toContain('private-host-file-marker');
   expect(screen.getByText('Existing Compose project detected')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Create Stack' })).toBeNull();
+  validateImport.mockResolvedValueOnce({
+    data: {
+      services: [],
+      issues: [{ severity: 'Error', code: 'MissingSourceService', message: 'Previous selection' }],
+    },
+  });
+  await user.click(sidebar.getByRole('button', { name: 'Import Stack' }));
+  expect(await screen.findByText('Previous selection')).toBeVisible();
   fireEvent.change(file(), { target: { value: '/opt/new/compose.yaml' } });
   expect(screen.queryByRole('button', { name: 'Import Stack' })).toBeNull();
+  expect(screen.queryByText('Previous selection')).toBeNull();
   savePrivate.mockResolvedValueOnce({ data: { ...preview, existingStackId: 'managed' } });
   await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
   expect(await screen.findByRole('link', { name: 'Open existing Stack' })).toHaveAttribute(
@@ -829,15 +855,109 @@ it.each(['running', 'stopped'])('offers Import Stack as the primary action for %
   expect(actions).toHaveLength(2); // Sidebar and mobile action bar
   for (const action of actions) expect(action).toBeEnabled();
   createStack.mockClear();
+  importProject.mockClear();
+  savePrivate.mockClear();
+  const comparison = {
+    services: [{ name: 'web', runtimeContainerCount: 1, definedInSource: true }],
+    issues: [],
+    previewFingerprint: 'runtime-and-files',
+  };
+  validateImport.mockReset().mockResolvedValue({ data: comparison });
+  if (state === 'running') {
+    validateImport.mockResolvedValueOnce({ data: { ...comparison, previewFingerprint: 'cancelled' } });
+  } else {
+    validateImport.mockResolvedValueOnce({
+      data: { ...comparison, issues: [{ severity: 'Error', code: 'MissingSourceService', message: 'Missing worker' }] },
+    });
+  }
+  fireEvent.change(screen.getByDisplayValue('photos'), { target: { value: 'family-photos' } });
   await user.click(state === 'running' ? sidebar.getByRole('button', { name: 'Import Stack' }) : actions[1]);
-  expect(await screen.findByText('Import Compose project')).toBeInTheDocument();
-  expect(createStack).not.toHaveBeenCalled();
-  expect(sidebar.getByRole('button', { name: 'Import Project' })).toBeDisabled();
+  if (state === 'running') {
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
+  } else {
+    expect(await screen.findByText('Missing worker')).toBeVisible();
+  }
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(importProject).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue(text)).toHaveAttribute('readonly');
   expect(file()).toHaveValue(path);
-  expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveValue('photos');
+  expect(screen.getByDisplayValue('family-photos')).toBeVisible();
+  await user.click(sidebar.getByRole('button', { name: 'Import Stack' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const target = { platformId: '019f0000-0000-7000-8000-000000000011', projectName: 'photos' };
+  const reviewed = {
+    name: 'family-photos',
+    stackSource: 'Host',
+    importKind: 'ComposeProject',
+    spec: expect.objectContaining({
+      projectName: 'photos',
+      revision: 'review',
+      host: expect.objectContaining({ directory: '/opt/stacks/photos', composePaths: ['compose.yaml'] }),
+      destroyBeforeDeploy: false,
+    }),
+  };
+  expect(validateImport).toHaveBeenCalledTimes(2);
+  expect(validateImport).toHaveBeenLastCalledWith({ ...target, data: reviewed });
+  await user.type(dialog.getByRole('textbox', { name: 'Enter photos to confirm' }), 'photos');
+  await user.click(dialog.getByRole('button', { name: 'Import' }));
+  await waitFor(() => expect(importProject).toHaveBeenCalledTimes(1));
+  expect(importProject).toHaveBeenCalledWith({
+    ...target,
+    data: expect.objectContaining({
+      ...reviewed,
+      previewFingerprint: 'runtime-and-files',
+      importSensitiveEnvironmentAsSecrets: false,
+    }),
+  });
+  expect(createStack).not.toHaveBeenCalled();
+  expect(savePrivate).not.toHaveBeenCalled();
+  expect(JSON.stringify(importProject.mock.calls)).not.toContain('private-host-file-marker');
+});
+
+it('browses only on request, then loads the selected Compose file and optional override', async () => {
+  hostHint.mockResolvedValueOnce({ data: { discoveryConfigured: true, projects: [] } });
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Host files/ }));
+  const browse = await screen.findByRole('button', { name: 'Browse projects' });
+  expect(hostHint).toHaveBeenCalledWith(expect.objectContaining({ data: { action: 'Hint', project: undefined } }));
+  const path = '/opt/stacks/photos/compose.yaml';
+  const override = '/opt/stacks/photos/compose.override.yaml';
+  savePrivate.mockClear().mockResolvedValueOnce({ data: { projects: [path, override] } });
+  await user.click(browse);
+  expect(savePrivate).toHaveBeenCalledTimes(1);
+  expect(savePrivate.mock.calls[0][0].data).toEqual({ action: 'Discover' });
+  const preview = {
+    project: 'photos',
+    services: ['web'],
+    containers: [],
+    revision: 'disk',
+    files: [{ path: 'compose.yaml', role: 'compose', revision: 'one', present: true }],
+  };
+  for (const [label, paths] of [
+    [path, ['compose.yaml']],
+    ['Add compose.override.yaml', ['compose.yaml', 'compose.override.yaml']],
+  ] as const) {
+    const text = 'services: {} # ' + label;
+    savePrivate
+      .mockClear()
+      .mockResolvedValueOnce({ data: preview })
+      .mockResolvedValueOnce({
+        data: { ...preview, files: [{ ...preview.files[0], content: text }] },
+      });
+    await user.click(await screen.findByRole('button', { name: label }));
+    expect(await screen.findByDisplayValue(text)).toHaveAttribute('readonly');
+    expect(screen.getByRole('textbox', { name: 'Compose file on host' })).toHaveValue(path);
+    expect(savePrivate.mock.calls.map(([r]) => r.data.action)).toEqual(['Preview', 'Read']);
+    expect(savePrivate.mock.calls[0][0].data.host.composePaths).toEqual(paths);
+  }
 });
 
 it('distinguishes Host file errors from an empty discovery result', async () => {
+  hostHint.mockResolvedValueOnce({ data: { discoveryConfigured: true, projects: [] } });
   const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add' });
   await user.click(screen.getByRole('combobox', { name: 'Platform' }));
   await user.click(screen.getByRole('option', { name: /Local Docker/ }));
@@ -846,7 +966,7 @@ it('distinguishes Host file errors from an empty discovery result', async () => 
   const file = screen.getByRole('textbox', { name: 'Compose file on host' });
   fireEvent.change(file, { target: { value: '/opt/stacks/photos' } });
   savePrivate.mockClear().mockResolvedValueOnce({ data: { projects: [] } });
-  await user.click(screen.getByRole('button', { name: 'Discover projects' }));
+  await user.click(screen.getByRole('button', { name: 'Browse projects' }));
   expect(await screen.findByText(/No projects found/)).toHaveClass('text-muted-foreground');
   await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
   expect(screen.getByRole('alert')).toHaveTextContent('including the filename');
@@ -868,7 +988,10 @@ it('creates an unused Host Stack through Create Stack with the reviewed selectio
   await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
   await user.click(screen.getByRole('option', { name: /Host files/ }));
   const file = screen.getByRole('textbox', { name: 'Compose file on host' });
+  expect(screen.queryByRole('button', { name: 'Browse projects' })).toBeNull();
+  savePrivate.mockClear();
   fireEvent.change(file, { target: { value: '/opt/apps/example/compose.yaml' } });
+  expect(savePrivate).not.toHaveBeenCalled();
   const save = () => screen.getAllByRole('button', { name: 'Save' })[0];
   expect(save()).toBeDisabled();
   const response = {
@@ -929,7 +1052,7 @@ it('preserves host edits during token renewal and drops them on a new login or l
     rerender(<HostForm accessToken={sessionToken('b')} />);
     expect(await screen.findByDisplayValue(content)).toHaveAttribute('readonly');
     expect(screen.getByRole('textbox', { name: 'Compose file on host' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Discover projects' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Browse projects' })).toBeNull();
     reader.reveal = false;
     rerender(<HostForm accessToken={sessionToken('b')} />);
     expect(screen.queryByDisplayValue(content)).toBeNull();

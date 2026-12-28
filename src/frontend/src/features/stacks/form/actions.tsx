@@ -1,18 +1,22 @@
-import { Trash } from 'lucide-react';
+import { useAtomValue } from 'jotai';
+import { ActionWithDialog } from '@/components/custom/action-with-dialog';
+import { useActionMutation } from '@/lib/hooks';
+import { dirtyHostStack } from './host-state';
+import { Unlink } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
-import { StackGitChange, StackView } from '@/api/generated/api.types';
+import { StackGitChange, StackSource, StackView } from '@/api/generated/api.types';
 import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { StackUpdateCheckButton } from '../check-updates';
 import {
-  managedSource,
+  deleteAction,
+  removingBlocked,
   deployAction,
   pauseAction,
   startAction,
   stopAction,
   syncAction,
-  useVariables,
 } from '../actions';
 import { getStackGitUpdateState, getStackGitWarning, hasStackUpdateAvailable } from '../update-status';
 
@@ -49,16 +53,7 @@ const { info: actions } = createActionsBuilder<StackView>()
   .addAction(stopAction)
   .addAction(pauseAction)
   .addAction({
-    key: 'delete',
-    isVisible: managedSource,
-    type: 'command',
-    icon: Trash,
-    mutateKey: 'deleteStacks',
-    confirm: true,
-    destructive: true,
-    resourceType: 'Stack',
-    useVariables,
-    useSettledHandler: useStackReconciliation,
+    ...deleteAction,
     useSuccessHandler: () => {
       const navigate = useNavigate();
       return () => {
@@ -68,4 +63,39 @@ const { info: actions } = createActionsBuilder<StackView>()
   })
   .build();
 
-export const StackActions: typeof actions = { ...actions, checkUpdates: StackUpdateCheckButton };
+export function StopManagingStack({ stack }: { stack: StackView }) {
+  const { mutateAsync } = useActionMutation('detachStack', {
+    title: 'Stop managing',
+    resources: stack,
+    successMessage: 'Stack removed from Citadel',
+  });
+  const reconcile = useStackReconciliation();
+  const navigate = useNavigate();
+  const dirty = useAtomValue(dirtyHostStack) === stack.id;
+  const confirmation = stack.stackSource === StackSource.Host ? stack.spec?.projectName : stack.name;
+  if (!stack.capabilities?.canDelete || !confirmation) return null;
+  return (
+    <ActionWithDialog
+      title="Stop managing"
+      icon={<Unlink />}
+      iconPosition="left"
+      variant="destructive"
+      name={confirmation}
+      disabled={dirty || removingBlocked(stack)}
+      disabledReason={dirty ? 'Save or reset your file edits first.' : 'Wait for the current operation to finish.'}
+      description="Remove this Stack from Citadel, including settings, tags, bindings and release history. Docker containers, services, networks, volumes and host files stay unchanged."
+      onClick={async () => {
+        await mutateAsync({ stackId: stack.id, data: { rowVersion: stack.rowVersion, confirmation } });
+        reconcile();
+        navigate('/stacks', { replace: true });
+      }}
+    />
+  );
+}
+
+function DeleteStack({ resource }: { resource: StackView }) {
+  const dirty = useAtomValue(dirtyHostStack) === resource.id;
+  return dirty ? null : <actions.delete resource={resource} />;
+}
+
+export const StackActions: typeof actions = { ...actions, delete: DeleteStack, checkUpdates: StackUpdateCheckButton };

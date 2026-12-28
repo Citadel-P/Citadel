@@ -127,7 +127,8 @@ const stack = (platformType: PlatformType): StackView =>
   ({
     id: '019f0000-0000-7000-8000-000000000001',
     platformType,
-    status: StackReleaseStatus.Created,
+    status: StackReleaseStatus.Healthy,
+    hasApplied: true,
     driftPolicy,
   }) as StackView;
 
@@ -262,9 +263,31 @@ describe('Stack subheader', () => {
 
   it.each([PlatformType.Docker, PlatformType.DockerSwarm])('highlights the first Deploy on %s', (type) => {
     const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
-    renderCitadel(<Actions resource={{ ...stack(type), name: 'web', hasPendingDesiredChanges: false }} />);
+    renderCitadel(
+      <Actions
+        resource={{
+          ...stack(type),
+          status: StackReleaseStatus.Created,
+          hasApplied: false,
+          name: 'web',
+          hasPendingDesiredChanges: false,
+        }}
+      />,
+    );
     expect(screen.getByRole('button', { name: 'Deploy' })).toHaveClass('motion-safe:animate-pending-action');
   });
+
+  it.each([StackReleaseStatus.Healthy, StackReleaseStatus.Failed, StackReleaseStatus.Stopped])(
+    'keeps the first Deploy action for a %s import until a full Apply succeeds',
+    (status) => {
+      const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+      const resource = { ...stack(PlatformType.Docker), status, hasApplied: false };
+      const { rerender } = renderCitadel(<Actions resource={resource} />);
+      expect(screen.getByRole('button', { name: 'Deploy' })).toBeVisible();
+      rerender(<Actions resource={{ ...resource, hasApplied: true }} />);
+      expect(screen.getByRole('button', { name: 'Redeploy' })).toBeVisible();
+    },
+  );
 
   it('highlights pending configuration independently of image and Git updates', async () => {
     const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
@@ -686,7 +709,13 @@ describe('Stack tabs', () => {
   });
 
   it('keeps Services disabled for an unapplied draft', () => {
-    expect(servicesTab.disabled?.(stack(PlatformType.DockerSwarm))).toBe(true);
+    expect(
+      servicesTab.disabled?.({
+        ...stack(PlatformType.DockerSwarm),
+        status: StackReleaseStatus.Created,
+        hasApplied: false,
+      }),
+    ).toBe(true);
   });
 
   it('shows only Services owned by the current Stack', () => {

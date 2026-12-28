@@ -32,6 +32,7 @@ vi.mock('@/lib/hooks', () => ({
 const stack = {
   id: 'stack',
   platformType: PlatformType.Docker,
+  hasApplied: true,
   status: StackReleaseStatus.Degraded,
   controlState: ResourceControlState.Idle,
   driftPolicy: {
@@ -52,9 +53,9 @@ const report: StackDriftReport = {
   drifts: [{ $type: 'ContainerStopped', containerId: 'container', serviceName: 'web' }],
 };
 
-function Reconcile() {
+function Reconcile({ resource = stack }: { resource?: StackView }) {
   if (syncAction.type !== 'command' || !syncAction.useHandler) throw new Error('Expected reconcile handler');
-  const handler = syncAction.useHandler({ title: 'Reconcile drift', resources: stack });
+  const handler = syncAction.useHandler({ title: 'Reconcile drift', resources: resource });
   return (
     <button disabled={!handler.canExecute} onClick={handler.run}>
       Reconcile drift
@@ -81,6 +82,11 @@ it('enables manual repair in DetectOnly with a license, but rechecks drift befor
 it('keeps manual repair disabled without OperationalGuardrails', () => {
   mocks.licensed = false;
   renderCitadel(<Reconcile />);
+  expect(screen.getByRole('button', { name: 'Reconcile drift' })).toBeDisabled();
+});
+
+it('keeps repair disabled for an import without a deployed baseline', () => {
+  renderCitadel(<Reconcile resource={{ ...stack, hasApplied: false }} />);
   expect(screen.getByRole('button', { name: 'Reconcile drift' })).toBeDisabled();
 });
 

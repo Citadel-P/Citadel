@@ -119,6 +119,33 @@ esac
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn host_hint_reports_discovery_without_listing_paths() {
+    use citadel_stacks::host::{HostRequest, HostSnapshot};
+    let mut fixture = Fixture::new("healthy").await;
+    let platform = uuid::Uuid::now_v7();
+    fixture.runtime.host_platform = Some(platform);
+    let operation = HostRequest::Hint {
+        project: String::new(),
+    };
+    let result = fixture
+        .runtime
+        .host_files(Request::new(HostFilesRequest {
+            platform_id: platform.to_string(),
+            operation_json: serde_json::to_vec(&operation).unwrap(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(HostResult::SnapshotJson(bytes)) = result.result else {
+        panic!("expected host hints")
+    };
+    let hints: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert!(hints.discovery_configured.is_some());
+    assert!(hints.projects.is_empty() && hints.files.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 #[ignore = "uses native host paths, a mock Docker endpoint and the installed Docker Compose CLI"]
 async fn conditional_host_check_only_returns_files_on_change() {
     use citadel_stacks::host::{HostRequest, HostSelection, HostSnapshot};

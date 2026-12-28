@@ -1,8 +1,8 @@
-import { useState, useLayoutEffect, useEffectEvent, useContext } from 'react';
+import { useState, useLayoutEffect, useEffectEvent } from 'react';
 import { toast } from 'sonner';
 import { useAtomValue } from 'jotai';
-import { useNavigate, useBlocker } from 'react-router';
-import { ListChecks, Rocket, Unlink } from 'lucide-react';
+import { useBlocker } from 'react-router';
+import { ListChecks, Rocket } from 'lucide-react';
 import { StackReleaseStatus, type StackView, type HostFilesView } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
 import {
@@ -17,14 +17,13 @@ import { Button } from '@/components/ui/button';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useTaskSheet } from '@/lib/atoms';
-import { ResourceDeletionScope } from '@/lib/context/resource-deletion';
 import { useMutate, useRead } from '@/lib/hooks';
 import { requestErrorMessage } from '@/lib/request-error';
 import { hasCapabilities, hasCapability } from '@/lib/resource-capabilities';
 import { firstDeployHint } from '@/lib/workload-apply';
 import { stackRedeployHint } from './actions';
 import { dirtyHostStack } from './host-state';
-import { isProcessing } from '../actions';
+import { isFirstStackDeploy, isProcessing } from '../actions';
 
 function DraftGuard() {
   const blocker = useBlocker(true);
@@ -62,7 +61,7 @@ function hostApplyHint(stack: StackView, dirty: boolean) {
     (stack.spec?.$type === 'Host' && stack.spec.sourceProblem)
   )
     return;
-  return stack.status === StackReleaseStatus.Created ? firstDeployHint(stack) : stackRedeployHint(stack);
+  return isFirstStackDeploy(stack) ? firstDeployHint(stack) : stackRedeployHint(stack);
 }
 
 export function HostStatus({ stack }: { stack: StackView }) {
@@ -92,15 +91,13 @@ export function HostStatus({ stack }: { stack: StackView }) {
 
 // Use the normal confirmation and Apply task. Capture the revision while the
 // confirmation is open so a later SSH edit can never join the deployment.
-export function HostAction({ stack, action }: { stack: StackView; action: 'Read' | 'Members' | 'Detach' }) {
+export function HostAction({ stack, action }: { stack: StackView; action: 'Read' | 'Members' }) {
   const { id: stackId, rowVersion, platformId } = stack;
-  const removalScope = useContext(ResourceDeletionScope);
-  const { savePrivate, mutateAsync } = useMutate('hostStackFiles', {
-    meta: { suppressErrorToast: true, removalScope },
+  const { savePrivate } = useMutate('hostStackFiles', {
+    meta: { suppressErrorToast: true },
   });
   const reconcile = useStackReconciliation();
   const { open: openSheet } = useTaskSheet('Stack');
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState(false);
   const { data: profile } = useRead('getCurrentProfile', undefined, { enabled: false });
@@ -109,15 +106,12 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   const [error, setError] = useState('');
   const dirty = useAtomValue(dirtyHostStack) === stackId;
   const deploy = action === 'Read';
-  const detach = action === 'Detach';
   const project = stack.spec?.projectName;
   const permitted = deploy
     ? hasCapabilities(stack, ['canRead', 'canApply'])
-    : detach
-      ? stack.capabilities?.canDelete === true
-      : admin && hasCapability(stack, 'canWrite');
+    : admin && hasCapability(stack, 'canWrite');
   const load = useEffectEvent((signal: AbortSignal) => {
-    if (!platformId || !permitted || detach || !open) return;
+    if (!platformId || !permitted || !open) return;
     return savePrivate({
       platformId,
       data: {
@@ -152,17 +146,15 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   // Losing permission must discard the confirmation, even if a later
   // refresh restores the same capabilities without changing rowVersion.
   if (open && (!permitted || (preview && !admin))) changeOpen(false);
-  if (!platformId || !permitted || (detach && !project)) return null;
-  const first = stack.status === StackReleaseStatus.Created;
-  const title = deploy ? (first ? 'Deploy' : 'Redeploy') : detach ? 'Stop managing' : 'Review changes';
+  if (!platformId || !permitted) return null;
+  const first = isFirstStackDeploy(stack);
+  const title = deploy ? (first ? 'Deploy' : 'Redeploy') : 'Review changes';
   const reason = dirty
     ? 'Save or reset your file edits first.'
     : isProcessing(stack) || stack.status === StackReleaseStatus.Applying
       ? 'Wait for the current operation to finish.'
       : undefined;
   function description() {
-    if (detach)
-      return 'Remove this Stack from Citadel, including settings, tags, bindings and release history. Docker containers, networks, volumes and host files stay unchanged.';
     if (error || review?.problem) return error || review?.problem;
     if (!review) return 'Checking the Docker host…';
     if (!deploy)
@@ -176,10 +168,10 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
     <ActionWithDialog
       title={title}
       pendingHint={deploy ? hostApplyHint(stack, dirty) : undefined}
-      icon={deploy ? <Rocket /> : detach ? <Unlink /> : <ListChecks />}
+      icon={deploy ? <Rocket /> : <ListChecks />}
       iconPosition="left"
-      name={detach ? project! : stack.name}
-      variant={deploy ? 'default' : detach ? 'destructive' : 'outline'}
+      name={stack.name}
+      variant={deploy ? 'default' : 'outline'}
       open={open}
       onOpenChange={changeOpen}
       additional={
@@ -195,7 +187,7 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
           </Button>
         ) : undefined
       }
-      disabled={!!reason || (open && !detach && (!review?.revision || !!review.problem))}
+      disabled={!!reason || (open && (!review?.revision || !!review.problem))}
       disabledReason={reason}
       description={description()}
       onClick={async () => {
@@ -205,14 +197,6 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
             kind: 'stack',
             payload: { id: stackId, name: stack.name, recreate: !first, hostRevision: review.revision },
           });
-          return;
-        }
-        if (detach) {
-          // Track removal like Delete. Only Detach can be cached without retaining host files.
-          await mutateAsync({ platformId, data: { action, stackId, rowVersion, project } });
-          toast.success('Stack removed from Citadel');
-          reconcile();
-          navigate('/stacks', { replace: true });
           return;
         }
         await savePrivate({ platformId, data: { action, stackId, rowVersion, revision: review?.revision } });

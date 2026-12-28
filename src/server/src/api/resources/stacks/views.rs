@@ -97,6 +97,8 @@ pub struct StackView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<crate::api::resources::schema_models::stacks::StackCatalogGitSchema>)]
     pub catalog_git: Option<citadel_stacks::StackCatalogGit>,
+    /// True after a successful full Apply, independently of observed container state.
+    pub has_applied: bool,
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
@@ -161,6 +163,7 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
         let value = value.resource;
         Ok(Self {
             catalog_git: value.catalog_git,
+            has_applied: value.has_applied,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
             published_ports: (!value.published_ports.bindings.is_empty())
@@ -588,6 +591,9 @@ pub struct HostFileView {
 pub struct HostFilesView {
     pub project: String,
     pub projects: Vec<String>,
+    /// Only returned for Hint. Discovery runs on explicit request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discovery_configured: Option<bool>,
     pub revision: String,
     pub files: Vec<HostFileView>,
     pub services: Vec<String>,

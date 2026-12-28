@@ -23065,6 +23065,10 @@
           "driftPolicy": {
             "$ref": "#/components/schemas/StackDriftPolicy"
           },
+          "hasApplied": {
+            "description": "True after a successful full Apply, independently of observed container state.",
+            "type": "boolean"
+          },
           "hasCopiedStorage": {
             "description": "Copied storage fixes this Stack to its destination Platform.",
             "type": "boolean"
@@ -23177,6 +23181,7 @@
           }
         },
         "required": [
+          "hasApplied",
           "hasPendingDesiredChanges",
           "probeHealth",
           "id",

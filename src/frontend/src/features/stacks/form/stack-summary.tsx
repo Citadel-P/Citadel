@@ -65,7 +65,7 @@ export function StackSummary({ resource }: { resource: StackView }) {
           icon: History,
           label: 'Release version',
           value:
-            resource.status === StackReleaseStatus.Created
+            resource.hasApplied === false || resource.status === StackReleaseStatus.Created
               ? resource.stackSource === StackSource.Host
                 ? 'Linked'
                 : 'Draft'

@@ -104,6 +104,7 @@ export const foundationOperations = {
   deleteTeams: { method: 'DELETE', path: '/api/v1/teams' },
   deleteUsers: { method: 'DELETE', path: '/api/v1/users' },
   deleteVolumes: { method: 'DELETE', path: '/api/v1/volumes' },
+  detachStack: { method: 'POST', path: '/api/v1/stacks/{stackId}/detach' },
   disableProfileMfa: { method: 'POST', path: '/api/v1/profile/mfa/disable' },
   discoverGitRepositoryBranches: { method: 'GET', path: '/api/v1/gitRepositories/{id}/branches' },
   discoverGitRepositoryComposeProjects: { method: 'GET', path: '/api/v1/gitRepositories/{id}/compose-projects' },

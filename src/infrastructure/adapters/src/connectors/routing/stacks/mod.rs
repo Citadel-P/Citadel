@@ -643,7 +643,7 @@ impl StackRuntime for StackRuntimeRouter {
                 let agent = self.agent_for(&target, cancellation).await?;
                 for id in container_ids {
                     agent
-                        .delete_container(&id, cancellation)
+                        .remove_container(&id, false, cancellation)
                         .await
                         .map_err(agent_error)?;
                 }
@@ -993,7 +993,7 @@ impl StackRuntime for StackRuntimeRouter {
                         } else {
                             self.agent_for(&target, cancellation)
                                 .await?
-                                .delete_container(container_id, cancellation)
+                                .remove_container(container_id, false, cancellation)
                                 .await
                                 .map_err(agent_error)
                         };

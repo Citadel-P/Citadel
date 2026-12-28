@@ -480,8 +480,26 @@ async fn reconcile_stacks(
     // Inventory owns observation rows here. Never wait for a resource lock:
     // the next inventory sweep reconciles busy Stacks after their operation.
     // Swarm service/task health is owned by Swarm reconciliation, not Compose rules.
-    let stacks=sqlx::query("SELECT s.id,s.name,s.controlstate,s.controltriggeredby,r.id releaseid,r.status,p.status platformstatus FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE r.platformid=$1 AND lower(COALESCE(p.platformdescriptor->>'$type','')) <> 'dockerswarm' AND (EXISTS(SELECT 1 FROM containers c WHERE c.stackid=s.id AND NOT c.isswarmtask AND c.dockernodeid IS NOT DISTINCT FROM $2) OR s.id=ANY($3) OR $2::text IS NULL) AND ($4::uuid[] IS NULL OR s.id=ANY($4)) ORDER BY s.id FOR NO KEY UPDATE OF s,r SKIP LOCKED")
-        .bind(platform).bind(node).bind(&removed.stacks).bind(&removed.affected_stacks).fetch_all(&mut **tx).await?;
+    // Before its first Apply, a Compose import on a Swarm manager still owns
+    // standalone containers. A new draft without imported members stays Created.
+    let stacks = sqlx::query(
+        "SELECT s.id,s.name,s.controlstate,s.controltriggeredby,r.id releaseid,r.status,p.status platformstatus
+         FROM stacks s
+         JOIN stackreleases r ON r.id=s.currentstackreleaseid
+         JOIN platforms p ON p.id=r.platformid
+         WHERE r.platformid=$1 AND (
+             (lower(COALESCE(p.platformdescriptor->>'$type','')) <> 'dockerswarm'
+                 AND (r.status<>'Created' OR $5))
+             OR (s.lastappliedspec IS NULL AND EXISTS (
+                 SELECT 1 FROM stackswarmnamespacereservations n
+                 WHERE n.stackid=s.id AND n.platformid=r.platformid AND cardinality(n.importedcontainers)>0
+                     AND n.applyingreleaseid IS NULL)))
+           AND (EXISTS(SELECT 1 FROM containers c WHERE c.stackid=s.id AND NOT c.isswarmtask
+                      AND c.dockernodeid IS NOT DISTINCT FROM $2) OR s.id=ANY($3) OR $2::text IS NULL)
+           AND ($4::uuid[] IS NULL OR s.id=ANY($4))
+         ORDER BY s.id FOR NO KEY UPDATE OF s,r SKIP LOCKED",
+    )
+        .bind(platform).bind(node).bind(&removed.stacks).bind(&removed.affected_stacks).bind(activities).fetch_all(&mut **tx).await?;
     let mut changed = false;
     for row in stacks {
         let _parent =
@@ -498,7 +516,6 @@ async fn reconcile_stacks(
                     || row
                         .try_get::<Option<Uuid>, _>("controltriggeredby")?
                         .is_some()))
-            || (!activities && old == StackReleaseStatus::Created)
         {
             continue;
         }
@@ -509,7 +526,7 @@ async fn reconcile_stacks(
                 .bind(id).execute(&mut **tx).await?;
             continue;
         }
-        let containers:Vec<(String,String)>=sqlx::query_as("SELECT dockercontainerid,lower(state) FROM containers WHERE stackid=$1 AND NOT isswarmtask ORDER BY dockercontainerid")
+        let containers:Vec<(String,String)>=sqlx::query_as("SELECT dockercontainerid,CASE WHEN projectionstalesince IS NULL THEN lower(state) ELSE 'unknown' END FROM containers WHERE stackid=$1 AND NOT isswarmtask ORDER BY dockercontainerid")
             .bind(id).fetch_all(&mut **tx).await?;
         let next = if row.try_get::<String, _>("platformstatus")? == "Offline"
             || removed.stacks.contains(&id)
@@ -643,14 +660,14 @@ pub(super) fn deployment_status(state: &str, old: &str) -> DeploymentStatus {
         _ => DeploymentStatus::Failed,
     }
 }
-pub(super) fn stack_status(states: &[&str]) -> StackReleaseStatus {
+pub(crate) fn stack_status(states: &[&str]) -> StackReleaseStatus {
     if states.is_empty() || states.contains(&"offline") {
         StackReleaseStatus::Degraded
     } else if states.iter().all(|s| *s == "running") {
         StackReleaseStatus::Healthy
     } else if states.iter().all(|s| *s == "paused") {
         StackReleaseStatus::Paused
-    } else if states.iter().all(|s| matches!(*s, "exited" | "offline")) {
+    } else if states.iter().all(|s| matches!(*s, "exited" | "stopped")) {
         StackReleaseStatus::Stopped
     } else if states
         .iter()
@@ -878,6 +895,7 @@ mod tests {
             (vec!["paused", "paused"], "Paused"),
             (vec!["exited", "offline"], "Degraded"),
             (vec!["exited"], "Stopped"),
+            (vec!["stopped", "exited"], "Stopped"),
             (vec!["offline"], "Degraded"),
             (vec!["running", "restarting"], "Pending"),
             (vec!["dead", "created"], "Pending"),

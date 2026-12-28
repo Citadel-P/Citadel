@@ -48,15 +48,22 @@ impl StackRepository for PostgresStackRepository {
     ) -> BoxFuture<'_, Result<bool, StackError>> {
         Box::pin(host::record(&self.pool, id, version, problem, changed))
     }
-    fn detach_host(
+    fn detach(
         &self,
         actor: ActorId,
         admin: bool,
         id: Uuid,
         version: i64,
-        project: String,
+        confirmation: String,
     ) -> BoxFuture<'_, Result<(), StackError>> {
-        Box::pin(delete::detach(self, actor, admin, id, version, project))
+        Box::pin(delete::detach(
+            self,
+            actor,
+            admin,
+            id,
+            version,
+            confirmation,
+        ))
     }
     fn refresh_host_members(
         &self,

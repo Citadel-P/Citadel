@@ -19,7 +19,7 @@ import { requestErrorMessage } from '@/lib/request-error';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { StackForm } from './form';
 import { isFullCommitSha } from './git-source-fields';
-import { StackActions } from './actions';
+import { StackActions, StopManagingStack } from './actions';
 import { useStackGroup } from './hooks/useStackGroup';
 import {
   ContainerRuntimeView,
@@ -125,15 +125,13 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {resource.stackSource === StackSource.Host ? (
-            <>
-              <HostAction key={resource.id + 'members' + resource.rowVersion} stack={resource} action="Members" />
-              <ResourceRemovalActions>
-                <HostAction key={resource.id + 'detach' + resource.rowVersion} stack={resource} action="Detach" />
-              </ResourceRemovalActions>
-            </>
+            <HostAction key={resource.id + 'members' + resource.rowVersion} stack={resource} action="Members" />
           ) : (
             <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
           )}
+          <ResourceRemovalActions>
+            <StopManagingStack key={resource.id + 'detach' + resource.rowVersion} stack={resource} />
+          </ResourceRemovalActions>
           <StackActions.checkUpdates resource={resource} />
         </div>
       ),
@@ -814,6 +812,7 @@ const StackDriftPanel = ({ stack }: { stack: StackView }) => {
   const driftEligibleStatus =
     stack.status === StackReleaseStatus.Healthy || stack.status === StackReleaseStatus.Degraded;
   const queryEnabled =
+    stack.hasApplied &&
     !isSwarmStack &&
     !driftDetectionDisabled &&
     driftEligibleStatus &&

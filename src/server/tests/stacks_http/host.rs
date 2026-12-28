@@ -3,6 +3,12 @@ use citadel_stacks::host::{HostFile, HostRequest, HostSnapshot};
 
 pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, StackError> {
     let (mut host, project, known) = match request {
+        HostRequest::Hint { project } if project.is_empty() => {
+            return Ok(HostSnapshot {
+                discovery_configured: Some(true),
+                ..Default::default()
+            });
+        }
         HostRequest::Read { host, project, .. } => (host, project, None),
         HostRequest::Check {
             host,
@@ -55,7 +61,7 @@ pub(super) async fn verify(
     let preview = json!({"action":"Preview","host":selection,"project":"host-fixture"});
     let platform_reader =
         import_authorization::actor(pool, admin, false, Some(platform), false).await;
-    for action in ["Discover", "Read", "Preview", "Save"] {
+    for action in ["Hint", "Discover", "Read", "Preview", "Save"] {
         let response = request(
             app,
             Method::POST,
@@ -73,7 +79,11 @@ pub(super) async fn verify(
         assert_eq!(status, StatusCode::OK, "{url} {value}");
         value
     };
+    let hints = post(&path, json!({"action":"Hint"})).await;
+    assert_eq!(hints["discoveryConfigured"], true);
+    assert_eq!(hints["projects"], json!([]));
     let review = post(&path, preview).await;
+    assert!(review.get("discoveryConfigured").is_none());
     assert!(!review.to_string().contains("secret-marker"));
     let create = json!({"name":"host-fixture","platformId":platform,"stackSource":"Host","spec":{"$type":"Host","host":selection,"revision":review["revision"],"projectName":"host-fixture","updateBehavior":"Disabled","destroyBeforeDeploy":false}});
     runtime.host_disk.store(1, Ordering::Relaxed);
@@ -87,7 +97,7 @@ pub(super) async fn verify(
     .await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     runtime.host_disk.store(0, Ordering::Relaxed);
-    let created = post("/api/v1/stacks", create).await;
+    let created = post("/api/v1/stacks", create.clone()).await;
     assert!(!created.to_string().contains("secret-marker"));
     let id = created["id"].as_str().unwrap();
     let deletes = runtime.delete_calls.load(Ordering::Relaxed);
@@ -95,11 +105,11 @@ pub(super) async fn verify(
         app,
         Method::DELETE,
         "/api/v1/stacks",
-        Some(admin.clone()),
+        Some(platform_reader.clone()),
         Some(json!([id])),
     )
     .await;
-    assert!(!blocked.status().is_success());
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
     let read = json!({"stackId":id,"action":"Read","path":"compose.yaml"});
     let response = request(
         app,
@@ -217,8 +227,35 @@ pub(super) async fn verify(
         .await,
     )
     .await;
-    post(&path,json!({"action":"Detach","stackId":id,"project":"host-fixture","rowVersion":detail["rowVersion"]})).await;
+    let detach = async |actor: &ActorPrincipal, confirmation: &str| {
+        request(
+            app,
+            Method::POST,
+            &format!("/api/v1/stacks/{id}/detach"),
+            Some(actor.clone()),
+            Some(json!({"confirmation":confirmation,"rowVersion":detail["rowVersion"]})),
+        )
+        .await
+        .status()
+    };
+    assert_eq!(
+        detach(&platform_reader, "host-fixture").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(detach(admin, "wrong").await, StatusCode::CONFLICT);
+    assert_eq!(detach(admin, "host-fixture").await, StatusCode::NO_CONTENT);
     assert_eq!(runtime.delete_calls.load(Ordering::Relaxed), deletes);
+    let relinked = post("/api/v1/stacks", create).await;
+    let deleted = request(
+        app,
+        Method::DELETE,
+        "/api/v1/stacks",
+        Some(admin.clone()),
+        Some(json!([relinked["id"]])),
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(runtime.delete_calls.load(Ordering::Relaxed), deletes + 1);
 }
 
 async fn automatic_images(pool: &sqlx::PgPool, id: Uuid) {
