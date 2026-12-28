@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroize;
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HostFile {
     pub input: Input,
@@ -37,6 +37,13 @@ pub struct FileView {
     pub guard: Uuid,
     pub version: i64,
     pub writable: bool,
+}
+
+pub struct EditorContext {
+    pub target: Target,
+    pub selection: Option<HostSpec>,
+    pub inputs: Vec<super::ProjectFile>,
+    pub pending_save: Option<Uuid>,
 }
 
 #[derive(Serialize)]

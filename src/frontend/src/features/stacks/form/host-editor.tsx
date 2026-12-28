@@ -150,6 +150,9 @@ export function HostEditor({
   const recovery = resolution?.operationId === pending ? resolution : undefined;
   return (
     <section aria-label="Private Compose documents" className="min-w-0 space-y-3">
+      {!documents.length && !pending && !result && (
+        <p role="status">No documents are available. Check for an interrupted save or a required source review.</p>
+      )}
       {result?.status === 'Saved' && <p role="status">Saved on the host. Review changes to compare the new version.</p>}
       {result?.status === 'Rejected' && (
         <p role="alert">Save rejected before writing. Compare with disk before reviewing another save.</p>

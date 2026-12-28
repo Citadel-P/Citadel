@@ -45,16 +45,12 @@ impl StackService {
             return Err(StackError::Forbidden);
         }
         let stack = request.stack;
-        let (platform, selection) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::Forbidden)?;
         let host = self.store.host_sources()?;
         let action = SourceAction::Deploy(stack, request.rollback.is_some());
         if let Some(result) = host.deployment_status(caller, request).await? {
             return Ok(result);
         }
-        let target = host.authorize_source(caller, platform, action).await?;
+        let (target, selection) = host.authorized_selection(caller, action).await?;
         self.check_host_receipts(stack, &target).await?;
         let runtime = self.runtime.host_sources()?;
         let cancel = self.shutdown.child_token();
@@ -73,7 +69,11 @@ impl StackService {
                 )
                 .await
         };
-        if host.authorize_source(caller, platform, action).await? != target {
+        if host
+            .authorize_source(caller, target.platform, action)
+            .await?
+            != target
+        {
             return Err(StackError::ProjectIdentityChanged);
         }
         let source = source?;
@@ -200,13 +200,9 @@ impl StackService {
         if !caller.administrator || attempt.is_nil() {
             return Err(StackError::Forbidden);
         }
-        let (platform, selection) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::Forbidden)?;
         let host = self.store.host_sources()?;
-        let target = host
-            .authorize_source(caller, platform, SourceAction::Change(stack))
+        let (target, selection) = host
+            .authorized_selection(caller, SourceAction::Change(stack))
             .await?;
         let observed = self
             .runtime

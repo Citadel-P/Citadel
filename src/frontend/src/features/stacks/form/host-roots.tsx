@@ -103,7 +103,6 @@ export function useHostRoots(platform?: PlatformView, importing = false) {
       return undefined;
     };
     return {
-      supported,
       roots,
       eligible,
       issue: issue(),

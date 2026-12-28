@@ -351,7 +351,7 @@ pub(super) async fn change_selection(
             target.platform,
             &target.daemon,
             target.policy_revision,
-            versions,
+            &versions,
             &current,
             &source,
         ))
@@ -361,24 +361,18 @@ pub(super) async fn change_selection(
         serde_json::to_string(&<[u8; 32]>::from(Sha256::digest(&*manifest))).map_err(storage)?;
     let changed = changed_files(&baseline, &source);
     let selection_changed = source.selection != baseline.selection;
+    let intent = reviews::Review {
+        key,
+        caller,
+        target: &target,
+        stack,
+        revisions: versions,
+        purpose,
+    };
     if review.is_none() {
-        sqlx::query("DELETE FROM hoststackreviews WHERE expiresat<=clock_timestamp()")
-            .execute(&mut *tx)
-            .await
-            .map_err(storage)?;
-        sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,generation,purpose,expiresat,sealedevidence)
-            VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes',$7)")
-            .bind(id).bind(caller.actor.value()).bind(caller.credential).bind(target.platform).bind(link.generation)
-            .bind(purpose).bind(seal(key,&proof).map_err(storage)?).execute(&mut *tx).await.map_err(storage)?;
+        intent.issue(&mut tx, id, &proof).await?;
     } else {
-        let saved:String=sqlx::query_scalar("DELETE FROM hoststackreviews WHERE id=$1 AND actorid=$2 AND credentialid=$3
-            AND platformid=$4 AND generation=$5 AND purpose=$6 AND expiresat>clock_timestamp() RETURNING sealedevidence")
-            .bind(id).bind(caller.actor.value()).bind(caller.credential).bind(target.platform).bind(link.generation)
-            .bind(purpose).fetch_optional(&mut *tx).await.map_err(storage)?
-            .ok_or_else(||StackError::Conflict("Refresh the Host selection review.".into()))?;
-        if open(key, &saved).map_err(storage)? != proof {
-            return Err(StackError::ProjectIdentityChanged);
-        }
+        intent.consume(&mut tx, id, &proof).await?;
         let graph_changed = baseline
             .inputs
             .iter()

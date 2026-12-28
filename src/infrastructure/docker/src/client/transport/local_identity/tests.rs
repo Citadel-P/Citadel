@@ -16,7 +16,7 @@ async fn serve(socket: UnixListener, id: &str, root_changes: bool, partial: bool
                 let root=if count>1 && root_changes{"/different"}else{"/var/lib/docker"};
                 serde_json::json!({"ID":id,"OSType":"linux","Swarm":{"LocalNodeState":"inactive","ControlAvailable":false},"DockerRootDir":root})
             }
-            "/v1.49/volumes" if partial =>serde_json::json!({"Warnings":["incomplete"]}),
+            "/v1.49/volumes" if partial =>serde_json::json!({"Volumes":[],"Warnings":["incomplete"]}),
             "/v1.49/volumes"=>serde_json::json!({"Volumes":[]}),
             "/v1.49/containers/json"|"/v1.49/networks"=>serde_json::json!([]),
             other=>panic!("unexpected {other}"),
@@ -127,19 +127,33 @@ async fn stale_pool_cannot_authenticate_a_new_socket_or_start_inventory() {
 #[tokio::test]
 async fn changed_root_and_incomplete_inventory_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    for (change, partial) in [(false, false), (true, false), (false, true)] {
-        let path = dir.path().join(format!("{change}-{partial}.sock"));
-        let socket = UnixListener::bind(&path).unwrap();
-        let (result, calls) = tokio::join!(
-            exchange(&path, "A", Some("photos"), false, None, Responder::fixture),
-            serve(socket, "A", change, partial)
-        );
-        assert_eq!(result.is_ok(), !change && !partial);
-        assert!(
-            calls
-                .iter()
-                .any(|route| route.starts_with("/v1.49/containers/json?all=true&filters="))
-        );
+    for inspect in [false, true] {
+        for (change, partial) in [(false, false), (true, false), (false, true)] {
+            let path = dir
+                .path()
+                .join(format!("{inspect}-{change}-{partial}.sock"));
+            let socket = UnixListener::bind(&path).unwrap();
+            let (result, calls) = tokio::join!(
+                exchange(
+                    &path,
+                    "A",
+                    Some("photos"),
+                    inspect,
+                    None,
+                    Responder::fixture
+                ),
+                serve(socket, "A", change, partial)
+            );
+            assert_eq!(result.is_ok(), !change && !partial);
+            if let Ok((daemon, empty)) = result {
+                assert!(empty);
+                assert_eq!(daemon.project.is_some(), inspect);
+            }
+            for path in ["containers/json?all=true&", "networks?", "volumes?"] {
+                let prefix = format!("/v1.49/{path}filters=");
+                assert_eq!(calls.iter().filter(|r| r.starts_with(&prefix)).count(), 1);
+            }
+        }
     }
 }
 
@@ -163,9 +177,12 @@ async fn unrelated_socket_cannot_pass_by_replying_like_docker() {
 async fn c8b_storage_and_foreign_endpoint_vetoes_precede_image_access() {
     use serde_json::json;
     let temp = tempfile::tempdir().unwrap();
-    let expected:citadel_stacks::host::HostModel=serde_json::from_value(json!({
+    let mut expected:citadel_stacks::host::HostModel=serde_json::from_value(json!({
         "version":"5.6.1","executable":"pinned","digest":vec![1;32],"cli":"config",
-        "services":{"web":{"image":"web:test","replicas":1,"config_hash":"new"}},
+        "services":{
+            "web":{"image":"web:test","replicas":1,"config_hash":"new"},
+            "worker":{"image":"web:test","replicas":1,"config_hash":"worker"}
+        },
         "networks":{"photos_default":{"key":"default","internal":false,"ipv6":false,"attachable":false}},
         "volumes":{"photos_state":"state"}
     })).unwrap();
@@ -179,7 +196,10 @@ async fn c8b_storage_and_foreign_endpoint_vetoes_precede_image_access() {
         "stopped",
         "inherited",
         "foreign-image",
+        "wrong-platform",
     ] {
+        expected.services.get_mut("worker").unwrap().platform =
+            (case == "wrong-platform").then(|| "linux/arm64".into());
         let path = temp.path().join(case);
         let socket = UnixListener::bind(&path).unwrap();
         let reply = |route: &str| {
@@ -234,9 +254,18 @@ async fn c8b_storage_and_foreign_endpoint_vetoes_precede_image_access() {
             respond(socket, reply)
         );
         assert_eq!(result.is_ok(), case == "clean", "{case} {calls:?}");
+        if let Ok((daemon, empty)) = result {
+            assert!(!empty, "a project can own storage without containers");
+            let images = daemon.project.unwrap().images;
+            assert_eq!(images["web"], images["worker"]);
+        }
         assert_eq!(
-            calls.iter().any(|r| r.contains("/images/")),
-            matches!(case, "clean" | "inherited" | "foreign-image"),
+            calls.iter().filter(|r| r.contains("/images/")).count(),
+            match case {
+                "clean" | "inherited" | "foreign-image" => 1,
+                "wrong-platform" => 2,
+                _ => 0,
+            },
             "{case}"
         );
     }

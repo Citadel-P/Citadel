@@ -58,7 +58,7 @@ async fn local_single_project_without_directories() {
     let cancel = CancellationToken::new();
     assert!(
         source
-            .roots(&target, cancel.clone())
+            .root_details(&target, cancel.clone())
             .await
             .unwrap()
             .is_empty()
@@ -307,7 +307,7 @@ secrets:
     );
     std::fs::remove_file(&conf).unwrap();
     std::fs::write(&conf, "PRIVATE=private-canary\n").unwrap();
-    assert!(source.roots(&scoped, cancel.clone()).await.is_err());
+    assert!(source.root_details(&scoped, cancel.clone()).await.is_err());
     assert!(
         source
             .discover(&scoped, &preview.selection.root_id, cancel.clone())
@@ -421,8 +421,14 @@ async fn local_files_only_source() {
     let (pool, client, router, mut target) = fixture().await;
     let source = router.host_sources().unwrap();
     let cancel = CancellationToken::new();
-    let roots = source.roots(&target, cancel.clone()).await.unwrap();
-    assert_eq!(roots, ["apps"]);
+    let roots = source.root_details(&target, cancel.clone()).await.unwrap();
+    assert_eq!(
+        roots
+            .iter()
+            .map(|root| root.id.as_str())
+            .collect::<Vec<_>>(),
+        ["apps"]
+    );
     // A configured project keeps its original mount policy and exposes the
     // approved absolute mount in the file summary without reading its contents.
     use citadel_stacks::host::{HostEnvMode, PreviewFile};
@@ -471,7 +477,13 @@ async fn local_files_only_source() {
     std::fs::remove_file(yaml).unwrap();
     // A project preview never expands the installed discovery catalog.
     assert_eq!(
-        source.roots(&target, cancel.clone()).await.unwrap(),
+        source
+            .root_details(&target, cancel.clone())
+            .await
+            .unwrap()
+            .iter()
+            .map(|root| root.id.as_str())
+            .collect::<Vec<_>>(),
         ["apps"]
     );
     let page = source

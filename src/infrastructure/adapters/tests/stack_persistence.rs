@@ -4375,6 +4375,11 @@ async fn host_lifecycle(scenario: HostScenario) {
             }
             source
         };
+        let dependency = citadel_stacks::host::ProjectInput {
+            path: "private.yml".into(),
+            role: "env_file".into(),
+        };
+        let mut previous: Option<citadel_stacks::host::Target> = None;
         for include in [true, false] {
             let preview = host
                 .change_selection(caller, current().await.unwrap(), id, graph(include), None)
@@ -4389,7 +4394,35 @@ async fn host_lifecycle(scenario: HostScenario) {
             )
             .await
             .unwrap();
-            let roles = current().await.unwrap().link.unwrap().private_inputs;
+            let editor = host
+                .editor_context(caller, SourceAction::Reveal(id))
+                .await
+                .unwrap();
+            assert!(editor.target == current().await.unwrap());
+            assert_eq!(dependency.matches(&editor.inputs), include);
+            assert!(editor.inputs.iter().all(|file| file.content.is_none()));
+            if let Some(target) = previous.take() {
+                // A late successful reply or error can no longer be delivered.
+                for viewed in [Some(dependency.clone()), None] {
+                    assert!(matches!(
+                        host.finish_input(caller, id, target.clone(), viewed).await,
+                        Err(citadel_stacks::StackError::ProjectIdentityChanged)
+                    ));
+                }
+            }
+            host.finish_input(caller, id, editor.target.clone(), None)
+                .await
+                .unwrap();
+            let viewed = host
+                .finish_input(caller, id, editor.target.clone(), Some(dependency.clone()))
+                .await;
+            if include {
+                viewed.unwrap();
+            } else {
+                assert!(matches!(viewed, Err(citadel_stacks::StackError::Forbidden)));
+            }
+            previous = Some(editor.target.clone());
+            let roles = editor.target.link.unwrap().private_inputs;
             assert!(!roles.allows_document("private.yml", "1:90"));
             assert!(!roles.allows_document("renamed.yml", "1:77"));
             assert!(roles.allows_document("compose.yaml", "1:3"));
@@ -4468,6 +4501,22 @@ async fn host_lifecycle(scenario: HostScenario) {
                 .is_err()
         );
         assert!(host.decisions(user, id).await.is_err());
+        assert_eq!(
+            host.authorized_selection(user, SourceAction::Review(id))
+                .await
+                .is_ok(),
+            bits & read != 0
+        );
+        assert!(
+            host.editor_context(user, SourceAction::Reveal(id))
+                .await
+                .is_err()
+        );
+        assert!(
+            host.editor_context(user, SourceAction::Review(id))
+                .await
+                .is_err()
+        );
         for (action, required) in [
             (SourceAction::Review(id), read),
             (SourceAction::Unmanage(id), manage),
@@ -5214,6 +5263,19 @@ async fn host_lifecycle(scenario: HostScenario) {
             .status,
         SaveStatus::Prepared
     );
+    // A pending write hides both document handles and dependency metadata.
+    // The writer still needs its recovery handle after a reload.
+    let pending = host
+        .editor_context(caller, SourceAction::Reveal(stack))
+        .await
+        .unwrap();
+    assert!(pending.selection.is_none() && pending.inputs.is_empty());
+    assert_eq!(pending.pending_save, Some(operation));
+    assert!(
+        host.finish_input(caller, stack, claim.target.clone(), None)
+            .await
+            .is_err()
+    );
     let mut altered = draft(preview.review);
     altered.contents.push('!');
     assert!(
@@ -5235,12 +5297,13 @@ async fn host_lifecycle(scenario: HostScenario) {
             .bind(claim.id).execute(&pool).await.unwrap();
         assert!(host.settle_save(&claim, SaveStatus::Saved).await.is_err());
         assert!(host.save_permit(&claim).await.is_err());
-        let (documents, pending) = host
-            .editor_selection(caller, stack, linked().await.unwrap())
+        let context = host
+            .editor_context(caller, SourceAction::Reveal(stack))
             .await
             .unwrap();
-        assert!(documents.is_none());
-        assert_eq!(pending, Some(operation));
+        assert!(context.selection.is_none());
+        assert!(context.inputs.is_empty());
+        assert_eq!(context.pending_save, Some(operation));
         let request = host
             .recovery_request(caller, linked().await.unwrap(), stack, operation)
             .await
@@ -5349,16 +5412,22 @@ async fn host_lifecycle(scenario: HostScenario) {
         .unwrap();
         let generation = claim.target.link.as_ref().unwrap().generation;
         assert!(
-            host.editor_selection(caller, stack, previous)
+            host.finish_input(caller, stack, previous, None)
                 .await
                 .is_err()
         );
-        let (documents, pending) = host
-            .editor_selection(caller, stack, linked().await.unwrap())
+        let context = host
+            .editor_context(caller, SourceAction::Reveal(stack))
             .await
             .unwrap();
-        assert_eq!(documents.unwrap().compose_paths, ["next.yaml"]);
-        assert!(pending.is_none());
+        let (target, desired) = host
+            .authorized_selection(caller, SourceAction::Review(stack))
+            .await
+            .unwrap();
+        assert!(context.target == target);
+        assert_eq!(desired.compose_paths, ["next.yaml"]);
+        assert_eq!(context.selection.unwrap().compose_paths, ["next.yaml"]);
+        assert!(context.pending_save.is_none());
         sqlx::query("UPDATE hoststacklinks SET requiresreview=true WHERE generation=$1")
             .bind(generation)
             .execute(&pool)
@@ -5852,7 +5921,7 @@ async fn host_lifecycle(scenario: HostScenario) {
             // The new restriction takes effect before the permit. Even
             // an earlier authorized reader must reload the protected graph.
             assert!(
-                host.editor_selection(caller, stack, previous_target)
+                host.finish_input(caller, stack, previous_target, None)
                     .await
                     .is_err()
             );

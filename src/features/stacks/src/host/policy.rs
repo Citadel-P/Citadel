@@ -70,6 +70,7 @@ pub struct ObservationResult {
 pub struct DecisionReview {
     pub admission: Option<(MembershipAdmission, Capture)>,
     pub effects: Vec<String>,
+    pub binds: Vec<super::BindEvidence>,
     pub expires_at: Option<i64>,
     pub review: Option<Uuid>,
     pub members: Vec<String>,

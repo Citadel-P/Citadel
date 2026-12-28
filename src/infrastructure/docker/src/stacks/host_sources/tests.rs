@@ -88,6 +88,31 @@ fn discovery_never_follows_aliases_or_enumerates_data() {
 }
 
 #[test]
+fn execution_copy_preserves_private_inputs_but_drops_the_manual_mapping_proof() {
+    let (temp, root, spec) = fixture();
+    let project = temp.path().join("photos/deploy");
+    fs::write(
+        project.join("compose.yaml"),
+        "services: {web: {image: test}}",
+    )
+    .unwrap();
+    fs::write(project.join(".env"), "COLOR=blue").unwrap();
+    let mut source = root
+        .capture(&spec, None, &CancellationToken::new())
+        .unwrap();
+    source.verified_project_mapping = Some("manual".into());
+    let copy = source.execution_copy().unwrap();
+    assert!(copy.verified_project_mapping.is_none());
+    assert_eq!(
+        source.verified_project_mapping.take().as_deref(),
+        Some("manual")
+    );
+    assert!(copy == source);
+    source.selection.compose_paths.clear();
+    assert!(source.execution_copy().is_err());
+}
+
+#[test]
 fn capture_preserves_bytes_and_checks_optional_presence_and_tree_identity() {
     let (temp, root, spec) = fixture();
     let project = temp.path().join("photos");

@@ -170,8 +170,18 @@ type HostSelectionOptions = {
   hostPath?: string;
   initialPath?: string;
   onImport?: (selection: LinkReview['spec'], path?: string) => void;
-  linked?: { stackId: string; selection: HostSelection; revalidate: boolean };
-  onReview: (value: LinkReview | null) => void;
+  linked?: { stackId: string; selection: HostSelection; revalidate: boolean; onClose: (committed: boolean) => void };
+  onReview?: (value: LinkReview | null) => void;
+};
+
+// Keep the evidence submitted by the form and the details displayed to the
+// user together. Invalidating a review always discards both.
+type SelectionReview = {
+  approved: LinkReview;
+  files?: HostProjectFileView[];
+  binds?: HostBindView[];
+  suggestion?: string | null;
+  changedFiles?: string[];
 };
 
 function selectionState(
@@ -184,13 +194,12 @@ function selectionState(
     initialPath,
     browse: !!initialSelection && !initialPath,
     loaded: undefined as HostFilePreviewView | undefined,
-    reviewedProject: undefined as { files: HostProjectFileView[]; selection: HostSelection } | undefined,
+    review: undefined as SelectionReview | undefined,
     loadError: '',
     fileAccessDenied: false,
     occupied: undefined as LinkReview['spec'] | undefined,
     automatic: false,
     images: prior?.images,
-    changedFiles: [] as string[],
     rootId: prior?.rootId ?? roots[0] ?? '',
     projects: [] as HostProjectView[],
     incomplete: false,
@@ -202,9 +211,6 @@ function selectionState(
     mode: prior?.envMode ?? HostEnvironment.Default,
     env: prior?.envFilePaths.join('\n') ?? '',
     invocation: '',
-    suggestion: undefined as string | undefined,
-    binds: [] as HostBindView[],
-    ready: false,
     busy: false,
   };
 }
@@ -220,57 +226,58 @@ export function usePrivateSession() {
   return session.revision;
 }
 
-// Ignore late responses even when the next selection uses the same file name.
+// Cancel superseded reads even when the next selection uses the same file name.
 function useReviewLifetime(
   { platformId, onReview, linked }: HostSelectionOptions,
   state: SelectionState,
   patch: (changes: Partial<SelectionState>) => void,
 ) {
-  const { scope, ready } = state;
+  const { scope, review } = state;
   const changingLink = !!linked;
-  const revision = useRef(0);
+  const pending = useRef<AbortController | null>(null);
 
   useLayoutEffect(
     () => () => {
-      if (platformId) onReview(null);
-      revision.current++;
+      pending.current?.abort();
+      if (platformId) onReview?.(null);
     },
     [scope, platformId, onReview],
   );
   useEffect(() => {
     // Only changes to an already linked Stack use a timed review.
-    if (!changingLink || !ready) return;
+    if (!changingLink || !review) return;
     const timeout = window.setTimeout(
       () => {
-        revision.current++;
-        patch({ ready: false, binds: [] });
-        onReview(null);
+        patch({ review: undefined });
+        onReview?.(null);
       },
       5 * 60 * 1000,
     );
     return () => window.clearTimeout(timeout);
-  }, [changingLink, ready, onReview, scope, patch]);
+  }, [changingLink, review, onReview, scope, patch]);
   function invalidate() {
-    revision.current++;
-    patch({
-      busy: false,
-      ready: false,
-      binds: [],
-      reviewedProject: undefined,
-      suggestion: undefined,
-      occupied: undefined,
-    });
-    onReview(null);
-    const version = revision.current;
-    return () => version === revision.current;
+    pending.current?.abort();
+    pending.current = null;
+    patch({ busy: false, review: undefined, occupied: undefined });
+    onReview?.(null);
   }
-  return invalidate;
+  function startRead() {
+    invalidate();
+    pending.current = new AbortController();
+    patch({ busy: true });
+    return pending.current.signal;
+  }
+  function approve(approved: LinkReview, details?: Omit<SelectionReview, 'approved'>) {
+    patch({ review: { approved, ...details } });
+    onReview?.(approved);
+  }
+  return { invalidate, startRead, approve };
 }
 
 // Only the typed Compose path belongs to the Stack draft. The preview,
 // project overrides, approvals, image evidence and review stay in memory.
 export function useHostSelection(options: HostSelectionOptions) {
-  const { platformId, imageRoots, roots, canLoadFile = false, onReview, importProject, onImport, linked } = options;
+  const { platformId, imageRoots, roots, canLoadFile = false, importProject, onImport, linked } = options;
   const session = usePrivateSession();
   const scope = JSON.stringify([
     session,
@@ -287,12 +294,11 @@ export function useHostSelection(options: HostSelectionOptions) {
   const {
     browse,
     loaded,
-    reviewedProject,
+    review,
     loadError,
     occupied,
     automatic,
     images,
-    changedFiles,
     rootId,
     projects,
     incomplete,
@@ -304,11 +310,9 @@ export function useHostSelection(options: HostSelectionOptions) {
     mode,
     env,
     invocation,
-    suggestion,
-    binds,
-    ready,
     busy,
   } = state;
+  const { suggestion, binds, changedFiles = [] } = review ?? {};
   const fieldId = useId();
   const patch = useCallback(
     (changes: Partial<typeof state>) => {
@@ -328,7 +332,7 @@ export function useHostSelection(options: HostSelectionOptions) {
     label: value,
   }));
   const envPaths = mode === HostEnvironment.Explicit ? projectEnvPaths(invocation, env) : [];
-  const invalidate = useReviewLifetime(options, state, patch);
+  const { invalidate, startRead, approve } = useReviewLifetime(options, state, patch);
   function setProjectOptions(candidate?: HostProjectView) {
     patch({
       projectDirectory: candidate?.directory ?? '',
@@ -346,6 +350,10 @@ export function useHostSelection(options: HostSelectionOptions) {
     invalidate();
     const status = requestErrorStatus(reason);
     const fileAccessDenied = direct && (status === 401 || status === 403);
+    if (!linked && !canShowCachedResource(reason)) {
+      setProjectOptions();
+      patch({ projects: [], incomplete: false });
+    }
     patch({
       loaded: undefined,
       loadError: direct && status === 409 ? 'Load the Compose file again to review the current inputs.' : '',
@@ -364,7 +372,7 @@ export function useHostSelection(options: HostSelectionOptions) {
       setProjectOptions();
     // Typing the rest of a path has nothing left to revoke. Avoid rebuilding
     // the whole form a second time for each keystroke.
-    if (busy || loaded || ready || loadError || images || state.fileAccessDenied || state.initialPath) resetFile();
+    if (busy || loaded || review || loadError || images || state.fileAccessDenied || state.initialPath) resetFile();
   });
   useLayoutEffect(() => {
     if (previous.current.scope === scope && previous.current.filePath !== filePath)
@@ -373,11 +381,12 @@ export function useHostSelection(options: HostSelectionOptions) {
   }, [scope, filePath]);
   async function loadFile() {
     if (!direct || busy || !envPaths) return;
-    const isCurrent = invalidate();
-    patch({ automatic: false, loaded: undefined, loadError: '', busy: true });
+    const signal = startRead();
+    patch({ automatic: false, loaded: undefined, loadError: '' });
     try {
       const { data } = await loader.savePrivate({
         platformId,
+        params: { signal },
         data: {
           path: filePath,
           includeCompose: true,
@@ -392,17 +401,17 @@ export function useHostSelection(options: HostSelectionOptions) {
           envFilePaths: envPaths,
         },
       });
-      if (!isCurrent()) return;
+      if (signal.aborted) return;
       patch({ images: data.canRender ? images : undefined, loaded: data, rootId: data.selection.rootId });
     } catch (reason) {
-      if (!isCurrent()) return;
+      if (signal.aborted) return;
       const status = requestErrorStatus(reason);
       if (status === 401 || status === 403) {
         resetFile(reason);
         notifyRequestError(reason);
       } else patch({ loadError: requestErrorMessage(reason) });
     } finally {
-      if (isCurrent()) patch({ busy: false });
+      if (!signal.aborted) patch({ busy: false });
     }
   }
   const canLoad = !!filePath && !!envPaths && (mode !== HostEnvironment.Explicit || envPaths.length > 0);
@@ -418,9 +427,10 @@ export function useHostSelection(options: HostSelectionOptions) {
     setProjectOptions(candidate);
   }
   async function submit(preview: boolean) {
-    const isCurrent = invalidate();
-    if (preview && (!envPaths || imageError)) return;
+    if (busy || (preview && (!envPaths || imageError))) return;
     if (direct && !canReviewFile) return;
+    const signal = startRead();
+    if (!preview) patch({ projects: [], incomplete: false });
     const selection: LinkReview['spec'] =
       direct && loaded
         ? { ...loaded.selection, $type: 'Host', images }
@@ -440,35 +450,36 @@ export function useHostSelection(options: HostSelectionOptions) {
               .filter(Boolean),
             destroyBeforeDeploy: false,
           };
-    patch({ busy: true });
     try {
       if (importProject && preview) {
-        onReview({
+        approve({
           platformId,
           spec: selection,
           hostReviewId: '',
           fromFile: direct,
           automaticHostMembership: automatic && !!canUseImages,
         });
-        patch({ ready: true });
         return;
       }
       if (linked) {
-        const { data } = await relink.savePrivate({ stackId: linked.stackId, data: { selection } });
-        if (!isCurrent() || !data.reviewId) return;
-        onReview({ platformId, spec: selection, hostReviewId: data.reviewId });
-        patch({ changedFiles: data.changedFiles, binds: data.binds, ready: true });
+        const { data } = await relink.savePrivate({ stackId: linked.stackId, data: { selection }, params: { signal } });
+        if (signal.aborted || !data.reviewId) return;
+        approve(
+          { platformId, spec: selection, hostReviewId: data.reviewId },
+          { changedFiles: data.changedFiles, binds: data.binds },
+        );
         return;
       }
       const result = await request.savePrivate({
         platformId,
+        params: { signal },
         data: {
           rootId,
           selection: preview ? selection : undefined,
           ...(preview && canLoadFile && { includeCompose: true }),
         },
       });
-      if (!isCurrent()) return;
+      if (signal.aborted) return;
       if (preview && result.data.linkReviewId) {
         const files = result.data.files ?? [];
         if (direct && loaded && !matchesPreview(loaded.files, files)) {
@@ -478,23 +489,19 @@ export function useHostSelection(options: HostSelectionOptions) {
           });
           return;
         }
-        onReview({
-          platformId,
-          spec: selection,
-          hostReviewId: result.data.linkReviewId,
-          ...(direct ? { fromFile: true } : {}),
-        });
-        patch({
-          binds: result.data.binds ?? [],
-          reviewedProject: direct || !files.length ? undefined : { files, selection },
-          suggestion: result.data.suggestedName ?? undefined,
-          ready: true,
-        });
+        approve(
+          { platformId, spec: selection, hostReviewId: result.data.linkReviewId, ...(direct && { fromFile: true }) },
+          {
+            binds: result.data.binds,
+            files: direct || !files.length ? undefined : files,
+            suggestion: result.data.suggestedName,
+          },
+        );
       } else {
         patch({ projects: result.data.candidates, incomplete: result.data.incomplete });
       }
     } catch (error) {
-      if (!isCurrent() || linked) return;
+      if (signal.aborted || linked) return;
       if (!canShowCachedResource(error)) {
         resetFile(error);
         return notifyRequestError(error);
@@ -505,6 +512,7 @@ export function useHostSelection(options: HostSelectionOptions) {
         try {
           const { data } = await checkImport.savePrivate({
             platformId,
+            params: { signal },
             projectName: selection.projectName,
             data: {
               name: selection.projectName,
@@ -513,7 +521,7 @@ export function useHostSelection(options: HostSelectionOptions) {
               importKind: StackImportKind.ComposeProject,
             },
           });
-          if (!isCurrent()) return;
+          if (signal.aborted) return;
           if (
             data.previewFingerprint &&
             !data.issues.some((issue) => issue.severity === AdoptionIssueSeverity.Blocker)
@@ -522,15 +530,15 @@ export function useHostSelection(options: HostSelectionOptions) {
             return;
           }
         } catch (reason) {
-          if (isCurrent() && !canShowCachedResource(reason)) {
+          if (!signal.aborted && !canShowCachedResource(reason)) {
             resetFile(reason);
             return notifyRequestError(reason);
           }
         }
       }
-      if (isCurrent()) notifyRequestError(error);
+      if (!signal.aborted) notifyRequestError(error);
     } finally {
-      if (isCurrent()) patch({ busy: false });
+      if (!signal.aborted) patch({ busy: false });
     }
   }
 
@@ -826,10 +834,10 @@ export function useHostSelection(options: HostSelectionOptions) {
             {imageError}
           </p>
         )}
-        {reviewedProject && (
+        {review?.files && (
           <HostProjectFiles
-            files={reviewedProject.files}
-            source={{ platformId, selection: reviewedProject.selection, onDenied: resetFile }}
+            files={review.files}
+            source={{ platformId, selection: review.approved.spec, onDenied: resetFile }}
           />
         )}
         {!direct && <BindReview binds={binds} />}
@@ -882,14 +890,14 @@ export function useHostSelection(options: HostSelectionOptions) {
             Keep the selected files and review the containers in {occupied.projectName} before importing.
           </AlertMessage>
         )}
-        {ready && linked && (
+        {review && linked && (
           <p className="break-all text-sm">
             {changedFiles.length
               ? 'Differences from the linked version · ' + changedFiles.join(', ')
               : 'No file differences from the linked version.'}
           </p>
         )}
-        {ready && !direct && suggestion && suggestion !== projectName && !linked && !importProject && (
+        {!direct && suggestion && suggestion !== projectName && !linked && !importProject && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span>Compose suggests {suggestion}. Your explicit project name takes precedence.</span>
             <Button
@@ -904,7 +912,7 @@ export function useHostSelection(options: HostSelectionOptions) {
             </Button>
           </div>
         )}
-        {ready && !linked && !importProject && (
+        {review && !linked && !importProject && (
           <p role="status" className="text-sm font-medium text-status-success-foreground">
             Ready to link
           </p>
@@ -912,7 +920,18 @@ export function useHostSelection(options: HostSelectionOptions) {
       </div>
     );
   }
-  const review = defineField<StackInput>({
+  async function confirmSelection() {
+    if (!linked || !review || busy) return;
+    const { spec, hostReviewId } = review.approved;
+    patch({ busy: true });
+    try {
+      await relink.savePrivate({ stackId: linked.stackId, data: { selection: spec, reviewId: hostReviewId } });
+      linked.onClose(true);
+    } catch {
+      invalidate();
+    }
+  }
+  const reviewField = defineField<StackInput>({
     key: 'hostReviewId',
     ignoreFormDisabled: linked?.revalidate,
     label: linked ? 'Review changes' : importProject ? 'Import review' : 'Link review',
@@ -923,7 +942,10 @@ export function useHostSelection(options: HostSelectionOptions) {
     files,
     settings,
     imageOptions,
-    review: direct ? [] : [review],
+    approved: review?.approved,
+    busy,
+    confirmSelection,
+    review: direct ? [] : [reviewField],
     resetFile,
     fileAccessDenied: state.fileAccessDenied,
   };
@@ -933,7 +955,8 @@ export function HostSelectionField(options: HostSelectionOptions) {
   const [update, setUpdate] = useState<Partial<StackInput>>({});
   const fields = useHostSelection({ ...options, hostPath: update.hostPath ?? options.hostPath });
   if (!fields) return null;
-  return (
+  const { linked } = options;
+  const form = (
     <FormShell<StackInput>
       disabled={options.linked?.revalidate}
       mode="edit"
@@ -959,5 +982,26 @@ export function HostSelectionField(options: HostSelectionOptions) {
         }),
       }}
     />
+  );
+  if (!linked) return form;
+  return (
+    <fieldset disabled={fields.busy} className="space-y-3 rounded-md border p-3">
+      <legend className="px-1 text-sm font-medium">
+        {linked.revalidate ? 'Revalidate restored link' : 'Change monitored inputs'}
+      </legend>
+      <p className="text-sm">
+        Stack Read exposes approved services. Stack Logs and Terminal permissions allow those users to read logs or open
+        a shell. Review inherited permissions and finish editing first. Confirming closes any open draft.
+      </p>
+      {form}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={!fields.approved || fields.busy} onClick={() => void fields.confirmSelection()}>
+          Confirm selection
+        </Button>
+        <Button type="button" variant="outline" onClick={() => linked.onClose(false)}>
+          Cancel
+        </Button>
+      </div>
+    </fieldset>
   );
 }

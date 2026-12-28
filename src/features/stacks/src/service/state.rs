@@ -10,14 +10,10 @@ impl StackService {
         action: StackAction,
     ) -> Result<ContainerActionOutcome, StackError> {
         require_integration()?;
-        let (platform, selection) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::Forbidden)?;
-        let target = self
+        let (target, selection) = self
             .store
             .host_sources()?
-            .authorize_source(caller, platform, SourceAction::Control(stack))
+            .authorized_selection(caller, SourceAction::Control(stack))
             .await?;
         let permit = self.reserve_operation_capacity()?;
         let service = self.clone();

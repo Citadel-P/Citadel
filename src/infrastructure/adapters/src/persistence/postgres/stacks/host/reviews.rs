@@ -69,24 +69,60 @@ impl Review<'_> {
         let evidence =
             serde_json::to_string(&<[u8; 32]>::from(Sha256::digest(&*bytes))).map_err(storage)?;
         if review.is_none() {
-            sqlx::query("DELETE FROM hoststackreviews WHERE expiresat<=clock_timestamp()")
-                .execute(&mut **tx)
-                .await
-                .map_err(storage)?;
-            sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,generation,purpose,expiresat,sealedevidence)
-                 VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes', $7)")
-                .bind(id).bind(self.caller.actor.value()).bind(self.caller.credential).bind(self.target.platform).bind(link.generation)
-                .bind(self.purpose).bind(seal(self.key,&evidence).map_err(storage)?).execute(&mut **tx).await.map_err(storage)?;
+            self.issue(tx, id, &evidence).await?;
             return Ok(Some(id));
         }
+        self.consume(tx, id, &evidence).await?;
+        Ok(None)
+    }
+
+    /// Linked reviews share a lifetime and caller fence. Each operation
+    /// keeps its own evidence format. Open guards survive save previews.
+    pub(super) async fn issue(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+        evidence: &str,
+    ) -> Result<(), StackError> {
+        let link = self
+            .target
+            .link
+            .as_ref()
+            .ok_or(StackError::ProjectIdentityChanged)?;
+        sqlx::query("DELETE FROM hoststackreviews WHERE expiresat<=clock_timestamp()")
+            .execute(&mut **tx)
+            .await
+            .map_err(storage)?;
+        sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,generation,purpose,expiresat,sealedevidence)
+             VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes', $7)")
+            .bind(id).bind(self.caller.actor.value()).bind(self.caller.credential).bind(self.target.platform).bind(link.generation)
+            .bind(self.purpose).bind(seal(self.key,evidence).map_err(storage)?).execute(&mut **tx).await.map_err(storage)?;
+        Ok(())
+    }
+
+    pub(super) async fn consume(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+        evidence: &str,
+    ) -> Result<(), StackError> {
+        let link = self
+            .target
+            .link
+            .as_ref()
+            .ok_or(StackError::ProjectIdentityChanged)?;
         let stored:String=sqlx::query_scalar("DELETE FROM hoststackreviews WHERE id=$1 AND actorid=$2 AND credentialid=$3 AND platformid=$4
              AND generation=$5 AND purpose=$6 AND expiresat>clock_timestamp() RETURNING sealedevidence")
              .bind(id).bind(self.caller.actor.value()).bind(self.caller.credential).bind(self.target.platform).bind(link.generation)
-             .bind(self.purpose).fetch_optional(&mut **tx).await.map_err(storage)?.ok_or(StackError::ProjectIdentityChanged)?;
+             .bind(self.purpose).fetch_optional(&mut **tx).await.map_err(storage)?
+             .ok_or_else(|| match self.purpose {
+                 "Selection" | "Mapping" | "DataIdentity" => StackError::Conflict("Refresh the Host selection review.".into()),
+                 _ => StackError::ProjectIdentityChanged,
+             })?;
         if open(self.key, &stored).map_err(storage)? != evidence {
             return Err(StackError::ProjectIdentityChanged);
         }
-        Ok(None)
+        Ok(())
     }
 }
 
@@ -130,7 +166,7 @@ pub(super) async fn policy(
     caller: SourceCaller,
     mut target: Target,
     stack: Uuid,
-    source: Capture,
+    mut source: Capture,
     action: HostDecision,
     review: Option<Uuid>,
 ) -> Result<DecisionReview, StackError> {
@@ -361,23 +397,6 @@ pub(super) async fn policy(
                 service.pull_policy
             ));
         }
-        for bind in source.binds.iter().filter(|b| b.effective) {
-            effects.push(format!(
-                "{} · {} · {}{}",
-                bind.service,
-                bind.target,
-                if bind.read_only {
-                    "read only"
-                } else {
-                    "read/write"
-                },
-                if bind.creates_host_path() {
-                    " · directory creation possible"
-                } else {
-                    ""
-                }
-            ));
-        }
         for network in model.networks.keys() {
             effects.push(format!("Network · {network}"));
         }
@@ -412,6 +431,11 @@ pub(super) async fn policy(
     } else {
         None
     };
+    let binds = if pending.is_some() {
+        std::mem::take(&mut source.binds)
+    } else {
+        Vec::new()
+    };
     let admission = if pending.is_none()
         && matches!(action, HostDecision::Admit | HostDecision::AdmitRelease(_))
     {
@@ -433,6 +457,7 @@ pub(super) async fn policy(
     tx.commit().await.map_err(storage)?;
     Ok(DecisionReview {
         admission,
+        binds,
         effects,
         expires_at,
         review: pending,

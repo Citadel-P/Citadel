@@ -475,6 +475,10 @@ pub(super) fn stack_error(error: StackError) -> ApiError {
             crate::api::request_validation::validation_error(message)
         }
         StackError::NotFound => ApiError::NotFound,
+        StackError::NameConflict => ApiError::TypedConflict {
+            problem_type: "stack_name_conflict",
+            message: error.to_string(),
+        },
         StackError::Forbidden => ApiError::Forbidden,
         StackError::LicenseRequired(capability) => ApiError::LicenseRequired(capability),
         StackError::ProjectInUse

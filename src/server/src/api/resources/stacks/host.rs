@@ -403,6 +403,7 @@ pub struct HostLiteralInput {
 #[serde(rename_all = "camelCase")]
 pub struct HostPolicyReviewView {
     pub effects: Vec<String>,
+    pub binds: Vec<HostBindView>,
     pub expires_at: Option<i64>,
     pub review_id: Option<Uuid>,
     pub members: Vec<String>,
@@ -452,16 +453,29 @@ impl From<citadel_stacks::host::SaveReview> for HostSaveView {
     }
 }
 
-#[derive(Default, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct HostPreviewInput {
-    pub history: Option<bool>,
-    pub documents: Option<bool>,
-    pub operation_id: Option<Uuid>,
-    pub rollback_release_id: Option<Uuid>,
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "$type", deny_unknown_fields)]
+pub enum HostPreviewInput {
+    Comparison {},
+    Documents {},
+    History {},
+    Deployment {
+        #[serde(rename = "operationId")]
+        operation_id: Uuid,
+        #[serde(rename = "rollbackReleaseId")]
+        rollback_release_id: Option<Uuid>,
+    },
     /// Look up the exact submitted command without preparing or dispatching it.
-    pub status_review_id: Option<Uuid>,
+    Status {
+        #[serde(rename = "operationId")]
+        operation_id: Uuid,
+        #[serde(rename = "reviewId")]
+        review_id: Uuid,
+        #[serde(rename = "rollbackReleaseId")]
+        rollback_release_id: Option<Uuid>,
+    },
 }
+
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostDeploymentPreview {
@@ -469,6 +483,7 @@ pub struct HostDeploymentPreview {
     pub operation_id: Uuid,
     pub review_id: Option<Uuid>,
     pub changes: Vec<String>,
+    pub binds: Vec<HostBindView>,
     pub outcome: Option<String>,
 }
 #[derive(Serialize, ToSchema)]
@@ -512,7 +527,7 @@ pub struct HostDocumentView {
     pub path: String,
 }
 #[derive(Serialize, ToSchema)]
-#[serde(untagged)]
+#[serde(tag = "$type")]
 pub enum HostPreview {
     History {
         attempts: Vec<HostAttemptView>,
@@ -525,6 +540,40 @@ pub enum HostPreview {
     },
     Comparison(Box<HostComparisonView>),
     Deployment(HostDeploymentPreview),
+}
+
+impl From<citadel_stacks::host::Comparison> for HostPreview {
+    fn from(comparison: citadel_stacks::host::Comparison) -> Self {
+        Self::Comparison(Box::new(HostComparisonView {
+            inputs: comparison.inputs.into_iter().map(Into::into).collect(),
+            summary: comparison.summary,
+            file_ids: comparison.files,
+            selection: comparison.selection.into(),
+            changed_files: comparison.changed,
+            bind_changes: comparison.bind_changes,
+            bind_sources_changed: comparison.bind_sources_changed,
+            binds: effective_binds(comparison.binds),
+            selection_changed: comparison.selection_changed,
+            requires_review: comparison.requires_review,
+            cli: comparison.cli,
+            compose_version: comparison.compose_version,
+            automatic_membership: comparison.automatic,
+            deployment_authorized: comparison.deployment,
+        }))
+    }
+}
+
+impl From<citadel_stacks::host::DeployReview> for HostPreview {
+    fn from(result: citadel_stacks::host::DeployReview) -> Self {
+        Self::Deployment(HostDeploymentPreview {
+            expires_at: result.expires_at,
+            operation_id: result.operation,
+            review_id: result.review,
+            changes: result.changes,
+            binds: effective_binds(result.binds),
+            outcome: result.outcome,
+        })
+    }
 }
 
 #[derive(Deserialize, ToSchema)]

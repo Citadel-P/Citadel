@@ -20,6 +20,7 @@ const reader = {
   metadataOnly: false,
 };
 const retryRoots = vi.hoisted(() => vi.fn());
+const discoverRoots = vi.hoisted(() => vi.fn());
 const savePrivate = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/hooks', async (importOriginal) => ({
@@ -42,7 +43,12 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
       platformId?: string;
       query?: { TargetResourceType?: string };
     } = {},
+    options?: { enabled?: boolean },
   ) => {
+    if (key === 'getHostStackRoots') {
+      if (options?.enabled === false) return {};
+      discoverRoots(params.platformId);
+    }
     if (key.startsWith('getStack') && !params?.stackId) return { data: undefined };
     if (params.stackId === 'shared' && key === 'getStackFiles') {
       return live.loading
@@ -979,7 +985,7 @@ it('clears only the saved path if file access is denied by the Host API before d
   }
 });
 
-it('retires a rejected link review on conflict and keeps the path for a fresh load', async () => {
+it('keeps the review for a name conflict but retires it when the project changes', async () => {
   reader.emptyRoots = true;
   const selection = {
     rootId: 'project-019f0000000070008000000000000011',
@@ -996,6 +1002,7 @@ it('retires a rejected link review on conflict and keeps the path for a fresh lo
     .mockReset()
     .mockResolvedValueOnce({ data: { selection, services: ['web'], files, needsName: false, canRender: true } })
     .mockResolvedValueOnce({ data: { linkReviewId: 'old', candidates: [], incomplete: false, binds: [], files } })
+    .mockRejectedValueOnce({ status: 409, error: { type: 'stack_name_conflict', detail: 'Name already in use.' } })
     .mockRejectedValueOnce({ status: 409, error: { detail: 'The project changed.' } });
   try {
     const { user, path } = await openHostFileForm();
@@ -1005,7 +1012,13 @@ it('retires a rejected link review on conflict and keeps the path for a fresh lo
     await user.click(await screen.findByRole('button', { name: 'Review selection' }));
     await screen.findByText('Ready to link');
     await user.click(screen.getAllByRole('button', { name: 'Link Stack' })[0]);
+    expect(savePrivate).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('Ready to link')).toBeVisible();
+    expect(screen.getByLabelText('Compose editor')).toHaveValue('services: {}');
+    fireEvent.change(screen.getByPlaceholderText('stack-name'), { target: { value: 'family' } });
+    await user.click(screen.getAllByRole('button', { name: 'Link Stack' })[0]);
     await screen.findByText('Load the Compose file again to review the current inputs.');
+    expect(savePrivate.mock.calls[3][0].data).toMatchObject({ name: 'family', hostReviewId: 'old' });
     expect(screen.queryByText('Ready to link')).toBeNull();
     expect(screen.queryByLabelText('Compose editor')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Link Stack' })[0]).toBeDisabled();
@@ -1016,7 +1029,7 @@ it('retires a rejected link review on conflict and keeps the path for a fresh lo
   }
 });
 
-it('ignores a late file response after the path changes and changes back', async () => {
+it('aborts a superseded file read and ignores a late response even if the path changes back', async () => {
   reader.emptyRoots = true;
   let finish!: () => void;
   const promise = new Promise<void>((resolve) => {
@@ -1030,7 +1043,10 @@ it('ignores a late file response after the path changes and changes back', async
     fireEvent.change(path, { target: { value: '/opt/photos/compose.yaml' } });
     await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
     expect(savePrivate).toHaveBeenCalledOnce();
+    const { signal } = savePrivate.mock.calls[0][0].params;
+    expect(signal.aborted).toBe(false);
     fireEvent.change(path, { target: { value: '/opt/music/compose.yaml' } });
+    expect(signal.aborted).toBe(true);
     fireEvent.change(path, { target: { value: '/opt/photos/compose.yaml' } });
     await act(async () => finish());
     expect(screen.queryByLabelText('Compose editor')).toBeNull();
@@ -1085,6 +1101,7 @@ it('keeps the preview and review open past five minutes and links only the revie
     });
     expect(savePrivate).toHaveBeenCalledWith({
       platformId: '019f0000-0000-7000-8000-000000000011',
+      params: { signal: expect.any(AbortSignal) },
       data: expect.objectContaining({ path, envMode: 'Default' }),
     });
     expect(screen.getByText('web')).toBeVisible();
@@ -1294,7 +1311,11 @@ it('discards late Host import comparisons and cancels confirmation when access c
   };
   await compare();
   expect(savePrivate).toHaveBeenCalledOnce();
+  const { signal } = savePrivate.mock.calls[0][0].params;
+  expect(signal.aborted).toBe(false);
+  expect(screen.getAllByRole('button', { name: 'Import Project' })[0]).toBeDisabled();
   await user.type(screen.getByLabelText('Working directory'), '.');
+  expect(signal.aborted).toBe(true);
   await act(async () => finish());
   expect(screen.queryByText('Source comparison')).toBeNull();
 
@@ -1311,6 +1332,30 @@ it('discards late Host import comparisons and cancels confirmation when access c
   } finally {
     reader.rootErrorStatus = 0;
   }
+});
+
+it('discards shared projects and their selected inputs when discovery is denied', async () => {
+  savePrivate
+    .mockReset()
+    .mockResolvedValueOnce({
+      data: { candidates: [{ directory: 'private-photos', files: ['compose.yaml'] }], incomplete: false },
+    })
+    .mockRejectedValueOnce({ status: 403 });
+  const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+  await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+  await user.click(screen.getByRole('option', { name: /Host files/ }));
+  const discover = screen.getByRole('button', { name: 'Find projects' });
+  await user.click(discover);
+  await user.click(await screen.findByRole('button', { name: /private-photos/ }));
+  expect(screen.getByLabelText('Project directory')).toHaveValue('private-photos');
+  await user.click(discover);
+  await waitFor(() => expect(screen.getByLabelText('Project directory')).toHaveValue(''));
+  expect(screen.queryByRole('button', { name: /private-photos/ })).toBeNull();
+  expect(screen.getByLabelText(/Compose files in order/)).toHaveValue('');
+  expect(screen.getByLabelText('Compose project name')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Review selection' })).toBeDisabled();
 });
 
 it('explains where shared roots are configured when an operator has no eligible directories', async () => {
@@ -1406,12 +1451,18 @@ it('shows why Host files are disabled for Swarm', async () => {
   expect(option).toHaveAttribute('aria-disabled', 'true');
 });
 
-it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', async (status) => {
+it.each([409, 403])('discovers Host directories only after selecting Host files (HTTP %i)', async (status) => {
   reader.rootErrorStatus = status;
+  discoverRoots.mockClear();
   try {
     const { user } = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
     await user.click(screen.getByRole('combobox', { name: 'Platform' }));
     await user.click(screen.getByRole('option', { name: /Local Docker/ }));
+    expect(discoverRoots).not.toHaveBeenCalled();
+    expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
+    await user.click(screen.getByRole('option', { name: /Host files/ }));
+    expect(discoverRoots).toHaveBeenCalledWith('019f0000-0000-7000-8000-000000000011');
     if (status === 409) {
       expect(screen.getByText('Check the Local Docker socket.')).toBeVisible();
       const retry = screen.getByRole('button', { name: 'Retry Host discovery' });
@@ -1422,11 +1473,6 @@ it.each([409, 403])('only shows authorized Host discovery errors (HTTP %i)', asy
     } else {
       expect(screen.queryByRole('button', { name: 'Retry Host discovery' })).not.toBeInTheDocument();
       expect(screen.queryByText('Host sources unavailable')).not.toBeInTheDocument();
-      expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
-    }
-    await user.click(screen.getByRole('combobox', { name: 'Stack Source' }));
-    await user.click(screen.getByRole('option', { name: /Host files/ }));
-    if (status === 403) {
       expect(screen.getByText('Insufficient permissions')).toBeVisible();
       expect(screen.queryByText('Check the Local Docker socket.')).not.toBeInTheDocument();
       expect(screen.queryByLabelText('Parent directory on the Docker host')).not.toBeInTheDocument();

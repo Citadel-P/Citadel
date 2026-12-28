@@ -174,30 +174,6 @@ pub(super) async fn live_sources(
     Ok(paths)
 }
 
-pub(super) async fn vacant(
-    sender: &mut Sender,
-    version: ApiVersion,
-    project: &str,
-) -> Result<bool, DockerError> {
-    let filters =
-        serde_json::json!({"label":[format!("com.docker.compose.project={project}")]}).to_string();
-    let filters = urlencoding::encode(&filters);
-    let containers: Vec<models::ContainerSummary> = get(
-        sender,
-        &format!("/v{version}/containers/json?all=true&filters={filters}"),
-    )
-    .await?;
-    let networks: Vec<models::Network> =
-        get(sender, &format!("/v{version}/networks?filters={filters}")).await?;
-    let volumes: models::VolumeListResponse =
-        get(sender, &format!("/v{version}/volumes?filters={filters}")).await?;
-    if volumes.warnings.is_some_and(|v| !v.is_empty()) {
-        return Err(rejected());
-    }
-    let volumes = volumes.volumes.ok_or_else(rejected)?;
-    Ok(containers.is_empty() && networks.is_empty() && volumes.is_empty())
-}
-
 pub(super) async fn exchange(
     path: &Path,
     expected: &str,
@@ -219,20 +195,11 @@ pub(super) async fn exchange(
         let version = super::super::compatible_version(&daemon)?;
         let root = info(&mut sender, version, expected).await?;
         let live = live_sources(&mut sender, version, None).await?;
-        let mut inspection = None;
-        let empty = if let Some(name) = project {
-            let empty = vacant(&mut sender, version, name).await?;
-            if inspect {
-                inspection =
-                    Some(super::project::inspect(&mut sender, version, name, effects).await?);
-            }
-            if info(&mut sender, version, expected).await? != root {
-                return Err(rejected());
-            }
-            empty
-        } else {
-            true
-        };
+        let (inspection, empty) =
+            super::project::inventory(&mut sender, version, project, inspect, effects).await?;
+        if project.is_some() && info(&mut sender, version, expected).await? != root {
+            return Err(rejected());
+        }
         let responder = writer.get().ok_or_else(rejected)?.clone();
         if object(path).map_err(DockerError::ProtocolIo)? != socket
             || verify(responder.pid).map_err(DockerError::ProtocolIo)? != responder

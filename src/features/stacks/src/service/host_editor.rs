@@ -41,23 +41,20 @@ impl StackService {
         candidate: Option<String>,
     ) -> Result<(Target, EditedFile), StackError> {
         require_integration()?;
-        let (platform, selection) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::NotFound)?;
         let store = self.store.host_sources()?;
         let action = if candidate.is_some() {
             SourceAction::Save(stack)
         } else {
             SourceAction::Reveal(stack)
         };
-        let target = store.authorize_source(caller, platform, action).await?;
-        let (approved, pending) = store
-            .editor_selection(caller, stack, target.clone())
-            .await?;
-        if approved.as_ref() != Some(&selection) || pending.is_some() {
+        let context = store.editor_context(caller, action).await?;
+        if context.pending_save.is_some() {
             return Err(StackError::ProjectIdentityChanged);
         }
+        let selection = context
+            .selection
+            .ok_or(StackError::ProjectIdentityChanged)?;
+        let target = context.target;
         if candidate.is_some() {
             self.check_host_receipts(stack, &target).await?;
         }
@@ -81,7 +78,11 @@ impl StackService {
             .host_sources()?
             .edit(&target, request, self.shutdown.child_token())
             .await;
-        if store.authorize_source(caller, platform, action).await? != target {
+        if store
+            .authorize_source(caller, target.platform, action)
+            .await?
+            != target
+        {
             return Err(StackError::ProjectIdentityChanged);
         }
         let edit = result?;
@@ -104,50 +105,65 @@ impl StackService {
         require_integration()?;
         input.validate()?;
         let store = self.store.host_sources()?;
-        let action = match (stack, &selection) {
-            (Some(id), None) => SourceAction::Reveal(id),
-            (None, Some(spec)) if caller.administrator => spec.selection_action(SourceAction::Link),
+        let (target, selection) = match (stack, selection) {
+            (Some(id), None) => {
+                let context = store
+                    .editor_context(caller, SourceAction::Reveal(id))
+                    .await?;
+                if context.target.platform != platform || context.pending_save.is_some() {
+                    return Err(StackError::ProjectIdentityChanged);
+                }
+                if !input.matches(&context.inputs) {
+                    return Err(StackError::Forbidden);
+                }
+                (
+                    context.target,
+                    context
+                        .selection
+                        .ok_or(StackError::ProjectIdentityChanged)?,
+                )
+            }
+            (None, Some(spec)) if caller.administrator => {
+                let action = spec.selection_action(SourceAction::Link);
+                (
+                    store.authorize_source(caller, platform, action).await?,
+                    spec,
+                )
+            }
             _ => return Err(StackError::Forbidden),
-        };
-        let target = store.authorize_source(caller, platform, action).await?;
-        let selection = if let Some(id) = stack {
-            let (approved, pending) = store.editor_selection(caller, id, target.clone()).await?;
-            if pending.is_some() {
-                return Err(StackError::ProjectIdentityChanged);
-            }
-            let files = store
-                .editor_inputs(caller, id, target.clone(), None)
-                .await?;
-            if !input.matches(&files) {
-                return Err(StackError::Forbidden);
-            }
-            approved.ok_or(StackError::ProjectIdentityChanged)?
-        } else {
-            selection.ok_or(StackError::Forbidden)?
         };
         selection.validate()?;
         let result = self
             .runtime
             .host_sources()?
             .read_input(&target, &selection, &input, self.shutdown.child_token())
-            .await;
-        if store.authorize_source(caller, platform, action).await? != target {
-            return Err(StackError::ProjectIdentityChanged);
-        }
-        let mut file = result?;
-        if file.path != input.path
-            || file.role != input.role
-            || file
-                .contents
-                .as_ref()
-                .is_none_or(|text| text.len() > 2 * 1024 * 1024 || text.contains('\0'))
-        {
-            return Err(StackError::ProjectIdentityChanged);
-        }
+            .await
+            .and_then(|file| {
+                if file.path != input.path
+                    || file.role != input.role
+                    || file
+                        .contents
+                        .as_ref()
+                        .is_none_or(|text| text.len() > 2 * 1024 * 1024 || text.contains('\0'))
+                {
+                    return Err(StackError::ProjectIdentityChanged);
+                }
+                Ok(file)
+            });
+        // Recheck even before exposing executor diagnostics. Only a validated
+        // reply from the current approved graph can record a successful view.
         if let Some(id) = stack {
-            store.editor_inputs(caller, id, target, Some(input)).await?;
+            store
+                .finish_input(caller, id, target, result.is_ok().then_some(input))
+                .await?;
+        } else {
+            let action = selection.selection_action(SourceAction::Link);
+            if store.authorize_source(caller, platform, action).await? != target {
+                return Err(StackError::ProjectIdentityChanged);
+            }
         }
-        file.contents
+        result?
+            .contents
             .take()
             .ok_or(StackError::ProjectIdentityChanged)
     }
@@ -158,37 +174,24 @@ impl StackService {
         stack: Uuid,
     ) -> Result<(Vec<(Uuid, String)>, Vec<ProjectFile>, Option<Uuid>), StackError> {
         require_integration()?;
-        let (platform, _) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::NotFound)?;
-        let target = self
+        let context = self
             .store
             .host_sources()?
-            .authorize_source(caller, platform, SourceAction::Reveal(stack))
+            .editor_context(caller, SourceAction::Reveal(stack))
             .await?;
-        let (selection, pending) = self
-            .store
-            .host_sources()?
-            .editor_selection(caller, stack, target.clone())
-            .await?;
-        let inputs = if selection.is_some() && pending.is_none() {
-            self.store
-                .host_sources()?
-                .editor_inputs(caller, stack, target.clone(), None)
-                .await?
-        } else {
-            vec![]
-        };
-        let link = target.link.ok_or(StackError::ProjectIdentityChanged)?;
+        let link = context
+            .target
+            .link
+            .ok_or(StackError::ProjectIdentityChanged)?;
         Ok((
-            selection
+            context
+                .selection
                 .into_iter()
                 .flat_map(|selection| selection.compose_paths)
                 .map(|path| (link.file_id(&path), path))
                 .collect(),
-            inputs,
-            pending,
+            context.inputs,
+            context.pending_save,
         ))
     }
 
@@ -225,13 +228,9 @@ impl StackService {
         review: Option<Uuid>,
     ) -> Result<SaveReview, StackError> {
         require_integration()?;
-        let (platform, _) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::Forbidden)?;
         let store = self.store.host_sources()?;
-        let target = store
-            .authorize_source(caller, platform, SourceAction::Save(stack))
+        let (target, _) = store
+            .authorized_selection(caller, SourceAction::Save(stack))
             .await?;
         let request = store
             .recovery_request(caller, target.clone(), stack, operation)

@@ -16,7 +16,7 @@ turnover_race() (
     old=$(member)
     sed -i "s/REV: .*/REV: r$(uuid)/" compose.yaml
     op=$(uuid)
-    post "$src/review" "{\"operationId\":\"$op\"}"
+    deployment_review 200 "$op"
     handle=$(jq -er .reviewId /run/body)
     payload=$(jq -cn --arg s "$stack" --arg h "$handle" --arg op "$op" '{id:$s,host:{operationId:$op,reviewId:$h,acknowledge:true}}')
     psql -v ON_ERROR_STOP=1 >/dev/null <<'SQL'

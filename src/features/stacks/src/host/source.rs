@@ -51,7 +51,7 @@ pub struct DirectoryPage {
 
 /// Only structural metadata and a private comparison fingerprint survive the
 /// offline render. The plaintext model exists solely inside the executor.
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HostModel {
     /// Engine resource names are resolved by the pinned plugin.
     #[serde(default)]
@@ -78,7 +78,7 @@ pub struct HostModel {
     pub cli: String,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetworkDefinition {
     pub key: String,
     pub internal: bool,
@@ -86,7 +86,7 @@ pub struct NetworkDefinition {
     pub ipv6: bool,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HostService {
     /// Private projection of security-related service settings for masked comparisons.
     #[serde(default)]
@@ -217,7 +217,28 @@ pub struct Capture {
     pub inputs: Vec<Input>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+impl Capture {
+    /// Keep the claim for settlement. The executor receives its own inputs,
+    /// never the transient mapping proof from a manual review.
+    pub fn execution_copy(&self) -> Result<Self, StackError> {
+        self.selection
+            .validate()
+            .map_err(|_| StackError::ProjectIdentityChanged)?;
+        Ok(Self {
+            private_inputs: self.private_inputs.clone(),
+            project: self.project.clone(),
+            model: self.model.clone(),
+            binds: self.binds.clone(),
+            verified_project_mapping: None,
+            tree: self.tree.clone(),
+            mapping: self.mapping.clone(),
+            selection: self.selection.clone(),
+            inputs: self.inputs.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Input {
     pub optional: bool,
     pub role: String,
@@ -515,25 +536,7 @@ pub trait HostRuntime: Send + Sync {
         &'a self,
         target: &'a Target,
         cancel: CancellationToken,
-    ) -> SourceResult<'a, Vec<super::HostRoot>> {
-        Box::pin(async move {
-            Ok(self
-                .roots(target, cancel)
-                .await?
-                .into_iter()
-                .map(|id| super::HostRoot {
-                    id,
-                    can_render: false,
-                    writable: false,
-                })
-                .collect())
-        })
-    }
-    fn roots<'a>(
-        &'a self,
-        target: &'a Target,
-        cancel: CancellationToken,
-    ) -> SourceResult<'a, Vec<String>>;
+    ) -> SourceResult<'a, Vec<super::HostRoot>>;
     fn discover<'a>(
         &'a self,
         target: &'a Target,
@@ -550,75 +553,63 @@ pub trait HostRuntime: Send + Sync {
 }
 
 pub trait HostRepository: Send + Sync {
-    fn editor_inputs(
+    /// Read the desired selection and the authorized execution target under
+    /// the same link lock. A release snapshot can name a different selection.
+    fn authorized_selection(
         &self,
-        _caller: SourceCaller,
-        _stack: Uuid,
-        _target: Target,
-        _viewed: Option<super::ProjectInput>,
-    ) -> SourceResult<'_, Vec<super::ProjectFile>> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        action: SourceAction,
+    ) -> SourceResult<'_, (Target, HostSpec)>;
+    /// One authorized snapshot of the approved files and any visible save receipt.
+    fn editor_context(
+        &self,
+        caller: SourceCaller,
+        action: SourceAction,
+    ) -> SourceResult<'_, super::EditorContext>;
+    /// Always recheck the read target, auditing only a successful input read.
+    fn finish_input(
+        &self,
+        caller: SourceCaller,
+        stack: Uuid,
+        target: Target,
+        viewed: Option<super::ProjectInput>,
+    ) -> SourceResult<'_, ()>;
     fn stage_project(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _directory: super::HostDirectory,
-    ) -> SourceResult<'_, ()> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        directory: super::HostDirectory,
+    ) -> SourceResult<'_, ()>;
     fn claim_control(
         &self,
-        _caller: SourceCaller,
-        _stack: Uuid,
-        _target: Target,
-        _action: crate::StackAction,
-        _boot: Uuid,
-    ) -> SourceResult<'_, super::ControlClaim> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        stack: Uuid,
+        target: Target,
+        action: crate::StackAction,
+        boot: Uuid,
+    ) -> SourceResult<'_, super::ControlClaim>;
     fn permit_control<'a>(
         &'a self,
-        _claim: &'a super::ControlClaim,
-        _index: usize,
-    ) -> SourceResult<'a, super::ControlPermit> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        claim: &'a super::ControlClaim,
+        index: usize,
+    ) -> SourceResult<'a, super::ControlPermit>;
     fn finish_control<'a>(
         &'a self,
-        _claim: &'a super::ControlClaim,
-        _completed: usize,
-        _uncertain: bool,
-    ) -> SourceResult<'a, ()> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
-    /// Read the authorized document set and any recoverable save together.
-    /// A restored link can expose a recovery handle without an editable selection.
-    fn editor_selection(
-        &self,
-        _caller: SourceCaller,
-        _stack: Uuid,
-        _target: Target,
-    ) -> SourceResult<'_, (Option<HostSpec>, Option<Uuid>)> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
-    fn receipts(&self, _generation: Uuid) -> SourceResult<'_, Vec<super::DisplacedReceipt>> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
-    fn changed_receipt(&self, _generation: Uuid, _claim: Uuid) -> SourceResult<'_, ()> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        claim: &'a super::ControlClaim,
+        completed: usize,
+        uncertain: bool,
+    ) -> SourceResult<'a, ()>;
+    fn receipts(&self, generation: Uuid) -> SourceResult<'_, Vec<super::DisplacedReceipt>>;
+    fn changed_receipt(&self, generation: Uuid, claim: Uuid) -> SourceResult<'_, ()>;
     fn recover_attempt(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _attempt: Uuid,
-        _project: HostProject,
-        _review: Option<Uuid>,
-    ) -> SourceResult<'_, Option<Uuid>> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        attempt: Uuid,
+        project: HostProject,
+        review: Option<Uuid>,
+    ) -> SourceResult<'_, Option<Uuid>>;
     fn attempts(
         &self,
         caller: SourceCaller,
@@ -633,29 +624,23 @@ pub trait HostRepository: Send + Sync {
     ) -> SourceResult<'_, Capture>;
     fn deployment_status(
         &self,
-        _caller: SourceCaller,
-        _request: super::DeployRequest,
-    ) -> SourceResult<'_, Option<super::DeployReview>> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        request: super::DeployRequest,
+    ) -> SourceResult<'_, Option<super::DeployReview>>;
     fn snapshot(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _release: Uuid,
-    ) -> SourceResult<'_, Capture> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        release: Uuid,
+    ) -> SourceResult<'_, Capture>;
     fn deploy(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _request: super::DeployRequest,
-        _source: Capture,
-    ) -> SourceResult<'_, super::Deployment> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        request: super::DeployRequest,
+        source: Capture,
+    ) -> SourceResult<'_, super::Deployment>;
     /// Authorize a provider read after executor admission. This does not
     /// issue a permit or move the dispatch fence.
     fn check_deployment_claim<'a>(
@@ -664,99 +649,77 @@ pub trait HostRepository: Send + Sync {
     ) -> SourceResult<'a, ()>;
     fn deploy_permit<'a>(
         &'a self,
-        _claim: &'a super::DeploymentClaim,
-    ) -> SourceResult<'a, super::DeployPermit> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        claim: &'a super::DeploymentClaim,
+    ) -> SourceResult<'a, super::DeployPermit>;
     fn settle_deployment<'a>(
         &'a self,
-        _claim: &'a super::DeploymentClaim,
-        _result: super::DeploymentResult,
-    ) -> SourceResult<'a, super::DeployReview> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        claim: &'a super::DeploymentClaim,
+        result: super::DeploymentResult,
+    ) -> SourceResult<'a, super::DeployReview>;
     fn recovery_request(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _operation: Uuid,
-    ) -> SourceResult<'_, super::RecoveryRequest> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        operation: Uuid,
+    ) -> SourceResult<'_, super::RecoveryRequest>;
     fn resolve_save(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _operation: Uuid,
-        _review: Option<Uuid>,
-        _observation: super::RecoveryObservation,
-    ) -> SourceResult<'_, super::SaveReview> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        operation: Uuid,
+        review: Option<Uuid>,
+        observation: super::RecoveryObservation,
+    ) -> SourceResult<'_, super::SaveReview>;
     fn open_file(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _file: Uuid,
-        _original: super::HostFile,
-    ) -> SourceResult<'_, super::FileView> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        file: Uuid,
+        original: super::HostFile,
+    ) -> SourceResult<'_, super::FileView>;
     fn save_status<'a>(
         &'a self,
-        _caller: SourceCaller,
-        _stack: Uuid,
-        _op: Uuid,
-        _payload: Option<&'a super::SaveFile>,
-    ) -> SourceResult<'a, Option<super::SaveReview>> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        stack: Uuid,
+        op: Uuid,
+        payload: Option<&'a super::SaveFile>,
+    ) -> SourceResult<'a, Option<super::SaveReview>>;
     fn save_file(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _payload: super::SaveFile,
-        _edit: super::EditedFile,
-    ) -> SourceResult<'_, super::SaveResult> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        payload: super::SaveFile,
+        edit: super::EditedFile,
+    ) -> SourceResult<'_, super::SaveResult>;
     fn save_permit<'a>(
         &'a self,
-        _claim: &'a super::SaveClaim,
-    ) -> SourceResult<'a, super::SavePermit> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        claim: &'a super::SaveClaim,
+    ) -> SourceResult<'a, super::SavePermit>;
     fn settle_save<'a>(
         &'a self,
-        _claim: &'a super::SaveClaim,
-        _status: super::SaveStatus,
-    ) -> SourceResult<'a, ()> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        claim: &'a super::SaveClaim,
+        status: super::SaveStatus,
+    ) -> SourceResult<'a, ()>;
     fn policy(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _source: Capture,
-        _action: super::HostDecision,
-        _review: Option<Uuid>,
-    ) -> SourceResult<'_, super::DecisionReview> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        source: Capture,
+        action: super::HostDecision,
+        review: Option<Uuid>,
+    ) -> SourceResult<'_, super::DecisionReview>;
     fn activate_import(
         &self,
-        _caller: SourceCaller,
-        _target: Target,
-        _stack: Uuid,
-        _source: Capture,
-    ) -> SourceResult<'_, ()> {
-        Box::pin(async { Err(StackError::Forbidden) })
-    }
+        caller: SourceCaller,
+        target: Target,
+        stack: Uuid,
+        source: Capture,
+    ) -> SourceResult<'_, ()>;
     fn next_observation(&self) -> SourceResult<'_, Option<Observation>>;
     fn activate_members(
         &self,

@@ -48,7 +48,8 @@ select **Host files**.
    Below the preview, select **Allow mounts and review** to confirm the
    listed access for this Stack. For a project without mounts, select
    **Review selection**. Changing the registry or builds requires a new review.
-5. Select **Link Stack** when ready. If the project already
+5. Select **Link Stack** when ready. If the Stack name is taken, change
+   **Name** and try again. Your review stays valid. If the project already
    has containers, use **Import Stack** and review the existing members.
    Load again if your sign-in credential changes, you edit a project file
    or an optional file appears or disappears before linking. Each load
@@ -459,6 +460,10 @@ If a save is interrupted, use **Check save status** with the session
 that submitted it. Core can return an existing receipt even while the
 Platform is offline. After reopening the Stack, use **Open selected Compose
 documents** or **Check for interrupted saves** to find a pending operation.
+While a save is pending, existing file tabs are disabled and reopening the
+Stack hides the file list. The person who started the save or an administrator
+can review the interruption. Once it clears, use **Open selected Compose
+documents** to load the files again.
 If the recovery review expires or the file changes again, request a fresh
 review. Closing the draft clears the editor and leaves recovery pending.
 

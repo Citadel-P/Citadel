@@ -7,7 +7,7 @@ import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadContainerHealthCard } from '@/features/workload-health/card';
 import { DuplicateWorkloadButton } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
-import { requestErrorMessage } from '@/lib/request-error';
+import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { StackForm } from './form';
 import { isFullCommitSha } from './git-source-fields';
@@ -37,7 +37,7 @@ import { WorkloadActivityAlert } from '@/features/activities/workload-activity-a
 import { useStackInfoGroup } from './hooks/useStackInfoGroup';
 import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, CellContext, ColumnDef } from '@tanstack/react-table';
-import { ReactNode, useMemo, useState } from 'react';
+import { ReactNode, useMemo, useRef, useState } from 'react';
 import { PortsDisplay } from '@/components/custom/ports-display';
 import { CopyToClipboard } from '@/components/custom/copy-to-clipboard';
 import {
@@ -463,11 +463,25 @@ const StackContainersRuntime = ({
 
 const StackReleasesTab = ({ stack }: { stack: StackView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
-  const { data, isLoading, error } = useRead('listStackReleases', { stackId: stack.id });
+  const host = stack.stackSource === StackSource.Host;
+  // The current release is excluded from rollback targets. A remote deployment
+  // or reconnect can change that set while the tab remains open.
+  const { data, isLoading, error } = useRead(
+    'listStackReleases',
+    { stackId: stack.id },
+    {
+      cacheRevision: host ? stack.currentStackReleaseId : undefined,
+    },
+  );
   const { open: openSheet } = useTaskSheet('Stack');
   const [previewRelease, setPreviewRelease] = useState<StackReleaseView | null>(null);
+  const rollbackRef = useRef<((releaseId: string) => void) | null>(null);
   const releases = data?.data.releases ?? [];
-  const canRollback = hasCapability(stack, 'canApply') && stack.controlState !== ResourceControlState.Processing;
+  const approved = hasCapability(stack, 'canApply');
+  const canRollback =
+    approved &&
+    stack.controlState !== ResourceControlState.Processing &&
+    (!host || stack.status !== StackReleaseStatus.Applying);
 
   const columns = useMemo<ColumnDef<StockFeatures, StackReleaseView>[]>(
     () => [
@@ -505,10 +519,14 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           const git = release.spec.$type === StackSource.Git;
           const commit = rollbackCommit(release);
           if (release.spec.$type === StackSource.Host)
-            return canRollback ? (
-              <HostDeployment key={release.id} releaseId={release.id} stackId={stack.id} />
-            ) : (
-              <span>Deployment approval required</span>
+            return (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!canRollback}
+                onClick={() => rollbackRef.current?.(release.id)}>
+                {approved ? 'Review rollback' : 'Deployment approval required'}
+              </Button>
             );
           const canRollbackRelease = canRollback && isRollbackCandidateRelease(release);
 
@@ -555,20 +573,16 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         },
       },
     ],
-    [canRollback, openSheet, stack.id, stack.name, formatDateTime],
+    [approved, canRollback, openSheet, stack.id, stack.name, formatDateTime],
   );
-
-  if (error) {
-    return (
-      <AlertMessage type="warning" title="Could not load Stack releases">
-        {requestErrorMessage(error)}
-      </AlertMessage>
-    );
-  }
 
   return (
     <div className="flex w-full flex-col gap-3">
-      {releases.length === 0 && !isLoading ? (
+      {error ? (
+        <AlertMessage type="warning" title="Could not load Stack releases">
+          {requestErrorMessage(error)}
+        </AlertMessage>
+      ) : releases.length === 0 && !isLoading ? (
         <div className="rounded-sm border border-dashed px-4 py-6 text-sm text-center text-muted-foreground">
           No rollback targets yet. Deploy a new successful version to make the previous release available here.
         </div>
@@ -578,7 +592,10 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         </div>
       )}
 
-      <Sheet open={!!previewRelease} onOpenChange={(open) => !open && setPreviewRelease(null)}>
+      {host && canShowCachedResource(error) && (
+        <HostDeployment stackId={stack.id} rollbackRef={rollbackRef} disabled={!canRollback || !!error} />
+      )}
+      <Sheet open={!error && !!previewRelease} onOpenChange={(open) => !open && setPreviewRelease(null)}>
         <SheetContent
           onOpenAutoFocus={(event) => event.preventDefault()}
           side="top"

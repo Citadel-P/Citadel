@@ -410,7 +410,7 @@ impl Invocation {
         Ok(missing)
     }
 
-    pub(super) async fn render(&self, cancel: &CancellationToken) -> Result<Value, StackError> {
+    async fn render(&self, cancel: &CancellationToken) -> Result<Value, StackError> {
         serde_json::from_slice(&self.config(&["--format", "json"], cancel).await?)
             .map_err(|_| refused())
     }
@@ -420,7 +420,7 @@ impl Invocation {
         model: &mut Value,
         source: &Capture,
         host: &Path,
-    ) -> Result<(), StackError> {
+    ) -> Result<bool, StackError> {
         let mut overrides = json!({"services":{}});
         let mut changed = false;
         for binding in &source.selection.prebuilt {
@@ -548,7 +548,7 @@ impl Invocation {
             self.private.write(&path, &bytes)?;
             self.args.extend(["-f".into(), text(&path)?]);
         }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -615,9 +615,17 @@ pub(super) async fn prepare(
             return Err(refused());
         }
     }
-    invocation.translate(&mut expected, source, host)?;
-    let model = invocation.render(cancel).await?;
-    if model != expected || model["name"] != source.selection.project_name() {
+    // Only a generated override changes the invocation. In that case check
+    // Compose's merged output against the exact permitted substitutions.
+    if invocation.translate(&mut expected, source, host)? {
+        let merged = invocation.render(cancel).await?;
+        if merged != expected {
+            return Err(refused());
+        }
+        expected = merged;
+    }
+    let model = expected;
+    if model["name"] != source.selection.project_name() {
         return Err(refused());
     }
     consumers.retain(|var, slots| {
@@ -636,13 +644,14 @@ pub(super) async fn prepare(
         return Err(refused());
     }
     if !consumers.is_empty() {
+        let mut expected = model.clone();
         for name in ["check-one", "check-two"] {
             let values = markers(&consumers, name);
             let len = invocation.args.len();
             invocation.private_environment(&values, name)?;
             let changed = invocation.render(cancel).await?;
             invocation.args.truncate(len);
-            compare_destinations(&model, changed, &consumers, &values)?;
+            compare_destinations(&mut expected, &changed, &consumers, &values)?;
         }
     }
     invocation.preview = requires_bindings;
@@ -806,25 +815,46 @@ fn markers(slots: &Consumers, name: &str) -> HostValues {
             .collect(),
     )
 }
+// Mutate only the expected slots. Admission and verification need the exact
+// validated rendering, including the values Compose substituted.
 fn compare_destinations(
-    before: &Value,
-    mut after: Value,
+    expected: &mut Value,
+    rendered: &Value,
     consumers: &Consumers,
     values: &HostValues,
 ) -> Result<(), StackError> {
     for (name, value) in &values.0 {
+        let escaped = value.replace('$', "$$");
         for (service, key) in consumers.get(name).ok_or_else(refused)? {
-            let actual = &mut after["services"][service]["environment"][key];
-            if actual.as_str() != Some(value.replace('$', "$$").as_str()) {
+            let actual = &rendered["services"][service]["environment"][key];
+            if actual.as_str() != Some(escaped.as_str()) {
                 return Err(refused());
             }
-            *actual = before["services"][service]["environment"][key].clone();
+            *expected["services"][service]["environment"]
+                .get_mut(key)
+                .ok_or_else(refused)? = actual.clone();
         }
     }
-    if after != *before {
+    if *rendered != *expected {
         return Err(refused());
     }
     Ok(())
+}
+#[test]
+fn rendered_bindings_only_change_approved_environment_destinations() {
+    let mut expected = json!({"services":{"web":{"environment":{"COLOR":"test"},"image":"app"}}});
+    let slots = Consumers::from([("SHADE".into(), vec![("web".into(), "COLOR".into())])]);
+    let values = HostValues(BTreeMap::from([("SHADE".into(), "navy$blue".into())]));
+    let mut rendered = expected.clone();
+    assert!(compare_destinations(&mut expected, &rendered, &slots, &values).is_err());
+    rendered["services"]["web"]["environment"]["COLOR"] = json!("navy$$blue");
+    compare_destinations(&mut expected, &rendered, &slots, &values).unwrap();
+    assert_eq!(
+        rendered["services"]["web"]["environment"]["COLOR"],
+        "navy$$blue"
+    );
+    rendered["services"]["web"]["image"] = json!("changed");
+    assert!(compare_destinations(&mut expected, &rendered, &slots, &values).is_err());
 }
 impl Invocation {
     fn private_environment(&mut self, values: &HostValues, name: &str) -> Result<(), StackError> {
@@ -852,13 +882,17 @@ impl Invocation {
     pub(super) async fn authorize_values(
         &mut self,
         inputs: &mut Capture,
-        before: &Value,
+        mut expected: Value,
         values: HostValues,
         cancel: &CancellationToken,
-    ) -> Result<(), StackError> {
+    ) -> Result<Value, StackError> {
         let model = inputs.model.as_mut().ok_or_else(refused)?;
         if values.0.is_empty() {
-            return if self.preview { Err(refused()) } else { Ok(()) };
+            return if self.preview {
+                Err(refused())
+            } else {
+                Ok(expected)
+            };
         }
         if values
             .0
@@ -889,12 +923,8 @@ impl Invocation {
             self.private.remove(Path::new(&marker))?;
         }
         self.private_environment(&values, "environment")?;
-        compare_destinations(
-            before,
-            self.render(cancel).await?,
-            &model.consumers,
-            &values,
-        )?;
+        let rendered = self.render(cancel).await?;
+        compare_destinations(&mut expected, &rendered, &model.consumers, &values)?;
         let mut hashes = self.hashes(cancel).await?;
         for (name, service) in &mut model.services {
             service.config_hash = hashes.remove(name).ok_or_else(refused)?;
@@ -903,6 +933,6 @@ impl Invocation {
             return Err(refused());
         }
         self.preview = false;
-        Ok(())
+        Ok(rendered)
     }
 }

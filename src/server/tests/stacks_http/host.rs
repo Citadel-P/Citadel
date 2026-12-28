@@ -13,8 +13,18 @@ impl HostRuntime for CompletingStackRuntime {
     ) -> SourceResult<'a, citadel_stacks::host::SourceState> {
         panic!("HTTP review must never run the periodic worker")
     }
-    fn roots<'a>(&'a self, _: &'a Target, _: CancellationToken) -> SourceResult<'a, Vec<String>> {
-        Box::pin(async { Ok(vec!["apps".into()]) })
+    fn root_details<'a>(
+        &'a self,
+        _: &'a Target,
+        _: CancellationToken,
+    ) -> SourceResult<'a, Vec<citadel_stacks::host::HostRoot>> {
+        Box::pin(async {
+            Ok(vec![citadel_stacks::host::HostRoot {
+                id: "apps".into(),
+                can_render: false,
+                writable: false,
+            }])
+        })
     }
 
     fn preview_file<'a>(
@@ -232,6 +242,7 @@ pub(super) async fn verify(
     pool: &sqlx::PgPool,
     admin: &ActorPrincipal,
     runtime: &CompletingStackRuntime,
+    existing_name: &str,
 ) {
     sqlx::query("INSERT INTO refreshtokens(id,createdat,expiresat,userid) VALUES($1,now(),now()+interval '30 minutes',$1)")
         .bind(admin.subject_id).execute(pool).await.unwrap();
@@ -500,7 +511,12 @@ pub(super) async fn verify(
     .await
     .unwrap();
     assert!(active_only);
-    let input = json!({"name":format!("scoped-{platform}"),"platformId":platform,"spec":scoped,"stackSource":"Host","hostReviewId":preview["linkReviewId"]});
+    // A name collision must leave both the file selection and its review usable.
+    let mut input = json!({"name":existing_name,"platformId":platform,"spec":scoped,"stackSource":"Host","hostReviewId":preview["linkReviewId"]});
+    let conflict = post(app, admin, "/api/v1/stacks", input.clone(), false).await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(response_json(conflict).await["type"], "stack_name_conflict");
+    input["name"] = json!(format!("scoped-{platform}"));
     let response = post(app, admin, "/api/v1/stacks", input, false).await;
     let status = response.status();
     let created = response_json(response).await;
@@ -517,12 +533,13 @@ pub(super) async fn verify(
         app,
         admin,
         &format!("/api/v1/stacks/{id}/host-source/review"),
-        json!({"documents":true}),
+        json!({"$type":"Documents"}),
         false,
     )
     .await;
     assert_eq!(documents.status(), StatusCode::OK);
     let listed = response_json(documents).await;
+    assert_eq!(listed["$type"], "Documents");
     assert_eq!(listed["inputs"][0]["path"], ".env");
     assert!(!listed.to_string().contains("env-canary"));
     let before = runtime.host_reads.load(Ordering::Relaxed);
@@ -618,33 +635,25 @@ pub(super) async fn verify(
     let op = Uuid::now_v7();
     let stolen = json!({"operationId":op,"reviewId":preview["linkReviewId"],"acknowledge":true});
     let before = runtime.host_reads.load(Ordering::Relaxed);
-    for (body, expected) in [
-        (
-            json!({"operationId":op,"statusReviewId":Uuid::now_v7()}),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            json!({"operationId":op,"rollbackReleaseId":Uuid::now_v7(),"statusReviewId":Uuid::now_v7()}),
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            json!({"statusReviewId":Uuid::now_v7()}),
-            StatusCode::FORBIDDEN,
-        ),
-        (
-            json!({"operationId":op,"history":true,"statusReviewId":Uuid::now_v7()}),
-            StatusCode::FORBIDDEN,
-        ),
+    let review_route = format!("/api/v1/stacks/{id}/host-source/review");
+    for body in [
+        json!({}),
+        json!({"$type":"Unknown"}),
+        json!({"$type":"Comparison","documents":true}),
+        json!({"$type":"Documents","extra":false}),
+        json!({"$type":"History","operationId":op}),
+        json!({"$type":"Deployment","operationId":op,"reviewId":Uuid::now_v7()}),
+        json!({"$type":"Status","reviewId":Uuid::now_v7()}),
+        json!({"$type":"Status","operationId":op}),
+        json!({"$type":"Status","operationId":op,"reviewId":Uuid::now_v7(),"history":true}),
     ] {
-        let response = post(
-            app,
-            admin,
-            &format!("/api/v1/stacks/{id}/host-source/review"),
-            body,
-            false,
-        )
-        .await;
-        assert_eq!(response.status(), expected);
+        let response = post(app, admin, &review_route, body.clone(), false).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+    }
+    for rollback in [None, Some(Uuid::now_v7())] {
+        let body = json!({"$type":"Status","operationId":op,"reviewId":Uuid::now_v7(),"rollbackReleaseId":rollback});
+        let response = post(app, admin, &review_route, body, false).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
     assert_eq!(runtime.host_reads.load(Ordering::Relaxed), before);
     {
@@ -674,9 +683,8 @@ pub(super) async fn verify(
                 SELECT uuidv7(),generation,$2,$3,$4,$5,uuidv7(),0,0,0,$6,'Rejected',now() FROM hoststacklinks WHERE stackid=$1")
                 .bind(stack).bind(operation).bind(admin.actor_id.value()).bind(credential)
                 .bind(request.purpose()).bind(proof).execute(pool).await.unwrap();
-            let route = format!("/api/v1/stacks/{id}/host-source/review");
-            let mut query = json!({"operationId":operation,"statusReviewId":review,"rollbackReleaseId":rollback});
-            let response = post(app, admin, &route, query.clone(), false).await;
+            let mut query = json!({"$type":"Status","operationId":operation,"reviewId":review,"rollbackReleaseId":rollback});
+            let response = post(app, admin, &review_route, query.clone(), false).await;
             assert_eq!(response.status(), StatusCode::OK);
             assert!(
                 response.headers()["cache-control"]
@@ -685,19 +693,26 @@ pub(super) async fn verify(
                     .contains("no-store")
             );
             let status = response_json(response).await;
+            assert_eq!(status["$type"], "Deployment");
             assert_eq!(status["outcome"], "Rejected");
+            assert_eq!(status["binds"], json!([]));
             assert!(status["reviewId"].is_null());
-            let fresh = json!({"operationId":Uuid::now_v7(),"rollbackReleaseId":rollback});
+            let fresh = json!({"$type":"Deployment","operationId":Uuid::now_v7(),"rollbackReleaseId":rollback});
             assert_eq!(
-                post(app, admin, &route, fresh, false).await.status(),
+                post(app, admin, &review_route, fresh, false).await.status(),
                 StatusCode::CONFLICT
             );
-            query["statusReviewId"] = json!(Uuid::now_v7());
+            query["reviewId"] = json!(Uuid::now_v7());
             assert_eq!(
-                post(app, admin, &route, query, false).await.status(),
+                post(app, admin, &review_route, query, false).await.status(),
                 StatusCode::CONFLICT
             );
         }
+        let history = post(app, admin, &review_route, json!({"$type":"History"}), false).await;
+        assert_eq!(history.status(), StatusCode::OK);
+        let history = response_json(history).await;
+        assert_eq!(history["$type"], "History");
+        assert_eq!(history["attempts"].as_array().unwrap().len(), 2);
         sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
             .bind(platform)
             .execute(pool)
@@ -779,13 +794,14 @@ pub(super) async fn verify(
     let response = post(
         app,
         admin,
-        &format!("/api/v1/stacks/{id}/host-source/review"),
-        json!({}),
+        &review_route,
+        json!({"$type":"Comparison"}),
         false,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let comparison = response_json(response).await;
+    assert_eq!(comparison["$type"], "Comparison");
     assert_eq!(comparison["selection"]["projectDirectory"], "photos");
     assert_eq!(comparison["selection"]["workingDirectory"], ".");
     assert_eq!(
@@ -834,12 +850,13 @@ pub(super) async fn verify(
     let current = post(
         app,
         admin,
-        &format!("/api/v1/stacks/{id}/host-source/review"),
-        json!({}),
+        &review_route,
+        json!({"$type":"Comparison"}),
         false,
     )
     .await;
     let current = response_json(current).await;
+    assert_eq!(current["$type"], "Comparison");
     assert_eq!(
         current["selection"]["composePaths"],
         json!(["deploy/new.yaml"])
@@ -858,6 +875,38 @@ pub(super) async fn verify(
         .execute(pool)
         .await
         .unwrap();
+    // Both approvals remain visible to the administrator without an executor.
+    let before = runtime.host_reads.load(Ordering::Relaxed);
+    let automatic = Uuid::now_v7();
+    let deployment = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO hoststackdecisions(generation,kind,revision,administratorid,sealedscope,decisionid)
+         SELECT l.generation,d.kind,1,$2,'fixture',d.id FROM hoststacklinks l
+         CROSS JOIN (VALUES ('Automatic',$3::uuid),('Deployment',$4::uuid)) d(kind,id)
+         WHERE l.stackid=$1",
+    )
+    .bind(Uuid::parse_str(id).unwrap())
+    .bind(admin.actor_id.value())
+    .bind(automatic)
+    .bind(deployment)
+    .execute(pool)
+    .await
+    .unwrap();
+    let approvals = format!("/api/v1/stacks/{id}/host-source/approvals");
+    let denied = host_request(app, &reader, Method::GET, &approvals, Value::Null, false).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let response = host_request(app, admin, Method::GET, &approvals, Value::Null, false).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let decisions = response_json(response).await;
+    assert_eq!(decisions["automatic"], json!(automatic));
+    assert_eq!(decisions["deployment"], json!(deployment));
+    assert_eq!(runtime.host_reads.load(Ordering::Relaxed), before);
     let response = post(
         app,
         admin,

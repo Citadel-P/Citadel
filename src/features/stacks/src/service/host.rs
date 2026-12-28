@@ -2,27 +2,6 @@ use super::*;
 use crate::host::*;
 
 impl StackService {
-    // All operations start from the persisted Stack. A selected project still
-    // needs action-specific authorization and a fresh target before execution.
-    pub(super) async fn host_selection(
-        &self,
-        caller: SourceCaller,
-        stack: Uuid,
-    ) -> Result<Option<(Uuid, HostSpec)>, StackError> {
-        let current = self
-            .store
-            .get_authorized(caller.actor, caller.administrator, stack)
-            .await?
-            .resource;
-        match (current.stack_source, current.spec) {
-            (crate::StackSource::Host, Some(StackSpec::Host(spec))) => Ok(Some((
-                current.platform_id.ok_or(StackError::NotFound)?,
-                spec,
-            ))),
-            _ => Ok(None),
-        }
-    }
-
     pub async fn host_roots(
         &self,
         caller: SourceCaller,
@@ -232,16 +211,11 @@ impl StackService {
         caller: SourceCaller,
         stack: Uuid,
     ) -> Result<Comparison, StackError> {
-        let (platform, selection) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::NotFound)?;
         let store = self.store.host_sources()?;
-        let target = store
-            .authorize_source(caller, platform, SourceAction::Review(stack))
-            .await?;
+        let action = SourceAction::Review(stack);
+        let (target, selection) = store.authorized_selection(caller, action).await?;
         let source = self
-            .capture_host_source(caller, &target, &selection, SourceAction::Review(stack))
+            .capture_host_source(caller, &target, &selection, action)
             .await?;
         // The post-deployment scan can publish a new membership or drift
         // revision during this informational read. Discard those bytes and
@@ -249,18 +223,12 @@ impl StackService {
         // Never repeat a confirmation or a request that can issue a permit.
         let comparison = match store.compare(caller, target.clone(), stack, source).await {
             Err(StackError::ProjectIdentityChanged) => {
-                let fresh = store
-                    .authorize_source(caller, target.platform, SourceAction::Review(stack))
-                    .await?;
-                if !target.can_refresh_comparison(&fresh) {
-                    return Err(StackError::ProjectIdentityChanged);
-                }
-                if !matches!(self.host_selection(caller, stack).await?, Some((platform, spec)) if platform == target.platform && spec == selection)
-                {
+                let (fresh, current) = store.authorized_selection(caller, action).await?;
+                if !target.can_refresh_comparison(&fresh) || current != selection {
                     return Err(StackError::ProjectIdentityChanged);
                 }
                 let source = self
-                    .capture_host_source(caller, &fresh, &selection, SourceAction::Review(stack))
+                    .capture_host_source(caller, &fresh, &selection, action)
                     .await?;
                 store.compare(caller, fresh, stack, source).await?
             }
@@ -380,10 +348,9 @@ impl StackService {
         if revalidate && (!caller.administrator || !HOST_INTEGRATION) {
             return Err(StackError::Forbidden);
         }
-        let (platform, prior) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::NotFound)?;
+        let store = self.store.host_sources()?;
+        let action = SourceAction::Change(stack);
+        let (target, prior) = store.authorized_selection(caller, action).await?;
         let selection = selection.unwrap_or_else(|| prior.clone());
         selection.validate()?;
         if prior.root_id != selection.root_id
@@ -392,9 +359,6 @@ impl StackService {
         {
             return Err(validation("Link a different project separately."));
         }
-        let store = self.store.host_sources()?;
-        let action = SourceAction::Change(stack);
-        let target = store.authorize_source(caller, platform, action).await?;
         let source = if HOST_INTEGRATION {
             // Refresh only the installed mapping. Keep the original
             // tree and the private input roles for all descriptor opens.

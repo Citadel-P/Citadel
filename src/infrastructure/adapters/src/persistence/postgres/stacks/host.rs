@@ -31,6 +31,42 @@ async fn access(
     authorize(tx, caller, platform, action, AccessPurpose::Operation).await
 }
 
+// Resolve the current platform with the same Stack read scope as get_authorized.
+// The action-specific check then locks the matching link before its selection
+// or approved inputs are read. No health, port or activity projection is needed.
+async fn linked_target(
+    tx: &mut Transaction<'_, Postgres>,
+    caller: SourceCaller,
+    action: SourceAction,
+) -> Result<(Uuid, Target), StackError> {
+    let stack = match action {
+        SourceAction::Review(id)
+        | SourceAction::Change(id)
+        | SourceAction::Reveal(id)
+        | SourceAction::Save(id)
+        | SourceAction::Control(id)
+        | SourceAction::Deploy(id, _) => id,
+        _ => return Err(StackError::Forbidden),
+    };
+    let sql = format!(
+        "{AUTHORIZED_CTES} SELECT r.platformid FROM stacks s
+         JOIN stackreleases r ON r.id=s.currentstackreleaseid AND r.stackid=s.id
+         LEFT JOIN global_permission g ON TRUE
+         LEFT JOIN resource_permissions rp ON rp.resourceid=s.id
+         WHERE s.id=$3 AND s.stacksource='Host'
+           AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(rp.level_mask,0)) >= {READ})"
+    );
+    let platform = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(caller.actor.value())
+        .bind(caller.administrator)
+        .bind(stack)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(storage)?
+        .ok_or(StackError::NotFound)?;
+    Ok((stack, access(tx, caller, platform, action).await?))
+}
+
 /// A lost connection must not hide a committed outcome. Check the same
 /// actor, session, permissions, link and daemon, but return no execution target.
 async fn receipt_access(
@@ -163,7 +199,10 @@ async fn authorize(
     {
         let row = sqlx::query(
             "SELECT generation,(selectionrevision+membershiprevision+grantrevision+deploymentrevision+evidencerevision+policyrevision) AS sourcesequence,mappingrevision,treeidentity FROM hoststacklinks
-             WHERE stackid=$1 AND platformid=$2 AND daemonid=$3 FOR SHARE",
+             WHERE stackid=$1 AND platformid=$2 AND daemonid=$3
+               AND EXISTS (SELECT FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+                   WHERE s.id=$1 AND s.stacksource='Host' AND r.stackid=s.id AND r.platformid=$2)
+             FOR SHARE",
         )
         .bind(id)
         .bind(platform)
@@ -340,6 +379,26 @@ fn open_baseline(
     Ok(prior)
 }
 
+// Opening restrictions and the editor's approved files must come from the
+// same sealed graph. Include roles from 0005 baselines without rewriting them.
+fn approved_graph(
+    key: Protector<'_>,
+    stack: Uuid,
+    target: &mut Target,
+    sealed: &str,
+) -> Result<Capture, StackError> {
+    let generation = target
+        .link
+        .as_ref()
+        .ok_or(StackError::ProjectIdentityChanged)?
+        .generation;
+    let mut graph = open_baseline(key, stack, generation, target, sealed)?;
+    graph.private_inputs.remember(&graph.inputs, &graph.binds)?;
+    target.link.as_mut().expect("checked above").private_inputs =
+        std::mem::take(&mut graph.private_inputs);
+    Ok(graph)
+}
+
 impl HostRepository for PostgresStackRepository {
     fn stage_project(
         &self,
@@ -374,56 +433,61 @@ impl HostRepository for PostgresStackRepository {
     ) -> SourceResult<'a, ()> {
         Box::pin(control::finish(self, claim, completed, uncertain))
     }
-    fn editor_inputs(
+    fn authorized_selection(
+        &self,
+        caller: SourceCaller,
+        action: SourceAction,
+    ) -> SourceResult<'_, (Target, HostSpec)> {
+        Box::pin(async move {
+            if self.protector.is_none() {
+                return Err(StackError::Conflict(
+                    "Host sources require protected storage.".into(),
+                ));
+            }
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            let (stack, mut target) = linked_target(&mut tx, caller, action).await?;
+            let link = target
+                .link
+                .as_ref()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            let (selection, sealed): (Value, String) = sqlx::query_as(
+                "SELECT desiredselection, COALESCE(sealedgraph,sealedapplied,sealedbaseline)
+                 FROM hoststacklinks WHERE stackid=$1 AND generation=$2",
+            )
+            .bind(stack)
+            .bind(link.generation)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
+            tx.commit().await.map_err(storage)?;
+            let StackSpec::Host(selection) = StackSpec::from_storage_value(selection)? else {
+                return Err(StackError::ProjectIdentityChanged);
+            };
+            approved_graph(self.protector.as_deref(), stack, &mut target, &sealed)?;
+            Ok((target, selection))
+        })
+    }
+    fn editor_context(
+        &self,
+        caller: SourceCaller,
+        action: SourceAction,
+    ) -> SourceResult<'_, EditorContext> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            let (context, _) = editor::context(&mut tx, self, caller, action).await?;
+            tx.commit().await.map_err(storage)?;
+            Ok(context)
+        })
+    }
+
+    fn finish_input(
         &self,
         caller: SourceCaller,
         stack: Uuid,
         target: Target,
         viewed: Option<ProjectInput>,
-    ) -> SourceResult<'_, Vec<ProjectFile>> {
-        Box::pin(async move {
-            let mut tx = self.pool.begin().await.map_err(storage)?;
-            recheck(&mut tx, caller, &target, SourceAction::Reveal(stack)).await?;
-            let files =
-                editor::inputs(&mut tx, self, stack, &target, viewed.map(|f| (caller, f))).await?;
-            tx.commit().await.map_err(storage)?;
-            Ok(files)
-        })
-    }
-    fn editor_selection(
-        &self,
-        caller: SourceCaller,
-        stack: Uuid,
-        target: Target,
-    ) -> SourceResult<'_, (Option<HostSpec>, Option<Uuid>)> {
-        Box::pin(async move {
-            let mut tx = self.pool.begin().await.map_err(storage)?;
-            recheck(&mut tx, caller, &target, SourceAction::Reveal(stack)).await?;
-            let generation = target
-                .link
-                .ok_or(StackError::ProjectIdentityChanged)?
-                .generation;
-            let (desired, pending): (Option<Value>, Option<Uuid>) = sqlx::query_as(
-                "SELECT CASE WHEN NOT l.requiresreview THEN l.desiredselection END, a.operationkey
-                 FROM hoststacklinks l LEFT JOIN hoststackattempts a ON a.generation=l.generation
-                   AND a.purpose='Save' AND a.settledat IS NULL AND (a.actorid=$3 OR $4)
-                 WHERE l.stackid=$1 AND l.generation=$2",
-            )
-            .bind(stack)
-            .bind(generation)
-            .bind(caller.actor.value())
-            .bind(caller.administrator)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)?;
-            let selection = match desired.map(StackSpec::from_storage_value).transpose()? {
-                Some(StackSpec::Host(selection)) => Some(selection),
-                Some(_) => return Err(StackError::ProjectIdentityChanged),
-                None => None,
-            };
-            tx.commit().await.map_err(storage)?;
-            Ok((selection, pending))
-        })
+    ) -> SourceResult<'_, ()> {
+        Box::pin(editor::finish_input(self, caller, stack, target, viewed))
     }
     fn receipts(&self, generation: Uuid) -> SourceResult<'_, Vec<DisplacedReceipt>> {
         Box::pin(async move {
@@ -836,18 +900,8 @@ impl HostRepository for PostgresStackRepository {
                 None
             };
             tx.commit().await.map_err(storage)?;
-            if let (Some((stack, sealed)), Some(link)) = (protected, &target.link) {
-                let mut graph = open_baseline(
-                    self.protector.as_deref(),
-                    stack,
-                    link.generation,
-                    &target,
-                    &sealed,
-                )?;
-                // Populate missing roles for an existing 0005 baseline without
-                // rewriting or broadening its authorized graph.
-                graph.private_inputs.remember(&graph.inputs, &graph.binds)?;
-                target.link.as_mut().expect("checked above").private_inputs = graph.private_inputs;
+            if let Some((stack, sealed)) = protected {
+                approved_graph(self.protector.as_deref(), stack, &mut target, &sealed)?;
             }
             Ok(target)
         })
@@ -995,7 +1049,11 @@ impl HostRepository for PostgresStackRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             recheck(&mut tx, caller, &target, SourceAction::Review(stack)).await?;
-            let (generation,sealed,desired,requires_review):(Uuid,String,Value,bool)=sqlx::query_as("SELECT generation,COALESCE(sealedapplied,sealedbaseline),desiredselection,requiresreview FROM hoststacklinks WHERE stackid=$1 AND platformid=$2 AND daemonid=$3 AND treeidentity=$4 AND mappingrevision=$5 FOR SHARE")
+            let (generation,sealed,desired,requires_review,distinct_graph,saving):(Uuid,String,Value,bool,bool,bool)=sqlx::query_as(
+                "SELECT generation,COALESCE(sealedapplied,sealedbaseline),desiredselection,requiresreview,
+                    sealedgraph IS NOT NULL, EXISTS(SELECT FROM hoststackattempts a WHERE a.generation=l.generation
+                        AND a.purpose='Save' AND a.settledat IS NULL)
+                 FROM hoststacklinks l WHERE stackid=$1 AND platformid=$2 AND daemonid=$3 AND treeidentity=$4 AND mappingrevision=$5 FOR SHARE")
                 .bind(stack).bind(target.platform).bind(&target.daemon).bind(&source.tree).bind(&source.mapping)
                 .fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::ProjectIdentityChanged)?;
             let mut prior = open_baseline(
@@ -1067,6 +1125,7 @@ impl HostRepository for PostgresStackRepository {
                EXISTS(SELECT FROM hoststackdecisions WHERE generation=$1 AND kind='Deployment' AND revokedat IS NULL)")
                .bind(generation).fetch_one(&mut *tx).await.map_err(storage)?;
             let inputs = if !requires_review
+                && !saving
                 && let Ok(reveal) = access(
                     &mut tx,
                     caller,
@@ -1075,7 +1134,14 @@ impl HostRepository for PostgresStackRepository {
                 )
                 .await
             {
-                editor::inputs(&mut tx, self, stack, &reveal, None).await?
+                if distinct_graph {
+                    editor::authorized_context(&mut tx, self, caller, stack, reveal)
+                        .await?
+                        .0
+                        .inputs
+                } else {
+                    prior.project_files(false)
+                }
             } else {
                 vec![]
             };
@@ -1091,12 +1157,16 @@ impl HostRepository for PostgresStackRepository {
             Ok(Comparison {
                 inputs,
                 summary: source.summary_since(&prior),
-                files: source
-                    .selection
-                    .compose_paths
-                    .iter()
-                    .map(|p| link.file_id(p))
-                    .collect(),
+                files: if saving || requires_review {
+                    Vec::new()
+                } else {
+                    source
+                        .selection
+                        .compose_paths
+                        .iter()
+                        .map(|p| link.file_id(p))
+                        .collect()
+                },
                 automatic,
                 deployment,
                 bind_sources_changed,

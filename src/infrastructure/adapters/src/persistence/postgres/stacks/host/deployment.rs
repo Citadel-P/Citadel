@@ -163,6 +163,7 @@ pub(super) async fn lookup(
             operation: request.operation,
             review: None,
             changes: vec![],
+            binds: vec![],
             outcome: Some(outcome),
         }));
     }
@@ -493,23 +494,6 @@ pub(super) async fn claim(
                 binding.service, binding.run_id
             ));
         }
-        for bind in source.binds.iter().filter(|b| b.effective) {
-            changes.push(format!(
-                "{} · {} · {}{}",
-                bind.service,
-                bind.target,
-                if bind.read_only {
-                    "read-only"
-                } else {
-                    "read/write"
-                },
-                if bind.creates_host_path() {
-                    " · directory creation possible"
-                } else {
-                    ""
-                }
-            ));
-        }
         for (id, instance) in &project.instances {
             changes.push(format!(
                 "{} #{} · {} · {}",
@@ -582,6 +566,7 @@ pub(super) async fn claim(
             review: pending,
             operation: request.operation,
             changes,
+            binds: source.binds,
             outcome: None,
         }));
     }
@@ -769,6 +754,7 @@ pub(super) async fn settle(
         operation: request.operation,
         review: None,
         changes: vec![],
+        binds: vec![],
         outcome: Some(decision.into()),
     };
     let journal =

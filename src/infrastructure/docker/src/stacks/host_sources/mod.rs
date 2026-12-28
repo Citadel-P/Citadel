@@ -14,6 +14,6 @@ mod roots;
 pub(super) mod staging;
 mod wire;
 pub use executor::{HostExecutor, Read, Reply};
-pub use wire::{AGENT_READ_VERIFIED, MAX_HOST_PAYLOAD};
+pub use wire::MAX_HOST_PAYLOAD;
 #[cfg(test)]
 mod tests;

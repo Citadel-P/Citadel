@@ -11,9 +11,6 @@ pub(super) const VERSION: u32 = 4;
 
 // Leave space for the request, command, routing and transport envelopes.
 pub const MAX_HOST_PAYLOAD: usize = 15 * 1024 * 1024;
-/// Release gate. The shipped Core and Agent must both have live parity
-/// evidence before the first remote read is available.
-pub const AGENT_READ_VERIFIED: bool = citadel_stacks::host::HOST_INTEGRATION;
 
 impl Read {
     pub(super) fn validate_directories(

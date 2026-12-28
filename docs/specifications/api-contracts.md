@@ -28,6 +28,18 @@ contents. A changed project identity returns a conflict (409) and requires
 fresh review.
 Project lists, comparisons and document listings carry [input metadata](../decisions/0022-host-input-preview.md).
 
+The private `reviewHostStackSource` request uses `$type` to select
+`Comparison`, `Documents`, `History`, `Deployment` or `Status`. Reject
+fields from other actions. The reply identifies its payload with the same
+tag, with `Deployment` covering both a preview and a status lookup.
+Return effective mounts with their access and creation flags and omit
+host source paths. `getHostStackApprovals` reads both approval IDs in one
+private response. Each approval retains its own grant and revoke actions.
+
+Stack creation reports a duplicate display name as HTTP 409 with problem
+type `stack_name_conflict`. This lets the form distinguish a name edit
+from a stale source review.
+
 Test omitted, explicitly null and provided PATCH fields independently.
 A schema can describe the legal JSON values without proving what a handler
 does when a field is omitted. Cover permission failures and redacted errors

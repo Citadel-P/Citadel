@@ -53,6 +53,8 @@ and reviewed targets in one list. Clear private text and review
 state on credential, access or selection changes, including draft restores.
 Cancel pending document and comparison requests on access denial. Keep a
 file-specific preview error on its tab without losing the link review.
+Cancel superseded previews and import comparisons. Discard project choices
+on access denial and allow only one pending comparison per selection.
 Ignore replies from earlier selections. Check the reviewed YAML and ordered
 dependency list against the preview, including optional file availability.
 Never copy private text into drafts, query caches or link requests.
@@ -64,8 +66,9 @@ Host files directly below the preview. When the file declares mounts,
 confirms the displayed access. Never infer consent from loading a file.
 Changes require fresh review. Each load clears both mount consent and
 Automatic membership consent. Initial linking and import have no browser
-timer. Core rechecks the credential and project when saving. A conflict at
-submission clears the rejected review. Keep the path and image choices
+timer. Core rechecks the credential and project when saving. A duplicate Stack name keeps the
+review so the user can rename and retry. Other conflicts at submission
+clear the rejected review. Keep the path and image choices
 for a fresh load, and ignore conflicts from earlier selections. Keep the
 five-minute timeout when changing an existing link.
 Allow switching sources until a Host selection is reviewed. Typing or
@@ -99,14 +102,21 @@ and deploy commands in the shared Advanced sections.
 Use Stack actions for container controls in the header and row menu. For one
 linked Stack with verified members, confirm the action and offer both Pause
 and Resume because the project can have mixed container states. Use the
-Stack header for deployment review and the Releases tab for rollback review.
+Stack header for deployment review and a single rollback dialog for all
+rows on the Releases tab. Show bind warnings from the reviewed mount
+flags, including Compose defaults, independently of the effect text.
 Keep review credentials out of task payloads and shared mutation state.
+Refresh rollback targets when the current Host release changes. Keep
+receipt lookup available through a temporary release list failure, and
+clear private review data on access denial. A tab change may cancel a
+preview. A submitted operation still refreshes the Stack on completion.
 
 Add Stack accepts either selection order. Before a platform is selected,
 all three sources describe how they manage the stack. Choosing Host files
 first limits the platform picker to compatible Linux Standalone hosts.
 Choosing an incompatible platform first disables Host files and explains
-the requirement. Add Stack reads shared directories from the selected executor.
+the requirement. Fetch shared directories from the selected executor only
+when Host files is selected or an existing host project is being imported.
 Authorized operators use the shared picker directly. Administrators can
 [load a single project](../decisions/0020-host-project-paths.md) even when
 the executor has no shared directories. Platform Config neither requests

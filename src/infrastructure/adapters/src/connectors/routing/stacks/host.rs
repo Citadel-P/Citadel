@@ -37,11 +37,10 @@ impl StackRuntimeRouter {
     ) -> Result<Reply, StackError> {
         let platform = self.platform(target.platform).await?;
         if platform.connector != citadel_platforms::ConnectorKind::Local {
-            if !citadel_docker::stacks::host_sources::AGENT_READ_VERIFIED
-                || platform
-                    .node_id
-                    .as_deref()
-                    .is_some_and(|node| !node.is_empty())
+            if platform
+                .node_id
+                .as_deref()
+                .is_some_and(|node| !node.is_empty())
             {
                 return Err(StackError::Forbidden);
             }
@@ -434,11 +433,10 @@ impl HostRuntime for StackRuntimeRouter {
             {
                 return Err(StackError::Forbidden);
             }
-            let bytes = zeroize::Zeroizing::new(
-                serde_json::to_vec(&claim.edit).map_err(|_| StackError::ProjectIdentityChanged)?,
-            );
-            let expected =
-                serde_json::from_slice(&bytes).map_err(|_| StackError::ProjectIdentityChanged)?;
+            let expected = EditedFile {
+                original: claim.edit.original.clone(),
+                proposed: Some(source.execution_copy()?),
+            };
             if platform.connector != citadel_platforms::ConnectorKind::Local {
                 use citadel_docker::stacks::host_sources::mutation::{Completion, Mutation};
                 let agent = self.agent_for(&platform, &cancel).await?;
@@ -530,20 +528,6 @@ impl HostRuntime for StackRuntimeRouter {
                 Reply::Observation(value) => Ok(value),
                 _ => Err(StackError::ProjectIdentityChanged),
             }
-        })
-    }
-    fn roots<'a>(
-        &'a self,
-        target: &'a Target,
-        cancel: CancellationToken,
-    ) -> SourceResult<'a, Vec<String>> {
-        Box::pin(async move {
-            Ok(self
-                .root_details(target, cancel)
-                .await?
-                .into_iter()
-                .map(|r| r.id)
-                .collect())
         })
     }
     fn preview_file<'a>(

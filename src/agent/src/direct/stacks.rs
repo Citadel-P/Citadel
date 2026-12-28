@@ -25,9 +25,6 @@ impl StackService for Runtime {
             use citadel_docker::stacks::host_sources::HostExecutor;
             let denied = || Status::permission_denied("Host mutation unavailable");
             let (platform, session) = self.host_session.as_ref().ok_or_else(denied)?;
-            if !citadel_stacks::host::HOST_INTEGRATION {
-                return Err(denied());
-            }
             // Edge carries the authenticated session on the wire. For Direct,
             // scope the one-use ticket to this live TLS connection, even if a
             // new socket authenticates with the same enrollment before expiry.
@@ -71,15 +68,12 @@ impl StackService for Runtime {
         }
         #[cfg(target_os = "linux")]
         {
-            use citadel_docker::stacks::host_sources::{AGENT_READ_VERIFIED, HostExecutor, Read};
+            use citadel_docker::stacks::host_sources::{HostExecutor, Read};
             let denied = || Status::permission_denied("Host source capability is unavailable");
             let (platform, session) = self.host_session.as_ref().ok_or_else(denied)?;
             let request = request.into_inner();
             let (operation, directories) =
                 Read::from_request(&request, *platform, session).map_err(|_| denied())?;
-            if !AGENT_READ_VERIFIED {
-                return Err(denied());
-            }
             let cancel = self.shutdown.child_token();
             let _guard = cancel.clone().drop_guard();
             let reply = HostExecutor::new(self.docker.endpoint().clone(), self.heavy.clone())

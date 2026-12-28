@@ -32,12 +32,9 @@ pub(super) fn routes() -> utoipa_axum::router::OpenApiRouter<StacksHttpState> {
         .normalized_routes(utoipa_axum::routes!(open_input))
         .normalized_routes(utoipa_axum::routes!(review))
         .normalized_routes(utoipa_axum::routes!(selection))
-        .normalized_routes(utoipa_axum::routes!(read_automatic, ownership))
-        .normalized_routes(utoipa_axum::routes!(
-            read_deployment,
-            deployment,
-            revoke_deployment
-        ))
+        .normalized_routes(utoipa_axum::routes!(decisions))
+        .normalized_routes(utoipa_axum::routes!(ownership))
+        .normalized_routes(utoipa_axum::routes!(deployment, revoke_deployment))
         .normalized_routes(utoipa_axum::routes!(open_file, save_file))
         .normalized_routes(utoipa_axum::routes!(save_status))
         .normalized_routes(utoipa_axum::routes!(resolve_save))
@@ -387,8 +384,8 @@ async fn projects(
 
 #[utoipa::path(
     post, path="/api/v1/stacks/{stackId}/host-source/review",operation_id="reviewHostStackSource",tag="Stacks",
-    summary="Compare selected Host files with the link baseline",
-    request_body=Option<HostPreviewInput>,
+    summary="Review Host files, deployment effects or operation status",
+    request_body=HostPreviewInput,
     responses((status=200,description="Success",body=HostPreview,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
     params(("stackId"=uuid::Uuid,Path)),
     security(("Bearer"=[])),
@@ -399,110 +396,73 @@ async fn review(
     HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
-    input: Result<Option<Json<HostPreviewInput>>, JsonRejection>,
+    input: Result<Json<HostPreviewInput>, JsonRejection>,
 ) -> HttpResult {
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
 
-    let input = api_result(input.map_err(invalid_json), &headers)?
-        .map(|Json(i)| i)
-        .unwrap_or_default();
-    if input.history.is_some() || input.documents.is_some() {
-        if input.operation_id.is_some()
-            || input.rollback_release_id.is_some()
-            || input.status_review_id.is_some()
-        {
-            return api_result(Err(ApiError::Forbidden), &headers);
-        }
-        let reply = match (input.history, input.documents) {
-            (Some(true), None) => {
-                let attempts = api_result(
-                    state
-                        .stacks
-                        .host_attempts(actor, id)
-                        .await
-                        .map_err(stack_error),
-                    &headers,
-                )?;
-                HostPreview::History {
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let result = match input {
+        HostPreviewInput::History {} => {
+            state
+                .stacks
+                .host_attempts(actor, id)
+                .await
+                .map(|attempts| HostPreview::History {
                     attempts: attempts.into_iter().map(Into::into).collect(),
-                }
-            }
-            (None, Some(true)) => {
-                let (documents, inputs, pending_save) = api_result(
-                    state
-                        .stacks
-                        .selected_documents(actor, id)
-                        .await
-                        .map_err(stack_error),
-                    &headers,
-                )?;
-                HostPreview::Documents {
-                    inputs: inputs.into_iter().map(Into::into).collect(),
-                    pending_save,
-                    documents: documents
-                        .into_iter()
-                        .map(|(file_id, path)| HostDocumentView { file_id, path })
-                        .collect(),
-                }
-            }
-            _ => return api_result(Err(ApiError::Forbidden), &headers),
-        };
-        return Ok(no_store(Json(reply).into_response()));
-    }
-    if let Some(operation) = input.operation_id {
-        let request = citadel_stacks::host::DeployRequest {
-            stack: id,
-            operation,
-            rollback: input.rollback_release_id,
-            review: input.status_review_id,
-        };
-        let result = if input.status_review_id.is_some() {
-            state.stacks.host_deployment_status(actor, request).await
-        } else {
-            state.stacks.host_deployment(actor, request).await
-        };
-        let result = api_result(result.map_err(stack_error), &headers)?;
-        return Ok(no_store(
-            Json(HostPreview::Deployment(HostDeploymentPreview {
-                expires_at: result.expires_at,
-                operation_id: result.operation,
-                review_id: result.review,
-                changes: result.changes,
-                outcome: result.outcome,
-            }))
-            .into_response(),
-        ));
-    }
-    if input.rollback_release_id.is_some() || input.status_review_id.is_some() {
-        return api_result(Err(ApiError::Forbidden), &headers);
-    }
-    let comparison = api_result(
-        state
+                })
+        }
+        HostPreviewInput::Documents {} => state.stacks.selected_documents(actor, id).await.map(
+            |(documents, inputs, pending_save)| HostPreview::Documents {
+                inputs: inputs.into_iter().map(Into::into).collect(),
+                pending_save,
+                documents: documents
+                    .into_iter()
+                    .map(|(file_id, path)| HostDocumentView { file_id, path })
+                    .collect(),
+            },
+        ),
+        HostPreviewInput::Comparison {} => state
             .stacks
             .review_host(actor, id)
             .await
-            .map_err(stack_error),
-        &headers,
-    )?;
+            .map(HostPreview::from),
+        HostPreviewInput::Deployment {
+            operation_id,
+            rollback_release_id,
+        } => state
+            .stacks
+            .host_deployment(
+                actor,
+                citadel_stacks::host::DeployRequest {
+                    stack: id,
+                    operation: operation_id,
+                    rollback: rollback_release_id,
+                    review: None,
+                },
+            )
+            .await
+            .map(HostPreview::from),
+        HostPreviewInput::Status {
+            operation_id,
+            review_id,
+            rollback_release_id,
+        } => state
+            .stacks
+            .host_deployment_status(
+                actor,
+                citadel_stacks::host::DeployRequest {
+                    stack: id,
+                    operation: operation_id,
+                    rollback: rollback_release_id,
+                    review: Some(review_id),
+                },
+            )
+            .await
+            .map(HostPreview::from),
+    };
     Ok(no_store(
-        Json(HostPreview::Comparison(Box::new(HostComparisonView {
-            inputs: comparison.inputs.into_iter().map(Into::into).collect(),
-            summary: comparison.summary,
-            file_ids: comparison.files,
-            selection: comparison.selection.into(),
-            changed_files: comparison.changed,
-            bind_changes: comparison.bind_changes,
-            bind_sources_changed: comparison.bind_sources_changed,
-            binds: effective_binds(comparison.binds),
-            selection_changed: comparison.selection_changed,
-            requires_review: comparison.requires_review,
-            cli: comparison.cli,
-            compose_version: comparison.compose_version,
-            automatic_membership: comparison.automatic,
-            deployment_authorized: comparison.deployment,
-        })))
-        .into_response(),
+        Json(api_result(result.map_err(stack_error), &headers)?).into_response(),
     ))
 }
 
@@ -578,14 +538,14 @@ async fn selection(
 }
 
 #[utoipa::path(
-    get, path="/api/v1/stacks/{stackId}/host-source/ownership",operation_id="getHostStackOwnership",tag="Stacks",
+    get, path="/api/v1/stacks/{stackId}/host-source/approvals",operation_id="getHostStackApprovals",tag="Stacks",
     summary="Check current Host approvals without contacting the executor",
     responses((status=200,description="Success",body=HostDecisionsView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
     params(("stackId"=uuid::Uuid,Path)),
     security(("Bearer"=[])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
 )]
-async fn read_automatic(
+async fn decisions(
     State(state): State<StacksHttpState>,
     HostActor(principal, actor): HostActor,
     path: Result<Path<Uuid>, PathRejection>,
@@ -611,7 +571,7 @@ async fn read_automatic(
             pending_count: current.pending_count,
             last_verified: current.last_verified,
             reason: current.reason,
-            deployment: None,
+            deployment: current.deployment,
         })
         .into_response(),
     ))
@@ -652,46 +612,6 @@ async fn revoke_automatic(
         &headers,
     )?;
     Ok(no_store(StatusCode::NO_CONTENT.into_response()))
-}
-
-#[utoipa::path(
-    get, path="/api/v1/stacks/{stackId}/host-source/deployment-authorization",operation_id="getHostStackDeploymentAuthorization",tag="Stacks",
-    summary="Check current Host approvals without contacting the executor",
-    responses((status=200,description="Success",body=HostDecisionsView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
-    params(("stackId"=uuid::Uuid,Path)),
-    security(("Bearer"=[])),
-    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
-)]
-async fn read_deployment(
-    State(state): State<StacksHttpState>,
-    HostActor(principal, actor): HostActor,
-    path: Result<Path<Uuid>, PathRejection>,
-    headers: HeaderMap,
-) -> HttpResult {
-    if !actor.administrator {
-        return api_result(Err(ApiError::Forbidden), &headers);
-    }
-    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
-    authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
-
-    let current = api_result(
-        state
-            .stacks
-            .host_decisions(actor, id)
-            .await
-            .map_err(stack_error),
-        &headers,
-    )?;
-    Ok(no_store(
-        Json(HostDecisionsView {
-            automatic: None,
-            pending_count: current.pending_count,
-            last_verified: current.last_verified,
-            reason: current.reason,
-            deployment: current.deployment,
-        })
-        .into_response(),
-    ))
 }
 
 #[utoipa::path(
@@ -854,6 +774,7 @@ async fn policy_review(
             review_id: review.review,
             members: review.members,
             effects: review.effects,
+            binds: effective_binds(review.binds),
             expires_at: review.expires_at,
             services: review.services,
         })

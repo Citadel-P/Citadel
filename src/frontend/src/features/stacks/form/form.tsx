@@ -59,7 +59,7 @@ import {
   FieldInput,
   ItemSelector,
 } from '@/components/custom/form-builder';
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { canShowCachedResource, requestErrorStatus } from '@/lib/request-error';
@@ -165,6 +165,10 @@ export const StackForm = ({
   const canImportSensitiveEnvironmentValuesRef = useRef(false);
   const [importConfirmationOpen, setImportConfirmationOpen] = useState(false);
   const [importValidation, setImportValidation] = useState<ComposeProjectImportValidation | null>(null);
+  // Private reads bypass React Query's pending state. Only the current
+  // selection may open a confirmation, even when a late response succeeds.
+  const [hostComparison, setHostComparison] = useState<AbortController>();
+  useLayoutEffect(() => () => hostComparison?.abort(), [hostComparison]);
   const [importSensitiveEnvironmentAsSecrets, setImportSensitiveEnvironmentAsSecrets] = useState(true);
   const [swarmPreflight, setSwarmPreflight] = useState<SwarmStackCompatibilityReport | null>(null);
   const [update, setUpdate] = useState<Partial<StackInput>>({});
@@ -351,23 +355,18 @@ export const StackForm = ({
     setImportConfirmationOpen(false);
     resolver?.(confirmed);
   }, []);
-  const [hostReview, setHostReview] = useState<LinkReview | null>(null);
   const hostReviewVersion = useRef(0);
-  const onHostReview = useCallback(
-    (review: LinkReview | null) => {
-      hostReviewVersion.current++;
-      validatedImportFingerprintRef.current = null;
-      setHostReview(review);
-      // The import field now owns the selection. Drop the handoff on its first
-      // edit, review or unmount, including when a permission refresh fails.
-      if (isComposeImport) {
-        setSelectedImport(undefined);
-        setImportValidation(null);
-        resolveImportConfirmation(false);
-      }
-    },
-    [isComposeImport, resolveImportConfirmation],
-  );
+  const onHostReview = useCallback(() => {
+    hostReviewVersion.current++;
+    validatedImportFingerprintRef.current = null;
+    // Drop the import handoff on edit, review or loss of access.
+    if (isComposeImport) {
+      setHostComparison(undefined);
+      setSelectedImport(undefined);
+      setImportValidation(null);
+      resolveImportConfirmation(false);
+    }
+  }, [isComposeImport, resolveImportConfirmation]);
   const stackPlatforms = useMemo(
     () =>
       (platformsData?.data.platforms ?? []).filter(
@@ -382,8 +381,8 @@ export const StackForm = ({
   const hostPlatform = showHostOption
     ? stackPlatforms.find((platform) => platform.id === currentPlatformId)
     : undefined;
-  const discovery = useHostRoots(hostPlatform, isComposeImport);
-  const hostUnsupported = !!hostPlatform && !discovery.supported;
+  const hostUnsupported = !!hostPlatform && !supportsHostFiles(hostPlatform);
+  const discovery = useHostRoots(currentStackSource === StackSource.Host ? hostPlatform : undefined, isComposeImport);
   const hostRoots = useMemo(() => discovery.eligible.map((root) => root.id), [discovery.eligible]);
   const host = useHostSelection({
     platformId:
@@ -415,6 +414,7 @@ export const StackForm = ({
     onReview: onHostReview,
   });
   const showSettings = !!currentStackSource && (currentStackSource !== StackSource.Host || !!host);
+  const hostReview = host?.approved;
   const eligibleReview =
     hostReview &&
     hostReview.platformId === currentPlatformId &&
@@ -425,8 +425,9 @@ export const StackForm = ({
   const resetHostFile = host?.resetFile;
   const handleHostError = useCallback(
     (error: unknown, version: number): never => {
-      if (version === hostReviewVersion.current && (!canShowCachedResource(error) || requestErrorStatus(error) === 409))
-        resetHostFile?.(error);
+      const problem = (error as { error?: { type?: string } } | null)?.error;
+      const stale = requestErrorStatus(error) === 409 && problem?.type !== 'stack_name_conflict';
+      if (version === hostReviewVersion.current && (!canShowCachedResource(error) || stale)) resetHostFile?.(error);
       throw error;
     },
     [resetHostFile],
@@ -572,6 +573,7 @@ export const StackForm = ({
   const setFormUpdate = useCallback(
     (value: Parameters<typeof setUpdate>[0]) => {
       setSwarmPreflight(null);
+      setHostComparison(undefined);
       setUpdate((previous) => {
         const changed = typeof value === 'function' ? value(previous) : value;
         const next = importedPlatformId ? { ...changed, platformId: importedPlatformId } : changed;
@@ -675,7 +677,8 @@ export const StackForm = ({
       const host = createPayload.stackSource === StackSource.Host;
       if (
         host &&
-        (!eligibleReview ||
+        (hostComparison ||
+          !eligibleReview ||
           eligibleReview.platformId !== importPlatform ||
           eligibleReview.spec.projectName !== importProject)
       )
@@ -695,11 +698,23 @@ export const StackForm = ({
           importKind: importDraft?.importKind,
         },
       };
-      const response = await (host
-        ? reviewPrivate(request).catch((error) => handleHostError(error, version))
-        : validateComposeProjectImportDraft(request));
-      if (host && version !== hostReviewVersion.current) return false;
-      const validation = response.data;
+      let validation: ComposeProjectImportValidation;
+      if (host) {
+        const comparison = new AbortController();
+        const { signal } = comparison;
+        setHostComparison(comparison);
+        try {
+          validation = (await reviewPrivate({ ...request, params: { signal } })).data;
+          if (signal.aborted || version !== hostReviewVersion.current) return false;
+        } catch (error) {
+          if (signal.aborted) return false;
+          return handleHostError(error, version);
+        } finally {
+          if (!signal.aborted) setHostComparison(undefined);
+        }
+      } else {
+        validation = (await validateComposeProjectImportDraft(request)).data;
+      }
       setImportValidation(validation);
       canImportSensitiveEnvironmentValuesRef.current = validation.canImportSensitiveEnvironmentValues;
       validatedImportFingerprintRef.current = null;
@@ -717,6 +732,7 @@ export const StackForm = ({
     [
       eligibleReview,
       handleHostError,
+      hostComparison,
       reviewPrivate,
       importDraft?.importKind,
       importPlatform,
@@ -886,8 +902,7 @@ export const StackForm = ({
                             }))
                           }
                         />
-                        {((hostSetup && hostPlatform && (!discovery.canLoadFile || host?.fileAccessDenied)) ||
-                          (!currentStackSource && discovery.diagnostic)) && (
+                        {hostSetup && hostPlatform && (!discovery.canLoadFile || host?.fileAccessDenied) && (
                           <HostRootsNotice
                             discovery={discovery}
                             clearPath={
@@ -1576,7 +1591,11 @@ export const StackForm = ({
           (!!update.files && (!!fileError || !!loadingFiles)) ||
           (!!duplicateFrom && (isDuplicateDraftLoading || !duplicateDraft)) ||
           (isComposeImport &&
-            (isImportDraftLoading || isImportValidationPending || !importDraft || hasRuntimeImportBlocker))
+            (isImportDraftLoading ||
+              isImportValidationPending ||
+              !!hostComparison ||
+              !importDraft ||
+              hasRuntimeImportBlocker))
         }
         saveLabel={
           currentStackSource === StackSource.Host && !isComposeImport

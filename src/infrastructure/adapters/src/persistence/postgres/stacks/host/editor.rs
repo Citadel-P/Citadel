@@ -1,51 +1,106 @@
 use super::*;
 
-/// List only the last approved graph. A new reference on disk cannot grant
-/// access by itself. A successful read is audited without its path or bytes.
-pub(super) async fn inputs(
+/// Any outstanding save blocks opening project files, but only the writer
+/// and administrators may recover it. A restored link can expose a recovery
+/// handle without a selection.
+pub(super) async fn context(
     tx: &mut Transaction<'_, Postgres>,
     store: &PostgresStackRepository,
+    caller: SourceCaller,
+    action: SourceAction,
+) -> Result<(EditorContext, String), StackError> {
+    if !matches!(action, SourceAction::Reveal(_) | SourceAction::Save(_)) {
+        return Err(StackError::Forbidden);
+    }
+    let key = store.protector.as_deref();
+    if key.is_none() {
+        return Err(StackError::Conflict(
+            "Host sources require protected storage.".into(),
+        ));
+    }
+    let (stack, target) = linked_target(tx, caller, action).await?;
+    authorized_context(tx, store, caller, stack, target).await
+}
+
+pub(super) async fn authorized_context(
+    tx: &mut Transaction<'_, Postgres>,
+    store: &PostgresStackRepository,
+    caller: SourceCaller,
     stack: Uuid,
-    target: &Target,
-    viewed: Option<(SourceCaller, ProjectInput)>,
-) -> Result<Vec<ProjectFile>, StackError> {
+    mut target: Target,
+) -> Result<(EditorContext, String), StackError> {
+    let key = store.protector.as_deref();
     let link = target
         .link
         .as_ref()
         .ok_or(StackError::ProjectIdentityChanged)?;
-    let Some((sealed, name)) = sqlx::query_as::<_, (String, String)>(
-        "SELECT COALESCE(l.sealedgraph,l.sealedapplied,l.sealedbaseline),s.name
+    let row = sqlx::query(
+        "SELECT CASE WHEN NOT l.requiresreview AND a.id IS NULL
+                    THEN COALESCE(l.sealedgraph,l.sealedapplied,l.sealedbaseline) END AS graph, s.name,
+                CASE WHEN NOT l.requiresreview AND a.id IS NULL THEN l.desiredselection END AS selection,
+                CASE WHEN a.actorid=$3 OR $4 THEN a.operationkey END AS pending
          FROM hoststacklinks l JOIN stacks s ON s.id=l.stackid
-         WHERE l.stackid=$1 AND l.generation=$2 AND NOT l.requiresreview
-         AND NOT EXISTS (SELECT FROM hoststackattempts a WHERE a.generation=l.generation
-             AND a.purpose='Save' AND a.settledat IS NULL)",
+         LEFT JOIN hoststackattempts a ON a.generation=l.generation
+            AND a.purpose='Save' AND a.settledat IS NULL
+         WHERE l.stackid=$1 AND l.generation=$2",
     )
     .bind(stack)
     .bind(link.generation)
-    .fetch_optional(&mut **tx)
+    .bind(caller.actor.value())
+    .bind(caller.administrator)
+    .fetch_one(&mut **tx)
     .await
-    .map_err(storage)?
-    else {
-        return if viewed.is_none() {
-            Ok(vec![])
-        } else {
-            Err(StackError::ProjectIdentityChanged)
-        };
+    .map_err(storage)?;
+    let selection = match row
+        .try_get::<Option<Value>, _>("selection")
+        .map_err(storage)?
+        .map(StackSpec::from_storage_value)
+        .transpose()?
+    {
+        Some(StackSpec::Host(selection)) => Some(selection),
+        Some(_) => return Err(StackError::ProjectIdentityChanged),
+        None => None,
     };
-    let graph = open_baseline(
-        store.protector.as_deref(),
-        stack,
-        link.generation,
-        target,
-        &sealed,
-    )?;
-    let files = graph.project_files(false);
-    if let Some((caller, input)) = viewed {
-        if !input.matches(&files) {
+    let inputs = if selection.is_some() {
+        approved_graph(
+            key,
+            stack,
+            &mut target,
+            row.try_get("graph").map_err(storage)?,
+        )?
+        .project_files(false)
+    } else {
+        Vec::new()
+    };
+    Ok((
+        EditorContext {
+            target,
+            selection,
+            inputs,
+            pending_save: row.try_get("pending").map_err(storage)?,
+        },
+        row.try_get("name").map_err(storage)?,
+    ))
+}
+
+pub(super) async fn finish_input(
+    store: &PostgresStackRepository,
+    caller: SourceCaller,
+    stack: Uuid,
+    target: Target,
+    viewed: Option<ProjectInput>,
+) -> Result<(), StackError> {
+    let mut tx = store.pool.begin().await.map_err(storage)?;
+    let (fresh, name) = context(&mut tx, store, caller, SourceAction::Reveal(stack)).await?;
+    if fresh.target != target || fresh.selection.is_none() || fresh.pending_save.is_some() {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    if let Some(input) = viewed {
+        if !input.matches(&fresh.inputs) {
             return Err(StackError::Forbidden);
         }
         insert_stack_activity(
-            tx,
+            &mut tx,
             stack,
             &name,
             target.platform,
@@ -57,7 +112,7 @@ pub(super) async fn inputs(
         )
         .await?;
     }
-    Ok(files)
+    tx.commit().await.map_err(storage)
 }
 
 fn digest(value: impl serde::Serialize) -> Result<String, StackError> {
@@ -86,7 +141,7 @@ pub(super) async fn reveal(
     target: Target,
     stack: Uuid,
     file: Uuid,
-    original: HostFile,
+    mut original: HostFile,
 ) -> Result<FileView, StackError> {
     let key = store.protector.as_deref();
     let link = target
@@ -95,8 +150,19 @@ pub(super) async fn reveal(
         .ok_or(StackError::ProjectIdentityChanged)?;
     let mut tx = store.pool.begin().await.map_err(storage)?;
     recheck(&mut tx, caller, &target, SourceAction::Reveal(stack)).await?;
-    let (selected,sealed,name):(Value,String,String)=sqlx::query_as("SELECT l.desiredselection,COALESCE(l.sealedapplied,l.sealedbaseline),s.name FROM hoststacklinks l JOIN stacks s ON s.id=l.stackid WHERE l.generation=$1 AND s.id=$2")
-        .bind(link.generation).bind(stack).fetch_one(&mut *tx).await.map_err(storage)?;
+    let historical = ensure_access(
+        &mut tx,
+        caller.actor,
+        caller.administrator,
+        stack,
+        policy::ViewStackReleases::REQUIREMENT,
+    )
+    .await
+    .is_ok();
+    let (selected,sealed,name):(Value,Option<String>,String)=sqlx::query_as(
+        "SELECT l.desiredselection, CASE WHEN $3 THEN COALESCE(l.sealedapplied,l.sealedbaseline) END, s.name
+         FROM hoststacklinks l JOIN stacks s ON s.id=l.stackid WHERE l.generation=$1 AND s.id=$2")
+        .bind(link.generation).bind(stack).bind(historical).fetch_one(&mut *tx).await.map_err(storage)?;
     let StackSpec::Host(selection) = StackSpec::from_storage_value(selected)? else {
         return Err(StackError::Forbidden);
     };
@@ -110,30 +176,31 @@ pub(super) async fn reveal(
     {
         return Err(StackError::Forbidden);
     }
-    let baseline = open_baseline(key, stack, link.generation, &target, &sealed)?;
-    let historical = ensure_access(
-        &mut tx,
-        caller.actor,
-        caller.administrator,
-        stack,
-        policy::ViewStackReleases::REQUIREMENT,
-    )
-    .await
-    .is_ok();
-    let previous = baseline
-        .inputs
-        .iter()
-        .find(|i| i.role == "compose" && i.path == original.input.path)
-        .and_then(|i| i.contents.clone());
+    if original.input.contents.is_none() {
+        return Err(StackError::ProjectIdentityChanged);
+    }
+    // Keep the bytes in Input until the audited read commits. Its Drop
+    // implementation clears both files on any error or cancellation.
+    let previous = if let Some(sealed) = sealed {
+        open_baseline(key, stack, link.generation, &target, &sealed)?
+            .inputs
+            .into_iter()
+            .find(|i| i.role == "compose" && i.path == original.input.path)
+    } else {
+        None
+    };
     let id = Uuid::now_v7();
     let proof = guard(&target, &versions, file, &original)?;
-    sqlx::query("DELETE FROM hoststackreviews WHERE expiresat<=clock_timestamp()")
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
-    sqlx::query("INSERT INTO hoststackreviews(id,actorid,credentialid,platformid,generation,purpose,expiresat,sealedevidence) VALUES($1,$2,$3,$4,$5,'Open',now()+interval '5 minutes',$6)")
-        .bind(id).bind(caller.actor.value()).bind(caller.credential).bind(target.platform).bind(link.generation).bind(seal(key,&proof).map_err(storage)?)
-        .execute(&mut *tx).await.map_err(storage)?;
+    reviews::Review {
+        key,
+        caller,
+        target: &target,
+        stack,
+        revisions: versions,
+        purpose: "Open",
+    }
+    .issue(&mut tx, id, &proof)
+    .await?;
     insert_stack_activity(
         &mut tx,
         stack,
@@ -155,9 +222,9 @@ pub(super) async fn reveal(
         contents: original
             .input
             .contents
-            .clone()
+            .take()
             .ok_or(StackError::ProjectIdentityChanged)?,
-        original: previous.filter(|_| historical),
+        original: previous.and_then(|mut input| input.contents.take()),
         guard: id,
         version,
         writable,

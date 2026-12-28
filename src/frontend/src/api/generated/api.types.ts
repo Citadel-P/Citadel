@@ -4641,6 +4641,7 @@ export interface HostDecisionsView {
 }
 
 export interface HostDeploymentPreview {
+  binds: HostBindView[];
   changes: string[];
   /** @format int64 */
   expiresAt?: number | null;
@@ -4763,6 +4764,7 @@ export interface HostPolicyInput {
 }
 
 export interface HostPolicyReviewView {
+  binds: HostBindView[];
   effects: string[];
   /** @format int64 */
   expiresAt?: number | null;
@@ -4788,30 +4790,50 @@ export interface HostPrebuiltView {
 
 export type HostPreview =
   | {
+      $type: "History";
       attempts: HostAttemptView[];
     }
   | {
+      $type: "Documents";
       documents: HostDocumentView[];
       inputs: HostProjectFileView[];
       /** @format uuid */
       pendingSave?: string | null;
     }
-  | HostComparisonView
-  | HostDeploymentPreview;
+  | (HostComparisonView & {
+      $type: "Comparison";
+    })
+  | (HostDeploymentPreview & {
+      $type: "Deployment";
+    });
 
-export interface HostPreviewInput {
-  documents?: boolean | null;
-  history?: boolean | null;
-  /** @format uuid */
-  operationId?: string | null;
-  /** @format uuid */
-  rollbackReleaseId?: string | null;
-  /**
-   * Look up the exact submitted command without preparing or dispatching it.
-   * @format uuid
-   */
-  statusReviewId?: string | null;
-}
+/** Look up the exact submitted command without preparing or dispatching it. */
+export type HostPreviewInput =
+  | {
+      $type: "Comparison";
+    }
+  | {
+      $type: "Documents";
+    }
+  | {
+      $type: "History";
+    }
+  | {
+      $type: "Deployment";
+      /** @format uuid */
+      operationId: string;
+      /** @format uuid */
+      rollbackReleaseId?: string | null;
+    }
+  | {
+      $type: "Status";
+      /** @format uuid */
+      operationId: string;
+      /** @format uuid */
+      reviewId: string;
+      /** @format uuid */
+      rollbackReleaseId?: string | null;
+    };
 
 export interface HostProjectFileView {
   /** Only selected Compose documents can have content. */
@@ -23288,6 +23310,33 @@ export class Api<
      * No description
      *
      * @tags Stacks
+     * @name GetHostStackApprovals
+     * @summary Check current Host approvals without contacting the executor
+     * @request GET:/api/v1/stacks/{stackId}/host-source/approvals
+     * @secure
+     * @response `200` `HostDecisionsView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getHostStackApprovals: (stackId: string, params: RequestParams = {}) =>
+      this.request<HostDecisionsView, ProblemDetails>({
+        path: `/api/v1/stacks/${stackId}/host-source/approvals`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
      * @name ResolveHostStackAttempt
      * @summary Review or acknowledge an interrupted Host command
      * @request POST:/api/v1/stacks/{stackId}/host-source/attempts/{attemptId}/resolve
@@ -23347,36 +23396,6 @@ export class Api<
         body: data,
         secure: true,
         type: ContentType.Json,
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Stacks
-     * @name GetHostStackDeploymentAuthorization
-     * @summary Check current Host approvals without contacting the executor
-     * @request GET:/api/v1/stacks/{stackId}/host-source/deployment-authorization
-     * @secure
-     * @response `200` `HostDecisionsView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    getHostStackDeploymentAuthorization: (
-      stackId: string,
-      params: RequestParams = {},
-    ) =>
-      this.request<HostDecisionsView, ProblemDetails>({
-        path: `/api/v1/stacks/${stackId}/host-source/deployment-authorization`,
-        method: "GET",
-        secure: true,
-        format: "json",
         ...params,
       }),
 
@@ -23475,33 +23494,6 @@ export class Api<
         body: data,
         secure: true,
         type: ContentType.Json,
-        format: "json",
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags Stacks
-     * @name GetHostStackOwnership
-     * @summary Check current Host approvals without contacting the executor
-     * @request GET:/api/v1/stacks/{stackId}/host-source/ownership
-     * @secure
-     * @response `200` `HostDecisionsView` Success
-     * @response `400` `ProblemDetails` Bad Request
-     * @response `401` `ProblemDetails` Unauthorized
-     * @response `403` `ProblemDetails` Forbidden
-     * @response `404` `ProblemDetails` Not Found
-     * @response `409` `ProblemDetails` Conflict
-     * @response `429` `ProblemDetails` Too Many Requests
-     * @response `500` `ProblemDetails` Internal Server Error
-     * @response `default` `ProblemDetails` Request failed
-     */
-    getHostStackOwnership: (stackId: string, params: RequestParams = {}) =>
-      this.request<HostDecisionsView, ProblemDetails>({
-        path: `/api/v1/stacks/${stackId}/host-source/ownership`,
-        method: "GET",
-        secure: true,
         format: "json",
         ...params,
       }),
@@ -23609,7 +23601,7 @@ export class Api<
      *
      * @tags Stacks
      * @name ReviewHostStackSource
-     * @summary Compare selected Host files with the link baseline
+     * @summary Review Host files, deployment effects or operation status
      * @request POST:/api/v1/stacks/{stackId}/host-source/review
      * @secure
      * @response `200` `HostPreview` Success
@@ -23624,7 +23616,7 @@ export class Api<
      */
     reviewHostStackSource: (
       stackId: string,
-      data: HostPreviewInput | null,
+      data: HostPreviewInput,
       params: RequestParams = {},
     ) =>
       this.request<HostPreview, ProblemDetails>({

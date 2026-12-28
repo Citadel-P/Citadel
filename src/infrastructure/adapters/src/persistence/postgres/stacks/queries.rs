@@ -270,9 +270,7 @@ pub(super) async fn ensure_name_available(
 ) -> Result<(), StackError> {
     let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stacks WHERE lower(name)=lower($1) AND ($2::uuid IS NULL OR id<>$2))").bind(name).bind(exclude).fetch_one(&mut **tx).await.map_err(storage)?;
     if exists {
-        Err(StackError::Conflict(
-            "A Stack with this name already exists.".to_owned(),
-        ))
+        Err(StackError::NameConflict)
     } else {
         Ok(())
     }

@@ -472,13 +472,12 @@ impl HostExecutor {
                                 "The Compose model changed before dispatch.".into(),
                             ));
                         }
-                        handle.block_on(invocation.authorize_values(
+                        let rendered = handle.block_on(invocation.authorize_values(
                             &mut inputs,
-                            &rendered,
+                            rendered,
                             plan.values,
                             token,
                         ))?;
-                        let rendered = handle.block_on(invocation.render(token))?;
                         admission(
                             &rendered,
                             inputs.project.as_ref().ok_or_else(stale)?,

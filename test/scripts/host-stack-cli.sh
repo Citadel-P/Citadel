@@ -178,7 +178,7 @@ YAML
     post "$route/import" "$(jq -cn --argjson s "$body" --arg f "$fingerprint" '$s+{previewFingerprint:$f,importSensitiveEnvironmentAsSecrets:false,tagIds:[]}')"
     stack=$(jq -er .id /run/body)
     src=stacks/$stack/host-source
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     consent Deployment
     deploy
     deploy
@@ -224,9 +224,9 @@ YAML
         # The same inode and mtime do not authorize a change to an approved
         # dependency or to the last file in an ordered override set.
         for input in deploy/app.env ops/override.yaml; do
-            post "$src/review" '{}'
+            post "$src/review" '{"$type":"Comparison"}'
             op=$(uuid)
-            post "$src/review" "{\"operationId\":\"$op\"}"
+            deployment_review 200 "$op"
             handle=$(jq -er .reviewId /run/body)
             confirm=$(jq -cn --arg s "$stack" --arg h "$handle" --arg op "$op" '{id:$s,host:{operationId:$op,reviewId:$h,acknowledge:true}}')
             cp -p "$input" /run/unchanged
@@ -254,7 +254,7 @@ YAML
     cp deploy/compose.yaml /run/version-two
     # Observe the operator's edit first. A pending observation that changes
     # the semantic revision between preview and confirmation must reject it.
-    post "$src/review" '{}'
+    post "$src/review" '{"$type":"Comparison"}'
     jq -e '.changedFiles|index("deploy/compose.yaml")!=null' /run/body >/dev/null
     deploy
     test "$(web)" != "$first"
@@ -390,7 +390,7 @@ YAML
     review=$(jq -er .reviewId /run/body)
     request 200 PUT "$src/ownership" -d "{\"action\":\"Admit\",\"acknowledge\":true,\"reviewId\":\"$review\"}"
     op=$(uuid)
-    post "$src/review" "{\"operationId\":\"$op\"}"
+    deployment_review 200 "$op"
     pending=$(jq -er .reviewId /run/body)
     request 200 GET resourceBindings/secrets
     jq -ce --arg s "$secret" --rawfile v /run/two '.secrets[] | select(.id==$s) | {expected:.revision,confirmImpact:true,value:($v|rtrimstr("\n"))}' /run/body >/run/rotate
@@ -400,13 +400,14 @@ YAML
     check_secret one
     cp compose.yaml /run/pristine
     sed -i 's|sleep|echo|' compose.yaml
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     check_secret one
     if grep -Fqf /run/comment-canary /run/body; then exit 1; fi
     cat /run/pristine >compose.yaml
     deploy
     check_secret two
-    post "$src/review" '{"history":true}'
+    post "$src/review" '{"$type":"History"}'
+    jq -e '."$type"=="History" and (.attempts|length)>0' /run/body >/dev/null
     : >/run/retained
     for table in activityevents stacks stackreleases hoststacklinks hoststackdecisions hoststackreviews hoststackattempts hoststacksnapshots; do
         db "select row_to_json(t) from $table t" >>/run/retained
@@ -465,7 +466,7 @@ YAML
     src=stacks/$stack/host-source
     consent Deployment
     op=$(uuid)
-    post "$src/review" "{\"operationId\":\"$op\"}"
+    deployment_review 200 "$op"
     pending=$(jq -er .reviewId /run/body)
     db "update registries set associationversion=associationversion+1 where id='$reg'" >/dev/null
     request 409 POST stacks/apply -d "$(jq -cn --arg s "$stack" --arg h "$pending" --arg op "$op" '{id:$s,host:{operationId:$op,reviewId:$h,acknowledge:true}}')"
@@ -509,7 +510,7 @@ YAML
     cat /run/vacant >compose.yaml
     consent Deployment
     op=$(uuid)
-    post "$src/review" "{\"operationId\":\"$op\"}"
+    deployment_review 200 "$op"
     review=$(jq -er .reviewId /run/body)
     env -i HOME=/root PATH="$PATH" DOCKER_HOST="$DOCKER_HOST" COMPOSE_DISABLE_ENV_FILE=1 docker compose --progress quiet -p "$proj" -f compose.yaml up -d --no-build
     service=$proj-web-1
@@ -683,10 +684,10 @@ YAML
     stack=$(jq -er .id /run/body)
     src=stacks/$stack/host-source
     generation=$(db "select generation from hoststacklinks where stackid='$stack'")
-    request 200 GET "$src/ownership"
+    request 200 GET "$src/approvals"
     grant=$(jq -er .automatic /run/body)
     test "$(db "select count(*) from hoststackdecisions where generation='$generation' and not pendingactivation and revokedat is null and kind='Automatic'")" = 1
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     test "$(db "select confirmedreleaseid is null from hoststacklinks where stackid='$stack'")" = t
     old_worker=$(docker inspect -f '{{.Id}}' limits_test-worker-1)
     old_web=$(docker inspect -f '{{.Id}}' limits_test-web-1)
@@ -722,14 +723,14 @@ YAML
     request 409 PUT "$src/ownership" -d "$(echo "$confirm" | jq -Mc '.maxReplicasPerService=3')"
     request 200 PUT "$src/ownership" -d "$confirm"
     request 409 PUT "$src/ownership" -d "$confirm"
-    request 200 GET "$src/ownership"
+    request 200 GET "$src/approvals"
     current=$(jq -er .automatic /run/body)
     test "$current" != "$grant"
     request 204 DELETE "$src/ownership/grant" -d "{\"decisionId\":\"$grant\"}"
-    request 200 GET "$src/ownership"
+    request 200 GET "$src/approvals"
     test "$current" = "$(jq -er .automatic /run/body)"
     echo 'Repeated revocation of the previous grant left the new limits intact passed'
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     local_cli up -d --no-build --scale web=2
     wait_for "$approved" 3
     test "$(db "$active")" = 3
@@ -785,7 +786,7 @@ YAML
     test "$(docker network inspect limits_test_default -f '{{.Id}}')" != "$old_network"
     docker exec limits_test-worker-1 /bin/busybox test -f /state/retained
     wait_for "$approved" 2
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     echo 'Observed shutdown, named volume continuity and approved new default network passed'
 
     preserve() {
@@ -812,9 +813,8 @@ YAML
             ;;
     esac
     consent Deployment
-    request 200 GET "$src/ownership"
+    request 200 GET "$src/approvals"
     grant=$(jq -er .automatic /run/body)
-    request 200 GET "$src/deployment-authorization"
     deployment=$(jq -er .deployment /run/body)
     case "$executor" in
         direct | edge) stop_guest_agent ;;
@@ -847,7 +847,7 @@ YAML
     prior=$stack
     stack=$(jq -er .id /run/body)
     test "$stack" != "$prior"
-    request 200 GET "stacks/$stack/host-source/ownership"
+    request 200 GET "stacks/$stack/host-source/approvals"
     jq -e '(.automatic or .deployment)|not' /run/body >/dev/null
     test "$(db "select count(*) from hoststacklinks where stackid='$stack' and generation<>'$generation' and confirmedreleaseid is null")" = 1
     preserve >/run/limits-after

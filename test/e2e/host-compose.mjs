@@ -248,14 +248,16 @@ try {
   const roots = platformPath + '/host-stack-roots';
   const allowed = await guestRequest('GET', roots, {origin: guestOrigin});
   expect(allowed.status()).toBe(200);
-  for (const [method, path] of [
+  const hostSource = new URL(removed.url()).pathname.replace(/unmanage$/, 'host-source');
+  for (const [method, path, data] of [
     ['GET', roots],
     ['POST', platformPath + '/unmanaged-compose-projects/family_photos/import-draft'],
     ['POST', '/api/v1/stacks/apply'],
     ['POST', '/api/v1/stacks/rollback'],
-    ['POST', new URL(removed.url()).pathname.replace(/unmanage$/, 'host-source/review')],
+    ['GET', hostSource + '/approvals'],
+    ['POST', hostSource + '/review', { $type: 'Comparison' }],
   ]) {
-    const refused = await guestRequest(method, path, {origin: 'https://unrelated.test'});
+    const refused = await guestRequest(method, path, {origin: 'https://unrelated.test', data});
     expect(refused.status()).toBe(403);
   }
   console.log('Browser trusted origin and cross-origin refusals passed');

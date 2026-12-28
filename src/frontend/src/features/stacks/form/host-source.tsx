@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { canShowCachedResource, requestErrorStatus } from '@/lib/request-error';
 import { HostEditor } from './host-editor';
 import { useNavigate } from 'react-router';
@@ -26,7 +26,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useMutate } from '@/lib/hooks';
 
-import { BindReview, HostSelectionField, type LinkReview, usePrivateSession } from './host-selection';
+import { BindReview, HostSelectionField, usePrivateSession } from './host-selection';
 const bindChangeLabels: Record<HostBindChangeKind, string> = {
   [HostBindChangeKind.Added]: 'Bind added',
   [HostBindChangeKind.Removed]: 'Bind removed',
@@ -35,74 +35,8 @@ const bindChangeLabels: Record<HostBindChangeKind, string> = {
   [HostBindChangeKind.Replaced]: 'Source or parent replaced',
 };
 
-function LinkedSelection({
-  stack,
-  comparison,
-  onClose,
-}: {
-  stack: StackView;
-  comparison: HostComparisonView;
-  onClose: (committed: boolean) => void;
-}) {
-  const change = useMutate('reviewHostStackSelection');
-  const queryClient = useQueryClient();
-  const [pending, setPending] = useState<LinkReview | null>(null);
-  const [saving, setSaving] = useState(false);
-  async function commit() {
-    if (!pending) return;
-    setSaving(true);
-    try {
-      await change.savePrivate({
-        stackId: stack.id,
-        data: { selection: pending.spec, reviewId: pending.hostReviewId },
-      });
-      onClose(true);
-      void queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: stack.id }] });
-    } catch {
-      setPending(null);
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <fieldset disabled={saving} className="space-y-3 rounded-md border p-3">
-      <legend className="px-1 text-sm font-medium">
-        {comparison.requiresReview ? 'Revalidate restored link' : 'Change monitored inputs'}
-      </legend>
-      <p className="text-sm">
-        Stack Read exposes approved services. Stack Logs and Terminal permissions allow those users to read logs or open
-        a shell. Review inherited permissions and finish editing first. Confirming closes any open draft.
-      </p>
-      <HostSelectionField
-        platformId={stack.platformId ?? ''}
-        roots={[comparison.selection.rootId]}
-        imageRoots={stack.capabilities?.canRevokeHostDecisions ? [comparison.selection.rootId] : []}
-        onReview={setPending}
-        linked={{ stackId: stack.id, selection: comparison.selection, revalidate: comparison.requiresReview }}
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={!pending || saving} onClick={() => void commit()}>
-          Confirm selection
-        </Button>
-        <Button type="button" variant="outline" onClick={() => onClose(false)}>
-          Cancel
-        </Button>
-      </div>
-    </fieldset>
-  );
-}
-
 const deploymentWarning =
   'Citadel can stop or replace a newer revision deployed by another tool during this operation. Coordinate CLI and CI changes first. Strict controls access to replacement containers. It cannot stop concurrent Compose writes.';
-
-function MountWarning() {
-  return (
-    <AlertMessage type="warning" title="Check bind sources">
-      If a source disappears after verification, Compose may create an empty directory in its place. Check backing disks
-      and coordinate storage changes first.
-    </AlertMessage>
-  );
-}
 
 function MembershipReview({
   stack,
@@ -211,9 +145,7 @@ function MembershipReview({
                 ? 'New IDs will remain blocked until an explicit review.'
                 : 'Stack Read exposes approved services. Stack Logs and Terminal permissions allow those users to read logs or open a shell. Review inherited permissions before confirming. Trusted Docker writers can introduce matching workloads. Citadel cannot identify who created a container.'}
           </AlertMessage>
-          {preview.action === HostReviewAction.Deployment && comparison && comparison.binds.length > 0 && (
-            <MountWarning />
-          )}
+          <BindReview binds={preview.review.binds} />
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={() => void submit(preview.action, preview.review.reviewId ?? undefined)}>
               Confirm {preview.action}
@@ -329,13 +261,14 @@ function MembershipReview({
 }
 
 function HostApprovals({ stackId }: { stackId: string }) {
-  const membership = useMutate('getHostStackOwnership');
-  const deployment = useMutate('getHostStackDeploymentAuthorization');
+  const approvals = useMutate('getHostStackApprovals');
   const revokeOwnership = useMutate('revokeHostStackOwnership');
   const revokeDeployment = useMutate('revokeHostStackDeploymentAuthorization');
   const queryClient = useQueryClient();
   const [decisions, setDecisions] = useState<HostDecisionsView>();
   const [busy, setBusy] = useState(false);
+  const pendingRead = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingRead.current?.abort(), []);
   async function inspect(decisionId?: string) {
     setBusy(true);
     setDecisions(undefined);
@@ -345,11 +278,10 @@ function HostApprovals({ stackId }: { stackId: string }) {
         await revoke.savePrivate({ stackId, data: { decisionId } });
         void queryClient.invalidateQueries({ queryKey: ['getStack', { stackId }] });
       } else {
-        const [owners, approvals] = await Promise.all([
-          membership.savePrivate({ stackId }),
-          deployment.savePrivate({ stackId }),
-        ]);
-        setDecisions({ ...owners.data, deployment: approvals.data.deployment });
+        const request = new AbortController();
+        pendingRead.current = request;
+        const { data } = await approvals.savePrivate({ stackId, params: { signal: request.signal } });
+        if (!request.signal.aborted) setDecisions(data);
       }
     } catch {
       /* The private request reports failures. */
@@ -445,14 +377,13 @@ function AttemptRecovery({
         stackId: stack.id,
         attemptId: attempt.id,
         data: { reviewId: handle },
-        params: { signal: request.signal },
+        params: handle ? undefined : { signal: request.signal },
       });
-      if (request.signal.aborted) return;
-      setHandle(data.reviewId ?? undefined);
       if (!data.reviewId) {
         void client.invalidateQueries({ queryKey: ['getStack', { stackId: stack.id }] });
-        reload();
+        if (!request.signal.aborted) reload();
       }
+      if (!request.signal.aborted) setHandle(data.reviewId ?? undefined);
     } catch {
       if (!request.signal.aborted) {
         setFailed(true);
@@ -488,6 +419,22 @@ function AttemptRecovery({
   );
 }
 
+function ObservedContainers({ ids }: { ids: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className="cursor-pointer">Observed containers ({ids.length})</summary>
+      {expanded && (
+        <ul className="break-all font-mono text-xs">
+          {ids.map((id) => (
+            <li key={id}>{id}</li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 function HostAttempts({ stack }: { stack: StackView }) {
   const review = useMutate('reviewHostStackSource');
   const [attempts, setAttempts] = useState<HostAttemptView[]>();
@@ -503,10 +450,10 @@ function HostAttempts({ stack }: { stack: StackView }) {
     try {
       const { data } = await review.savePrivate({
         stackId: stack.id,
-        data: { history: true },
+        data: { $type: 'History' },
         params: { signal: request.signal },
       });
-      if (!request.signal.aborted && data && 'attempts' in data) setAttempts(data.attempts);
+      if (!request.signal.aborted && data?.$type === 'History') setAttempts(data.attempts);
     } catch {
       // A failed authorization must leave no previously fetched history.
     } finally {
@@ -530,17 +477,10 @@ function HostAttempts({ stack }: { stack: StackView }) {
                   {item.action} · {item.decision ?? (item.blocked ? 'In progress' : (item.command ?? 'Completed'))}
                   {item.current ? ' · Last confirmed' : ''}
                 </strong>
-                <div>{new Date(item.claimedAt * 1000).toLocaleString()}</div>
-                {item.observedIds && (
-                  <details>
-                    <summary className="cursor-pointer">Observed containers ({item.observedIds.length})</summary>
-                    <ul className="break-all font-mono text-xs">
-                      {item.observedIds.map((id) => (
-                        <li key={id}>{id}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
+                <div>
+                  <ProfileTimestamp value={item.claimedAt} />
+                </div>
+                {item.observedIds && <ObservedContainers ids={item.observedIds} />}
                 <p>
                   Command · {item.command ?? 'No completion'} · Verification · {item.verification ?? 'Unavailable'}
                 </p>
@@ -627,10 +567,10 @@ function PrivateSource({ stack }: { stack: StackView }) {
     try {
       const { data } = await review.savePrivate({
         stackId: stack.id,
-        data: { documents: true },
+        data: { $type: 'Documents' },
         params: { signal: request.signal },
       });
-      if (!request.signal.aborted && data && 'documents' in data) {
+      if (!request.signal.aborted && data?.$type === 'Documents') {
         setFiles({ documents: data.documents, inputs: data.inputs ?? [] });
         setPendingSave(data.pendingSave ?? undefined);
       }
@@ -653,9 +593,13 @@ function PrivateSource({ stack }: { stack: StackView }) {
     setReviewFailed(false);
     setMapping(undefined);
     try {
-      const { data } = await review.savePrivate({ stackId: stack.id, data: {}, params: { signal: request.signal } });
+      const { data } = await review.savePrivate({
+        stackId: stack.id,
+        data: { $type: 'Comparison' },
+        params: { signal: request.signal },
+      });
       if (request.signal.aborted) return;
-      if (data && 'selection' in data) {
+      if (data?.$type === 'Comparison') {
         setComparison(data);
         setFiles(
           data.requiresReview || !data.fileIds
@@ -705,7 +649,7 @@ function PrivateSource({ stack }: { stack: StackView }) {
             </p>
           </div>
           {stack.capabilities?.canReviewHostSource && (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => void check()}>
+            <Button type="button" variant="outline" disabled={busy || !!pendingSave} onClick={() => void check()}>
               <FileText />
               Review changes
             </Button>
@@ -756,14 +700,23 @@ function PrivateSource({ stack }: { stack: StackView }) {
             )}
             {!pendingSave && (!comparison?.requiresReview || stack.capabilities.canRevokeHostDecisions) && (
               <Button type="button" variant="outline" disabled={busy} onClick={() => void repair()}>
-                {documents || comparison?.requiresReview
+                {documents?.length || comparison?.requiresReview
                   ? 'Check for interrupted saves'
                   : 'Open selected Compose documents'}
               </Button>
             )}
           </>
         )}
-        {stack.capabilities?.canRevokeHostDecisions && <HostApprovals stackId={stack.id} />}
+        {stack.capabilities?.canRevokeHostDecisions && (
+          <HostApprovals
+            key={JSON.stringify([
+              observation?.automaticMembership,
+              observation?.deploymentAuthorized,
+              observation?.pendingCount,
+            ])}
+            stackId={stack.id}
+          />
+        )}
         {reviewFailed && stack.capabilities?.canRevokeHostDecisions && stack.capabilities.canReviewHostMembers && (
           <section aria-label="Revalidate host mapping" className="space-y-2 text-sm">
             <AlertMessage type="warning" title="Could not verify the linked inputs">
@@ -865,18 +818,21 @@ function PrivateSource({ stack }: { stack: StackView }) {
             )}
             {stack.capabilities?.canChangeHostSelection &&
               (editing ? (
-                <LinkedSelection
-                  stack={stack}
-                  comparison={comparison}
-                  onClose={(committed) => {
-                    setEditing(false);
-                    if (committed) {
-                      // Ignore document or comparison replies from the previous selection.
-                      controller.current?.abort();
-                      setBusy(false);
-                      setComparison(undefined);
-                      setFiles(undefined);
-                    }
+                <HostSelectionField
+                  platformId={stack.platformId ?? ''}
+                  roots={[comparison.selection.rootId]}
+                  imageRoots={stack.capabilities?.canRevokeHostDecisions ? [comparison.selection.rootId] : []}
+                  linked={{
+                    stackId: stack.id,
+                    selection: comparison.selection,
+                    revalidate: comparison.requiresReview,
+                    onClose: (committed) => {
+                      setEditing(false);
+                      if (committed) {
+                        discardPrivateView();
+                        void queryClient.invalidateQueries({ queryKey: ['getStack', { stackId: stack.id }] });
+                      }
+                    },
                   }}
                 />
               ) : (
@@ -924,18 +880,19 @@ function PrivateSource({ stack }: { stack: StackView }) {
   );
 }
 
-type DeploymentProps = { stackId: string; releaseId?: string; disabled?: boolean };
+type DeploymentProps = { stackId: string; rollbackRef?: Ref<(releaseId: string) => void>; disabled?: boolean };
 
 export function HostDeployment(props: DeploymentProps) {
   const session = usePrivateSession();
-  return <PrivateDeployment key={JSON.stringify([props.stackId, props.releaseId, session])} {...props} />;
+  return <PrivateDeployment key={JSON.stringify([props.stackId, session])} {...props} />;
 }
 
-function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
+function PrivateDeployment({ stackId, rollbackRef, disabled }: DeploymentProps) {
   const review = useMutate('reviewHostStackSource');
   const apply = useMutate('applyStack');
   const rollback = useMutate('rollbackStack');
-  const [preview, setPreview] = useState<HostDeploymentPreview>();
+  const [preview, setPreview] = useState<HostDeploymentPreview & { releaseId?: string }>();
+  const releaseId = preview?.releaseId;
   const [outcome, setOutcome] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
@@ -943,10 +900,15 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const [acknowledged, setAcknowledged] = useState(false);
-  async function submit(confirm = false) {
+  useImperativeHandle(rollbackRef, () => (id: string) => {
+    if (!disabled && !busy && !preview) void submit(false, id);
+  });
+  async function submit(confirm = false, selectedRelease?: string) {
     const request = new AbortController();
     controller.current?.abort();
-    controller.current = request;
+    // Cancel private reads on navigation. A submitted command still owns
+    // its completion and Stack invalidation if the user switches tabs.
+    controller.current = confirm && !uncertain ? null : request;
     const params = { signal: request.signal };
     setBusy(true);
     setOutcome(undefined);
@@ -958,10 +920,15 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
           // could perform a deployment from a status button.
           const { data } = await review.savePrivate({
             stackId,
-            data: { operationId: preview.operationId, statusReviewId: preview.reviewId, rollbackReleaseId: releaseId },
+            data: {
+              $type: 'Status',
+              operationId: preview.operationId,
+              reviewId: preview.reviewId,
+              rollbackReleaseId: releaseId,
+            },
             params,
           });
-          if (data && 'operationId' in data && data.operationId === preview.operationId) decision = data.outcome;
+          if (data?.$type === 'Deployment' && data.operationId === preview.operationId) decision = data.outcome;
         } else {
           const host = { operationId: preview.operationId, reviewId: preview.reviewId, acknowledge: acknowledged };
           const response = releaseId
@@ -973,20 +940,23 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
         if (!decision) throw new Error('Missing deployment decision');
         setOutcome(decision);
         setUncertain(decision === 'In progress');
-        if (decision !== 'In progress') setPreview(undefined);
-        void client.invalidateQueries({ queryKey: ['getStack', { stackId }] });
-        void client.invalidateQueries({ queryKey: ['listStackReleases', { stackId }] });
+        if (decision !== 'In progress') {
+          setPreview(undefined);
+          void client.invalidateQueries({ queryKey: ['getStack', { stackId }] });
+        }
       } else {
+        const operationId = crypto.randomUUID();
         const { data } = await review.savePrivate({
           stackId,
-          data: { operationId: crypto.randomUUID(), rollbackReleaseId: releaseId },
+          data: { $type: 'Deployment', operationId, rollbackReleaseId: selectedRelease },
           params,
         });
         if (request.signal.aborted) return;
-        if (data && 'operationId' in data) {
-          setPreview(data);
-          setAcknowledged(false);
-        }
+        if (data?.$type !== 'Deployment' || data.operationId !== operationId)
+          throw new Error('Unexpected deployment review');
+        if (data.reviewId) setPreview({ ...data, releaseId: selectedRelease });
+        else setOutcome(data.outcome ?? 'No deployment review available.');
+        setAcknowledged(false);
       }
     } catch (error) {
       if (request.signal.aborted) return;
@@ -1019,7 +989,7 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
       <AlertMessage type="warning" title="Coordinate changes" defaultExpanded>
         {deploymentWarning}
       </AlertMessage>
-      {preview.changes.some((change) => change.includes('directory creation')) && <MountWarning />}
+      <BindReview binds={preview.binds} />
       <p>
         New IDs have separate access checks. A successful deployment retains literal YAML and environment files
         encrypted.
@@ -1040,7 +1010,10 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
         I reviewed these effects and coordinated other changes.
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={busy || !acknowledged} onClick={() => void submit(true)}>
+        <Button
+          type="button"
+          disabled={busy || !acknowledged || (disabled && !uncertain)}
+          onClick={() => void submit(true)}>
           {uncertain ? 'Check operation' : releaseId ? 'Confirm rollback' : 'Confirm deployment'}
         </Button>
         <Button
@@ -1056,8 +1029,9 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
       </div>
     </div>
   );
+  if (rollbackRef && !effects && !busy && !outcome) return null;
   return (
-    <section className="min-w-0 space-y-2 text-sm" aria-label={releaseId ? 'Host rollback' : 'Host deployment'}>
+    <section className="min-w-0 space-y-2 text-sm" aria-label={rollbackRef ? 'Host rollback' : 'Host deployment'}>
       {effects ? (
         <Dialog
           open
@@ -1077,13 +1051,11 @@ function PrivateDeployment({ stackId, releaseId, disabled }: DeploymentProps) {
             {outcome && <p role="status">{outcome}</p>}
           </DialogContent>
         </Dialog>
+      ) : rollbackRef ? (
+        busy && <p role="status">Reviewing rollback…</p>
       ) : (
-        <Button
-          type="button"
-          variant={releaseId ? 'outline' : 'default'}
-          disabled={busy || disabled}
-          onClick={() => void submit()}>
-          {releaseId ? 'Review rollback' : 'Review deployment'}
+        <Button type="button" disabled={busy || disabled} onClick={() => void submit()}>
+          Review deployment
         </Button>
       )}
       {outcome && !effects && <p role="status">{outcome}</p>}

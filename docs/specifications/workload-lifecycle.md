@@ -63,6 +63,12 @@ and the current Compose declarations. Recheck access after execution and
 record successful linked views without the path or contents. Keep input
 reads separate from YAML saves and deployment snapshots.
 
+Resolve the current Host selection and execution target under the same
+link lock. Use the desired selection even after a rollback. Release the
+lock before contacting the executor. While a save is unsettled, withhold
+document handles and dependency metadata from the file picker. Only the
+writer and administrators can retrieve its recovery handle.
+
 For a config preview, check the exact read-only file grant and the Docker
 mount inventory, including stopped containers. Every existing attachment
 must be a read-only bind of that exact path. A mounted parent, writable
@@ -191,8 +197,15 @@ committed receipt first, then recheck uncommitted results against a fresh
 observation without issuing a second command. A conflicting result keeps
 the previous release. Evidence of turnover does not identify its author.
 
-After an ambiguous HTTP result, the Host review route accepts an operation
-ID and `statusReviewId`, plus the original release ID for rollback. Core
+Within one Docker inventory, reuse an image inspection only for services
+with the same image reference and requested platform. Collect new evidence
+at the next verification. Reuse the initial Compose model when the command
+is unchanged. After generating an override or substituting bound values,
+render again and verify the exact permitted changes.
+
+After an ambiguous HTTP result, send the Host review action `Status` with
+the original `operationId` and `reviewId`. For rollback, also supply the
+same `rollbackReleaseId` used for the `Deployment` preview. Core
 matches the actor, credential, purpose and protected request. An absent
 claim returns 404 without preparing a new review or contacting the executor.
 Save and deployment receipts remain available offline under the same

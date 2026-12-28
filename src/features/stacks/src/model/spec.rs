@@ -869,6 +869,8 @@ pub enum StackError {
     Forbidden,
     #[error("License capability '{0}' is unavailable.")]
     LicenseRequired(&'static str),
+    #[error("A Stack with this name already exists.")]
+    NameConflict,
     #[error("{0}")]
     Conflict(String),
     // Activities and background task errors are visible beyond the initiating operator.

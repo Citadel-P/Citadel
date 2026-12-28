@@ -2,6 +2,7 @@
 //! Raw inspect JSON (notably Env) must stay inside the executor.
 use super::super::{ApiVersion, DockerError};
 use super::inventory::{Sender, get, rejected};
+use citadel_docker_api::models;
 use citadel_stacks::host::{HostInstance, HostProject};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -20,14 +21,19 @@ pub(super) fn field<'a>(row: &'a Value, name: &str) -> Result<&'a str> {
         .filter(|s| !s.is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control))
         .ok_or_else(rejected)
 }
+fn foreign_label(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.starts_with("com.citadel.")
+        || k.starts_with("x-citadel")
+        || k.starts_with("com.docker.swarm.")
+}
 fn owned(labels: &Value, project: &str) -> Result<()> {
     if field(labels, "com.docker.compose.project")? != project
-        || labels.as_object().ok_or_else(rejected)?.keys().any(|k| {
-            let k = k.to_ascii_lowercase();
-            k.starts_with("com.citadel.")
-                || k.starts_with("x-citadel")
-                || k.starts_with("com.docker.swarm.")
-        })
+        || labels
+            .as_object()
+            .ok_or_else(rejected)?
+            .keys()
+            .any(|k| foreign_label(k))
     {
         return Err(rejected());
     }
@@ -250,46 +256,62 @@ fn instance(
     })
 }
 
-pub(super) async fn inspect(
+/// A vacancy check and a full inspection use the same project-filtered lists.
+/// Each daemon verification still takes a fresh inventory on its own stream.
+pub(super) async fn inventory(
     sender: &mut Sender,
     version: ApiVersion,
-    project: &str,
+    project: Option<&str>,
+    inspect: bool,
     effects: super::Effects<'_>,
-) -> Result<HostProject> {
+) -> Result<(Option<HostProject>, bool)> {
+    let Some(project) = project else {
+        return Ok((None, true));
+    };
     let filters =
         serde_json::json!({"label":[format!("com.docker.compose.project={project}")]}).to_string();
     let filter = urlencoding::encode(&filters);
-    let list: Vec<Value> = get(
+    let list: Vec<models::ContainerSummary> = get(
         sender,
         &format!("/v{version}/containers/json?all=true&filters={filter}"),
     )
     .await?;
-    let nets: Vec<Value> = get(sender, &format!("/v{version}/networks?filters={filter}")).await?;
-    let response: Value = get(sender, &format!("/v{version}/volumes?filters={filter}")).await?;
-    let vols = response["Volumes"].as_array().ok_or_else(rejected)?;
-    if list.len() > 512
-        || nets.len() > 128
-        || vols.len() > 512
-        || (!response["Warnings"].is_null()
-            && !response["Warnings"].as_array().is_some_and(Vec::is_empty))
-    {
+    let nets: Vec<models::Network> =
+        get(sender, &format!("/v{version}/networks?filters={filter}")).await?;
+    let response: models::VolumeListResponse =
+        get(sender, &format!("/v{version}/volumes?filters={filter}")).await?;
+    let vols = response.volumes.ok_or_else(rejected)?;
+    if response.warnings.is_some_and(|v| !v.is_empty()) {
+        return Err(rejected());
+    }
+    let empty = list.is_empty() && nets.is_empty() && vols.is_empty();
+    if !inspect {
+        return Ok((None, empty));
+    }
+    if list.len() > 512 || nets.len() > 128 || vols.len() > 512 {
         return Err(rejected());
     }
     let mut ids = BTreeSet::new();
     for item in &list {
-        let id = field(item, "Id")?;
-        if !full_id(id) || !ids.insert(id) {
+        let id = item.id.as_deref().ok_or_else(rejected)?;
+        let labels = item.labels.as_ref().ok_or_else(rejected)?;
+        if !full_id(id)
+            || !ids.insert(id)
+            || labels.get("com.docker.compose.project").map(String::as_str) != Some(project)
+            || labels.keys().any(|k| foreign_label(k))
+        {
             return Err(rejected());
         }
-        owned(&item["Labels"], project)?;
     }
     let mut resources = BTreeMap::new();
     let mut volumes = BTreeSet::new();
     for v in vols {
-        let name = field(v, "Name")?;
-        if !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        let name = v.name.as_str();
+        if name.is_empty()
+            || name.len() > 1024
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             || name.starts_with('.')
             || !volumes.insert(name.to_owned())
         {
@@ -324,7 +346,7 @@ pub(super) async fn inspect(
     let mut stable = resources.clone();
     let mut networks = BTreeSet::new();
     for n in nets {
-        let id = field(&n, "Id")?;
+        let id = n.id.as_deref().ok_or_else(rejected)?;
         if !full_id(id) {
             return Err(rejected());
         }
@@ -367,8 +389,8 @@ pub(super) async fn inspect(
         stable.insert(format!("n/{id}"), fingerprint(&identity)?);
     }
     let mut images = BTreeMap::new();
-    let mut defaults = BTreeMap::new();
-    if let Some((model, _)) = effects {
+    let mut inspected = BTreeMap::new();
+    if let Some((model, rendered)) = effects {
         if model.services.len() > 512
             || model
                 .services
@@ -459,10 +481,18 @@ pub(super) async fn inspect(
                 return Err(rejected());
             }
         }
+        // Services sharing an image must see the same evidence in this
+        // inventory. A different platform still requires its own check.
         for (service, spec) in &model.services {
-            let (id, proof, config) = super::effects::image(sender, version, spec).await?;
-            images.insert(service.clone(), (id, proof));
-            defaults.insert(service, config);
+            use std::collections::btree_map::Entry;
+            let (id, proof, _) = match inspected.entry((&spec.image, &spec.platform)) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let (id, proof, config) = super::effects::image(sender, version, spec).await?;
+                    entry.insert((id, proof, rendered.map(|_| config)))
+                }
+            };
+            images.insert(service.clone(), (id.clone(), *proof));
         }
     }
     let mut instances = BTreeMap::new();
@@ -474,7 +504,7 @@ pub(super) async fn inspect(
             .ok_or_else(rejected)?
             .sort_by_cached_key(|m| m["Destination"].as_str().unwrap_or_default().to_owned());
         let item = instance(&raw, id, project, &volumes, &networks)?;
-        if let Some((_, Some(rendered))) = effects {
+        if let Some((model, Some(rendered))) = effects {
             let service = &item.service;
             if images
                 .get(service)
@@ -482,20 +512,20 @@ pub(super) async fn inspect(
             {
                 return Err(rejected());
             }
+            let spec = model.services.get(service).ok_or_else(rejected)?;
+            let defaults = inspected
+                .get(&(&spec.image, &spec.platform))
+                .and_then(|(_, _, config)| config.as_ref())
+                .ok_or_else(rejected)?;
             super::networking::verify(
                 &raw,
                 service,
                 item.replica,
                 &rendered["services"][service],
                 rendered,
-                defaults.get(service).ok_or_else(rejected)?,
+                defaults,
             )?;
-            super::effects::verify(
-                &raw,
-                &rendered["services"][service],
-                defaults.get(service).ok_or_else(rejected)?,
-                rendered,
-            )?;
+            super::effects::verify(&raw, &rendered["services"][service], defaults, rendered)?;
         }
         instances.insert(id.into(), item);
     }
@@ -505,7 +535,7 @@ pub(super) async fn inspect(
     if boot.is_nil() {
         return Err(rejected());
     }
-    Ok(HostProject {
+    let observed = HostProject {
         boot,
         storage_breaks: Default::default(),
         images,
@@ -514,7 +544,8 @@ pub(super) async fn inspect(
         name: project.into(),
         resources: fingerprint(resources)?,
         instances,
-    })
+    };
+    Ok((Some(observed), empty))
 }
 
 #[test]

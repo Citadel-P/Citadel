@@ -12736,6 +12736,12 @@
       },
       "HostDeploymentPreview": {
         "properties": {
+          "binds": {
+            "items": {
+              "$ref": "#/components/schemas/HostBindView"
+            },
+            "type": "array"
+          },
           "changes": {
             "items": {
               "type": "string"
@@ -12769,7 +12775,8 @@
         },
         "required": [
           "operationId",
-          "changes"
+          "changes",
+          "binds"
         ],
         "type": "object"
       },
@@ -13147,6 +13154,12 @@
       },
       "HostPolicyReviewView": {
         "properties": {
+          "binds": {
+            "items": {
+              "$ref": "#/components/schemas/HostBindView"
+            },
+            "type": "array"
+          },
           "effects": {
             "items": {
               "type": "string"
@@ -13182,6 +13195,7 @@
         },
         "required": [
           "effects",
+          "binds",
           "members",
           "services"
         ],
@@ -13233,6 +13247,12 @@
         "oneOf": [
           {
             "properties": {
+              "$type": {
+                "enum": [
+                  "History"
+                ],
+                "type": "string"
+              },
               "attempts": {
                 "items": {
                   "$ref": "#/components/schemas/HostAttemptView"
@@ -13241,12 +13261,19 @@
               }
             },
             "required": [
-              "attempts"
+              "attempts",
+              "$type"
             ],
             "type": "object"
           },
           {
             "properties": {
+              "$type": {
+                "enum": [
+                  "Documents"
+                ],
+                "type": "string"
+              },
               "documents": {
                 "items": {
                   "$ref": "#/components/schemas/HostDocumentView"
@@ -13269,57 +13296,158 @@
             },
             "required": [
               "documents",
-              "inputs"
+              "inputs",
+              "$type"
             ],
             "type": "object"
           },
           {
-            "$ref": "#/components/schemas/HostComparisonView"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HostComparisonView"
+              },
+              {
+                "properties": {
+                  "$type": {
+                    "enum": [
+                      "Comparison"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "$type"
+                ],
+                "type": "object"
+              }
+            ]
           },
           {
-            "$ref": "#/components/schemas/HostDeploymentPreview"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HostDeploymentPreview"
+              },
+              {
+                "properties": {
+                  "$type": {
+                    "enum": [
+                      "Deployment"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "$type"
+                ],
+                "type": "object"
+              }
+            ]
           }
         ]
       },
       "HostPreviewInput": {
-        "additionalProperties": false,
-        "properties": {
-          "documents": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+        "oneOf": [
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "Comparison"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "$type"
+            ],
+            "type": "object"
           },
-          "history": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "Documents"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "$type"
+            ],
+            "type": "object"
           },
-          "operationId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "History"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "$type"
+            ],
+            "type": "object"
           },
-          "rollbackReleaseId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "Deployment"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "rollbackReleaseId": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "$type"
+            ],
+            "type": "object"
           },
-          "statusReviewId": {
+          {
             "description": "Look up the exact submitted command without preparing or dispatching it.",
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "properties": {
+              "$type": {
+                "enum": [
+                  "Status"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "reviewId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "rollbackReleaseId": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "reviewId",
+              "$type"
+            ],
+            "type": "object"
           }
-        },
-        "type": "object"
+        ]
       },
       "HostProjectFileView": {
         "properties": {
@@ -84418,6 +84546,126 @@
         "x-citadel-setup-exempt": false
       }
     },
+    "/api/v1/stacks/{stackId}/host-source/approvals": {
+      "get": {
+        "operationId": "getHostStackApprovals",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "stackId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostDecisionsView"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Check current Host approvals without contacting the executor",
+        "tags": [
+          "Stacks"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
+        "x-citadel-setup-exempt": false
+      }
+    },
     "/api/v1/stacks/{stackId}/host-source/attempts/{attemptId}/resolve": {
       "post": {
         "operationId": "resolveHostStackAttempt",
@@ -84672,124 +84920,6 @@
           }
         ],
         "summary": "Revoke one current Host approval offline",
-        "tags": [
-          "Stacks"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": false,
-        "x-citadel-setup-exempt": false
-      },
-      "get": {
-        "operationId": "getHostStackDeploymentAuthorization",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "stackId",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostDecisionsView"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "Check current Host approvals without contacting the executor",
         "tags": [
           "Stacks"
         ],
@@ -85185,124 +85315,6 @@
       }
     },
     "/api/v1/stacks/{stackId}/host-source/ownership": {
-      "get": {
-        "operationId": "getHostStackOwnership",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "stackId",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HostDecisionsView"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "500": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            },
-            "description": "Request failed"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
-        "summary": "Check current Host approvals without contacting the executor",
-        "tags": [
-          "Stacks"
-        ],
-        "x-citadel-principal": "actor",
-        "x-citadel-public": false,
-        "x-citadel-setup-exempt": false
-      },
       "put": {
         "operationId": "reviewHostOwnership",
         "parameters": [
@@ -85703,17 +85715,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/HostPreviewInput"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/HostPreviewInput"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -85812,7 +85818,7 @@
             "Bearer": []
           }
         ],
-        "summary": "Compare selected Host files with the link baseline",
+        "summary": "Review Host files, deployment effects or operation status",
         "tags": [
           "Stacks"
         ],

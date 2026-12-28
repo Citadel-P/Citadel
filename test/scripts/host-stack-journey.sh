@@ -86,15 +86,23 @@ consent() {
     review=$(jq -er .reviewId /run/body)
     request 200 PUT "$url" -d "{\"action\":\"$action\",\"acknowledge\":true,\"reviewId\":\"$review\"}"
 }
+deployment_review() {
+    local payload
+    payload=$(jq -cn --arg op "$2" --arg r "${3:-}" '{"$type":"Deployment",operationId:$op,rollbackReleaseId:(if $r=="" then null else $r end)}')
+    request "$1" POST "$src/review" -d "$payload"
+    if [ "$1" = 200 ]; then
+        jq -e --arg op "$2" '."$type"=="Deployment" and .operationId==$op and .reviewId!=null' /run/body >/dev/null
+    fi
+}
 off() {
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     test "$(db 'select count(*) from hoststackattempts')" = 0
 }
 deploy() {
     local op rollback review path body releases
     op=$(uuid)
     rollback=${1:-}
-    post "$src/review" "$(jq -cn --arg op "$op" --arg r "$rollback" '{operationId:$op,rollbackReleaseId:(if $r=="" then null else $r end)}')"
+    deployment_review 200 "$op" "$rollback"
     review=$(jq -er .reviewId /run/body)
     path=stacks/apply
     if [ -n "$rollback" ]; then path=stacks/rollback; fi
@@ -206,7 +214,8 @@ scoped_id=$(jq -er .id /run/body)
 scoped_version=$(jq -er .rowVersion /run/body)
 request 200 GET "$directory_api"
 jq -e '.canLoadFile and (.roots | map(.id))==["apps"]' /run/body >/dev/null
-post "stacks/$scoped_id/host-source/review" '{}'
+post "stacks/$scoped_id/host-source/review" '{"$type":"Comparison"}'
+jq -e '."$type"=="Comparison" and .selection.projectName=="scoped_photos"' /run/body >/dev/null
 request 204 POST "stacks/$scoped_id/unmanage" -d "$(jq -cn --argjson version "$scoped_version" '{rowVersion:$version,projectName:"scoped_photos"}')"
 test -s /srv/library/photos/web.env
 test -s /srv/library/photos/compose.yaml
@@ -232,8 +241,10 @@ generic_requests() (
     request 400 POST stacks/apply -d "{\"id\":\"$stack\",\"recreate\":true}"
     request 400 POST stacks/rollback -d "{\"stackId\":\"$stack\",\"releaseId\":\"$descriptor\"}"
     request 400 POST stacks/apply -d "{\"id\":\"$stack\",\"id\":\"$managed\"}"
-    request 400 POST "$src/review" -d '{"decision":"Confirmed"}'
-    request 400 POST "$src/review" -d '{"history":false,"history":true}'
+    request 400 POST "$src/review" -d '{}'
+    request 400 POST "$src/review" -d '{"$type":"Comparison","decision":"Confirmed"}'
+    request 400 POST "$src/review" -d '{"$type":"History","$type":"Comparison"}'
+    request 400 POST "$src/review" -d '{"$type":"Deployment"}'
     for ids in "[\"$managed\",\"$stack\"]" "[\"$stack\",\"$managed\"]"; do
         request 400 POST stacks/start -d "$ids"
         request 400 DELETE stacks -d "$ids"
@@ -251,7 +262,7 @@ consent Deployment
     operator_session binds
     printf '%s' "$actor" >/run/deployer-id
     cp /run/operator /run/deployer
-    request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+    deployment_review 409 "$(uuid)"
     test -z "$(docker ps --all -q --filter label=com.docker.compose.project=family_photos)"
 )
 echo "Non-administrator bind deployment blocked"
@@ -275,12 +286,13 @@ test "$(db "select count(*) from containers where verified_stack_owner(container
 (
     operator_session viewer
     request 200 GET "stacks/$stack"
-    request 403 POST "$src/review" -d '{}'
+    request 403 POST "$src/review" -d '{"$type":"Comparison"}'
+    request 403 GET "$src/approvals"
     request 403 PUT "$src/ownership" -d '{"action":"Admit","acknowledge":false}'
 )
 (
     operator_session maintainer
-    post "$src/review" '{}'
+    post "$src/review" '{"$type":"Comparison"}'
     document=$(jq -er '.fileIds[0]' /run/body)
     request 403 POST "$src/file" -d "$(jq -cn --arg id "$document" '{fileId:$id}')"
     request 403 PUT "$src/ownership" -d '{"action":"Admit","acknowledge":false}'
@@ -320,7 +332,7 @@ stable=$(worker)
 test "$(db "select count(*) from hoststackattempts where purpose='State' and commandoutcome='Succeeded'")" = 5
 echo 'Exact-ID pause, resume, stop, start and restart passed'
 
-post "$src/review" '{}'
+post "$src/review" '{"$type":"Comparison"}'
 file=$(jq -er '.fileIds[0]' /run/body)
 post "$src/file" "{\"fileId\":\"$file\"}"
 jq -e '.writable and (.contents|contains("REV: one"))' /run/body >/dev/null
@@ -330,7 +342,7 @@ cp /run/body /run/admin-edit
     input=$(jq -cn --arg id "$file" '{fileId:$id}')
     post "$src/file" "$input"
     jq -e '.writable and .original==null and (.contents|contains("REV: one"))' /run/body >/dev/null
-    request 403 POST "$src/review" -d '{"history":true}'
+    request 403 POST "$src/review" -d '{"$type":"History"}'
     # A cached positive check cannot disclose the file after grant removal.
     db "delete from resourceaccesses where actorid='$actor' and resourceid='$platform'" >/dev/null
     request 403 POST "$src/file" -d "$input"
@@ -379,7 +391,7 @@ cmp /run/revision-b /srv/compose/photos/compose.yaml
 test "$(docker exec family_photos-web-1 /bin/busybox cat /data/marker)" = edited
 test "$(docker exec family_photos-worker-1 /bin/busybox cat /state/marker)" = durable
 test "$(docker volume inspect family_photos_state --format '{{.CreatedAt}} {{.Mountpoint}}')" = "$storage"
-post "$src/review" '{}'
+post "$src/review" '{"$type":"Comparison"}'
 jq -e '.changedFiles|index("compose.yaml")!=null' /run/body >/dev/null
 echo 'Web replacement and rollback with pending disk revision passed'
 wait_inventory
@@ -391,14 +403,14 @@ wait_inventory
 echo '# late editor' >&9
 exec 9>&-
 before=$(db 'select count(*) from hoststackattempts')
-request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+deployment_review 409 "$(uuid)"
 test "$(db 'select count(*) from hoststackattempts')" = "$before"
 request 200 GET "$src/saves/$save"
 jq -e '.status=="Conflict"' /run/body >/dev/null
 request 200 GET "stacks/$stack"
 request 409 POST "stacks/$stack/unmanage" -d "$(jq -Mc '{rowVersion,projectName:"family_photos"}' /run/body)"
-post "$src/review" '{"documents":true}'
-test "$(jq -er .pendingSave /run/body)" = "$save"
+post "$src/review" '{"$type":"Documents"}'
+jq -e --arg save "$save" '."$type"=="Documents" and .pendingSave==$save' /run/body >/dev/null
 wait_for "select permitexpiresat<now() from hoststackattempts where operationkey='$save'" t
 post "$src/saves/$save/resolve" '{}'
 resolution=$(jq -er .reviewId /run/body)
@@ -460,8 +472,8 @@ proof >/run/pre-veto
 prior_release=$(db 'select confirmedreleaseid from hoststacklinks')
 before=$(db 'select count(*) from hoststackattempts where permitusedat is not null')
 printf changed >/srv/compose/photos/fixture.key
-request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\",\"rollbackReleaseId\":\"$release\"}"
-request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+deployment_review 409 "$(uuid)" "$release"
+deployment_review 409 "$(uuid)"
 request 409 POST stacks/restart -d "[\"$stack\"]"
 db 'update hoststacklinks set nextsourcecheck=now()' >/dev/null
 wait_for "select count(*) from hoststackholds where service='web' and reason='Storage'" 1
@@ -483,7 +495,7 @@ echo 'Live secret substitution denied and worker access preserved across restora
 # The operator must replace the unsafe ID, revalidate the mapping and then
 # admit the fresh set. Neither restoring the bytes nor replacing the ID can
 # implicitly clear a recorded break, even after an ordinary observation.
-request 200 GET "$src/deployment-authorization"
+request 200 GET "$src/approvals"
 decision=$(jq -er .deployment /run/body)
 request 204 DELETE "$src/deployment-authorization" -d "{\"decisionId\":\"$decision\"}"
 request 409 POST "$src/relink" -d '{"revalidate":true}'
@@ -524,7 +536,7 @@ test "$(db "select count(*) from containers where verified_stack_owner(container
 test "$(db 'select confirmedreleaseid from hoststacklinks')" = "$prior_release"
 proof >/run/after-remediation
 cmp /run/prior-remediation /run/after-remediation
-post "$src/review" '{}'
+post "$src/review" '{"$type":"Comparison"}'
 jq -e '.changedFiles|index("compose.yaml")!=null' /run/body >/dev/null
 echo 'Storage remediation and separate fresh membership review passed'
 detach
@@ -548,7 +560,7 @@ proof >/run/after
 cmp /run/before /run/after
 test "$(db "select count(*) from containers where verified_stack_owner(containers)='$stack'")" = 2
 test "$(db 'select count(*) from hoststacksnapshots')" = 0
-post "$src/review" '{}'
+post "$src/review" '{"$type":"Comparison"}'
 jq -e '(.automaticMembership or .deploymentAuthorized)|not' /run/body >/dev/null
 off
 # A scheduled scan must notice a change without calling a manual review.
@@ -664,16 +676,16 @@ consent Deployment
 # The source has a working fallback. A missing approved destination must
 # invalidate both the outstanding review and preparation of another one.
 op=$(uuid)
-post "$src/review" "{\"operationId\":\"$op\"}"
+deployment_review 200 "$op"
 review=$(jq -er .reviewId /run/body)
 previous_web=$(web)
 request 200 DELETE "resourceBindings/Stack/$stack/$binding" -d "$remove_binding"
 request 409 POST stacks/apply -d "$(jq -cn --arg s "$stack" --arg h "$review" --arg op "$op" '{id:$s,host:{operationId:$op,reviewId:$h,acknowledge:true}}')"
-request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+deployment_review 409 "$(uuid)"
 test "$previous_web" = "$(web)"
 test "$(db "select count(*) from hoststackattempts where operationkey='$op' and permitusedat is not null")" = 0
 echo 'Revoked binding refused despite a valid Compose fallback passed'
-request 200 GET "$src/deployment-authorization"
+request 200 GET "$src/approvals"
 decision=$(jq -er .deployment /run/body)
 request 204 DELETE "$src/deployment-authorization" -d "{\"decisionId\":\"$decision\"}"
 post "resourceBindings/Stack/$stack" "$binding_body"
@@ -683,13 +695,13 @@ test "$(revision)" = two
 test "$(docker exec family_photos-web-1 /bin/busybox env | grep '^MESSAGE=')" = MESSAGE=guest-only-bound
 cmp /run/prior /srv/compose/photos/compose.yaml
 echo 'Stack binding and deployment with independently enabled Automatic passed'
-request 200 GET "$src/ownership"
+request 200 GET "$src/approvals"
 grant=$(jq -er .automatic /run/body)
 request 204 DELETE "$src/ownership/grant" -d "{\"decisionId\":\"$grant\"}"
-request 200 GET "$src/deployment-authorization"
+request 200 GET "$src/approvals"
 decision=$(jq -er .deployment /run/body)
 request 204 DELETE "$src/deployment-authorization" -d "{\"decisionId\":\"$decision\"}"
-request 409 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+deployment_review 409 "$(uuid)"
 detach
 selection=$(echo "$selection" | jq -Mc '.rootId="reports"|.projectDirectory="reports"|.projectName="reports"')
 request 200 GET "platforms/$platform/host-stack-roots"
@@ -700,7 +712,7 @@ post stacks "$(jq -cn --argjson s "$selection" --arg l "$link" --arg p "$platfor
 stack=$(jq -er .id /run/body)
 src=stacks/$stack/host-source
 sha256sum /srv/readonly/reports/compose.yaml >/run/initial
-post "$src/review" '{}'
+post "$src/review" '{"$type":"Comparison"}'
 file=$(jq -er '.fileIds[0]' /run/body)
 post "$src/file" "{\"fileId\":\"$file\"}"
 jq -e '.writable==false' /run/body >/dev/null
@@ -709,7 +721,7 @@ consent Deployment
 for denied in without-apply without-deploy without-source; do
     (
         operator_session "$denied"
-        request 403 POST "$src/review" -d "{\"operationId\":\"$(uuid)\"}"
+        deployment_review 403 "$(uuid)"
     )
 done
 test -z "$(docker ps --all -q --filter label=com.docker.compose.project=reports)"
@@ -805,7 +817,7 @@ stack=$(jq -er .id /run/body)
 src=stacks/$stack/host-source
 consent Deployment
 op=$(uuid)
-post "$src/review" "{\"operationId\":\"$op\"}"
+deployment_review 200 "$op"
 review=$(jq -er .reviewId /run/body)
 body=$(jq -cn --arg s "$stack" --arg h "$review" --arg op "$op" '{id:$s,host:{operationId:$op,reviewId:$h,acknowledge:true}}')
 psql -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
@@ -843,6 +855,8 @@ for pass in 1 2; do
     wait_for "select status from platforms where id='$platform'" Online
     post stacks/apply "$body"
     jq -e '.[-1].hostDecision=="In progress"' /run/body >/dev/null
+    post "$src/review" "$(echo "$body" | jq -c '.host | {"$type":"Status",operationId,reviewId}')"
+    jq -e --arg op "$op" '."$type"=="Deployment" and .operationId==$op and .outcome=="In progress" and .reviewId==null' /run/body >/dev/null
     request 409 POST stacks/apply -d "$(echo "$body" | jq -Mc --arg id "$(uuid)" '.host.reviewId=$id')"
     request 200 GET "stacks/$stack"
     request 409 POST "stacks/$stack/unmanage" -d "$(jq -Mc '{rowVersion,projectName:"lost_ack"}' /run/body)"

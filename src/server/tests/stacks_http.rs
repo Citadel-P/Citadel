@@ -570,7 +570,6 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         roles: vec!["Admin".to_owned()],
     };
 
-    host::verify(&app, &pool, &admin, &runtime).await;
     preflight::verify(&app, &pool, &admin, swarm_platform_id).await;
     capabilities::verify(&app, &pool, &admin).await;
     import_authorization::verify(
@@ -602,6 +601,14 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     let created = response_json(created_response).await;
     assert_eq!(status, StatusCode::OK, "{created}");
     let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    host::verify(
+        &app,
+        &pool,
+        &admin,
+        &runtime,
+        created["name"].as_str().unwrap(),
+    )
+    .await;
     tag_filters::verify(&app, &pool, citadel_tags::TaggableResourceType::Stack, id).await;
     for catalog in [false, true] {
         let url = if catalog {

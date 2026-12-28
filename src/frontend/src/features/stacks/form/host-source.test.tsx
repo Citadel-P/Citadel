@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { HostEnvironment, type StackView } from '@/api/generated/api.types';
+import { useRef } from 'react';
+import { HostEnvironment, HostSourceState, type StackView } from '@/api/generated/api.types';
 import { AuthContext, useAuthContext } from '@/features/auth/auth-context';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { HostSourcePanel } from './host-source';
+import { HostDeployment, HostSourcePanel } from './host-source';
 import { StackActions } from './actions';
 import { HostSelectionField, type LinkReview } from './host-selection';
 
@@ -40,6 +41,29 @@ const project = {
   envFilePaths: [],
   profiles: [],
   destroyBeforeDeploy: false,
+};
+
+function DeploymentControl({ releaseId, disabled }: { releaseId?: string; disabled?: boolean }) {
+  const rollbackRef = useRef<((id: string) => void) | null>(null);
+  if (!releaseId) return <HostDeployment stackId="s1" disabled={disabled} />;
+  return (
+    <>
+      <button type="button" disabled={disabled} onClick={() => rollbackRef.current?.(releaseId)}>
+        Review rollback
+      </button>
+      <HostDeployment stackId="s1" rollbackRef={rollbackRef} disabled={disabled} />
+    </>
+  );
+}
+
+const documentsPreview = { $type: 'Documents', inputs: [], pendingSave: null };
+const deploymentPreview = {
+  $type: 'Deployment',
+  expiresAt: null,
+  reviewId: 'approved',
+  changes: [],
+  binds: [],
+  outcome: null,
 };
 
 it('requires complete inputs and explicit mount approval on the loaded path and invalidates on edits', async () => {
@@ -301,10 +325,14 @@ it('shows source changes separately from deployment and sends a versioned offlin
     capabilities: { canUnmanage: true, canReviewHostSource: true },
   } as StackView;
   const detach = vi.fn();
+  const reviews = vi.fn();
   server.use(
-    http.post('*/api/v1/stacks/s1/host-source/review', () =>
-      HttpResponse.json({
+    http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
+      reviews(await request.json());
+      return HttpResponse.json({
+        $type: 'Comparison',
         selection: { ...project, workingDirectory: '.' },
+        binds: [],
         changedFiles: ['.env'],
         summary: ['web · environment changed · values hidden'],
         bindChanges: [
@@ -315,8 +343,8 @@ it('shows source changes separately from deployment and sends a versioned offlin
         bindSourcesChanged: true,
         automaticMembership: false,
         deploymentAuthorized: false,
-      }),
-    ),
+      });
+    }),
     http.post('*/api/v1/stacks/s1/unmanage', async ({ request }) => {
       detach(await request.json());
       return new HttpResponse(null, { status: 204 });
@@ -330,6 +358,7 @@ it('shows source changes separately from deployment and sends a versioned offlin
   expect(screen.queryByRole('button', { name: /deploy/i })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Review changes' }));
   await screen.findByRole('heading', { name: 'Last manual review' });
+  expect(reviews).toHaveBeenCalledExactlyOnceWith({ $type: 'Comparison' });
   expect(screen.getByText('.env')).toBeInTheDocument();
   expect(screen.getByText('web · environment changed · values hidden')).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['getStack', { stackId: 's1' }] });
@@ -360,78 +389,91 @@ it('shows only basic Host state without source actions on the linked Platform', 
   expect(screen.queryByRole('button', { name: 'Stop managing' })).not.toBeInTheDocument();
 });
 
-it('reviews the exact replacement selection without allowing a project switch', async () => {
-  const stack = {
-    id: 's1',
-    platformId: 'local',
-    rowVersion: 1,
-    capabilities: { canReviewHostSource: true, canChangeHostSelection: true, canReadHostFiles: true },
-  } as StackView;
-  const changes: unknown[] = [];
-  let reading: AbortSignal | undefined;
-  let finish!: () => void;
-  const delayed = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  server.use(
-    http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
-      if (((await request.json()) as { documents?: boolean }).documents) {
-        reading = request.signal;
-        await delayed;
-        return HttpResponse.json({ documents: [{ fileId: 'original', path: 'compose.yaml' }] });
-      }
-      return HttpResponse.json({
-        selection: project,
-        fileIds: ['original'],
-        changedFiles: [],
-        bindChanges: [],
-        binds: [],
-        selectionChanged: false,
-      });
-    }),
-    http.post('*/api/v1/stacks/s1/host-source/relink', async ({ request }) => {
-      const body = await request.json();
-      changes.push(body);
-      return HttpResponse.json({
-        reviewId: changes.length === 1 ? 'once' : null,
-        changedFiles: ['prod.yml'],
-        binds: [],
-      });
-    }),
-  );
-  const { user, queryClient } = renderCitadel(<HostSourcePanel stack={stack} />);
-  await user.click(screen.getByRole('button', { name: 'Review changes' }));
-  await screen.findByRole('button', { name: 'Open compose.yaml' });
-  await user.click(await screen.findByRole('button', { name: 'Change selection' }));
-  await user.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('button', { name: 'Open compose.yaml' })).toBeEnabled();
-  await user.click(screen.getByRole('button', { name: 'Change selection' }));
-  expect(screen.queryByLabelText('Compose project name')).not.toBeInTheDocument();
-  expect(screen.getByRole('combobox', { name: 'Auto Update' })).toBeDisabled();
-  expect(screen.getByRole('combobox', { name: 'Mode' })).toBeDisabled();
-  expect(screen.getByRole('switch', { name: 'Destroy' })).toBeDisabled();
-  const files = screen.getByLabelText('Compose files in order, one path per line');
-  await user.type(files, '{enter}prod.yml');
-  expect(screen.getByRole('button', { name: 'Confirm selection' })).toBeDisabled();
-  await user.click(screen.getByRole('button', { name: 'Review selection' }));
-  await screen.findByText(/Differences from the linked version/);
-  await user.click(screen.getByRole('button', { name: 'Check for interrupted saves' }));
-  try {
-    await waitFor(() => expect(reading).toBeDefined());
-    await user.click(screen.getByRole('button', { name: 'Confirm selection' }));
-    await waitFor(() => expect(changes).toHaveLength(2));
-    await waitFor(() => expect(reading?.aborted).toBe(true));
-  } finally {
-    finish();
-  }
-  expect(screen.getByRole('button', { name: 'Open selected Compose documents' })).toBeEnabled();
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Open compose.yaml' })).not.toBeInTheDocument());
-  expect(changes[1]).toEqual({ ...(changes[0] as object), reviewId: 'once' });
-  expect(changes[1]).toMatchObject({
-    selection: { projectName: 'photos', composePaths: ['compose.yaml', 'prod.yml'] },
-  });
-  expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-});
+it.each([false, true])(
+  'reviews the exact replacement selection without allowing a project switch (conflict %s)',
+  async (conflict) => {
+    const stack = {
+      id: 's1',
+      platformId: 'local',
+      rowVersion: 1,
+      capabilities: { canReviewHostSource: true, canChangeHostSelection: true, canReadHostFiles: true },
+    } as StackView;
+    const changes: unknown[] = [];
+    let reading: AbortSignal | undefined;
+    let finish!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    server.use(
+      http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
+        if (((await request.json()) as { $type: string }).$type === 'Documents') {
+          reading = request.signal;
+          await delayed;
+          return HttpResponse.json({ ...documentsPreview, documents: [{ fileId: 'original', path: 'compose.yaml' }] });
+        }
+        return HttpResponse.json({
+          $type: 'Comparison',
+          selection: project,
+          fileIds: ['original'],
+          changedFiles: [],
+          bindChanges: [],
+          binds: [],
+          selectionChanged: false,
+        });
+      }),
+      http.post('*/api/v1/stacks/s1/host-source/relink', async ({ request }) => {
+        const body = await request.json();
+        changes.push(body);
+        if (conflict && changes.length === 2) return new HttpResponse(null, { status: 409 });
+        return HttpResponse.json({
+          reviewId: changes.length === 1 ? 'once' : null,
+          changedFiles: ['prod.yml'],
+          binds: [],
+        });
+      }),
+    );
+    const { user, queryClient } = renderCitadel(<HostSourcePanel stack={stack} />);
+    await user.click(screen.getByRole('button', { name: 'Review changes' }));
+    await screen.findByRole('button', { name: 'Open compose.yaml' });
+    await user.click(await screen.findByRole('button', { name: 'Change selection' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Open compose.yaml' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Change selection' }));
+    expect(screen.queryByLabelText('Compose project name')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Auto Update' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Mode' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Destroy' })).toBeDisabled();
+    const files = screen.getByLabelText('Compose files in order, one path per line');
+    await user.type(files, '{enter}prod.yml');
+    expect(screen.getByRole('button', { name: 'Confirm selection' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Review selection' }));
+    await screen.findByText(/Differences from the linked version/);
+    if (conflict) {
+      await user.click(screen.getByRole('button', { name: 'Confirm selection' }));
+      await waitFor(() => expect(screen.queryByText(/Differences from the linked version/)).not.toBeInTheDocument());
+      expect(screen.getByRole('button', { name: 'Confirm selection' })).toBeDisabled();
+      expect(screen.getByLabelText('Compose files in order, one path per line')).toHaveValue('compose.yaml\nprod.yml');
+      expect(screen.getByRole('button', { name: 'Review selection' })).toBeEnabled();
+      return;
+    }
+    await user.click(screen.getByRole('button', { name: 'Check for interrupted saves' }));
+    try {
+      await waitFor(() => expect(reading).toBeDefined());
+      await user.click(screen.getByRole('button', { name: 'Confirm selection' }));
+      await waitFor(() => expect(changes).toHaveLength(2));
+      await waitFor(() => expect(reading?.aborted).toBe(true));
+    } finally {
+      finish();
+    }
+    expect(screen.getByRole('button', { name: 'Open selected Compose documents' })).toBeEnabled();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Open compose.yaml' })).not.toBeInTheDocument());
+    expect(changes[1]).toEqual({ ...(changes[0] as object), reviewId: 'once' });
+    expect(changes[1]).toMatchObject({
+      selection: { projectName: 'photos', composePaths: ['compose.yaml', 'prod.yml'] },
+    });
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+  },
+);
 
 it('retains a draft through membership changes and clears it when the document leaves the selection', async () => {
   const view = (canExecute: boolean) => (
@@ -448,7 +490,7 @@ it('retains a draft through membership changes and clears it when the document l
   let fileId = 'original';
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', () =>
-      HttpResponse.json({ documents: [{ fileId, path: fileId + '.yaml' }] }),
+      HttpResponse.json({ ...documentsPreview, documents: [{ fileId, path: fileId + '.yaml' }] }),
     ),
     http.post('*/api/v1/stacks/s1/host-source/file', () =>
       HttpResponse.json({ contents: 'first', writable: true, guard: 'guard', rowVersion: 1 }),
@@ -471,13 +513,13 @@ it('retains a draft through membership changes and clears it when the document l
 });
 
 it('keeps an unresolved save after closing the draft and refreshes stale recovery reviews', async () => {
-  const stack = { id: 's1', capabilities: { canReadHostFiles: true } } as StackView;
+  const stack = { id: 's1', capabilities: { canReadHostFiles: true, canReviewHostSource: true } } as StackView;
   const reviews: (string | undefined)[] = [];
   let operationId = '';
   let writes = 0;
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', () =>
-      HttpResponse.json({ documents: [{ fileId: 'file', path: 'compose.yaml' }] }),
+      HttpResponse.json({ ...documentsPreview, documents: [{ fileId: 'file', path: 'compose.yaml' }] }),
     ),
     http.post('*/api/v1/stacks/s1/host-source/file', () =>
       HttpResponse.json({ contents: 'original', writable: true, guard: 'guard', rowVersion: 1 }),
@@ -511,6 +553,7 @@ it('keeps an unresolved save after closing the draft and refreshes stale recover
   await click('Review save');
   await click('Confirm save');
   await screen.findByText(/Unknown.*Check the outcome/);
+  expect(screen.getByRole('button', { name: 'Review changes' })).toBeDisabled();
   await click('Review save conflict');
   await click('Accept current disk without writing');
   await screen.findByText(/Recovery is not ready/);
@@ -533,7 +576,7 @@ it('keeps the draft and requires a fresh comparison after a rejected save', asyn
   const stack = { id: 's1', capabilities: { canReadHostFiles: true } } as StackView;
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', () =>
-      HttpResponse.json({ documents: [{ fileId: 'file', path: 'compose.yaml' }] }),
+      HttpResponse.json({ ...documentsPreview, documents: [{ fileId: 'file', path: 'compose.yaml' }] }),
     ),
     http.post('*/api/v1/stacks/s1/host-source/file', () =>
       HttpResponse.json({ contents: 'original', writable: true, guard: 'guard', rowVersion: 1 }),
@@ -562,6 +605,30 @@ it('keeps the draft and requires a fresh comparison after a rejected save', asyn
   expect(screen.getByRole('button', { name: 'Review save' })).toBeEnabled();
 });
 
+it('explains unavailable documents and offers to reopen them after a previous save completes', async () => {
+  const stack = { id: 's1', capabilities: { canReadHostFiles: true } } as StackView;
+  let pendingSave: string | null = null;
+  server.use(
+    http.post('*/api/v1/stacks/s1/host-source/review', () =>
+      HttpResponse.json({ ...documentsPreview, documents: [], pendingSave }),
+    ),
+    http.get('*/api/v1/stacks/s1/host-source/saves/previous-session', () =>
+      HttpResponse.json({ operationId: 'previous-session', status: 'Saved', changedFiles: [] }),
+    ),
+  );
+  const { user } = renderCitadel(<HostSourcePanel stack={stack} />);
+  const open = () => screen.getByRole('button', { name: 'Open selected Compose documents' });
+  await user.click(open());
+  await screen.findByText(/No documents are available/);
+  expect(screen.queryByRole('button', { name: 'Check save status' })).not.toBeInTheDocument();
+  pendingSave = 'previous-session';
+  await user.click(open());
+  await user.click(await screen.findByRole('button', { name: 'Check save status' }));
+  await screen.findByText(/Saved on the host/);
+  expect(open()).toBeEnabled();
+  expect(screen.queryByText(/No documents are available/)).not.toBeInTheDocument();
+});
+
 it('rechecks the Stack after a missing save receipt without resubmitting the write', async () => {
   const stack = { id: 's1', capabilities: { canReadHostFiles: true } } as StackView;
   let checks = 0;
@@ -569,6 +636,7 @@ it('rechecks the Stack after a missing save receipt without resubmitting the wri
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', () =>
       HttpResponse.json({
+        ...documentsPreview,
         documents: [{ fileId: 'file', path: 'compose.yaml' }],
         pendingSave: ++checks <= 2 ? 'previous-session' : null,
       }),
@@ -597,11 +665,18 @@ it('allows recovery on a restored link without offering the file editor', async 
   } as StackView;
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
-      const { documents } = (await request.json()) as { documents?: boolean };
+      const { $type } = (await request.json()) as { $type: string };
       return HttpResponse.json(
-        documents
-          ? { documents: [{ fileId: 'doc', path: 'compose.yaml' }], pendingSave: 'interrupted' }
-          : { selection: project, requiresReview: true, changedFiles: [], bindChanges: [] },
+        $type === 'Documents'
+          ? { ...documentsPreview, documents: [{ fileId: 'doc', path: 'compose.yaml' }], pendingSave: 'interrupted' }
+          : {
+              $type: 'Comparison',
+              selection: project,
+              requiresReview: true,
+              changedFiles: [],
+              bindChanges: [],
+              binds: [],
+            },
       );
     }),
     http.post('*/api/v1/stacks/s1/host-source/saves/interrupted/resolve', () =>
@@ -620,11 +695,8 @@ it('revokes only the chosen offline decision without a source read', async () =>
   const stack = { id: 's1', rowVersion: 2, capabilities: { canRevokeHostDecisions: true } } as StackView;
   const revoke = vi.fn();
   server.use(
-    http.get('*/api/v1/stacks/s1/host-source/ownership', () =>
-      HttpResponse.json({ automatic: 'membership', pendingCount: 0 }),
-    ),
-    http.get('*/api/v1/stacks/s1/host-source/deployment-authorization', () =>
-      HttpResponse.json({ deployment: 'deploy' }),
+    http.get('*/api/v1/stacks/s1/host-source/approvals', () =>
+      HttpResponse.json({ automatic: 'membership', pendingCount: 0, deployment: 'deploy' }),
     ),
     http.delete('*/api/v1/stacks/s1/host-source/deployment-authorization', async ({ request }) => {
       revoke(await request.json());
@@ -636,6 +708,37 @@ it('revokes only the chosen offline decision without a source read', async () =>
   await user.click(await screen.findByRole('button', { name: 'Revoke deployment approval' }));
   await waitFor(() => expect(revoke).toHaveBeenCalledWith({ decisionId: 'deploy' }));
   expect(revoke).toHaveBeenCalledTimes(1);
+});
+
+it('drops stale approval handles when the observed deployment approval changes', async () => {
+  const state = {
+    $type: 'Host',
+    sourceState: HostSourceState.Unchanged,
+    automaticMembership: false,
+    pendingCount: 0,
+  } as const;
+  const stack = {
+    id: 's1',
+    capabilities: { canRevokeHostDecisions: true },
+    stackUpdateState: { ...state, deploymentAuthorized: true },
+  } as StackView;
+  server.use(
+    http.get('*/api/v1/stacks/s1/host-source/approvals', () =>
+      HttpResponse.json({ automatic: null, pendingCount: 0, deployment: 'old' }),
+    ),
+  );
+  const { user, rerender } = renderCitadel(<HostSourcePanel stack={stack} />);
+  await user.click(screen.getByRole('button', { name: 'Check approvals' }));
+  await screen.findByRole('button', { name: 'Revoke deployment approval' });
+  rerender(
+    <HostSourcePanel
+      stack={{
+        ...stack,
+        stackUpdateState: { ...state, deploymentAuthorized: false },
+      }}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: 'Revoke deployment approval' })).toBeNull();
 });
 
 it('uses the Stack confirmation and sends just the approved Stack ID for state changes', async () => {
@@ -686,7 +789,13 @@ it('requires a separate deployment acknowledgement and never caches the private 
     http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
       const body = (await request.json()) as { operationId: string };
       operationId = body.operationId;
-      return HttpResponse.json({ operationId, reviewId: 'handle', changes: ['web · private preview'], outcome: null });
+      return HttpResponse.json({
+        ...deploymentPreview,
+        operationId,
+        reviewId: 'handle',
+        changes: ['web · private preview'],
+        binds: [{ service: 'web', target: '/data', directory: true, readOnly: false, createHostPath: true }],
+      });
     }),
     http.post('*/api/v1/stacks/apply', async ({ request }) => {
       calls(await request.json());
@@ -698,6 +807,7 @@ it('requires a separate deployment acknowledgement and never caches the private 
   const confirm = await screen.findByRole('button', { name: 'Confirm deployment' });
   expect(confirm).toBeDisabled();
   expect(screen.getByText(/coordinate CLI and CI changes first/i)).toBeInTheDocument();
+  expect(screen.getByText('Keep bind sources and their parents stable')).toBeVisible();
   expect(calls).not.toHaveBeenCalled();
   await user.click(screen.getByRole('checkbox', { name: /I reviewed these effects/i }));
   await user.click(confirm);
@@ -716,51 +826,108 @@ it('requires a separate deployment acknowledgement and never caches the private 
   ).not.toContain('private preview');
 });
 
-it.each(['deployment', 'rollback'])('checks an ambiguous %s without sending the command twice', async (action) => {
-  const { HostDeployment } = await import('./host-source');
-  const releaseId = action === 'rollback' ? 'r1' : undefined;
-  const writes = vi.fn();
-  const statuses = vi.fn();
+it('rejects a deployment preview for a different operation', async () => {
+  server.use(
+    http.post('*/api/v1/stacks/s1/host-source/review', () =>
+      HttpResponse.json({ ...deploymentPreview, operationId: 'other', changes: ['wrong preview'] }),
+    ),
+  );
+  const { user } = renderCitadel(<DeploymentControl />);
+  await user.click(screen.getByRole('button', { name: 'Review deployment' }));
+  await screen.findByText(/Review permissions/);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('wrong preview')).toBeNull();
+});
+
+it('finishes a confirmed command after switching tabs and refreshes only the Stack', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let signal: AbortSignal | undefined;
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
-      const body = (await request.json()) as { statusReviewId?: string };
-      if (!body.statusReviewId)
-        return HttpResponse.json({ operationId: 'op', reviewId: 'approved', changes: [], outcome: null });
+      const { operationId } = (await request.json()) as { operationId: string };
+      return HttpResponse.json({ ...deploymentPreview, operationId });
+    }),
+    http.post('*/api/v1/stacks/apply', async ({ request }) => {
+      signal = request.signal;
+      await pending;
+      return HttpResponse.json([{ hostDecision: 'Confirmed' }]);
+    }),
+  );
+  const { user, rerender, queryClient } = renderCitadel(<DeploymentControl />);
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+  await user.click(screen.getByRole('button', { name: 'Review deployment' }));
+  await user.click(await screen.findByRole('checkbox', { name: /I reviewed/ }));
+  await user.click(screen.getByRole('button', { name: 'Confirm deployment' }));
+  try {
+    await waitFor(() => expect(signal).toBeDefined());
+    rerender(<div />);
+    expect(signal?.aborted).toBe(false);
+  } finally {
+    release();
+  }
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: ['getStack', { stackId: 's1' }] }),
+  );
+});
+
+it.each(['deployment', 'rollback'])('checks an ambiguous %s without sending the command twice', async (action) => {
+  const releaseId = action === 'rollback' ? 'r1' : undefined;
+  const previews = vi.fn();
+  const writes = vi.fn();
+  const statuses = vi.fn();
+  let operationId = '';
+  server.use(
+    http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
+      const body = (await request.json()) as { $type: string; operationId: string };
+      if (body.$type === 'Deployment') {
+        previews(body);
+        operationId = body.operationId;
+        return HttpResponse.json({ ...deploymentPreview, operationId });
+      }
       statuses(body);
       if (statuses.mock.calls.length === 1) return new HttpResponse(null, { status: 404 });
-      return HttpResponse.json({ operationId: 'op', outcome: 'Confirmed' });
+      return HttpResponse.json({ ...deploymentPreview, operationId, reviewId: null, outcome: 'Confirmed' });
     }),
-    http.post('*/api/v1/stacks/' + (releaseId ? 'rollback' : 'apply'), () => {
-      writes();
+    http.post('*/api/v1/stacks/' + (releaseId ? 'rollback' : 'apply'), async ({ request }) => {
+      writes(await request.json());
       return new HttpResponse(null, { status: 502 });
     }),
   );
-  const { user } = renderCitadel(<HostDeployment stackId="s1" releaseId={releaseId} />);
+  const { user, rerender } = renderCitadel(<DeploymentControl releaseId={releaseId} />);
   const click = async (name: string) => user.click(await screen.findByRole('button', { name }));
   await click('Review ' + action);
   await user.click(await screen.findByRole('checkbox', { name: /I reviewed these effects/i }));
+  rerender(<DeploymentControl releaseId={releaseId} disabled />);
+  expect(screen.getByRole('button', { name: 'Confirm ' + action })).toBeDisabled();
+  rerender(<DeploymentControl releaseId={releaseId} />);
   await click('Confirm ' + action);
+  await screen.findByRole('button', { name: 'Check operation' });
+  rerender(<DeploymentControl releaseId={releaseId} disabled />);
   await click('Check operation');
   await waitFor(() => expect(statuses).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Check operation' })).toBeEnabled());
   await click('Check operation');
   await screen.findByText('Confirmed');
-  expect(writes).toHaveBeenCalledTimes(1);
-  expect(statuses).toHaveBeenCalledTimes(2);
-  expect(statuses).toHaveBeenLastCalledWith({
-    operationId: 'op',
-    statusReviewId: 'approved',
-    ...(releaseId && { rollbackReleaseId: releaseId }),
+  const operation = { operationId, ...(releaseId && { rollbackReleaseId: releaseId }) };
+  expect(previews).toHaveBeenCalledExactlyOnceWith({ $type: 'Deployment', ...operation });
+  expect(writes).toHaveBeenCalledExactlyOnceWith({
+    ...(releaseId ? { stackId: 's1', releaseId } : { id: 's1' }),
+    host: { operationId, reviewId: 'approved', acknowledge: true },
   });
+  const status = { $type: 'Status', ...operation, reviewId: 'approved' };
+  expect(statuses.mock.calls).toEqual([[status], [status]]);
 });
 
 it('clears private editor content when a later source review denies access', async () => {
   const stack = { id: 's1', capabilities: { canReviewHostSource: true, canReadHostFiles: true } } as StackView;
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
-      const body = (await request.json()) as { documents?: boolean };
-      if (!body.documents) return new HttpResponse(null, { status: 403 });
-      return HttpResponse.json({ documents: [{ fileId: 'doc', path: 'compose.yaml' }] });
+      const body = (await request.json()) as { $type: string };
+      if (body.$type !== 'Documents') return new HttpResponse(null, { status: 403 });
+      return HttpResponse.json({ ...documentsPreview, documents: [{ fileId: 'doc', path: 'compose.yaml' }] });
     }),
     http.post('*/api/v1/stacks/s1/host-source/file', () =>
       HttpResponse.json({ contents: 'private-workload', writable: true, guard: 'guard', rowVersion: 1 }),
@@ -787,8 +954,16 @@ it('keeps unconfirmed attempts out of release-based membership review', async ()
       reads(await request.json());
       const base = { requestedBy: 'admin', action: 'Apply', claimedAt: 12345, command: 'Succeeded', blocked: false };
       return HttpResponse.json({
+        $type: 'History',
         attempts: [
-          { ...base, id: 'a2', verification: 'Conflict', decision: 'Unconfirmed', current: false },
+          {
+            ...base,
+            id: 'a2',
+            verification: 'Conflict',
+            decision: 'Unconfirmed',
+            current: false,
+            observedIds: ['observed-container'],
+          },
           { ...base, id: 'a1', verification: 'Verified', decision: 'Confirmed', current: true, releaseId: 'r1' },
         ],
       });
@@ -797,26 +972,34 @@ it('keeps unconfirmed attempts out of release-based membership review', async ()
   const { user } = renderCitadel(<HostSourcePanel stack={stack} />);
   await user.click(screen.getByRole('button', { name: 'Check deployment history' }));
   await screen.findByText(/Apply · Unconfirmed/);
-  expect(reads).toHaveBeenCalledExactlyOnceWith({ history: true });
+  expect(reads).toHaveBeenCalledExactlyOnceWith({ $type: 'History' });
+  const summary = screen.getByText('Observed containers (1)');
+  expect(screen.queryByText('observed-container')).toBeNull();
+  await user.click(summary);
+  expect(await screen.findByText('observed-container')).toBeVisible();
+  await user.click(summary);
+  await waitFor(() => expect(screen.queryByText('observed-container')).toBeNull());
   expect(screen.getAllByRole('button', { name: 'Review current IDs against this release' })).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Review deployment approval' })).not.toBeInTheDocument();
 });
 
 it('keeps rollback effects outside the release table and requires fresh consent after closing', async () => {
-  const { HostDeployment } = await import('./host-source');
   server.use(
-    http.post('*/api/v1/stacks/s1/host-source/review', () =>
-      HttpResponse.json({
-        operationId: 'op',
-        reviewId: 'review',
-        changes: ['web · ' + 'a'.repeat(64)],
-        outcome: null,
-      }),
-    ),
+    http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
+      const { operationId } = (await request.json()) as { operationId: string };
+      return HttpResponse.json({
+        ...deploymentPreview,
+        operationId,
+        changes: ['web · ' + 'a'.repeat(64), 'directory creation disabled'],
+        binds: [{ service: 'web', target: '/data', directory: true, readOnly: false, createHostPath: false }],
+      });
+    }),
   );
-  const { user } = renderCitadel(<HostDeployment stackId="s1" releaseId="r1" />);
+  const { user } = renderCitadel(<DeploymentControl releaseId="r1" />);
   await user.click(screen.getByRole('button', { name: 'Review rollback' }));
   await screen.findByRole('dialog', { name: 'Restore the selected release' });
+  expect(screen.getByText(/Creation disabled/)).toBeVisible();
+  expect(screen.queryByText('Keep bind sources and their parents stable')).toBeNull();
   expect(screen.getByRole('button', { name: 'Confirm rollback' })).toBeDisabled();
   await user.click(screen.getByRole('checkbox'));
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -834,6 +1017,7 @@ it('confirms the same Automatic limits without caching an alternate literal or c
   server.use(
     http.post('*/api/v1/stacks/s1/host-source/review', () =>
       HttpResponse.json({
+        $type: 'Comparison',
         selection: project,
         changedFiles: [],
         bindChanges: [],
@@ -847,6 +1031,7 @@ it('confirms the same Automatic limits without caching an alternate literal or c
       return HttpResponse.json({
         reviewId: 'limit-review',
         members: [],
+        binds: [],
         services: ['web'],
         effects: ['Verified named storage'],
       });
@@ -1149,7 +1334,7 @@ it('keeps the active document usable if another tab cannot open', async () => {
   const stack = { id: 's1', capabilities: { canReadHostFiles: true } } as StackView;
   const documents = ['first', 'second'].map((fileId) => ({ fileId, path: fileId + '.yaml' }));
   server.use(
-    http.post('*/api/v1/stacks/s1/host-source/review', () => HttpResponse.json({ documents })),
+    http.post('*/api/v1/stacks/s1/host-source/review', () => HttpResponse.json({ ...documentsPreview, documents })),
     http.post('*/api/v1/stacks/s1/host-source/file', async ({ request }) => {
       const { fileId } = (await request.json()) as { fileId: string };
       return fileId === 'first'
@@ -1175,7 +1360,7 @@ it('switches linked documents without comparing different files or overwriting a
   const stack = { id: 's1', capabilities: { canReadHostFiles: true } } as StackView;
   const documents = ['first', 'second'].map((fileId) => ({ fileId, path: fileId + '.yaml' }));
   server.use(
-    http.post('*/api/v1/stacks/s1/host-source/review', () => HttpResponse.json({ documents })),
+    http.post('*/api/v1/stacks/s1/host-source/review', () => HttpResponse.json({ ...documentsPreview, documents })),
     http.post('*/api/v1/stacks/s1/host-source/file', async ({ request }) => {
       const { fileId } = (await request.json()) as { fileId: string };
       return HttpResponse.json({ contents: fileId, guard: fileId, writable: true, rowVersion: 1 });
@@ -1275,13 +1460,16 @@ it('loads a single config on selection, reveals environments explicitly and neve
 it('links dependency reads to the existing stack, protects dirty drafts and discards access on denial', async () => {
   const stack = { id: 's1', platformId: 'local', capabilities: { canReadHostFiles: true } } as StackView;
   const calls: unknown[] = [];
+  const reads = vi.fn();
   server.use(
-    http.post('*/api/v1/stacks/s1/host-source/review', () =>
-      HttpResponse.json({
+    http.post('*/api/v1/stacks/s1/host-source/review', async ({ request }) => {
+      reads(await request.json());
+      return HttpResponse.json({
+        ...documentsPreview,
         documents: [{ fileId: 'file', path: 'compose.yaml' }],
         inputs: [{ path: 'app.env', role: 'env_file', present: true }],
-      }),
-    ),
+      });
+    }),
     http.post('*/api/v1/stacks/s1/host-source/file', () =>
       HttpResponse.json({ contents: 'original', writable: true, guard: 'guard', rowVersion: 1 }),
     ),
@@ -1296,6 +1484,7 @@ it('links dependency reads to the existing stack, protects dirty drafts and disc
   const click = async (name: string) => user.click(await screen.findByRole('button', { name }));
   await click('Open selected Compose documents');
   await click('Open compose.yaml');
+  expect(reads).toHaveBeenCalledExactlyOnceWith({ $type: 'Documents' });
   await user.type(await screen.findByDisplayValue('original'), ' change');
   expect(screen.getByRole('button', { name: 'app.env' })).toBeDisabled();
   await click('Close and clear');
@@ -1420,6 +1609,7 @@ it.each(['compose.yaml', 'app.json'])(
           await wait;
         }
         return HttpResponse.json({
+          ...documentsPreview,
           documents: [{ fileId: 'file', path: 'compose.yaml' }],
           inputs: [{ path: 'app.json', role: 'configs', present: true }],
         });

@@ -38,6 +38,7 @@ pub struct DeployReview {
     pub review: Option<Uuid>,
     pub operation: Uuid,
     pub changes: Vec<String>,
+    pub binds: Vec<super::BindEvidence>,
     pub outcome: Option<String>,
 }
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -65,11 +66,7 @@ pub struct DeploymentClaim {
 }
 impl DeploymentClaim {
     pub fn private_snapshot(&self) -> Result<Capture, crate::StackError> {
-        let bytes = zeroize::Zeroizing::new(
-            serde_json::to_vec(&self.source)
-                .map_err(|_| crate::StackError::ProjectIdentityChanged)?,
-        );
-        serde_json::from_slice(&bytes).map_err(|_| crate::StackError::ProjectIdentityChanged)
+        self.source.execution_copy()
     }
 }
 pub enum Deployment {

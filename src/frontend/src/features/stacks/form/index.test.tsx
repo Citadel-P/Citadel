@@ -20,7 +20,9 @@ import {
   StackUpdateBehavior,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
+import { server } from '@/test/server';
 import { fireEvent, screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { StackFormComponents } from '.';
 
 const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(() => ({
@@ -617,6 +619,113 @@ describe('Stack tabs', () => {
     renderCitadel(<Releases resource={stack(PlatformType.Docker)} />);
     expect(screen.getByText('Could not load Stack releases')).toBeVisible();
     expect(screen.queryByText(/No rollback targets/)).toBeNull();
+  });
+
+  it('keeps one Host rollback review for the chosen release when its table row disappears', async () => {
+    const resource = { ...stack(PlatformType.Docker), stackSource: StackSource.Host, currentStackReleaseId: 'live' };
+    const releases = ['first', 'second'].map(
+      (id, index) =>
+        ({
+          id,
+          version: String(index + 1),
+          createdAt: '2026-01-01T00:00:00Z',
+          status: StackReleaseStatus.Healthy,
+          spec: { $type: 'Host' },
+        }) as StackReleaseView,
+    );
+    const requests = vi.fn();
+    server.use(
+      http.post('*/api/v1/stacks/:stackId/host-source/review', async ({ request }) => {
+        const body = (await request.json()) as { operationId: string; rollbackReleaseId: string };
+        requests(body);
+        return HttpResponse.json({
+          $type: 'Deployment',
+          operationId: body.operationId,
+          reviewId: 'review',
+          changes: ['Reviewing ' + body.rollbackReleaseId],
+          binds: [],
+          outcome: null,
+        });
+      }),
+    );
+    useReadMock.mockReturnValue({ data: { data: { releases } }, error: undefined });
+    const { user, rerender } = renderCitadel(
+      <Releases resource={{ ...resource, status: StackReleaseStatus.Applying }} />,
+    );
+    expect(screen.getAllByRole('button', { name: 'Review rollback' })[0]).toBeDisabled();
+    expect(useReadMock).toHaveBeenCalledWith('listStackReleases', { stackId: resource.id }, { cacheRevision: 'live' });
+    rerender(<Releases resource={resource} />);
+    expect(requests).not.toHaveBeenCalled();
+    await user.click(screen.getAllByRole('button', { name: 'Review rollback' })[1]);
+    await screen.findByText('Reviewing second');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ $type: 'Deployment', rollbackReleaseId: 'second' }),
+    );
+    useReadMock.mockReturnValue({ data: { data: { releases: [releases[0]] } }, error: undefined });
+    rerender(<Releases resource={{ ...resource, currentStackReleaseId: 'second' }} />);
+    expect(useReadMock).toHaveBeenCalledWith(
+      'listStackReleases',
+      { stackId: resource.id },
+      { cacheRevision: 'second' },
+    );
+    expect(screen.getByText('Reviewing second')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Review rollback' }));
+    expect(await screen.findByText('Reviewing first')).toBeVisible();
+    useReadMock.mockReturnValue({ error: { status: 403 } });
+    rerender(<Releases resource={resource} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Reviewing first')).toBeNull();
+  });
+
+  it('can check an interrupted rollback when the release list temporarily fails', async () => {
+    const resource = { ...stack(PlatformType.Docker), stackSource: StackSource.Host };
+    const release = {
+      id: 'target',
+      version: '1',
+      createdAt: '2026-01-01T00:00:00Z',
+      status: StackReleaseStatus.Healthy,
+      spec: { $type: 'Host' },
+    } as StackReleaseView;
+    const writes = vi.fn();
+    const reads = vi.fn();
+    server.use(
+      http.post('*/api/v1/stacks/:stackId/host-source/review', async ({ request }) => {
+        const body = (await request.json()) as { $type: string; operationId: string };
+        reads(body);
+        const done = body.$type === 'Status';
+        return HttpResponse.json({
+          $type: 'Deployment',
+          operationId: body.operationId,
+          reviewId: done ? null : 'approval',
+          changes: [],
+          binds: [],
+          outcome: done ? 'Confirmed' : null,
+        });
+      }),
+      http.post('*/api/v1/stacks/rollback', async ({ request }) => {
+        writes(await request.json());
+        return new HttpResponse(null, { status: 504 });
+      }),
+    );
+    useReadMock.mockReturnValue({ data: { data: { releases: [release] } }, error: undefined });
+    const { user, rerender } = renderCitadel(<Releases resource={resource} />);
+    await user.click(screen.getByRole('button', { name: 'Review rollback' }));
+    await user.click(await screen.findByRole('checkbox', { name: /I reviewed/ }));
+    await user.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+    await screen.findByRole('button', { name: 'Check operation' });
+    useReadMock.mockReturnValue({ error: { status: 503 } });
+    rerender(<Releases resource={resource} />);
+    await user.click(screen.getByRole('button', { name: 'Check operation' }));
+    expect(await screen.findByText('Confirmed')).toBeVisible();
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(reads).toHaveBeenLastCalledWith({
+      $type: 'Status',
+      operationId: writes.mock.calls[0][0].host.operationId,
+      reviewId: 'approval',
+      rollbackReleaseId: 'target',
+    });
   });
 
   it.each([

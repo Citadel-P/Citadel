@@ -143,13 +143,9 @@ impl StackService {
         if action.administrator() && !caller.administrator {
             return Err(StackError::Forbidden);
         }
-        let (platform, selection) = self
-            .host_selection(caller, stack)
-            .await?
-            .ok_or(StackError::NotFound)?;
         let store = self.store.host_sources()?;
-        let target = store
-            .authorize_source(caller, platform, SourceAction::Change(stack))
+        let (target, selection) = store
+            .authorized_selection(caller, SourceAction::Change(stack))
             .await?;
         let runtime = self.runtime.host_sources()?;
         let read = if let HostDecision::AdmitRelease(release) = action {
@@ -170,7 +166,7 @@ impl StackService {
                 .await
         };
         if store
-            .authorize_source(caller, platform, SourceAction::Change(stack))
+            .authorize_source(caller, target.platform, SourceAction::Change(stack))
             .await?
             != target
         {

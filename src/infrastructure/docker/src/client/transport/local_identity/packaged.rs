@@ -3,7 +3,7 @@
 //! Docker inspection of this container and its PID in the host procfs.
 use super::super::{ApiVersion, DockerClient, DockerEndpoint, DockerError, DockerVersion};
 use super::connection::{denied, object};
-use super::inventory::{Sender, get, info, rejected, vacant};
+use super::inventory::{Sender, get, info, rejected};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
@@ -521,17 +521,8 @@ async fn exchange(
         let root = info(&mut sender, version, daemon).await?;
         let inspection = self::inspect(&mut sender, version, &id).await?;
         let live = super::inventory::live_sources(&mut sender, version, Some(&id)).await?;
-        let empty = if let Some(name) = project {
-            vacant(&mut sender, version, name).await?
-        } else {
-            true
-        };
-        let project = match project {
-            Some(name) if inspect => {
-                Some(super::project::inspect(&mut sender, version, name, effects).await?)
-            }
-            _ => None,
-        };
+        let (project, empty) =
+            super::project::inventory(&mut sender, version, project, inspect, effects).await?;
         if info(&mut sender, version, daemon).await? != root
             || mount_table("/proc/self/mountinfo").map_err(DockerError::ProtocolIo)? != mounts
             || socket(path, &mounts).map_err(DockerError::ProtocolIo)? != original
