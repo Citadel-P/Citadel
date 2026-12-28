@@ -28,10 +28,11 @@ select **Host files**.
    you more space. The preview is read-only. Values written directly in
    YAML are visible, including any inline credentials.
 
-   Select a local Compose config such as `app.json` to see its contents.
-   For `.env`, service environment files and label files, select **Reveal**.
-   **Hide** or switching tabs clears the displayed values. The editor shows
-   the original text, including any credentials. Docker secrets stay hidden.
+   Select a tab to view `.env`, a service environment file or a local config
+   such as `app.json`. The editor shows the original text, including any
+   credentials. For label files, select **Reveal**. Switch tabs to clear
+   the preview or use **Hide** on an environment or label file. Docker
+   secrets stay hidden.
 
    **Data mounts** lists the
    paths and access requested by the project. **Unavailable** means Citadel
@@ -435,8 +436,8 @@ require a separate review. An expired review requires a fresh check.
 Open **Config → Open selected Compose documents** and select a tab. You
 can switch between unchanged documents. Finish saving or choose **Close
 and clear** before switching away from an unsaved draft. Only Compose YAML
-can be edited. The other tabs show approved project inputs read-only, with
-the same **Reveal** and **Hide** controls as the initial preview.
+can be edited. Environment and config files open read-only when you select
+their tabs. For label files, select **Reveal**.
 
 For a containerized executor, use a dedicated
 `/srv/compose:/mnt/stack-roots/apps:rw` mount for the `apps` root and set its

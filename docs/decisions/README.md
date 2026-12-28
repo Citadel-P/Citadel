@@ -33,6 +33,7 @@ imply that every alternative was prototyped or that a historical vote occurred.
 | [0020](0020-host-project-paths.md) | Load a single Host project without sharing its parent |
 | [0021](0021-host-compose-preview.md) | Preview selected Host Compose YAML before linking |
 | [0022](0022-host-input-preview.md) | Open individual Host project inputs in the Stack editor |
+| [0023](0023-host-environment-tabs.md) | Open a Host environment file when its tab is selected |
 
 ## Recording a decision
 

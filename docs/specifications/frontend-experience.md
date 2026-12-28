@@ -44,8 +44,8 @@ service names, required and optional dependencies, access modes and missing
 inputs. Use the same file tabs, editor toolbar, Monaco pane and variable
 references as Web Editor. Request selected YAML only on an explicit
 administrator load or shared project review. Show the original documents
-read-only, in CLI order. Load one referenced config when its tab opens.
-Environment and label tabs require **Reveal**. **Hide** and tab changes
+read-only, in CLI order. Load a referenced config or [environment file](../decisions/0023-host-environment-tabs.md)
+when the user selects its tab. Label files require **Reveal**. **Hide** and tab changes
 cancel pending reads and discard the response. Apply the same controls
 to approved inputs in the linked editor. Use the shared language detection
 and read-only Monaco pane. Keep secrets protected and combine mount paths

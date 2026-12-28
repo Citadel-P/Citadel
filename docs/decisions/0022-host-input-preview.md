@@ -1,6 +1,7 @@
 # 0022 · Open individual Host project inputs in the Stack editor
 
 **Status** · Accepted. Updates dependency visibility in [0021](0021-host-compose-preview.md).
+The environment tab interaction is superseded by [0023](0023-host-environment-tabs.md).
 
 ## Context
 

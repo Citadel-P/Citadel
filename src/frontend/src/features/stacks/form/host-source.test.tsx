@@ -1249,6 +1249,7 @@ it.each([200, 403])('clears private text if the reviewed YAML differs or access 
 
 it('shows one required .env when a service also uses the optional project environment', async () => {
   let present = false;
+  const read = vi.fn();
   server.use(
     http.post('*/api/v1/platforms/local/host-stack-file', () => {
       const env = { path: '.env', present, readOnly: true };
@@ -1258,6 +1259,10 @@ it('shows one required .env when a service also uses the optional project enviro
         { ...env, role: 'env_file', optional: false },
       ];
       return HttpResponse.json({ selection: project, services: ['web'], files, needsName: false, canRender: false });
+    }),
+    http.post('*/api/v1/platforms/local/host-stack-input', async ({ request }) => {
+      read(await request.json());
+      return HttpResponse.json({ contents: 'MODE=demo' });
     }),
   );
   const { user } = renderCitadel(<HostSelectionField platformId="local" roots={[]} canLoadFile onReview={vi.fn()} />);
@@ -1269,7 +1274,8 @@ it('shows one required .env when a service also uses the optional project enviro
   await user.click(screen.getByRole('button', { name: 'Load Compose file' }));
   await user.click(await screen.findByRole('button', { name: '.env' }));
   expect(screen.getByText('Project environment · Service environment')).toBeVisible();
-  expect(screen.getByText('Protected')).toBeVisible();
+  expect(await screen.findByDisplayValue('MODE=demo')).toHaveAttribute('readonly');
+  expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: '.env', role: 'env_file' }));
 });
 
 it('requires a fresh preview when an optional project environment appears during review', async () => {
@@ -1381,13 +1387,14 @@ it('switches linked documents without comparing different files or overwriting a
   expect(screen.getByRole('button', { name: 'Open first.yaml' })).toBeEnabled();
 });
 
-it('loads a single config on selection, reveals environments explicitly and never opens secret mounts', async () => {
+it('opens only the selected environment or config, keeps labels hidden and never opens secret mounts', async () => {
   const calls: unknown[] = [];
   const onReview = vi.fn();
   const files = [
     { path: 'compose.yaml', role: 'compose', present: true, content: 'services: {}' },
     { path: '.env', role: 'project', present: true, content: 'never-render-from-bulk' },
     { path: 'app.json', role: 'configs', present: true, readOnly: true },
+    { path: 'site.labels', role: 'label_file', present: true },
     { path: 'settings/production', role: 'project', present: true, readOnly: true },
     { path: 'fixture.key', role: 'configs', present: true, readOnly: true },
     { path: 'fixture.key', role: 'secrets', present: true, readOnly: true },
@@ -1414,19 +1421,22 @@ it('loads a single config on selection, reveals environments explicitly and neve
   );
   const click = async (name: string) => user.click(await screen.findByRole('button', { name }));
   await click('Load Compose file');
-  await click('.env');
-  expect(screen.queryByLabelText('Compose draft')).toBeNull();
+  await screen.findByRole('button', { name: '.env' });
   expect(calls).toHaveLength(0);
-  await click('Reveal');
+  await click('.env');
   const env = await screen.findByDisplayValue('PRIVATE=env-canary');
   expect(env).toHaveAttribute('readonly');
   expect(env).toHaveAttribute('data-language', 'key_value');
   await click('Hide');
   expect(screen.queryByLabelText('Compose draft')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Reveal' })).toBeVisible();
   await click('app.json');
   const config = await screen.findByDisplayValue('{"value":"config-canary"}');
   expect(config).toHaveAttribute('readonly');
   expect(config).toHaveAttribute('data-language', 'json');
+  await click('site.labels');
+  expect(screen.queryByLabelText('Compose draft')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Reveal' })).toBeVisible();
   await click('settings/production');
   expect(screen.getByText(/opened after linking/)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
@@ -1435,10 +1445,11 @@ it('loads a single config on selection, reveals environments explicitly and neve
   expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'data' })).toBeNull();
   await click('.env');
-  expect(screen.queryByLabelText('Compose draft')).toBeNull();
+  expect(await screen.findByDisplayValue('PRIVATE=env-canary')).toHaveAttribute('readonly');
   expect(calls).toEqual([
     { selection: { ...project, $type: 'Host' }, path: '.env', role: 'project' },
     { selection: { ...project, $type: 'Host' }, path: 'app.json', role: 'configs' },
+    { selection: { ...project, $type: 'Host' }, path: '.env', role: 'project' },
   ]);
   expect(
     JSON.stringify([
@@ -1488,16 +1499,14 @@ it('links dependency reads to the existing stack, protects dirty drafts and disc
   await user.type(await screen.findByDisplayValue('original'), ' change');
   expect(screen.getByRole('button', { name: 'app.env' })).toBeDisabled();
   await click('Close and clear');
-  await click('app.env');
   expect(calls).toHaveLength(0);
-  await click('Reveal');
+  await click('app.env');
   expect(await screen.findByDisplayValue('DB=private')).toHaveAttribute('readonly');
   expect(calls).toEqual([{ stackId: 's1', path: 'app.env', role: 'env_file' }]);
   expect(screen.queryByRole('button', { name: 'Review save' })).toBeNull();
   await click('Close and clear');
   expect(screen.queryByLabelText('Compose draft')).toBeNull();
   await click('app.env');
-  await click('Reveal');
   await waitFor(() => expect(screen.queryByRole('button', { name: 'app.env' })).toBeNull());
   expect(calls).toHaveLength(2);
 });
@@ -1539,7 +1548,6 @@ it('cancels a pending private read on Hide and ignores late replies', async () =
   const click = async (name: string) => user.click(await screen.findByRole('button', { name }));
   await click('Load Compose file');
   await click('app.env');
-  await click('Reveal');
   await waitFor(() => expect(pending).toBeDefined());
   await click('Hide');
   release();

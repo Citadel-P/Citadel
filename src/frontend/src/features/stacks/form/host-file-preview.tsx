@@ -104,7 +104,7 @@ export function projectTabs(files: HostProjectFileView[]) {
       prior.optional &&= file.optional;
       prior.present &&= file.present;
       if (prior.role !== file.role) prior.label += ' · ' + label;
-      // A secret reference always wins. Never auto-open an environment file as a config.
+      // A secret reference always wins. Keep environment files in the key-value editor.
       if (file.role === 'secrets' || prior.role === 'configs' || (prior.role === 'project' && file.role === 'env_file'))
         prior.role = file.role;
     } else paths.set(file.path, { ...file, label });
@@ -164,7 +164,7 @@ export function HostInputPane({ file, source }: { file: PreviewFile; source: Inp
   const request = useMutate('openHostStackInput', { meta: { suppressErrorToast: true } });
   const config = file.role === 'configs';
   const reason = protectedReason(file, source);
-  const [show, setShow] = useState(config && !reason);
+  const [show, setShow] = useState(!reason && file.role !== 'label_file');
   const [expanded, setExpanded] = useState(false);
   const [text, setText] = useState<string>();
   const [failure, setFailure] = useState<string>();
@@ -258,7 +258,7 @@ export function HostInputPane({ file, source }: { file: PreviewFile; source: Inp
           {failure ? (
             <p role="alert">{failure}</p>
           ) : (
-            <p>{reason ?? (show ? 'Loading…' : 'This file stays private until you reveal it.')}</p>
+            <p>{reason ?? (show ? 'Loading…' : 'File contents are hidden.')}</p>
           )}
         </div>
       )}
