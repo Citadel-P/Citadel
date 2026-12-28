@@ -142,6 +142,7 @@ services:
 volumes: { data: {}, shared: {external: true}, other: {} }
 "#;
         let source = StackApplySource {
+            host: None,
             config_volumes: Default::default(),
             private_environment: false,
             generated_env_path: None,

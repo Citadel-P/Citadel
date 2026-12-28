@@ -1480,6 +1480,7 @@ impl Fixture {
         )
         .unwrap();
         StackApplySource {
+            host: None,
             config_volumes: Default::default(),
             private_environment: false,
             generated_env_path: None,
@@ -1554,6 +1555,7 @@ async fn swarm_material_capture_preserves_mounts_fences_late_results_and_recover
     )
     .unwrap();
     let source = StackApplySource {
+        host: None,
         config_volumes: Default::default(),
         private_environment: false,
         generated_env_path: None,

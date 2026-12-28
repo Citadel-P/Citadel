@@ -121,6 +121,7 @@ pub(super) async fn execute(
         NetworkInspect => unary!(NetworkService, inspect),
         NetworkCreate => unary!(NetworkService, create),
         NetworkDelete => unary!(NetworkService, delete),
+        StackHostFiles => unary!(StackService, host_files),
         StackApplyWithAdmissionStream => stream!(StackService, apply_with_admission),
         DeploymentVerifyAdmission => unary!(DeploymentService, verify_deployment_admission),
         DeploymentApplyWithAdmission => unary!(DeploymentService, apply_with_admission),

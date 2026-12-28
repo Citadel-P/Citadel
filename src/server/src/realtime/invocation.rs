@@ -93,6 +93,13 @@ impl GroupConnection {
                             }) {
                                 Ok(initial) => {
                                     if !groups.contains_key(name) {
+                                        if let Some(
+                                            crate::realtime_groups::SnapshotScope::HostStack(id),
+                                        ) = joined.scope
+                                        {
+                                            joined.host_watch =
+                                                Some(service.inner.hub.watch_host_stack(id));
+                                        }
                                         updates = initial;
                                         groups.insert(name.into(), joined);
                                         self.schedule_dashboard_expiry(name);

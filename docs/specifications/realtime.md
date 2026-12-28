@@ -18,6 +18,29 @@ builds the viewer's projection. A shared event must never grant the recipient
 access to another actor's data. An invalidation can prompt a read even when no
 row payload is safe to broadcast.
 
+## Stack operations
+
+The catalog, Stack details and Services subscribe independently. After a
+mutation, reconcile only the affected reads whose group is unavailable.
+Keep command results, policy findings and deployment progress on the original
+request. On reconnect, rebuild current state from authorized snapshots.
+
+- **Stop managing** pauses reads and realtime subscriptions for the open
+  Stack just like Delete. Keep them paused through navigation on success.
+  If removal fails, resume them with the current tab and draft intact.
+- `StackInfoUpdated` can carry a third argument. The `drift` and `hostFiles`
+  hints refresh the corresponding authorized read even at the same row
+  version. The `bindings` hint also covers joining again. A routine health
+  update should not reread private files or run Compose. Cancel a pending
+  first read when a newer snapshot supersedes configuration or drift.
+- `ReceiveStackContainersInfo` carries the complete authorized container
+  list and its Stack ID. An empty list clears that Stack. Compact
+  `ReceiveStackContainerStats` patches update known members only. A host
+  file change alone does not require a container snapshot. Preserve only
+  unconfirmed lifecycle fields across snapshots. A successful fallback
+  read replaces disconnected state, and an access denial hides cached
+  containers. Show read failures separately from empty inventories.
+
 ## Viewer and Operator alerts and package checks
 
 The [alert snapshot](../../src/server/src/realtime_groups/reader/application.rs)

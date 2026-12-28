@@ -10,6 +10,7 @@ pub(crate) struct PlatformConnection {
     pub address: String,
     pub status: PlatformStatus,
     pub node_id: Option<String>,
+    pub standalone: bool,
 }
 
 pub(crate) async fn load(
@@ -23,7 +24,18 @@ pub(crate) async fn load(
     .fetch_optional(pool)
     .await?;
     row.map(|row| {
+        let descriptor = super::descriptor::decode(row.try_get("platformdescriptor")?)?;
         Ok(PlatformConnection {
+            standalone: descriptor
+                .metadata
+                .get("$type")
+                .and_then(|kind| kind.as_str())
+                .is_some_and(|kind| {
+                    matches!(
+                        super::classification::platform_kind(kind),
+                        Ok(citadel_platforms::PlatformKind::Docker)
+                    )
+                }),
             id,
             connector: super::classification::connector_kind(row.try_get("connectortype")?)?,
             address: row.try_get("address")?,
@@ -31,9 +43,7 @@ pub(crate) async fn load(
                 .try_get::<String, _>("status")?
                 .parse()
                 .map_err(|error: String| sqlx::Error::Decode(error.into()))?,
-            node_id: super::descriptor::decode(row.try_get("platformdescriptor")?)?
-                .routing
-                .node_id,
+            node_id: descriptor.routing.node_id,
         })
     })
     .transpose()

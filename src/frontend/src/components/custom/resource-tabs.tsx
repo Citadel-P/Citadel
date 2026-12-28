@@ -68,7 +68,7 @@ export const ResourceTabs = <T extends RequiredFormFields>({
 
   const handleTabChange = (tab: string) => {
     const route = enabledTabs.find((item) => item.label === tab)?.route;
-    if (!route?.matches) setActiveTab(tab);
+    // A navigation guard may decline this change. Persist only the accepted tab in the effect above.
     const href = route?.href(resource);
     if (href && !href.startsWith(`${location.pathname}#`)) {
       navigate(href);

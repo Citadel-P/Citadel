@@ -4,6 +4,25 @@ use uuid::Uuid;
 // Public specification preserves the native shape while excluding webhook credentials.
 #[allow(clippy::large_enum_variant)]
 pub enum StackSpecView {
+    Host {
+        #[schema(value_type=crate::api::resources::schema_models::stacks::HostSelectionSchema)]
+        host: citadel_stacks::host::HostSelection,
+        revision: String,
+        #[serde(rename = "sourceProblem", default)]
+        source_problem: Option<String>,
+        #[serde(rename = "changedFiles", default)]
+        changed_files: Vec<String>,
+        #[serde(default)]
+        applied: bool,
+        #[serde(default)]
+        services: Vec<String>,
+        #[serde(rename = "updateBehavior")]
+        #[schema(value_type = crate::api::resources::schema_models::stacks::StackUpdateBehaviorSchema)]
+        update_behavior: citadel_stacks::StackUpdateBehavior,
+        #[serde(flatten)]
+        #[schema(value_type = crate::api::resources::schema_models::stacks::StackSpecCommonSchema)]
+        common: citadel_stacks::StackSpecCommon,
+    },
     WebEditor {
         #[serde(rename = "composeFile")]
         compose_file: String,
@@ -51,6 +70,26 @@ pub enum StackSpecView {
 impl From<citadel_stacks::StackSpec> for StackSpecView {
     fn from(value: citadel_stacks::StackSpec) -> Self {
         match value {
+            citadel_stacks::StackSpec::Host {
+                host,
+                revision,
+                source_problem,
+                changed_files,
+                applied,
+                services,
+                common,
+                update_behavior,
+                snapshot: _,
+            } => Self::Host {
+                host,
+                revision,
+                source_problem,
+                changed_files,
+                applied,
+                services,
+                common,
+                update_behavior,
+            },
             citadel_stacks::StackSpec::WebEditor {
                 compose_file,
                 update_behavior,

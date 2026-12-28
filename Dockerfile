@@ -46,13 +46,17 @@ ENV CITADEL_VERSION=${VERSION} \
     CITADEL_INFORMATIONAL_VERSION=${INFORMATIONAL_VERSION}
 ARG CITADEL_COMPOSE_PROFILE=release
 ARG CARGO_BUILD_JOBS
-# Restored sources can predate cached objects. Keep third-party builds only.
+# Release retains only third-party crates. The development cache also keeps
+# workspace crates, with input timestamps tied to content inside the builder.
 RUN --mount=type=cache,id=citadel-rust-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=citadel-rust-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=${CITADEL_CACHE_PREFIX}-rust-target,target=/source/target,sharing=locked \
-    case "$CITADEL_COMPOSE_PROFILE" in dev) output=debug ;; release) output=release ;; *) exit 2 ;; esac \
-    && cargo clean --locked --workspace --profile "$CITADEL_COMPOSE_PROFILE" \
-    && CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false \
+    case "$CITADEL_COMPOSE_PROFILE" in \
+        dev) output=debug; python3 src/tools/build/dev-inputs.py ;; \
+        release) output=release; cargo clean --locked --workspace --release ;; \
+        *) exit 2 ;; \
+    esac \
+    && CARGO_PROFILE_DEV_DEBUG=0 \
     cargo build --locked --profile "$CITADEL_COMPOSE_PROFILE" -p citadel-server --bin citadel-server \
     && cp "target/$output/citadel-server" /tmp/citadel-server
 

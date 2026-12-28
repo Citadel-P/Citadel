@@ -570,3 +570,31 @@ impl From<citadel_stacks::files::StackFile> for StackFileView {
         }
     }
 }
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFileView {
+    pub path: String,
+    pub role: String,
+    pub required: bool,
+    pub present: bool,
+    pub writable: bool,
+    pub revision: String,
+    pub content: Option<String>,
+    pub original: Option<String>,
+}
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFilesView {
+    pub project: String,
+    pub projects: Vec<String>,
+    pub revision: String,
+    pub files: Vec<HostFileView>,
+    pub services: Vec<String>,
+    pub problem: Option<String>,
+    pub changed_files: Vec<String>,
+    pub saved: Vec<String>,
+    pub uncertain: Vec<String>,
+    pub containers: Vec<String>,
+    pub existing_stack_id: Option<Uuid>,
+}

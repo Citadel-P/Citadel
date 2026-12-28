@@ -26,6 +26,16 @@ Duplication starts from configuration. Treat copying storage as a separate
 [resource copy](../../src/features/resource-copies/src/service.rs) with its
 own target validation, permissions and [restore rules](backups.md).
 
+## Stack command ownership
+
+Core admits state changes, deletion and manual drift repair through the
+[Stack task owner](../../src/features/stacks/src/service/control.rs) before
+work begins. Dropping the HTTP response cannot abandon an in-flight command.
+Publish Apply, state and deletion claims after the transaction commits.
+Publish the resulting change after settlement or release, including a
+rejected batch preflight. An unconfirmed claim remains subject to recovery.
+See the [disconnect tests](../../src/server/tests/stacks_http/task_ownership.rs).
+
 ## Interpreting an apply
 
 1. Claim the target revision. Resolve inputs, including the selected image or
@@ -47,3 +57,49 @@ For regression cases compare [Deployment recovery](../../src/features/deployment
 [Stack topology](../../src/features/stacks/src/health.rs),
 [Service scaling](../../src/features/swarm-services/src/health.rs) and
 [workload summaries](../../src/frontend/src/pages/workload-summary.test.tsx).
+
+## Stack releases
+
+List the current version first when a successful full Apply established its
+snapshot. Read its deployed settings from the applied snapshot, since the
+editable release row can already contain a draft. Show one row per version.
+Only earlier healthy versions are rollback targets. Reject the current version
+even when a saved edit has created a separate snapshot with another ID.
+See the [Stack release tests](../../src/server/tests/stacks_http/releases.rs).
+
+## Host files
+
+[Host selections](../decisions/0015-host-stack-source.md) belong to Linux
+Standalone Stacks. Confirm against a fresh executor read and current inventory.
+The import transaction associates the reviewed IDs without starting Docker
+operations. Review any replacement IDs on the same Stack. Use **Stop managing**
+to release the project. Reject ordinary and bulk Delete for Host sources.
+
+Serialize competing Host reservations by daemon and project, including
+imports and Apply from another Platform using Git or Web Editor. Keep the
+link snapshot until the first successful full Apply. If that deployment
+used different files, discard the undeployed snapshot in the same transaction.
+
+Use the same private working directory layout for preview and Apply, including
+empty directories. Compose interprets the selected project environment.
+Generated bindings must stay separate from selected inputs, including absent
+optional files. An environment file also used as a live config is captured
+once and remains read-only. See the [executor regressions](../../src/infrastructure/docker/src/stacks/host/tests.rs).
+
+Apply the normal workload storage checks to translated bind sources. Private
+Stack errors can report the fixed administrator requirement and the ban on
+binds under `/home` without quoting rendered paths or Compose output.
+
+The leased Stack monitor checks selected files even before the first deployment
+and with drift disabled. Alongside the five-minute background pass, authorized
+Stack detail subscriptions share a check every ten seconds per open Host Stack.
+Rotate through up to 12 Stacks per tick with four concurrent reads. Release
+interest on unsubscribe or disconnect. Publish Stack invalidations after
+recording the observation, including a new revision of the same pending files.
+Reading a tab only sends an invalidation when the stored observation changes.
+Compare against the initial snapshot until a successful
+full Apply. Use the applied services for runtime drift and the applied inputs
+for image checks. Recheck the target, file revision and membership before
+automatic execution. A successful rollback uses the selected release and
+leaves newer disk edits pending. See the [operator guide](../content/docs/resources/stacks/host-files.md)
+and [HTTP regression](../../src/server/tests/stacks_http/host.rs).

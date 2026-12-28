@@ -170,6 +170,7 @@ function useThemeEditor() {
 export interface MonacoEditorProps {
   options?: monaco.editor.IEditorOptions;
   modelPath?: string;
+  keepCurrentModel?: boolean;
   onModel?: (model: monaco.editor.ITextModel) => void;
   value: string | undefined;
   onValueChange?: (value: string) => void;
@@ -199,6 +200,7 @@ export const MonacoEditor = ({
   language = 'yaml',
   filename,
   modelPath,
+  keepCurrentModel = !!modelPath,
   onModel,
   readOnly,
   minHeight,
@@ -494,7 +496,7 @@ export const MonacoEditor = ({
           {...(modelPath ? { defaultValue: value } : { value })}
           theme={currentTheme}
           path={modelPath ?? editorPath}
-          keepCurrentModel={!!modelPath}
+          keepCurrentModel={keepCurrentModel}
           height="100%"
           width="100%"
           beforeMount={handleBeforeMount}

@@ -34,6 +34,90 @@ use uuid::Uuid;
 const TOKEN: &str = "realtime-test-token-with-at-least-32-characters";
 
 #[tokio::test]
+async fn host_stack_watch_follows_authorized_group_lifetime() {
+    use citadel_server::realtime_groups::{
+        ClientEvent, Group, GroupReadPort, GroupSnapshot, SnapshotScope,
+    };
+    struct Host(Uuid);
+    impl GroupReadPort for Host {
+        fn read<'a>(
+            &'a self,
+            _: &'a ActorPrincipal,
+            group: &'a Group,
+            event: Option<&'a citadel_server::realtime::PublishedRuntimeEvent>,
+        ) -> BoxFuture<'a, Result<GroupSnapshot, RealtimeReadError>> {
+            Box::pin(async move {
+                if group.id() != Some(self.0) {
+                    return Err(RealtimeReadError::Authorization);
+                }
+                let mut snapshot = GroupSnapshot {
+                    scope: Some(SnapshotScope::HostStack(self.0)),
+                    ..Default::default()
+                };
+                if event.is_some() {
+                    snapshot.events.push(ClientEvent::new(
+                        "StackInfoUpdated",
+                        vec![json!({"id":self.0})],
+                    ));
+                }
+                Ok(snapshot)
+            })
+        }
+    }
+
+    let id = Uuid::now_v7();
+    let shutdown = CancellationToken::new();
+    let _guard = shutdown.clone().drop_guard();
+    let service = RealtimeService::new(
+        &config(),
+        Arc::new(FakeReader {
+            platform: platform(Uuid::now_v7()),
+            allowed: Arc::new(AtomicBool::new(true)),
+        }),
+        Arc::new(Metrics::default()),
+        shutdown.clone(),
+    )
+    .with_groups(Arc::new(Host(id)));
+    let hub = service.hub();
+    let (address, server) = start_server(service, shutdown.clone()).await;
+    let (mut socket, _) =
+        tokio_tungstenite::connect_async(format!("ws://{address}/api/v1/realtime"))
+            .await
+            .unwrap();
+    socket.send(Message::Text(json!({"protocolVersion":1,"kind":"subscribe","clientMode":"groups","accessToken":TOKEN}).to_string().into())).await.unwrap();
+    assert_eq!(receive_json(&mut socket).await["kind"], "subscribed");
+    for (index, (target, stack)) in [
+        ("JoinGroup", Uuid::now_v7()),
+        ("JoinGroup", id),
+        ("JoinGroup", id),
+        ("LeaveGroup", id),
+        ("JoinGroup", id),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        socket.send(Message::Text(json!({"protocolVersion":1,"kind":"invoke","invocationId":index.to_string(),"target":target,"arguments":[format!("stack:{stack}")]}).to_string().into())).await.unwrap();
+        let reply = receive_json(&mut socket).await;
+        assert_eq!(reply["kind"], "completion");
+        assert_eq!(reply["error"].is_null(), stack == id);
+        if stack == id && target == "JoinGroup" {
+            assert_eq!(hub.watched_host_stacks(), [id]);
+            hub.publish_resource_change("Stack", id, "hostFiles");
+            assert_eq!(
+                receive_json(&mut socket).await["target"],
+                "StackInfoUpdated"
+            );
+        } else {
+            assert!(hub.watched_host_stacks().is_empty());
+        }
+    }
+    socket.close(None).await.unwrap();
+    shutdown.cancel();
+    server.await.unwrap().unwrap();
+    assert!(hub.watched_host_stacks().is_empty());
+}
+
+#[tokio::test]
 async fn retained_byte_overflow_resynchronizes_both_subscription_modes() {
     use citadel_server::realtime_groups::{Group, GroupReadPort, GroupSnapshot};
     struct Groups;

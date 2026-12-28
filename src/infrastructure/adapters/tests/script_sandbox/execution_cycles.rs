@@ -54,6 +54,7 @@ fi
         );
         for git in [false, true] {
             let mut source = StackApplySource {
+                host: None,
                 config_volumes: Default::default(),
                 private_environment: false,
                 generated_env_path: None,

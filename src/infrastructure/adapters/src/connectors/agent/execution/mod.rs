@@ -26,6 +26,69 @@ pub(crate) enum AgentExecutionClient {
     Edge(Arc<EdgeSession>),
 }
 impl AgentExecutionClient {
+    pub(crate) async fn host_files(
+        &self,
+        platform: uuid::Uuid,
+        operation: citadel_stacks::host::HostRequest,
+        cancel: &CancellationToken,
+    ) -> Result<citadel_stacks::host::HostSnapshot, citadel_stacks::StackError> {
+        use citadel_contracts::citadel::stacks::v1::{
+            HostFilesError, HostFilesRequest, HostFilesResponse,
+            host_files_response::Result as HostResult,
+        };
+        use citadel_platforms::edge_management::EdgeTarget;
+        use citadel_stacks::StackError;
+        let unavailable = || {
+            StackError::Runtime(
+                "Host file operation was not confirmed. Refresh the files before retrying.".into(),
+            )
+        };
+        let request = HostFilesRequest {
+            platform_id: platform.to_string(),
+            operation_json: serde_json::to_vec(&operation).map_err(|_| StackError::Forbidden)?,
+        };
+        drop(operation);
+        let response: HostFilesResponse = match self {
+            Self::Direct(client) => client.host_files(request, cancel).await?,
+            Self::Edge(session) => {
+                if session.target != EdgeTarget::platform(platform) || session.is_closed() {
+                    return Err(StackError::Forbidden);
+                }
+                let response = unary(session, EdgeCommandKind::StackHostFiles, request, cancel)
+                    .await
+                    .map_err(|_| {
+                        if cancel.is_cancelled() {
+                            StackError::Cancelled
+                        } else {
+                            unavailable()
+                        }
+                    })?;
+                if session.is_closed() {
+                    return Err(unavailable());
+                }
+                response
+            }
+        };
+        let error = match response.result {
+            Some(HostResult::SnapshotJson(bytes)) => {
+                return serde_json::from_slice(&bytes).map_err(|_| unavailable());
+            }
+            Some(HostResult::Error(code)) => HostFilesError::try_from(code).ok(),
+            None => None,
+        };
+        Err(match error {
+            Some(HostFilesError::Conflict) => StackError::Conflict(
+                "The host project changed or its mapping is unavailable. Reload the files and check access.".into(),
+            ),
+            Some(HostFilesError::Forbidden) => StackError::Forbidden,
+            Some(HostFilesError::Missing) => StackError::NotFound,
+            Some(HostFilesError::Invalid) => StackError::Validation(
+                "Check the selected files, paths and Compose settings on the host.".into(),
+            ),
+            _ => unavailable(),
+        })
+    }
+
     pub async fn check_build_host(
         &self,
         cancellation: &CancellationToken,

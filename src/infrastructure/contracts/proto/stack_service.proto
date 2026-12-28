@@ -3,7 +3,30 @@ syntax = "proto3";
 package citadel.stacks.v1;
 
 service StackService {
+    rpc HostFiles (HostFilesRequest) returns (HostFilesResponse);
     rpc ApplyWithAdmission (StackApplyRequest) returns (stream StackApplyResponse);
+}
+
+// Project operations are decoded as the closed Stack HostRequest enum.
+// Do not forward arbitrary paths to a generic file service.
+message HostFilesRequest {
+    string platform_id = 1;
+    bytes operation_json = 2;
+}
+
+message HostFilesResponse {
+    oneof result {
+        bytes snapshot_json = 1;
+        HostFilesError error = 2;
+    }
+}
+
+enum HostFilesError {
+    HOST_FILES_ERROR_UNSPECIFIED = 0;
+    HOST_FILES_ERROR_FORBIDDEN = 1;
+    HOST_FILES_ERROR_CONFLICT = 2;
+    HOST_FILES_ERROR_INVALID = 3;
+    HOST_FILES_ERROR_MISSING = 4;
 }
 
 message StackApplyRequest {
@@ -36,6 +59,7 @@ message StackApplyRequest {
     map<string,string> config_volumes = 27;
     bool private_environment = 28;
     optional string registry_namespace = 29;
+    optional bytes host_selection_json = 30;
 }
 
 enum StackOrchestrationMode {

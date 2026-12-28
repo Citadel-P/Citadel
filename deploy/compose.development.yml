@@ -10,8 +10,8 @@ services:
         CITADEL_CACHE_PREFIX: citadel-dev
         VERSION: "${CITADEL_VERSION:-}"
         INFORMATIONAL_VERSION: "${CITADEL_INFORMATIONAL_VERSION:-}"
-        CITADEL_COMPOSE_PROFILE: "${CITADEL_COMPOSE_PROFILE:-release}"
-        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-2}
+        CITADEL_COMPOSE_PROFILE: "${CITADEL_COMPOSE_PROFILE:-dev}"
+        CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-4}
     restart: unless-stopped
     user: "${CITADEL_DEV_UID:?}:${CITADEL_DEV_GID:?}"
     group_add:

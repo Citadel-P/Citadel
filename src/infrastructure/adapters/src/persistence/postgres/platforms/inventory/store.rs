@@ -716,6 +716,7 @@ WITH incoming AS (
           ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
           THEN (incoming.labels->>'com.citadel.stack-id')::uuid END
      AND incoming.labels->>'com.citadel.managed' = 'true'
+     AND (stack.stacksource<>'Host' OR incoming.id=ANY(stack.lastappliedcontainers))
      AND NOT (incoming.labels ? 'com.citadel.deployment-id')
     LEFT JOIN stackreleases release
       ON release.id = stack.currentstackreleaseid AND release.platformid = $1

@@ -47,7 +47,7 @@ const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(
   useStackInfoGroupMock: vi.fn(() => ({
     containersInfo: [] as Array<Pick<ContainerRuntimeView, 'id' | 'name'> & Partial<ContainerRuntimeView>>,
     isLoading: false,
-    error: undefined,
+    error: undefined as string | undefined,
   })),
 }));
 
@@ -616,8 +616,33 @@ describe('Stack tabs', () => {
     useReadMock.mockReturnValue({ error: { status: 403 } });
     renderCitadel(<Releases resource={stack(PlatformType.Docker)} />);
     expect(screen.getByText('Could not load Stack releases')).toBeVisible();
-    expect(screen.queryByText(/No rollback targets/)).toBeNull();
+    expect(screen.queryByText(/No releases yet/)).toBeNull();
   });
+
+  it.each([StackSource.Host, StackSource.Git, StackSource.WebEditor])(
+    'marks the deployed %s release as current and only offers rollback on older versions',
+    (source) => {
+      const release = {
+        id: 'current',
+        version: '2',
+        createdAt: '2026-01-01T00:00:00Z',
+        status: StackReleaseStatus.Healthy,
+        spec: { $type: source, gitRepoId: 'repo', branch: 'main' },
+        source:
+          source === StackSource.Git
+            ? { sourceType: source, gitRepositoryId: 'repo', resolvedCommitSha: 'a'.repeat(40) }
+            : null,
+      } as StackReleaseView;
+      const releases = [release, { ...release, id: 'older', version: '1' }];
+      useReadMock.mockReturnValue({ data: { data: { releases } }, error: undefined });
+      renderCitadel(<Releases resource={{ ...stack(PlatformType.Docker), currentStackReleaseId: 'current' }} />);
+      expect(screen.getByText('Current')).toBeVisible();
+      expect(screen.getAllByTitle('Preview Config')[0]).toBeEnabled();
+      const buttons = screen.getAllByRole('button', { name: 'Rollback' });
+      expect(buttons[0]).toBeDisabled();
+      expect(buttons[1]).toBeEnabled();
+    },
+  );
 
   it.each([
     ['repo', 'a'.repeat(40), true],
@@ -801,6 +826,19 @@ describe('Stack tabs', () => {
     for (const name of ['Logs', 'Inspect', 'Terminal']) {
       expect(screen.getByRole('option', { name })).toHaveAttribute('aria-disabled', 'true');
     }
+  });
+
+  it('shows a failed Compose lookup instead of an empty Swarm inventory', () => {
+    const resource = { ...stack(PlatformType.DockerSwarm), platformId: 'p1' } as StackView;
+    useStackInfoGroupMock.mockReturnValue({
+      isLoading: false,
+      error: 'Could not load Stack containers.',
+      containersInfo: [],
+    });
+    const Content = servicesTab.Content;
+    renderCitadel(<Content resource={resource} />);
+    expect(screen.getByText('Could not load Stack containers.')).toBeVisible();
+    expect(screen.queryByText('No Stack services found.')).not.toBeInTheDocument();
   });
 
   it('does not present Swarm task containers as a pending Compose project', () => {

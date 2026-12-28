@@ -212,6 +212,7 @@ pub(super) fn parse_stack_source(value: &str) -> Result<StackSource, StackError>
     match value {
         "WebEditor" => Ok(StackSource::WebEditor),
         "Git" => Ok(StackSource::Git),
+        "Host" => Ok(StackSource::Host),
         _ => Err(StackError::Storage(format!(
             "invalid Stack source '{value}'"
         ))),

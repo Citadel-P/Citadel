@@ -110,7 +110,8 @@ configure_compose() {
   export CITADEL_DEV_UID="$(id -u)" CITADEL_DEV_GID="$(id -g)"
   export CITADEL_DEV_DOCKER_SOCKET="$CITADEL_DOCKER_SOCKET"
   export CITADEL_DEV_DOCKER_GID="$(stat -c %g "$CITADEL_DOCKER_SOCKET")"
-  case "${CITADEL_COMPOSE_PROFILE:-release}" in
+  export CITADEL_COMPOSE_PROFILE="${CITADEL_COMPOSE_PROFILE:-dev}"
+  case "$CITADEL_COMPOSE_PROFILE" in
     release|dev) ;;
     *) echo 'CITADEL_COMPOSE_PROFILE must be release or dev.' >&2; exit 2 ;;
   esac
@@ -119,7 +120,8 @@ configure_compose() {
 compose_up() {
   configure_compose
   prepare
-  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false bash "$repo_root/src/tools/build/generate-api.sh"
+  export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=true bash "$repo_root/src/tools/build/generate-api.sh"
   development_compose build core
   development_compose up -d --wait --wait-timeout 90 postgres
   # Replace only Core after the image build succeeds.

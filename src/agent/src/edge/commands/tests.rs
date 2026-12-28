@@ -207,10 +207,32 @@ async fn every_generated_command_reaches_its_protobuf_decoder() {
             count += 1;
         }
     }
-    assert_eq!(count, 83);
+    assert_eq!(count, 84);
     for retired in [70, 80, 111, 112, 124] {
         assert!(EdgeCommandKind::try_from(retired).is_err());
     }
+    assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn host_files_reject_a_different_inner_platform_without_touching_docker() {
+    let h = Harness::new().await;
+    let (mut commands, mut receiver) = h.commands();
+    start(
+        &mut commands,
+        h.command(
+            EdgeCommandKind::StackHostFiles,
+            citadel_contracts::citadel::stacks::v1::HostFilesRequest {
+                platform_id: Uuid::now_v7().to_string(),
+                operation_json: b"private-invalid-body".to_vec(),
+            },
+        ),
+    )
+    .await;
+    finish(&mut commands).await;
+    let messages = take(&mut receiver);
+    assert_eq!(messages.len(), 1);
+    failed(&messages[0], "permission_denied");
     assert_eq!(h.calls.load(Ordering::SeqCst), 0);
 }
 

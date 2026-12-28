@@ -1,3 +1,6 @@
+import { HostAction, HostStatus } from './host-actions';
+import { useAtomValue } from 'jotai';
+import { dirtyHostStack } from './host-state';
 import { StackSummary } from './stack-summary';
 import {
   WorkloadStatus,
@@ -6,6 +9,7 @@ import {
   workloadConfigTab,
 } from '@/components/custom/workload-form-parts';
 import { activitiesTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { ResourceRemovalActions } from '@/components/custom/resource-deletion';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadContainerHealthCard } from '@/features/workload-health/card';
@@ -37,6 +41,7 @@ import {
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { AlertMessage } from '@/components/custom/alert-message';
+import { StateBadge } from '@/components/custom/state-badge';
 import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { useStackInfoGroup } from './hooks/useStackInfoGroup';
 import { DataTable } from '@/components/ui/data-table';
@@ -109,12 +114,26 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
     Header: {
       Indicator: WorkloadStatus,
       Footer: StackSummary,
-      PrimaryAction: StackActions.deployToggle,
+      PrimaryAction: ({ resource }: { resource: StackView }) =>
+        resource.stackSource === StackSource.Host ? (
+          <HostAction key={resource.id + resource.rowVersion} stack={resource} action="Read" />
+        ) : (
+          <StackActions.deployToggle resource={resource} />
+        ),
       ActionButtons: resourceActions(StackActions, ['checkUpdates']),
       Tags: resourceTags('Stack'),
       SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
+          {resource.stackSource === StackSource.Host ? (
+            <>
+              <HostAction key={resource.id + 'members' + resource.rowVersion} stack={resource} action="Members" />
+              <ResourceRemovalActions>
+                <HostAction key={resource.id + 'detach' + resource.rowVersion} stack={resource} action="Detach" />
+              </ResourceRemovalActions>
+            </>
+          ) : (
+            <DuplicateWorkloadButton resource={resource} kind={ResourceCopyKind.Stack} />
+          )}
           <StackActions.checkUpdates resource={resource} />
         </div>
       ),
@@ -128,7 +147,8 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       {
         label: 'Services',
         Icon: Boxes,
-        disabled: (resource: StackView): boolean => resource.status === StackReleaseStatus.Created,
+        disabled: (resource: StackView): boolean =>
+          resource.status === StackReleaseStatus.Created && resource.stackSource !== StackSource.Host,
         Content: ({ resource }: { resource: StackView }) => {
           return <StackRuntime key={resource.id} stack={resource} />;
         },
@@ -156,6 +176,7 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
     <>
       <StackLatestActivity latestActivity={latestActivity} stack={stack} />
       <WorkloadBindingNotice resource={stack} />
+      <HostStatus stack={stack} />
       <StackUpdateNotice stack={stack} />
       <StackDriftPanel stack={stack} />
     </>
@@ -302,7 +323,7 @@ const SwarmStackRuntime = ({ stack }: { stack: StackView }) => {
   }
 
   if (!isLoading && services.length === 0) {
-    return <ImportedComposeStackRuntime stack={stack} />;
+    return <ImportedComposeStackRuntime stack={stack} stackInfo={stackInfo} />;
   }
 
   return (
@@ -363,16 +384,26 @@ const getSelectedSwarmStackService = (services: SwarmServiceListView[], selected
 
 const STACK_ID_LABEL = 'com.citadel.stack-id';
 
-const ImportedComposeStackRuntime = ({ stack }: { stack: StackView }) => {
-  const stackInfo = useStackInfoGroup(stack.id, stack.platformId ?? undefined);
+const ImportedComposeStackRuntime = ({
+  stack,
+  stackInfo,
+}: {
+  stack: StackView;
+  stackInfo: ReturnType<typeof useStackInfoGroup>;
+}) => {
   const composeContainers = useMemo(
     () => stackInfo.containersInfo.filter((container) => !container.isSwarmTask),
     [stackInfo.containersInfo],
   );
 
-  if (stackInfo.isLoading) {
+  if (stackInfo.isLoading || stackInfo.error) {
     return (
-      <StackContainersRuntime stack={stack} containersInfo={composeContainers} isLoading error={stackInfo.error} />
+      <StackContainersRuntime
+        stack={stack}
+        containersInfo={composeContainers}
+        isLoading={stackInfo.isLoading}
+        error={stackInfo.error}
+      />
     );
   }
 
@@ -431,7 +462,7 @@ const StackContainersRuntime = ({
     return (
       <div className="mb-2">
         <AlertMessage type="warning">
-          <div className="truncate">{(error as any)?.error?.detail ?? 'Platform unavailable'}</div>
+          <div className="truncate">{error}</div>
         </AlertMessage>
       </div>
     );
@@ -451,18 +482,33 @@ const StackContainersRuntime = ({
 
 const StackReleasesTab = ({ stack }: { stack: StackView }) => {
   const formatDateTime = useProfileDateTimeFormatter();
-  const { data, isLoading, error } = useRead('listStackReleases', { stackId: stack.id });
+  const { data, isLoading, error } = useRead(
+    'listStackReleases',
+    { stackId: stack.id },
+    {
+      cacheRevision: String(stack.rowVersion),
+      gcTime: 0,
+    },
+  );
   const { open: openSheet } = useTaskSheet('Stack');
   const [previewRelease, setPreviewRelease] = useState<StackReleaseView | null>(null);
   const releases = data?.data.releases ?? [];
-  const canRollback = hasCapability(stack, 'canApply') && stack.controlState !== ResourceControlState.Processing;
+  const canRollback =
+    useAtomValue(dirtyHostStack) !== stack.id &&
+    hasCapability(stack, 'canApply') &&
+    stack.controlState !== ResourceControlState.Processing;
 
   const columns = useMemo<ColumnDef<StockFeatures, StackReleaseView>[]>(
     () => [
       {
         accessorKey: 'version',
         header: () => <span>Version</span>,
-        cell: ({ row }) => <span className="font-normal">v{row.original.version}</span>,
+        cell: ({ row }) => (
+          <span className="flex items-center gap-2 font-normal">
+            v{row.original.version}
+            {row.original.id === stack.currentStackReleaseId && <StateBadge value="Current" tone="success" />}
+          </span>
+        ),
       },
 
       {
@@ -487,7 +533,8 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           const release = row.original;
           const git = release.spec.$type === StackSource.Git;
           const commit = rollbackCommit(release);
-          const canRollbackRelease = canRollback && isRollbackCandidateRelease(release);
+          const current = release.id === stack.currentStackReleaseId;
+          const canRollbackRelease = !current && canRollback && isRollbackCandidateRelease(release);
 
           return (
             <div className="flex items-center justify-end gap-2">
@@ -503,16 +550,22 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
                 name={stack.name}
                 title="Rollback"
                 description={
-                  git && commit
-                    ? `This will deploy commit ${formatId(commit)} and keep the Stack pinned to it. Clear Pin Commit SHA in Config to resume branch updates.`
-                    : undefined
+                  release.spec.$type === 'Host'
+                    ? 'Deploy this release’s saved inputs with current bindings. Host files stay unchanged. Live data and mutable image tags cannot be restored.'
+                    : git && commit
+                      ? `This will deploy commit ${formatId(commit)} and keep the Stack pinned to it. Clear Pin Commit SHA in Config to resume branch updates.`
+                      : undefined
                 }
                 icon={<RotateCcw className="size-3 " />}
                 iconPosition="left"
                 variant="outline"
                 disabled={!canRollbackRelease || (git && !commit)}
                 disabledReason={
-                  git && !commit ? 'This release has no verified Git commit for this repository.' : undefined
+                  current
+                    ? 'This release is already current.'
+                    : git && !commit
+                      ? 'This release has no verified Git commit for this repository.'
+                      : undefined
                 }
                 targetClassName="h-8 max-w-none flex-none px-3 font-normal "
                 onClick={() =>
@@ -532,7 +585,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         },
       },
     ],
-    [canRollback, openSheet, stack.id, stack.name, formatDateTime],
+    [canRollback, openSheet, stack.currentStackReleaseId, stack.id, stack.name, formatDateTime],
   );
 
   if (error) {
@@ -547,7 +600,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
     <div className="flex w-full flex-col gap-3">
       {releases.length === 0 && !isLoading ? (
         <div className="rounded-sm border border-dashed px-4 py-6 text-sm text-center text-muted-foreground">
-          No rollback targets yet. Deploy a new successful version to make the previous release available here.
+          No releases yet. Deploy the full Stack successfully to see its first release.
         </div>
       ) : (
         <div>
@@ -563,11 +616,13 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
           <SheetHeader>
             <SheetTitle>Release v{previewRelease?.version} configuration</SheetTitle>
             <SheetDescription>
-              {previewRelease?.spec.$type === StackSource.Git
-                ? rollbackCommit(previewRelease)
-                  ? 'Rollback applies these settings and pins the recorded Git commit.'
-                  : 'Rollback is unavailable because the Git commit could not be verified.'
-                : 'Snapshot captured from a previously healthy stack release. Rollback applies this configuration.'}
+              {previewRelease && previewRelease.id === stack.currentStackReleaseId
+                ? 'Configuration used for the current release.'
+                : previewRelease?.spec.$type === StackSource.Git
+                  ? rollbackCommit(previewRelease)
+                    ? 'Rollback applies these settings and pins the recorded Git commit.'
+                    : 'Rollback is unavailable because the Git commit could not be verified.'
+                  : 'Snapshot captured from a previously healthy stack release. Rollback applies this configuration.'}
             </SheetDescription>
           </SheetHeader>
           {previewRelease && (
@@ -615,6 +670,7 @@ const StackReleaseActorCell = ({ release }: { release: StackReleaseView }) => (
 const StackReleaseSourceCell = ({ release }: { release: StackReleaseView }) => {
   const source = release.source;
 
+  if (release.spec.$type === 'Host') return <span>Host files</span>;
   if (!source) {
     return <span className="text-sm text-muted-foreground">Stored spec</span>;
   }
@@ -667,7 +723,10 @@ const StackReleaseSourceDetails = ({ release }: { release: StackReleaseView }) =
           icon={<Calendar className="size-3.5" />}
           value={<Timestamp value={release.createdAt} formatDateTime={formatDateTime} className="text-inherit" />}
         />
-        <ReleaseMetaItem icon={<FileText className="size-3.5" />} value={source?.sourceType ?? 'Stored spec'} />
+        <ReleaseMetaItem
+          icon={<FileText className="size-3.5" />}
+          value={release.spec.$type === 'Host' ? 'Host files' : (source?.sourceType ?? 'Stored spec')}
+        />
       </div>
     );
   }

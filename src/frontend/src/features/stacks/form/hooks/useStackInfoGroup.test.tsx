@@ -17,11 +17,13 @@ const platformId = '00000000-0000-0000-0000-000000000200';
 const containerId = '0123456789abcdef';
 
 function StackContainersProbe() {
-  const { containersInfo } = useStackInfoGroup(stackId, platformId);
+  const { containersInfo, error } = useStackInfoGroup(stackId, platformId);
   const container = containersInfo[0];
 
   return (
     <>
+      {error && <span role="alert">{error}</span>}
+      <span data-testid="name">{container?.name}</span>
       <span data-testid="state">{container?.state}</span>
       <span data-testid="control-state">{container?.controlState}</span>
       <span data-testid="cpu">{container?.containerStat?.cpuUsage ?? '-'}</span>
@@ -61,21 +63,106 @@ describe('useStackInfoGroup', () => {
     await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Exited));
     await waitFor(() => expect(fake.listenerCount('ReceiveStackContainerStats')).toBe(1));
     act(() =>
-      fake.emit('ReceiveStackContainerStats', [
-        { id: containerId, containerStat: { cpuUsage: 23 } },
-        { id: 'unknown', containerStat: { cpuUsage: 99 } },
-      ]),
+      fake.emit(
+        'ReceiveStackContainerStats',
+        [
+          { id: containerId, containerStat: { cpuUsage: 23 } },
+          { id: 'unknown', containerStat: { cpuUsage: 99 } },
+        ],
+        stackId,
+      ),
     );
     expect(screen.getByTestId('cpu')).toHaveTextContent('23');
     expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Exited);
     expect(screen.getByTestId('count')).toHaveTextContent('1');
     act(() => {
       fake.emit('ContainerEventReceived', { containerId, stackId }, 'destroy');
-      fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 42 } }]);
+      fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 42 } }], stackId);
     });
     expect(screen.getByTestId('count')).toHaveTextContent('0');
     view.unmount();
     expect(fake.listenerCount('ReceiveStackContainerStats')).toBe(0);
+  });
+
+  it('replaces Services membership for this Stack only, including an empty snapshot', async () => {
+    const fake = new FakeRealtimeConnection();
+    const running = createContainer(ContainerStateStatus.Running);
+    server.use(http.get(`*/api/v1/stacks/${stackId}/data`, () => HttpResponse.json({ containers: [running] })));
+    renderProbe(fake);
+    await waitFor(() => expect(screen.getByTestId('count')).toHaveTextContent('1'));
+    await waitFor(() => expect(fake.listenerCount('ReceiveStackContainersInfo')).toBe(1));
+    act(() => {
+      fake.emit('ReceiveStackContainersInfo', [], 'another-stack');
+      fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 91 } }], 'another-stack');
+    });
+    expect(screen.getByTestId('count')).toHaveTextContent('1');
+    expect(screen.getByTestId('cpu')).toHaveTextContent('-');
+    act(() =>
+      fake.emit(
+        'ReceiveStackContainersInfo',
+        [{ ...running, id: 'replacement', state: ContainerStateStatus.Exited }],
+        stackId,
+      ),
+    );
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('Exited'));
+    expect(screen.getByTestId('count')).toHaveTextContent('1');
+    act(() => fake.emit('ReceiveStackContainersInfo', [], stackId));
+    await waitFor(() => expect(screen.getByTestId('count')).toHaveTextContent('0'));
+  });
+
+  it('keeps state changes without pinning the old name or control state', async () => {
+    const fake = new FakeRealtimeConnection();
+    const initial = createContainer(ContainerStateStatus.Running);
+    server.use(http.get(`*/api/v1/stacks/${stackId}/data`, () => HttpResponse.json({ containers: [initial] })));
+    renderProbe(fake);
+    await screen.findByText(initial.name);
+    await waitFor(() => expect(fake.listenerCount('ContainerStateChanged')).toBe(1));
+    act(() => fake.emit('ContainerStateChanged', [{ containerId, state: ContainerStateStatus.Exited }]));
+    act(() =>
+      fake.emit(
+        'ReceiveStackContainersInfo',
+        [{ ...initial, name: '/renamed', controlState: ResourceControlState.Processing }],
+        stackId,
+      ),
+    );
+    await screen.findByText('/renamed');
+    expect(screen.getByTestId('state')).toHaveTextContent('Exited');
+    expect(screen.getByTestId('control-state')).toHaveTextContent('Processing');
+    act(() => fake.emit('ReceiveStackContainersInfo', [{ ...initial, state: ContainerStateStatus.Exited }], stackId));
+    await screen.findByText(initial.name);
+    act(() => fake.emit('ReceiveStackContainersInfo', [initial], stackId));
+    await screen.findByText('Running');
+  });
+
+  it('retires old Docker events when a disconnected Services tab gets a fresh HTTP baseline', async () => {
+    const fake = new FakeRealtimeConnection();
+    const initial = createContainer(ContainerStateStatus.Running);
+    const read = vi.fn(() => HttpResponse.json({ containers: [initial] }));
+    server.use(http.get(`*/api/v1/stacks/${stackId}/data`, read));
+    const { queryClient } = renderProbe(fake);
+    await screen.findByText('Running');
+    await waitFor(() => expect(fake.listenerCount('ContainerStateChanged')).toBe(1));
+    act(() => fake.emit('ContainerStateChanged', [{ containerId, state: ContainerStateStatus.Exited }]));
+    expect(screen.getByTestId('state')).toHaveTextContent('Exited');
+    act(() => fake.reconnecting());
+    await waitFor(() => expect(fake.listenerCount('ReceiveStackContainersInfo')).toBe(0));
+    await act(async () => queryClient.refetchQueries({ queryKey: ['getContainersData', { stackId }] }));
+    expect(read).toHaveBeenCalledTimes(2);
+    await screen.findByText('Running');
+  });
+
+  it('clears inaccessible Services and distinguishes a denied fallback from an empty Stack', async () => {
+    const fake = new FakeRealtimeConnection();
+    const initial = createContainer(ContainerStateStatus.Running);
+    const path = `*/api/v1/stacks/${stackId}/data`;
+    server.use(http.get(path, () => HttpResponse.json({ containers: [initial] })));
+    const { queryClient } = renderProbe(fake);
+    await screen.findByText('Running');
+    act(() => fake.reconnecting());
+    server.use(http.get(path, () => HttpResponse.json({}, { status: 403 })));
+    await act(async () => queryClient.refetchQueries({ queryKey: ['getContainersData', { stackId }] }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('permission');
+    expect(screen.getByTestId('count')).toHaveTextContent('0');
   });
 
   it('accepts matching Swarm lifecycle patches after HTTP-only compact statistics', async () => {
@@ -94,7 +181,7 @@ describe('useStackInfoGroup', () => {
     await waitFor(() => expect(fake.listenerCount('ReceiveStackContainerStats')).toBe(1));
     await waitFor(() => expect(fake.listenerCount('ContainerStateChanged')).toBe(1));
 
-    act(() => fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 23 } }]));
+    act(() => fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 23 } }], stackId));
     act(() =>
       fake.emit('ContainerStateChanged', [
         {
@@ -123,17 +210,21 @@ describe('useStackInfoGroup', () => {
       ]),
     );
     act(() =>
-      fake.emit('ReceiveStackContainerStats', [
-        { id: containerId, containerStat: { cpuUsage: 42 } },
-        { id: 'unknown', containerStat: { cpuUsage: 99 } },
-      ]),
+      fake.emit(
+        'ReceiveStackContainerStats',
+        [
+          { id: containerId, containerStat: { cpuUsage: 42 } },
+          { id: 'unknown', containerStat: { cpuUsage: 99 } },
+        ],
+        stackId,
+      ),
     );
     expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Exited);
     expect(screen.getByTestId('control-state')).toHaveTextContent(ResourceControlState.Processing);
     expect(screen.getByTestId('cpu')).toHaveTextContent('42');
     expect(screen.getByTestId('count')).toHaveTextContent('1');
     act(() => fake.emit('ContainerEventReceived', { containerId, stackId }, 'destroy'));
-    act(() => fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 99 } }]));
+    act(() => fake.emit('ReceiveStackContainerStats', [{ id: containerId, containerStat: { cpuUsage: 99 } }], stackId));
     act(() =>
       fake.emit('ContainerStateChanged', [
         {
@@ -191,13 +282,17 @@ describe('useStackInfoGroup', () => {
     expect(screen.getByTestId('docker-node')).toHaveTextContent('worker-1');
 
     act(() => {
-      fake.emit('ReceiveStackContainersInfo', [
-        {
-          ...initial,
-          state: ContainerStateStatus.Running,
-          containerStat: { cpuUsage: 42 },
-        },
-      ]);
+      fake.emit(
+        'ReceiveStackContainersInfo',
+        [
+          {
+            ...initial,
+            state: ContainerStateStatus.Running,
+            containerStat: { cpuUsage: 42 },
+          },
+        ],
+        stackId,
+      );
     });
 
     expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Exited);
@@ -221,7 +316,7 @@ describe('useStackInfoGroup', () => {
         { id: 'other', containerId: 'another-container', state: ContainerStateStatus.Exited },
         { id: 'other-node', containerId, dockerNodeId: 'worker-2', state: ContainerStateStatus.Exited },
       ]);
-      fake.emit('ReceiveStackContainersInfo', [{ ...initial, state: ContainerStateStatus.Exited }]);
+      fake.emit('ReceiveStackContainersInfo', [{ ...initial, state: ContainerStateStatus.Exited }], stackId);
     });
     expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Running);
   });
@@ -233,7 +328,7 @@ describe('useStackInfoGroup', () => {
     await waitFor(() => expect(fake.listenerCount('ReceiveStackContainersInfo')).toBe(1));
 
     const running = createContainer(ContainerStateStatus.Running);
-    act(() => fake.emit('ReceiveStackContainersInfo', [running]));
+    act(() => fake.emit('ReceiveStackContainersInfo', [running], stackId));
     expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Running);
     act(() =>
       fake.emit('ContainerStateChanged', [
@@ -247,7 +342,7 @@ describe('useStackInfoGroup', () => {
     expect(screen.getByTestId('state')).toHaveTextContent(ContainerStateStatus.Exited);
     act(() => {
       fake.emit('ContainerEventReceived', { containerId, stackId }, 'destroy');
-      fake.emit('ReceiveStackContainersInfo', [running]);
+      fake.emit('ReceiveStackContainersInfo', [running], stackId);
     });
     expect(screen.getByTestId('state')).toBeEmptyDOMElement();
   });

@@ -64,6 +64,24 @@ sys.exit(int(os.environ.get('GENERATOR_STATUS', '0')))
         retry = subprocess.run(["bash", str(self.script)], env=self.env, timeout=10)
         self.assertEqual(retry.returncode, 0)
 
+    @unittest.skipUnless(shutil.which("npm"), "npm is required for the VS Code startup test")
+    def test_vscode_starts_vite_after_contracts_without_generating_twice(self):
+        tasks = {task["label"]: task for task in json.loads((ROOT / ".vscode/tasks.json").read_text())["tasks"]}
+        for label, prerequisite in [
+            ("Citadel: Run application (API + UI)", "Citadel: Run Core + PostgreSQL (Compose)"),
+            ("Citadel: Run UI only", "Citadel: Prepare API contracts"),
+        ]:
+            self.assertEqual(tasks[label]["dependsOrder"], "sequence")
+            self.assertEqual(tasks[label]["dependsOn"], [prerequisite, "Citadel: Start Vite"])
+        frontend = self.root / "src/frontend"
+        frontend.mkdir()
+        (frontend / "package.json").write_text(json.dumps({"scripts": {
+            "predev": "exit 23", "dev": "printf '%s\\n' > frontend-started",
+        }}))
+        args = tasks["Citadel: Start Vite"]["args"]
+        subprocess.run(args[args.index("npm"):], cwd=frontend, env=self.env, check=True, timeout=15)
+        self.assertIn("--strictPort", (frontend / "frontend-started").read_text())
+
     @unittest.skipUnless(shutil.which("npm"), "npm is required for the startup hook test")
     def test_frontend_does_not_start_when_generation_fails(self):
         frontend = self.root / "src/frontend"

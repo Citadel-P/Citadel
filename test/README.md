@@ -242,6 +242,23 @@ Deployment files require Docker API 1.45 or newer. The Stack harness
 suites when `CITADEL_RUN_SWARM_LIFECYCLE=true` and the daemon is already a
 Swarm manager. The zero-replica cases inspect manager state without starting tasks.
 
+### Host files
+
+Run `bash test/scripts/test-host-files.sh` separately for each disposable
+Local, Direct and Edge Platform. The script creates one temporary Compose
+project, discovers and links it through Core, reads a private file, saves an
+edit, checks stale-write rejection and detaches the Stack. It never deploys.
+Use a fresh disposable database and the following fixture settings.
+
+- Set `CITADEL_TEST_API` to the loopback Core URL including `/api/v1`.
+  For TLS with a private test CA, set `CURL_CA_BUNDLE`.
+- Set `CITADEL_TEST_TOKEN` to an administrator token for this fixture and
+  `CITADEL_TEST_PLATFORM` to the online Linux Standalone Platform UUID.
+- Set `CITADEL_HOST_TEST_ROOT` to an empty directory on the Docker host with
+  a matching writable root configured on the executor. Run the script where
+  that directory is visible at the same absolute path. Containerized
+  executors also need the normal read-only host view.
+
 ### Agent tests
 
 For transport changes, start with the local TLS, proxy and setup tests. These

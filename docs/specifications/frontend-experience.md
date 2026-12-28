@@ -69,3 +69,35 @@ page described in [Development](../DEVELOPMENT.md#frontend-contributor-path).
 Regression references include [forms](../../src/frontend/src/components/custom/form-builder.test.tsx),
 [drafts](../../src/frontend/src/lib/form-drafts.test.ts), [summary updates](../../src/frontend/src/pages/workload-summary.test.tsx)
 and [frontend boundaries](../../src/frontend/src/test/architecture.test.ts).
+
+## Host Stack editor
+
+Show load failures and file conflicts as inline errors. An empty discovery
+result is informational. If the path lacks a Compose filename, prompt for
+a `.yaml` or `.yml` file before contacting the host.
+
+On Add Stack, a preview with existing unmanaged containers changes the
+primary action from **Create Stack** to **Import Stack**. Explain the change
+beside the preview. Carry the file selection and settings into import review
+without creating a Stack. Changing the selection requires a new preview.
+
+Keep the Stack form and shared file tabs. Separate **Save Changes** for
+settings, **Save to host** for selected file drafts and **Deploy** for persisted
+inputs. Load text on demand. Keep it out of persisted form drafts and shared
+query caches. Refresh clean tabs and preserve dirty ones on external edits.
+Keep unsaved text through routine token renewal, scoped to the same login,
+actor, Stack and permissions. Clear private state on access loss or a new
+login. A pending or failed comparison must never reveal the underlying
+editor. A lost Apply permission cancels the deployment review.
+
+Require administrator access for path selection and file saves. Linked file
+text also requires Stack Write, binding access and private file visibility.
+Respect the executor's per-file write flag and Stack binding write permission.
+Use the standard Stack confirmation for unchanged files. Show Host warnings
+only for changed files or source problems, and list inputs that need review.
+Apply realtime observations even at the same Stack row version. Explain the
+comparison in **Pending host changes** and use the shared pending action
+animation when deployment is available. Clear the notice on restoration.
+Pass the revision from the current confirmation to the shared Apply task.
+See [Host files](../content/docs/resources/stacks/host-files.md) and the
+[editor regressions](../../src/frontend/src/features/stacks/form/host-editor.test.tsx).

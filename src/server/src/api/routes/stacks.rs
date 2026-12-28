@@ -73,6 +73,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .normalized_routes(utoipa_axum::routes!(check_updates))
         .normalized_routes(utoipa_axum::routes!(get_config))
         .normalized_routes(utoipa_axum::routes!(files))
+        .workload_write(utoipa_axum::routes!(host_stack_files))
         .normalized_routes(utoipa_axum::routes!(duplicate_draft))
         .normalized_routes(utoipa_axum::routes!(releases))
         .workload_write(utoipa_axum::routes!(update))
@@ -107,12 +108,15 @@ async fn authorize_import_platform(
     )
 }
 
-async fn authorize_git_source(
+async fn authorize_stack_source(
     state: &StacksHttpState,
     principal: &ActorPrincipal,
     spec: &StackSpec,
     headers: &HeaderMap,
 ) -> Result<(), crate::api::error::HttpError> {
+    if matches!(spec, StackSpec::Host { .. }) && !principal.is_administrator() {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
     let StackSpec::Git { git_repo_id, .. } = spec else {
         return Ok(());
     };
@@ -426,7 +430,7 @@ async fn preflight(
         &headers,
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    authorize_git_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
     authorize_import_platform(&state, &principal, input.platform_id, &headers).await?;
     let platform = api_result(
         state
@@ -571,7 +575,7 @@ async fn validate_import_draft(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
-    authorize_git_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
     let value = api_result(
         state
             .stacks
@@ -624,7 +628,7 @@ async fn import(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
-    authorize_git_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
     if input.stack_source != input.spec.clone().source() {
         return Err(crate::api::error::HttpError::from_parts(
             ApiError::Validation("Stack source and specification type must match.".to_owned()),
@@ -723,7 +727,7 @@ async fn create(
         &headers,
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    authorize_git_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
     let input = api_result(
         citadel_stacks::CreateStack::try_from(input).map_err(stack_error),
         &headers,
@@ -1053,13 +1057,20 @@ async fn apply(
     let receiver = api_result(
         state
             .stacks
-            .apply(
-                caller
-                    .map(|Extension(value)| value)
-                    .filter(|c| c.actor() == principal.actor_id)
-                    .unwrap_or_else(|| principal.actor_id.into()),
+            .apply_selected(
+                principal.actor_id,
                 principal.is_administrator(),
-                input.into(),
+                input.id,
+                citadel_stacks::StackApplyOptions {
+                    caller: Some(
+                        caller
+                            .map(|Extension(value)| value)
+                            .filter(|c| c.actor() == principal.actor_id)
+                            .unwrap_or_else(|| principal.actor_id.into()),
+                    ),
+                    host_revision: input.host_revision,
+                    ..Default::default()
+                },
             )
             .await
             .map_err(stack_error),
@@ -1404,7 +1415,7 @@ async fn duplicate_draft(
     path = "/api/v1/stacks/{stackId}/releases",
     operation_id = "listStackReleases",
     tag = "Stacks",
-    summary = "List previous healthy Stack releases",
+    summary = "List the current deployed Stack release and previous healthy versions",
     responses(
         (status = 200, description = "Success", body = StackReleasesView, content_type = "application/json"),
         crate::openapi::errors::ResourceErrors
@@ -1494,6 +1505,112 @@ async fn files(
                 .map(StackFileView::from)
                 .collect::<Vec<_>>(),
         )
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(post,path="/api/v1/platforms/{platformId}/host-stack-files",operation_id="hostStackFiles",tag="Platforms",
+ summary="Review and edit selected Host Compose inputs",request_body=HostFilesRequest,
+ responses((status=200,description="Success",body=HostFilesView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+ params(("platformId"=Uuid,Path)),security(("Bearer"=[])),
+ extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false))))]
+async fn host_stack_files(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<HostFilesRequest>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let Path(platform) = api_result(path.map_err(invalid_path), &headers)?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let admin = principal.is_administrator();
+    authorize_import_platform(&state, &principal, platform, &headers).await?;
+    if let Some(id) = input.stack_id {
+        authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
+        if input.path.is_some() || input.action == "Save" {
+            authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+            authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+            authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+        }
+        if input.action == "Save" {
+            authorize::<policy::WriteStackBindings>(&state, &principal, id, &headers).await?
+        }
+        if input.action == "Detach" {
+            authorize::<policy::DeleteStack>(&state, &principal, id, &headers).await?
+        }
+    }
+    if !admin && (input.stack_id.is_none() || !matches!(input.action.as_str(), "Read" | "Detach")) {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
+    let path = input.path.clone();
+    let query = citadel_stacks::host::HostQuery {
+        stack: input.stack_id,
+        selection: input.host,
+        project: input.project.unwrap_or_default(),
+        path: input.path,
+        version: input.row_version,
+        revision: input.revision,
+        edits: input
+            .edits
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| citadel_stacks::host::HostEdit {
+                path: e.path,
+                content: e.content,
+                revision: e.revision,
+            })
+            .collect(),
+    };
+    let data = api_result(
+        state
+            .stacks
+            .host_files(principal.actor_id, admin, platform, &input.action, query)
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    if let Some(id) = input.stack_id
+        && path.is_some()
+    {
+        authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
+        authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+        authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+    }
+    let d = data.disk;
+    let mut original = data.original;
+    let files = d
+        .files
+        .into_iter()
+        .map(|f| HostFileView {
+            path: f.path.clone(),
+            role: f.role,
+            required: f.required,
+            present: !f.revision.is_empty(),
+            revision: f.revision,
+            writable: f.writable,
+            original: if path.as_deref() == Some(&f.path) {
+                original.take()
+            } else {
+                None
+            },
+            content: f.content,
+        })
+        .collect();
+    Ok(no_store(
+        Json(HostFilesView {
+            files,
+            project: d.project,
+            revision: d.revision,
+            projects: d.projects,
+            services: d.services,
+            changed_files: data.changed,
+            problem: d.problem,
+            containers: data.containers,
+            existing_stack_id: data.owner,
+            saved: d.saved,
+            uncertain: d.uncertain,
+        })
         .into_response(),
     ))
 }

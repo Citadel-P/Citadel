@@ -1366,6 +1366,12 @@
       "ApplyStackInput": {
         "additionalProperties": false,
         "properties": {
+          "hostRevision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -10369,6 +10375,14 @@
         ],
         "type": "object"
       },
+      "HostEnvMode": {
+        "enum": [
+          "Default",
+          "Explicit",
+          "None"
+        ],
+        "type": "string"
+      },
       "HostPackageView": {
         "properties": {
           "architecture": {
@@ -10409,6 +10423,51 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "HostSelection": {
+        "properties": {
+          "composePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "envFilePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "envMode": {
+            "$ref": "#/components/schemas/HostEnvMode"
+          },
+          "profiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": "string"
+          },
+          "workingDirectory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "directory",
+          "composePaths",
+          "envMode",
+          "envFilePaths",
+          "profiles"
+        ],
         "type": "object"
       },
       "HostUpdatesSummary": {
@@ -22380,12 +22439,73 @@
       "StackSource": {
         "enum": [
           "WebEditor",
-          "Git"
+          "Git",
+          "Host"
         ],
         "type": "string"
       },
       "StackSpec": {
         "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StackSpecCommon"
+              },
+              {
+                "properties": {
+                  "applied": {
+                    "type": "boolean"
+                  },
+                  "changedFiles": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "host": {
+                    "$ref": "#/components/schemas/HostSelection"
+                  },
+                  "revision": {
+                    "type": "string"
+                  },
+                  "services": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "sourceProblem": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "updateBehavior": {
+                    "$ref": "#/components/schemas/StackUpdateBehavior"
+                  }
+                },
+                "required": [
+                  "host",
+                  "revision"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "$type": {
+                    "enum": [
+                      "Host"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "$type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           {
             "allOf": [
               {
@@ -22582,6 +22702,67 @@
       },
       "StackSpecView": {
         "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StackSpecCommon"
+              },
+              {
+                "properties": {
+                  "applied": {
+                    "type": "boolean"
+                  },
+                  "changedFiles": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "host": {
+                    "$ref": "#/components/schemas/HostSelection"
+                  },
+                  "revision": {
+                    "type": "string"
+                  },
+                  "services": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "sourceProblem": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "updateBehavior": {
+                    "$ref": "#/components/schemas/StackUpdateBehavior"
+                  }
+                },
+                "required": [
+                  "host",
+                  "revision",
+                  "updateBehavior"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "$type": {
+                    "enum": [
+                      "Host"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "$type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           {
             "allOf": [
               {
@@ -65421,7 +65602,7 @@
             "Bearer": []
           }
         ],
-        "summary": "List previous healthy Stack releases",
+        "summary": "List the current deployed Stack release and previous healthy versions",
         "tags": [
           "Stacks"
         ],

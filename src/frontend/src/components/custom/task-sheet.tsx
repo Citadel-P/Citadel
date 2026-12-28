@@ -28,6 +28,7 @@ import { useResourceFilter, useTaskSheet } from '@/lib/atoms';
 import { useAlertFeed, usePlatformContext } from '@/lib/context/app-context';
 import { ActorCell, TargetCell, ResourceSelectorField } from '@/components/custom/common';
 import { StateBadge, isFailedRunStatus } from '@/components/custom/state-badge';
+import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { useMutate, useRead, useStreamProgress } from '@/lib/hooks';
 import {
   ActivityView,
@@ -2017,10 +2018,17 @@ function getStackStage(item: StackStreamItem) {
   if (item.progressMessage === 'Saving Stack release...') return 'save';
 }
 
-function useApplyStackProgress(params: StackDeployParams) {
-  const { id, recreate } = params;
+function useStackStreamReconciliation(stackId: string, settled: boolean) {
+  const reconcile = useStackReconciliation();
+  useEffect(() => {
+    if (settled) reconcile([stackId]);
+  }, [stackId, settled, reconcile]);
+}
 
-  const request: ApplyStackInput = useMemo(() => ({ id, recreate }), [id, recreate]);
+function useApplyStackProgress(params: StackDeployParams) {
+  const { id, recreate, hostRevision } = params;
+
+  const request: ApplyStackInput = useMemo(() => ({ id, recreate, hostRevision }), [id, recreate, hostRevision]);
 
   const state = useStreamProgress<ApplyStackInput, StackStreamItem>({
     endpoint: 'api/v1/stacks/apply',
@@ -2039,6 +2047,7 @@ function useApplyStackProgress(params: StackDeployParams) {
     getPolicyFinding: getStackPolicyFinding,
   });
 
+  useStackStreamReconciliation(id, !state.isPending && (state.isSuccess || !!state.error));
   return state;
 }
 
@@ -2096,6 +2105,7 @@ function useRollbackStackProgress(params: StackRollbackParams) {
     getError: (item) => (item.exitCode != null && item.exitCode !== 0 ? item.message : undefined),
   });
 
+  useStackStreamReconciliation(stackId, !state.isPending && (state.isSuccess || !!state.error));
   return state;
 }
 

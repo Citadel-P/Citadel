@@ -53,6 +53,7 @@ impl BuildConsumerRuntime for BuildConsumers {
                             claim.resource_id,
                             citadel_stacks::StackApplyOptions {
                                 git_inputs: None,
+                                host_revision: None,
                                 image_observation: None,
                                 source_commit: None,
                                 caller: None,

@@ -149,9 +149,10 @@ impl From<RenameStackInput> for citadel_stacks::RenameStack {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApplyStackInput {
+    pub host_revision: Option<String>,
     pub id: Uuid,
     #[serde(default)]
     pub recreate: Option<bool>,
@@ -162,6 +163,7 @@ impl From<citadel_stacks::ApplyStack> for ApplyStackInput {
         Self {
             id: value.id,
             recreate: value.recreate,
+            host_revision: None,
         }
     }
 }
@@ -308,4 +310,25 @@ pub struct StackFilesQuery {
     #[serde(default)]
     pub download: bool,
     pub revision: Option<Uuid>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostFilesRequest {
+    pub action: String,
+    pub stack_id: Option<Uuid>,
+    #[schema(value_type=Option<crate::api::resources::schema_models::stacks::HostSelectionSchema>)]
+    pub host: Option<citadel_stacks::host::HostSelection>,
+    pub project: Option<String>,
+    pub path: Option<String>,
+    pub edits: Option<Vec<HostFileEdit>>,
+    pub row_version: Option<i64>,
+    pub revision: Option<String>,
+}
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostFileEdit {
+    pub path: String,
+    pub revision: String,
+    pub content: String,
 }

@@ -89,12 +89,18 @@ pub(super) fn resolve_environment(
     redactions.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let mut selected = BTreeSet::new();
     let mut remaining = 12 * 1024 * 1024usize;
+    // The executor renders the captured Host files with native Compose, including
+    // its built-in variables and dotenv grammar. Only overlay resolved bindings.
+    let native = source.host.is_some() && source.private_environment;
     for path in &source.env_file_paths {
         let file = source
             .files
             .iter()
             .find(|f| f.relative_path == *path)
             .ok_or_else(|| validation(&format!("Missing Compose environment file '{path}'.")))?;
+        if native {
+            continue;
+        }
         remaining = remaining
             .checked_sub(file.content.len())
             .ok_or_else(crate::environment::invalid)?;
@@ -115,7 +121,7 @@ pub(super) fn resolve_environment(
     }
     for name in &model.variables {
         let Some(binding) = values.get(&name.to_ascii_lowercase()) else {
-            if selected.contains(name) || model.optional_variables.contains(name) {
+            if native || selected.contains(name) || model.optional_variables.contains(name) {
                 continue;
             }
             return Err(validation(&format!(
@@ -184,6 +190,7 @@ mod environment_tests {
     #[test]
     fn only_project_files_satisfy_required_variables() {
         let mut source = crate::StackApplySource {
+            host: None,
             files: vec![crate::StackSourceFile {
                 relative_path: ".env".into(),
                 content: b"TAG=test\r\n".to_vec(),
@@ -232,6 +239,18 @@ mod environment_tests {
         source.env_file_paths.push(".env".into());
         assert!(
             resolve_environment(&model, &bindings, &source)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        source.host = Some(Default::default());
+        source.files[0].content = b"TAG: test\n".to_vec();
+        let compose = crate::parse_compose(&[
+            "services: {web: {image: 'nginx:${TAG}', hostname: '${COMPOSE_PROJECT_NAME}'}}".into(),
+        ])
+        .unwrap();
+        assert!(
+            resolve_environment(&compose, &bindings, &source)
                 .unwrap()
                 .0
                 .is_empty()

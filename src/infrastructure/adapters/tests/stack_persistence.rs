@@ -257,13 +257,35 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .unwrap()
             .has_pending_desired_changes
     );
+    let deployed = store.releases(actor, true, created.id).await.unwrap();
+    assert_eq!(deployed.len(), 1);
+    assert_eq!(deployed[0].id, first_claim.release_id);
+    assert!(
+        deployed[0]
+            .spec
+            .compose_file()
+            .unwrap()
+            .contains("nginx:alpine")
+    );
     assert!(
         store
-            .releases(actor, true, created.id)
+            .claim_apply(actor, true, created.id, Some(deployed[0].id), None)
             .await
-            .unwrap()
-            .is_empty(),
-        "editing preserves the current version until the next apply"
+            .is_err()
+    );
+    let snapshot: Uuid = sqlx::query_scalar(
+        "SELECT id FROM stackreleases WHERE stackid=$1 AND id<>$2 AND version='1'",
+    )
+    .bind(created.id)
+    .bind(first_claim.release_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        store
+            .claim_apply(actor, true, created.id, Some(snapshot), None)
+            .await
+            .is_err()
     );
     let second_claim = store
         .claim_apply(actor, true, created.id, None, None)
@@ -291,9 +313,11 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .has_pending_desired_changes
     );
     let releases = store.releases(actor, true, created.id).await.unwrap();
-    assert_eq!(releases.len(), 1);
+    assert_eq!(releases.len(), 2);
+    assert_eq!(releases[0].id, second_claim.release_id);
+    assert_eq!(releases[1].id, snapshot);
     assert!(
-        releases[0]
+        releases[1]
             .spec
             .compose_file()
             .unwrap()
@@ -322,20 +346,20 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
     assert!(recovered.iter().any(|(_, claim)| claim == &deleting[0]));
     store.release_delete(&[created.id]).await.unwrap();
     assert_eq!(
-        releases[0].spec.common().project_name.as_ref(),
+        releases[1].spec.common().project_name.as_ref(),
         Some(&first_claim.project_name)
     );
     // Releases recorded before project identity was pinned still use the deployed reservation.
-    let mut historical = releases[0].spec.clone();
+    let mut historical = releases[1].spec.clone();
     historical.common_mut().project_name = None;
     sqlx::query("UPDATE stackreleases SET spec=$2 WHERE id=$1")
-        .bind(releases[0].id)
+        .bind(releases[1].id)
         .bind(historical.to_storage_value().unwrap())
         .execute(&pool)
         .await
         .unwrap();
     let rollback = store
-        .claim_apply(actor, true, created.id, Some(releases[0].id), None)
+        .claim_apply(actor, true, created.id, Some(releases[1].id), None)
         .await
         .unwrap();
     assert_eq!(rollback.project_name, first_claim.project_name);
@@ -1017,7 +1041,7 @@ async fn verify_git_stack_override(
     add_member("web").await.unwrap();
     for rollback in [false, true] {
         let release = if rollback {
-            Some(stacks.releases(actor, true, stack.id).await.unwrap()[0].id)
+            Some(stacks.releases(actor, true, stack.id).await.unwrap()[1].id)
         } else {
             None
         };
@@ -1389,13 +1413,20 @@ async fn stack_edits_preserve_only_the_last_fully_applied_release() {
         }
         edit("nginx:next").await;
         let history = store.releases(actor, true, id).await.unwrap();
-        assert_eq!(history.len(), usize::from(mode == "failed edit"), "{mode}");
+        assert_eq!(
+            history.len(),
+            usize::from(matches!(mode, "stopped" | "restarted" | "failed edit")),
+            "{mode}"
+        );
+        if let Some(release) = history.first() {
+            assert_eq!(release.spec.compose_file(), initial, "{mode}");
+        }
         apply(None, vec![]).await;
         let history = store.releases(actor, true, id).await.unwrap();
-        assert_eq!(history.len(), 1, "{mode}");
-        assert_eq!(history[0].version, "1", "{mode}");
-        assert_eq!(history[0].spec.compose_file(), initial, "{mode}");
-        let restored = apply(Some(history[0].id), vec![]).await;
+        assert_eq!(history.len(), 2, "{mode}");
+        assert_eq!(history[1].version, "1", "{mode}");
+        assert_eq!(history[1].spec.compose_file(), initial, "{mode}");
+        let restored = apply(Some(history[1].id), vec![]).await;
         assert_eq!(restored.compose_file(), initial, "{mode}");
     }
 }
@@ -1652,15 +1683,22 @@ async fn failed_project_change_keeps_the_deployed_reservation() {
             .await,
         Err(citadel_stacks::StackError::ProjectIdentityChanged)
     ));
+    // Use a previous release so the rollback reaches the project identity
+    // guard instead of failing the current-version check first.
+    let historical = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdbyactorid)
+                 SELECT $1,stackid,platformid,'Healthy','0',spec,createdbyactorid
+                 FROM stackreleases WHERE id=$2",
+    )
+    .bind(historical)
+    .bind(current.current_stack_release_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     assert!(matches!(
         store
-            .claim_apply(
-                actor,
-                true,
-                stack.id,
-                Some(current.current_stack_release_id),
-                None
-            )
+            .claim_apply(actor, true, stack.id, Some(historical), None)
             .await,
         Err(citadel_stacks::StackError::ProjectIdentityChanged)
     ));
@@ -2390,6 +2428,7 @@ async fn stack_health_uses_applied_definition_not_pending_edits_and_detects_miss
             None,
             None,
             citadel_stacks::StackApplyOptions {
+                host_revision: None,
                 git_inputs: None,
                 image_observation: None,
                 source_commit: None,
@@ -3860,4 +3899,414 @@ async fn stack_applied_file_sources_survive_service_only_apply_and_detect_replac
         Some("Missing")
     );
     pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn host_apply_rollback_membership_and_offline_detach() {
+    use citadel_stacks::{
+        StackApplyOptions,
+        host::{HostFile, HostSelection, HostSnapshot},
+    };
+    let (pool, store, actor, other) = concurrency_fixture().await;
+    let store = store.with_protector(std::sync::Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
+    let platform = other.platform_id.unwrap();
+    let project = format!("demo-{platform}");
+    let host = HostSelection {
+        directory: "/srv/demo".into(),
+        compose_paths: vec!["compose.yaml".into()],
+        target: format!("{platform}:1:2"),
+        ..Default::default()
+    };
+    let capture = |revision: &str| HostSnapshot {
+        selection: HostSelection {
+            profiles: if matches!(revision, "link" | "A") {
+                vec![]
+            } else {
+                vec!["preview".into()]
+            },
+            ..host.clone()
+        },
+        target: host.target.clone(),
+        project: project.clone(),
+        revision: revision.into(),
+        services: vec!["web".into()],
+        files: vec![HostFile {
+            path: "compose.yaml".into(),
+            role: "compose".into(),
+            required: true,
+            writable: false,
+            revision: revision.into(),
+            content: Some(format!(
+                "services:\n  web:\n    image: test:{revision}\n    environment: [PASSWORD=hidden-value]\n"
+            )),
+        }],
+        ..Default::default()
+    };
+    let mut spec = StackSpec::Host {
+        host: host.clone(),
+        revision: String::new(),
+        snapshot: None,
+        services: vec![],
+        applied: false,
+        source_problem: None,
+        changed_files: vec![],
+        update_behavior: StackUpdateBehavior::Disabled,
+        common: StackSpecCommon {
+            project_name: Some(project.clone()),
+            ..Default::default()
+        },
+    };
+    spec.pin_host(capture("link")).unwrap();
+    let mut input = CreateStack {
+        name: project.clone(),
+        platform_id: platform,
+        description: None,
+        stack_source: StackSource::Host,
+        spec,
+        drift_policy: None,
+        tag_ids: vec![],
+        duplicate_source: None,
+    };
+    let stack = store.create(actor, true, &input).await.unwrap();
+    let id = stack.id;
+    let scheduled = async || {
+        let current = store.get_authorized(actor, true, id).await.unwrap();
+        store
+            .claim_apply_versioned(
+                actor,
+                true,
+                id,
+                None,
+                None,
+                StackApplyOptions {
+                    expected_version: Some(current.row_version),
+                    ..Default::default()
+                },
+            )
+            .await
+    };
+    assert_eq!(
+        store.host_reference(id, false).await.unwrap().unwrap(),
+        capture("link")
+    );
+    assert!(store.host_reference(id, true).await.unwrap().is_none());
+    assert!(store.releases(actor, true, id).await.unwrap().is_empty());
+    assert!(scheduled().await.is_err());
+    assert!(
+        store
+            .claim_delete(actor, true, &[other.id, id])
+            .await
+            .is_err()
+    );
+    let alias = Uuid::now_v7();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) SELECT $1,$2,connectortype,cpucount,imagecount,memtotal,$2,networkcount,platformdescriptor,status,volumecount FROM platforms WHERE id=$3")
+        .bind(alias).bind(alias.to_string()).bind(platform).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE platforms SET platformdescriptor=(platformdescriptor::jsonb||jsonb_build_object('daemonId',$2::text))::json WHERE id=$1")
+        .bind(alias).bind(platform.to_string()).execute(&pool).await.unwrap();
+    assert_eq!(
+        store.find_import_owner(alias, &project).await.unwrap(),
+        Some(id)
+    );
+    input.name = alias.to_string();
+    input.platform_id = alias;
+    assert!(store.create(actor, true, &input).await.is_err());
+    let mut web = input.clone();
+    web.stack_source = StackSource::WebEditor;
+    web.spec = crate::spec("nginx:stable", Some(&project));
+    let duplicate = store.create(actor, true, &web).await.unwrap();
+    assert!(matches!(
+        store
+            .claim_apply(actor, true, duplicate.id, None, None)
+            .await,
+        Err(citadel_stacks::StackError::ProjectInUse)
+    ));
+    let apply = async |revision: &str,
+                       rollback: Option<Uuid>,
+                       status: StackReleaseStatus,
+                       partial: bool| {
+        let mut claim = store
+            .claim_apply_versioned(
+                actor,
+                true,
+                id,
+                rollback,
+                None,
+                StackApplyOptions {
+                    host_revision: rollback
+                        .is_none()
+                        .then(|| capture(revision).review_revision()),
+                    service_names: if partial { vec!["web".into()] } else { vec![] },
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        if rollback.is_some() {
+            assert!(
+                matches!(&claim.spec,StackSpec::Host{snapshot:Some(s),..} if *s==capture(revision))
+            );
+        } else {
+            claim.spec.pin_host(capture(revision)).unwrap();
+        }
+        let result = StackRuntimeResult {
+            status,
+            messages: vec![],
+        };
+        store
+            .complete_apply(actor, &claim, &result, &[], None, None)
+            .await
+            .unwrap();
+        if !partial && status == StackReleaseStatus::Healthy {
+            store
+                .complete_apply(actor, &claim, &result, &[], None, None)
+                .await
+                .unwrap();
+        }
+        claim.release_id
+    };
+    let first = apply("A", None, StackReleaseStatus::Healthy, false).await;
+    assert!(
+        store
+            .claim_apply(actor, true, id, Some(first), None)
+            .await
+            .is_err()
+    );
+    let current = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(
+        store
+            .record_host_check(id, current.row_version, None, vec!["compose.yaml".into()])
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .record_host_check(id, stack.row_version, None, vec![])
+            .await
+            .unwrap()
+    );
+    let pending = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(
+        matches!(&pending.spec,Some(StackSpec::Host{applied:true,changed_files,..}) if changed_files==&["compose.yaml"])
+    );
+    assert!(scheduled().await.is_err());
+    let select = async |profiles: Vec<String>| {
+        let current = store.get_authorized(actor, true, id).await.unwrap();
+        let mut next = current.spec.clone().unwrap();
+        let StackSpec::Host { host, .. } = &mut next else {
+            panic!()
+        };
+        host.profiles = profiles;
+        let patch = UpdateStack {
+            name: None,
+            description: None,
+            platform_id: None,
+            stack_source: None,
+            spec: None,
+            drift_policy: None,
+            row_version: Some(current.row_version),
+        };
+        store
+            .update(actor.into(), true, id, current.row_version, &patch, &next)
+            .await
+            .unwrap();
+    };
+    select(vec!["preview".into()]).await;
+    apply("B", None, StackReleaseStatus::Healthy, false).await;
+    apply("C", None, StackReleaseStatus::Failed, false).await;
+    apply("C", None, StackReleaseStatus::Healthy, true).await;
+    assert_eq!(
+        store.host_reference(id, true).await.unwrap().unwrap(),
+        capture("B")
+    );
+    assert_eq!(store.releases(actor, true, id).await.unwrap().len(), 2);
+    let a = store
+        .releases(actor, true, id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| matches!(&r.spec,StackSpec::Host{revision,..} if revision=="A"))
+        .unwrap()
+        .id;
+    apply("A", Some(a), StackReleaseStatus::Failed, false).await;
+    assert_eq!(
+        store.host_reference(id, true).await.unwrap().unwrap(),
+        capture("B")
+    );
+    let failed = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(
+        matches!(&failed.spec,Some(StackSpec::Host{revision,host,..}) if revision=="B" && host.profiles==["preview"])
+    );
+    apply("A", Some(a), StackReleaseStatus::Healthy, false).await;
+    assert_eq!(
+        store.host_reference(id, true).await.unwrap().unwrap(),
+        capture("A")
+    );
+    let encrypted: Vec<String> =
+        sqlx::query_scalar("SELECT encryptedcontent FROM stackfilerevisions WHERE stackid=$1")
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(encrypted.len(), 2);
+    assert!(encrypted.iter().all(|s| !s.contains("hidden-value")));
+    let desired = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(matches!(&desired.spec,Some(StackSpec::Host{host,..}) if host.profiles==["preview"]));
+    assert!(desired.has_pending_desired_changes);
+    select(vec![]).await;
+    let observed = store.get_authorized(actor, true, id).await.unwrap();
+    store
+        .record_host_check(id, observed.row_version, None, vec![])
+        .await
+        .unwrap();
+    let container = format!("web-{platform}");
+    sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,updated,controlstate)
+        VALUES(gen_random_uuid(),1,$1,'img',$1,$2,'[]',$3,'Running',1,'Idle')")
+        .bind(&container).bind(platform).bind(&project).execute(&pool).await.unwrap();
+    let survivor = format!("worker-{platform}");
+    sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,updated,controlstate,stackid)
+        VALUES(gen_random_uuid(),1,$1,'img',$1,$2,'[]',$3,'Stopped',1,'Idle',$4)")
+        .bind(&survivor).bind(platform).bind(&project).bind(id).execute(&pool).await.unwrap();
+    let mut membership = StackImportClaim {
+        orphaned_owner_id: None,
+        platform_id: platform,
+        platform_name: platform.to_string(),
+        project_name: project.clone(),
+        import_kind: StackImportKind::ComposeProject,
+        runtime_fingerprint: "sha256:fixture".into(),
+        service_ids: vec![],
+        service_names: vec!["web".into()],
+        container_ids: vec!["stale".into()],
+        container_names: vec![],
+        services: vec![],
+    };
+    assert!(scheduled().await.is_err());
+    assert!(
+        store
+            .refresh_host_members(actor, true, id, observed.row_version, membership.clone())
+            .await
+            .is_err()
+    );
+    membership.container_ids = vec![container.clone(), survivor];
+    sqlx::query("UPDATE platforms SET platformdescriptor=(platformdescriptor::jsonb||jsonb_build_object('daemonId','replacement'))::json WHERE id=$1")
+        .bind(platform).execute(&pool).await.unwrap();
+    assert!(
+        store
+            .refresh_host_members(actor, true, id, observed.row_version, membership.clone())
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE platforms SET platformdescriptor=(platformdescriptor::jsonb||jsonb_build_object('daemonId',$2::text))::json WHERE id=$1")
+        .bind(platform).bind(platform.to_string()).execute(&pool).await.unwrap();
+    let mut conflicting = membership.clone();
+    conflicting.orphaned_owner_id = Some(Uuid::now_v7());
+    assert!(
+        store
+            .refresh_host_members(actor, true, id, observed.row_version, conflicting)
+            .await
+            .is_err()
+    );
+    store
+        .refresh_host_members(actor, true, id, observed.row_version, membership.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.claim_apply(actor, true, id, None, None).await,
+        Err(citadel_stacks::StackError::Validation(_))
+    ));
+    let mut automatic = scheduled().await.unwrap();
+    assert!(matches!(&automatic.spec,StackSpec::Host{snapshot:Some(s),..} if *s==capture("A")));
+    let status = StackRuntimeResult {
+        status: StackReleaseStatus::Healthy,
+        messages: vec![],
+    };
+    let mut stale = capture("A");
+    stale.files[0].content = Some("different bytes under the same revision".into());
+    automatic.spec.pin_host(stale).unwrap();
+    assert!(
+        store
+            .complete_apply(actor, &automatic, &status, &[], None, None)
+            .await
+            .is_err()
+    );
+    automatic.spec.pin_host(capture("A")).unwrap();
+    store
+        .complete_apply(actor, &automatic, &status, &[], None, None)
+        .await
+        .unwrap();
+    let version = store
+        .get_authorized(actor, true, id)
+        .await
+        .unwrap()
+        .row_version;
+    sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .detach_host(actor, true, id, version - 1, project.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .detach_host(actor, true, id, version, "wrong".into())
+            .await
+            .is_err()
+    );
+    store
+        .detach_host(actor, true, id, version, project.clone())
+        .await
+        .unwrap();
+    assert!(!sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM stackhostsources WHERE stackid=$1 UNION ALL SELECT FROM stackfilerevisions WHERE stackid=$1 UNION ALL SELECT FROM stackswarmnamespacereservations WHERE stackid=$1)").bind(id).fetch_one(&pool).await.unwrap());
+
+    let owner = async || {
+        sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT stackid FROM containers WHERE platformid=$1 AND dockercontainerid=$2",
+        )
+        .bind(platform)
+        .bind(&container)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(owner().await, None);
+    sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let linked = store
+        .import(
+            actor,
+            true,
+            &ImportComposeProject {
+                name: project.clone(),
+                platform_id: platform,
+                project_name: project.clone(),
+                description: None,
+                spec: input.spec,
+                tag_ids: vec![],
+                import_kind: StackImportKind::ComposeProject,
+                preview_fingerprint: membership.runtime_fingerprint.clone(),
+                detected_secret_values: Default::default(),
+            },
+            &membership,
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner().await, Some(linked.id));
+    assert_ne!(id, linked.id);
+    assert!(
+        store
+            .host_reference(linked.id, true)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

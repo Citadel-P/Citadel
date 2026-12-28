@@ -144,6 +144,7 @@ impl StackService {
             administrator,
             id,
             crate::StackApplyOptions {
+                host_revision: None,
                 git_inputs: None,
                 image_observation: None,
                 source_commit: None,
@@ -210,10 +211,12 @@ impl StackService {
         applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
         let source_commit = options.source_commit.clone();
+        let host_revision = options.host_revision.clone();
         let claim = self
             .store
             .claim_apply_versioned(actor, administrator, id, rollback, webhook_job_id, options)
             .await?;
+        self.notifier.changed(id, "processing");
         let runtime = Arc::clone(&self.runtime);
         let source_materializer = self.source_materializer.clone();
         let store = Arc::clone(&self.store);
@@ -244,6 +247,7 @@ impl StackService {
                     claim,
                     webhook_job_id,
                     source_commit,
+                    host_revision,
                     cancellation,
                     timeout,
                     sender,
@@ -402,18 +406,85 @@ pub(super) async fn execute_apply(
     mut claim: StackOperationClaim,
     webhook_job_id: Option<Uuid>,
     source_commit: Option<String>,
+    host_revision: Option<String>,
     cancellation: CancellationToken,
     timeout: Duration,
     sender: mpsc::Sender<StackProgressItem>,
     applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
 ) -> Result<(), StackError> {
+    // Preparation can fail before Docker sees a request. Settle the claim
+    // and notify other subscribers even when the progress stream has gone.
+    let reject = async |claim: &StackOperationClaim, message: &str| {
+        let persisted = store.reject_apply(actor, claim, message).await;
+        if persisted.is_ok() {
+            notifier.changed(claim.stack_id, "failed");
+        }
+        let _ = sender
+            .send(StackProgressItem::completed(
+                StackReleaseStatus::Failed,
+                message,
+            ))
+            .await;
+        persisted
+    };
+    let fail_before_runtime = async |claim: &StackOperationClaim, message: &str| {
+        reject(claim, message).await?;
+        Err(StackError::Runtime(message.to_owned()))
+    };
     let _ = sender
         .send(StackProgressItem::system(
             "Resolving Stack variables and secrets...",
         ))
         .await;
+    if let StackSpec::Host { host, snapshot, .. } = &claim.spec
+        && claim.operation != "Rollback"
+    {
+        let captured = async {
+            let baseline = snapshot.as_ref().ok_or(StackError::NotFound)?;
+            let automatic = host_revision.is_none();
+            let disk = runtime
+                .host_files(
+                    claim.platform_id,
+                    crate::host::HostRequest::Read {
+                        preview_path: None,
+                        host: host.clone(),
+                        project: claim.project_name.clone(),
+                        approved: (!administrator || automatic).then(|| baseline.approved()),
+                    },
+                    &cancellation,
+                )
+                .await?;
+            if disk.target != baseline.target
+                || match &host_revision {
+                    Some(review) => &disk.review_revision() != review,
+                    None => disk.revision != baseline.revision,
+                }
+                || disk.problem.is_some()
+            {
+                return Err(StackError::Conflict(
+                    "Host inputs changed. Review the current files.".into(),
+                ));
+            }
+            if automatic
+                && store
+                    .host_reference(claim.stack_id, true)
+                    .await?
+                    .is_none_or(|a| a.revision != disk.revision)
+            {
+                return Err(StackError::Conflict(
+                    "Host automation requires an unchanged applied revision.".into(),
+                ));
+            }
+            Ok(disk)
+        }
+        .await;
+        if let Err(e) = captured.and_then(|disk| claim.spec.pin_host(disk)) {
+            return fail_before_runtime(&claim, &e.to_string()).await;
+        }
+    }
     let mut source = match &claim.spec {
         StackSpec::WebEditor { compose_file, .. } => crate::StackApplySource {
+            host: None,
             config_volumes: Default::default(),
             private_environment: false,
             generated_env_path: None,
@@ -427,16 +498,10 @@ pub(super) async fn execute_apply(
             labels_override_path: None,
             resolved_commit_sha: None,
         },
-        StackSpec::Git { .. } => {
+        StackSpec::Host { .. } | StackSpec::Git { .. } => {
             let Some(materializer) = source_materializer else {
-                return fail_apply_before_runtime(
-                    &store,
-                    actor,
-                    &claim,
-                    &sender,
-                    "Git Stack source materialization is unavailable.",
-                )
-                .await;
+                return fail_before_runtime(&claim, "Stack source materialization is unavailable.")
+                    .await;
             };
             // Pin only the materialization request. Keep the user's branch-following
             // specification intact when the release is persisted.
@@ -449,14 +514,7 @@ pub(super) async fn execute_apply(
             let source = match materializer.materialize(&source_claim, &cancellation).await {
                 Ok(source) => source,
                 Err(error) => {
-                    return fail_apply_before_runtime(
-                        &store,
-                        actor,
-                        &claim,
-                        &sender,
-                        &error.to_string(),
-                    )
-                    .await;
+                    return fail_before_runtime(&claim, &error.to_string()).await;
                 }
             };
             if let StackSpec::Git {
@@ -469,11 +527,8 @@ pub(super) async fn execute_apply(
                     .as_deref()
                     .is_some_and(|sha| sha.eq_ignore_ascii_case(pin))
             {
-                return fail_apply_before_runtime(
-                    &store,
-                    actor,
+                return fail_before_runtime(
                     &claim,
-                    &sender,
                     "The Git source did not resolve to the requested commit.",
                 )
                 .await;
@@ -484,7 +539,7 @@ pub(super) async fn execute_apply(
     if let (Some(job), Some(commit)) = (webhook_job_id, source.resolved_commit_sha.as_deref())
         && let Err(error) = store.record_webhook_revision(job, &claim, commit).await
     {
-        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+        return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let attachments = claim.spec.common().files.as_deref().unwrap_or_default();
     let original = attachments
@@ -493,27 +548,20 @@ pub(super) async fn execute_apply(
         .then(|| source.clone());
     let mut consumed = BTreeSet::new();
     if let Err(error) = crate::files::prepare_inputs(&mut source, &claim, &mut consumed) {
-        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+        return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let mut compose_files = match source.compose_contents() {
         Ok(files) => files,
         Err(error) => {
-            return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string())
-                .await;
+            return fail_before_runtime(&claim, &error.to_string()).await;
         }
     };
     let resolved_build_images = if claim.spec.common().build_image_bindings.is_empty() {
         Vec::new()
     } else {
         let Some(resolver) = build_images else {
-            return fail_apply_before_runtime(
-                &store,
-                actor,
-                &claim,
-                &sender,
-                "Stack Build image resolution is unavailable.",
-            )
-            .await;
+            return fail_before_runtime(&claim, "Stack Build image resolution is unavailable.")
+                .await;
         };
         match resolver
             .resolve(&claim.spec.common().build_image_bindings)
@@ -521,14 +569,7 @@ pub(super) async fn execute_apply(
         {
             Ok(resolved) => resolved,
             Err(error) => {
-                return fail_apply_before_runtime(
-                    &store,
-                    actor,
-                    &claim,
-                    &sender,
-                    &error.to_string(),
-                )
-                .await;
+                return fail_before_runtime(&claim, &error.to_string()).await;
             }
         }
     };
@@ -546,32 +587,25 @@ pub(super) async fn execute_apply(
                 .await;
         }
     }
-    let model = match parse_compose(&compose_files) {
+    let mut model = match parse_compose(&compose_files) {
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.reject_apply(actor, &claim, &message).await;
-            let _ = sender
-                .send(StackProgressItem::completed(
-                    StackReleaseStatus::Failed,
-                    message,
-                ))
-                .await;
-            persisted?;
+            reject(&claim, &message).await?;
             return Err(error);
         }
     };
+    if let StackSpec::Host { services, .. } = &claim.spec {
+        model.services.retain(|s| services.contains(&s.name));
+    }
     if claim
         .service_names
         .iter()
         .any(|name| !model.services.iter().any(|service| service.name == *name))
     {
-        return fail_apply_before_runtime(
-            &store,
-            actor,
+        return fail_before_runtime(
             &claim,
-            &sender,
             "A selected Service does not exist in the materialized Stack configuration.",
         )
         .await;
@@ -637,14 +671,7 @@ pub(super) async fn execute_apply(
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.reject_apply(actor, &claim, &message).await;
-            let _ = sender
-                .send(StackProgressItem::completed(
-                    StackReleaseStatus::Failed,
-                    message,
-                ))
-                .await;
-            persisted?;
+            reject(&claim, &message).await?;
             return Err(error);
         }
     };
@@ -657,14 +684,7 @@ pub(super) async fn execute_apply(
                 compose_files = rendered;
             }
             Err(error) => {
-                return fail_apply_before_runtime(
-                    &store,
-                    actor,
-                    &claim,
-                    &sender,
-                    &error.to_string(),
-                )
-                .await;
+                return fail_before_runtime(&claim, &error.to_string()).await;
             }
         }
     }
@@ -681,14 +701,7 @@ pub(super) async fn execute_apply(
         Err(error) => {
             let message = error.to_string();
             report_stack_configuration_failure(alerts.as_ref(), &claim, &message).await;
-            let persisted = store.reject_apply(actor, &claim, &message).await;
-            let _ = sender
-                .send(StackProgressItem::completed(
-                    StackReleaseStatus::Failed,
-                    message,
-                ))
-                .await;
-            persisted?;
+            reject(&claim, &message).await?;
             return Err(error);
         }
     };
@@ -698,6 +711,7 @@ pub(super) async fn execute_apply(
                 &model,
                 &resolved,
                 source.env_file_paths.len(),
+                source.host.is_some(),
                 &redactions,
             ),
         ))
@@ -708,7 +722,7 @@ pub(super) async fn execute_apply(
         && let Some(source) = release_source.as_ref()
         && let Err(error) = store.record_apply_source(&mut claim, source).await
     {
-        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+        return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let labels_override = match create_ownership_labels_override(
         &compose_files,
@@ -719,14 +733,7 @@ pub(super) async fn execute_apply(
         Ok(value) => value,
         Err(error) => {
             let message = error.to_string();
-            let persisted = store.reject_apply(actor, &claim, &message).await;
-            let _ = sender
-                .send(StackProgressItem::completed(
-                    StackReleaseStatus::Failed,
-                    message,
-                ))
-                .await;
-            persisted?;
+            reject(&claim, &message).await?;
             return Err(error);
         }
     };
@@ -756,11 +763,8 @@ pub(super) async fn execute_apply(
             + environment.iter().map(String::len).sum::<usize>()
             > 12 * 1024 * 1024
     {
-        return fail_apply_before_runtime(
-            &store,
-            actor,
+        return fail_before_runtime(
             &claim,
-            &sender,
             "The combined Stack inputs exceed the file or byte limit.",
         )
         .await;
@@ -771,7 +775,7 @@ pub(super) async fn execute_apply(
         ))
         .await;
     if let Err(error) = bindings.verify(claim.stack_id, &resolved.evidence).await {
-        return fail_apply_before_runtime(&store, actor, &claim, &sender, &error.to_string()).await;
+        return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let progress = StackProgress {
         apply: Some(ApplyProgressClaim {
@@ -977,24 +981,6 @@ pub(super) fn build_image_override(bindings: &[ResolvedStackBuildImageBinding]) 
 
 pub(super) fn yaml_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-pub(super) async fn fail_apply_before_runtime(
-    store: &Arc<dyn StackRepository>,
-    actor: ActorId,
-    claim: &StackOperationClaim,
-    sender: &mpsc::Sender<StackProgressItem>,
-    message: &str,
-) -> Result<(), StackError> {
-    let persisted = store.reject_apply(actor, claim, message).await;
-    let _ = sender
-        .send(StackProgressItem::completed(
-            StackReleaseStatus::Failed,
-            message,
-        ))
-        .await;
-    persisted?;
-    Err(StackError::Runtime(message.to_owned()))
 }
 
 pub(super) async fn report_stack_configuration_failure(

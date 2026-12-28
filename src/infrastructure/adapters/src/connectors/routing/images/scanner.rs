@@ -42,6 +42,7 @@ pub struct ImageScanner {
     runtime: Arc<dyn ImageScanRuntime>,
     cache: Arc<ImageDigestCache>,
     git: Option<Arc<citadel_git::GitRepositoryExecutionService>>,
+    stacks: Option<Arc<dyn citadel_stacks::StackRepository>>,
 }
 impl ImageScanner {
     pub fn new(
@@ -54,7 +55,12 @@ impl ImageScanner {
             runtime,
             cache,
             git: None,
+            stacks: None,
         }
+    }
+    pub fn with_stacks(mut self, stacks: Arc<dyn citadel_stacks::StackRepository>) -> Self {
+        self.stacks = Some(stacks);
+        self
     }
     pub fn with_git(mut self, git: Arc<citadel_git::GitRepositoryExecutionService>) -> Self {
         self.git = Some(git);
@@ -147,9 +153,16 @@ impl ImageScanner {
                     return Ok((tasks, pending));
                 }
                 after = id;
-                let Ok(spec) = StackSpec::from_storage_value(spec) else {
+                let Ok(mut spec) = StackSpec::from_storage_value(spec) else {
                     continue;
                 };
+                if let StackSpec::Host { snapshot, .. } = &mut spec {
+                    let Some(store) = &self.stacks else { continue };
+                    let Ok(Some(applied)) = store.host_reference(id, true).await else {
+                        continue;
+                    };
+                    *snapshot = Some(applied);
+                }
                 let Ok(source) = source
                     .map(StackReleaseSource::from_storage_value)
                     .transpose()

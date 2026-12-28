@@ -53,6 +53,12 @@ impl Commands {
         session: String,
         outgoing: Outgoing,
     ) -> Self {
+        let runtime =
+            if matches!(profile, EdgeProfile::Ordinary) && identity.resource_type == "Platform" {
+                runtime.with_host_platform(identity.platform_id)
+            } else {
+                runtime
+            };
         Self {
             active: HashMap::new(),
             futures: FuturesUnordered::new(),

@@ -366,6 +366,40 @@ async fn replay_is_shared_between_requests_and_services() {
 }
 
 #[tokio::test]
+async fn host_files_require_matching_platform_before_decoding_private_input() {
+    use citadel_contracts::citadel::stacks::v1::{
+        HostFilesRequest, stack_service_client::StackServiceClient,
+    };
+    let h = Harness::start().await;
+    let mut client = StackServiceClient::new(h.channel().await);
+    for (platform_id, nonce, code) in [
+        (
+            uuid::Uuid::now_v7().to_string(),
+            1,
+            tonic::Code::PermissionDenied,
+        ),
+        (h.id.clone(), 2, tonic::Code::InvalidArgument),
+    ] {
+        let request = HostFilesRequest {
+            platform_id,
+            operation_json: b"private-invalid-body".to_vec(),
+        };
+        let result = client
+            .host_files(signed(
+                &h.id,
+                request,
+                "/citadel.stacks.v1.StackService/HostFiles",
+                [nonce; 16],
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(result.code(), code);
+        assert!(!result.message().contains("private-invalid-body"));
+    }
+    assert_eq!(h.state.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn every_direct_rpc_is_registered_and_requires_authentication() {
     let host = Harness::start().await;
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -413,7 +447,7 @@ async fn every_direct_rpc_is_registered_and_requires_authentication() {
         }
     }
     // Includes Agent update metadata, drain/resume and standalone replacement.
-    assert_eq!(count, 84);
+    assert_eq!(count, 85);
     assert_eq!(host.state.calls.load(Ordering::SeqCst), 0);
 }
 

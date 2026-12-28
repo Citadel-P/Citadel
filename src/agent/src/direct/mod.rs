@@ -58,6 +58,7 @@ pub struct Runtime {
     heavy_capacity: usize,
     docker_cli: String,
     stack_root: std::path::PathBuf,
+    host_platform: Option<uuid::Uuid>,
     shutdown: CancellationToken,
     runtime_container: Option<String>,
     update_gate: updates::Gate,
@@ -84,6 +85,7 @@ impl Runtime {
             docker,
             docker_cli: "docker".into(),
             stack_root: "/app/data/stacks".into(),
+            host_platform: None,
             shutdown,
             runtime_container,
             update_gate: updates::Gate::default(),
@@ -134,6 +136,11 @@ impl Runtime {
         self
     }
 
+    pub(crate) fn with_host_platform(mut self, platform: uuid::Uuid) -> Self {
+        self.host_platform = Some(platform);
+        self
+    }
+
     pub(crate) fn docker(&self) -> &DockerClient {
         &self.docker
     }
@@ -145,6 +152,9 @@ impl Runtime {
 }
 
 pub(crate) fn router(runtime: Runtime, key: VerifyingKey, audience: &str) -> Router {
+    // Bound Build Pool audiences are qualified by resource type.
+    let mut runtime = runtime;
+    runtime.host_platform = audience.parse().ok();
     let gate = runtime.update_gate.clone();
     let verifier = auth::Verifier::new(key, audience).with_shutdown(runtime.shutdown.clone());
     tonic::service::Routes::new(citadel_contracts::citadel::containers::v1::container_service_server::ContainerServiceServer::new(runtime.clone()).max_decoding_message_size(MAX_MESSAGE_BYTES).max_encoding_message_size(MAX_MESSAGE_BYTES))

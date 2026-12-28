@@ -1,3 +1,4 @@
+mod host;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,10 +81,11 @@ pub trait StackChangeNotifier: Send + Sync {
 #[derive(Default)]
 pub struct NoopStackChangeNotifier;
 
+#[derive(Clone)]
 pub struct StackService {
     tasks: Arc<dyn crate::StackTaskSpawner>,
     update_scanner: Option<Arc<dyn StackUpdateScanner>>,
-    update_checks: update_gate::UpdateCheckGate,
+    update_checks: Arc<update_gate::UpdateCheckGate>,
     pub(crate) store: Arc<dyn StackRepository>,
     runtime: Arc<dyn StackRuntime>,
     pub(crate) source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
@@ -171,6 +173,7 @@ mod mutations;
 
 mod apply;
 
+mod control;
 mod delete;
 
 mod adoption;

@@ -7,6 +7,8 @@ import { ResourceBindingScope } from '@/api/generated/api.types';
 import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { useDeploymentGroup } from '@/features/deployments/form/hooks/useDeploymentGroup';
+import { StackGroupActions } from '@/features/stacks/actions';
+import { createStack } from '@/test/factories/resources';
 import { useStackGroup } from '@/features/stacks/form/hooks/useStackGroup';
 import { useSwarmServiceGroup } from '@/features/swarm-services/hooks/useSwarmServiceGroup';
 import { useWorkloadProtections } from '@/features/platforms/forms/platform-security';
@@ -14,7 +16,7 @@ import { useMutate, useRead } from '@/lib/hooks';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { useWorkloadReconciliation } from './useWorkloadReconciliation';
+import { useStackReconciliation, useWorkloadReconciliation } from './useWorkloadReconciliation';
 
 function liveGroups(fake: FakeRealtimeConnection) {
   return {
@@ -22,6 +24,49 @@ function liveGroups(fake: FakeRealtimeConnection) {
     startConnection: () => fake.start(),
   };
 }
+
+it('reconciles all selected Stacks after a partial command failure without live groups', async () => {
+  const submitted = vi.fn();
+  server.use(
+    http.post('*/api/v1/stacks/pause', async ({ request }) => {
+      submitted(await request.json());
+      return HttpResponse.json({ detail: 'One Stack could not be paused.' }, { status: 409 });
+    }),
+  );
+  const stacks = ['s1', 's2'].map((id) => createStack({ id }));
+  const { queryClient, user } = renderCitadel(<StackGroupActions.pauseToggle resources={stacks} />);
+  const key = (stackId: string) => ['getStack', { stackId }];
+  for (const id of ['s1', 's2', 'other']) queryClient.setQueryData(key(id), {});
+  await user.click(screen.getByRole('button', { name: 'Pause' }));
+  await waitFor(() => expect(queryClient.getQueryState(key('s2'))?.isInvalidated).toBe(true));
+  expect(submitted).toHaveBeenCalledWith(['s1', 's2']);
+  expect(queryClient.getQueryState(key('s1'))?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(key('other'))?.isInvalidated).toBe(false);
+});
+
+it('falls back separately for the catalog and Services when only the Stack detail is live', async () => {
+  const fake = new FakeRealtimeConnection();
+  server.use(http.get('*/api/v1/stacks/s1', () => HttpResponse.json({ id: 's1', rowVersion: 1 })));
+  function Probe() {
+    const { stack } = useStackGroup('s1');
+    const reconcile = useStackReconciliation();
+    return <button onClick={() => reconcile(['s1'])}>{stack?.id}</button>;
+  }
+  const { queryClient, user } = renderCitadel(<Probe />, { groups: liveGroups(fake) });
+  const button = await screen.findByText('s1');
+  await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', 'stack:s1'));
+  const services = ['getContainersData', { stackId: 's1' }];
+  const unrelated = ['getContainersData', { stackId: 's2' }];
+  const config = ['getStackConfig', { stackId: 's1' }];
+  const catalog = ['listStacks', { query: { catalog: true } }];
+  for (const key of [services, unrelated, config, catalog]) queryClient.setQueryData(key, {});
+  await user.click(button);
+  await waitFor(() => expect(queryClient.getQueryState(services)?.isInvalidated).toBe(true));
+  expect(queryClient.getQueryState(catalog)?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(unrelated)?.isInvalidated).toBe(false);
+  expect(queryClient.getQueryState(config)?.isInvalidated).toBe(false);
+  expect(queryClient.getQueryState(['getStack', { stackId: 's1' }])?.isInvalidated).toBe(false);
+});
 
 it('uses the live Stack snapshot and reads file metadata only when the file set changes', async () => {
   const fake = new FakeRealtimeConnection();
@@ -145,7 +190,7 @@ it.each([
   },
 );
 
-it('replaces an in-flight config read when a newer Stack snapshot arrives', async () => {
+it.each([false, true])('replaces a stale Stack config read with detail pending = %s', async (pending) => {
   const fake = new FakeRealtimeConnection();
   const initial = { id: 's1', rowVersion: 1 };
   const next = { ...initial, rowVersion: 2 };
@@ -160,7 +205,10 @@ it('replaces an in-flight config read when a newer Stack snapshot arrives', asyn
       return HttpResponse.json(initial);
     });
   server.use(
-    http.get('*/api/v1/stacks/s1', () => HttpResponse.json(initial)),
+    http.get('*/api/v1/stacks/s1', async () => {
+      if (pending) await delayed;
+      return HttpResponse.json(initial);
+    }),
     http.get('*/api/v1/stacks/s1/_cfg', config),
   );
   function Probe() {
@@ -174,7 +222,8 @@ it('replaces an in-flight config read when a newer Stack snapshot arrives', asyn
   }
   renderCitadel(<Probe />, { groups: liveGroups(fake) });
   try {
-    await screen.findByText('1/');
+    if (!pending) await screen.findByText('1/');
+    await waitFor(() => expect(fake.listenerCount('StackInfoUpdated')).toBe(1));
     await waitFor(() => expect(config).toHaveBeenCalledOnce());
     act(() => {
       fake.emit('StackInfoUpdated', next, 'update');

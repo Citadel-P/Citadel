@@ -148,8 +148,13 @@ impl StackService {
         administrator: bool,
         id: Uuid,
     ) -> Result<crate::StackReconciliationResult, StackError> {
-        self.reconcile_drift_with_mode(actor, administrator, id, true)
-            .await
+        let service = self.clone();
+        self.run_control("stack.reconcile", async move {
+            service
+                .reconcile_drift_with_mode(actor, administrator, id, true)
+                .await
+        })
+        .await
     }
 
     pub(super) async fn reconcile_drift_with_mode(
@@ -181,6 +186,9 @@ impl StackService {
         }
         let before = self.drift(actor, administrator, id).await?;
         if !before.has_drift {
+            if manual {
+                self.notifier.changed(id, "driftChanged");
+            }
             return Ok(crate::StackReconciliationResult {
                 stack_id: id,
                 status: crate::StackReconciliationStatus::NoDrift,
@@ -189,7 +197,45 @@ impl StackService {
                 actions: Vec::new(),
             });
         }
-        if before.has_structural_drift {
+        let mut paused = false;
+        if let Some(StackSpec::Host { host, common, .. }) = &stack.spec {
+            let platform = stack.platform_id.ok_or(StackError::NotFound)?;
+            let project = common
+                .project_name
+                .clone()
+                .ok_or(StackError::ProjectIdentityChanged)?;
+            let cancel = self.shutdown.child_token();
+            paused = self
+                .runtime
+                .verify_host_members(platform, id, &project, &cancel)
+                .await
+                .is_err();
+            if !manual && !paused {
+                paused = if let Some(applied) = self.store.host_reference(id, true).await? {
+                    let request = crate::host::HostRequest::Read {
+                        preview_path: None,
+                        host: host.clone(),
+                        project,
+                        approved: Some(applied.approved()),
+                    };
+                    !self
+                        .runtime
+                        .host_files(platform, request, &cancel)
+                        .await
+                        .is_ok_and(|d| {
+                            d.problem.is_none()
+                                && d.target == applied.target
+                                && d.revision == applied.revision
+                        })
+                } else {
+                    true
+                };
+            }
+        }
+        if before.has_structural_drift || paused {
+            if manual {
+                self.notifier.changed(id, "driftChanged");
+            }
             return Ok(crate::StackReconciliationResult {
                 stack_id: id,
                 status: crate::StackReconciliationStatus::RequiresReapply,
@@ -227,6 +273,7 @@ impl StackService {
                     "Repair outcome unconfirmed"
                 };
                 self.store.settle_repair(id, operation, outcome).await?;
+                self.notifier.changed(id, "driftChanged");
                 return Err(error);
             }
         };
@@ -239,6 +286,7 @@ impl StackService {
                     self.store
                         .settle_repair(id, operation, "Repair outcome unconfirmed")
                         .await?;
+                    self.notifier.changed(id, "driftChanged");
                     return Err(error);
                 }
             }
@@ -474,6 +522,15 @@ fn calculate_spec_drift(
             has_structural_drift: false,
             drifts: Vec::new(),
         });
+    }
+    if let Some(StackSpec::Host { services, .. }) = spec {
+        return Ok(compare_names(
+            id,
+            platform_id,
+            policy,
+            runtime,
+            &services.iter().cloned().collect(),
+        ));
     }
     let compose = spec
         .ok_or(StackError::NotFound)?

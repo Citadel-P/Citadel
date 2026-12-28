@@ -66,6 +66,9 @@ pub(super) fn build(
         .with_image_cache(image_cache.clone())
         .with_edge(edge_registry.clone())
         .with_runtime_router(container_runtime.runtime_router());
+    let stack_store = Arc::new(
+        PostgresStackRepository::new(pool.clone()).with_protector(secret_protector.clone()),
+    );
     let image_scanner = Arc::new(
         citadel_adapters::connectors::routing::images::scanner::ImageScanner::new(
             pool.clone(),
@@ -77,13 +80,11 @@ pub(super) fn build(
             ),
             image_cache.clone(),
         )
+        .with_stacks(stack_store.clone())
         .with_git(git_execution.clone()),
     );
     let deployment_store = Arc::new(
         PostgresDeploymentRepository::new(pool.clone()).with_protector(secret_protector.clone()),
-    );
-    let stack_store = Arc::new(
-        PostgresStackRepository::new(pool.clone()).with_protector(secret_protector.clone()),
     );
     let swarm_store = Arc::new(
         PostgresSwarmServiceRepository::new(pool.clone()).with_protector(secret_protector.clone()),

@@ -44,6 +44,8 @@ export interface CommandAction<R, K extends KnownResourceName> {
     disabledReason?: string;
   };
   useSuccessHandler?: (ctx: { resources: R | R[] }) => (() => void) | void;
+  /** A batch can change some resources even when the command fails. */
+  useSettledHandler?: (ctx: { resources: R | R[] }) => () => void;
 }
 
 export interface ToggleAction<R, K extends KnownResourceName> {
@@ -262,6 +264,7 @@ function useMutationLogic<R, K extends KnownResourceName>(
     disabledReason?: (r: R | R[]) => string;
     useVariables?: (r: any) => any;
     useSuccessHandler?: (ctx: any) => any;
+    useSettledHandler?: CommandAction<R, K>['useSettledHandler'];
     onSuccess?: (ctx: any) => any;
   },
   resources: R | R[],
@@ -281,6 +284,7 @@ function useMutationLogic<R, K extends KnownResourceName>(
 
   const vars = act.useVariables ? act.useVariables(resources) : undefined;
 
+  const settledCallback = act.useSettledHandler?.({ resources });
   const successCallback = act.useSuccessHandler
     ? act.useSuccessHandler({ resources })
     : act.onSuccess
@@ -289,7 +293,7 @@ function useMutationLogic<R, K extends KnownResourceName>(
 
   const run = async () => {
     if (!act.mutateKey) return;
-    await mutateAsync(vars as any);
+    await mutateAsync(vars as any).finally(settledCallback);
     await runFollowUp(title, resources, async () => {
       if (invalidate) void client.invalidateQueries({ queryKey: [invalidate] });
       if (successCallback) await successCallback();

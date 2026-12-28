@@ -122,9 +122,7 @@ impl WorkloadObserver for PlatformRuntimeRouter {
                     let actual = owner(&c.labels).map_err(|_| unverified())?;
                     if c.is_system
                         || c.is_swarm_task
-                        || (actual != Some(Owner::Stack(w.id))
-                            && !(evidence.containers.contains(&c.id)
-                                && actual == evidence.former_owner.map(Owner::Stack)))
+                        || !super::super::stacks::verified_member(&evidence, w.id, &c.id, actual)
                     {
                         return Err(unverified());
                     }

@@ -56,6 +56,10 @@ async function selectRegistry(user: ReturnType<typeof renderCitadel>['user']) {
 
 it('prompts before checking and saves only the Registry with the observed version', async () => {
   const { user, queryClient } = renderCitadel(<StackUpdateCheckButton resource={stack} />);
+  const current = ['getStackConfig', { stackId: stack.id }];
+  const other = ['getStackConfig', { stackId: 'other' }];
+  queryClient.setQueryData(current, stack);
+  queryClient.setQueryData(other, stack);
   const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
   const dialog = await selectRegistry(user);
   expect(checked).not.toHaveBeenCalled();
@@ -66,8 +70,9 @@ it('prompts before checking and saves only the Registry with the observed versio
   expect(saved).toHaveBeenCalledExactlyOnceWith({ rowVersion: 7, spec: { registryId: 'registry-1' } });
   expect(saved.mock.invocationCallOrder[0]).toBeLessThan(checked.mock.invocationCallOrder[0]);
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['getStackConfig'] });
-  expect(invalidate.mock.calls.filter(([options]) => options?.queryKey?.[0] === 'getStackConfig')).toHaveLength(2);
+  await waitFor(() => expect(queryClient.getQueryState(current)?.isInvalidated).toBe(true));
+  expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+  expect(invalidate.mock.calls.filter(([options]) => options?.queryKey?.[0] === 'getStackConfig')).toHaveLength(1);
 });
 
 it('cancels without saving or checking', async () => {

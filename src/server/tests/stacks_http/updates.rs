@@ -329,6 +329,7 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 self.resume.notified().await;
             }
             Ok(StackApplySource {
+                host: None,
                 config_volumes: Default::default(),
                 private_environment: false,
                 generated_env_path: None,
@@ -928,6 +929,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
                 true,
                 id,
                 StackApplyOptions {
+                    host_revision: None,
                     git_inputs: None,
                     image_observation: None,
                     source_commit: None,
@@ -945,6 +947,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             true,
             id,
             StackApplyOptions {
+                host_revision: None,
                 git_inputs: None,
                 image_observation: None,
                 source_commit: None,
@@ -976,6 +979,7 @@ async fn verify_selected_apply(pool: &sqlx::PgPool, admin: &ActorPrincipal, id: 
             None,
             None,
             StackApplyOptions {
+                host_revision: None,
                 git_inputs: None,
                 image_observation: None,
                 source_commit: None,

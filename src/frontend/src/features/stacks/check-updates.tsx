@@ -2,7 +2,6 @@ import { CitadelIcons } from '@/lib/icons';
 import { useId, useState } from 'react';
 import { ArrowRight, KeyRound, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   LookupResourceType,
   StackSource,
@@ -33,8 +32,7 @@ export function StackUpdateCheckButton({ resource }: { resource: StackView }) {
   // Unpinned Git stacks can still check their source without image credentials.
   const needsRegistry =
     !resource.spec?.registryId &&
-    (resource.stackSource === StackSource.WebEditor ||
-      (resource.spec?.$type === 'Git' && !!resource.spec.commitSha?.trim()));
+    (resource.stackSource !== StackSource.Git || (resource.spec?.$type === 'Git' && !!resource.spec.commitSha?.trim()));
   return (
     <>
       <ActionButton
@@ -79,7 +77,6 @@ function StackRegistryCheckDialog({
   const [error, setError] = useState<string>();
   const update = useMutate('updateStack');
   const check = useStackUpdateCheck(stack);
-  const queryClient = useQueryClient();
 
   async function submit() {
     if (!registry || busy || !permitted) return;
@@ -92,9 +89,6 @@ function StackRegistryCheckDialog({
           data: { rowVersion: stack.rowVersion, spec: { registryId: registry.id } },
         });
         setSaved(true);
-        await Promise.all(
-          ['getStack', 'getStackConfig', 'listStacks'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-        );
       }
       await check.run();
       onClose();

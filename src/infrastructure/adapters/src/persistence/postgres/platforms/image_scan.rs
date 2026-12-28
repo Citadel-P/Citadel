@@ -38,7 +38,7 @@ pub(crate) async fn stack_images(
         JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid
         WHERE s.id>$1 AND s.controlstate='Idle' AND p.status='Online'
         AND p.platformdescriptor->>'$type' IN ('Docker','DockerStandalone','DockerSwarm')
-        AND r.status IN ('Healthy','Degraded')
+        AND r.status IN ('Healthy','Degraded') AND (s.stacksource<>'Host' OR s.lastappliedspec IS NOT NULL)
         AND lower(COALESCE(r.spec->>'UpdateBehavior',r.spec->>'updateBehavior')) IN ('notify','stackautodeploy','serviceautodeploy')
         AND COALESCE(r.spec->>'RegistryId',r.spec->>'registryId','') NOT IN ('','00000000-0000-0000-0000-000000000000')
         ORDER BY s.id LIMIT $2

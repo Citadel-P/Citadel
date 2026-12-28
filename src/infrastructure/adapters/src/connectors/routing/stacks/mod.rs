@@ -23,6 +23,7 @@ mod drift_observation;
 mod image_inventory;
 mod import;
 mod project_ownership;
+pub(super) use project_ownership::verified_member;
 pub(crate) mod update_scanner;
 mod worker_storage;
 pub use update_scanner::StackUpdateRuntime;
@@ -287,6 +288,70 @@ impl StackRuntimeRouter {
 }
 
 impl StackRuntime for StackRuntimeRouter {
+    fn host_files<'a>(
+        &'a self,
+        platform: Uuid,
+        request: citadel_stacks::host::HostRequest,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<citadel_stacks::host::HostSnapshot, StackError>> {
+        async move {
+            let target = self.platform(platform).await?;
+            if !target.standalone
+                || target
+                    .node_id
+                    .as_deref()
+                    .is_some_and(|node| !node.is_empty())
+            {
+                return Err(StackError::Forbidden);
+            }
+            if target.connector == citadel_platforms::ConnectorKind::Local {
+                let _slot = tokio::select! {
+                  ()=cancel.cancelled()=>return Err(StackError::Cancelled),
+                  permit=self.local_calls.acquire()=>permit.map_err(|_|StackError::Cancelled)?,
+                };
+                return citadel_docker::stacks::host::execute(&self.docker, request, cancel).await;
+            }
+            self.agent_for(&target, cancel)
+                .await?
+                .host_files(platform, request, cancel)
+                .await
+        }
+        .boxed()
+    }
+
+    fn verify_host_members<'a>(
+        &'a self,
+        platform: Uuid,
+        stack: Uuid,
+        project: &'a str,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        async move {
+            self.project_targets(
+                platform,
+                stack,
+                project,
+                citadel_platforms::PlatformKind::Docker,
+                project_ownership::ProjectOperation::Apply,
+                cancel,
+            )
+            .await
+            .map(|_| ())
+        }
+        .boxed()
+    }
+
+    fn host_members<'a>(
+        &'a self,
+        platform: Uuid,
+        stack: Uuid,
+        project: &'a str,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
+        self.compose_import(platform, project, Some(stack), cancel)
+            .boxed()
+    }
+
     fn apply<'a>(
         &'a self,
         claim: &'a StackOperationClaim,
@@ -1051,7 +1116,7 @@ impl StackRuntime for StackRuntimeRouter {
                 (names, Vec::new(), Vec::new(), services)
             } else {
                 let claim = self
-                    .compose_import(platform_id, project_name, cancellation)
+                    .compose_import(platform_id, project_name, None, cancellation)
                     .await?;
                 orphaned_owner_id = claim.orphaned_owner_id;
                 ownership_fingerprint = claim.runtime_fingerprint;

@@ -2,10 +2,27 @@ import { Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { StackGitChange, StackView } from '@/api/generated/api.types';
+import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { canSuggestApply } from '@/lib/workload-apply';
 import { StackUpdateCheckButton } from '../check-updates';
-import { deployAction, pauseAction, startAction, stopAction, syncAction, useVariables } from '../actions';
+import {
+  managedSource,
+  deployAction,
+  pauseAction,
+  startAction,
+  stopAction,
+  syncAction,
+  useVariables,
+} from '../actions';
 import { getStackGitUpdateState, getStackGitWarning, hasStackUpdateAvailable } from '../update-status';
+
+export function stackRedeployHint(stack: StackView) {
+  if (!canSuggestApply(stack) || getStackGitWarning(getStackGitUpdateState(stack))) return;
+  if (stack.spec?.$type === 'Host') {
+    if (stack.spec.changedFiles?.length) return 'Redeploy to apply the changes.';
+  }
+  if (stack.hasPendingDesiredChanges) return 'Redeploy to apply the saved stack configuration.';
+}
 
 const { info: actions } = createActionsBuilder<StackView>()
   .addAction({
@@ -13,12 +30,7 @@ const { info: actions } = createActionsBuilder<StackView>()
     secondary: {
       ...deployAction.secondary,
       emphasized: hasStackUpdateAvailable,
-      pendingHint: (resource) =>
-        resource.hasPendingDesiredChanges &&
-        canSuggestApply(resource) &&
-        !getStackGitWarning(getStackGitUpdateState(resource))
-          ? 'Redeploy to apply the saved stack configuration.'
-          : undefined,
+      pendingHint: stackRedeployHint,
       updateHint: (resource) => {
         if (!canSuggestApply(resource)) return undefined;
         const git = getStackGitUpdateState(resource);
@@ -38,6 +50,7 @@ const { info: actions } = createActionsBuilder<StackView>()
   .addAction(pauseAction)
   .addAction({
     key: 'delete',
+    isVisible: managedSource,
     type: 'command',
     icon: Trash,
     mutateKey: 'deleteStacks',
@@ -45,6 +58,7 @@ const { info: actions } = createActionsBuilder<StackView>()
     destructive: true,
     resourceType: 'Stack',
     useVariables,
+    useSettledHandler: useStackReconciliation,
     useSuccessHandler: () => {
       const navigate = useNavigate();
       return () => {

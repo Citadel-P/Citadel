@@ -392,7 +392,7 @@ current database schema. Rollback leaves application volumes and current secret
 values in place. Review image tags, bindings, and external Docker Secrets and
 Configs separately.
 
-Open **Releases** to compare previous healthy configurations.
+Open **Releases** to compare the current deployment with previous healthy configurations.
 
 ![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases.png)
 ![Storefront releases v3 and v2 from main with different commits, Preview Config and Rollback actions](../../../../public/screenshots/stack-releases-dark.png)

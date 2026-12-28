@@ -470,6 +470,7 @@ pub async fn register(
             admission.clone(),
             cancellation.child_token(),
             Arc::clone(&stacks),
+            realtime.clone(),
         ),
     );
     supervisor.spawn(

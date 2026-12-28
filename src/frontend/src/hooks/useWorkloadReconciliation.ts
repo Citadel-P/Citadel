@@ -37,13 +37,40 @@ export function refreshWorkloadConfig(
   previousVersion?: number,
 ) {
   const state = client.getQueryState<{ data: { rowVersion: number } }>(queryKey);
-  if (!state || version <= (state.data?.data.rowVersion ?? previousVersion ?? version)) return;
+  if (!state) return;
+  const knownVersion = state.data?.data.rowVersion ?? previousVersion;
+  if (knownVersion !== undefined && version <= knownVersion) return;
   // An initial GET may have started before this update and would otherwise install stale configuration.
   if (state.fetchStatus === 'fetching') {
     if (previousVersion === version) return;
     void client.cancelQueries({ queryKey });
   }
   void client.invalidateQueries({ queryKey });
+}
+
+function reconcileStack(
+  reconcile: ReturnType<typeof useQueryReconciliation>,
+  stackId: string,
+  change: 'runtime' | 'updates' | 'settings',
+) {
+  const group = 'stack:' + stackId;
+  void reconcile(group, 'getStack', { stackId });
+  void reconcile(group, 'getStackConfig', { stackId });
+  if (change !== 'updates') void reconcile(group, 'getStackDrift', { stackId });
+  if (change === 'runtime') void reconcile('stack-info:' + stackId, 'getContainersData', { stackId });
+}
+
+// The catalog, Stack details and Services tab join independently. After a
+// deletion only the catalog remains, so there are no IDs to read.
+export function useStackReconciliation() {
+  const reconcile = useQueryReconciliation();
+  return useCallback(
+    (ids: readonly string[] = [], change: 'runtime' | 'updates' = 'runtime') => {
+      void reconcile('stacks', 'listStacks');
+      for (const id of new Set(ids)) reconcileStack(reconcile, id, change);
+    },
+    [reconcile],
+  );
 }
 
 // Live groups own updates. Fall back only for the affected resource when its group is unavailable.
@@ -53,10 +80,8 @@ export function useWorkloadReconciliation(scope: WorkloadScope, id?: string) {
     (imported = false) => {
       if (!id) return;
       if (scope === 'Stack') {
-        const group = 'stack:' + id;
-        void reconcile(group, 'getStack', { stackId: id });
-        void reconcile(group, 'getStackConfig', { stackId: id });
-        void reconcile(group, 'getStackDrift', { stackId: id });
+        void reconcile('stacks', 'listStacks');
+        reconcileStack(reconcile, id, 'settings');
         return;
       }
       const group = scope === 'Deployment' ? 'deployment:' + id : 'swarm-service:' + id;

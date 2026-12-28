@@ -619,6 +619,7 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
             &Default::default(),
             &stack_claim(),
             &StackApplySource {
+                host: None,
                 config_volumes: Default::default(),
                 private_environment: false,
                 generated_env_path: None,

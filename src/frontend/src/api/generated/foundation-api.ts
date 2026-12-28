@@ -254,6 +254,7 @@ export const foundationOperations = {
   getWorkloadOverrides: { method: 'GET', path: '/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}/overrides' },
   getWorkloadProtections: { method: 'GET', path: '/api/v1/platforms/{id}/security/workloads/{kind}/{resourceId}' },
   globalSearch: { method: 'GET', path: '/api/v1/search' },
+  hostStackFiles: { method: 'POST', path: '/api/v1/platforms/{platformId}/host-stack-files' },
   importComposeProject: { method: 'POST', path: '/api/v1/platforms/{platformId}/unmanaged-compose-projects/{projectName}/import' },
   initializeBackupRepository: { method: 'POST', path: '/api/v1/backupRepositories/{id}/initialize' },
   initializeCitadel: { method: 'POST', path: '/api/v1/setup/initialize' },

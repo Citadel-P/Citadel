@@ -436,6 +436,11 @@ impl Group {
                 event.resource_type == "ResourceTags"
                     || (event.resource_type == "Deployment" && event.affects_resource(self.id()))
             }
+            Topic::StackInfo(..)
+                if event.resource_type == "Stack" && event.event_kind == "hostFiles" =>
+            {
+                false
+            }
             Topic::Stack(..) | Topic::Stacks | Topic::StackInfo(..) => {
                 event.resource_type == "ResourceTags"
                     || (event.resource_type == "Stack" && event.affects_resource(self.id()))
@@ -537,8 +542,8 @@ pub struct GroupRows {
 #[derive(Clone)]
 pub enum RowStyle {
     Update,
-    // Detail joins and binding edits also invalidate the actor's source choices.
-    WorkloadBindings,
+    // Detail updates can also invalidate an authorized secondary read.
+    WorkloadHint(&'static str),
     // Upserts only; omitted owners are not deletions.
     UpdatePatch,
     OwnerPatch(Uuid),
@@ -554,6 +559,7 @@ pub enum RowStyle {
 }
 #[derive(PartialEq, Eq)]
 pub enum SnapshotScope {
+    HostStack(Uuid),
     CredentialUsage(BTreeMap<String, Option<Vec<u8>>>),
     BindingUsage {
         owner: Option<Uuid>,
@@ -638,6 +644,7 @@ pub type GroupStream =
 
 pub struct GroupSubscription {
     pub group: Group,
+    pub(crate) host_watch: Option<crate::realtime::HostStackWatch>,
     known: BTreeMap<&'static str, BTreeSet<String>>,
     pub(crate) scope: Option<SnapshotScope>,
     dashboard_digest: Option<[u8; 32]>,
@@ -649,6 +656,7 @@ impl GroupSubscription {
     pub fn new(group: Group) -> Self {
         Self {
             group,
+            host_watch: None,
             known: BTreeMap::new(),
             tombstones: BTreeMap::new(),
             scope: None,
@@ -990,7 +998,7 @@ impl GroupSubscription {
                             ],
                         ));
                     }
-                    RowStyle::Update | RowStyle::WorkloadBindings | RowStyle::UpdatePatch => events
+                    RowStyle::Update | RowStyle::WorkloadHint(_) | RowStyle::UpdatePatch => events
                         .push(ClientEvent::new(
                             batch.target,
                             vec![json!({"id":removed}), json!("delete")],
@@ -1039,7 +1047,7 @@ impl GroupSubscription {
                     | RowStyle::DaemonPatch(_)
                     | RowStyle::PlatformPatch(_)
                     | RowStyle::OwnerPatch(_) => unreachable!(),
-                    RowStyle::WorkloadBindings => vec![row, json!("update"), json!("bindings")],
+                    RowStyle::WorkloadHint(hint) => vec![row, json!("update"), json!(hint)],
                     // "update" upserts in the existing hooks and avoids duplicate
                     // creates when the initial REST read and group join overlap.
                     RowStyle::Update | RowStyle::UpdatePatch => vec![row, json!("update")],

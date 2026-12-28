@@ -152,9 +152,9 @@ const StackSourceCell = ({ stack }: { stack: StackView }) => {
   }
 
   return (
-    <span className="flex min-w-0 items-center gap-2 text-sm" title="UI defined">
+    <span className="flex min-w-0 items-center gap-2 text-sm" title={getStackSourceLabel(stack)}>
       <FileText className="size-3.5 shrink-0 text-foreground/80" />
-      <span className="truncate">UI defined</span>
+      <span className="truncate">{getStackSourceLabel(stack)}</span>
     </span>
   );
 };
@@ -266,6 +266,7 @@ const StackUpdateStateRow = ({ state }: { state: ImageUpdateState }) => {
 };
 
 const getStackSourceLabel = (stack: StackView): string => {
+  if (stack.stackSource === StackSource.Host) return 'Host files';
   if (stack.stackSource !== StackSource.Git) return 'UI defined';
 
   const source = stack.catalogGit ?? stack.source;

@@ -12,10 +12,23 @@ impl StackService {
         let mut unique = ids.to_vec();
         unique.sort_unstable();
         unique.dedup();
-        let claims = self
-            .store
-            .claim_delete(actor, administrator, &unique)
-            .await?;
+        let service = self.clone();
+        self.run_control("stack.delete", async move {
+            service.delete_batch(actor, administrator, &unique).await
+        })
+        .await
+    }
+
+    async fn delete_batch(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        ids: &[Uuid],
+    ) -> Result<(), StackError> {
+        let claims = self.store.claim_delete(actor, administrator, ids).await?;
+        for claim in &claims {
+            self.notifier.changed(claim.stack_id, "processing");
+        }
         let cancellation = self.shutdown.child_token();
         for (index, claim) in claims.iter().enumerate() {
             if !claim.platform_offline {
@@ -31,7 +44,7 @@ impl StackService {
                             .iter()
                             .map(|claim| claim.stack_id)
                             .collect::<Vec<_>>();
-                        self.store.release_delete(&pending).await?;
+                        self.release_delete(&pending).await?;
                         return Err(super::apply::caller_error(
                             error,
                             self.store.as_ref(),
@@ -47,7 +60,7 @@ impl StackService {
                             .map(|claim| claim.stack_id)
                             .collect::<Vec<_>>();
                         if !unstarted.is_empty() {
-                            self.store.release_delete(&unstarted).await?;
+                            self.release_delete(&unstarted).await?;
                         }
                         return Err(StackError::Runtime(
                         "Timed out while removing Stack runtime resources. Citadel will reconcile the claimed deletion.".to_owned(),
@@ -59,6 +72,14 @@ impl StackService {
                 .complete_delete(actor, std::slice::from_ref(claim))
                 .await?;
             self.notifier.changed(claim.stack_id, "deleted");
+        }
+        Ok(())
+    }
+
+    async fn release_delete(&self, ids: &[Uuid]) -> Result<(), StackError> {
+        self.store.release_delete(ids).await?;
+        for &id in ids {
+            self.notifier.changed(id, "deleteRecovered");
         }
         Ok(())
     }
@@ -79,13 +100,29 @@ impl StackService {
         if ids.is_empty() || ids.len() > 100 {
             return Err(validation("Between 1 and 100 Stack IDs are required."));
         }
-        let Ok(_permit) = self.operations.clone().acquire_owned().await else {
-            return Err(StackError::Cancelled);
-        };
+        let service = self.clone();
+        self.run_control("stack.state", async move {
+            service
+                .change_batch_state(actor, administrator, &ids, action)
+                .await
+        })
+        .await
+    }
+
+    async fn change_batch_state(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        ids: &[Uuid],
+        action: StackAction,
+    ) -> Result<citadel_platforms::containers::ContainerActionOutcome, StackError> {
         let claims = self
             .store
-            .claim_state(actor, administrator, &ids, action)
+            .claim_state(actor, administrator, ids, action)
             .await?;
+        for claim in &claims {
+            self.notifier.changed(claim.stack_id, "processing");
+        }
         let cancellation = self.shutdown.child_token();
         let operation_id = claims
             .first()

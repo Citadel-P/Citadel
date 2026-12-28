@@ -70,6 +70,23 @@ the start, `ApplyDeploymentResponse` carries the container ID, the observed stat
 (including `Created`) and an optional `start_error`. Core masks resolved secrets
 before reporting or recording the failure and keeps the ID for the next redeploy.
 
+For Linux Standalone, `StackService.HostFiles` (Edge 135) carries a
+Platform ID and a typed project request for discovery, path suggestions, reading or saving.
+It uses the same Direct authentication or current Edge session as Stack
+Apply. The executor checks the Platform identity and project mapping.
+For open Stack pages, Core can send a conditional read (`Check`) with
+the last observed revision. The executor recaptures approved inputs and
+returns only the target and revision for an unchanged, readable project.
+Changed inputs follow the full read path. Apply, save and background
+validation always use full reads.
+Swarm-node sessions and Build Pools cannot handle these requests. A
+missing reply can mean a save reached disk. Refresh from the same
+executor before attempting another save. Core never retries a write.
+
+Stack Apply field 30 carries the Host selection with captured source files.
+The Agent stages them privately and routes execution through normal workload
+admission. Sensitive project contents stay out of progress messages.
+
 Authenticated Stack requests carry the optional `registry_namespace` field
 alongside the registry host. Core and the Agent use matching contracts. The
 executor checks resolved Compose images against the requested registry and
@@ -756,6 +773,7 @@ requires G0 and G1; Swarm-node operations additionally require G8.
 | citadel.platforms.v1.PlatformService/Prune | citadel.platforms.v1.PruneRequest | citadel.platforms.v1.PruneResponse | unary | PLATFORM_PRUNE | 5 | denied | client/finite.rs:prune_resources | G1 |
 | citadel.platforms.v1.PlatformService/StreamPlatformStats | citadel.platforms.v1.PlatformStatsRequest | citadel.platforms.v1.PlatformStatsResponse | server | PLATFORM_STATS_STREAM | 3 | allowed | client/local_sampler.rs:sample | G4 |
 | citadel.platforms.v1.PlatformService/StreamDaemonEvent | google.protobuf.Empty | citadel.platforms.v1.DaemonEventResponse | server | PLATFORM_DAEMON_EVENTS_STREAM | 4 | allowed | client/transport/mod.rs:events | G4 |
+| citadel.stacks.v1.StackService/HostFiles | citadel.stacks.v1.HostFilesRequest | citadel.stacks.v1.HostFilesResponse | unary | STACK_HOST_FILES | 135 | denied | stacks/host/project.rs:execute | G6 |
 | citadel.stacks.v1.StackService/ApplyWithAdmission | citadel.stacks.v1.StackApplyRequest | citadel.stacks.v1.StackApplyResponse | server | STACK_APPLY_WITH_ADMISSION_STREAM | 125 | denied | stacks/mod.rs:apply | G6 |
 | citadel.swarm.v1.SwarmService/ListNodes | citadel.swarm.v1.ListSwarmNodesRequest | citadel.swarm.v1.ListSwarmNodesResponse | unary | SWARM_NODE_LIST | 90 | denied | client/finite.rs:list_swarm_nodes_filtered | G2 |
 | citadel.swarm.v1.SwarmService/InspectNode | citadel.swarm.v1.InspectSwarmNodeRequest | citadel.swarm.v1.SwarmNodeMessage | unary | SWARM_NODE_INSPECT | 91 | denied | client/finite.rs:inspect_swarm_node | G1 |

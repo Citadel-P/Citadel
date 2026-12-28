@@ -1,6 +1,5 @@
 use super::*;
 use crate::connectors::containers::ownership::{Owner, owner};
-use citadel_platforms::ContainerInventoryPort;
 use std::collections::BTreeMap;
 
 impl StackRuntimeRouter {
@@ -35,32 +34,23 @@ impl StackRuntimeRouter {
         &self,
         platform_id: Uuid,
         project: &str,
+        allowed_owner: Option<Uuid>,
         cancel: &CancellationToken,
     ) -> Result<StackImportClaim, StackError> {
-        let target = self.platform(platform_id).await?;
-        let containers = if target.connector == citadel_platforms::ConnectorKind::Local {
-            citadel_platforms::ContainerInventoryPort::list_containers(&self.docker, cancel).await
-        } else {
-            match self.agent_for(&target, cancel).await? {
-                crate::connectors::agent::execution::AgentExecutionClient::Direct(agent) => {
-                    agent.list_containers(cancel).await
-                }
-                crate::connectors::agent::execution::AgentExecutionClient::Edge(session) => {
-                    crate::connectors::edge::EdgeRuntime { session }
-                        .list_containers(cancel)
-                        .await
-                }
-            }
-        }
-        .map_err(agent_error)?;
-        let mut containers = containers
-            .into_iter()
-            .filter(|c| {
-                c.labels
-                    .get("com.docker.compose.project")
-                    .is_some_and(|p| p == project)
-            })
-            .collect::<Vec<_>>();
+        // A Host review only concerns one project. Asking for an entire
+        // Platform can exceed the Agent's response limit on a busy daemon.
+        let mut containers = self
+            .containers_with_label(
+                platform_id,
+                &format!("com.docker.compose.project={project}"),
+                cancel,
+            )
+            .await?;
+        containers.retain(|c| {
+            c.labels
+                .get("com.docker.compose.project")
+                .is_some_and(|p| p == project)
+        });
         containers.sort_by(|a, b| a.id.cmp(&b.id));
         if containers.is_empty() {
             return Err(StackError::NotFound);
@@ -70,6 +60,7 @@ impl StackRuntimeRouter {
             platform_id,
             project,
             containers.iter().map(|c| c.id.clone()).collect(),
+            allowed_owner,
         )
         .await?;
         let mut owners = Vec::new();
@@ -108,9 +99,39 @@ impl StackRuntimeRouter {
             service.container_count += 1;
             service.states.push(container.state.clone());
         }
+        let orphaned_owner_id = if let Some(current) = allowed_owner {
+            let evidence =
+                crate::persistence::postgres::stacks::runtime_inventory::project_evidence(
+                    &self.pool,
+                    current,
+                    platform_id,
+                    project,
+                )
+                .await?;
+            // Only unlabelled candidates can be added by this explicit review.
+            if !evidence.host
+                || containers.iter().zip(&owners).any(|(c, owner)| {
+                    owner.is_some() && !verified_member(&evidence, current, &c.id, *owner)
+                })
+            {
+                return Err(StackError::ProjectInUse);
+            }
+            hash.update(
+                serde_json::to_vec(
+                    &containers
+                        .iter()
+                        .map(|c| (&c.id, &c.name, &c.image, &c.state))
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(runtime_io)?,
+            );
+            evidence.former_owner
+        } else {
+            self.orphaned_stack_owner(&owners).await?
+        };
         Ok(StackImportClaim {
             service_ids: Vec::new(),
-            orphaned_owner_id: self.orphaned_stack_owner(&owners).await?,
+            orphaned_owner_id,
             platform_id,
             platform_name: String::new(),
             project_name: project.into(),

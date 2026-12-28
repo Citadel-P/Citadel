@@ -169,6 +169,23 @@ struct RealtimeHubInner {
     sender: broadcast::Sender<Arc<PublishedRuntimeEvent>>,
     metrics: Arc<Metrics>,
     pending_observations: std::sync::Mutex<Option<Observations>>,
+    host_stacks: std::sync::Mutex<BTreeMap<Uuid, usize>>,
+}
+
+// One check per open Stack, regardless of tab or viewer count. Group removal
+// and connection teardown both drop the subscription's guard.
+pub(crate) struct HostStackWatch(RealtimeHub, Uuid);
+
+impl Drop for HostStackWatch {
+    fn drop(&mut self) {
+        let mut active = self.0.inner.host_stacks.lock().unwrap();
+        if let Some(count) = active.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(&self.1);
+            }
+        }
+    }
 }
 
 type Observations = BTreeMap<(Uuid, String, String), PendingObservations>;
@@ -191,8 +208,30 @@ impl RealtimeHub {
                 sender,
                 metrics,
                 pending_observations: Default::default(),
+                host_stacks: Default::default(),
             }),
         }
+    }
+
+    pub(super) fn watch_host_stack(&self, id: Uuid) -> HostStackWatch {
+        *self
+            .inner
+            .host_stacks
+            .lock()
+            .unwrap()
+            .entry(id)
+            .or_default() += 1;
+        HostStackWatch(self.clone(), id)
+    }
+
+    pub fn watched_host_stacks(&self) -> Vec<Uuid> {
+        self.inner
+            .host_stacks
+            .lock()
+            .unwrap()
+            .keys()
+            .copied()
+            .collect()
     }
 
     #[must_use]
@@ -641,6 +680,19 @@ impl RealtimeHub {
 #[cfg(test)]
 mod stats_notification_tests {
     use super::*;
+
+    #[test]
+    fn host_checks_are_shared_until_the_last_viewer_leaves() {
+        let hub = RealtimeHub::new(16, Arc::new(Metrics::default()));
+        let id = Uuid::now_v7();
+        let first = hub.watch_host_stack(id);
+        let second = hub.watch_host_stack(id);
+        assert_eq!(hub.watched_host_stacks(), [id]);
+        drop(first);
+        assert_eq!(hub.watched_host_stacks(), [id]);
+        drop(second);
+        assert!(hub.watched_host_stacks().is_empty());
+    }
 
     #[tokio::test]
     async fn observations_batch_and_deduplicate_without_delaying_claims_or_logs() {

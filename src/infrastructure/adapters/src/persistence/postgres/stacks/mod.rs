@@ -38,6 +38,7 @@ use mutations::*;
 
 mod apply;
 mod git_releases;
+mod host;
 
 mod delete;
 

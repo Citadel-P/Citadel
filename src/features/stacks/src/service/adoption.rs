@@ -151,6 +151,10 @@ impl StackService {
         }
         let mut normalized = spec.clone();
         set_import_project(&mut normalized, project_name)?;
+        if matches!(normalized, StackSpec::Host { .. }) {
+            let capture = self.preview_host_spec(platform_id, &normalized).await?;
+            normalized.link_host(capture)?;
+        }
         let spec = &normalized;
         spec.validate()?;
         let claim = self
@@ -171,7 +175,10 @@ impl StackService {
             .materialize_import_source(platform_id, project_name, &name, spec, claim.import_kind)
             .await?;
         let compose_files = source.compose_contents()?;
-        let desired = parse_compose(&compose_files)?;
+        let mut desired = parse_compose(&compose_files)?;
+        if let StackSpec::Host { services, .. } = &normalized {
+            desired.services.retain(|s| services.contains(&s.name));
+        }
         let desired_by_name = desired
             .services
             .iter()
@@ -259,6 +266,15 @@ impl StackService {
         caller.authorize_commands(&input.spec)?;
         set_import_project(&mut input.spec, &input.project_name)?;
         input.spec.validate()?;
+        if matches!(input.spec, StackSpec::Host { .. }) {
+            if !administrator {
+                return Err(StackError::Forbidden);
+            }
+            let capture = self
+                .preview_host_spec(input.platform_id, &input.spec)
+                .await?;
+            input.spec.link_host(capture)?;
+        }
         let claim = self
             .runtime
             .import_claim(
@@ -278,7 +294,10 @@ impl StackService {
             )
             .await?;
         let compose_files = source.compose_contents()?;
-        let desired = parse_compose(&compose_files)?;
+        let mut desired = parse_compose(&compose_files)?;
+        if let StackSpec::Host { services, .. } = &input.spec {
+            desired.services.retain(|s| services.contains(&s.name));
+        }
         if claim.import_kind == crate::StackImportKind::SwarmStack
             && let Some(issue) = analyze_swarm_compatibility(
                 &compose_files,
@@ -337,7 +356,20 @@ impl StackService {
         import_kind: crate::StackImportKind,
     ) -> Result<crate::StackApplySource, StackError> {
         match spec {
+            StackSpec::Host { host, snapshot, .. } => {
+                if import_kind != crate::StackImportKind::ComposeProject {
+                    return Err(validation("Host files require Standalone Docker."));
+                }
+                if let Some(data) = snapshot {
+                    data.source(host)
+                } else {
+                    self.preview_host_spec(platform_id, spec)
+                        .await?
+                        .source(host)
+                }
+            }
             StackSpec::WebEditor { compose_file, .. } => Ok(crate::StackApplySource {
+                host: None,
                 config_volumes: Default::default(),
                 private_environment: false,
                 generated_env_path: None,
@@ -397,4 +429,40 @@ fn set_import_project(spec: &mut StackSpec, project: &str) -> Result<(), StackEr
     }
     *name = Some(project.to_owned());
     Ok(())
+}
+impl StackService {
+    pub(super) async fn preview_host_spec(
+        &self,
+        platform: Uuid,
+        spec: &StackSpec,
+    ) -> Result<crate::host::HostSnapshot, StackError> {
+        let StackSpec::Host {
+            host,
+            common,
+            revision,
+            ..
+        } = spec
+        else {
+            return Err(StackError::Forbidden);
+        };
+        let disk = self
+            .runtime
+            .host_files(
+                platform,
+                crate::host::HostRequest::Read {
+                    preview_path: None,
+                    host: host.clone(),
+                    project: common.project_name.clone().unwrap_or_default(),
+                    approved: None,
+                },
+                &self.shutdown.child_token(),
+            )
+            .await?;
+        if disk.review_revision() != *revision || disk.problem.is_some() {
+            return Err(StackError::Conflict(
+                "Host files changed. Load the Compose project again.".into(),
+            ));
+        }
+        Ok(disk)
+    }
 }

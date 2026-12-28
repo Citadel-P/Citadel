@@ -23,6 +23,8 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Deployment Apply retains the created container ID with startup diagnostics (3) and Created state (3).
     // Deployment Apply field 7 preserves an explicit stop without issuing Docker Start.
     // Stack Apply field 29 carries the optional Registry namespace for rendered image checks.
+    // Host project operations use StackService.HostFiles and Edge 135.
+    // Captured Host selections travel with ordinary Apply in optional field 30.
     let sources = [
         (
             "script_service.proto",
@@ -32,7 +34,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "edge_agent_service.proto",
             include_str!("../proto/edge_agent_service.proto"),
-            "6f38e5a0c73a6afc69f1a0139b3eb5561c1eb133fdfd06db396ba472fd5cc8da",
+            "67017021112995bf0114bdc6b21d1016c44b946a2916069061e22f863c66d5d6",
         ),
         (
             "shared_models.proto",
@@ -57,7 +59,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "stack_service.proto",
             include_str!("../proto/stack_service.proto"),
-            "6719defeb2a74519fe17272a757d7c55f059c4f5debeea6f4219cdf240d3e1b6",
+            "5023ba3f47c2b5e6a146533964ae527a7eecee891305605ccd48f18b52aeba30",
         ),
         (
             "image_service.proto",
@@ -105,6 +107,19 @@ fn stack_apply_registry_namespace_has_a_distinct_optional_wire_field() {
     apply.registry_namespace = Some("org".into());
     let bytes = apply.encode_to_vec();
     assert_eq!(bytes, [0xea, 0x01, 3, b'o', b'r', b'g']);
+    assert_eq!(StackApplyRequest::decode(bytes.as_slice()).unwrap(), apply);
+}
+
+#[test]
+fn host_files_have_separate_command_and_optional_apply_selection() {
+    use citadel_contracts::citadel::{edge::v1::EdgeCommandKind, stacks::v1::StackApplyRequest};
+    use prost::Message;
+    assert_eq!(EdgeCommandKind::StackHostFiles as i32, 135);
+    let mut apply = StackApplyRequest::decode(&[][..]).unwrap();
+    assert_eq!(apply.host_selection_json, None);
+    apply.host_selection_json = Some(b"{}".to_vec());
+    let bytes = apply.encode_to_vec();
+    assert_eq!(bytes, [0xf2, 0x01, 2, b'{', b'}']);
     assert_eq!(StackApplyRequest::decode(bytes.as_slice()).unwrap(), apply);
 }
 

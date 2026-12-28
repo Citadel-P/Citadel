@@ -185,11 +185,54 @@ pub(super) fn prepare_admitted(
             "Stack source exceeds 512 files or 12 MiB",
         ));
     }
+    let host: Option<citadel_stacks::host::HostSelection> = r
+        .host_selection_json
+        .as_deref()
+        .map(serde_json::from_slice)
+        .transpose()
+        .map_err(|_| Status::invalid_argument("Invalid Host selection"))?;
+    if let Some(selection) = &host {
+        let working = if selection.base().is_empty() {
+            "."
+        } else {
+            selection.base()
+        };
+        if swarm
+            || !r.private_environment
+            || r.source_files.is_empty()
+            || r.compose_file_content.is_some()
+            || !r.service_names.is_empty()
+            || selection.target.is_empty()
+            || selection.validate().is_err()
+            || !r
+                .source_compose_file_paths
+                .starts_with(&selection.compose_paths)
+            || r.source_working_directory.as_deref() != Some(working)
+        {
+            return Err(Status::invalid_argument("Invalid captured Host project"));
+        }
+    }
     let mut paths = HashSet::new();
     for f in &r.source_files {
         let path = relative(&f.relative_path)?;
         if !paths.insert(path) {
             return Err(Status::invalid_argument("Duplicate source file path"));
+        }
+    }
+    if let Some(selection) = &host {
+        // Only the implicit .env may be absent. Service env_file inputs are
+        // staged too, but must never become project interpolation sources.
+        let mut project_env = selection.project_env();
+        if selection.env_mode == citadel_stacks::host::HostEnvMode::Default {
+            project_env.retain(|path| paths.contains(Path::new(path)));
+        }
+        if project_env != r.source_env_file_paths
+            || r.source_compose_file_paths
+                .iter()
+                .chain(&project_env)
+                .any(|path| !paths.contains(Path::new(path)))
+        {
+            return Err(Status::invalid_argument("Incomplete captured Host inputs"));
         }
     }
     // Hash the identity to avoid path traversal and sanitized-name collisions.
@@ -204,6 +247,7 @@ pub(super) fn prepare_admitted(
         permit,
         environment: Vec::new(),
         source: StackApplySource {
+            host,
             config_volumes: r.config_volumes.clone().into_iter().collect(),
             private_environment: r.private_environment,
             generated_env_path: r.environment_file_path.clone(),
@@ -543,6 +587,55 @@ mod tests {
             tonic::Code::InvalidArgument
         );
     }
+    #[test]
+    fn host_apply_keeps_private_capture_separate_from_host_paths() {
+        let fixture = Fixture::new();
+        let selection = citadel_stacks::host::HostSelection {
+            directory: "/srv/compose/photos".into(),
+            target: "fixture:1:2".into(),
+            compose_paths: vec!["compose.yaml".into()],
+            ..Default::default()
+        };
+        let mut r = StackApplyRequest {
+            stack_name: "photos".into(),
+            source_files: vec![StackSourceFile {
+                relative_path: "compose.yaml".into(),
+                content: b"services: {}".to_vec(),
+            }],
+            host_selection_json: Some(serde_json::to_vec(&selection).unwrap()),
+            source_compose_file_paths: selection.compose_paths.clone(),
+            source_working_directory: Some(".".into()),
+            ..Default::default()
+        };
+        assert!(prepare(&r, &fixture.0).is_err());
+        r.private_environment = true;
+        let prepared = prepare(&r, &fixture.0).unwrap();
+        assert_eq!(prepared.source.host.as_ref(), Some(&selection));
+        let path = Path::new(&prepared.source.compose_paths[0]).to_path_buf();
+        assert!(path.starts_with(&fixture.0));
+        drop(prepared);
+        assert!(!path.exists());
+        r.source_files.push(StackSourceFile {
+            relative_path: "service.env".into(),
+            content: b"PRIVATE=value".to_vec(),
+        });
+        r.source_env_file_paths.push("service.env".into());
+        assert!(prepare(&r, &fixture.0).is_err());
+        r.source_env_file_paths.clear();
+        r.source_files.push(StackSourceFile {
+            relative_path: ".env".into(),
+            content: b"VAR=ok".to_vec(),
+        });
+        assert!(prepare(&r, &fixture.0).is_err());
+        r.source_env_file_paths.push(".env".into());
+        assert!(prepare(&r, &fixture.0).is_ok());
+        let compose = r.source_files.remove(0);
+        assert!(prepare(&r, &fixture.0).is_err());
+        r.source_files.push(compose);
+        r.source_working_directory = Some(selection.directory);
+        assert!(prepare(&r, &fixture.0).is_err());
+    }
+
     #[test]
     fn staged_sources_preserve_bytes_and_cleanup_on_drop() {
         let fixture = Fixture::new();

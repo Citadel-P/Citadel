@@ -96,10 +96,13 @@ impl PostgresBackupSourcePlanner {
         id: Uuid,
         cancellation: &tokio_util::sync::CancellationToken,
     ) -> Result<BTreeSet<String>, BackupError> {
-        let row = sqlx::query("SELECT r.spec,r.source FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1")
+        let row = sqlx::query("SELECT CASE WHEN s.stacksource='Host' THEN COALESCE(s.lastappliedspec,r.spec) ELSE r.spec END spec,r.source FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1")
             .bind(id).fetch_optional(&self.pool).await.map_err(storage)?.ok_or(BackupError::NotFound)?;
         let mut spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)
             .map_err(storage)?;
+        if let StackSpec::Host { services, .. } = spec {
+            return Ok(services.into_iter().collect());
+        }
         if let StackSpec::Git { commit_sha, .. } = &mut spec {
             let source = row
                 .try_get::<Option<Value>, _>("source")

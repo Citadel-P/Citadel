@@ -1338,6 +1338,36 @@ impl AgentClient {
             .max_encoding_message_size(MAX_GRPC_MESSAGE_BYTES)
     }
 
+    /// A HostFiles request may replace files. Never retry a lost response.
+    pub(crate) async fn host_files(
+        &self,
+        request: citadel_contracts::citadel::stacks::v1::HostFilesRequest,
+        cancel: &CancellationToken,
+    ) -> Result<citadel_contracts::citadel::stacks::v1::HostFilesResponse, citadel_stacks::StackError>
+    {
+        use citadel_stacks::StackError;
+        if self.signer.target.pool || self.signer.target.id.to_string() != request.platform_id {
+            return Err(StackError::Forbidden);
+        }
+        let request = self
+            .signer
+            .sign(
+                request,
+                "/citadel.stacks.v1.StackService/HostFiles",
+                Some(self.operation_timeout),
+            )
+            .map_err(workloads::stack_transport_error)?;
+        let mut client = self.stack_client();
+        tokio::select! {
+            biased;
+            ()=cancel.cancelled()=>Err(StackError::Cancelled),
+            result=tokio::time::timeout(self.operation_timeout,client.host_files(request))=>result
+                .map_err(|_|StackError::Runtime("Host file operation timed out. Refresh the files before retrying.".into()))?
+                .map(tonic::Response::into_inner)
+                .map_err(|_|StackError::Runtime("Host file operation was not confirmed. Refresh the files before retrying.".into()))
+        }
+    }
+
     /// Stack Apply is a mutation and is deliberately dispatched at most once.
     #[allow(clippy::too_many_arguments)]
     pub async fn apply_stack(
@@ -2754,7 +2784,8 @@ pub(crate) fn map_container(value: ContainerMessage) -> RuntimeContainerSummary 
         ports,
         stack: value.stack,
         is_system: value.is_system,
-        system_role: value.system_role,
+        // The Agent encodes an absent system role as an empty StringValue.
+        system_role: value.system_role.filter(|role| !role.is_empty()),
         has_citadel_ownership_labels: value.has_citadel_ownership_labels,
         is_swarm_task: value.is_swarm_task,
     }
@@ -3234,6 +3265,25 @@ mod tests {
             let local = runtime::map_container(raw);
             assert_eq!(local.labels, agent.labels);
             assert_eq!(owner(&agent.labels) == Ok(Some(Owner::Stack(stack))), valid);
+        }
+    }
+
+    #[test]
+    fn agent_inventory_distinguishes_an_absent_role_from_system_containers() {
+        for (is_system, role, expected) in [
+            (false, None, None),
+            (false, Some(""), None),
+            (true, Some(""), None),
+            (true, Some("agent"), Some("agent")),
+            (false, Some("BackupHelper"), Some("BackupHelper")),
+        ] {
+            let mapped = map_container(ContainerMessage {
+                is_system,
+                system_role: role.map(str::to_owned),
+                ..Default::default()
+            });
+            assert_eq!(mapped.is_system, is_system);
+            assert_eq!(mapped.system_role.as_deref(), expected);
         }
     }
 
