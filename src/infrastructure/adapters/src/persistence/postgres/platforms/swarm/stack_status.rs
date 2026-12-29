@@ -16,7 +16,14 @@ pub(crate) async fn reconcile(
     ).bind(snapshot.platform_id).fetch_all(&mut **tx).await?.into_iter().collect();
     // Do not wait for a resource while holding its observation rows.
     // Busy releases are revisited by the next inventory sweep.
-    let rows = sqlx::query("SELECT s.id,s.stacksource,s.stackupdatestate,r.id releaseid,r.status,r.spec,r.source FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE r.platformid=$1 AND s.controlstate='Idle' AND r.status IN ('Unknown','Healthy','Pending','Paused','Degraded','Stopped','TimedOut')
+    let rows = sqlx::query("SELECT s.id,s.stacksource,s.stackupdatestate,r.id releaseid,r.status,r.spec,r.source,
+        s.importreference->>'swarm'='true' AS imported,n.importedservices
+        FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+        LEFT JOIN stackswarmnamespacereservations n ON n.stackid=s.id AND n.platformid=r.platformid
+            AND n.namespace=s.importreference->>'project' AND n.applyingreleaseid IS NULL
+        WHERE r.platformid=$1 AND s.controlstate='Idle'
+        AND (r.status IN ('Unknown','Healthy','Pending','Paused','Degraded','Stopped','TimedOut')
+            OR (s.importreference->>'swarm'='true' AND r.status='Created'))
         AND (s.lastappliedspec IS NOT NULL OR NOT EXISTS (
             SELECT 1 FROM stackswarmnamespacereservations n
             WHERE n.stackid=s.id AND n.platformid=r.platformid AND cardinality(n.importedcontainers)>0
@@ -27,17 +34,37 @@ pub(crate) async fn reconcile(
         let stack_id: Uuid = row.try_get("id")?;
         let release_id: Uuid = row.try_get("releaseid")?;
         let old: String = row.try_get("status")?;
+        // Imported Docker services have no Citadel release labels. Observe only
+        // the reviewed IDs and never recover an ambiguous Apply from import evidence.
+        let imported = row.try_get::<Option<bool>, _>("imported")?.unwrap_or(false)
+            && !matches!(old.as_str(), "Unknown" | "TimedOut");
         let services: Vec<_> = swarm
             .services
             .iter()
             .filter(|service| {
                 owners.get(&service.id) == Some(&stack_id)
-                    && label(service, "com.citadel.managed", "true")
-                    && label(service, "com.citadel.stack-id", &stack_id.to_string())
-                    && label(service, "com.citadel.release-id", &release_id.to_string())
+                    && (imported
+                        || (label(service, "com.citadel.managed", "true")
+                            && label(service, "com.citadel.stack-id", &stack_id.to_string())
+                            && label(service, "com.citadel.release-id", &release_id.to_string())))
             })
             .collect();
-        let Some(next) = next_status(&old, &services, &swarm.tasks) else {
+        let next = if imported {
+            let Some(ids) = row.try_get::<Option<Vec<String>>, _>("importedservices")? else {
+                continue;
+            };
+            let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+            if !ids.is_empty()
+                && ids.len() == services.len()
+                && services.iter().all(|service| ids.contains(&service.id))
+            {
+                citadel_platforms::jobs::imported_stack_status(&services, &swarm.tasks)
+            } else {
+                "Degraded"
+            }
+        } else if let Some(next) = next_status(&old, &services, &swarm.tasks) {
+            next
+        } else {
             continue;
         };
         if next == old {

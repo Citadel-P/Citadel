@@ -292,6 +292,29 @@ pub async fn verify_lifecycle(
         spec["BuildImageBindings"][0]["AppliedImageReference"],
         "old-image"
     );
+    // The same automatic bindings on an adopted workload should still receive
+    // the published image, without scheduling a full or service-only Apply.
+    sqlx::query("UPDATE deployments SET adoptedcontainerid='linked-container' WHERE id=$1")
+        .bind(ids.automatic)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE stacks SET importreference=$2 WHERE id=$1")
+        .bind(ids.stack)
+        .bind(json!({"project":"linked","services":["web","worker"],"swarm":false}))
+        .execute(pool)
+        .await
+        .unwrap();
+    let published = finish_next(builds, project).await;
+    let mut updated = Vec::new();
+    while let Some(claim) = store.claim_next().await.unwrap() {
+        assert_eq!(claim.build_run_id, published);
+        assert!(claim.expected_version.is_some());
+        assert!(!claim.redeploy && claim.service_names.is_empty());
+        updated.push(claim.resource_id);
+        store.complete(&claim, "Image updated").await.unwrap();
+    }
+    assert!(updated.contains(&ids.automatic) && updated.contains(&ids.stack));
     verify_queued_snapshot(pool, builds, other.id).await;
 }
 

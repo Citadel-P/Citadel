@@ -1,5 +1,14 @@
 use super::*;
 use citadel_primitives::AuthorizedResource;
+impl crate::StackDriftContext {
+    pub(super) fn project(&self) -> String {
+        self.import_reference
+            .as_ref()
+            .map(|reference| reference.project.clone())
+            .unwrap_or_else(|| drift_project_name(self.id, &self.name, self.spec.as_ref()))
+    }
+}
+
 impl StackService {
     pub(super) async fn operational_guardrails_enabled(&self) -> Result<bool, StackError> {
         match &self.entitlements {
@@ -49,11 +58,9 @@ impl StackService {
         id: Uuid,
     ) -> Result<StackDriftReport, StackError> {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
-        // Both explicit checks and repairs pass through this read. A running
-        // import has no deployed configuration to reconcile against yet.
-        if !stack.has_applied {
+        if !stack.can_observe_drift() {
             return Err(StackError::Conflict(
-                "Deploy this Stack before checking or repairing drift.".into(),
+                "No verified service list is available for drift detection.".into(),
             ));
         }
         let context = stack.resource.into();
@@ -68,7 +75,7 @@ impl StackService {
         actor: ActorId,
     ) -> Result<StackDriftReport, StackError> {
         let platform_id = stack.platform_id.ok_or(StackError::NotFound)?;
-        let project = drift_project_name(stack.id, &stack.name, stack.spec.as_ref());
+        let project = stack.project();
         let runtime = self
             .runtime
             .runtime_snapshot(
@@ -78,7 +85,8 @@ impl StackService {
                 &self.shutdown.child_token(),
             )
             .await?;
-        if matches!(stack.spec, Some(StackSpec::Git { .. }))
+        if stack.import_reference.is_none()
+            && matches!(stack.spec, Some(StackSpec::Git { .. }))
             && stack.drift_policy.mode != crate::StackDriftMode::Disabled
             && !matches!(
                 stack.status,
@@ -100,6 +108,7 @@ impl StackService {
                 stack.status,
                 &stack.drift_policy,
                 stack.spec.as_ref(),
+                stack.import_reference.as_ref(),
                 &runtime,
             )
         }
@@ -190,6 +199,11 @@ impl StackService {
         }
         if !manual && stack.drift_policy.mode != crate::StackDriftMode::AutoFix {
             return Err(validation("Stack drift auto-fix is not enabled."));
+        }
+        if !stack.has_applied {
+            return Err(StackError::Conflict(
+                "Deploy this Stack before repairing drift.".into(),
+            ));
         }
         let before = self.drift(actor, administrator, id).await?;
         if !before.has_drift {
@@ -436,7 +450,7 @@ pub(super) fn stack_drift_observation(
 }
 
 pub(super) fn event_drift_eligible(stack: &crate::Stack) -> bool {
-    stack.has_applied
+    stack.can_observe_drift()
         && stack.drift_policy.mode != crate::StackDriftMode::Disabled
         && stack.control_state == citadel_primitives::ResourceControlState::Idle
         && matches!(
@@ -504,6 +518,7 @@ pub fn calculate_drift(
         stack.status,
         &stack.drift_policy,
         stack.spec.as_ref(),
+        stack.import_reference.as_ref(),
         runtime,
     )
 }
@@ -514,6 +529,7 @@ fn calculate_spec_drift(
     status: StackReleaseStatus,
     policy: &crate::StackDriftPolicy,
     spec: Option<&StackSpec>,
+    reference: Option<&crate::StackImportReference>,
     runtime: &StackRuntimeSnapshot,
 ) -> Result<StackDriftReport, StackError> {
     let platform_id = platform.ok_or(StackError::NotFound)?;
@@ -531,6 +547,15 @@ fn calculate_spec_drift(
             has_structural_drift: false,
             drifts: Vec::new(),
         });
+    }
+    if let Some(reference) = reference {
+        return Ok(compare_names(
+            id,
+            platform_id,
+            &policy.clone().without_repairs(),
+            runtime,
+            &reference.services.iter().cloned().collect(),
+        ));
     }
     if let Some(StackSpec::Host { services, .. }) = spec {
         return Ok(compare_names(

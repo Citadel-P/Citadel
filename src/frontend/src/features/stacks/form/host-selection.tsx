@@ -67,6 +67,7 @@ function projectName(directory: string, compose?: string) {
 }
 
 type NewProject = { target: string; compose: string; files: StackFileView[] };
+export type HostReview = Pick<HostSelection, 'directory' | 'composePaths'> & { platformId: string; project: string };
 
 type Props = {
   admin: boolean;
@@ -76,6 +77,7 @@ type Props = {
   platformId?: string;
   saved?: HostSelection;
   host: HostSelection;
+  review?: HostReview;
   project?: string | null;
   importing: boolean;
   suggestName: (name: string) => void;
@@ -94,6 +96,7 @@ export function useHostSelection({
   platformId,
   saved,
   host,
+  review,
   project,
   importing,
   suggestName,
@@ -128,7 +131,8 @@ export function useHostSelection({
   }
   const operation = useRef<AbortController>(undefined);
   const picked = useRef<string | undefined>(undefined);
-  const pickKey = (value: HostSelection) => JSON.stringify([discovery, stackId, value.directory, value.composePaths]);
+  const pickKey = (value: Pick<HostSelection, 'directory' | 'composePaths'>) =>
+    JSON.stringify([discovery, stackId, value.directory, value.composePaths]);
   const { savePrivate } = useMutate('hostStackFiles', { meta: { suppressErrorToast: true } });
   const editor = useHostEditor();
   const dirty = useAtomValue(dirtyHostStack);
@@ -201,6 +205,7 @@ export function useHostSelection({
       if (signal.aborted) return;
       if (action !== 'Preview') {
         setProjects(data.projects);
+        setError(data.problem ?? '');
         return;
       }
       setReview(data);
@@ -211,17 +216,21 @@ export function useHostSelection({
       if (!signal.aborted) setBusy(false);
     }
   }
-  // Preview only a deliberate pick, after FormBuilder commits the selection.
-  // Typing and restoring a local draft must never read a file automatically.
+  // Review files is a deliberate pick, like selecting a discovery result.
+  // Delegated access may still be waiting for the configured-directory check.
+  const reviewed = useRef(false);
   const previewPick = useEffectEvent(() => {
     const next = picked.current;
     picked.current = undefined;
-    if (next && next === pickKey(host) && !locked && !linked) void load('Preview');
+    if (locked || linked) return;
+    const initial = !reviewed.current && hintAttempt === 0 && review && review.platformId === platformId;
+    reviewed.current = true;
+    if (next === pickKey(host) || (initial && pickKey(review) === pickKey(host))) void load('Preview');
   });
   useLayoutEffect(() => {
     previewPick();
     return () => operation.current?.abort();
-  }, [scope]);
+  }, [scope, locked]);
   const hints = useEffectEvent((signal: AbortSignal) => {
     if (!platformId || !selectable) return;
     const hintProject = importing && !absolute(host) ? project : undefined;

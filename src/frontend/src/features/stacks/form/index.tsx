@@ -8,7 +8,8 @@ import {
   bindingsTab,
   workloadConfigTab,
 } from '@/components/custom/workload-form-parts';
-import { activitiesTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { GenericActionBarButtons } from '@/components/custom/action-bar';
+import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { ResourceRemovalActions } from '@/components/custom/resource-deletion';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
@@ -106,6 +107,14 @@ import { ServicesTable } from '@/features/swarm-resources/services/table';
 import { ServiceInspect } from '@/features/swarm-resources/services/service-info/inspect';
 import { ServiceTerminal } from '@/features/swarm-services/form/service-terminal';
 
+const groupedStackActions = [
+  StackActions.sync,
+  StackActions.start,
+  StackActions.stop,
+  StackActions.pauseToggle,
+  StackActions.delete,
+];
+
 function StackDeployAction({ resource }: { resource: StackView }) {
   return resource.stackSource === StackSource.Host ? (
     <HostAction key={resource.id + resource.rowVersion} stack={resource} action="Read" />
@@ -123,7 +132,13 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
       Indicator: WorkloadStatus,
       Footer: StackSummary,
       PrimaryAction: StackDeployAction,
-      ActionButtons: resourceActions({ ...StackActions, deployToggle: StackDeployAction }, ['checkUpdates']),
+      ActionButtons: ({ resource }) => (
+        <GenericActionBarButtons
+          resource={resource}
+          standaloneActions={[StackDeployAction]}
+          actions={groupedStackActions}
+        />
+      ),
       Tags: resourceTags('Stack'),
       SecondaryActions: ({ resource }: { resource: StackView }) => (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -832,7 +847,7 @@ const StackDriftPanel = ({ stack }: { stack: StackView }) => {
   const driftEligibleStatus =
     stack.status === StackReleaseStatus.Healthy || stack.status === StackReleaseStatus.Degraded;
   const queryEnabled =
-    stack.hasApplied &&
+    (stack.hasApplied || stack.imported) &&
     !isSwarmStack &&
     !driftDetectionDisabled &&
     driftEligibleStatus &&
@@ -880,13 +895,18 @@ const StackDriftPanel = ({ stack }: { stack: StackView }) => {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {report.hasStructuralDrift && <span className="text-xs">Reapply required</span>}
-          {!report.hasStructuralDrift &&
+          {stack.imported && (
+            <span className="text-xs">Compared with imported services. Deploy to enable repairs.</span>
+          )}
+          {!stack.imported && report.hasStructuralDrift && <span className="text-xs">Reapply required</span>}
+          {!stack.imported &&
+            !report.hasStructuralDrift &&
             actionable &&
             !hasLicenseCapability(LicenseCapability.OperationalGuardrails) && (
               <span className="text-xs">Activate Operational Guardrails to reconcile</span>
             )}
-          {!report.hasStructuralDrift &&
+          {!stack.imported &&
+            !report.hasStructuralDrift &&
             !actionable &&
             report.drifts.some((drift) => drift.$type === 'ExtraContainer') && (
               <span className="text-xs">Extra-container removal requires opt-in in Config</span>

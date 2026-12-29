@@ -5534,6 +5534,12 @@
           },
           "source": {
             "$ref": "#/components/schemas/AdoptionSource"
+          },
+          "trackingImage": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9786,6 +9792,10 @@
       },
       "DeploymentView": {
         "properties": {
+          "adopted": {
+            "description": "The reviewed Docker container is still linked and awaits its first Apply.",
+            "type": "boolean"
+          },
           "autoUpdateState": {
             "oneOf": [
               {
@@ -12608,7 +12618,7 @@
             "type": "array"
           },
           "discoveryConfigured": {
-            "description": "Only returned for Hint. Discovery runs on explicit request.",
+            "description": "Returned for Hint and Discover. Discovery runs on explicit request.",
             "type": [
               "boolean",
               "null"
@@ -12639,6 +12649,12 @@
           },
           "project": {
             "type": "string"
+          },
+          "projectDirectories": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "projects": {
             "items": {
@@ -12686,6 +12702,156 @@
           "saved",
           "uncertain",
           "containers"
+        ],
+        "type": "object"
+      },
+      "HostImportInput": {
+        "additionalProperties": false,
+        "properties": {
+          "composePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory",
+          "composePaths",
+          "project",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "HostImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "platformId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/HostImportInput"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "platformId",
+          "projects"
+        ],
+        "type": "object"
+      },
+      "HostImportReviewView": {
+        "properties": {
+          "containers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previewFingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "services": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "services",
+          "containers",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostImportSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "composePaths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "directory": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory",
+          "composePaths"
+        ],
+        "type": "object"
+      },
+      "HostImportStreamItem": {
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "stackId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "status",
+          "retryable"
         ],
         "type": "object"
       },
@@ -15549,6 +15715,7 @@
       "ManagedSwarmServiceView": {
         "properties": {
           "appliedImageDigest": {
+            "description": "Verified Docker Service digest. For an adoption, this comes from live inventory.",
             "type": [
               "string",
               "null"
@@ -15645,6 +15812,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "isAdopted": {
+            "description": "An existing Docker Service is linked and has yet to receive a full Apply.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -15734,6 +15905,7 @@
           "synchronizationState",
           "controlState",
           "autoUpdateState",
+          "isAdopted",
           "appliedImageDigest",
           "hasPendingDesiredChanges",
           "hasRuntimeDrift",
@@ -29692,6 +29864,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "imported": {
+            "description": "Linked to reviewed Docker resources, awaiting the first successful full Apply.",
+            "type": "boolean"
+          },
+          "importedGitCommit": {
+            "description": "A matching Git revision observed at import. This is not a deployed commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "latestActivityView": {
             "oneOf": [
               {
@@ -29794,6 +29977,7 @@
         },
         "required": [
           "hasApplied",
+          "imported",
           "hasPendingDesiredChanges",
           "probeHealth",
           "id",
@@ -64974,6 +65158,136 @@
         "x-citadel-setup-exempt": false
       }
     },
+    "/api/v1/platforms/{platformId}/host-stack-imports/review": {
+      "post": {
+        "operationId": "reviewHostImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platformId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostImportSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostImportReviewView"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Check a discovered Compose project without returning source contents",
+        "tags": [
+          "Stacks"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
+        "x-citadel-setup-exempt": false
+      }
+    },
     "/api/v1/platforms/{platformId}/swarm": {
       "get": {
         "operationId": "getSwarmOverview",
@@ -80714,6 +81028,128 @@
         ],
         "x-citadel-principal": "actor",
         "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/stacks/import-host": {
+      "post": {
+        "operationId": "importHostStacks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HostImportStreamItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Import selected Host projects and stream independent results",
+        "tags": [
+          "Stacks"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
         "x-citadel-setup-exempt": false
       }
     },

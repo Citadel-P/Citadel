@@ -166,6 +166,7 @@ export function deploymentFields({
   draftPolicy,
   originalPolicy,
   isComposeImport,
+  imported,
   disabled,
   duplicating,
   operationalGuardrailsEnabled,
@@ -173,6 +174,7 @@ export function deploymentFields({
   draftPolicy?: StackInput['driftPolicy'];
   originalPolicy?: StackDriftPolicy | null;
   isComposeImport: boolean;
+  imported?: boolean;
   disabled?: boolean;
   duplicating: boolean;
   operationalGuardrailsEnabled: boolean;
@@ -195,9 +197,10 @@ export function deploymentFields({
       navigation: { icon: GitCompareArrows },
       label: 'Drift Management',
       title: 'Drift Management',
-      description: isComposeImport
-        ? 'Disabled during import. Edit the stack after importing it to configure drift management.'
-        : 'Compare running containers with the Compose file.',
+      description:
+        isComposeImport || imported
+          ? 'Compare containers with the services present at import. Repairs require a successful manual deployment.'
+          : 'Compare running containers with the Compose file.',
       items: [
         defineField<StackInput, 'driftPolicy.mode'>({
           key: 'driftPolicy.mode',
@@ -209,12 +212,12 @@ export function deploymentFields({
             <ItemSelector
               collection={licensedDriftModes}
               value={value ?? currentDriftPolicy.mode}
-              disabled={disabled || duplicating}
+              disabled={disabled || duplicating || isComposeImport}
               onChange={(mode: StackDriftMode) => set((prev) => patchDriftPolicy(prev, getDriftModePreset(mode)))}
             />
           ),
         }),
-        ...driftPolicyFields(currentDriftPolicy, disabled, patchDriftPolicy),
+        ...driftPolicyFields(currentDriftPolicy, disabled || isComposeImport, patchDriftPolicy),
       ],
     }),
     deployCommandGroup('preDeploy', duplicating),

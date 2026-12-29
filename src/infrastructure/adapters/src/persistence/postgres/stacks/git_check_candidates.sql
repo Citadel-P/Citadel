@@ -13,7 +13,8 @@ JOIN gitrepositoryrefs ref ON ref.gitrepositoryid=CASE WHEN pg_input_is_valid(r.
                          AND (translate(lower(r.spec->>'GitRepoId'), '{}-', '') || ':' || (r.spec->>'Branch'))
                              = (replace(ref.gitrepositoryid::text,'-','') || ':' || ref.branch)
 WHERE ($3::uuid IS NULL OR ref.id=$3) AND s.id>$1 AND s.controlstate='Idle' AND p.status='Online'
-  AND s.lastappliedspec IS NOT NULL AND r.status IN ('Healthy','Degraded')
+  AND (s.lastappliedspec IS NOT NULL OR stack_import_git_matches(s.importreference,r.spec))
+  AND r.status IN ('Healthy','Degraded')
   AND r.spec->>'UpdateBehavior' IN ('Notify','StackAutoDeploy','ServiceAutoDeploy')
   AND s.stacksource='Git' AND COALESCE(r.spec->>'CommitSha','')=''
   AND ref.status='Healthy'

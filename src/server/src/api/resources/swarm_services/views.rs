@@ -98,6 +98,9 @@ pub struct ManagedSwarmServiceView {
     pub control_state: ResourceControlState,
     #[schema(value_type = crate::api::resources::schema_models::primitives::AutoUpdateStateSchema)]
     pub auto_update_state: AutoUpdateState,
+    /// An existing Docker Service is linked and has yet to receive a full Apply.
+    pub is_adopted: bool,
+    /// Verified Docker Service digest. For an adoption, this comes from live inventory.
     #[schema(required = true)]
     pub applied_image_digest: Option<String>,
     pub has_pending_desired_changes: bool,
@@ -153,6 +156,7 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
             synchronization_state: value.synchronization_state,
             control_state: value.control_state,
             auto_update_state: value.auto_update_state,
+            is_adopted: value.is_adopted,
             applied_image_digest: value.applied_image_digest,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,

@@ -5,6 +5,7 @@ use uuid::Uuid;
 /// Inputs and optimistic write fence for a single Stack drift observation.
 #[derive(Debug)]
 pub struct StackDriftContext {
+    pub import_reference: Option<super::StackImportReference>,
     pub id: Uuid,
     pub name: String,
     pub drift_policy: super::StackDriftPolicy,
@@ -21,6 +22,16 @@ pub struct StackDriftContext {
     pub previous_fingerprint: Option<String>,
 }
 
+impl StackDriftContext {
+    /// An import captures the observed services, not every optional service in the YAML.
+    pub fn for_observation(mut self) -> Self {
+        if self.import_reference.is_some() {
+            self.drift_policy = self.drift_policy.without_repairs();
+        }
+        self
+    }
+}
+
 impl From<super::Stack> for StackDriftContext {
     fn from(stack: super::Stack) -> Self {
         let previous_fingerprint = stack
@@ -32,6 +43,7 @@ impl From<super::Stack> for StackDriftContext {
             .and_then(|v| v.as_str())
             .map(str::to_owned);
         Self {
+            import_reference: stack.import_reference,
             id: stack.id,
             name: stack.name,
             drift_policy: stack.drift_policy,
@@ -47,6 +59,7 @@ impl From<super::Stack> for StackDriftContext {
             deployed_commit: stack.source.map(|s| s.resolved_commit_sha),
             previous_fingerprint,
         }
+        .for_observation()
     }
 }
 

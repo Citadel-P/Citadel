@@ -32,6 +32,7 @@ pub(super) fn map_deployment(
     let binding_status: Option<String> = row.try_get("binding_status").map_err(storage)?;
     Ok(AuthorizedResource {
         resource: Deployment {
+            adopted_container_id: row.try_get("adoptedcontainerid").map_err(storage)?,
             files_pending,
             binding_status: binding_status.clone(),
             has_pending_desired_changes: binding_status.is_some()

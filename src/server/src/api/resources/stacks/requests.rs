@@ -383,3 +383,52 @@ pub struct StackReleaseFilesRequest {
     pub base_release_id: Option<Uuid>,
     pub path: Option<String>,
 }
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostImportSelection {
+    pub directory: String,
+    pub compose_paths: Vec<String>,
+}
+
+impl From<HostImportSelection> for citadel_stacks::host::HostSelection {
+    fn from(value: HostImportSelection) -> Self {
+        Self {
+            directory: value.directory,
+            compose_paths: value.compose_paths,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostImportInput {
+    pub directory: String,
+    pub compose_paths: Vec<String>,
+    pub project: String,
+    pub revision: String,
+    pub preview_fingerprint: Option<String>,
+}
+
+impl From<HostImportInput> for citadel_stacks::HostImport {
+    fn from(input: HostImportInput) -> Self {
+        Self {
+            host: HostImportSelection {
+                directory: input.directory,
+                compose_paths: input.compose_paths,
+            }
+            .into(),
+            project: input.project,
+            revision: input.revision,
+            preview_fingerprint: input.preview_fingerprint,
+        }
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostImportRequest {
+    pub platform_id: Uuid,
+    pub projects: Vec<HostImportInput>,
+}

@@ -356,7 +356,7 @@ impl PostgresStackRepository {
                 }
             }
             if old_platform != new_platform {
-                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,lastappliedspec=NULL,lastappliedbindings=NULL,mixedfiles=false WHERE id=$1")
+                sqlx::query("UPDATE stacks SET lastappliedcontainers='{}',appliedservicemounts='[]',lastappliedgitcommitsha=NULL,lastappliedfilesetid=NULL,lastappliedspec=NULL,importreference=NULL,lastappliedbindings=NULL,mixedfiles=false WHERE id=$1")
                     .bind(id)
                     .execute(&mut *tx)
                     .await
@@ -642,7 +642,7 @@ impl PostgresStackRepository {
                 }
             } else {
                 use crate::connectors::containers::ownership::{Owner, owner};
-                let rows = sqlx::query("SELECT dockerserviceid,labels FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 ORDER BY dockerserviceid FOR UPDATE")
+                let rows = sqlx::query("SELECT dockerserviceid,labels,desiredtaskcount,runningtaskcount,updatestate,isstale FROM swarmserviceprojections WHERE platformid=$1 AND dockerstacknamespace=$2 ORDER BY dockerserviceid FOR UPDATE")
                     .bind(input.platform_id).bind(&claim.project_name).fetch_all(&mut *tx).await.map_err(storage)?;
                 let ids = rows
                     .iter()
@@ -654,7 +654,16 @@ impl PostgresStackRepository {
                         "The Docker Stack changed while it was being imported.".into(),
                     ));
                 }
+                let mut services = Vec::with_capacity(rows.len());
+                let mut stale = offline;
                 for row in rows {
+                    stale |= row.try_get::<bool, _>("isstale").map_err(storage)?;
+                    services.push(citadel_platforms::RuntimeSwarmService {
+                        desired_task_count: row.try_get("desiredtaskcount").map_err(storage)?,
+                        running_task_count: row.try_get("runningtaskcount").map_err(storage)?,
+                        update_state: row.try_get("updatestate").map_err(storage)?,
+                        ..Default::default()
+                    });
                     let labels =
                         serde_json::from_value(row.try_get::<Value, _>("labels").map_err(storage)?)
                             .map_err(storage)?;
@@ -667,7 +676,16 @@ impl PostgresStackRepository {
                         ));
                     }
                 }
-                StackReleaseStatus::Created
+                if stale || services.is_empty() {
+                    StackReleaseStatus::Degraded
+                } else {
+                    citadel_platforms::jobs::imported_stack_status(
+                        &services.iter().collect::<Vec<_>>(),
+                        &[],
+                    )
+                    .parse()
+                    .map_err(storage)?
+                }
             };
             validate_references(&mut tx, &input.spec).await?;
             lock_name(&mut tx, &input.name).await?;
@@ -689,13 +707,23 @@ impl PostgresStackRepository {
                 }
                 host::save(&mut tx, self.protector.as_deref(), id, actor, selected).await?;
             }
-            sqlx::query("INSERT INTO stacks(id,currentstackreleaseid,name,description,stacksource,stackupdatestate,driftpolicy,createdat,createdbyactorid,controlstate,rowversion) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'Idle',0)")
+            let reference = citadel_stacks::StackImportReference {
+                project: claim.project_name.clone(),
+                services: claim.service_names.clone(),
+                swarm: claim.import_kind == citadel_stacks::StackImportKind::SwarmStack,
+                git: claim.git_source.clone(),
+            };
+            let stored = seal_spec(self.protector.as_deref(), selected.to_storage_value()?)
+                .map_err(storage)?;
+            sqlx::query("INSERT INTO stacks(id,currentstackreleaseid,name,description,stacksource,stackupdatestate,driftpolicy,createdat,createdbyactorid,controlstate,rowversion,importreference)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'Idle',0,$10::jsonb || jsonb_build_object('definition',stack_import_definition($11)))")
                 .bind(id).bind(release_id).bind(&input.name).bind(&input.description)
                 .bind(input.spec.source().as_str()).bind(StackUpdateState::new(&input.spec).to_storage_value()?)
                 .bind(drift_policy.to_storage_value()?).bind(now).bind(actor.value())
+                .bind(sqlx::types::Json(reference)).bind(&stored)
                 .execute(&mut *tx).await.map_err(database_error)?;
             sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,$7,'1',$4,$5,$6)")
-                .bind(release_id).bind(id).bind(input.platform_id).bind(seal_spec(self.protector.as_deref(), selected.to_storage_value()?).map_err(storage)?)
+                .bind(release_id).bind(id).bind(input.platform_id).bind(&stored)
                 .bind(now).bind(actor.value()).bind(status.as_str()).execute(&mut *tx).await.map_err(database_error)?;
             if matches!(selected, StackSpec::Host { .. }) {
                 host::link(&mut tx, id, input.platform_id, selected, false).await?;

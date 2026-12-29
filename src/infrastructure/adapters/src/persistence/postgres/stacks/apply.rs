@@ -91,6 +91,21 @@ impl PostgresStackRepository {
                 ));
             }
             let current_release: Uuid = row.try_get("currentstackreleaseid").map_err(storage)?;
+            // All automated paths, including builds, webhook deliveries and retries,
+            // must leave imported resources untouched until a manual full Apply.
+            if row
+                .try_get::<Option<Value>, _>("importreference")
+                .map_err(storage)?
+                .is_some()
+                && (webhook_job_id.is_some()
+                    || (actor.value() == citadel_identity::SYSTEM_ACTOR_ID
+                        && options.expected_version.is_some()
+                        && options.caller.is_none()))
+            {
+                return Err(StackError::Conflict(
+                    "Deploy this imported Stack before enabling automatic deployment.".into(),
+                ));
+            }
             if let Some(inputs) = options.git_inputs {
                 update_checks::lock_git_inputs(&mut tx, current_release, inputs).await?;
             }
@@ -455,8 +470,8 @@ impl PostgresStackRepository {
                 };
             };
             let last: Option<Value> = row.try_get("lastappliedspec").map_err(storage)?;
-            let update_state = if let Some(source) =
-                source.filter(|source| source.source_type == StackSource::Git)
+            let update_state = if successful
+                && let Some(source) = source.filter(|source| source.source_type == StackSource::Git)
             {
                 let mut state = StackUpdateState::from_storage_value(
                     row.try_get("stackupdatestate").map_err(storage)?,
@@ -466,15 +481,13 @@ impl PostgresStackRepository {
                     source.requested_commit_sha.as_deref(),
                     Utc::now(),
                 );
-                if result.status == StackReleaseStatus::Healthy {
-                    crate::persistence::postgres::alerts::update_resolution::enqueue_stack_git(
-                        &mut tx,
-                        claim.stack_id,
-                        &state,
-                    )
-                    .await
-                    .map_err(storage)?;
-                }
+                crate::persistence::postgres::alerts::update_resolution::enqueue_stack_git(
+                    &mut tx,
+                    claim.stack_id,
+                    &state,
+                )
+                .await
+                .map_err(storage)?;
                 changed.then(|| state.to_storage_value()).transpose()?
             } else {
                 None
@@ -552,7 +565,7 @@ impl PostgresStackRepository {
             }
             if successful {
                 sqlx::query(
-                    "UPDATE stacks SET healthappliedspec=$2,lastappliedspec=$2,lastappliedbindings=applyingbindings,applyingbindings=NULL,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6,lastappliedfilesetid=$7,mixedfiles=false WHERE id=$1",
+                    "UPDATE stacks SET healthappliedspec=$2,lastappliedspec=$2,importreference=NULL,lastappliedbindings=applyingbindings,applyingbindings=NULL,healthappliedplatformid=$3,lastappliedcontainers=COALESCE($4,lastappliedcontainers),appliedservicemounts=COALESCE($5,appliedservicemounts),lastappliedgitcommitsha=$6,lastappliedfilesetid=$7,mixedfiles=false WHERE id=$1",
                 )
                 .bind(claim.stack_id)
                 .bind(&stored_spec)

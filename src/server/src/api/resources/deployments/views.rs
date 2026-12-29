@@ -32,6 +32,10 @@ pub struct DeploymentCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentView {
     pub row_version: i64,
+    /// The reviewed Docker container is still linked and awaits its first Apply.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub adopted: bool,
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
@@ -174,8 +178,10 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
     ) -> Result<Self, Self::Error> {
         let permission = value.effective_permission;
         let value = value.resource;
+        let adopted = value.has_linked_adoption();
         Ok(Self {
             row_version: value.row_version,
+            adopted,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
             published_ports: (!value.published_ports.bindings.is_empty())
@@ -191,7 +197,9 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
             created_by_actor_id: value.audit.created_by_actor_id.value(),
             status: value.status,
             control_state: value.control_state,
-            auto_update_state: value.auto_update_state,
+            auto_update_state: value
+                .auto_update_state
+                .filter(|_| value.adopted_container_id.is_none() || adopted),
             spec: value.spec,
             platform_status: value.platform_status,
             platform_name: value.platform_name,
@@ -355,6 +363,7 @@ mod tests {
     fn api_serialization_omits_null_properties_like_the_dotnet_contract() {
         let view = DeploymentView {
             row_version: 1,
+            adopted: false,
             has_pending_desired_changes: false,
             binding_status: None,
             published_ports: Default::default(),

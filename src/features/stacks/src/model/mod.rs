@@ -24,7 +24,7 @@ pub use drift::{
     StackReconciliationResult, StackReconciliationStatus,
 };
 mod resource;
-pub use resource::{Stack, StackRelease};
+pub use resource::{Stack, StackImportReference, StackRelease};
 
 pub(crate) use spec::{
     merge_json, normalize_description, normalize_name, normalize_tags, validation,

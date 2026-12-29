@@ -1,4 +1,6 @@
 mod host;
+mod host_import;
+pub use host_import::{HostImport, HostImportProgress, HostImportReview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;

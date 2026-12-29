@@ -38,7 +38,8 @@ pub async fn verify(
     };
     let source: StackReleaseSource = serde_json::from_value(json!({"sourceType":"Git","gitRepositoryId":repository,"branch":"main","resolvedCommitSha":applied,"composePaths":["compose.yaml"]})).unwrap();
     let stack = store.create(actor, true, &input).await.unwrap();
-    sqlx::query("UPDATE stackreleases SET source=$2,status='Healthy' WHERE id=$1")
+    sqlx::query("WITH applied AS (UPDATE stackreleases SET source=$2,status='Healthy' WHERE id=$1 RETURNING id,spec)
+        UPDATE stacks SET lastappliedspec=applied.spec FROM applied WHERE currentstackreleaseid=applied.id")
         .bind(stack.current_stack_release_id)
         .bind(source.to_storage_value().unwrap())
         .execute(pool)

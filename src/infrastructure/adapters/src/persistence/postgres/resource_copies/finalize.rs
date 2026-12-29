@@ -148,7 +148,7 @@ async fn create_destination(
                 description: source.description.clone(),
                 stack_source: spec.source(),
                 spec: *spec.clone(),
-                drift_policy: Some(citadel_stacks::StackDriftPolicy::default().for_duplicate()),
+                drift_policy: Some(citadel_stacks::StackDriftPolicy::default().without_repairs()),
                 tag_ids: source.tag_ids.clone(),
                 duplicate_source: Some(citadel_stacks::DuplicateStackSource {
                     id: source.id,
@@ -209,6 +209,7 @@ fn stacks_creation_error(error: citadel_stacks::StackError) -> CopyError {
         | Error::NotFound
         | Error::Forbidden
         | Error::ProjectIdentityChanged
+        | Error::HostImportReviewRequired
         | Error::ProjectInUse
         | Error::ProjectOwnership { .. }
         | Error::Conflict(_)

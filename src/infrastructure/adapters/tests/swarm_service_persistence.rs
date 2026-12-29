@@ -679,6 +679,10 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
         operation(&pool, created.id).await,
         ("Accepted".into(), "Processing".into())
     );
+    // Simulate an interrupted first Apply following an adopted image check.
+    sqlx::query("UPDATE swarmservices SET adopteddesiredspechash=desiredspechash,
+        autoupdatestate_status='UpdateAvailable',autoupdatestate_currentdigest='old',autoupdatestate_remotedigest='new' WHERE id=$1")
+        .bind(created.id).execute(&pool).await.unwrap();
     snapshot.swarm.as_mut().unwrap().services[0].update_state = "Completed".into();
     snapshot.observed_at = chrono::Utc::now();
     inventory.persist(&snapshot).await.unwrap();
@@ -688,6 +692,13 @@ async fn authoritative_swarm_observation_completes_or_fails_operations_once() {
     );
     let applied = store.get_authorized(actor, true, created.id).await.unwrap();
     assert_eq!(applied.binding_status, None);
+    assert_eq!(
+        applied.auto_update_state.status,
+        citadel_primitives::AutoUpdateStatus::Unknown
+    );
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT adopteddesiredspechash IS NULL AND autoupdatestate_currentdigest IS NULL AND autoupdatestate_remotedigest IS NULL FROM swarmservices WHERE id=$1"
+    ).bind(created.id).fetch_one(&pool).await.unwrap());
     assert!(sqlx::query_scalar::<_, bool>(
         "SELECT applyingbindings IS NULL AND lastappliedbindings ? 'app_name' FROM swarmservices WHERE id=$1"
     ).bind(created.id).fetch_one(&pool).await.unwrap());

@@ -2,15 +2,18 @@ use super::*;
 use citadel_platforms::SwarmInventoryPort;
 use citadel_primitives::ActorId;
 use citadel_stacks::{
-    StackRegistryObservation, StackSpec, StackUpdateCheck, StackUpdateScanner, StackUpdateState,
-    build_stack_image_checks, evaluate_manual_stack_updates, stack_git_change, state_key,
+    ManualStackImageCheck, StackRegistryObservation, StackSpec, StackUpdateCheck,
+    StackUpdateScanner, StackUpdateState, evaluate_manual_stack_updates, stack_git_change,
+    state_key,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
-use super::image_inventory::{BatchObservations, StackImageInventory};
+use super::image_inventory::{BatchObservations, StackImageInventory, changed_members};
+use crate::connectors::containers::ownership::{Owner, owner};
+use crate::persistence::postgres::stacks::runtime_inventory::{ProjectEvidence, project_evidence};
 
 pub struct StackUpdateRuntime {
     batch: Option<BatchObservations>,
@@ -50,6 +53,14 @@ impl StackUpdateScanner for StackUpdateRuntime {
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
+            if matches!(stack.spec, Some(StackSpec::Git { .. }))
+                && stack
+                    .import_reference
+                    .as_ref()
+                    .is_some_and(|reference| reference.git.is_none())
+            {
+                return Err(StackError::Conflict("The imported Git revision is unavailable. Deploy the Stack before checking for updates.".into()));
+            }
             let mut checked = stack.clone();
             let mut git_association = None;
             if let Some(StackSpec::Git {
@@ -66,7 +77,7 @@ impl StackUpdateScanner for StackUpdateRuntime {
                 checked.stack_update_state = self.scan_mode(stack, false, cancel).await?.state;
             }
             let mut result = if checked.spec.as_ref().is_some_and(|spec| {
-                matches!(spec, StackSpec::WebEditor { .. }) || spec.common().registry_id.is_some()
+                !matches!(spec, StackSpec::Git { .. }) || spec.common().registry_id.is_some()
             }) {
                 self.scan_images(&checked, false, cancel).await?
             } else if matches!(&stack.spec, Some(StackSpec::Git { commit_sha, .. }) if commit_sha.as_deref().is_some_and(|sha| !sha.trim().is_empty()))
@@ -232,23 +243,55 @@ impl StackUpdateRuntime {
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
             let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
-            let mut checks = stack_image_checks(&self.git, stack, scheduled, cancel).await?;
-            if checks.is_empty() {
-                return Ok(evaluate_manual_stack_updates(
+            if spec.common().registry_id.is_none_or(|id| id.is_nil()) {
+                return Err(StackError::Validation(
+                    "The Stack has no Registry configured.".into(),
+                ));
+            }
+            let files =
+                applied_compose_files(Some(&self.git), spec, stack.source.as_ref(), cancel).await?;
+            let reference = stack.import_reference.as_ref();
+            let needs_references =
+                reference.is_some() || files.iter().any(|file| file.contains('$'));
+            let make_checks = |images: Option<&BTreeMap<String, String>>| {
+                if let (Some(reviewed), Some(images)) = (reference, images)
+                    && (reviewed.services.len() != images.len()
+                        || !reviewed
+                            .services
+                            .iter()
+                            .all(|name| images.contains_key(name)))
+                {
+                    return Err(changed_members());
+                }
+                let checks = ManualStackImageCheck::for_runtime(stack, scheduled, &files, images)?;
+                if checks.len() > 256 {
+                    return Err(StackError::Validation(
+                        "Too many Stack images to check in one operation.".into(),
+                    ));
+                }
+                Ok(checks)
+            };
+            let no_images = || {
+                evaluate_manual_stack_updates(
                     &stack.stack_update_state,
-                    &checks,
+                    &[],
                     &BTreeMap::new(),
                     None,
                     None,
                 )
                 .state
-                .into());
-            }
-            if checks.len() > 256 {
-                return Err(StackError::Validation(
-                    "Too many Stack images to check in one operation.".into(),
-                ));
-            }
+                .into()
+            };
+            let mut checks = if needs_references {
+                Vec::new()
+            } else {
+                // Pinned or Build-only Stacks need neither Docker nor a warm digest cache.
+                let checks = make_checks(None)?;
+                if checks.is_empty() {
+                    return Ok(no_images());
+                }
+                checks
+            };
             use crate::persistence::postgres::registries::pull_configuration;
             if scheduled && !self.runtime.image_cache.wait_ready(cancel).await {
                 return Err(StackError::Cancelled);
@@ -263,13 +306,21 @@ impl StackUpdateRuntime {
                 Some(self.runtime.agent_for(&target, cancel).await?)
             };
             let owned_id = stack.id.to_string();
-            let project =
-                spec.common().project_name.clone().unwrap_or_else(|| {
-                    citadel_stacks::normalize_project_name(&stack.name, stack.id)
-                });
+            let project = reference
+                .map(|r| r.project.clone())
+                .or_else(|| spec.common().project_name.clone())
+                .unwrap_or_else(|| citadel_stacks::normalize_project_name(&stack.name, stack.id));
+            let evidence = if reference.is_some() {
+                Some(project_evidence(&self.runtime.pool, stack.id, target.id, &project).await?)
+            } else {
+                None
+            };
             let mut swarm_service_ids = BTreeMap::new();
             let mut deployed_image_ids = BTreeMap::new();
-            let swarm = if stack.platform_type == citadel_platforms::PlatformKind::DockerSwarm {
+            // An imported Compose project on a manager stays on Docker until conversion.
+            let swarm = if stack.platform_type == citadel_platforms::PlatformKind::DockerSwarm
+                && reference.is_none_or(|r| r.swarm)
+            {
                 Some(match &self.batch {
                     Some(batch) => batch.swarm(&target, peer.as_ref())?,
                     None => Default::default(),
@@ -298,14 +349,22 @@ impl StackUpdateRuntime {
                     })
                     .await
                     .map_err(runtime_failure)?;
+                let services = services
+                    .get(&project)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                if needs_references {
+                    let images = swarm_references(stack.id, &project, services, evidence.as_ref())?;
+                    checks = make_checks(Some(&images))?;
+                }
                 let deployed = swarm_deployed_digests(
-                    stack.id,
+                    evidence
+                        .as_ref()
+                        .and_then(|e| e.former_owner)
+                        .unwrap_or(stack.id),
                     &project,
                     &checks,
-                    services
-                        .get(&project)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default(),
+                    services,
                 )?;
                 deployed
                     .into_iter()
@@ -324,19 +383,34 @@ impl StackUpdateRuntime {
                     cancel,
                 )
                 .await?;
+                let mut images = if needs_references {
+                    let images =
+                        inventory.verified_images(stack.id, &project, evidence.as_ref())?;
+                    checks = make_checks(Some(&images.references))?;
+                    images
+                } else {
+                    Default::default()
+                };
                 let mut deployed = BTreeMap::new();
                 for check in &checks {
                     let mut digests = BTreeSet::new();
-                    let mut image_ids = BTreeSet::new();
-                    for id in inventory.service_images(&owned_id, &project, &check.service_name) {
-                        if !image_ids.insert(id.clone()) {
-                            continue;
-                        }
-                        if image_ids.len() > 16 {
-                            return Err(StackError::Conflict(
-                                "Too many deployed image variants to compare.".into(),
-                            ));
-                        }
+                    let image_ids = if check.from_inventory {
+                        images
+                            .ids
+                            .remove(&check.service_name)
+                            .ok_or_else(changed_members)?
+                    } else {
+                        inventory
+                            .service_images(&owned_id, &project, &check.service_name)
+                            .cloned()
+                            .collect()
+                    };
+                    if image_ids.len() > 16 {
+                        return Err(StackError::Conflict(
+                            "Too many deployed image variants to compare.".into(),
+                        ));
+                    }
+                    for id in &image_ids {
                         let repo_digests = inventory.images.get(id).ok_or_else(|| {
                             StackError::Conflict(format!(
                                 "The deployed image for service '{}' is unavailable.",
@@ -382,7 +456,7 @@ impl StackUpdateRuntime {
                 deployed
             };
             let verify_platform = || async {
-                if self.batch.is_some() {
+                if self.batch.is_some() || reference.is_some() {
                     let current = self.runtime.platform(target.id).await?;
                     if current.connector != target.connector
                         || current.address != target.address
@@ -399,6 +473,9 @@ impl StackUpdateRuntime {
             // Take the revision snapshot after inventory I/O. A warm check with
             // equal digests does no further I/O between this fence and evaluation.
             verify_platform().await?;
+            if checks.is_empty() {
+                return Ok(no_images());
+            }
             let selected = checks[0].key.registry_id;
             let scope = pull_configuration::load_scope(&self.runtime.pool, selected)
                 .await
@@ -410,29 +487,53 @@ impl StackUpdateRuntime {
             for check in &mut checks {
                 check.resolve_registry(&scope)?;
             }
+            let (StackUpdateState::Git {
+                recreate_stack_on_new_image_state,
+                ..
+            }
+            | StackUpdateState::WebEditor {
+                recreate_stack_on_new_image_state,
+            }) = &stack.stack_update_state;
+            let prior = &recreate_stack_on_new_image_state.auto_update_states;
             let mut inspected = !scheduled;
+            let mut refreshed = Vec::new();
             let mut remote = BTreeMap::new();
             for check in &checks {
                 if !remote.contains_key(&check.key) {
                     let reference = check.lookup_reference();
-                    let observation = if scheduled {
-                        let revision = if check.key.registry_id.is_nil() {
-                            "anonymous"
-                        } else {
-                            &scope.revision
-                        };
-                        let entry = self
-                            .runtime
-                            .image_cache
-                            .get_revision(target.id, check.key.registry_id, &reference, revision)
-                            .ok_or_else(|| {
-                                StackError::Conflict(
-                                    "No recent registry observation is available.".into(),
-                                )
-                            })?;
-                        // Reusing a cached tag does not make it a new registry observation.
-                        (entry.digest, entry.checked_at)
+                    let registry = check.key.registry_id;
+                    let revision = if registry.is_nil() {
+                        "anonymous"
                     } else {
+                        &scope.revision
+                    };
+                    let cached = scheduled
+                        .then(|| {
+                            self.runtime
+                                .image_cache
+                                .get_revision(target.id, registry, &reference, revision)
+                        })
+                        .flatten();
+                    // Static prefetch cannot see interpolated or imported tags.
+                    // Share observations across Stacks but don't keep reusing
+                    // the same result from the previous scheduled pass.
+                    let cached = cached.filter(|entry| {
+                        !check.from_inventory
+                            || !prior.iter().any(|image| {
+                                image.service_name == check.service_name
+                                    && image.image_name == check.image_name
+                                    && image.last_checked_at >= entry.checked_at
+                            })
+                    });
+                    let observation = if let Some(entry) = cached {
+                        (entry.digest, entry.checked_at)
+                    } else if scheduled && !check.from_inventory {
+                        return Err(StackError::Conflict(
+                            "No recent registry observation is available.".into(),
+                        ));
+                    } else {
+                        inspected = true;
+                        let started = chrono::Utc::now();
                         let entry = crate::connectors::registries::digest::inspect(
                             &self.runtime.pool,
                             self.runtime.credentials.as_deref(),
@@ -444,11 +545,21 @@ impl StackUpdateRuntime {
                         )
                         .await
                         .map_err(|_| {
+                            if scheduled {
+                                self.runtime.image_cache.failed(target.id,registry,&reference,revision,started);
+                            }
                             StackError::Runtime(
-                            "Registry update check failed. Verify connectivity and credentials."
-                                .into(),
-                        )
+                                "Registry update check failed. Verify connectivity and credentials.".into(),
+                            )
                         })?;
+                        if entry.revision != revision {
+                            return Err(StackError::Conflict(
+                                "Registry configuration changed during the check.".into(),
+                            ));
+                        }
+                        if scheduled {
+                            refreshed.push((registry, reference, entry.clone()));
+                        }
                         (entry.digest, entry.checked_at)
                     };
                     remote.insert(check.key.clone(), observation);
@@ -461,14 +572,6 @@ impl StackUpdateRuntime {
                 cache: self.runtime.image_cache.clone(),
             };
             let platform = stack.platform_id.ok_or(StackError::NotFound)?;
-            let (StackUpdateState::Git {
-                recreate_stack_on_new_image_state,
-                ..
-            }
-            | StackUpdateState::WebEditor {
-                recreate_stack_on_new_image_state,
-            }) = &stack.stack_update_state;
-            let prior = &recreate_stack_on_new_image_state.auto_update_states;
             let mut content_changes = BTreeMap::new();
             for check in &checks {
                 let key = state_key(&check.service_name, &check.image_name);
@@ -559,6 +662,16 @@ impl StackUpdateRuntime {
                     "Registry configuration changed during the check.".into(),
                 ));
             }
+            for (registry, reference, entry) in refreshed {
+                self.runtime.image_cache.set_revision(
+                    target.id,
+                    registry,
+                    entry.revision,
+                    &reference,
+                    entry.digest,
+                    entry.checked_at,
+                );
+            }
             let oldest_checked_at = remote.values().map(|(_, at)| *at).min().ok_or_else(|| {
                 StackError::Conflict("No registry observation is available.".into())
             })?;
@@ -606,35 +719,7 @@ async fn deployed_content_digest(
         "The deployed image has no comparable repository or manifest digest. Image update status cannot be determined.".into(),
     ))
 }
-/// Reads only the applied revision from the local Git cache. This never synchronizes a branch.
-pub(crate) async fn stack_image_checks(
-    git: &citadel_git::GitRepositoryExecutionService,
-    stack: &citadel_stacks::Stack,
-    scheduled: bool,
-    cancel: &CancellationToken,
-) -> Result<Vec<citadel_stacks::ManualStackImageCheck>, StackError> {
-    let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
-    let (StackSpec::Host {
-        update_behavior, ..
-    }
-    | StackSpec::Git {
-        update_behavior, ..
-    }
-    | StackSpec::WebEditor {
-        update_behavior, ..
-    }) = spec;
-    if scheduled && *update_behavior == citadel_stacks::StackUpdateBehavior::Disabled {
-        return Ok(Vec::new());
-    }
-    if spec.common().registry_id.is_none_or(|id| id.is_nil()) {
-        return Err(StackError::Validation(
-            "The Stack has no Registry configured.".into(),
-        ));
-    }
-    let files = applied_compose_files(Some(git), spec, stack.source.as_ref(), cancel).await?;
-    build_stack_image_checks(stack, scheduled, &files)
-}
-
+/// Reads a fixed revision from the local cache, never a branch head.
 pub(crate) async fn applied_compose_files(
     git: Option<&citadel_git::GitRepositoryExecutionService>,
     spec: &StackSpec,
@@ -721,6 +806,59 @@ fn repository(reference: &str) -> String {
         .strip_prefix("library/")
         .unwrap_or(reference)
         .to_ascii_lowercase()
+}
+
+fn swarm_references(
+    stack: Uuid,
+    project: &str,
+    services: &[citadel_platforms::RuntimeSwarmService],
+    evidence: Option<&ProjectEvidence>,
+) -> Result<BTreeMap<String, String>, StackError> {
+    use citadel_swarm_services::SwarmServiceOwnership::{CitadelStack, DockerStackExternal};
+    let mut expected = evidence.map(|e| e.services.iter().collect::<BTreeSet<_>>());
+    if let Some(ids) = &expected
+        && (ids.is_empty() || services.len() != ids.len())
+    {
+        return Err(changed_members());
+    }
+    let mut images = BTreeMap::new();
+    let prefix = format!("{project}_");
+    for service in services {
+        if let (Some(evidence), Some(expected)) = (evidence, &mut expected) {
+            if !expected.remove(&service.id)
+                || !matches!(service.ownership, DockerStackExternal | CitadelStack)
+                || !owner(&service.labels)
+                    .is_ok_and(|value| value == evidence.former_owner.map(Owner::Stack))
+            {
+                return Err(changed_members());
+            }
+        } else if service.ownership != CitadelStack || service.stack_id != Some(stack) {
+            continue;
+        }
+        let name = service
+            .name
+            .strip_prefix(&prefix)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(changed_members)?;
+        // Swarm resolves tags to tag@digest. A digest without a retained tag
+        // must never turn into an implicit :latest check.
+        let image = service
+            .image
+            .split_once('@')
+            .filter(|(reference, _)| {
+                reference
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|last| last.contains(':'))
+            })
+            .map_or(service.image.as_str(), |(reference, _)| reference);
+        if service.stack_namespace.as_deref() != Some(project)
+            || images.insert(name.to_owned(), image.to_owned()).is_some()
+        {
+            return Err(changed_members());
+        }
+    }
+    Ok(images)
 }
 
 fn swarm_deployed_digests(
@@ -887,6 +1025,7 @@ mod tests {
         ManualStackImageCheck {
             service_name: "web".into(),
             image_name: "nginx:alpine".into(),
+            from_inventory: false,
             key: StackImageKey {
                 registry_id: Uuid::nil(),
                 repository: "nginx".into(),
@@ -903,6 +1042,59 @@ mod tests {
             ..Default::default()
         }
     }
+    #[tokio::test]
+    async fn missing_git_revision_cannot_substitute_the_current_branch_for_imported_images() {
+        let spec: StackSpec = serde_json::from_value(serde_json::json!({
+            "$type":"Git", "gitRepoId":Uuid::now_v7(), "branch":"main",
+            "composePaths":["compose.yml"],"updateBehavior":"Notify"
+        }))
+        .unwrap();
+        assert!(matches!(
+            applied_compose_files(None, &spec, None, &CancellationToken::new()).await,
+            Err(StackError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn imported_swarm_tags_require_verified_ids_namespace_and_owner() {
+        let former = Uuid::now_v7();
+        let stack = Uuid::now_v7();
+        let mut web = service(former);
+        web.labels
+            .insert("com.citadel.managed".into(), "true".into());
+        web.labels
+            .insert("com.docker.stack.namespace".into(), "demo".into());
+        web.id = "one".into();
+        let mut web = web.normalize_ownership();
+        let evidence = ProjectEvidence {
+            services: vec!["one".into()],
+            former_owner: Some(former),
+            ..Default::default()
+        };
+        let observed = |service: &RuntimeSwarmService| {
+            swarm_references(
+                stack,
+                "demo",
+                std::slice::from_ref(service),
+                Some(&evidence),
+            )
+        };
+        assert_eq!(
+            observed(&web).unwrap()["web"],
+            "docker.io/library/nginx:alpine"
+        );
+        web.image = format!("registry.test:5000/web@sha256:{}", "a".repeat(64));
+        assert_eq!(observed(&web).unwrap()["web"], web.image);
+        web.id = "two".into();
+        assert!(observed(&web).is_err());
+        web.id = "one".into();
+        web.stack_namespace = Some("other".into());
+        assert!(observed(&web).is_err());
+        web.labels
+            .insert("com.citadel.stack-id".into(), Uuid::now_v7().to_string());
+        assert!(observed(&web.normalize_ownership()).is_err());
+    }
+
     #[test]
     fn swarm_digest_comes_from_manager_service_even_without_local_tasks() {
         let owner = Uuid::now_v7();

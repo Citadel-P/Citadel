@@ -153,6 +153,8 @@ services, networks, and volumes remain a coherent unit.
 For [Host files](../resources/stacks/host-files.md), you can start on
 **Add Stack**. Load the Compose file, choose **Import Stack** and confirm
 with the Compose project name, even if the Stack display name differs.
+To [import several projects at once](../resources/stacks/host-files.md#import-several-projects)
+from configured directories on a Linux Standalone host, choose **Stacks → Import from host**.
 
 From a Compose container or unmanaged project group:
 
@@ -213,7 +215,7 @@ the original Docker value is never sent to the browser.
 
 Confirming adoption creates the Citadel Service and links it to the exact Docker
 Service ID. It does not update, relabel, restart, or recreate the Docker Service.
-The first later **Deploy** updates that same Service and establishes Citadel's
+The first **Apply** updates that same Service and establishes Citadel's
 normal ownership labels.
 
 Citadel does not offer **Adopt Service** for stale inventory, Services already
@@ -251,26 +253,40 @@ not match it.
 
 ## Safe Initial Settings
 
-Import drafts default to no automatic runtime changes:
+An imported workload can be **Healthy** before Citadel has deployed it.
+**Deploy** stays available. A new import alone does not prompt you to deploy.
+If you create a Stack from files without linking running or stopped containers,
+it still needs its first deployment.
 
-- image update behavior is disabled
-- Stack drift monitoring and automatic correction are disabled
-- Stack webhooks are disabled
-- imported Stacks do not destroy the project before the first deployment
-- Citadel does not deploy automatically
+You can monitor these workloads before deploying them.
 
-You can enable update and webhook behavior while reviewing the import or later.
-You can configure Stack drift monitoring after import. Scheduled Stack update
-checks and drift monitoring start only after the first successful full
-deployment, even if the imported containers already show **Healthy**.
+- **Standalone Deployment** — Select **External**, the original image tag and a
+  registry you can read. Citadel checks the image on the linked container.
+  A temporary registry outage leaves the last verified image in place.
+- **Swarm Service** — Use **Track tag** when Docker reports a tag and digest.
+  Citadel checks the digest on the adopted Service while its identity and
+  runtime configuration still match. **Scale** and **Restart tasks** require
+  the ownership labels added by the first successful deployment.
+- **Stack** — Select a registry to check tagged images. Citadel verifies the
+  imported containers or services and uses their actual image tags, including
+  tags supplied by Compose variables. For Git, Citadel compares the branch
+  with the revision reviewed at import. Older imports without a matching
+  revision need a successful deployment to establish one.
+
+Choose **Check for updates** for a manual check or **Notify only** for scheduled
+checks. A digest alone cannot identify a tag to track. On Docker Standalone,
+Stack drift detection starts in **Detect only** and compares the services
+present at import with the current containers.
 
 ## The first Deploy or Redeploy
 
-You can see the running workload as soon as adoption finishes. Some update
-checks need a first deployment through Citadel. For example, Citadel records
-the image digest to [check for image updates](/resources/deployments#auto-update)
-and the deployed commit to [track changes on a Git branch](/resources/stacks/git#update-policy).
-Restarting a container in Docker does not record either value in Citadel.
+Automatic deployments and Stack drift repair require a successful first
+deployment through Citadel. This includes deployments triggered by webhooks
+and builds. You can start the first deployment from the dashboard or the API.
+
+For Stacks, the first deployment must cover the entire Stack. Citadel then
+uses the deployed configuration for future checks. Importing a Stack alone
+creates no deployed release or rollback target.
 
 The first **Redeploy** of an adopted Deployment may recreate its
 container from the saved Deployment definition.

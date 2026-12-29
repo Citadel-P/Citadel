@@ -2,6 +2,12 @@ use super::*;
 
 pub(super) fn context(row: PgRow) -> Result<citadel_stacks::StackDriftContext, StackError> {
     Ok(citadel_stacks::StackDriftContext {
+        import_reference: row
+            .try_get::<Option<sqlx::types::Json<citadel_stacks::StackImportReference>>, _>(
+                "importreference",
+            )
+            .map_err(storage)?
+            .map(|value| value.0),
         id: row.try_get("id").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
         drift_policy: StackDriftPolicy::from_storage_value(
@@ -30,12 +36,15 @@ pub(super) fn context(row: PgRow) -> Result<citadel_stacks::StackDriftContext, S
         )
         .map_err(storage)?,
         platform_id: Some(row.try_get("platformid").map_err(storage)?),
-        spec: Some(StackSpec::from_storage_value(
-            row.try_get("spec").map_err(storage)?,
-        )?),
+        spec: row
+            .try_get::<Option<Value>, _>("spec")
+            .map_err(storage)?
+            .map(StackSpec::from_storage_value)
+            .transpose()?,
         deployed_commit: row.try_get("deployed_commit").map_err(storage)?,
         previous_fingerprint: row.try_get("previous_fingerprint").map_err(storage)?,
-    })
+    }
+    .for_observation())
 }
 
 pub(super) async fn record(

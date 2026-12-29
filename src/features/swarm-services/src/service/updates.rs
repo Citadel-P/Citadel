@@ -101,7 +101,7 @@ pub fn checkable_image(service: &crate::SwarmService) -> Result<(Uuid, &str), Sw
         .is_none_or(|value| value.trim().is_empty())
     {
         return Err(SwarmServiceError::Conflict(
-            "The Service has no applied image digest to compare.".into(),
+            "The Service has no verified image digest for this tag.".into(),
         ));
     }
     Ok((*registry_id, image_tag))
@@ -194,7 +194,9 @@ impl SwarmServiceService {
         if checked.auto_update_state.status != AutoUpdateStatus::UpdateAvailable {
             return Ok(ServiceUpdateOutcome::Noop("Service image is up to date."));
         }
-        if checked.spec.update_behavior == UpdateBehavior::Notify {
+        // A Docker observation can support notifications, never an automatic
+        // first Apply. This also covers queued and webhook-triggered checks.
+        if checked.is_adopted || checked.spec.update_behavior == UpdateBehavior::Notify {
             return Ok(ServiceUpdateOutcome::UpdateAvailable);
         }
         let Some(entitlements) = &self.entitlements else {
@@ -344,7 +346,9 @@ impl SwarmServiceService {
                 other => other,
             })?;
             let checked = service.store.get_authorized(actor, administrator, id).await?;
-            if checked.row_version != version {
+            if checked.row_version != version
+                || (snapshot.is_adopted && checked.applied_image_digest != snapshot.applied_image_digest)
+            {
                 return Err(SwarmServiceError::Conflict("The Service changed after the update check.".into()));
             }
             Ok((checked, observation))

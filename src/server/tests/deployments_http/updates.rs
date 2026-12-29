@@ -14,6 +14,113 @@ pub(super) async fn verify_automatic_apply(
     digests: &Digests,
 ) {
     let store = PostgresDeploymentRepository::new(pool.clone());
+    // Simulate an existing adoption without an applied digest. Even with both
+    // entitlements enabled an available update must never trigger first Apply.
+    sqlx::query(
+        "UPDATE deployments SET adoptedcontainerid='docker-adopted',adoptedname=name,
+        lastappliedspec=jsonb_set(spec,'{Image}','{\"$type\":\"Local\",\"ImageId\":\"image-adopted\"}'::jsonb),
+        spec=jsonb_set(spec #- '{Image,ResolvedDigest}','{UpdateBehavior}','\"AutoDeploy\"'::jsonb)
+        WHERE id=$1",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO containers(id,deploymentid,dockercontainerid,dockerimageid,name,platformid,created,updated,state,ports)
+        SELECT $2,id,adoptedcontainerid,'image-adopted',name,platformid,1,1,'Running','{}' FROM deployments WHERE id=$1")
+        .bind(id).bind(Uuid::now_v7()).execute(pool).await.unwrap();
+    applied.store(false, Ordering::Release);
+    service
+        .run_scheduled_update_checks(&CancellationToken::new(), |id| {
+            panic!("adopted check failed for {id}")
+        })
+        .await
+        .unwrap();
+    let adopted = store
+        .get_authorized(admin.actor_id, true, id)
+        .await
+        .unwrap();
+    let state = adopted.auto_update_state.as_ref().unwrap();
+    assert_eq!(
+        state.status,
+        citadel_primitives::AutoUpdateStatus::UpdateAvailable
+    );
+    assert_eq!(
+        state.current_digest,
+        Some(format!("sha256:{}", "a".repeat(64)))
+    );
+    assert!(matches!(
+        adopted.spec.image,
+        DeploymentImageInfo::External {
+            resolved_digest: None,
+            ..
+        }
+    ));
+    assert!(!applied.load(Ordering::Acquire));
+    assert!(!adopted.has_pending_desired_changes);
+    digests.mode.store(2, Ordering::Relaxed);
+    assert!(
+        service
+            .check_updates(admin.actor_id, true, id, &CancellationToken::new())
+            .await
+            .is_err()
+    );
+    let after_outage = store
+        .get_authorized(admin.actor_id, true, id)
+        .await
+        .unwrap();
+    let failed = after_outage.auto_update_state.as_ref().unwrap();
+    assert_eq!(failed.status, citadel_primitives::AutoUpdateStatus::Failed);
+    assert_eq!(failed.current_digest, state.current_digest);
+    assert!(!after_outage.has_pending_desired_changes);
+    digests.mode.store(1, Ordering::Relaxed);
+    let lease = store
+        .begin_update_check(admin.actor_id, true, &after_outage)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM containers WHERE deploymentid=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.complete_update_check(&lease, Some(state)).await,
+        Err(DeploymentError::Conflict(_))
+    ));
+    assert!(
+        !store
+            .scheduled_update_candidates(Uuid::nil(), 25)
+            .await
+            .unwrap()
+            .contains(&id)
+    );
+    // Completing a manually requested Apply in recovery may have no digest.
+    // The old image's check must not describe a replacement container.
+    let claim = store.claim_apply(admin.actor_id, true, id).await.unwrap();
+    let replacement = RuntimeDeploymentResult {
+        docker_container_id: "docker-recovered".into(),
+        docker_image_id: "image-recovered".into(),
+        state: RuntimeContainerState::Running,
+        start_error: None,
+    };
+    store
+        .complete_apply(admin.actor_id, &claim, &replacement, None, &[])
+        .await
+        .unwrap();
+    let recovered = store
+        .get_authorized(admin.actor_id, true, id)
+        .await
+        .unwrap();
+    assert!(recovered.adopted_container_id.is_none());
+    let state = recovered.auto_update_state.as_ref().unwrap();
+    assert_eq!(state.status, citadel_primitives::AutoUpdateStatus::Unknown);
+    assert!(state.current_digest.is_none() && state.remote_digest.is_none());
+    assert!(state.last_error.is_none());
+    sqlx::query("DELETE FROM containers WHERE deploymentid=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE deployments SET spec=jsonb_set(jsonb_set(spec::jsonb,'{UpdateBehavior}','\"AutoDeploy\"'::jsonb),'{Image,ResolvedDigest}',to_jsonb($2::text))::json WHERE id=$1")
         .bind(id).bind(format!("sha256:{}", "a".repeat(64))).execute(pool).await.unwrap();
     applied.store(false, Ordering::Release);

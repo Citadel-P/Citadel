@@ -39,6 +39,7 @@ pub struct AdoptionIssue {
 }
 
 pub struct ContainerAdoptionDraft {
+    pub tracking_image: Option<String>,
     pub source: AdoptionSource,
     pub draft: AdoptionDeploymentDraft,
     pub issues: Vec<AdoptionIssue>,
@@ -207,6 +208,18 @@ fn issue(
         severity: if blocker { "Blocker" } else { "Warning" },
         field_path: path.map(str::to_owned),
     });
+}
+
+/// Only the container's original tag can identify a registry tracking target.
+/// A tag now assigned to its local image might belong to another repository.
+pub fn tracking_image_reference(inspection: &Value) -> Option<&str> {
+    let reference = text(field(inspection, "Config"), "Image").trim();
+    (!reference.is_empty()
+        && reference != text(inspection, "Image")
+        && !reference.starts_with("sha256:")
+        && !reference.contains(['@', '$'])
+        && !(reference.len() >= 12 && reference.bytes().all(|c| c.is_ascii_hexdigit())))
+    .then_some(reference)
 }
 
 pub fn map_draft(
@@ -632,7 +645,11 @@ pub fn map_draft(
         "securitySpec":security_spec,
         "labels":labels,"ports":ports,"volumes":volumes,"networks":networks,"command":strings(field(config,"Cmd")),"environmentVariables":environment
     })).map_err(|_|DeploymentError::Validation("Container configuration cannot be represented as a Deployment.".into()))?;
+    let tracking_image = image_id
+        .and_then(|_| tracking_image_reference(inspection))
+        .map(str::to_owned);
     Ok(ContainerAdoptionDraft {
+        tracking_image,
         draft: AdoptionDeploymentDraft {
             name,
             platform_id: source.platform_id,

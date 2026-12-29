@@ -19,7 +19,15 @@ pub async fn execute(
     let mut preview = None;
     let mut previous = None;
     let (host, name, approved, save, restricted) = match request {
-        HostRequest::Discover => return discover(),
+        HostRequest::Discover => {
+            // Directory reads can block on host storage. Stop walking if the
+            // request goes away, including while queued on the blocking pool.
+            let stop = cancel.child_token();
+            let _guard = stop.clone().drop_guard();
+            return tokio::task::spawn_blocking(move || discover(&super::files::roots()?, &stop))
+                .await
+                .map_err(|_| denied())?;
+        }
         HostRequest::Inspect {
             directory,
             restricted,

@@ -9,8 +9,10 @@ macro_rules! stack_projection {
 SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        s.createdat,s.createdbyactorid,s.controlstate,s.currentstackreleaseid,s.rowversion,s.lastappliedgitcommitsha,
        workload_binding_status('Stack',s.id,s.lastappliedbindings) AS binding_status,
-       (h.problem IS NOT NULL OR COALESCE(cardinality(h.changedfiles),0)>0 OR s.mixedfiles OR r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text) files_pending,
+       (h.problem IS NOT NULL OR COALESCE(cardinality(h.changedfiles),0)>0 OR s.mixedfiles OR (s.importreference IS NULL AND r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text)) files_pending,
        s.lastappliedspec IS NOT NULL AS has_applied,
+       CASE WHEN stack_import_git_matches(s.importreference,r.spec)
+       THEN s.importreference ELSE s.importreference - 'git' END AS importreference,
        r.spec->>'ProjectName' desired_project,
        CASE WHEN s.lastappliedspec IS NOT NULL THEN COALESCE(s.lastappliedspec->>'ProjectName', (
            SELECT min(n.namespace) FROM stackswarmnamespacereservations n
@@ -19,7 +21,9 @@ SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        )) END applied_project,
        -- Only a successful full Apply acknowledges the saved definition.
        -- Inventory may report healthy services even after a failed or scoped Apply.
-       (s.lastappliedspec IS NULL OR
+       CASE WHEN s.importreference IS NOT NULL
+            THEN s.importreference->>'definition' IS DISTINCT FROM stack_import_definition(r.spec)
+            ELSE (s.lastappliedspec IS NULL OR
          (r.spec - '{UpdateBehavior,Webhook,WatchPaths,FileSetId,ProjectName,BuildImageBindings}'::text[]) <>
          (s.lastappliedspec - '{UpdateBehavior,Webhook,WatchPaths,FileSetId,ProjectName,BuildImageBindings}'::text[])
          -- Compare build selections independently of service-only provenance updates.
@@ -27,7 +31,7 @@ SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
                   FROM jsonb_array_elements(r.spec->'BuildImageBindings') b ORDER BY 1)
          <> ARRAY(SELECT ARRAY[b->>'ServiceName',b->>'BuildProjectId']
                   FROM jsonb_array_elements(s.lastappliedspec->'BuildImageBindings') b ORDER BY 1)
-       ) AS spec_pending,
+       ) END AS spec_pending,
        EXISTS(SELECT 1 FROM resourcecopies c WHERE c.destinationid=s.id AND c.status='Succeeded') has_copied_storage,
        r.platformid,r.status release_status,r.version,"#,
     $release_fields,
@@ -97,7 +101,8 @@ pub(super) const PROJECTION: &str = stack_projection!(
 const CATALOG: &str = stack_projection!(
     r#"NULL::jsonb spec,NULL::jsonb source,NULL::jsonb resourcebindings,NULL::jsonb published_ports,
     CASE WHEN s.stacksource='Git' THEN jsonb_build_object(
-        'gitRepositoryName',r.source->>'GitRepositoryName','branch',r.source->>'Branch',
+        'gitRepositoryName',r.source->>'GitRepositoryName',
+        'branch',CASE WHEN s.importreference IS NOT NULL THEN r.spec->>'Branch' ELSE r.source->>'Branch' END,
         'isPinned',COALESCE(btrim(r.spec->>'CommitSha'),'')<>'',
         'hasMatchingAppliedCommit',COALESCE(r.source->>'SourceType'='Git'
           AND pg_input_is_valid(r.source->>'GitRepositoryId','uuid') AND pg_input_is_valid(r.spec->>'GitRepoId','uuid')

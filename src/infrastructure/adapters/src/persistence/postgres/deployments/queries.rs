@@ -145,13 +145,21 @@ pub(super) const AUTHORIZED_CTES: &str =
 
 pub(super) const PROJECTION: &str = r#"
 SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactorid,
-       d.status, d.controlstate, d.rowversion, d.spec,
+       d.status, d.controlstate, d.rowversion, d.spec, d.adoptedcontainerid,
        workload_binding_status('Deployment',d.id,d.lastappliedbindings) AS binding_status,
        (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
        -- A failed first Start can leave a linked container without an applied definition.
-       (d.lastappliedspec IS NULL OR (c.id IS NOT NULL AND c.name <> d.name) OR
-         (d.spec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}') <>
-         (d.lastappliedspec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}')) AS spec_pending,
+       (d.lastappliedspec IS NULL OR (d.adoptedcontainerid IS NOT NULL AND c.dockercontainerid IS DISTINCT FROM d.adoptedcontainerid)
+         OR COALESCE(d.adoptedname,c.name,d.name) <> d.name OR
+         -- A successful check verifies a later switch from Local to tracking the
+         -- original Docker tag. Editing the image invalidates that comparison.
+         CASE WHEN d.adoptedcontainerid IS NOT NULL AND d.spec->'Image'->>'$type'='External'
+                AND d.autoupdatestate_currentdigest IS NOT NULL
+           THEN (d.spec - '{UpdateBehavior,ConfigFiles,Image}'::text[]) <>
+                (d.lastappliedspec - '{UpdateBehavior,ConfigFiles,Image}'::text[])
+           ELSE (d.spec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}') <>
+                (d.lastappliedspec - '{UpdateBehavior,ConfigFiles}'::text[] #- '{Image,ResolvedDigest}' #- '{Image,RedeployOnBuild}')
+         END) AS spec_pending,
        CASE WHEN d.autoupdatestate_lastcheckedat = '-infinity'::timestamptz
             THEN TIMESTAMPTZ '0001-01-01 00:00:00+00'
             ELSE d.autoupdatestate_lastcheckedat END AS autoupdatestate_lastcheckedat,

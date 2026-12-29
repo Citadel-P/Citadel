@@ -421,8 +421,6 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
             .iter()
             .all(|candidate| candidate.id != stack.id)
     );
-    sqlx::query("UPDATE stacks s SET lastappliedspec=r.spec FROM stackreleases r WHERE r.id=s.currentstackreleaseid AND s.id=$1")
-        .bind(stack.id).execute(pool).await.unwrap();
     let runtime = Arc::new(CompletingStackRuntime::default());
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
     let scanner = Arc::new(Scanner::new(pool.clone()));
@@ -443,6 +441,61 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
     .with_source_materializer(source.clone())
     .with_entitlements(entitlements.clone())
     .with_alerts(alerts.clone());
+    // A Git import has a reviewed commit but no deployed release. A newer
+    // branch can notify without ever admitting its configured automatic Apply.
+    let reviewed = "d".repeat(40);
+    let reference = json!({"project":"reviewed","services":["web"],"swarm":false,
+        "git":{"sourceType":"Git","gitRepositoryId":repo,"branch":"main",
+            "composePaths":["compose.yml"],"resolvedCommitSha":reviewed}});
+    sqlx::query("WITH r AS (UPDATE stackreleases SET spec=spec || jsonb_build_object('ProjectName','reviewed','UpdateBehavior','StackAutoDeploy') WHERE id=$1 RETURNING stackid,spec)
+        UPDATE stacks s SET importreference=$2::jsonb || jsonb_build_object('definition',stack_import_definition(r.spec))
+        FROM r WHERE s.id=r.stackid")
+        .bind(stack.current_stack_release_id).bind(reference).execute(pool).await.unwrap();
+    service
+        .run_update_checks(false, &CancellationToken::new())
+        .await
+        .unwrap();
+    let imported = store
+        .get_authorized(admin.actor_id, true, stack.id)
+        .await
+        .unwrap();
+    assert!(runtime.apply_calls.lock().unwrap().is_empty());
+    assert!(
+        alerts
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|a| a.resource_id == stack.id && a.alert_type == "StackGitUpdateAvailable")
+    );
+    assert!(
+        !imported.has_applied && !imported.has_pending_desired_changes && imported.source.is_none()
+    );
+    let StackUpdateState::Git {
+        recreate_stack_on_new_commit_state: state,
+        ..
+    } = &imported.stack_update_state
+    else {
+        panic!("expected Git")
+    };
+    assert_eq!(state.current_commit_sha, reviewed);
+    sqlx::query(
+        "UPDATE stackreleases SET spec=spec || jsonb_build_object('Branch','other') WHERE id=$1",
+    )
+    .bind(stack.current_stack_release_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let edited = store
+        .get_authorized(admin.actor_id, true, stack.id)
+        .await
+        .unwrap();
+    assert!(edited.has_pending_desired_changes);
+    assert!(edited.import_reference.as_ref().unwrap().git.is_none());
+    sqlx::query("WITH r AS (UPDATE stackreleases SET spec=$2 WHERE id=$1 RETURNING stackid,spec)
+        UPDATE stacks s SET lastappliedspec=r.spec,importreference=NULL,checkedgitinputs=NULL,stackupdatestate=$3 FROM r WHERE s.id=r.stackid")
+        .bind(stack.current_stack_release_id).bind(input.spec.to_storage_value().unwrap())
+        .bind(stack.stack_update_state.to_storage_value().unwrap()).execute(pool).await.unwrap();
     for (behavior, mode, failed, kind) in [
         ("StackAutoDeploy", 4, false, "StackGitUpdateAvailable"),
         ("StackAutoDeploy", 5, false, "StackGitUpdateAvailable"),

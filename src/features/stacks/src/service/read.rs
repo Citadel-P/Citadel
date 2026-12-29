@@ -91,7 +91,7 @@ impl StackService {
                 description: stack.description.clone(),
                 stack_source: stack.stack_source,
                 spec,
-                drift_policy: stack.drift_policy.clone().for_duplicate(),
+                drift_policy: stack.drift_policy.clone().without_repairs(),
                 tag_ids: stack.tags.iter().map(|tag| tag.id).collect(),
                 source_id: stack.id,
                 source_name: stack.name.clone(),

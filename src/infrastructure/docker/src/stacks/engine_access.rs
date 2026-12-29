@@ -978,6 +978,7 @@ mod tests {
                 uuid::Uuid::now_v7(),
                 uuid::Uuid::now_v7(),
                 true,
+                None,
             )
             .unwrap(),
         )

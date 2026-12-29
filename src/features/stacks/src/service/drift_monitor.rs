@@ -55,11 +55,7 @@ impl StackService {
                     )
                     .await
                 {
-                    Ok(names) => prepared.push((
-                        drift_project_name(stack.id, &stack.name, stack.spec.as_ref()),
-                        stack,
-                        names,
-                    )),
+                    Ok(names) => prepared.push((stack.project(), stack, names)),
                     Err(e) => failure(&mut result, stack.id, e),
                 }
             }

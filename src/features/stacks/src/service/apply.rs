@@ -614,50 +614,12 @@ pub(super) async fn execute_apply(
         )
         .await;
     }
-    let release_source = match (&claim.spec, source.resolved_commit_sha.as_deref()) {
-        (
-            StackSpec::Git {
-                git_repo_id,
-                branch,
-                commit_sha,
-                compose_paths,
-                working_directory,
-                compose_env_files_from_repo,
-                watch_paths,
-                additional_env_file_from_repo,
-                ..
-            },
-            Some(resolved_commit_sha),
-        ) => Some(crate::StackReleaseSource {
-            source_type: crate::StackSource::Git,
-            git_repository_id: Some(*git_repo_id),
-            git_repository_name: None,
-            branch: Some(branch.clone()),
-            // An image-only Apply requests the deployed SHA without pinning the saved spec.
-            requested_commit_sha: source_commit.or_else(|| commit_sha.clone()),
-            resolved_commit_sha: resolved_commit_sha.to_owned(),
-            compose_paths: compose_paths.clone(),
-            env_file_paths: if compose_env_files_from_repo.is_empty() {
-                additional_env_file_from_repo.clone()
-            } else {
-                compose_env_files_from_repo.clone()
-            },
-            git_repository_url: None,
-            working_directory: working_directory.clone().or_else(|| {
-                compose_paths[0]
-                    .rsplit_once('/')
-                    .map(|(parent, _)| parent.to_owned())
-            }),
-            watch_paths: Some(watch_paths.clone()),
-            compose_env_files_from_repo: Some(if compose_env_files_from_repo.is_empty() {
-                additional_env_file_from_repo.clone()
-            } else {
-                compose_env_files_from_repo.clone()
-            }),
-            compose_digest: Some(compose_digest(&compose_files)),
-        }),
-        _ => None,
-    };
+    let release_source = git_source(
+        &claim.spec,
+        source.resolved_commit_sha.as_deref(),
+        source_commit,
+        &compose_files,
+    );
     let names = model.variables.iter().cloned().collect::<Vec<_>>();
     let links = attachments
         .iter()
@@ -728,11 +690,15 @@ pub(super) async fn execute_apply(
     {
         return fail_before_runtime(&claim, &error.to_string()).await;
     }
+    let host_source = source.host.as_ref().and_then(|host| {
+        host.source_fingerprint(claim.platform_id, claim.stack_id, &claim.project_name)
+    });
     let labels_override = match create_ownership_labels_override(
         &compose_files,
         claim.stack_id,
         claim.release_id,
         claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm,
+        host_source.as_deref(),
     ) {
         Ok(value) => value,
         Err(error) => {
@@ -1011,5 +977,57 @@ pub(super) async fn report_stack_configuration_failure(
     };
     if let Err(error) = alerts.observe(&observation).await {
         tracing::warn!(%error, stack_id=%claim.stack_id, "Stack configuration Alert evaluation failed");
+    }
+}
+
+pub(super) fn git_source(
+    spec: &StackSpec,
+    resolved: Option<&str>,
+    source_commit: Option<String>,
+    compose_files: &[String],
+) -> Option<crate::StackReleaseSource> {
+    match (spec, resolved) {
+        (
+            StackSpec::Git {
+                git_repo_id,
+                branch,
+                commit_sha,
+                compose_paths,
+                working_directory,
+                compose_env_files_from_repo,
+                watch_paths,
+                additional_env_file_from_repo,
+                ..
+            },
+            Some(resolved_commit_sha),
+        ) => Some(crate::StackReleaseSource {
+            source_type: crate::StackSource::Git,
+            git_repository_id: Some(*git_repo_id),
+            git_repository_name: None,
+            branch: Some(branch.clone()),
+            // An image-only Apply requests the deployed SHA without pinning the saved spec.
+            requested_commit_sha: source_commit.or_else(|| commit_sha.clone()),
+            resolved_commit_sha: resolved_commit_sha.to_owned(),
+            compose_paths: compose_paths.clone(),
+            env_file_paths: if compose_env_files_from_repo.is_empty() {
+                additional_env_file_from_repo.clone()
+            } else {
+                compose_env_files_from_repo.clone()
+            },
+            git_repository_url: None,
+            working_directory: working_directory.clone().or_else(|| {
+                compose_paths[0]
+                    .rsplit_once('/')
+                    .map(|(parent, _)| parent.to_owned())
+            }),
+            watch_paths: Some(watch_paths.clone()),
+            compose_env_files_from_repo: Some(if compose_env_files_from_repo.is_empty() {
+                additional_env_file_from_repo.clone()
+            } else {
+                compose_env_files_from_repo.clone()
+            }),
+            compose_digest: Some(compose_digest(compose_files)),
+        }),
+        _ => None,
     }
 }

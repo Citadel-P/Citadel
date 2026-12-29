@@ -28,12 +28,17 @@ impl StackRepository for PostgresStackRepository {
     fn authorize_host_files(
         &self,
         actor: ActorId,
+        administrator: bool,
         platform: Uuid,
         stack: Option<Uuid>,
     ) -> BoxFuture<'_, Result<(), StackError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            ensure_host_files(&mut tx, actor, platform, stack).await?;
+            if administrator {
+                ensure_host_administrator(&mut tx, actor).await?;
+            } else {
+                ensure_host_files(&mut tx, actor, platform, stack).await?;
+            }
             tx.commit().await.map_err(storage)
         })
     }

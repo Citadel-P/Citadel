@@ -32,6 +32,8 @@ pub struct SwarmService {
     pub synchronization_state: SwarmServiceSynchronizationState,
     pub control_state: citadel_primitives::ResourceControlState,
     pub auto_update_state: AutoUpdateState,
+    /// Linked to an existing Docker Service, before the first full Apply.
+    pub is_adopted: bool,
     pub applied_image_digest: Option<String>,
     pub has_pending_desired_changes: bool,
     pub binding_status: Option<String>,

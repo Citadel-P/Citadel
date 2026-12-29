@@ -158,8 +158,7 @@ impl StackService {
                 .await?;
             normalized.link_host(capture)?;
         }
-        let spec = &normalized;
-        spec.validate()?;
+        normalized.validate()?;
         let claim = self
             .runtime
             .import_claim(
@@ -174,12 +173,28 @@ impl StackService {
                 "The requested import kind does not match the Platform runtime.",
             ));
         }
+        self.validate_prepared_import(&name, &normalized, &claim)
+            .await
+    }
+
+    pub(super) async fn validate_prepared_import(
+        &self,
+        name: &str,
+        spec: &StackSpec,
+        claim: &StackImportClaim,
+    ) -> Result<ComposeProjectImportValidation, StackError> {
         let source = self
-            .materialize_import_source(platform_id, project_name, &name, spec, claim.import_kind)
+            .materialize_import_source(
+                claim.platform_id,
+                &claim.project_name,
+                name,
+                spec,
+                claim.import_kind,
+            )
             .await?;
         let compose_files = source.compose_contents()?;
         let mut desired = parse_compose(&compose_files)?;
-        if let StackSpec::Host { services, .. } = &normalized {
+        if let StackSpec::Host { services, .. } = spec {
             desired.services.retain(|s| services.contains(&s.name));
         }
         let desired_by_name = desired
@@ -243,7 +258,7 @@ impl StackService {
         let spec_json =
             serde_json::to_string(spec).map_err(|error| StackError::Storage(error.to_string()))?;
         let preview_fingerprint = compose_digest(&[
-            import_runtime_fingerprint(&claim),
+            import_runtime_fingerprint(claim),
             spec_json,
             source.resolved_commit_sha.unwrap_or_default(),
         ]);
@@ -284,6 +299,17 @@ impl StackService {
                 &self.shutdown.child_token(),
             )
             .await?;
+        self.import_prepared(actor, administrator, input, claim)
+            .await
+    }
+
+    pub(super) async fn import_prepared(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        input: ImportComposeProject,
+        mut claim: StackImportClaim,
+    ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let source = self
             .materialize_import_source(
                 input.platform_id,
@@ -329,7 +355,7 @@ impl StackService {
         let expected_fingerprint = compose_digest(&[
             import_runtime_fingerprint(&claim),
             spec_json,
-            source.resolved_commit_sha.unwrap_or_default(),
+            source.resolved_commit_sha.clone().unwrap_or_default(),
         ]);
         if expected_fingerprint != input.preview_fingerprint
             || claim.import_kind != input.import_kind
@@ -339,6 +365,12 @@ impl StackService {
                     .to_owned(),
             ));
         }
+        claim.git_source = super::apply::git_source(
+            &input.spec,
+            source.resolved_commit_sha.as_deref(),
+            None,
+            &compose_files,
+        );
         let imported = self
             .store
             .import(actor, administrator, &input, &claim)
@@ -443,7 +475,7 @@ impl StackService {
         };
         if !administrator {
             self.store
-                .authorize_host_files(actor, platform, None)
+                .authorize_host_files(actor, administrator, platform, None)
                 .await?;
         }
         let disk = self

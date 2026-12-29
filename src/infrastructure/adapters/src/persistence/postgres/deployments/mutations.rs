@@ -78,7 +78,7 @@ impl PostgresDeploymentRepository {
             )
             .await?;
             let row = sqlx::query(
-                "SELECT name,description,platformid,spec,controlstate,rowversion FROM deployments WHERE id=$1 FOR NO KEY UPDATE",
+                "SELECT name,description,platformid,spec,controlstate,rowversion,adoptedcontainerid FROM deployments WHERE id=$1 FOR NO KEY UPDATE",
             )
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -88,23 +88,42 @@ impl PostgresDeploymentRepository {
             ensure_idle(&row)?;
             let platform_id: Uuid = row.try_get("platformid").map_err(storage)?;
             ensure_platform(&mut tx, actor_id, administrator, platform_id).await?;
-            validate_image_references(&mut tx, platform_id, &spec.image).await?;
+            let adopted = row
+                .try_get::<Option<String>, _>("adoptedcontainerid")
+                .map_err(storage)?
+                .is_some();
             let old_spec: Value = row.try_get("spec").map_err(storage)?;
             if row.try_get::<i64, _>("rowversion").map_err(storage)? != expected_row_version {
                 return Err(DeploymentError::Conflict(
                     "The Deployment configuration changed while it was being updated.".to_owned(),
                 ));
             }
+            let previous = DeploymentSpec::from_storage_value(old_spec.clone())?;
+            let reset_tracking = adopted && previous.image != spec.image;
+            if adopted
+                && let DeploymentImageInfo::External { registry_id, .. } = &spec.image
+                && (reset_tracking
+                    || (previous.update_behavior != spec.update_behavior
+                        && spec.update_behavior != citadel_deployments::UpdateBehavior::Disabled))
+            {
+                ensure_registry_read(&mut tx, actor_id, administrator, *registry_id).await?;
+            }
+            validate_image_references(&mut tx, platform_id, &spec.image).await?;
             let mut spec = spec.clone();
             if spec.config_files.is_none() {
-                spec.config_files =
-                    DeploymentSpec::from_storage_value(old_spec.clone())?.config_files;
+                spec.config_files = previous.config_files;
             }
             save_configs(&mut tx, id, &mut spec).await?;
             let next_spec = spec.to_storage_value()?;
-            sqlx::query("UPDATE deployments SET spec=$2,rowversion=rowversion+1 WHERE id=$1")
+            sqlx::query("UPDATE deployments SET spec=$2,rowversion=rowversion+1,
+                autoupdatestate_lastcheckedat=CASE WHEN $3 THEN '-infinity' ELSE autoupdatestate_lastcheckedat END,
+                autoupdatestate_status=CASE WHEN $3 THEN 'Unknown' ELSE autoupdatestate_status END,
+                autoupdatestate_currentdigest=CASE WHEN $3 THEN NULL ELSE autoupdatestate_currentdigest END,
+                autoupdatestate_remotedigest=CASE WHEN $3 THEN NULL ELSE autoupdatestate_remotedigest END,
+                autoupdatestate_lasterror=CASE WHEN $3 THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1")
                 .bind(id)
                 .bind(&next_spec)
+                .bind(reset_tracking)
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;

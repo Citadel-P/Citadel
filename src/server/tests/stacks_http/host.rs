@@ -82,9 +82,16 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
             approved,
             ..
         } => {
-            if host.directory == "/srv/apps/new" && approved.is_none() {
+            if host.directory.starts_with("/srv/apps/") && approved.is_none() {
                 assert!(restricted);
             }
+            let project = match host.directory.as_str() {
+                "/srv/apps/new" if project.is_empty() => "host-new".into(),
+                "/srv/apps/sibling" if project.is_empty() => "host-import".into(),
+                "/srv/apps/link" if project.is_empty() => "batch-link".into(),
+                "/srv/apps/stale" if project.is_empty() => "batch-stale".into(),
+                _ => project,
+            };
             (host, project, None)
         }
         HostRequest::Check {
@@ -142,6 +149,26 @@ pub(super) async fn verify(
     let preview = json!({"action":"Preview","host":selection,"project":"host-fixture"});
     let platform_reader =
         import_authorization::actor(pool, admin, false, Some(platform), false).await;
+    // A queued batch may still hold an old administrator flag after demotion.
+    let review_as = async |actor| {
+        stacks
+            .review_host_import(
+                actor,
+                true,
+                platform,
+                citadel_stacks::host::HostSelection {
+                    directory: "/srv/apps/stale".into(),
+                    compose_paths: vec!["compose.yaml".into()],
+                    ..Default::default()
+                },
+            )
+            .await
+    };
+    assert!(matches!(
+        review_as(platform_reader.actor_id).await,
+        Err(StackError::Forbidden)
+    ));
+    assert!(review_as(admin.actor_id).await.is_ok());
     for action in ["Hint", "Discover", "Inspect", "Read", "Preview", "Save"] {
         let response = request(
             app,
@@ -234,6 +261,13 @@ pub(super) async fn verify(
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     runtime.host_disk.store(42, Ordering::Relaxed);
     post(&path, preview_members).await;
+    let linked = stacks
+        .get(admin.actor_id, true, id.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(linked.status, StackReleaseStatus::Healthy);
+    assert!(!linked.has_applied && !linked.has_pending_desired_changes);
+    assert_eq!(linked.import_reference.as_ref().unwrap().services, ["web"]);
     assert_eq!(
         sqlx::query_scalar::<_, Uuid>("SELECT stackid FROM containers WHERE id=$1")
             .bind(replacement)
@@ -490,7 +524,7 @@ pub(super) async fn verify(
     stacks.monitor_container_event(stack).await.unwrap();
     assert_eq!(runtime.reconcile_calls.load(Ordering::Relaxed), repairs + 1);
     runtime.runtime_state.store(0, Ordering::Relaxed);
-    Box::pin(automatic_images(pool, stack)).await;
+    Box::pin(automatic_images(pool, stack, None)).await;
     let detail = response_json(
         request(
             app,
@@ -808,7 +842,7 @@ async fn delegated_creation(
         StatusCode::FORBIDDEN,
     )
     .await;
-    let detach = async |id: Uuid| {
+    let detach = async |id: Uuid, project: &str| {
         let detail = response_json(
             request(
                 app,
@@ -825,12 +859,12 @@ async fn delegated_creation(
             Method::POST,
             &format!("/api/v1/stacks/{id}/detach"),
             Some(admin.clone()),
-            Some(json!({"confirmation":"host-new","rowVersion":detail["rowVersion"]})),
+            Some(json!({"confirmation":project,"rowVersion":detail["rowVersion"]})),
         )
         .await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     };
-    detach(id).await;
+    detach(id, "host-new").await;
 
     // Reuse the project through the ordinary unmanaged-container import flow.
     let mut claim = runtime
@@ -878,14 +912,183 @@ async fn delegated_creation(
     .await
     .unwrap();
     assert_eq!(imported["id"], json!(owner));
+    assert_eq!(imported["imported"], true);
+    assert_eq!(imported["hasApplied"], false);
+    assert_eq!(imported["hasPendingDesiredChanges"], false);
     assert_eq!(runtime.apply_calls.lock().unwrap().len(), applies);
-    detach(owner).await;
+    // The existing Stack named host-import owns project host-new. Its name
+    // conflicts with the sibling project, which is still unmanaged.
+    let sibling = call(
+        &actor,
+        &format!("/api/v1/platforms/{platform}/host-stack-imports/review"),
+        json!({"directory":"/srv/apps/sibling","composePaths":["compose.yaml"]}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(sibling["project"], "host-import");
+    assert_eq!(sibling["status"], "Conflict");
+    assert!(sibling["revision"].is_null());
+    detach(owner, "host-new").await;
+    let (linked, imported) =
+        Box::pin(batch_import(app, pool, &actor, &editor, platform, runtime)).await;
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), applies);
+    // A files-only link remains a draft. The running project can be
+    // monitored immediately, even when automatic deployment is configured.
+    Box::pin(automatic_images(pool, imported, Some((linked, admin)))).await;
+    detach(linked, "batch-link").await;
+    detach(imported, "host-new").await;
     sqlx::query("DELETE FROM containers WHERE platformid=$1 AND dockercontainerid='delegated-web' AND stackid IS NULL")
         .bind(platform).execute(pool).await.unwrap();
     *runtime.import_claim.lock().unwrap() = previous;
 }
 
-async fn automatic_images(pool: &sqlx::PgPool, id: Uuid) {
+async fn batch_import(
+    app: &Router,
+    pool: &sqlx::PgPool,
+    actor: &ActorPrincipal,
+    editor: &ActorPrincipal,
+    platform: Uuid,
+    runtime: &CompletingStackRuntime,
+) -> (Uuid, Uuid) {
+    let review = format!("/api/v1/platforms/{platform}/host-stack-imports/review");
+    let import = "/api/v1/stacks/import-host";
+    let selection = |folder: &str| json!({"directory":format!("/srv/apps/{folder}"),"composePaths":["compose.yaml"]});
+    let post = async |caller: &ActorPrincipal, url: &str, body: Value, expected: StatusCode| {
+        let response = request(app, Method::POST, url, Some(caller.clone()), Some(body)).await;
+        let status = response.status();
+        let value = response_json(response).await;
+        assert_eq!(status, expected, "{url} {value}");
+        assert!(!value.to_string().contains("secret-marker"));
+        value
+    };
+    let preview = async |folder: &str, expected: &str| {
+        let mut input = selection(folder);
+        let row = post(actor, &review, input.clone(), StatusCode::OK).await;
+        assert_eq!(row["status"], expected, "{row}");
+        assert_eq!(row["services"], 1);
+        assert!(row["revision"].is_string());
+        input["project"] = row["project"].clone();
+        input["revision"] = row["revision"].clone();
+        if expected == "Ready" {
+            assert!(row["previewFingerprint"].is_string());
+            input["previewFingerprint"] = row["previewFingerprint"].clone();
+        }
+        input
+    };
+    // A linked Stack override cannot authorize a new import on the Platform.
+    post(editor, &review, selection("new"), StatusCode::FORBIDDEN).await;
+    let stale = preview("stale", "Files only").await;
+    runtime.host_disk.store(1, Ordering::Relaxed);
+    let link = preview("link", "Files only").await;
+    post(
+        actor,
+        import,
+        json!({"platformId":platform, "projects":[link, link]}),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let batch = json!({"platformId":platform, "projects":[stale, link]});
+    post(editor, import, batch.clone(), StatusCode::FORBIDDEN).await;
+    let items = post(actor, import, batch, StatusCode::OK).await;
+    assert_eq!(items[0]["status"], "Importing");
+    assert_eq!(items[1]["index"], 0);
+    assert_eq!(items[1]["status"], "Failed", "{items}");
+    assert!(items[1]["detail"].is_string());
+    assert_eq!(items[1]["retryable"], false);
+    assert_eq!(items[2]["status"], "Importing");
+    assert_eq!(items[3]["index"], 1);
+    assert_eq!(items[3]["status"], "Imported", "{items}");
+    let linked = Uuid::parse_str(items[3]["stackId"].as_str().unwrap()).unwrap();
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM stacks WHERE name IN ('batch-link','batch-stale')")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(names, ["batch-link"]);
+    let linked_row = post(actor, &review, selection("link"), StatusCode::OK).await;
+    assert_eq!(linked_row["status"], "Already managed", "{linked_row}");
+
+    // Reuse the detached container. Dropping the stream must not cancel an
+    // accepted import, and replaying the request cannot claim it a second time.
+    runtime.runtime_state.store(2, Ordering::Relaxed);
+    let ready = preview("new", "Ready").await;
+    // Neither a stale runtime fingerprint nor omitting it may allow the
+    // existing containers to be linked without successful ownership checks.
+    let mut invalid = ready.clone();
+    for fingerprint in [json!("0".repeat(64)), Value::Null] {
+        invalid["previewFingerprint"] = fingerprint;
+        let failed = post(
+            actor,
+            import,
+            json!({"platformId":platform,"projects":[invalid]}),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(failed[1]["status"], "Failed", "{failed}");
+    }
+    // If the containers disappear after review, neither the original request
+    // nor a request missing its fingerprint may fall back to a files-only link.
+    runtime.runtime_state.store(0, Ordering::Relaxed);
+    for project in [&ready, &invalid] {
+        let failed = post(
+            actor,
+            import,
+            json!({"platformId":platform,"projects":[project]}),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(failed[1]["status"], "Failed", "{failed}");
+        assert_eq!(failed[1]["retryable"], false);
+    }
+    runtime.runtime_state.store(2, Ordering::Relaxed);
+    let body = json!({"platformId":platform,"projects":[ready]});
+    let response = request(
+        app,
+        Method::POST,
+        import,
+        Some(actor.clone()),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(response);
+    let owner = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(id) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT stackid FROM containers WHERE platformid=$1 AND dockercontainerid='delegated-web' AND stackid IS NOT NULL",
+            )
+            .bind(platform)
+            .fetch_optional(pool)
+            .await
+            .unwrap() {
+                break id;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }).await.expect("import should finish even after disconnect");
+    let managed = post(actor, &review, selection("new"), StatusCode::OK).await;
+    assert_eq!(managed["status"], "Already managed");
+    let replay = post(actor, import, body, StatusCode::OK).await;
+    assert_eq!(replay[1]["status"], "Failed", "{replay}");
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM activityevents WHERE resourceid=$1 AND eventtype='StackImported' AND createdbyactorid=$2",
+    )
+    .bind(owner)
+    .bind(actor.actor_id.value())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    runtime.runtime_state.store(0, Ordering::Relaxed);
+    runtime.host_disk.store(0, Ordering::Relaxed);
+    (linked, owner)
+}
+
+async fn automatic_images(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+    imported: Option<(Uuid, &ActorPrincipal)>,
+) {
     #[derive(Default)]
     struct FileChanges(Mutex<Vec<Uuid>>);
     impl StackChangeNotifier for FileChanges {
@@ -920,6 +1123,43 @@ async fn automatic_images(pool: &sqlx::PgPool, id: Uuid) {
     sqlx::query("UPDATE stackreleases SET spec=spec::jsonb || jsonb_build_object('RegistryId',$2::text,'UpdateBehavior','StackAutoDeploy')
         WHERE id=(SELECT currentstackreleaseid FROM stacks WHERE id=$1)")
         .bind(id).bind("00000000-0000-0000-0000-000000000100").execute(pool).await.unwrap();
+    if let Some((draft, admin)) = imported {
+        let cancel = CancellationToken::new();
+        assert!(matches!(
+            service
+                .check_updates(admin.actor_id, true, draft, &cancel)
+                .await,
+            Err(StackError::Conflict(_))
+        ));
+        let checked = service
+            .check_updates(admin.actor_id, true, id, &cancel)
+            .await
+            .unwrap();
+        assert!(checked.import_reference.is_some());
+        assert!(!checked.has_applied);
+        assert!(!checked.has_pending_desired_changes);
+        service.run_update_check_pass(true, &cancel).await.unwrap();
+        assert!(
+            alerts
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|a| a.resource_id == id && a.alert_type == "StackImageUpdateAvailable")
+        );
+        assert!(runtime.apply_calls.lock().unwrap().is_empty());
+        assert!(matches!(
+            service.reconcile_drift(admin.actor_id, true, id).await,
+            Err(StackError::Conflict(_))
+        ));
+        let drift = service.monitor_drift(None, 100).await.unwrap();
+        assert!(
+            !drift.failures.iter().any(|failure| failure.stack_id == id),
+            "{drift:?}"
+        );
+        assert_eq!(runtime.reconcile_calls.load(Ordering::Relaxed), 0);
+        return;
+    }
     // Two different edits to the same file should both reach the open editor.
     runtime.host_disk.store(2, Ordering::Relaxed);
     let mut pending = std::collections::BTreeMap::new();

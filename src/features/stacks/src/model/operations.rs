@@ -246,6 +246,8 @@ pub struct StackRuntimeSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackImportClaim {
+    /// Set by Core after the reviewed revision and the Docker fingerprint match.
+    pub git_source: Option<StackReleaseSource>,
     /// Previous installation owner, checked again when the import is committed.
     pub orphaned_owner_id: Option<Uuid>,
     pub platform_id: Uuid,

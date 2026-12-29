@@ -7,6 +7,9 @@ pub(super) const AUTHORIZED_CTES: &str =
 pub(super) const PROJECTION: &str = concat!(
     r#"
 SELECT s.*,
+       service_monitor_digest(s) AS monitor_digest,
+       projection.image AS service_image,
+       registry.registryhost, registry.configuration->>'nameSpace' AS registry_namespace,
        workload_binding_status('SwarmService',s.id,s.lastappliedbindings) AS binding_status,
        COALESCE(("#,
     include_str!("../swarm_health_members.sql"),
@@ -35,7 +38,8 @@ SELECT s.*,
        CASE
          WHEN s.dockerserviceid IS NULL THEN s.synchronizationstate
          WHEN projection.dockerserviceid IS NULL OR projection.isstale THEN 'RuntimeMissing'
-         WHEN projection.ownership='OwnershipConflict' THEN 'OwnershipConflict'
+         WHEN projection.ownership IS DISTINCT FROM 'CitadelService'
+           OR projection.swarmserviceid IS DISTINCT FROM s.id THEN 'OwnershipConflict'
          WHEN s.lastappliedruntimehash IS DISTINCT FROM projection.liveruntimehash THEN 'Drifted'
          WHEN s.lastapplieddesiredspechash IS DISTINCT FROM s.desiredspechash THEN 'DesiredChangesPending'
          ELSE 'InSync'
@@ -48,6 +52,9 @@ LEFT JOIN global_permission g ON TRUE
 LEFT JOIN resource_permissions r ON r.resourceid=s.id
 LEFT JOIN swarmserviceprojections projection
   ON projection.platformid=s.platformid AND projection.dockerserviceid=s.dockerserviceid
+LEFT JOIN registries registry ON s.lastappliedspec IS NULL AND s.dockerserviceid IS NOT NULL
+  AND registry.id=CASE WHEN pg_input_is_valid(s.spec#>>'{Image,RegistryId}', 'uuid')
+                    THEN (s.spec#>>'{Image,RegistryId}')::uuid END AND registry.status<>'Disabled'
 LEFT JOIN LATERAL (
     SELECT jsonb_agg(jsonb_build_object('id',tag.id,'name',tag.name,'color',tag.color) ORDER BY tag.name,tag.id) value
     FROM resourcetags link JOIN tags tag ON tag.id=link.tagid

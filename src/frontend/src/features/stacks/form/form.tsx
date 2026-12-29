@@ -1,3 +1,4 @@
+import { canSelectHostPlatform } from '../host-platforms';
 import { CitadelIcons } from '@/lib/icons';
 import { Files, Folder, FolderGit2, FolderInput, KeyRound, Loader2 } from 'lucide-react';
 import {
@@ -16,7 +17,7 @@ import {
 import { useAtomValue } from 'jotai';
 import { dirtyHostStack } from './host-state';
 import { HostDraftPreview } from './host-editor';
-import { hostFromPath, useHostSelection } from './host-selection';
+import { hostFromPath, type HostReview, useHostSelection } from './host-selection';
 import { deploymentFields } from './deployment-fields';
 import { getDeployedStackCommit } from '../update-status';
 import { StackBuildImageBindingsField, validateStackBuildImageBindings } from './build-image-bindings';
@@ -71,7 +72,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import type { StackSnapshot } from './hooks/useStackGroup';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
-import { useParams, useSearchParams } from 'react-router';
+import { useLocation, useNavigationType, useParams, useSearchParams } from 'react-router';
 import { ResourceSelectorField } from '@/components/custom/common';
 import type { editor as Monaco } from 'monaco-editor';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
@@ -104,15 +105,6 @@ const update_behaviors = {
     description: 'Redeploy the entire stack when image or Git source updates are found.',
   },
 };
-
-function supportsHostFiles(platform?: PlatformView) {
-  const descriptor = platform?.platformDescriptor;
-  return (
-    !platform ||
-    (platform.type === PlatformType.Docker &&
-      (descriptor?.$type !== 'Docker' || !descriptor.osType || descriptor.osType.toLowerCase() === 'linux'))
-  );
-}
 
 const stack_source = {
   [StackSource.WebEditor]: {
@@ -282,7 +274,14 @@ export const StackForm = ({
     : duplicateFrom
       ? `stack:duplicate:${duplicateFrom}`
       : `stack:${id ?? 'new'}`;
-  const scopedDraftKey = useFormDraftKey(formDraftKey);
+  const { state } = useLocation();
+  const navigationType = useNavigationType();
+  const scope = useFormDraftKey(formDraftKey);
+  const hostReview: HostReview | undefined =
+    mode === 'add' && !duplicateFrom && !isComposeImport && scope && state?.hostReview?.scope === scope
+      ? state.hostReview
+      : undefined;
+  const scopedDraftKey = hostReview ? undefined : scope;
   const stackView = stackViewData?.data;
   const hasCopiedStorage = mode === 'edit' && stackView?.hasCopiedStorage === true;
   const canMoveDraftPlatform =
@@ -436,10 +435,7 @@ export const StackForm = ({
     },
   );
   const hostPlatforms = useMemo(
-    () =>
-      selectablePlatforms.filter(
-        (platform) => supportsHostFiles(platform) && (admin || platform.capabilities?.canManageHostStackFiles),
-      ),
+    () => selectablePlatforms.filter((platform) => canSelectHostPlatform(platform, admin)),
     [admin, selectablePlatforms],
   );
   const hasHostPlatform = currentPlatformId
@@ -450,18 +446,46 @@ export const StackForm = ({
   const hostAllowed =
     !isSwarmStack &&
     (id ? personalAccount && admin : !!profile?.data?.authorization?.canCreateHostStack && hasHostPlatform);
+  // Keep the suggested display name separate from the Compose project override.
+  // The fresh preview can update the suggestion until the operator edits it.
+  const suggestedHostName = useRef<string>(undefined);
+  const suggestedReview = useRef(false);
+  useEffect(() => {
+    if (
+      !hostReview ||
+      suggestedReview.current ||
+      !hostAllowed ||
+      !personalAccount ||
+      !hostPlatforms.some((platform) => platform.id === hostReview.platformId)
+    )
+      return;
+    suggestedReview.current = true;
+    const { directory, composePaths, platformId, project } = hostReview;
+    suggestedHostName.current = project;
+    setUpdate({
+      name: project,
+      platformId,
+      stackSource: StackSource.Host,
+      spec: {
+        $type: 'Host',
+        host: { ...hostFromPath(''), directory, composePaths },
+        revision: '',
+        destroyBeforeDeploy: false,
+      },
+    });
+  }, [hostReview, hostAllowed, personalAccount, hostPlatforms]);
   const hostWrite =
     personalAccount && (admin || (!!id && !!linkedPlatform?.data?.capabilities?.canManageHostStackFiles));
   const savedHost = original.spec?.$type === 'Host' ? original.spec.host : undefined;
   const selectedHost: HostSelection =
     (update.spec?.$type === 'Host' && update.spec.host) || savedHost || hostFromPath('');
-  const suggestedHostName = useRef<string>(undefined);
   const host = useHostSelection({
     stackId: id,
     admin,
     platformId: isHost ? (currentPlatformId ?? undefined) : undefined,
     rowVersion: version,
     host: selectedHost,
+    review: navigationType === 'PUSH' ? hostReview : undefined,
     saved: savedHost,
     project: importProject || update.spec?.projectName || original.spec?.projectName,
     selectable: !!isHost && !!hostAllowed && !disabled,
@@ -508,7 +532,7 @@ export const StackForm = ({
     if (needsHostImport && draft.spec?.$type === 'Host') {
       return {
         ...draft,
-        driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
+        driftPolicy: getDriftModePreset(StackDriftMode.DetectOnly),
         spec: { ...draft.spec, destroyBeforeDeploy: false },
       };
     }
@@ -659,11 +683,11 @@ export const StackForm = ({
             projectName: importProject,
             destroyBeforeDeploy: false,
           } as StackSpec,
-          driftPolicy: getDriftModePreset(StackDriftMode.Disabled),
+          driftPolicy: getDriftModePreset(isSwarmStack ? StackDriftMode.Disabled : StackDriftMode.DetectOnly),
         };
       });
     },
-    [importProject, isComposeImport, importedPlatformId],
+    [importProject, isComposeImport, importedPlatformId, isSwarmStack],
   );
 
   useEffect(() => {
@@ -1327,9 +1351,11 @@ export const StackForm = ({
                   label: 'Auto Update',
                   inlineDescription: true,
                   description:
-                    currentStackSource === StackSource.Git
-                      ? 'Choose how to handle Git and image updates.'
-                      : 'Choose how to handle newer registry images for this stack.',
+                    stackView?.imported || importing
+                      ? 'Choose Notify only for alerts. Automatic deployment starts after the first successful manual deploy.'
+                      : currentStackSource === StackSource.Git
+                        ? 'Choose how to handle Git and image updates.'
+                        : 'Choose how to handle newer registry images for this stack.',
                   render: (value, set) => {
                     return (
                       <div className="flex flex-col gap-2">
@@ -1477,7 +1503,10 @@ export const StackForm = ({
                         navigation: { icon: CitadelIcons.Webhook },
                         label: 'Webhook',
                         title: 'Webhook',
-                        description: 'Trigger a deploy from your Git provider when this branch receives a push.',
+                        description:
+                          stackView?.imported || importing
+                            ? 'Pushes can trigger deployments after the first successful manual deploy.'
+                            : 'Trigger a deploy from your Git provider when this branch receives a push.',
                         items: [
                           defineField<StackInput, 'spec.webhook'>({
                             key: 'spec.webhook',
@@ -1512,6 +1541,7 @@ export const StackForm = ({
                       draftPolicy: formUpdate.driftPolicy,
                       originalPolicy: original.driftPolicy,
                       isComposeImport: importing,
+                      imported: stackView?.imported,
                       disabled,
                       duplicating: !!duplicateFrom,
                       operationalGuardrailsEnabled,
@@ -1541,6 +1571,7 @@ export const StackForm = ({
       isGitRepositoryLoading,
       original.driftPolicy,
       formUpdate.driftPolicy,
+      stackView?.imported,
       importing,
       canDiscoverGitPaths,
       composePathsEditor,
@@ -1790,7 +1821,7 @@ export const StackForm = ({
               ? confirmSave
               : undefined
         }
-        draftKey={duplicateFrom || waitingForBaseline ? undefined : formDraftKey}
+        draftKey={duplicateFrom || hostReview || waitingForBaseline ? undefined : formDraftKey}
         draftStorage={draftStorage}
         draftVersion={id ? JSON.stringify([1, canWriteFiles, canReadEnv, canWriteEnv, canReveal]) : 1}
       />

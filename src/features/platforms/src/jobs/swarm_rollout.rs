@@ -16,6 +16,18 @@ pub fn rollout_paused(state: &str) -> bool {
     )
 }
 
+/// A failed task in an imported Stack can recover on the next inventory
+/// pass. Reserve the terminal Failed state for Citadel's own operations.
+pub fn imported_stack_status(
+    services: &[&RuntimeSwarmService],
+    tasks: &[RuntimeSwarmTask],
+) -> &'static str {
+    match stack_observed_status(services, tasks) {
+        "Failed" => "Degraded",
+        status => status,
+    }
+}
+
 pub fn stack_observed_status(
     services: &[&RuntimeSwarmService],
     tasks: &[RuntimeSwarmTask],
@@ -61,6 +73,19 @@ pub fn stack_observed_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_task_failure_can_recover_without_a_deployment() {
+        let mut service = RuntimeSwarmService {
+            desired_task_count: 1,
+            update_state: "Paused".into(),
+            ..Default::default()
+        };
+        assert_eq!(imported_stack_status(&[&service], &[]), "Degraded");
+        service.update_state = "Completed".into();
+        service.running_task_count = 1;
+        assert_eq!(imported_stack_status(&[&service], &[]), "Healthy");
+    }
 
     #[test]
     fn updating_rollout_is_not_complete_despite_matching_task_counts() {

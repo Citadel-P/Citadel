@@ -86,15 +86,18 @@ impl PostgresContainerAdoption {
                     .map_err(|_| DeploymentError::Runtime("Invalid Container inspection.".into()))?
             }
         };
-        if text(&inspection, "Id") != target.docker_id {
+        let docker_image_id: &str = row.get("dockerimageid");
+        if text(&inspection, "Id") != target.docker_id
+            || text(&inspection, "Image") != docker_image_id
+        {
             return Err(DeploymentError::Conflict(
-                "Container identity changed. Reload the adoption draft.".into(),
+                "Container or image identity changed. Refresh inventory and reload the adoption draft.".into(),
             ));
         }
         ensure_orphaned_owner(&self.pool, &inspection).await?;
         let image_id: Option<Uuid> = row.get("originalimageid");
         let defaults = if image_id.is_some() {
-            self.image_defaults(&target, &row.get::<String, _>("dockerimageid"), cancel)
+            self.image_defaults(&target, docker_image_id, cancel)
                 .await
                 .ok()
         } else {
@@ -201,6 +204,7 @@ impl PostgresContainerAdoption {
             context.source.state,
             context.image_id,
             context.image_tags,
+            field(&context.inspection, "Image"),
             field(&context.inspection, "Config"),
             field(&context.inspection, "HostConfig"),
             field(&context.inspection, "Mounts"),
@@ -307,6 +311,7 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
             ) {
                 return Err(DeploymentError::Conflict("Container configuration changed. Reload the adoption draft and review it again.".into()));
             }
+            let original_image = context.image_id;
             match &input.spec.image {
                 DeploymentImageInfo::Local { image_id } => {
                     let image_id = Uuid::parse_str(image_id).map_err(|_| {
@@ -357,6 +362,12 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
             {
                 return Err(DeploymentError::Validation(blocker.message.clone()));
             }
+            // Compare subsequent settings with the reviewed Docker configuration.
+            // A replacement selected during adoption has not yet been applied.
+            let mut baseline = draft.draft.spec;
+            baseline.image = DeploymentImageInfo::Local {
+                image_id: original_image.map(|id| id.to_string()).unwrap_or_default(),
+            };
             let sensitive: Vec<_> = sensitive_values(&context.inspection)
                 .into_iter()
                 .map(|(name, value)| (name, Zeroizing::new(value)))
@@ -370,13 +381,15 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 }
                 let env = input.spec.environment_variables.get_or_insert_default();
                 for (name, value) in sensitive.iter() {
-                    env.retain(|entry| {
-                        entry
-                            .split_once('=')
-                            .map_or(entry.as_str(), |(name, _)| name)
-                            != name
-                    });
-                    env.push(format!("{name}=${{{name}}}"));
+                    for entries in [
+                        &mut *env,
+                        baseline.environment_variables.get_or_insert_default(),
+                    ] {
+                        entries.retain(|entry| {
+                            entry.split_once('=').map_or(entry.as_str(), |(key, _)| key) != name
+                        });
+                        entries.push(format!("{name}=${{{name}}}"));
+                    }
                     encrypted.push((
                         name.clone(),
                         self.protector.protect(value.as_bytes()).map_err(|_| {
@@ -398,7 +411,9 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(DeploymentError::NotFound)?;
             eligible(&locked)?;
             ensure_orphaned_owner(&mut *tx, &context.inspection).await?;
-            if locked.get::<String, _>("dockercontainerid") != context.target.docker_id
+            if locked.get::<Uuid, _>("platformid") != context.target.platform_id
+                || locked.get::<String, _>("dockercontainerid") != context.target.docker_id
+                || locked.get::<&str, _>("dockerimageid") != text(&context.inspection, "Image")
                 || locked.get::<String, _>("state") != context.source.state
             {
                 return Err(DeploymentError::Conflict(
@@ -412,18 +427,7 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 ..
             } = &input.spec.image
             {
-                ensure_access(
-                    &mut tx,
-                    actor,
-                    administrator,
-                    *registry_id,
-                    PermissionRequirement {
-                        resource_type: citadel_primitives::ResourceType::Registry,
-                        level: PermissionLevel::Read,
-                        specific: None,
-                    },
-                )
-                .await?;
+                ensure_registry_read(&mut tx, actor, administrator, *registry_id).await?;
                 let (host, namespace) =
                     super::super::registries::pull_configuration::adoption_scope(
                         &mut tx,
@@ -438,11 +442,19 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                     image_tag,
                 )
                 .map_err(|message| DeploymentError::Validation(message.into()))?;
-                if !same_repository(&context, &[reference]) {
+                if !same_repository(&context, std::slice::from_ref(&reference)) {
                     return Err(DeploymentError::Validation(
                         "Select an external image from the container's original image repository."
                             .into(),
                     ));
+                }
+                use citadel_platforms::image_reference::canonical_reference;
+                if draft
+                    .tracking_image
+                    .as_deref()
+                    .is_some_and(|tag| canonical_reference(tag) == canonical_reference(&reference))
+                {
+                    baseline.image = input.spec.image.clone();
                 }
             } else {
                 validate_image_references(&mut tx, context.source.platform_id, &input.spec.image)
@@ -527,8 +539,8 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
                 "exited" => "Stopped",
                 _ => "Failed",
             };
-            sqlx::query("INSERT INTO deployments (id,name,description,platformid,status,createdat,createdbyactorid,spec,lastappliedspec,autoupdatestate_lastcheckedat,autoupdatestate_status,controlstate,rowversion) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,'-infinity','Unknown','Idle',0)")
-                .bind(deployment_id).bind(&input.name).bind(&input.description).bind(context.source.platform_id).bind(status).bind(now).bind(actor.value()).bind(&spec).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query("INSERT INTO deployments (id,name,description,platformid,status,createdat,createdbyactorid,spec,lastappliedspec,adoptedcontainerid,adoptedname,autoupdatestate_lastcheckedat,autoupdatestate_status,controlstate,rowversion) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$2,'-infinity','Unknown','Idle',0)")
+                .bind(deployment_id).bind(&input.name).bind(&input.description).bind(context.source.platform_id).bind(status).bind(now).bind(actor.value()).bind(&spec).bind(baseline.to_storage_value()?).bind(&context.target.docker_id).execute(&mut *tx).await.map_err(database_error)?;
             insert_tags(&mut tx, deployment_id, actor, &input.tag_ids).await?;
             for (name, value) in encrypted {
                 let secret_id =
@@ -579,6 +591,11 @@ impl ContainerAdoptionPort for PostgresContainerAdoption {
     }
 }
 fn eligible(row: &PgRow) -> Result<(), DeploymentError> {
+    if row.get::<Option<i64>, _>("projectionstalesince").is_some() {
+        return Err(DeploymentError::Conflict(
+            "Refresh container inventory before adoption.".into(),
+        ));
+    }
     if row.get::<bool, _>("issystem") || row.get::<bool, _>("isswarmtask") {
         return Err(DeploymentError::Conflict(
             "System or Swarm task containers cannot be adopted.".into(),

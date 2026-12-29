@@ -13,9 +13,24 @@ pub trait DeploymentRuntime: Send + Sync {
         command: &'a mut RuntimeDeploymentCommand,
         _cancel: &'a tokio_util::sync::CancellationToken,
     ) -> BoxFuture<'a, Result<Vec<crate::DeploymentAdmissionMessage>, DeploymentError>>;
+    /// Read the actual immutable image of the reviewed container. The selected
+    /// registry tag alone is never evidence of what Docker is running.
+    fn adopted_image_digest<'a>(
+        &'a self,
+        _deployment: &'a Deployment,
+        _remote: &'a ImageDigestObservation,
+        _cancellation: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
+        Box::pin(async {
+            Err(DeploymentError::Conflict(
+                "The adopted image cannot be verified.".into(),
+            ))
+        })
+    }
     fn image_content_changed<'a>(
         &'a self,
         deployment: &'a Deployment,
+        _current: &'a str,
         remote: &'a ImageDigestObservation,
         cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {

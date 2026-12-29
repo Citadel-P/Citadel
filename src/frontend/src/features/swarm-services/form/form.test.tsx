@@ -545,12 +545,20 @@ describe('SwarmServiceForm', () => {
     expect(adoptButtons).not.toHaveLength(0);
     expect(adoptButtons.every((button) => button.hasAttribute('disabled'))).toBe(true);
 
+    expect(screen.queryByRole('button', { name: 'Track tag' })).not.toBeInTheDocument();
+    await user.clear(imageReference);
+    await user.paste('redis:7@sha256:' + 'a'.repeat(64));
+    expect(autoUpdate).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Track tag' }));
+    expect(imageReference).toHaveValue('redis:7');
+
     await user.clear(imageReference);
     await user.type(imageReference, 'redis');
 
     expect(autoUpdate).toBeEnabled();
     expect(screen.queryByText('Auto update is unavailable for an image pinned by digest.')).not.toBeInTheDocument();
     await user.click(autoUpdate);
+    expect(screen.getByRole('option', { name: /Auto deploy/ })).toHaveAttribute('aria-disabled', 'true');
     await user.click(screen.getByText('Notify only'));
     expect(autoUpdate).toHaveTextContent('Notify only');
 

@@ -45,6 +45,12 @@ pub(super) fn map_stack(
             files_pending,
             binding_status: binding_status.clone(),
             has_applied: row.try_get("has_applied").map_err(storage)?,
+            import_reference: row
+                .try_get::<Option<sqlx::types::Json<citadel_stacks::StackImportReference>>, _>(
+                    "importreference",
+                )
+                .map_err(storage)?
+                .map(|value| value.0),
             has_pending_desired_changes: binding_status.is_some()
                 || files_pending
                 || project_changed

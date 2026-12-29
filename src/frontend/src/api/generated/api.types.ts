@@ -2756,6 +2756,7 @@ export interface ContainerAdoptionDraft {
   issues: AdoptionIssue[];
   previewFingerprint: string;
   source: AdoptionSource;
+  trackingImage?: string | null;
 }
 
 export interface ContainerDeploymentUpdateState {
@@ -3863,6 +3864,8 @@ export interface DeploymentStreamItem {
 }
 
 export interface DeploymentView {
+  /** The reviewed Docker container is still linked and awaits its first Apply. */
+  adopted?: boolean;
   autoUpdateState?: AutoUpdateState | null;
   backupCoverage?: ResourceBackupSummaryView | null;
   bindingStatus?: string | null;
@@ -4578,7 +4581,7 @@ export interface HostFilesView {
   changedFiles: string[];
   composePath?: string | null;
   containers: string[];
-  /** Only returned for Hint. Discovery runs on explicit request. */
+  /** Returned for Hint and Discover. Discovery runs on explicit request. */
   discoveryConfigured?: boolean | null;
   /** @format uuid */
   existingStackId?: string | null;
@@ -4587,6 +4590,7 @@ export interface HostFilesView {
   newProject: boolean;
   problem?: string | null;
   project: string;
+  projectDirectories?: string[];
   projects: string[];
   revision: string;
   saved: string[];
@@ -4594,6 +4598,46 @@ export interface HostFilesView {
   /** Present only when files reached disk but the settings update failed. */
   settingsError?: string | null;
   uncertain: string[];
+}
+
+export interface HostImportInput {
+  composePaths: string[];
+  directory: string;
+  previewFingerprint?: string | null;
+  project: string;
+  revision: string;
+}
+
+export interface HostImportRequest {
+  /** @format uuid */
+  platformId: string;
+  projects: HostImportInput[];
+}
+
+export interface HostImportReviewView {
+  containers: string[];
+  detail?: string | null;
+  previewFingerprint?: string | null;
+  project: string;
+  revision?: string | null;
+  /** @min 0 */
+  services: number;
+  status: string;
+}
+
+export interface HostImportSelection {
+  composePaths: string[];
+  directory: string;
+}
+
+export interface HostImportStreamItem {
+  detail?: string | null;
+  /** @min 0 */
+  index: number;
+  retryable: boolean;
+  /** @format uuid */
+  stackId?: string | null;
+  status: string;
 }
 
 export interface HostPackageView {
@@ -5551,6 +5595,7 @@ export interface LookupResourceInfo {
 }
 
 export interface ManagedSwarmServiceView {
+  /** Verified Docker Service digest. For an adoption, this comes from live inventory. */
   appliedImageDigest: string | null;
   autoUpdateState: AutoUpdateState;
   backupCoverage?: ResourceBackupSummaryView | null;
@@ -5571,6 +5616,8 @@ export interface ManagedSwarmServiceView {
   health: SwarmServiceHealth;
   /** @format uuid */
   id: string;
+  /** An existing Docker Service is linked and has yet to receive a full Apply. */
+  isAdopted: boolean;
   name: string;
   /** @format uuid */
   platformId: string;
@@ -9048,6 +9095,10 @@ export interface StackView {
   hasPendingDesiredChanges: boolean;
   /** @format uuid */
   id: string;
+  /** Linked to reviewed Docker resources, awaiting the first successful full Apply. */
+  imported: boolean;
+  /** A matching Git revision observed at import. This is not a deployed commit. */
+  importedGitCommit?: string | null;
   latestActivityView: LatestActivityView | null;
   name: string;
   /** @format uuid */
@@ -18262,6 +18313,39 @@ export class Api<
     /**
      * No description
      *
+     * @tags Stacks
+     * @name ReviewHostImport
+     * @summary Check a discovered Compose project without returning source contents
+     * @request POST:/api/v1/platforms/{platformId}/host-stack-imports/review
+     * @secure
+     * @response `200` `HostImportReviewView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewHostImport: (
+      platformId: string,
+      data: HostImportSelection,
+      params: RequestParams = {},
+    ) =>
+      this.request<HostImportReviewView, ProblemDetails>({
+        path: `/api/v1/platforms/${platformId}/host-stack-imports/review`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
      * @tags Platforms
      * @name GetSwarmOverview
      * @summary Get Swarm inventory health and quorum
@@ -22316,6 +22400,35 @@ export class Api<
     applyStack: (data: ApplyStackInput, params: RequestParams = {}) =>
       this.request<StackStreamItem[], ProblemDetails>({
         path: `/api/v1/stacks/apply`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ImportHostStacks
+     * @summary Import selected Host projects and stream independent results
+     * @request POST:/api/v1/stacks/import-host
+     * @secure
+     * @response `200` `(HostImportStreamItem)[]` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    importHostStacks: (data: HostImportRequest, params: RequestParams = {}) =>
+      this.request<HostImportStreamItem[], ProblemDetails>({
+        path: `/api/v1/stacks/import-host`,
         method: "POST",
         body: data,
         secure: true,

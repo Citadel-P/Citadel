@@ -66,9 +66,25 @@ impl DeploymentRuntime for RecordingRuntime {
     > {
         Box::pin(async { Ok(Vec::new()) })
     }
+    fn adopted_image_digest<'a>(
+        &'a self,
+        deployment: &'a citadel_deployments::Deployment,
+        _: &'a ImageDigestObservation,
+        _: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
+        Box::pin(async move {
+            assert_eq!(
+                deployment.docker_container_id.as_deref(),
+                Some("docker-adopted")
+            );
+            assert_eq!(deployment.docker_image_id.as_deref(), Some("image-adopted"));
+            Ok(format!("sha256:{}", "a".repeat(64)))
+        })
+    }
     fn image_content_changed<'a>(
         &'a self,
         _: &'a citadel_deployments::Deployment,
+        _: &'a str,
         _: &'a ImageDigestObservation,
         _: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {

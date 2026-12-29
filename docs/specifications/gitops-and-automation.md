@@ -8,9 +8,9 @@ decides whether a change is relevant and whether it can execute.
 
 | Trigger | Selection and limits |
 | --- | --- |
-| Git Stack check | Compare the branch with the deployed release and relevant paths. A later branch-tracking apply can resolve a newer commit. Record the commit actually applied. |
-| Git Stack webhook | Require an enabled webhook, unpinned Git source, whole-Stack auto-deploy policy and no host commands. A delivery SHA alone does not pin the apply. |
-| Git Stack image update | Inspect eligible tagged images using Compose inputs from the applied commit. An automatic image-only update retains that revision. Digest pins and Build-supplied images have separate ownership. |
+| Git Stack check | Compare the branch with the applied commit or reviewed import revision and relevant paths. A later branch-tracking apply can resolve a newer commit. Advance the comparison only after a successful full Apply. |
+| Git Stack webhook | An imported Stack first requires a full Apply. Require an enabled webhook, unpinned Git source, whole-Stack auto-deploy policy and no host commands. A delivery SHA alone does not pin the apply. |
+| Git Stack image update | Inspect eligible tagged images using Compose inputs from the applied commit or matching import revision. An automatic image-only update retains that revision. Digest pins and Build-supplied images have separate ownership. |
 | Build webhook | Check repository, branch and changed paths against context and Dockerfile. The [Build](builds-and-build-pools.md) records its own resolved commit. |
 | Scheduled action | Evaluate the resource schedule and run-as identity. Backup schedules, Script schedules and application updates have different [entitlements](authorization-and-licensing.md). |
 

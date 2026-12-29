@@ -2,11 +2,12 @@ import { webcrypto } from 'node:crypto';
 import { useState } from 'react';
 import { StackFiles } from '@/components/custom/workload-files';
 import { StackForm } from './form';
-import { renderCitadel } from '@/test/render-citadel';
+import { ImportDialog } from '../import-dialog';
+import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { PlatformType } from '@/api/generated/api.types';
-import { screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Routes, Route } from 'react-router';
 import { AuthContext, useAuthContext } from '@/features/auth/auth-context';
 import { scopedDraftKey } from '@/lib/form-drafts';
@@ -1015,6 +1016,100 @@ it.each([false, true])('lets a reader browse configs with Reveal permission %s',
     reader.active = false;
     reader.reveal = false;
   }
+});
+
+function detachedProject() {
+  const platformId = '019f0000-0000-7000-8000-000000000011';
+  const composePaths = ['compose.yaml', 'compose.override.yml'];
+  const directory = '/srv/stacks/pictures';
+  const result = renderCitadelRoutes(
+    [
+      {
+        path: '/stacks',
+        element: (
+          <ImportDialog
+            open
+            onClose={vi.fn()}
+            platforms={[]}
+            platformId={platformId}
+            onPlatform={vi.fn()}
+            directories={[]}
+            rows={[{ project: 'photos', directory, composePaths, services: 1, status: 'Review files' }]}
+            scanning={false}
+            onRescan={vi.fn()}
+            phase="selection"
+            onImport={vi.fn()}
+            onRetry={vi.fn()}
+          />
+        ),
+      },
+      { path: '/stacks/add', element: <StackForm mode="add" /> },
+    ],
+    { route: '/stacks', auth: { accessToken: token } },
+  );
+  const preview = {
+    project: 'photos',
+    services: ['web'],
+    containers: ['web · running'],
+    revision: 'review',
+    files: composePaths.map((path) => ({ path, role: 'compose', revision: 'file', present: true })),
+  };
+  savePrivate
+    .mockResolvedValueOnce({ data: preview })
+    .mockResolvedValueOnce({ data: { ...preview, files: [{ ...preview.files[0], content: 'services: {}' }] } });
+  return { ...result, directory, composePaths, platformId };
+}
+
+it('opens a detached project with its name and files, leaving import and unrelated drafts alone', async () => {
+  const draftKey = scopedDraftKey('stack:new', token, 'http://localhost')!;
+  localStorage.setItem(draftKey, JSON.stringify({ name: 'another-project' }));
+  const { user, router, directory, composePaths, platformId } = detachedProject();
+  expect(screen.getByRole('checkbox', { name: 'Select photos' })).toBeDisabled();
+  const review = screen.getByRole('link', { name: 'Review files' });
+  expect(review).toHaveAttribute('href', '/stacks/add');
+  await user.click(review);
+  expect(await screen.findByDisplayValue(directory + '/compose.yaml')).toBeVisible();
+  expect(screen.getByDisplayValue('photos')).toBeVisible();
+  expect(await screen.findByDisplayValue('services: {}')).toHaveAttribute('readonly');
+  expect(savePrivate.mock.calls.map(([r]) => r.data.action)).toEqual(['Preview', 'Read']);
+  expect(savePrivate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      platformId,
+      data: expect.objectContaining({ action: 'Preview', host: expect.objectContaining({ directory, composePaths }) }),
+    }),
+  );
+  const sidebar = within(screen.getByRole('complementary'));
+  expect(await sidebar.findByRole('button', { name: 'Import Stack' })).toBeEnabled();
+  expect(importProject).not.toHaveBeenCalled();
+  expect(createStack).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem(draftKey)!)).toEqual({ name: 'another-project' });
+  await act(() => router.navigate(-1));
+  await screen.findByRole('link', { name: 'Review files' });
+  await act(() => router.navigate(1));
+  expect(await screen.findByDisplayValue(directory + '/compose.yaml')).toBeVisible();
+  expect(savePrivate).toHaveBeenCalledTimes(2);
+  expect(screen.queryByDisplayValue('services: {}')).toBeNull();
+});
+
+it('prefills the project while waiting for delegated access and preserves an edited name on preview', async () => {
+  reader.admin = false;
+  reader.host = reader.createHost = true;
+  let allow!: () => void;
+  hostHint.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        allow = () => resolve({ data: { discoveryConfigured: true, projects: [] } });
+      }),
+  );
+  const { user } = detachedProject();
+  await user.click(screen.getByRole('link', { name: 'Review files' }));
+  const name = await screen.findByDisplayValue('photos');
+  fireEvent.change(name, { target: { value: 'my-stack' } });
+  expect(savePrivate).not.toHaveBeenCalled();
+  allow();
+  expect(await screen.findByDisplayValue('services: {}')).toHaveAttribute('readonly');
+  expect(screen.getByDisplayValue('my-stack')).toBeVisible();
+  expect(savePrivate.mock.calls.map(([r]) => r.data.action)).toEqual(['Preview', 'Read']);
 });
 
 it.each(['running', 'stopped'])('offers Import Stack as the primary action for %s Host containers', async (state) => {

@@ -33,6 +33,7 @@ import { useParams, useNavigate } from 'react-router';
 import {
   ApplyDeploymentInput,
   ApplyStackInput,
+  HostImportRequest,
   ServerBackupsHttpQueueInput,
   RunInput,
   PullImageInput,
@@ -326,6 +327,7 @@ type PulledStreamProps =
   | RestoreInput
   | ApplyDeploymentInput
   | ApplyStackInput
+  | HostImportRequest
   | RollbackStackInput
   | ServerBackupsHttpQueueInput
   | RunInput
@@ -399,11 +401,15 @@ const usePulledStream = (
     }
   };
 
-  const { mutate, isPending, isSuccess, error } = useMutation({ mutationFn, onMutate, meta: { suppressErrorToast } });
+  const { mutate, mutateAsync, isPending, isSuccess, error } = useMutation({
+    mutationFn,
+    onMutate,
+    meta: { suppressErrorToast },
+  });
 
   const validationErrors = useGetValidationErrors(error);
 
-  return { mutate, isPending, isSuccess, error, validationErrors };
+  return { mutate, mutateAsync, isPending, isSuccess, error, validationErrors };
 };
 
 type StreamStatus = 'pending' | 'success' | 'warning' | 'error';
@@ -431,7 +437,7 @@ export type PullLayer = {
 const pullLayerStatus =
   /^(?:Pulling fs layer|Waiting|Downloading|Verifying Checksum|Download complete|Extracting|Pull complete|Already exists)$/i;
 
-interface StreamProgressState {
+export interface StreamProgressState {
   stage?: string;
   reportedFailure: boolean;
   layers?: PullLayer[];
@@ -449,8 +455,9 @@ interface StreamProgressState {
 interface UseStreamProgressOptions<TRequest, TItem> {
   endpoint: string;
   method?: 'POST' | 'DELETE';
-  request: TRequest;
-  successMessage: string;
+  /** Use null for streams started explicitly by a user action. */
+  request: TRequest | null;
+  successMessage?: string;
   errorMessageDefault: string;
   pendingMessage?: string;
   compactDockerComposeOutput?: boolean;
@@ -667,7 +674,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   getIsComplete,
   getCompletionMessage,
   method,
-}: UseStreamProgressOptions<TRequest, TItem>): StreamProgressState {
+}: UseStreamProgressOptions<TRequest, TItem>): StreamProgressState & { start: (input: TRequest) => Promise<void> } {
   const [history, setHistory] = useState<StreamLogEntry[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [policyFindings, setPolicyFindings] = useState<string[]>([]);
@@ -1005,6 +1012,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     isSuccess,
     error: streamError,
     mutate,
+    mutateAsync,
   } = usePulledStream(handleChunkReceived, endpoint, resetTimer, method, suppressErrorToast);
 
   const outcomeError =
@@ -1028,14 +1036,13 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   const hasWarning = warnings.length > 0;
 
   useEffect(() => {
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    startRef.current = null;
-    mutate({ ...request, signal: controller.signal });
-
-    return () => {
-      controller.abort();
-    };
+    if (request) {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      startRef.current = null;
+      mutate({ ...request, signal: controller.signal });
+    }
+    return () => abortControllerRef.current?.abort();
   }, [mutate, request]);
 
   useEffect(() => {
@@ -1063,7 +1070,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   }, [isPending]);
 
   useEffect(() => {
-    if (isSuccess && !outcomeError) {
+    if (isSuccess && !outcomeError && successMessage) {
       const message = terminalMessage ?? successMessage;
       if (hasWarning && terminalMessage) toast.warning(message);
       else toast.success(message);
@@ -1078,6 +1085,12 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   }, [hasWarning, isPending, outcomeError]);
 
   return {
+    start(input) {
+      bufferRef.current = '';
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      return mutateAsync({ ...input, signal: controller.signal });
+    },
     logs,
     warnings,
     policyFindings,

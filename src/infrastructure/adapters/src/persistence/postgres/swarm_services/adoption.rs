@@ -1,11 +1,12 @@
 use super::*;
 use crate::connectors::routing::swarm_services::SwarmServiceRuntimeRouter;
 use citadel_contracts::citadel::swarm::v1::SwarmServiceMessage;
-use citadel_platforms::image_reference::repository;
+use citadel_platforms::image_reference::{canonical_reference, repository};
 use citadel_primitives::AuthorizedResource;
 use citadel_swarm_services::{adoption::*, *};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
+use sqlx::ValueRef;
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -118,8 +119,8 @@ async fn eligible(
     tx: &mut Transaction<'_, Postgres>,
     platform: Uuid,
     id: &str,
-) -> Result<(), SwarmServiceError> {
-    let row = sqlx::query("SELECT isstale,ownership,labels FROM swarmserviceprojections WHERE platformid=$1 AND dockerserviceid=$2 FOR UPDATE")
+) -> Result<i64, SwarmServiceError> {
+    let row = sqlx::query("SELECT isstale,ownership,labels,versionindex FROM swarmserviceprojections WHERE platformid=$1 AND dockerserviceid=$2 FOR UPDATE")
         .bind(platform).bind(id).fetch_optional(&mut **tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
     if row.get::<bool, _>("isstale") {
         return Err(conflict(
@@ -146,7 +147,7 @@ async fn eligible(
     if exists {
         return Err(conflict("Swarm Service is already managed by Citadel."));
     }
-    Ok(())
+    row.try_get("versionindex").map_err(storage)
 }
 async fn ownership(
     tx: &mut Transaction<'_, Postgres>,
@@ -300,7 +301,12 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             ensure_platform(&mut tx, actor, admin, platform, true).await?;
             // Serialize adopters on the projected identity; no Docker mutation is performed.
-            eligible(&mut tx, platform, id).await?;
+            let version = i64::try_from(service.version_index).map_err(storage)?;
+            if eligible(&mut tx, platform, id).await? > version {
+                return Err(conflict(
+                    "Swarm inventory has a newer Service version. Reload the adoption draft.",
+                ));
+            }
             ownership(
                 &mut tx,
                 &serde_json::to_value(&service.labels).map_err(storage)?,
@@ -336,15 +342,47 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
             } else {
                 citadel_swarm_services::SwarmServiceHealth::Healthy
             };
-            let version = i64::try_from(service.version_index).map_err(storage)?;
-            sqlx::query("INSERT INTO swarmservices(id,platformid,name,description,dockername,dockerserviceid,dockerversionindex,spec,desiredspechash,lastappliedruntimehash,health,synchronizationstate,controlstate,rowversion,createdbyactorid,createdat,updatedat,autoupdatestate_lastcheckedat,autoupdatestate_status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'DesiredChangesPending','Idle',0,$12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'-infinity','Unknown')")
+            let mut observed = definition(&service)?;
+            // Docker has no Citadel Registry ID. Swarm may have resolved a
+            // matching selected tag to tag@digest on the manager.
+            if canonical_reference(&reference) == canonical_reference(&service.image)
+                || tracks_tag(&service.image, &reference)
+            {
+                observed.image = input.spec.image.clone();
+            } else if let SwarmServiceImageInfo::External {
+                registry_id: observed_registry,
+                image_tag: observed_tag,
+                ..
+            } = &mut observed.image
+            {
+                // A different tag chosen during review is a pending edit. Keep
+                // the observed tag comparable if that edit is later reverted.
+                *observed_registry = *registry_id;
+                if !reference.contains('@')
+                    && let Some(tag) = resolved_tag(&service.image)
+                {
+                    *observed_tag = tag.to_owned();
+                }
+            }
+            // Never retain an inspection-derived hash of redacted secrets.
+            let redacted = observed.environment.iter().any(|entry| {
+                entry.split_once('=').is_some_and(|(key, value)| {
+                    !value.is_empty()
+                        && citadel_primitives::is_sensitive_environment_name(key)
+                        && !input.spec.environment.contains(entry)
+                })
+            });
+            let reference_hash = (!redacted).then(|| observed.desired_hash());
+            let in_sync = reference_hash.as_deref() == Some(comparison_hash(&input.spec).as_str());
+            sqlx::query("INSERT INTO swarmservices(id,platformid,name,description,dockername,dockerserviceid,dockerversionindex,spec,desiredspechash,lastappliedruntimehash,health,synchronizationstate,controlstate,rowversion,createdbyactorid,createdat,updatedat,autoupdatestate_lastcheckedat,autoupdatestate_status,adopteddesiredspechash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$13,'Idle',0,$12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'-infinity','Unknown',$14)")
                 .bind(new_id).bind(platform).bind(&input.name).bind(&input.description).bind(&service.name).bind(id).bind(version)
                 .bind(seal_spec(None, input.spec.to_storage_value()?).map_err(storage)?).bind(input.spec.desired_hash()).bind(&service.runtime_hash).bind(health.as_str()).bind(actor.value())
+                .bind(if in_sync { "InSync" } else { "DesiredChangesPending" }).bind(reference_hash)
                 .execute(&mut *tx).await.map_err(database_error)?;
             insert_tags(&mut tx, new_id, actor, &input.tag_ids).await?;
-            sqlx::query("UPDATE swarmserviceprojections SET swarmserviceid=$3,ownership='CitadelService',ownershipdiagnostic=NULL,runningtaskcount=$4,desiredtaskcount=$5,versionindex=$6,updatestate=$7,updatemessage=$8,liveruntimehash=$9 WHERE platformid=$1 AND dockerserviceid=$2")
+            sqlx::query("UPDATE swarmserviceprojections SET swarmserviceid=$3,ownership='CitadelService',ownershipdiagnostic=NULL,runningtaskcount=$4,desiredtaskcount=$5,versionindex=$6,updatestate=$7,updatemessage=$8,liveruntimehash=$9,image=$10 WHERE platformid=$1 AND dockerserviceid=$2")
                 .bind(platform).bind(id).bind(new_id).bind(service.running_task_count).bind(service.desired_task_count)
-                .bind(version).bind(&service.update_state).bind(&service.update_message).bind(&service.runtime_hash).execute(&mut *tx).await.map_err(storage)?;
+                .bind(version).bind(&service.update_state).bind(&service.update_message).bind(&service.runtime_hash).bind(&service.image).execute(&mut *tx).await.map_err(storage)?;
             insert_swarm_activity(
                 &mut tx,
                 new_id,
@@ -370,6 +408,64 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
             get_authorized(None, &self.pool, actor, admin, new_id).await
         })
     }
+}
+
+/// A linked Docker service has a runtime hash and no acknowledged full Apply.
+pub(super) fn is_adopted(row: &PgRow) -> Result<bool, SwarmServiceError> {
+    let present = |column: &str| {
+        row.try_get_raw(column)
+            .map(|value| !value.is_null())
+            .map_err(storage)
+    };
+    Ok(present("dockerserviceid")?
+        && present("lastappliedruntimehash")?
+        && !present("lastappliedspec")?)
+}
+
+/// Notification settings are independent of the Docker service definition.
+pub(super) fn comparison_hash(spec: &SwarmServiceSpec) -> String {
+    if spec.update_behavior == UpdateBehavior::Disabled {
+        return spec.desired_hash();
+    }
+    let mut definition = spec.clone();
+    definition.update_behavior = UpdateBehavior::Disabled;
+    definition.desired_hash()
+}
+
+/// Scale can acknowledge a replica change without a full Apply. A successful
+/// Scale then supplies the comparison hash instead of the original adoption.
+pub(super) fn matches_baseline(
+    row: &PgRow,
+    spec: &SwarmServiceSpec,
+) -> Result<bool, SwarmServiceError> {
+    let scaled = row
+        .try_get::<Option<&str>, _>("lastapplieddesiredspechash")
+        .map_err(storage)?;
+    let original = row
+        .try_get::<Option<&str>, _>("adopteddesiredspechash")
+        .map_err(storage)?;
+    Ok(scaled
+        .filter(|hash| !hash.is_empty())
+        .or(original)
+        .is_some_and(|baseline| baseline == comparison_hash(spec)))
+}
+
+pub(super) fn tracks_tag(live: &str, reference: &str) -> bool {
+    !reference.contains('@')
+        && resolved_tag(live)
+            .is_some_and(|tag| canonical_reference(tag) == canonical_reference(reference))
+}
+
+fn resolved_tag(live: &str) -> Option<&str> {
+    let (tag, digest) = live.rsplit_once("@sha256:")?;
+    // A digest-only reference does not imply the latest tag.
+    (digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        && tag
+            .rsplit('/')
+            .next()
+            .is_some_and(|part| part.contains(':')))
+    .then_some(tag)
 }
 
 fn definition(service: &SwarmServiceMessage) -> Result<SwarmServiceSpec, SwarmServiceError> {
@@ -493,6 +589,35 @@ fn definition(service: &SwarmServiceMessage) -> Result<SwarmServiceSpec, SwarmSe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adopted_monitoring_requires_a_resolved_matching_tag() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let tagged = format!("redis:Current@{digest}");
+        assert!(tracks_tag(&tagged, "docker.io/library/redis:Current"));
+        assert!(!tracks_tag(&tagged, "redis:current"));
+        assert!(!tracks_tag(&tagged, "registry.example/redis:Current"));
+        assert!(!tracks_tag(&tagged, &tagged));
+        assert!(!tracks_tag("redis:7@sha256:bad", "redis:7"));
+        assert!(!tracks_tag(
+            &format!("localhost:5000/redis@{digest}"),
+            "localhost:5000/redis:latest"
+        ));
+    }
+
+    #[test]
+    fn adopted_comparison_ignores_notifications_but_keeps_service_edits() {
+        let mut spec: SwarmServiceSpec = serde_json::from_value(serde_json::json!({
+            "image":{"$type":"External","registryId":Uuid::now_v7(),"imageTag":"redis:7"}
+        }))
+        .unwrap();
+        let original = comparison_hash(&spec);
+        spec.update_behavior = UpdateBehavior::Notify;
+        assert_eq!(comparison_hash(&spec), original);
+        spec.replicas = Some(2);
+        assert_ne!(comparison_hash(&spec), original);
+    }
+
     #[test]
     fn image_repository_check_accepts_tags_and_digests_but_not_unrelated_images() {
         for image in [

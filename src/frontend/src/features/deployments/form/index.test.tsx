@@ -49,6 +49,16 @@ function deployment(status: DeploymentStatus, activity = failedApply) {
   } as DeploymentView;
 }
 
+it('explains why adoption holds automatic deployment until a manual deployment succeeds', () => {
+  const adopted = {
+    ...deployment(DeploymentStatus.Healthy),
+    adopted: true,
+    spec: { updateBehavior: UpdateBehavior.AutoDeploy },
+  } as DeploymentView;
+  renderCitadel(<SubHeader resource={adopted} />);
+  expect(screen.getByText('Automatic deployment paused')).toBeVisible();
+});
+
 it('puts Environment before Configuration Files and Auto Update', () => {
   renderCitadel(<DeploymentForm mode="add" />, { route: '/deployments/add' });
   const navigation = screen.getByRole('navigation', { name: 'Form sections' });
@@ -106,6 +116,38 @@ function mockLocalDeployment() {
     http.get('*/api/v1/platforms/:platform/security/workloads/Deployment/:id', () => HttpResponse.json(null)),
   );
 }
+
+it('offers registry tracking during adoption and prefills the original image only after choosing External', async () => {
+  mockLocalDeployment();
+  server.use(
+    http.get('*/api/v1/containers/container/adoption-draft', () =>
+      HttpResponse.json({
+        source: { id: 'container', name: '/web', platformId: 'host' },
+        trackingImage: 'nginx:stable',
+        draft: {
+          name: 'web',
+          platformId: 'host',
+          spec: { image: { $type: 'Local', imageId: 'nginx' }, updateBehavior: UpdateBehavior.Disabled },
+        },
+        issues: [],
+        previewFingerprint: 'preview',
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<DeploymentForm mode="add" />, { route: '/deployments/add?adoptFrom=container' });
+  expect(await screen.findByDisplayValue('web')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Image Reference' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: 'External' }));
+  const image = screen.getByRole('textbox', { name: 'Image Reference' });
+  expect(image).toHaveValue('nginx:stable');
+  const autoUpdate = screen.getByRole('combobox', { name: 'Auto Update' });
+  await user.click(autoUpdate);
+  await user.click(screen.getByRole('option', { name: /^Notify Only/ }));
+  expect(autoUpdate).toHaveTextContent('Notify Only');
+  fireEvent.change(image, { target: { value: `nginx@sha256:${'a'.repeat(64)}` } });
+  expect(autoUpdate).toHaveTextContent('Disabled');
+  expect(autoUpdate).toBeDisabled();
+});
 
 it('keeps the fixed platform in the header and starts the edit form at Image', async () => {
   mockLocalDeployment();

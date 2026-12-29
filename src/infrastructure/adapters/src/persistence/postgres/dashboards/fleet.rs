@@ -123,10 +123,13 @@ pub(super) async fn read(
         // Carry the recorded comparison with the authorized row. Rejoining the workload
         // table here cost one extra lookup per healthy workload on a large fleet.
         let comparison = match (f.read, kind) {
-            (FleetRead::Attention, "Deployment") => {
-                image_comparison("d", "d.spec->'Image'->>'ResolvedDigest'")
+            (FleetRead::Attention, "Deployment") => image_comparison(
+                "d",
+                "CASE WHEN d.adoptedcontainerid IS NULL THEN d.spec->'Image'->>'ResolvedDigest' WHEN adopted_container_linked(d) THEN d.autoupdatestate_currentdigest END",
+            ),
+            (FleetRead::Attention, "SwarmService") => {
+                image_comparison("s", "service_monitor_digest(s)")
             }
-            (FleetRead::Attention, "SwarmService") => image_comparison("s", "s.appliedimagedigest"),
             _ => "NULL::timestamptz,NULL::text".to_owned(),
         };
         branches.push(format!(

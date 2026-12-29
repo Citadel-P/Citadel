@@ -3,6 +3,9 @@ use crate::files::{FileComparison, select_file};
 use crate::{StackApplySource, StackError, StackSourceFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use uuid::Uuid;
+
+pub const HOST_SOURCE_LABEL: &str = "com.citadel.host-source";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -68,6 +71,16 @@ pub fn valid_selector(path: &str) -> bool {
 }
 
 impl HostSelection {
+    /// Docker records the private staging directory. Identify the original
+    /// selection without exposing host paths or binding it to mutable file text.
+    pub fn source_fingerprint(&self, platform: Uuid, stack: Uuid, project: &str) -> Option<String> {
+        if self.target.is_empty() {
+            return None;
+        }
+        let selection = serde_json::to_string(&(platform, stack, project, self)).ok()?;
+        Some(crate::compose_digest(&[selection]))
+    }
+
     pub fn base(&self) -> &str {
         match self.working_directory.as_deref() {
             Some(".") => "",
@@ -157,6 +170,9 @@ pub struct HostSnapshot {
     pub services: Vec<String>,
     pub problem: Option<String>,
     pub projects: Vec<String>,
+    /// Only Discover reports configured directories, in host coordinates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_directories: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discovery_configured: Option<bool>,
     /// Only Inspect can offer a new project. Creation rechecks the target.

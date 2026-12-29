@@ -94,6 +94,7 @@ pub(super) async fn verify(
 ) {
     let project = "authorization-source";
     *runtime.import_claim.lock().unwrap() = Some(StackImportClaim {
+        git_source: None,
         service_ids: Vec::new(),
         orphaned_owner_id: None,
         platform_id: platform,

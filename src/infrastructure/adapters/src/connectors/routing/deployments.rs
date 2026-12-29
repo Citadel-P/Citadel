@@ -12,7 +12,7 @@ use citadel_deployments::{
     RuntimeDeploymentResult, StopSignal,
 };
 
-use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind};
+use citadel_platforms::{RuntimeCapabilityError, RuntimeErrorKind, security::immutable_image};
 use futures_util::{FutureExt, StreamExt, future::BoxFuture};
 use serde_json::Value;
 #[cfg(test)]
@@ -549,14 +549,95 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
             Ok(messages)
         })
     }
-    fn image_content_changed<'a>(
+    fn adopted_image_digest<'a>(
         &'a self,
         deployment: &'a citadel_deployments::Deployment,
         remote: &'a ImageDigestObservation,
         cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, DeploymentError>> {
+        use citadel_platforms::{containers::ContainerInspectionPort, images::ImageInspectionPort};
+        Box::pin(async move {
+            let (registry, reference, _) =
+                citadel_deployments::checkable_deployment_image(deployment)?;
+            let unavailable =
+                || DeploymentError::Conflict("Docker could not verify the adopted image.".into());
+            let id = deployment
+                .adopted_container_id
+                .as_deref()
+                .ok_or_else(unavailable)?;
+            let image_id = deployment
+                .docker_image_id
+                .as_deref()
+                .ok_or_else(unavailable)?;
+            let scope = crate::persistence::postgres::registries::pull_configuration::load_scope(
+                &self.pool, registry,
+            )
+            .await
+            .map_err(storage)?
+            .filter(|s| s.revision == remote.revision)
+            .ok_or_else(unavailable)?;
+            let expected =
+                crate::connectors::registries::credentials::scan_reference(&scope, reference)
+                    .map_err(|_| unavailable())?;
+            let platform = deployment.platform_id;
+            let inspection = self
+                .runtime
+                .container_inspection(platform, None, cancel)
+                .await
+                .map_err(agent_runtime)?
+                .inspection(id, cancel)
+                .await
+                .map_err(|_| unavailable())?;
+            if !verified_adopted_reference(&inspection, id, image_id, &expected) {
+                return Err(unavailable());
+            }
+            // Docker tags can move independently of the running container.
+            let image = self
+                .runtime
+                .images(platform, None, cancel)
+                .await
+                .map_err(agent_runtime)?
+                .image_identity(image_id, cancel)
+                .await
+                .map_err(|_| unavailable())?;
+            if image.id != image_id {
+                return Err(unavailable());
+            }
+            if let Some(digest) = image
+                .content_digest
+                .filter(|d| !d.contains('@') && immutable_image(d))
+            {
+                return Ok(digest);
+            }
+            // Classic Docker exposes only a configuration hash as the image ID.
+            // Use an unambiguous RepoDigest for this repository and exact image.
+            let target = self.platform(platform).await?;
+            let catalog = if target.connector == citadel_platforms::ConnectorKind::Local {
+                self.docker
+                    .image_digest_catalog()
+                    .await
+                    .map_err(|_| unavailable())?
+            } else {
+                self.agent_for(&target, cancel)
+                    .await?
+                    .image_digests(cancel)
+                    .await
+                    .map_err(agent_runtime)?
+            };
+            let digests = catalog.get(image_id).ok_or_else(unavailable)?;
+            adopted_repository_digest(digests, &expected).ok_or_else(unavailable)
+        })
+    }
+
+    fn image_content_changed<'a>(
+        &'a self,
+        deployment: &'a citadel_deployments::Deployment,
+        current: &'a str,
+        remote: &'a ImageDigestObservation,
+        cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
         Box::pin(async move {
-            let (registry, reference, current) =
+            let (registry, reference, _) =
                 citadel_deployments::checkable_deployment_image(deployment)?;
             let adapter = crate::connectors::registries::image_updates::ImageUpdateAdapter {
                 credentials: self.credentials.clone(),
@@ -1125,6 +1206,31 @@ fn edge_unavailable() -> DeploymentError {
     DeploymentError::Runtime("The Edge Agent is disconnected or unavailable.".to_owned())
 }
 
+fn verified_adopted_reference(
+    inspection: &Value,
+    id: &str,
+    image_id: &str,
+    expected: &str,
+) -> bool {
+    use citadel_deployments::adoption::{text, tracking_image_reference};
+    use citadel_platforms::image_reference::canonical_reference;
+    text(inspection, "Id") == id
+        && text(inspection, "Image") == image_id
+        && tracking_image_reference(inspection)
+            .is_some_and(|original| canonical_reference(original) == expected)
+}
+
+fn adopted_repository_digest(digests: &[String], expected: &str) -> Option<String> {
+    use citadel_platforms::image_reference::repository;
+    let repo = repository(expected)?;
+    let mut matching = digests.iter().filter_map(|value| {
+        let (_, digest) = value.rsplit_once('@')?;
+        (repository(value)? == repo && immutable_image(digest)).then_some(digest)
+    });
+    let first = matching.next()?;
+    matching.all(|d| d == first).then(|| first.to_owned())
+}
+
 fn storage(error: sqlx::Error) -> DeploymentError {
     DeploymentError::Storage(error.to_string())
 }
@@ -1134,6 +1240,46 @@ mod tests {
     use super::*;
     use citadel_deployments::{DeploymentImageInfo, DeploymentSpec, UpdateBehavior};
     use citadel_docker::client::deployments::observed_container_state;
+
+    #[test]
+    fn adopted_images_require_the_linked_container_and_its_original_registry_tag() {
+        let inspection = json!({"id":"container","image":"image","config":{"image":"nginx"}});
+        let reference = "docker.io/library/nginx:latest";
+        assert!(verified_adopted_reference(
+            &inspection,
+            "container",
+            "image",
+            reference
+        ));
+        for (id, image, target) in [
+            ("replacement", "image", reference),
+            ("container", "replacement", reference),
+            ("container", "image", "docker.io/library/nginx:alpine"),
+            ("container", "image", "docker.io/acme/nginx:latest"),
+            (
+                "container",
+                "image",
+                "registry.example.com/library/nginx:latest",
+            ),
+        ] {
+            assert!(!verified_adopted_reference(&inspection, id, image, target));
+        }
+    }
+
+    #[test]
+    fn classic_docker_requires_an_unambiguous_adopted_repository_digest() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut digests = vec![format!("other@{digest}"), "nginx@sha256:short".into()];
+        assert!(adopted_repository_digest(&digests, "nginx:latest").is_none());
+        digests.push(format!("nginx@{digest}"));
+        digests.push(format!("docker.io/library/nginx@{digest}"));
+        assert_eq!(
+            adopted_repository_digest(&digests, "nginx:latest"),
+            Some(digest)
+        );
+        digests.push(format!("nginx@sha256:{}", "b".repeat(64)));
+        assert!(adopted_repository_digest(&digests, "nginx:latest").is_none());
+    }
 
     #[test]
     fn stopped_recovery_checks_docker_and_agent_inspections() {

@@ -723,7 +723,7 @@ try {
     const { captureStackTutorial } = await import("./workload-file-screenshots.mjs");
     await captureStackTutorial({ page, expect, captureThemes, routes, lookups, stack, platform: recoveryPlatform, id });
   }
-  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "dashboard", "backblaze", "upgrade", "infisical", "doppler", "vault", "registry", "fleet", "build", "teamAccess", "edgeSecurity"];
+  const workflows = ["oidc", "rollback", "updates", "webhooks", "adoption", "hostImport", "dashboard", "backblaze", "upgrade", "infisical", "doppler", "vault", "registry", "fleet", "build", "teamAccess", "edgeSecurity"];
   for (const name of workflows) {
     if (process.argv.length > 2 && !process.argv.includes(name)) continue;
     const guides = await import("./workflow-screenshots.mjs");

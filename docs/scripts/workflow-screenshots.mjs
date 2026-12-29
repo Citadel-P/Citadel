@@ -210,6 +210,79 @@ export async function adoption({ page, routes, platform, id, expect, captureThem
   await page.unroute(preview);
 }
 
+export async function hostImport({ page, routes, platform, id, expect, captureThemes }) {
+  const root = "/srv/citadel/stacks";
+  const projects = {
+    grafana: { services: 2, status: "Already managed" },
+    immich: { services: 4, status: "Ready", containers: Array(4).fill("running") },
+    miniflux: { services: 2, status: "Files only" },
+    nextcloud: { services: 3, status: "Conflict" },
+    paperless: { services: 3, status: "Ready", containers: Array(3).fill("running") },
+    "uptime-kuma": { services: 1, status: "Ready", containers: ["exited"] },
+  };
+  const profile = routes["/profile"];
+  routes["/profile"] = {
+    ...profile,
+    authorization: { ...profile.authorization, canCreateHostStack: true },
+  };
+  const discover = `**/api/v1/platforms/${platform.id}/host-stack-files`;
+  const review = `**/api/v1/platforms/${platform.id}/host-stack-imports/review`;
+  await page.route(discover, route => {
+    expect(route.request().postDataJSON().action).toBe("Discover");
+    return route.fulfill({ json: {
+      discoveryConfigured: true, projectDirectories: [root],
+      projects: Object.keys(projects).map(name => `${root}/${name}/compose.yaml`),
+    } });
+  });
+  await page.route(review, route => {
+    const project = route.request().postDataJSON().directory.split("/").at(-1);
+    return route.fulfill({ json: {
+      project, containers: [], ...projects[project], revision: project, previewFingerprint: project,
+    } });
+  });
+  await captureThemes("stacks", async (capture) => {
+    await page.getByRole("button", { name: "Import from host" }).click();
+    const dialog = page.getByRole("dialog");
+    for (const project of ["immich", "paperless", "uptime-kuma"]) {
+      await dialog.getByRole("checkbox", { name: `Select ${project}` }).check();
+    }
+    const submit = dialog.getByRole("button", { name: "Import 3 Stacks" });
+    await expect(submit).toBeEnabled();
+    await expect(dialog.getByText("Conflict", { exact: true })).toBeVisible();
+    await page.mouse.move(0, 0);
+    await capture("host-import-projects", dialog);
+
+    // Keep a partial response open in the browser. No import reaches Core.
+    await page.evaluate(stackId => {
+      const originalFetch = window.fetch;
+      window.fetch = async (url, options) => {
+        if (options?.method !== "POST" || new URL(url, location.href).pathname !== "/api/v1/stacks/import-host") {
+          return originalFetch(url, options);
+        }
+        const events = [
+          { index: 0, status: "Imported", stackId },
+          { index: 1, status: "Importing" },
+        ];
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(events).slice(0, -1)));
+            options.signal.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }));
+      };
+    }, id(164));
+    await submit.click();
+    await expect(dialog.getByText("Importing paperless…")).toBeVisible();
+    await expect(dialog.getByText("Imported", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Pending", { exact: true })).toBeVisible();
+    await page.mouse.move(0, 0);
+    await capture("host-import-progress", dialog);
+  });
+  await page.unroute(discover);
+  await page.unroute(review);
+  routes["/profile"] = profile;
+}
+
 export async function backblaze({ page, routes, lookups, platform, id, fixture, expect, captureThemes }) {
   const secrets = ["RESTIC_PASSWORD", "B2_KEY_ID", "B2_APPLICATION_KEY"].map(
     (name, i) => ({ id: id(801 + i), name, providerType: "InternalEncrypted" }),

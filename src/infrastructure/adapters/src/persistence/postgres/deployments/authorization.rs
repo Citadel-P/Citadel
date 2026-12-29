@@ -1,5 +1,25 @@
 use super::*;
 use crate::persistence::postgres::authorization::EFFECTIVE_RESOURCE_PERMISSION;
+pub(super) async fn ensure_registry_read(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    administrator: bool,
+    registry: Uuid,
+) -> Result<(), DeploymentError> {
+    ensure_access(
+        tx,
+        actor,
+        administrator,
+        registry,
+        PermissionRequirement {
+            resource_type: citadel_primitives::ResourceType::Registry,
+            level: PermissionLevel::Read,
+            specific: None,
+        },
+    )
+    .await
+}
+
 pub(super) async fn ensure_access(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: ActorId,

@@ -76,6 +76,8 @@ impl From<citadel_deployments::adoption::AdoptionDeploymentDraft> for AdoptionDe
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerAdoptionDraft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracking_image: Option<String>,
     pub source: AdoptionSource,
     pub draft: AdoptionDeploymentDraft,
     pub issues: Vec<AdoptionIssue>,
@@ -91,6 +93,7 @@ impl TryFrom<citadel_deployments::adoption::ContainerAdoptionDraft> for Containe
         value: citadel_deployments::adoption::ContainerAdoptionDraft,
     ) -> Result<Self, Self::Error> {
         Ok(Self {
+            tracking_image: value.tracking_image,
             source: value.source.into(),
             draft: value.draft.into(),
             issues: value

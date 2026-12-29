@@ -1,4 +1,4 @@
-import { useActionMutation } from '@/lib/hooks';
+import { useActionMutation, useRead } from '@/lib/hooks';
 import { RefreshCw, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { createActionsBuilder } from '@/components/custom/actions-builder';
@@ -45,9 +45,16 @@ export const { info: DeploymentActions } = createActionsBuilder<DeploymentView>(
       const selected = Array.isArray(resources) ? resources[0] : resources;
       const multiSelect = Array.isArray(resources) && resources.length > 1;
       const { mutateAsync, isPending } = useActionMutation('checkDeploymentUpdates', { title, resources });
-      const disabledReason = multiSelect
+      const precondition = multiSelect
         ? 'Select one deployment to check for updates.'
         : getDeploymentUpdateCheckDisabledReason(selected);
+      const verifyAccess = !!selected?.adopted && !precondition;
+      const registries = useRead('listRegistries', undefined, { enabled: verifyAccess });
+      const disabledReason = !verifyAccess
+        ? precondition
+        : registries.isLoading
+          ? 'Checking registry access…'
+          : getDeploymentUpdateCheckDisabledReason(selected, registries.data?.data.registries ?? []);
       const canExecute = disabledReason === undefined;
 
       return {

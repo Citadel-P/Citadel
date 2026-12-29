@@ -30,10 +30,11 @@ pub enum StackStateOutcome<'a> {
 }
 
 pub trait StackRepository: Send + Sync {
-    /// Check a delegated Host file action. None requires type-wide Stack permissions.
+    /// Recheck current Host access. None requires type-wide Stack permissions.
     fn authorize_host_files(
         &self,
         _actor: ActorId,
+        _administrator: bool,
         _platform: Uuid,
         _stack: Option<Uuid>,
     ) -> BoxFuture<'_, Result<(), StackError>> {

@@ -6,7 +6,7 @@ use citadel_adapters::{
     persistence::postgres::deployments::{PostgresContainerAdoption, PostgresDeploymentRepository},
     security::identity::crypto::AesGcmSecretProtector,
 };
-use citadel_deployments::DeploymentService;
+use citadel_deployments::{DeploymentRepository, DeploymentService};
 use citadel_server::api::routes::deployments::{self, DeploymentsHttpState};
 use tokio_util::sync::CancellationToken;
 
@@ -35,7 +35,7 @@ async fn exercise_adoption(external: bool) {
     let requests = Arc::new(Mutex::new(Vec::<String>::new()));
     let recorded = requests.clone();
     let document = Arc::new(tokio::sync::RwLock::new(
-        json!({"Id":container,"Config":{"Image":"nginx:latest","Env":["API_KEY=keep-me-private","LOG_LEVEL=info"],"Labels":{},"Entrypoint":["/entrypoint"]},"HostConfig":{"RestartPolicy":{"Name":"always"},"PortBindings":{"80/tcp":[{"HostPort":"8080"}]}},"NetworkSettings":{"Networks":{"bridge":{}}},"Mounts":[]}),
+        json!({"Id":container,"Image": image, "Config":{"Image":"nginx:latest","Env":["API_KEY=keep-me-private","LOG_LEVEL=info"],"Labels":{},"Entrypoint":["/entrypoint"]},"HostConfig":{"RestartPolicy":{"Name":"always"},"PortBindings":{"80/tcp":[{"HostPort":"8080"}]}},"NetworkSettings":{"Networks":{"bridge":{}}},"Mounts":[]}),
     ));
     let current = document.clone();
     let docker_image = image.clone();
@@ -64,7 +64,7 @@ async fn exercise_adoption(external: bool) {
             } else if line.contains("/images/create?") {
                 json!({"status":"Downloaded"})
             } else if line.contains("/images/json") {
-                json!([{"Id":docker_image,"RepoTags":["docker.io/acme/redis:8"],"RepoDigests":[]}])
+                json!([{"Id":docker_image,"RepoTags":["docker.io/acme/redis:8"],"RepoDigests":[format!("docker.io/acme/redis@sha256:{}", "c".repeat(64))]}])
             } else if line.contains("/containers/") {
                 current.read().await.clone()
             } else {
@@ -139,8 +139,28 @@ async fn exercise_adoption(external: bool) {
         );
         assert!(requests.lock().await.is_empty());
     }
-    sqlx::query("UPDATE containers SET issystem=false,isswarmtask=false,hascitadelownershiplabels=true,controlstate='Idle',stack=NULL WHERE id=$1")
+    sqlx::query("UPDATE containers SET issystem=false,isswarmtask=false,hascitadelownershiplabels=true,controlstate='Idle',stack=NULL,projectionstalesince=1 WHERE id=$1")
         .bind(id).execute(&f.pool).await.unwrap();
+    assert_eq!(
+        send(&f, &draft_url, Some(f.administrator.clone()))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert!(requests.lock().await.is_empty());
+    sqlx::query("UPDATE containers SET projectionstalesince=NULL WHERE id=$1")
+        .bind(id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    document.write().await["Image"] = json!("different-image");
+    assert_eq!(
+        send(&f, &draft_url, Some(f.administrator.clone()))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    document.write().await["Image"] = json!(image);
     for labels in [
         json!({"com.citadel.managed":"true"}),
         json!({"com.citadel.managed":"true","com.citadel.deployment-id":"invalid"}),
@@ -173,6 +193,7 @@ async fn exercise_adoption(external: bool) {
         json!({"example.label":"preserved"})
     );
     assert!(!draft.to_string().contains("keep-me-private"));
+    assert_eq!(draft["trackingImage"], "nginx:latest");
     assert_eq!(draft["canImportSensitiveEnvironmentValues"], true);
     assert_eq!(draft["draft"]["spec"]["ports"], json!(["8080:80/tcp"]));
     let mut input = draft["draft"].clone();
@@ -351,6 +372,9 @@ async fn exercise_adoption(external: bool) {
     };
     let adopted = json_body(response).await;
     assert_eq!(adopted["status"], "Healthy");
+    assert_eq!(adopted["adopted"], true);
+    // The local draft is unchanged. The external fixture chose redis:8 over redis:7.
+    assert_eq!(adopted["hasPendingDesiredChanges"], external);
     assert!(!adopted.to_string().contains("keep-me-private"));
     let deployment_id = Uuid::parse_str(adopted["id"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -440,6 +464,25 @@ async fn exercise_adoption(external: bool) {
             .status(),
         StatusCode::CONFLICT
     );
+    let store = PostgresDeploymentRepository::new(f.pool.clone());
+    let deployment = store
+        .get_authorized(f.administrator.actor_id, true, deployment_id)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .claim_apply_versioned(
+                f.administrator.actor_id,
+                true,
+                deployment_id,
+                Some(citadel_primitives::auto_update::ApplyVersion {
+                    row_version: deployment.row_version,
+                    observation: None
+                })
+            )
+            .await,
+        Err(citadel_deployments::DeploymentError::Conflict(_))
+    ));
     // Even if the inventory link is absent, a label naming a live owner must block recovery.
     sqlx::query("UPDATE containers SET deploymentid=NULL WHERE id=$1")
         .bind(id)
@@ -471,6 +514,37 @@ async fn exercise_adoption(external: bool) {
         );
         let saved = adopted["spec"]["image"]["imageTag"].as_str().unwrap();
         assert_eq!(saved, "redis:8");
+        let observation = citadel_primitives::auto_update::ImageDigestObservation {
+            digest: format!("sha256:{}", "d".repeat(64)),
+            revision: format!("{version}:0"),
+            checked_at: Utc::now(),
+        };
+        let cancel = CancellationToken::new();
+        assert!(
+            runtime
+                .adopted_image_digest(&deployment, &observation, &cancel)
+                .await
+                .is_err()
+        );
+        let mut original = deployment.resource.clone();
+        original.platform_status = citadel_primitives::PlatformStatus::Offline;
+        assert!(citadel_deployments::checkable_deployment_image(&original).is_err());
+        original.platform_status = citadel_primitives::PlatformStatus::Online;
+        if let DeploymentImageInfo::External { image_tag, .. } = &mut original.spec.image {
+            *image_tag = "redis:7".into();
+        }
+        assert_eq!(
+            runtime
+                .adopted_image_digest(&original, &observation, &cancel)
+                .await
+                .unwrap(),
+            format!("sha256:{}", "c".repeat(64))
+        );
+        let unlinked = store
+            .get_authorized(f.administrator.actor_id, true, deployment_id)
+            .await
+            .unwrap();
+        assert!(citadel_deployments::checkable_deployment_image(&unlinked).is_err());
         for name in ["other/redis:8", "ghcr.io/acme/redis:8", saved] {
             let selected = DeploymentImageInfo::External {
                 registry_id: registry,

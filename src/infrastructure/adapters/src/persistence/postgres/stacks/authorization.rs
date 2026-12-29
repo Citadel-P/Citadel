@@ -79,6 +79,13 @@ pub(super) async fn authorize_host_commands(
     crate::persistence::postgres::identity::users::repository::lock_identity_mutations(tx)
         .await
         .map_err(storage)?;
+    ensure_host_administrator(tx, actor).await
+}
+
+pub(super) async fn ensure_host_administrator(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+) -> Result<(), StackError> {
     let allowed: bool = sqlx::query_scalar(
         crate::persistence::postgres::authorization::ENABLED_HUMAN_ADMINISTRATOR,
     )

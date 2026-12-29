@@ -164,6 +164,7 @@ describe('Stack subheader', () => {
       const { user, rerender } = renderCitadel(header(false));
       const button = (name: string) => screen.getByRole('button', { name });
       expect(button('Deploy')).toBeEnabled();
+      expect(button('Deploy').closest('[data-slot="button-group"]')).toBeNull();
       await user.click(button('Collapse resource header'));
       expect(button('Deploy')).toBeEnabled();
       await user.click(button('More actions'));
@@ -172,6 +173,8 @@ describe('Stack subheader', () => {
       expect(button('Redeploy')).toBeEnabled();
       await user.click(button('Expand resource header'));
       expect(button('Redeploy')).toBeEnabled();
+      expect(button('Redeploy').closest('[data-slot="button-group"]')).toBeNull();
+      expect(button('Stop').closest('[data-slot="button-group"]')).toContainElement(button('Pause'));
     },
   );
 
@@ -367,10 +370,20 @@ describe('Stack subheader', () => {
     'keeps the first Deploy action for a %s import until a full Apply succeeds',
     (status) => {
       const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
-      const resource = { ...stack(PlatformType.Docker), status, hasApplied: false };
+      const resource = {
+        ...stack(PlatformType.Docker),
+        status,
+        hasApplied: false,
+        imported: true,
+        hasPendingDesiredChanges: false,
+      };
       const { rerender } = renderCitadel(<Actions resource={resource} />);
-      expect(screen.getByRole('button', { name: 'Deploy' })).toBeVisible();
-      rerender(<Actions resource={{ ...resource, hasApplied: true }} />);
+      const deploy = () => screen.getByRole('button', { name: 'Deploy' });
+      expect(deploy()).toHaveAttribute('data-variant', 'outline');
+      expect(deploy()).not.toHaveClass('motion-safe:animate-pending-action');
+      rerender(<Actions resource={{ ...resource, hasPendingDesiredChanges: true }} />);
+      expect(deploy()).toHaveClass('motion-safe:animate-pending-action');
+      rerender(<Actions resource={{ ...resource, imported: false, hasApplied: true }} />);
       expect(screen.getByRole('button', { name: 'Redeploy' })).toBeVisible();
     },
   );

@@ -48,6 +48,7 @@ export const createStack = (overrides: Partial<StackView> = {}): StackView => ({
   capabilities: null,
   hasCopiedStorage: false,
   hasApplied: true,
+  imported: false,
   hasPendingDesiredChanges: false,
   id: '00000000-0000-0000-0000-000000000001',
   name: 'api',
@@ -134,6 +135,7 @@ export const createPlatform = (overrides: Partial<PlatformView> = {}): PlatformV
 export const createManagedSwarmService = (
   overrides: Partial<ManagedSwarmServiceView> = {},
 ): ManagedSwarmServiceView => ({
+  isAdopted: false,
   probeHealth: createWorkloadHealth(),
   capabilities: null,
   id: 'service-1',

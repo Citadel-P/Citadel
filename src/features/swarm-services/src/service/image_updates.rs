@@ -33,6 +33,9 @@ impl SwarmServiceService {
                     Err(SwarmServiceError::NotFound) => continue,
                     Err(error) => return Err(error),
                 };
+                if snapshot.is_adopted && snapshot.applied_image_digest.is_none() {
+                    continue;
+                }
                 match self
                     .check_automated_updates_mode(snapshot, Some(&mut scopes), cancel)
                     .await

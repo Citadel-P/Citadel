@@ -177,6 +177,7 @@ node docs/scripts/capture-guide-screenshots.mjs build teamAccess edgeSecurity
 node docs/scripts/capture-guide-screenshots.mjs infisical
 node docs/scripts/capture-guide-screenshots.mjs doppler vault
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
+node docs/scripts/capture-guide-screenshots.mjs hostImport
 node docs/scripts/capture-guide-screenshots.mjs upgrade
 ```
 
@@ -194,6 +195,8 @@ The `stack-tutorial` group reads
 the four file examples from the advanced Stack guide and renders the sample
 HTML with demonstration values in Chromium. The `adoption` group intercepts
 the Compose source comparison locally and cancels the confirmation dialog.
+The `hostImport` group selects three demo projects and pauses a simulated
+import to capture progress without contacting Core.
 The `upgrade` group uses local Core and Agent reviews and cancels both dialogs.
 The `fleet` group captures the Platforms list and connectivity alert with demo
 data. For the two Kuma captures, use the disposable Stack from

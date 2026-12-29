@@ -26,6 +26,12 @@ impl PostgresSwarmServiceRepository {
             let row=sqlx::query("SELECT s.*,p.status platform_status,p.platformdescriptor FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE s.id=$1 FOR UPDATE OF s")
                 .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
             ensure_idle(&row)?;
+            let adopted = adoption::is_adopted(&row)?;
+            if expected_version.is_some() && adopted {
+                return Err(SwarmServiceError::Conflict(
+                    "Apply this adopted Service manually before automatic deployment.".into(),
+                ));
+            }
             if expected_version
                 .as_ref()
                 .is_some_and(|version| row.get::<i64, _>("rowversion") != version.row_version)
@@ -37,6 +43,9 @@ impl PostgresSwarmServiceRepository {
             ensure_swarm_manager(&row)?;
             let mut spec =
                 SwarmServiceSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
+            let clean_adoption = kind == ServiceOperationKind::Scale
+                && adopted
+                && adoption::matches_baseline(&row, &spec)?;
             if kind == ServiceOperationKind::Scale {
                 if spec.scheduling_mode != citadel_swarm_services::SchedulingMode::Replicated {
                     return Err(SwarmServiceError::Validation(
@@ -54,6 +63,7 @@ impl PostgresSwarmServiceRepository {
             let target = match kind {
                 ServiceOperationKind::Apply => desired.clone(),
                 ServiceOperationKind::ForceUpdate => applied.unwrap_or_default(),
+                ServiceOperationKind::Scale if clean_adoption => adoption::comparison_hash(&spec),
                 ServiceOperationKind::Scale => {
                     if let Some(value) = row
                         .try_get::<Option<Value>, _>("lastappliedspec")
@@ -243,9 +253,10 @@ impl PostgresSwarmServiceRepository {
                     warnings.push(warning.clone());
                 }
             }
-            let changed=sqlx::query("UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Completed',observeddockerversion=$4,completedat=$5,warnings=$6,lastapplieddesiredspechash=targetdesiredspechash,
+            let changed=sqlx::query(concat!("UPDATE swarmservices SET dockerserviceid=$3,dockerversionindex=$4,operationstate='Completed',observeddockerversion=$4,completedat=$5,warnings=$6,lastapplieddesiredspechash=targetdesiredspechash,",
+                include_str!("apply_monitoring.sql"), "
                 lastappliedbindings=CASE WHEN operationkind='Apply' THEN applyingbindings ELSE lastappliedbindings END,applyingbindings=NULL,
-                lastappliedspec=CASE operationkind WHEN 'Apply' THEN spec WHEN 'Scale' THEN jsonb_set(lastappliedspec,'{Replicas}',spec->'Replicas') ELSE lastappliedspec END,lastappliedruntimehash=$7,appliedimagedigest=COALESCE($8,appliedimagedigest),health='Healthy',synchronizationstate=CASE WHEN targetdesiredspechash=desiredspechash THEN 'InSync' ELSE 'DesiredChangesPending' END,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND operationid=$2 AND operationstate IN ('PendingAcceptance','Accepted')")
+                lastappliedspec=CASE operationkind WHEN 'Apply' THEN spec WHEN 'Scale' THEN jsonb_set(lastappliedspec,'{Replicas}',spec->'Replicas') ELSE lastappliedspec END,lastappliedruntimehash=$7,appliedimagedigest=CASE WHEN operationkind='Apply' THEN $8 ELSE COALESCE($8,appliedimagedigest) END,health='Healthy',synchronizationstate=CASE WHEN targetdesiredspechash=desiredspechash THEN 'InSync' ELSE 'DesiredChangesPending' END,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND operationid=$2 AND operationstate IN ('PendingAcceptance','Accepted')"))
             .bind(claim.id).bind(claim.operation_id).bind(&result.docker_service_id).bind(result.version_index).bind(Utc::now()).bind(serde_json::to_value(&warnings).map_err(storage)?).bind(&result.runtime_hash).bind(&result.applied_digest)
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {

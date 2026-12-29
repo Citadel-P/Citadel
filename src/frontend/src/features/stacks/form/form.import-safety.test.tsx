@@ -264,7 +264,7 @@ describe('Stack Compose import configuration', () => {
     expect(platform).toBeDisabled();
   });
 
-  it('allows reviewed update and webhook settings while keeping drift disabled', async () => {
+  it('allows reviewed update and webhook settings and explains the first manual deploy', async () => {
     renderCitadel(<StackForm mode="add" />, {
       route: '/stacks/add?importPlatform=019f0000-0000-7000-8000-000000000001&importProject=demo-app-git',
     });
@@ -273,7 +273,7 @@ describe('Stack Compose import configuration', () => {
 
     expect(screen.getByRole('button', { name: 'Webhook setting' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Drift setting' })).toBeDisabled();
-    expect(screen.getByText(/Choose how to handle Git and image updates/i)).toBeInTheDocument();
+    expect(screen.getByText(/Choose Notify only for alerts.*first successful manual deploy/i)).toBeInTheDocument();
   });
 
   it('offers the compact repository browser action', async () => {

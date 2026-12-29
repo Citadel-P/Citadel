@@ -63,6 +63,52 @@ If Citadel offers **Open existing Stack**, use that Stack. For a conflicting
 project, verify the Platform, project name, running containers and resource
 ownership before continuing. Multiple connections can point at the same daemon.
 
+## Import several projects
+
+1. Open **Stacks → Import from host** and choose a Linux Standalone Platform.
+   The same permissions as linking a single project apply. The selected Core
+   or Agent needs [configured directories](#discovery-and-editing). Read access
+   to those directories is sufficient.
+2. Filter by directory or search for a project or path. Citadel hides projects
+   it already manages. Choose **Show already managed** to see those matches.
+   You can't import them again. Expand a row to check the files or see why
+   a project is unavailable. **Ready** imports existing containers, including
+   stopped ones. **Files only** links a project without
+   containers and leaves the Stack in **Created**.
+3. Choose 10, 20 or 50 projects per page. Check individual projects or use
+   the header checkbox to select eligible projects on the current page.
+   **Select all eligible** includes matches on every page. Changing pages,
+   page size or filters keeps your selections. The footer counts selections
+   outside the current view. **Clear selection** and **Rescan** clear them all.
+
+![Three projects selected for import alongside a files-only project and a project with a conflict](../../../../public/screenshots/host-import-projects.png)
+![Three projects selected for import alongside a files-only project and a project with a conflict](../../../../public/screenshots/host-import-projects-dark.png)
+
+Check the count on the import button, then choose **Import 3 Stacks** in this
+example. Citadel shows progress for each project. Importing `uptime-kuma`
+leaves its container stopped.
+
+![Import progress showing immich imported, paperless importing and uptime-kuma pending](../../../../public/screenshots/host-import-progress.png)
+![Import progress showing immich imported, paperless importing and uptime-kuma pending](../../../../public/screenshots/host-import-progress-dark.png)
+
+Choose **Run in background** to close the dialog while the import continues.
+Reopen it from the Stacks toolbar to see progress or results while on this
+page. After navigating away or reloading, check **Stacks** and **Activities**
+for completed imports.
+
+Each import keeps the Compose project name, files and container states.
+Automatic updates are disabled and drift management starts in **Detect only**.
+Successful imports remain in place if another fails. **Retry failed** retries
+temporary Docker errors using the original selection. If files or containers
+changed, start a new scan. **Unconfirmed** means Core may still be importing
+the project. Check **Stacks** and **Activities** before trying again.
+
+Bulk import uses one conventional Compose file and its optional override in
+each directory, with the default project environment. If Docker reports a
+different working directory, a different list of Compose files or a one-off
+container, the project shows **Conflict**. Use **Add Stack** to review the
+project individually or to choose custom files, profiles or a different name.
+
 ## Match the CLI
 
 For example, the following command describes the files and options for a
@@ -125,8 +171,10 @@ To customize **Browse projects**, edit the `CITADEL_STACK_HOST_ROOTS`
 JSON array in the executor's environment. Keep the existing default entry
 if you want to continue using it. For example, a read-only configuration is
 `[{"id":"apps","hostPath":"/srv/compose","access":"read"}]`. Discovery
-checks conventional filenames under immediate project subdirectories when
-you click **Browse projects**. The button appears only when the selected
+checks conventional filenames in each root and up to eight levels below it.
+Each scan covers at most 4,096 directories, 32,768 entries and 256 matching
+directories. If results are incomplete, narrow the configured roots or load
+an individual file. **Browse projects** appears only when the selected
 Core or Agent has discovery directories configured. Use **Check again**
 after configuring directories or if the check fails. Enter the full path
 if a project does not appear.
@@ -232,12 +280,16 @@ Unsaved drafts stay separate. A manual **Deploy** or **Redeploy** reviews
 the current files. Save or reset local file drafts first. If the files change
 during review, reload and review them again.
 
-Changes to files alone never trigger deployment. Image checks, notifications
-and runtime drift detection use the applied revision. Automatic deployment
-and drift repair pause while inputs differ, cannot be checked, have no
-applied reference or ownership is unresolved. Resolve the warning and
-restore the applied inputs or complete a successful full deployment to
-resume configured policies.
+Changes to files alone never trigger deployment. For an imported project,
+Citadel can check tagged images and detect drift before you deploy. Select
+a registry and choose **Notify only** for scheduled image checks. Citadel
+uses the files and services reviewed at import until a successful full
+deployment establishes the deployed revision.
+
+Automatic deployments and drift repairs require that successful deployment.
+They pause if inputs differ, a check fails or ownership is unresolved.
+Restore the applied inputs or deploy the reviewed changes to resume the
+configured policies.
 
 For Host files, **Redeploy on success** on a build binding requests a full
 Stack deployment. It uses the same checks as automatic image deployment.
@@ -279,6 +331,13 @@ associations, bindings and release history for the Stack.
 Docker and host files stay unchanged. You can do this while the Platform is
 offline once outstanding operations have been resolved. To manage the same
 project again, import it as a new Stack.
+
+After a Citadel deployment, Docker can report temporary paths for the Compose
+files. **Import from host** recognizes the original project when all its
+containers identify the same Host selection. If older containers only record
+temporary paths, choose **Review files** in the import table. **Add Stack**
+fills in the project name and opens the Compose file. Check the path and
+contents, then choose **Import Stack**. This leaves the running containers alone.
 
 To remove the project's containers and eligible networks too, choose
 [Delete](/resources/stacks#remove-a-stack) while the Platform is online.

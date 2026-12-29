@@ -19,14 +19,14 @@ const appliedStatuses = [
 
 // Source is recorded before Docker runs and may describe an unsuccessful attempt.
 export const getDeployedStackCommit = (stack: StackView) =>
-  appliedStatuses.includes(stack.status) ? stack.source?.resolvedCommitSha : undefined;
+  !stack.imported && appliedStatuses.includes(stack.status) ? stack.source?.resolvedCommitSha : undefined;
 
 export const canCheckStackUpdates = (stack: StackView | null | undefined): boolean =>
   getStackUpdateCheckDisabledReason(stack) === undefined;
 
 export const getStackUpdateCheckDisabledReason = (stack: StackView | null | undefined): string | undefined => {
   if (!stack) return 'Select a stack to check for updates.';
-  if (stack.hasApplied === false || stack.status === StackReleaseStatus.Created) {
+  if ((stack.hasApplied === false && !stack.imported) || stack.status === StackReleaseStatus.Created) {
     return 'Apply this stack before checking for updates.';
   }
   if (stack.controlState === ResourceControlState.Processing) {
@@ -40,6 +40,11 @@ export const getStackUpdateCheckDisabledReason = (stack: StackView | null | unde
   if (stack.stackSource === StackSource.Git) {
     const spec = stack.spec?.$type === 'Git' ? stack.spec : null;
     const source = stack.source;
+    if (stack.imported) {
+      return stack.importedGitCommit
+        ? undefined
+        : 'This stack has no matching Git revision to compare. Deploy to establish one.';
+    }
     const hasMatchingAppliedCommit =
       stack.catalogGit?.hasMatchingAppliedCommit ??
       (!!spec &&
@@ -82,7 +87,7 @@ export const getStackImageUpdateCheckMessage = (stack: StackView): StackImageUpd
       title: 'Updates available',
       description: `${
         updateCount === 1 ? '1 service image has a newer digest.' : `${updateCount} service images have newer digests.`
-      } Redeploy the stack to apply the ${updateCount === 1 ? 'change' : 'changes'}.`,
+      } ${stack.imported ? 'Deploy' : 'Redeploy'} the stack to apply the ${updateCount === 1 ? 'change' : 'changes'}.`,
     };
   }
 
@@ -119,7 +124,9 @@ export const getStackGitUpdateState = (stack: StackView): RecreateStackOnNewComm
   if (!state || !('recreateStackOnNewCommitState' in state)) return null;
 
   const gitState = state.recreateStackOnNewCommitState;
-  const currentCommitSha = getDeployedStackCommit(stack) || gitState?.currentCommitSha;
+  const currentCommitSha = stack.imported
+    ? stack.importedGitCommit
+    : getDeployedStackCommit(stack) || gitState?.currentCommitSha;
   if (!gitState || !currentCommitSha) return null;
   if (!gitState.remoteCommitSha && !parseCitadelDate(gitState.lastCheckedAt)) return null;
   // A file comparison only describes the revision it was made against.

@@ -114,7 +114,7 @@ impl Default for StackDriftPolicy {
 
 impl StackDriftPolicy {
     #[must_use]
-    pub fn for_duplicate(mut self) -> Self {
+    pub fn without_repairs(mut self) -> Self {
         if self.mode == StackDriftMode::AutoFix {
             self.mode = StackDriftMode::DetectOnly;
         }
@@ -897,6 +897,10 @@ pub enum StackError {
         "This Stack already owns a Docker project. Keep its project name and Platform, or create a separate Stack."
     )]
     ProjectIdentityChanged,
+    #[error(
+        "Docker recorded Citadel’s temporary deployment paths. Confirm the original files in Add Stack."
+    )]
+    HostImportReviewRequired,
     #[error("Stack runtime is unavailable: {0}")]
     Runtime(String),
     #[error("Stack runtime rejected the operation: {0}")]
@@ -1151,7 +1155,7 @@ mod tests {
                 ..Default::default()
             };
             assert!(copy.validate_duplicate(&source_drift).is_err());
-            let copy_drift = source_drift.for_duplicate();
+            let copy_drift = source_drift.without_repairs();
             assert_eq!(copy_drift.mode, StackDriftMode::DetectOnly);
             assert!(copy.validate_duplicate(&copy_drift).is_ok());
             let mut forged = copy.clone();

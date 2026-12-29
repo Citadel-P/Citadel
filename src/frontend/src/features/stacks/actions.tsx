@@ -26,6 +26,7 @@ import {
 } from '@/api/generated/api.types';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import {
+  hasStackUpdateAvailable,
   getStackUpdateCheckDisabledReason,
   getStackGitUpdateState,
   getStackImageUpdateCheckMessage,
@@ -64,6 +65,16 @@ export const isFirstStackDeploy = (stack: StackView) =>
   stack.status === StackReleaseStatus.Created ||
   (stack.hasApplied === false && stack.status !== StackReleaseStatus.Applying);
 
+export function firstStackDeployHint(stack: StackView) {
+  if (
+    stack.imported &&
+    !stack.hasPendingDesiredChanges &&
+    !(stack.spec?.$type === 'Host' && stack.spec.changedFiles?.length)
+  )
+    return;
+  return firstDeployHint(stack);
+}
+
 export const deployAction: ToggleAction<StackView, any> = {
   key: 'deployToggle',
   isVisible: managedSource,
@@ -72,7 +83,8 @@ export const deployAction: ToggleAction<StackView, any> = {
   primary: {
     title: 'Deploy',
     icon: Rocket,
-    pendingHint: firstDeployHint,
+    pendingHint: firstStackDeployHint,
+    emphasized: (resource) => resource.imported && hasStackUpdateAvailable(resource),
     confirm: true,
     resourceType: 'Stack',
     requiredCapabilities: ['canRead', 'canApply'],
@@ -174,7 +186,11 @@ export const syncAction: ActionConfig<StackView, any> = {
 
     return {
       canExecute,
-      disabledReason: !licensed ? 'An active Operational Guardrails license is required.' : undefined,
+      disabledReason: selected?.imported
+        ? 'Deploy this stack before repairing drift.'
+        : !licensed
+          ? 'An active Operational Guardrails license is required.'
+          : undefined,
       isPending: isPending || isFetching,
       run: async () => {
         if (!canExecute) return;

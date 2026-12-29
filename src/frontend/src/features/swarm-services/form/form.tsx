@@ -42,6 +42,7 @@ import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { ServiceMountsField, ServicePortsField, ServiceReferencesField } from './service-fields';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
+import { Button } from '@/components/ui/button';
 
 export type FormValue = CreateSwarmServiceInput & { rowVersion?: number };
 
@@ -118,6 +119,13 @@ const updateBehaviors = {
   AutoDeploy: { label: 'Auto deploy', description: 'Apply an available image update automatically.' },
 };
 
+function updateSettings(updateBehavior: UpdateBehavior, webhook: SwarmServiceSpec['webhook']) {
+  return {
+    updateBehavior,
+    ...(updateBehavior === UpdateBehavior.Disabled && webhook?.enabled && { webhook: { ...webhook, enabled: false } }),
+  };
+}
+
 const defaultSpec = (): SwarmServiceSpec => ({
   image: { $type: 'External', registryId: '', imageTag: '' },
   updateBehavior: UpdateBehavior.Disabled,
@@ -189,16 +197,17 @@ export const SwarmServiceForm = ({
   const { hasCapability: hasLicenseCapability } = useLicenseEntitlements();
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
+  const beforeFirstApply = !!adoptFrom || !!resource?.isAdopted;
   const licensedUpdateBehaviors = useMemo(
     () => ({
       ...updateBehaviors,
       [UpdateBehavior.AutoDeploy]: {
         ...updateBehaviors[UpdateBehavior.AutoDeploy],
-        disabled: !operationalGuardrailsEnabled,
+        disabled: beforeFirstApply || !operationalGuardrailsEnabled,
         requiredLicense: !operationalGuardrailsEnabled ? ('Team' as const) : undefined,
       },
     }),
-    [operationalGuardrailsEnabled],
+    [beforeFirstApply, operationalGuardrailsEnabled],
   );
 
   const swarmPlatforms = useMemo(
@@ -454,25 +463,44 @@ export const SwarmServiceForm = ({
                         required: true,
                         description: 'Use a tag or digest.',
                         validate: (value) => (String(value ?? '').trim() ? null : 'Image reference is required.'),
-                        render: (value, set) => (
-                          <FieldInput
-                            value={value}
-                            className="max-w-full"
-                            placeholder="e.g. nginx:latest"
-                            onChange={(imageTag) =>
-                              set((previous) => ({
-                                spec: {
-                                  ...previous.spec!,
-                                  image: {
-                                    ...((previous.spec?.image as SwarmServiceImageInfoSwarmExternalImage) ?? {}),
-                                    $type: 'External',
-                                    imageTag,
-                                  } satisfies SwarmServiceImageInfoSwarmExternalImage,
-                                },
-                              }))
-                            }
-                          />
-                        ),
+                        render: (value, set) => {
+                          const tag = beforeFirstApply && value?.match(/^([^@]+:[\w.-]+)@sha256:[0-9a-f]{64}$/)?.[1];
+                          const setImage = (imageTag: string) =>
+                            set((previous) => ({
+                              spec: {
+                                ...previous.spec!,
+                                ...(imageTag.includes('@') &&
+                                  updateSettings(
+                                    UpdateBehavior.Disabled,
+                                    previous.spec?.webhook ?? original.spec?.webhook,
+                                  )),
+                                image: {
+                                  ...((previous.spec?.image as SwarmServiceImageInfoSwarmExternalImage) ?? {}),
+                                  $type: 'External',
+                                  imageTag,
+                                } satisfies SwarmServiceImageInfoSwarmExternalImage,
+                              },
+                            }));
+                          return (
+                            <div className="flex items-center gap-2">
+                              <FieldInput
+                                value={value}
+                                className="min-w-0 max-w-full"
+                                placeholder="e.g. nginx:latest"
+                                onChange={setImage}
+                              />
+                              {tag && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  disabled={disabled}
+                                  onClick={() => setImage(tag)}>
+                                  Track tag
+                                </Button>
+                              )}
+                            </div>
+                          );
+                        },
                       }),
                     ],
                   })
@@ -672,7 +700,9 @@ export const SwarmServiceForm = ({
               ? updateBehaviorWarning
               : duplicateFrom
                 ? 'Configure auto update after creating the copy.'
-                : 'Choose how to handle newer registry images.',
+                : beforeFirstApply
+                  ? 'Notifications need a matching Docker tag and digest. Apply once to enable automatic deployments.'
+                  : 'Choose how to handle newer registry images.',
             render: (value, set) => (
               <ItemSelector
                 value={value}
@@ -682,11 +712,7 @@ export const SwarmServiceForm = ({
                   set((previous) => ({
                     spec: {
                       ...previous.spec!,
-                      updateBehavior,
-                      webhook:
-                        updateBehavior === UpdateBehavior.Disabled && previous.spec?.webhook?.enabled
-                          ? { ...previous.spec.webhook, enabled: false }
-                          : previous.spec?.webhook,
+                      ...updateSettings(updateBehavior, previous.spec?.webhook ?? original.spec?.webhook),
                     },
                   }))
                 }
@@ -711,6 +737,7 @@ export const SwarmServiceForm = ({
       duplicateFrom,
       builds,
       adoptFrom,
+      beforeFirstApply,
       automatedOperationsEnabled,
       configurationNames,
       configOptions,
@@ -741,6 +768,7 @@ export const SwarmServiceForm = ({
       original.spec?.resources,
       original.spec?.configFiles,
       original.spec?.environment,
+      original.spec?.webhook,
       resourceBindingLookupData?.data,
     ],
   );

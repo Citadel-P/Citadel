@@ -30,13 +30,13 @@ pub use model::{
     StackAdoptionIssue, StackApplyEventType, StackApplySource, StackBinding,
     StackBuildImageBinding, StackCommand, StackDeletionClaim, StackDrift, StackDriftContext,
     StackDriftMode, StackDriftMonitorFailure, StackDriftMonitorResult, StackDriftPolicy,
-    StackDriftReport, StackError, StackImportClaim, StackImportKind, StackOperationClaim,
-    StackOrchestrationMode, StackPolicyRule, StackProgressItem, StackReconciliationAction,
-    StackReconciliationActionType, StackReconciliationResult, StackReconciliationStatus,
-    StackRelease, StackReleaseSource, StackReleaseStatus, StackRuntimeContainer,
-    StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot, StackSource, StackSourceFile,
-    StackSpec, StackSpecCommon, StackStateClaim, StackStateRejection, StackUpdateBehavior,
-    StackUpdateState, StackWebhookConfig, normalize_project_name,
+    StackDriftReport, StackError, StackImportClaim, StackImportKind, StackImportReference,
+    StackOperationClaim, StackOrchestrationMode, StackPolicyRule, StackProgressItem,
+    StackReconciliationAction, StackReconciliationActionType, StackReconciliationResult,
+    StackReconciliationStatus, StackRelease, StackReleaseSource, StackReleaseStatus,
+    StackRuntimeContainer, StackRuntimeResult, StackRuntimeService, StackRuntimeSnapshot,
+    StackSource, StackSourceFile, StackSpec, StackSpecCommon, StackStateClaim, StackStateRejection,
+    StackUpdateBehavior, StackUpdateState, StackWebhookConfig, normalize_project_name,
 };
 
 pub use commands::{
@@ -58,8 +58,9 @@ pub use compose::{
 };
 
 pub use service::{
-    DriftPass, NoopStackChangeNotifier, StackChangeNotifier, StackProgress, StackService,
-    StackUpdateScanner, calculate_drift, import_runtime_fingerprint,
+    DriftPass, HostImport, HostImportProgress, HostImportReview, NoopStackChangeNotifier,
+    StackChangeNotifier, StackProgress, StackService, StackUpdateScanner, calculate_drift,
+    import_runtime_fingerprint,
 };
 
 pub use repository::{

@@ -427,17 +427,99 @@ pub(super) fn accessible_hint(roots: &[Root], path: &str) -> bool {
         })
 }
 
-pub(super) fn discover() -> Result<HostSnapshot, StackError> {
-    let mut projects = Vec::new();
-    let roots = roots()?;
-    for root in &roots {
-        root_for(&roots, &root.host_path)?;
-        let dir = directory(&physical(&root.host_path)?)?;
-        for entry in rustix::fs::Dir::read_from(&dir)
-            .map_err(|_| denied())?
-            .take(256)
-            .flatten()
-        {
+/// Visit shallow projects first. Keep only paths in the queue, reopening each
+/// directory beneath its configured root so renames cannot redirect the walk.
+pub(super) fn discover(
+    roots: &[Root],
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<HostSnapshot, StackError> {
+    use rustix::fs::{Dir, FileType};
+    use std::collections::VecDeque;
+
+    const MAX_DEPTH: usize = 8;
+    const MAX_PROJECTS: usize = 256;
+    const MAX_DIRECTORIES: usize = 4096;
+    const MAX_ENTRIES: usize = 32_768;
+    const OVERRIDES: [&str; 4] = [
+        "compose.override.yaml",
+        "compose.override.yml",
+        "docker-compose.override.yml",
+        "docker-compose.override.yaml",
+    ];
+
+    let mut result = HostSnapshot {
+        discovery_configured: Some(!roots.is_empty()),
+        ..Default::default()
+    };
+    let mut queue = VecDeque::new();
+    let mut ordered: Vec<_> = roots.iter().collect();
+    ordered.sort_by_key(|r| &r.host_path);
+    for root in ordered {
+        root_for(roots, &root.host_path)?;
+        result.project_directories.push(root.host_path.clone());
+        queue.push_back((root, root.host_path.clone(), 0));
+    }
+    let mut remaining = MAX_ENTRIES;
+    let mut projects = 0;
+    let mut directories = roots.len();
+    let mut partial = false;
+    while let Some((root, path, depth)) = queue.pop_front() {
+        if cancel.is_cancelled() {
+            return Err(StackError::Cancelled);
+        }
+        let Ok(dir) = root.open(&path, false) else {
+            partial = true;
+            continue;
+        };
+        // Probe the known names together, in selection order. A large data
+        // directory must not consume the scan budget midway through a project.
+        let mut files = Vec::new();
+        for name in COMPOSE_NAMES.into_iter().chain(OVERRIDES) {
+            match beneath(&dir, name, OFlags::PATH) {
+                Ok(f) if f.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1) => {
+                    files.push(format!("{path}/{name}"));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                _ => {
+                    // Never offer a base file alone if an override was blocked.
+                    partial = true;
+                    files.clear();
+                    break;
+                }
+            }
+        }
+        if !files.is_empty() {
+            if projects == MAX_PROJECTS {
+                partial = true;
+                break;
+            }
+            projects += 1;
+            result.projects.extend(files);
+        }
+        if remaining == 0 {
+            partial = true;
+            continue;
+        }
+        let Ok(entries) = Dir::read_from(&dir) else {
+            partial = true;
+            continue;
+        };
+        let mut children = Vec::new();
+        for entry in entries {
+            if cancel.is_cancelled() {
+                return Err(StackError::Cancelled);
+            }
+            if remaining == 0 {
+                partial = true;
+                // Do not select an arbitrary subset based on readdir order.
+                children.clear();
+                break;
+            }
+            remaining -= 1;
+            let Ok(entry) = entry else {
+                partial = true;
+                break;
+            };
             let Some(name) = entry
                 .file_name()
                 .to_str()
@@ -446,29 +528,37 @@ pub(super) fn discover() -> Result<HostSnapshot, StackError> {
             else {
                 continue;
             };
-            let project = format!("{}/{name}", root.host_path);
-            if physical(&project).is_err() {
-                continue;
-            }
-            for file in COMPOSE_NAMES.into_iter().chain([
-                "compose.override.yaml",
-                "compose.override.yml",
-                "docker-compose.override.yml",
-                "docker-compose.override.yaml",
-            ]) {
-                if projects.len() >= 100 {
-                    break;
-                }
-                if beneath(&dir, &format!("{name}/{file}"), OFlags::PATH)
-                    .is_ok_and(|f| f.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1))
+            match entry.file_type() {
+                FileType::Directory => (),
+                FileType::Unknown
+                    if beneath(&dir, name, OFlags::PATH | OFlags::DIRECTORY).is_ok() =>
                 {
-                    projects.push(format!("{}/{name}/{file}", root.host_path));
+                    ()
                 }
+                _ => continue,
+            }
+            if depth == MAX_DEPTH {
+                partial = true;
+                break;
+            }
+            children.push(name.to_owned());
+        }
+        children.sort_unstable();
+        for name in children {
+            if directories == MAX_DIRECTORIES {
+                partial = true;
+                break;
+            }
+            let child = format!("{path}/{name}");
+            if physical(&child).is_ok() {
+                directories += 1;
+                queue.push_back((root, child, depth + 1));
             }
         }
     }
-    Ok(HostSnapshot {
-        projects,
-        ..Default::default()
-    })
+    if partial {
+        result.problem =
+            Some("Some projects may be missing. Check directory access and scan limits.".into());
+    }
+    Ok(result)
 }

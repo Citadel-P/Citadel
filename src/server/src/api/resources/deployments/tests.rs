@@ -19,6 +19,7 @@ fn details() -> AuthorizedResource<citadel_deployments::Deployment> {
             status: citadel_deployments::DeploymentStatus::Healthy,
             control_state: citadel_primitives::ResourceControlState::Idle,
             files_pending: false,
+            adopted_container_id: None,
             has_pending_desired_changes: false,
             binding_status: None,
             row_version: 1,

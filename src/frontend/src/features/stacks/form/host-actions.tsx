@@ -22,12 +22,11 @@ import { useFormDraftKey } from '@/lib/form-drafts';
 import { useMutate, useRead } from '@/lib/hooks';
 import { requestErrorMessage } from '@/lib/request-error';
 import { hasCapabilities, hasCapability } from '@/lib/resource-capabilities';
-import { firstDeployHint } from '@/lib/workload-apply';
 import { stackRedeployHint } from './actions';
 import { dirtyHostStack } from './host-state';
 import { HostFileDiff } from './host-editor';
 import type { StackSnapshot } from './hooks/useStackGroup';
-import { isFirstStackDeploy, isProcessing } from '../actions';
+import { firstStackDeployHint, isFirstStackDeploy, isProcessing } from '../actions';
 import { hasStackUpdateAvailable } from '../update-status';
 
 function DraftGuard() {
@@ -115,7 +114,7 @@ function hostApplyHint(stack: StackView, dirty: boolean) {
     (stack.spec?.$type === 'Host' && (stack.spec.sourceProblem || stack.spec.needsContainerReview))
   )
     return;
-  return isFirstStackDeploy(stack) ? firstDeployHint(stack) : stackRedeployHint(stack);
+  return isFirstStackDeploy(stack) ? firstStackDeployHint(stack) : stackRedeployHint(stack);
 }
 
 export function HostStatus({ stack }: { stack: StackView }) {
@@ -242,7 +241,7 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
           ? 'Review the Compose containers before deploying.'
           : undefined;
   const pendingHint = deploy ? hostApplyHint(stack, dirty) : undefined;
-  const emphasized = pendingHint || (deploy && !first && !reason && hasStackUpdateAvailable(stack));
+  const emphasized = pendingHint || (deploy && (!first || stack.imported) && !reason && hasStackUpdateAvailable(stack));
   function description() {
     if (error || review?.problem) return error || review?.problem;
     if (!review) return 'Checking the Docker host…';
