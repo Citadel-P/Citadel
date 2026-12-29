@@ -28,6 +28,9 @@ impl DriftPass {
         stack: &StackDriftContext,
         actor: ActorId,
     ) -> Result<Arc<BTreeSet<String>>, StackError> {
+        if let Some(reference) = &stack.import_reference {
+            return Ok(Arc::new(reference.services.iter().cloned().collect()));
+        }
         let mut hash = Sha256::new();
         let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
         match spec {

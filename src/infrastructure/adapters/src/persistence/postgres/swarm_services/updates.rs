@@ -19,8 +19,9 @@ impl PostgresSwarmServiceRepository {
         )
         .await?;
         let lease_id = Uuid::now_v7();
-        let changed = sqlx::query("UPDATE swarmservices SET updatecheckid=$3,controlstate='Processing',controlstartedat=$4,controltriggeredby=$5,rowversion=rowversion+1 WHERE id=$1 AND rowversion=$2 AND controlstate='Idle' AND updatecheckid IS NULL")
+        let changed = sqlx::query("UPDATE swarmservices s SET updatecheckid=$3,controlstate='Processing',controlstartedat=$4,controltriggeredby=$5,rowversion=rowversion+1 WHERE id=$1 AND rowversion=$2 AND controlstate='Idle' AND updatecheckid IS NULL AND service_monitor_digest(s)=$6")
             .bind(expected.id).bind(expected.row_version).bind(lease_id).bind(Utc::now().timestamp()).bind(actor.value())
+            .bind(expected.applied_image_digest.as_deref())
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
         if changed != 1 {
             return Err(SwarmServiceError::Conflict(
@@ -46,17 +47,37 @@ impl PostgresSwarmServiceRepository {
         update: Option<&AutoUpdateState>,
     ) -> Result<i64, SwarmServiceError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        let stale = if let (Some(_), Some(observed)) = (update, &claim.observation) {
+        // Inventory has its own revision. Hold the projection through the
+        // evidence write and take the registry lock second, as in adoption.
+        let mut stale = false;
+        if claim.service.is_adopted && update.is_some() {
+            stale = sqlx::query("SELECT 1 FROM swarmserviceprojections WHERE platformid=$1 AND dockerserviceid=$2 AND swarmserviceid=$3 FOR SHARE")
+                .bind(claim.service.platform_id)
+                .bind(claim.service.docker_service_id.as_deref())
+                .bind(claim.service.id)
+                .fetch_optional(&mut *tx).await.map_err(storage)?.is_none();
+        }
+        if let (Some(_), Some(observed)) = (update, &claim.observation) {
             use super::super::registries::pull_configuration::lock_observation;
             let registry = checkable_image(&claim.service)?.0;
-            claim.service.auto_update_state.last_checked_at > observed.checked_at
+            stale |= claim.service.auto_update_state.last_checked_at > observed.checked_at
                 || lock_observation(&mut tx, Some(registry), observed)
                     .await
                     .map_err(storage)?
-                    .is_none()
-        } else {
-            false
-        };
+                    .is_none();
+        }
+        if claim.service.is_adopted && update.is_some() && !stale {
+            let current: Option<String> = sqlx::query_scalar(
+                "SELECT service_monitor_digest(s) FROM swarmservices s WHERE id=$1 AND updatecheckid=$2",
+            )
+            .bind(claim.service.id)
+            .bind(claim.lease_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?
+            .flatten();
+            stale |= current != claim.service.applied_image_digest;
+        }
         // A stale check still owns the lease. Release it without changing evidence.
         let update = update.filter(|_| !stale);
         let version = sqlx::query_scalar::<_, i64>("UPDATE swarmservices SET updatecheckid=NULL,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,autoupdatestate_lastcheckedat=COALESCE($3,autoupdatestate_lastcheckedat),autoupdatestate_status=COALESCE($4,autoupdatestate_status),autoupdatestate_currentdigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_currentdigest ELSE $5 END,autoupdatestate_remotedigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_remotedigest ELSE $6 END,autoupdatestate_lasterror=CASE WHEN $4::text IS NULL THEN autoupdatestate_lasterror ELSE $7 END WHERE id=$1 AND updatecheckid=$2 AND controlstate='Processing' RETURNING rowversion")

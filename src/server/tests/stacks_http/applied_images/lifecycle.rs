@@ -29,7 +29,13 @@ impl Fixture {
             .bind(platform).bind(format!("http://stack-lifecycle-{platform}.test")).execute(&pool).await.unwrap();
         let mut spec: StackSpec = serde_json::from_value(json!({"$type":"WebEditor","composeFile":"services:\n  web:\n    image: nginx:alpine\n","updateBehavior":"Disabled"})).unwrap();
         spec.common_mut().registry_id = registry;
-        let store = Arc::new(PostgresStackRepository::new(pool.clone()));
+        // Stack updates persist a protected file snapshot for the activity.
+        let store = Arc::new(
+            PostgresStackRepository::new(pool.clone()).with_protector(Arc::new(
+                citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+                    .unwrap(),
+            )),
+        );
         let stack = store
             .create(
                 actor,

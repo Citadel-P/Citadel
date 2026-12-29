@@ -94,7 +94,7 @@ impl StackService {
             self.notifier.update_check_duplicate();
             StackError::Conflict("A Stack update check is already running.".into())
         })?;
-        if !snapshot.has_applied
+        if (!snapshot.has_applied && snapshot.import_reference.is_none())
             || snapshot.control_state != citadel_primitives::ResourceControlState::Idle
             || !matches!(
                 snapshot.status,
@@ -117,7 +117,23 @@ impl StackService {
             snapshot: inputs, ..
         }) = snapshot.resource.spec.as_mut()
         {
-            *inputs = self.store.host_reference(id, true).await?;
+            *inputs = self
+                .store
+                .host_reference(id, snapshot.resource.has_applied)
+                .await?;
+        }
+        // The imported Git source is only a comparison point, never a release.
+        let original_source = snapshot.source.clone();
+        if let Some(reference) = &snapshot.import_reference {
+            if snapshot
+                .spec
+                .as_ref()
+                .and_then(|spec| spec.common().project_name.as_ref())
+                != Some(&reference.project)
+            {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            snapshot.resource.source = reference.git.clone();
         }
         let scan = match mode {
             CheckMode::Manual => scanner.scan(&snapshot, &cancel),
@@ -136,6 +152,7 @@ impl StackService {
         {
             *inputs = None;
         }
+        snapshot.resource.source = original_source;
         // The scan only reads Docker/Git. Compare-and-swap at commit rejects a
         // concurrent Apply/edit; no durable processing lease needs crash recovery.
         self.store
@@ -380,7 +397,8 @@ impl StackService {
         let (checked, observation) = self
             .check_updates_mode(actor, true, candidate.id, mode, batch, cancellation)
             .await?;
-        let paused = matches!(&checked.spec,
+        let paused = !checked.has_applied
+            || matches!(&checked.spec,
             Some(StackSpec::Host { changed_files, source_problem, needs_container_review, applied, .. })
             if !*applied || !changed_files.is_empty() || source_problem.is_some() || *needs_container_review);
         let mut action = crate::StackUpdateAction::try_from(checked.resource)?;

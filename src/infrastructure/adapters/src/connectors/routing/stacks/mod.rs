@@ -348,7 +348,22 @@ impl StackRuntime for StackRuntimeRouter {
         project: &'a str,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
-        self.compose_import(platform, project, Some(stack), cancel)
+        async move {
+            self.compose_import(platform, project, Some(stack), None, cancel)
+                .await?
+                .ok_or(StackError::NotFound)
+        }
+        .boxed()
+    }
+
+    fn host_import_claim<'a>(
+        &'a self,
+        platform: Uuid,
+        project: &'a str,
+        host: &'a citadel_stacks::host::HostSelection,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<StackImportClaim>, StackError>> {
+        self.compose_import(platform, project, None, Some(host), cancel)
             .boxed()
     }
 
@@ -1116,8 +1131,9 @@ impl StackRuntime for StackRuntimeRouter {
                 (names, Vec::new(), Vec::new(), services)
             } else {
                 let claim = self
-                    .compose_import(platform_id, project_name, None, cancellation)
-                    .await?;
+                    .compose_import(platform_id, project_name, None, None, cancellation)
+                    .await?
+                    .ok_or(StackError::NotFound)?;
                 orphaned_owner_id = claim.orphaned_owner_id;
                 ownership_fingerprint = claim.runtime_fingerprint;
                 (
@@ -1160,6 +1176,7 @@ impl StackRuntime for StackRuntimeRouter {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
             Ok(StackImportClaim {
+                git_source: None,
                 service_ids,
                 orphaned_owner_id,
                 platform_id,

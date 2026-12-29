@@ -99,6 +99,11 @@ pub struct StackView {
     pub catalog_git: Option<citadel_stacks::StackCatalogGit>,
     /// True after a successful full Apply, independently of observed container state.
     pub has_applied: bool,
+    /// Linked to reviewed Docker resources, awaiting the first successful full Apply.
+    pub imported: bool,
+    /// A matching Git revision observed at import. This is not a deployed commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported_git_commit: Option<String>,
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
@@ -164,6 +169,11 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
         Ok(Self {
             catalog_git: value.catalog_git,
             has_applied: value.has_applied,
+            imported: value.import_reference.is_some(),
+            imported_git_commit: value
+                .import_reference
+                .and_then(|reference| reference.git)
+                .map(|git| git.resolved_commit_sha),
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
             published_ports: (!value.published_ports.bindings.is_empty())
@@ -598,7 +608,9 @@ pub struct HostFilesView {
     pub compose_path: Option<String>,
     pub project: String,
     pub projects: Vec<String>,
-    /// Only returned for Hint. Discovery runs on explicit request.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub project_directories: Vec<String>,
+    /// Returned for Hint and Discover. Discovery runs on explicit request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub discovery_configured: Option<bool>,
     pub revision: String,
@@ -620,4 +632,77 @@ pub struct StackReleaseFileView {
     pub changed: bool,
     pub original: Option<String>,
     pub content: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostImportReviewView {
+    project: String,
+    services: usize,
+    containers: Vec<String>,
+    status: String,
+    detail: Option<String>,
+    revision: Option<String>,
+    preview_fingerprint: Option<String>,
+}
+
+impl From<citadel_stacks::HostImportReview> for HostImportReviewView {
+    fn from(r: citadel_stacks::HostImportReview) -> Self {
+        Self {
+            project: r.project,
+            services: r.services,
+            containers: r.containers,
+            status: r.status.into(),
+            detail: r.detail,
+            revision: r.revision,
+            preview_fingerprint: r.preview_fingerprint,
+        }
+    }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostImportStreamItem {
+    index: usize,
+    status: &'static str,
+    stack_id: Option<Uuid>,
+    detail: Option<String>,
+    retryable: bool,
+}
+
+impl From<citadel_stacks::HostImportProgress> for HostImportStreamItem {
+    fn from(event: citadel_stacks::HostImportProgress) -> Self {
+        use citadel_stacks::{HostImportProgress::*, StackError};
+        let (index, status, stack_id, detail, retryable) = match event {
+            Importing(index) => (index, "Importing", None, None, false),
+            Finished(index, Ok(id)) => (index, "Imported", Some(id), None, false),
+            Finished(index, Err(error)) => {
+                let (status, message, retryable) = match error {
+                    StackError::Storage(_) | StackError::Cancelled => (
+                        "Unconfirmed",
+                        "Import could not be confirmed. Check Stacks before rescanning.".to_owned(),
+                        false,
+                    ),
+                    StackError::Runtime(_)
+                    | StackError::RuntimeRejected(_)
+                    | StackError::PartialState(_) => (
+                        "Failed",
+                        "Could not verify the Docker project. Check the Platform and retry."
+                            .to_owned(),
+                        true,
+                    ),
+                    // Replaying the same stale review cannot resolve a conflict.
+                    _ => ("Failed", error.to_string(), false),
+                };
+                (index, status, None, Some(message), retryable)
+            }
+        };
+        Self {
+            index,
+            status,
+            stack_id,
+            detail,
+            retryable,
+        }
+    }
 }

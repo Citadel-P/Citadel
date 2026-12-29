@@ -125,11 +125,23 @@ inventory sweep also reconciles imports still marked Created while preserving
 unattached drafts. On a Swarm manager, imported Compose containers remain
 the source of status until conversion to native services.
 
-The Stack view exposes `hasApplied` from the saved full Apply baseline.
-Import and inventory alone cannot establish that baseline, create a rollback
-target, or enable scheduled image or Git checks. Drift checks and repairs
-require that baseline for scheduled scans, Docker events and direct requests.
-Keep Docker health check coverage separate from the lifecycle status.
+The Stack view reports `imported` separately from `hasApplied`. Track the
+reviewed project, service names, desired definition fingerprint and optional
+Git revision until a successful full Apply. Inventory can update health
+from the reviewed Docker IDs. It cannot acknowledge an Apply or establish
+rollback history. A clean import leaves Deploy neutral. A files-only draft
+still needs its first Deploy unless the user reviews and links existing
+containers. That review records the observed health and service names in
+the same transaction as the link. A later review refreshes membership
+without acknowledging edits to the saved definition. Imported Swarm task
+failures report Degraded so a later healthy observation can clear them.
+
+Manual and scheduled checks may use the reviewed baseline. On Standalone,
+compare service membership in detect-only mode for direct reads, Docker
+events and periodic observations. Exclude stopped and paused projects.
+Require a full Apply for repair and automatic deployment, including webhooks,
+builds and retries. Preserve the reference across failed attempts. See
+[adoption and monitoring](../content/docs/guides/adopting-existing-workloads.md#safe-initial-settings).
 
 ## Host files
 
@@ -164,6 +176,41 @@ the current Host selection and opens the standard import confirmation in place.
 Keep the loaded revision and form settings through cancellation. Validate again
 on retry and submit the returned fingerprint with the same selection. A blocked
 import must never fall back to Create.
+
+**Import from host** groups discovered files by directory. Bound recursive
+discovery and report partial results. Review only selected Platform roots,
+including for administrators. Keep source text off the bulk endpoints.
+Hide already managed projects before pagination by default. Count them
+within the current directory and search. Users can show them but cannot
+select them. Keep conflicts and invalid files visible.
+Show 10 projects per page by default, with 20 and 50 available. Changing
+page size returns to the first page. Preserve selections across pages and
+filters. The header checkbox toggles eligible projects on the current page.
+Only the explicit select-all action selects eligible matches across pages.
+Bind the reviewed Platform, file revision and runtime fingerprint together.
+Use one live Docker observation per project for states and ownership evidence.
+Reject one-off containers and conflicting working directory or ordered
+Compose file labels. Host deployments label each service with a fingerprint
+of the Platform, Stack, project and pinned Host selection. Accept private Core
+or Agent staging paths only for a single detached owner when every container
+matches this fingerprint and the ordered files with known generated overrides.
+For a detached owner with matching staged paths but no fingerprint, return
+**Review files** without an import revision. Choosing it opens **Add Stack**
+for the same actor with the project name, Platform and ordered paths filled in.
+Preview the selection once through the normal Host file checks. Restoring
+browser history must not repeat the read. Require individual confirmation. Recheck
+ownership, paths and source identity on submission. Validate the actor's current
+administrator or delegated access before reading each project. Preserve
+progress across unrelated Platform changes and clear private results when
+access to the selected Platform is lost. Link files alone only when Docker
+and persisted inventory both confirm the project has no containers.
+Use a separate Stack transaction, activity and post-commit
+notification for each success. A failure leaves earlier successes intact.
+The tracked task continues after a browser disconnect. A Core shutdown may
+leave unstarted rows. Mark missing results as **Unconfirmed** and retry only
+confirmed transient failures. See the
+[HTTP tests](../../src/server/tests/stacks_http/host.rs) and
+[executor tests](../../src/infrastructure/docker/src/stacks/host/tests.rs).
 
 [Host selections](../decisions/0015-host-stack-source.md) belong to Linux
 Standalone Stacks. Confirm against a fresh executor read and current inventory.
@@ -214,8 +261,8 @@ interest on unsubscribe or disconnect. Publish Stack invalidations after
 recording the observation, including a new revision of the same pending files.
 Reading a tab only sends an invalidation when the stored observation changes.
 Compare against the initial snapshot until a successful
-full Apply. Use the applied services for runtime drift and the applied inputs
-for image checks. Recheck the target, file revision and membership before
+full Apply. Use the imported services and initial files for observation
+until that Apply, then use the applied services and inputs. Recheck the target, file revision and membership before
 automatic execution. A successful rollback uses the selected release and
 leaves newer disk edits pending. See the [operator guide](../content/docs/resources/stacks/host-files.md)
 and [HTTP regression](../../src/server/tests/stacks_http/host.rs).

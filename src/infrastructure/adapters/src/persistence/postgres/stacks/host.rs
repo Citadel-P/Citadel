@@ -447,9 +447,9 @@ pub(super) async fn refresh(
     if updated.rows_affected() != 1 {
         return Err(StackError::ProjectIdentityChanged);
     }
-    let ids=sqlx::query_scalar::<_,String>("UPDATE containers SET stackid=$1 WHERE platformid=$2 AND stack=$3
+    let members=sqlx::query_as::<_,(String,String)>("UPDATE containers SET stackid=$1 WHERE platformid=$2 AND stack=$3
         AND (stackid IS NULL OR stackid=$1) AND deploymentid IS NULL AND NOT issystem AND NOT isswarmtask
-        AND controlstate='Idle' AND projectionstalesince IS NULL RETURNING dockercontainerid")
+        AND controlstate='Idle' AND projectionstalesince IS NULL RETURNING dockercontainerid,lower(state)")
         .bind(id).bind(claim.platform_id).bind(&claim.project_name).fetch_all(&mut *tx).await.map_err(storage)?;
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM containers WHERE platformid=$1 AND stack=$2")
@@ -458,19 +458,33 @@ pub(super) async fn refresh(
             .fetch_one(&mut *tx)
             .await
             .map_err(storage)?;
-    if count != ids.len() as i64
-        || ids.iter().collect::<std::collections::BTreeSet<_>>()
+    if count != members.len() as i64
+        || members
+            .iter()
+            .map(|(id, _)| id)
+            .collect::<std::collections::BTreeSet<_>>()
             != claim.container_ids.iter().collect()
     {
         return Err(StackError::Conflict(
             "Compose project membership changed. Refresh and retry.".into(),
         ));
     }
-    sqlx::query("UPDATE stacks SET rowversion=rowversion+1 WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
+    // Review replaces membership, never an existing definition or a full Apply.
+    // A files-only draft can acquire its first containers through this same path.
+    let states: Vec<_> = members.iter().map(|(_, state)| state.as_str()).collect();
+    let status = super::super::platforms::status::stack_status(&states);
+    sqlx::query("WITH reviewed AS (
+        UPDATE stacks s SET rowversion=s.rowversion+1,
+          importreference=CASE WHEN s.lastappliedspec IS NULL THEN
+            COALESCE(s.importreference, jsonb_build_object('project',$2::text,'swarm',false,
+                'definition',stack_import_definition(r.spec))) || jsonb_build_object('services',$3::text[])
+            END
+        FROM stackreleases r WHERE s.id=$1 AND s.currentstackreleaseid=r.id
+        RETURNING s.currentstackreleaseid,s.importreference)
+        UPDATE stackreleases r SET status=$4 FROM reviewed
+        WHERE r.id=reviewed.currentstackreleaseid AND reviewed.importreference IS NOT NULL AND r.status='Created'")
+        .bind(id).bind(&claim.project_name).bind(&claim.service_names).bind(status.as_str())
+        .execute(&mut *tx).await.map_err(storage)?;
     let name: String = row.try_get("name").map_err(storage)?;
     let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
     let stack = stack_snapshot(

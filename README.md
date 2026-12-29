@@ -26,7 +26,9 @@
   <a href="docs/public/screenshots/dashboard-dark.png"><img src="docs/public/screenshots/dashboard-dark.png" alt="Compact Storefront dashboard with production filters, CPU and memory trends, deployment health, alerts and recent activity in dark mode" width="400"></a>
 </p>
 
-**Already running Docker?** [Adopt running containers or import Compose and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/). Some update checks require a first deployment through Citadel, which can recreate containers. Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
+**Already running Docker?** [Adopt containers and Swarm services or import Compose projects and Swarm stacks](https://docs.citadelplane.com/guides/adopting-existing-workloads/) without restarting them. You can monitor health and [check for updates](https://docs.citadelplane.com/guides/adopting-existing-workloads/#safe-initial-settings) before your first deployment. Automatic deployments and Stack drift repair require a successful first deployment through Citadel.
+
+Connect remote hosts with [Direct or Edge Agents](https://docs.citadelplane.com/resources/platforms/#choose-a-connector).
 
 **Citadel Community is free** for personal and internal business use, with no license limits on hosts or workloads. [Compare editions](https://docs.citadelplane.com/overview/licensing/#edition-comparison) · [Community commitment](https://docs.citadelplane.com/overview/community-commitment/)
 
@@ -49,9 +51,9 @@ Check fleet health, [manage containers](https://docs.citadelplane.com/resources/
   </picture>
 </p>
 
-## Deploy from Git or the web editor
+## Deploy from Git, the web editor, or host files
 
-Bring your Compose files and [link variables and secrets](https://docs.citadelplane.com/guides/variables-and-secrets/) to keep credentials out of Git.
+On a standalone Linux Docker host, [import several Compose projects at once](https://docs.citadelplane.com/resources/stacks/host-files/#import-several-projects) and keep the files where they are. [Link variables and secrets](https://docs.citadelplane.com/guides/variables-and-secrets/) to keep credentials out of Git.
 
 <p align="center">
   <a href="docs/public/screenshots/stack-files.png"><img src="docs/public/screenshots/stack-files.png" alt="Storefront API environment file with the database host, password, and Redis URL linked to Citadel variables and secrets in light mode" width="400"></a>

@@ -192,6 +192,17 @@ const DeploymentLatestActivity = ({
 };
 
 const DeploymentUpdateNotice = ({ deployment }: { deployment: DeploymentView }) => {
+  const image = deployment.spec?.image;
+  const automatic =
+    deployment.spec?.updateBehavior === UpdateBehavior.AutoDeploy ||
+    (image?.$type === 'Build' && image.redeployOnBuild);
+  if (deployment.adopted && automatic && deployment.autoUpdateState?.status !== AutoUpdateStatus.UpdateAvailable) {
+    return (
+      <AlertMessage type="info" title="Automatic deployment paused">
+        Deploy manually once to enable automatic deployment for this adopted container.
+      </AlertMessage>
+    );
+  }
   if (
     deployment.spec?.updateBehavior === UpdateBehavior.Disabled ||
     deployment.autoUpdateState?.status !== AutoUpdateStatus.UpdateAvailable

@@ -1,5 +1,6 @@
 use super::*;
 use citadel_primitives::AuthorizedResource;
+use citadel_swarm_services::{SwarmServiceImageInfo, SwarmServiceSynchronizationState};
 use citadel_tags::TagSummary;
 
 pub(super) fn map_service(
@@ -13,6 +14,27 @@ pub(super) fn map_service(
     let applied: Option<String> = row.try_get("lastapplieddesiredspechash").map_err(storage)?;
     let live: Option<String> = row.try_get("liveruntimehash").map_err(storage)?;
     let applied_runtime: Option<String> = row.try_get("lastappliedruntimehash").map_err(storage)?;
+    let is_adopted = adoption::is_adopted(&row)?;
+    let mut digest: Option<String> = row.try_get("monitor_digest").map_err(storage)?;
+    let mut synchronization_state = row
+        .try_get::<&str, _>("effective_synchronization_state")
+        .map_err(storage)?
+        .parse()
+        .map_err(storage)?;
+    let pending = if is_adopted {
+        if digest.is_some() && !matches_adopted_tag(&row, &spec)? {
+            digest = None;
+        }
+        let pending = !adoption::matches_baseline(&row, &spec)?;
+        if !pending
+            && synchronization_state == SwarmServiceSynchronizationState::DesiredChangesPending
+        {
+            synchronization_state = SwarmServiceSynchronizationState::InSync;
+        }
+        pending
+    } else {
+        applied.as_deref() != Some(desired.as_str())
+    };
     let level: i32 = row.try_get("permission_level").map_err(storage)?;
     let specific: i32 = row.try_get("permission_specific").map_err(storage)?;
     let operation_id: Option<Uuid> = row.try_get("operationid").map_err(storage)?;
@@ -49,6 +71,18 @@ pub(super) fn map_service(
         _ => dotnet_min_datetime(),
     };
     let binding_status: Option<String> = row.try_get("binding_status").map_err(storage)?;
+    let checked_digest: Option<String> = row
+        .try_get("autoupdatestate_currentdigest")
+        .map_err(storage)?;
+    // Apply (including recovered Apply) can change the image before another
+    // registry check. Its predecessor's notification no longer describes it.
+    let stale_check = (is_adopted && digest.is_none())
+        || checked_digest
+            .as_deref()
+            .zip(digest.as_deref())
+            .is_some_and(|(checked, active)| {
+                !citadel_primitives::image_digests_equal(checked, active)
+            });
     Ok(AuthorizedResource {
         resource: citadel_swarm_services::SwarmService {
             published_ports: super::super::workload_ports::swarm(
@@ -110,35 +144,39 @@ pub(super) fn map_service(
                 .map_err(storage)?
                 .parse()
                 .map_err(storage)?,
-            synchronization_state: row
-                .try_get::<&str, _>("effective_synchronization_state")
-                .map_err(storage)?
-                .parse()
-                .map_err(storage)?,
+            synchronization_state,
             control_state: row
                 .try_get::<&str, _>("controlstate")
                 .map_err(storage)?
                 .parse()
                 .map_err(storage)?,
-            auto_update_state: AutoUpdateState {
-                last_checked_at: last_checked,
-                status: row
-                    .try_get::<&str, _>("autoupdatestate_status")
-                    .map_err(storage)?
-                    .parse()
-                    .map_err(storage)?,
-                current_digest: row
-                    .try_get("autoupdatestate_currentdigest")
-                    .map_err(storage)?,
-                remote_digest: row
-                    .try_get("autoupdatestate_remotedigest")
-                    .map_err(storage)?,
-                last_error: row.try_get("autoupdatestate_lasterror").map_err(storage)?,
+            auto_update_state: if stale_check {
+                AutoUpdateState {
+                    last_checked_at: dotnet_min_datetime(),
+                    status: citadel_primitives::AutoUpdateStatus::Unknown,
+                    current_digest: None,
+                    remote_digest: None,
+                    last_error: None,
+                }
+            } else {
+                AutoUpdateState {
+                    last_checked_at: last_checked,
+                    status: row
+                        .try_get::<&str, _>("autoupdatestate_status")
+                        .map_err(storage)?
+                        .parse()
+                        .map_err(storage)?,
+                    current_digest: checked_digest,
+                    remote_digest: row
+                        .try_get("autoupdatestate_remotedigest")
+                        .map_err(storage)?,
+                    last_error: row.try_get("autoupdatestate_lasterror").map_err(storage)?,
+                }
             },
-            applied_image_digest: row.try_get("appliedimagedigest").map_err(storage)?,
+            is_adopted,
+            applied_image_digest: digest,
             binding_status: binding_status.clone(),
-            has_pending_desired_changes: binding_status.is_some()
-                || applied.as_deref() != Some(desired.as_str()),
+            has_pending_desired_changes: binding_status.is_some() || pending,
             has_runtime_drift: matches!((&applied_runtime,&live),(Some(a),Some(b)) if a!=b),
             row_version: row.try_get("rowversion").map_err(storage)?,
             audit: citadel_primitives::AuditMetadata {
@@ -169,6 +207,23 @@ pub(super) fn map_service(
             specific,
         )?,
     })
+}
+
+fn matches_adopted_tag(row: &PgRow, spec: &SwarmServiceSpec) -> Result<bool, SwarmServiceError> {
+    let (SwarmServiceImageInfo::External { image_tag, .. }, Some(live), Some(host)) = (
+        &spec.image,
+        row.try_get::<Option<&str>, _>("service_image")
+            .map_err(storage)?,
+        row.try_get::<Option<&str>, _>("registryhost")
+            .map_err(storage)?,
+    ) else {
+        return Ok(false);
+    };
+    let namespace = row.try_get("registry_namespace").map_err(storage)?;
+    Ok(
+        citadel_platforms::image_reference::qualify_reference(host, namespace, image_tag)
+            .is_ok_and(|reference| adoption::tracks_tag(live, &reference)),
+    )
 }
 
 pub(super) fn ensure_idle(row: &PgRow) -> Result<(), SwarmServiceError> {

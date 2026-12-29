@@ -23,8 +23,19 @@ pub struct StackRelease {
     pub platform_name: Option<String>,
 }
 
+/// Reviewed Docker membership and source for observation until the first full Apply.
+/// Never use an import as rollout, recovery or rollback evidence.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StackImportReference {
+    pub project: String,
+    pub services: Vec<String>,
+    pub swarm: bool,
+    pub git: Option<StackReleaseSource>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stack {
+    pub import_reference: Option<StackImportReference>,
     /// Git commit acknowledged by the most recent successful full Apply on this platform.
     pub last_applied_git_commit: Option<String>,
     pub files_pending: bool,
@@ -60,4 +71,15 @@ pub struct Stack {
     pub platform_name: Option<String>,
     pub tags: Vec<citadel_tags::TagSummary>,
     pub latest_activity: Option<citadel_activities::ActivitySummary>,
+}
+
+impl Stack {
+    pub fn can_observe_drift(&self) -> bool {
+        self.has_applied
+            || (self.platform_type == citadel_platforms::PlatformKind::Docker
+                && self
+                    .import_reference
+                    .as_ref()
+                    .is_some_and(|reference| !reference.swarm && !reference.services.is_empty()))
+    }
 }

@@ -294,6 +294,21 @@ describe('SwarmServiceFormComponents', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('checks an adopted tag without prompting Apply and disables checks when verification is lost', () => {
+    const resource = managedService({ isAdopted: true, hasPendingDesiredChanges: false });
+    const { rerender } = renderCitadel(serviceHeader(resource));
+    const check = () => screen.getByRole('button', { name: 'Check for Updates' });
+    expect(screen.getByRole('button', { name: 'Apply' })).not.toHaveClass('motion-safe:animate-pending-action');
+    expect(check()).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Scale' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Restart Tasks' })).toBeDisabled();
+    rerender(serviceHeader({ ...resource, appliedImageDigest: null }));
+    expect(check()).toBeDisabled();
+    rerender(serviceHeader({ ...resource, isAdopted: false }));
+    expect(screen.getByRole('button', { name: 'Scale' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Restart Tasks' })).toBeEnabled();
+  });
+
   it('explains that an adopted stopped Service must be applied to use the configured replicas', () => {
     const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
     const resource = managedService({

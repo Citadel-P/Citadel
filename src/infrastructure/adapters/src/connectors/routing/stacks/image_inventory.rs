@@ -1,6 +1,8 @@
 //! Share image inventory only within one scheduled page, keyed by resolved daemon binding.
 use super::{DockerClient, PlatformTarget, StackError, update_scanner::runtime_failure};
 use crate::connectors::agent::execution::AgentExecutionClient;
+use crate::connectors::containers::ownership::{Owner, owner};
+use crate::persistence::postgres::stacks::runtime_inventory::ProjectEvidence;
 use citadel_platforms::{ConnectorKind, RuntimeContainerSummary};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -74,9 +76,76 @@ impl BatchObservations {
 pub(super) struct StackImageInventory {
     owned: BTreeMap<(String, String), BTreeSet<String>>,
     legacy: BTreeMap<(String, String), BTreeSet<String>>,
+    projects: BTreeMap<String, BTreeMap<String, Member>>,
     pub(super) images: BTreeMap<String, Vec<String>>,
 }
+
+struct Member {
+    service: String,
+    image: String,
+    image_id: String,
+    owner: Result<Option<Owner>, ()>,
+}
+
+#[derive(Default)]
+pub(super) struct RuntimeImages {
+    pub references: BTreeMap<String, String>,
+    pub ids: BTreeMap<String, BTreeSet<String>>,
+}
+
+pub(super) fn changed_members() -> StackError {
+    StackError::Conflict(
+        "Docker project membership changed. Review the imported Stack before checking images."
+            .into(),
+    )
+}
+
 impl StackImageInventory {
+    /// Project labels scope the lookup. An imported workload can retain
+    /// orphan labels, so also check the exact IDs and owner reviewed at import.
+    pub(super) fn verified_images(
+        &self,
+        stack: Uuid,
+        project: &str,
+        evidence: Option<&ProjectEvidence>,
+    ) -> Result<RuntimeImages, StackError> {
+        let members = self.projects.get(project);
+        let expected = evidence.map(|e| e.containers.iter().collect::<BTreeSet<_>>());
+        if let Some(expected) = &expected
+            && (expected.is_empty() || members.is_none_or(|m| m.len() != expected.len()))
+        {
+            return Err(changed_members());
+        }
+        let mut images = RuntimeImages::default();
+        for (id, member) in members.into_iter().flatten() {
+            if let (Some(evidence), Some(expected)) = (evidence, &expected) {
+                if !expected.contains(id)
+                    || !member
+                        .owner
+                        .is_ok_and(|value| super::verified_member(evidence, stack, id, value))
+                {
+                    return Err(changed_members());
+                }
+            } else if member.owner != Ok(Some(Owner::Stack(stack))) {
+                continue;
+            }
+            let image = images
+                .references
+                .entry(member.service.clone())
+                .or_insert_with(|| member.image.clone());
+            if image != &member.image {
+                // Never choose a tag from one replica of a mixed rollout.
+                return Err(StackError::Conflict("The Stack has replicas with different image references. Finish the rollout before checking images.".into()));
+            }
+            images
+                .ids
+                .entry(member.service.clone())
+                .or_default()
+                .insert(member.image_id.clone());
+        }
+        Ok(images)
+    }
+
     pub(super) fn service_images(
         &self,
         stack: &str,
@@ -169,6 +238,33 @@ impl StackImageInventory {
     }
     fn insert(&mut self, container: RuntimeContainerSummary) {
         let mut labels = container.labels;
+        if let Some(project) = labels.get("com.docker.compose.project") {
+            let owner = if container.is_system
+                || container.is_swarm_task
+                || labels
+                    .get("com.docker.compose.oneoff")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+                || labels
+                    .get("com.docker.compose.service")
+                    .is_none_or(String::is_empty)
+            {
+                Err(())
+            } else {
+                owner(&labels).map_err(|_| ())
+            };
+            self.projects.entry(project.clone()).or_default().insert(
+                container.id,
+                Member {
+                    service: labels
+                        .get("com.docker.compose.service")
+                        .cloned()
+                        .unwrap_or_default(),
+                    image: container.image,
+                    image_id: container.image_id.clone(),
+                    owner,
+                },
+            );
+        }
         let Some(service) = labels.remove("com.docker.compose.service") else {
             return;
         };
@@ -191,6 +287,74 @@ impl StackImageInventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn container(id: &str, former: Option<Uuid>) -> RuntimeContainerSummary {
+        let mut labels = BTreeMap::from([
+            ("com.docker.compose.service".into(), "web".into()),
+            ("com.docker.compose.project".into(), "demo".into()),
+        ]);
+        if let Some(owner) = former {
+            labels.insert("com.citadel.managed".into(), "true".into());
+            labels.insert("com.citadel.stack-id".into(), owner.to_string());
+        }
+        RuntimeContainerSummary {
+            id: id.into(),
+            image_id: "sha256:one".into(),
+            image: "nginx:stable".into(),
+            labels,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn imports_require_reviewed_ids_and_consistent_ownership() {
+        let stack = Uuid::now_v7();
+        for former_owner in [None, Some(Uuid::now_v7())] {
+            let evidence = ProjectEvidence {
+                containers: vec!["one".into()],
+                former_owner,
+                ..Default::default()
+            };
+            let verified = |inventory: &StackImageInventory| {
+                inventory.verified_images(stack, "demo", Some(&evidence))
+            };
+            let mut inventory = StackImageInventory::default();
+            assert!(verified(&inventory).is_err());
+            inventory.insert(container("two", former_owner));
+            assert!(verified(&inventory).is_err());
+            inventory.insert(container("one", former_owner));
+            assert!(verified(&inventory).is_err());
+            let mut inventory = StackImageInventory::default();
+            inventory.insert(container("one", Some(Uuid::now_v7())));
+            assert!(verified(&inventory).is_err());
+            let mut protected = container("one", former_owner);
+            protected.is_system = true;
+            inventory.insert(protected);
+            assert!(verified(&inventory).is_err());
+            inventory.insert(container("one", former_owner));
+            let verified = verified(&inventory).unwrap();
+            assert_eq!(verified.references["web"], "nginx:stable");
+            assert_eq!(verified.ids["web"], BTreeSet::from(["sha256:one".into()]));
+        }
+    }
+
+    #[test]
+    fn never_guess_a_tag_from_disagreeing_replicas() {
+        let mut inventory = StackImageInventory::default();
+        inventory.insert(container("one", None));
+        let mut second = container("two", None);
+        second.image = "nginx:alpine".into();
+        inventory.insert(second);
+        let evidence = ProjectEvidence {
+            containers: vec!["one".into(), "two".into()],
+            ..Default::default()
+        };
+        assert!(
+            inventory
+                .verified_images(Uuid::now_v7(), "demo", Some(&evidence))
+                .is_err()
+        );
+    }
+
     #[tokio::test]
     async fn swarm_inventory_is_lazy_and_scoped_to_the_page_and_connection() {
         let page = BatchObservations::default();

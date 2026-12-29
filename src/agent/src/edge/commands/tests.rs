@@ -296,6 +296,13 @@ async fn host_files_create_through_edge_preserves_existing_files() {
     let mut created: HostSnapshot = serde_json::from_slice(&created).unwrap();
     let file = std::path::Path::new(&directory).join("compose.yaml");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), yaml);
+    let HostResult::SnapshotJson(list) = run(HostRequest::Discover).await else {
+        panic!("expected configured project discovery")
+    };
+    let list: HostSnapshot = serde_json::from_slice(&list).unwrap();
+    assert!(list.project_directories.contains(&parent));
+    assert!(list.projects.contains(&file.display().to_string()));
+    assert!(list.files.is_empty());
     let edit = HostEdit {
         path: "compose.yaml".into(),
         revision: created

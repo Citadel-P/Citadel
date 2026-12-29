@@ -7,7 +7,7 @@ impl PostgresSwarmServiceRepository {
         limit: usize,
     ) -> BoxFuture<'_, Result<Vec<Uuid>, SwarmServiceError>> {
         Box::pin(async move {
-            sqlx::query_scalar("SELECT s.id FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE ($1::uuid IS NULL OR s.id>$1) AND s.controlstate='Idle' AND s.spec->>'UpdateBehavior' IN ('Notify','AutoDeploy') AND s.spec->'Image'->>'$type'='External' AND s.spec->'Image'->>'ImageTag' NOT LIKE '%@%' AND COALESCE(s.appliedimagedigest,'')<>'' AND p.status='Online' AND p.platformdescriptor->>'$type'='DockerSwarm' ORDER BY s.id LIMIT $2")
+            sqlx::query_scalar("SELECT s.id FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE ($1::uuid IS NULL OR s.id>$1) AND s.controlstate='Idle' AND s.spec->>'UpdateBehavior' IN ('Notify','AutoDeploy') AND s.spec->'Image'->>'$type'='External' AND s.spec->'Image'->>'ImageTag' NOT LIKE '%@%' AND COALESCE(service_monitor_digest(s),'')<>'' AND p.status='Online' AND p.platformdescriptor->>'$type'='DockerSwarm' ORDER BY s.id LIMIT $2")
                 .bind(after).bind(i64::try_from(limit.clamp(1,100)).unwrap_or(100)).fetch_all(&self.pool).await.map_err(storage)
         })
     }
@@ -160,8 +160,16 @@ impl PostgresSwarmServiceRepository {
             let spec = seal_spec(self.protector.as_deref(), input.spec.to_storage_value()?)
                 .map_err(storage)?;
             let desired = input.spec.desired_hash();
-            let changed=sqlx::query("UPDATE swarmservices SET spec=$3,desiredspechash=$4,synchronizationstate=CASE WHEN lastapplieddesiredspechash=$4 THEN 'InSync' ELSE 'DesiredChangesPending' END,rowversion=rowversion+1,updatedat=$5 WHERE id=$1 AND rowversion=$2 AND controlstate='Idle'")
-                .bind(id).bind(input.row_version).bind(spec).bind(desired).bind(Utc::now()).execute(&mut *tx).await.map_err(database_error)?.rows_affected();
+            let reset_tracking =
+                adoption::is_adopted(&old_row)? && old_snapshot.spec["Image"] != spec["Image"];
+            let changed=sqlx::query("UPDATE swarmservices SET spec=$3,desiredspechash=$4,synchronizationstate=CASE WHEN lastapplieddesiredspechash=$4 THEN 'InSync' ELSE 'DesiredChangesPending' END,rowversion=rowversion+1,updatedat=$5,
+                autoupdatestate_lastcheckedat=CASE WHEN $6 THEN '-infinity' ELSE autoupdatestate_lastcheckedat END,
+                autoupdatestate_status=CASE WHEN $6 THEN 'Unknown' ELSE autoupdatestate_status END,
+                autoupdatestate_currentdigest=CASE WHEN $6 THEN NULL ELSE autoupdatestate_currentdigest END,
+                autoupdatestate_remotedigest=CASE WHEN $6 THEN NULL ELSE autoupdatestate_remotedigest END,
+                autoupdatestate_lasterror=CASE WHEN $6 THEN NULL ELSE autoupdatestate_lasterror END
+                WHERE id=$1 AND rowversion=$2 AND controlstate='Idle'")
+                .bind(id).bind(input.row_version).bind(spec).bind(desired).bind(Utc::now()).bind(reset_tracking).execute(&mut *tx).await.map_err(database_error)?.rows_affected();
             if changed != 1 {
                 return Err(SwarmServiceError::Conflict(
                     "The Service was changed by another operation.".to_owned(),

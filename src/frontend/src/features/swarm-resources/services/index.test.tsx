@@ -278,6 +278,7 @@ const LocationProbe = () => {
 };
 
 const managedService = (overrides: Partial<ManagedSwarmServiceView> = {}): ManagedSwarmServiceView => ({
+  isAdopted: false,
   probeHealth: createWorkloadHealth(),
   id: 'managed-service-1',
   platformId,

@@ -39,7 +39,7 @@ impl StackService {
         }
         if !administrator {
             self.store
-                .authorize_host_files(actor, platform, None)
+                .authorize_host_files(actor, administrator, platform, None)
                 .await?;
         }
         let inspected = self
@@ -112,7 +112,7 @@ impl StackService {
         if !admin {
             if query.stack.is_none() || action == "Save" {
                 self.store
-                    .authorize_host_files(actor, platform, query.stack)
+                    .authorize_host_files(actor, admin, platform, query.stack)
                     .await?;
             } else if action != "Read" {
                 return Err(StackError::Forbidden);

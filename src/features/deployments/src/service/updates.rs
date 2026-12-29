@@ -14,7 +14,7 @@ pub struct DeploymentUpdateCheck {
 
 pub fn checkable_deployment_image(
     deployment: &crate::Deployment,
-) -> Result<(Uuid, &str, &str), DeploymentError> {
+) -> Result<(Uuid, &str, Option<&str>), DeploymentError> {
     if deployment.control_state != citadel_primitives::ResourceControlState::Idle {
         return Err(DeploymentError::Conflict(
             "The Deployment is processing another operation.".into(),
@@ -35,6 +35,19 @@ pub fn checkable_deployment_image(
             "Only external tagged images support update checks.".into(),
         ));
     }
+    if deployment.adopted_container_id.is_some() {
+        if deployment.platform_status == citadel_primitives::PlatformStatus::Offline {
+            return Err(DeploymentError::Conflict(
+                "The Platform must be online to verify the adopted image.".into(),
+            ));
+        }
+        if !deployment.has_linked_adoption() {
+            return Err(DeploymentError::Conflict(
+                "The adopted container is no longer available. Refresh inventory.".into(),
+            ));
+        }
+        return Ok((*registry_id, image_tag, None));
+    }
     let current = resolved_digest
         .as_deref()
         .filter(|digest| !digest.trim().is_empty())
@@ -43,7 +56,7 @@ pub fn checkable_deployment_image(
                 "The Deployment has no applied image digest to compare.".into(),
             )
         })?;
-    Ok((*registry_id, image_tag, current))
+    Ok((*registry_id, image_tag, Some(current)))
 }
 
 impl DeploymentService {
@@ -76,7 +89,7 @@ impl DeploymentService {
     > {
         let (registry, reference, current) = checkable_deployment_image(&snapshot)?;
         let reference = reference.to_owned();
-        let current = current.to_owned();
+        let current = current.map(str::to_owned);
         let permit = self
             .apply_slots
             .clone()
@@ -99,29 +112,46 @@ impl DeploymentService {
                     };
                     let remote = &observation.digest;
                     claim.observation = Some(observation.clone());
-                    let changed = !citadel_primitives::image_digests_equal(&current, remote)
-                        && service.runtime.image_content_changed(&snapshot, &observation, &cancel).await?;
-                    Ok((observation, changed))
+                    let baseline = match &current {
+                        Some(digest) => digest.clone(),
+                        None => service.runtime.adopted_image_digest(&snapshot, &observation, &cancel).await?,
+                    };
+                    let changed = !citadel_primitives::image_digests_equal(&baseline, remote)
+                        && service.runtime.image_content_changed(&snapshot, &baseline, &observation, &cancel).await?;
+                    Ok((observation, changed, baseline))
                 }) => result.unwrap_or_else(|_| Err(DeploymentError::Runtime("Registry update check timed out.".into()))),
             };
+            let identity_conflict = snapshot.adopted_container_id.is_some() && matches!(scan, Err(DeploymentError::Conflict(_)));
+            let message = if identity_conflict {
+                "Docker could not verify the adopted image. Check the original container, registry and image tag."
+            } else {
+                "Registry update check failed. Verify connectivity and credentials."
+            };
+            // A registry outage does not invalidate a previously verified local image.
+            let previous = snapshot.auto_update_state.as_ref().filter(|_| !identity_conflict);
             let update = match &scan {
-                Ok((observation, changed)) => Some(AutoUpdateState::compared_content(&current, &observation.digest, *changed, observation.checked_at)),
+                Ok((observation, changed, baseline)) => Some(AutoUpdateState::compared_content(baseline, &observation.digest, *changed, observation.checked_at)),
                 Err(DeploymentError::Cancelled) => None,
                 Err(_) => Some(AutoUpdateState {
-                    last_checked_at: Utc::now(), status: AutoUpdateStatus::Failed, current_digest: Some(current),
-                    remote_digest: snapshot.auto_update_state.as_ref().and_then(|state| state.remote_digest.clone()),
-                    last_error: Some("Registry update check failed. Verify connectivity and credentials.".into()),
+                    last_checked_at: Utc::now(), status: AutoUpdateStatus::Failed,
+                    current_digest: current.or_else(|| previous.and_then(|state| state.current_digest.clone())),
+                    remote_digest: previous.and_then(|state| state.remote_digest.clone()),
+                    last_error: Some(message.into()),
                 }),
             };
             let completed = tokio::time::timeout(Duration::from_secs(5), service.store.complete_update_check(&claim, update.as_ref())).await
                 .map_err(|_| DeploymentError::Runtime("Update check cleanup timed out; recovery will release the lease.".into()))?;
             service.notifier.changed(snapshot.id, "updated");
             let version = completed?;
-            let (observation, _) = scan.map_err(|error| if matches!(error, DeploymentError::Cancelled) { error } else {
-                DeploymentError::Runtime("Registry update check failed. Verify connectivity and credentials.".into())
+            let (observation, _, _) = scan.map_err(|error| if matches!(error, DeploymentError::Cancelled) { error } else {
+                DeploymentError::Runtime(message.into())
             })?;
             let checked = service.store.get_authorized(actor, administrator, snapshot.id).await?;
-            if checked.row_version != version {
+            // Inventory changes can detach a container without editing the Deployment.
+            if checked.row_version != version || (snapshot.adopted_container_id.is_some()
+                && (!checked.has_linked_adoption()
+                    || checked.adopted_container_id != snapshot.adopted_container_id
+                    || checked.docker_image_id != snapshot.docker_image_id)) {
                 return Err(DeploymentError::Conflict("The Deployment changed after the update check.".into()));
             }
             Ok((checked, observation))
@@ -204,7 +234,8 @@ impl DeploymentService {
                     {
                         return Ok(());
                     }
-                    if checked.spec.update_behavior != UpdateBehavior::AutoDeploy
+                    if checked.adopted_container_id.is_some()
+                        || checked.spec.update_behavior != UpdateBehavior::AutoDeploy
                         || !self
                             .entitlements
                             .enabled(LicenseCapability::AutomatedOperations)

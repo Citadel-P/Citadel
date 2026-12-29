@@ -14,6 +14,8 @@ pub struct Deployment {
     pub status: crate::DeploymentStatus,
     pub control_state: citadel_primitives::ResourceControlState,
     pub files_pending: bool,
+    /// Reviewed Docker identity until the first successful Apply.
+    pub adopted_container_id: Option<String>,
     pub has_pending_desired_changes: bool,
     pub binding_status: Option<String>,
     pub row_version: i64,
@@ -32,6 +34,23 @@ pub struct Deployment {
     pub tags: Vec<citadel_tags::TagSummary>,
     pub latest_activity: Option<citadel_activities::ActivitySummary>,
 }
+
+impl Deployment {
+    pub fn has_linked_adoption(&self) -> bool {
+        self.adopted_container_id.as_ref().is_some_and(|id| {
+            !id.is_empty()
+                && self.docker_container_id.as_ref() == Some(id)
+                && self
+                    .docker_image_id
+                    .as_ref()
+                    .is_some_and(|image| !image.is_empty())
+                && self.probe_health.members.iter().any(|member| {
+                    member.available && member.docker_container_id.as_ref() == Some(id)
+                })
+        })
+    }
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum DeploymentError {
     #[error("{0}")]

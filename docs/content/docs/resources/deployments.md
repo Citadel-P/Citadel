@@ -241,7 +241,12 @@ immediately. This manual check records whether an image update is available but
 does not pull, redeploy, or alert. It remains available when periodic update
 behavior is disabled.
 
-Citadel compares the registry image with the digest recorded at deployment.
+For an [adopted container](/guides/adopting-existing-workloads#safe-initial-settings),
+select **External** and the original tag in a registry you can read. Citadel
+can verify the linked image and check for updates before its first redeploy.
+Automatic deployment waits for that redeploy.
+
+After deployment, Citadel compares the registry image with the recorded digest.
 Saving a port or environment change keeps that digest. If you change the
 registry, image name, or tag, deploy the new image before checking for updates.
 

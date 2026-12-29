@@ -52,6 +52,8 @@ pub struct ManualStackImageCheck {
     pub service_name: String,
     pub image_name: String,
     pub key: StackImageKey,
+    /// The reference is available only after reading verified runtime members.
+    pub from_inventory: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,52 +91,79 @@ pub fn build_stack_image_checks(
     scheduled: bool,
     compose_files: &[String],
 ) -> Result<Vec<ManualStackImageCheck>, StackError> {
-    if stack.control_state == citadel_primitives::ResourceControlState::Processing {
-        return Err(StackError::Conflict(
-            "The Stack is currently processing another operation.".into(),
-        ));
-    }
-    let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
-    let (StackSpec::Host {
-        update_behavior, ..
-    }
-    | StackSpec::Git {
-        update_behavior, ..
-    }
-    | StackSpec::WebEditor {
-        update_behavior, ..
-    }) = spec;
-    if scheduled && *update_behavior == StackUpdateBehavior::Disabled {
-        return Err(validation(
-            "Scheduled update checks are disabled for this Stack.",
-        ));
-    }
-    let allowed = if scheduled {
-        matches!(
-            stack.status,
-            StackReleaseStatus::Healthy | StackReleaseStatus::Degraded
+    ManualStackImageCheck::for_runtime(stack, scheduled, compose_files, None)
+}
+
+impl ManualStackImageCheck {
+    /// Compose interpolation happens at the executor. Only Docker's observed
+    /// reference can tell us which tag an imported or interpolated service uses.
+    pub fn for_runtime(
+        stack: &crate::Stack,
+        scheduled: bool,
+        compose_files: &[String],
+        images: Option<&BTreeMap<String, String>>,
+    ) -> Result<Vec<Self>, StackError> {
+        if stack.control_state == citadel_primitives::ResourceControlState::Processing {
+            return Err(StackError::Conflict(
+                "The Stack is currently processing another operation.".into(),
+            ));
+        }
+        let spec = stack.spec.as_ref().ok_or(StackError::NotFound)?;
+        let (StackSpec::Host {
+            update_behavior, ..
+        }
+        | StackSpec::Git {
+            update_behavior, ..
+        }
+        | StackSpec::WebEditor {
+            update_behavior, ..
+        }) = spec;
+        if scheduled && *update_behavior == StackUpdateBehavior::Disabled {
+            return Err(validation(
+                "Scheduled update checks are disabled for this Stack.",
+            ));
+        }
+        let allowed = if scheduled {
+            matches!(
+                stack.status,
+                StackReleaseStatus::Healthy | StackReleaseStatus::Degraded
+            )
+        } else {
+            matches!(
+                stack.status,
+                StackReleaseStatus::Healthy
+                    | StackReleaseStatus::Degraded
+                    | StackReleaseStatus::Stopped
+                    | StackReleaseStatus::Paused
+            )
+        };
+        if !allowed {
+            return Err(StackError::Conflict(
+                "The Stack release state does not support update checks.".to_owned(),
+            ));
+        }
+        compose_checks(
+            spec,
+            compose_files,
+            stack.import_reference.is_some(),
+            images,
         )
-    } else {
-        matches!(
-            stack.status,
-            StackReleaseStatus::Healthy
-                | StackReleaseStatus::Degraded
-                | StackReleaseStatus::Stopped
-                | StackReleaseStatus::Paused
-        )
-    };
-    if !allowed {
-        return Err(StackError::Conflict(
-            "The Stack release state does not support update checks.".to_owned(),
-        ));
     }
-    stack_checks_for_compose(spec, compose_files)
 }
 
 /// Extracts tagged external images from a Stack definition after eligibility was checked.
 pub fn stack_checks_for_compose(
     spec: &StackSpec,
     compose_files: &[String],
+) -> Result<Vec<ManualStackImageCheck>, StackError> {
+    compose_checks(spec, compose_files, false, None)
+}
+
+fn compose_checks(
+    spec: &StackSpec,
+    compose_files: &[String],
+    imported: bool,
+    images: Option<&BTreeMap<String, String>>,
 ) -> Result<Vec<ManualStackImageCheck>, StackError> {
     let common = spec.common();
     let registry_id = common
@@ -147,28 +176,55 @@ pub fn stack_checks_for_compose(
         .iter()
         .map(|binding| binding.service_name.to_ascii_lowercase())
         .collect::<BTreeSet<_>>();
-    let checks = model
-        .services
-        .into_iter()
-        .filter(|service| {
-            !matches!(spec, StackSpec::Host { snapshot: Some(applied), .. }
-            if !applied.services.contains(&service.name))
-        })
-        .filter(|service| !build_services.contains(&service.name.to_ascii_lowercase()))
-        .filter_map(|service| {
-            let image = service.image?;
-            let (repository, tag) = split_tagged_image(&image)?;
-            Some(ManualStackImageCheck {
-                service_name: service.name,
-                image_name: image,
-                key: StackImageKey {
-                    registry_id,
-                    repository,
-                    tag,
-                },
-            })
-        })
-        .collect::<Vec<_>>();
+    let mut checks = Vec::new();
+    for service in model.services {
+        let Some(declared) = service.image else {
+            continue;
+        };
+        if declared.contains('@')
+            || build_services.contains(&service.name.to_ascii_lowercase())
+            || matches!(spec, StackSpec::Host { snapshot: Some(applied), .. }
+                if !applied.services.contains(&service.name))
+        {
+            continue;
+        }
+        let from_inventory = imported || declared.contains('$');
+        let image = if from_inventory {
+            // Static registry prefetch has no verified runtime references.
+            let Some(images) = images else { continue };
+            let observed = images.get(&service.name);
+            // Partial imports can legitimately omit inactive services.
+            if imported && observed.is_none() {
+                continue;
+            }
+            // Docker can return an image ID when a tag has moved. Clearing a
+            // previous alert would be incorrect without the original reference.
+            let observed = observed
+                .filter(|value| citadel_platforms::image_reference::repository(value).is_some())
+                .ok_or_else(|| {
+                    StackError::Conflict(format!(
+                        "Docker could not confirm the image reference for service '{}'.",
+                        service.name
+                    ))
+                })?;
+            observed.clone()
+        } else {
+            declared
+        };
+        let Some((repository, tag)) = split_tagged_image(&image) else {
+            continue;
+        };
+        checks.push(ManualStackImageCheck {
+            service_name: service.name,
+            image_name: image,
+            from_inventory,
+            key: StackImageKey {
+                registry_id,
+                repository,
+                tag,
+            },
+        });
+    }
     Ok(checks)
 }
 
@@ -343,6 +399,76 @@ mod tests {
     use super::*;
     use crate::{StackDriftPolicy, StackSource};
     use citadel_tags::TagSummary;
+
+    #[test]
+    fn imported_and_interpolated_services_check_runtime_tags_only() {
+        let definition = r#"services:
+  web:
+    image: nginx:${NGINX_TAG}
+  cache:
+    image: redis:next
+  proxy:
+    image: caddy:latest
+  pin:
+    image: repo@sha256:abcdef
+  api:
+    image: api:latest
+"#;
+        let mut stack = stack(StackUpdateBehavior::Notify, definition, true);
+        let images = BTreeMap::from([
+            ("web".into(), "nginx:stable".into()),
+            ("cache".into(), "redis:7".into()),
+            ("pin".into(), "repo:tag".into()),
+            ("api".into(), "api:latest".into()),
+        ]);
+        let files = [definition.to_owned()];
+        let checks =
+            ManualStackImageCheck::for_runtime(&stack, true, &files, Some(&images)).unwrap();
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.image_name == "nginx:stable" && c.from_inventory)
+        );
+        assert!(
+            checks
+                .iter()
+                .any(|c| c.image_name == "redis:next" && !c.from_inventory)
+        );
+        stack.has_applied = false;
+        stack.import_reference = Some(crate::StackImportReference {
+            project: "demo".into(),
+            services: images.keys().cloned().collect(),
+            swarm: false,
+            git: None,
+        });
+        let checks =
+            ManualStackImageCheck::for_runtime(&stack, true, &files, Some(&images)).unwrap();
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|c| c.from_inventory));
+        assert!(checks.iter().any(|c| c.image_name == "redis:7"));
+        assert!(checks.iter().any(|c| c.image_name == "nginx:stable"));
+    }
+
+    #[test]
+    fn unavailable_runtime_tag_does_not_turn_into_a_clean_check() {
+        let definition = "services:\n  web:\n    image: nginx:${TAG}\n";
+        let stack = stack(StackUpdateBehavior::Notify, definition, false);
+        let files = [definition.to_owned()];
+        assert!(
+            build_stack_image_checks(&stack, true, &files)
+                .unwrap()
+                .is_empty()
+        );
+        for images in [
+            BTreeMap::new(),
+            BTreeMap::from([("web".into(), "sha256:abc".into())]),
+        ] {
+            assert!(matches!(
+                ManualStackImageCheck::for_runtime(&stack, true, &files, Some(&images)),
+                Err(StackError::Conflict(_))
+            ));
+        }
+    }
 
     #[test]
     fn host_image_checks_follow_the_applied_profiles() {
@@ -715,6 +841,7 @@ mod tests {
         crate::Stack {
             last_applied_git_commit: None,
             files_pending: false,
+            import_reference: None,
             has_applied: true,
             has_pending_desired_changes: false,
             binding_status: None,

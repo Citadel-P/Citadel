@@ -54,6 +54,7 @@ async fn local_compose_uses_rendered_network_ownership_and_the_web_editor_starte
             f.stack_id,
             f.release_id,
             false,
+            None,
         )
         .unwrap()
         .into_bytes();
@@ -1512,6 +1513,7 @@ impl Fixture {
             self.stack_id,
             self.release_id,
             self.platform_type == "DockerSwarm",
+            None,
         )
         .unwrap();
         StackApplySource {
@@ -1587,6 +1589,7 @@ async fn swarm_material_capture_preserves_mounts_fences_late_results_and_recover
         f.stack_id,
         f.release_id,
         true,
+        None,
     )
     .unwrap();
     let source = StackApplySource {

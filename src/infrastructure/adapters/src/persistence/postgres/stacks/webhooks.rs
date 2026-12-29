@@ -33,6 +33,11 @@ impl PostgresStackRepository {
                 "Webhook commit must be a full commit ID.".into(),
             ));
         }
+        if expected.import_reference.is_some() {
+            return Err(StackError::Conflict(
+                "Deploy this imported Stack before enabling webhooks.".into(),
+            ));
+        }
         let expected_spec = expected.spec.as_ref().ok_or(StackError::NotFound)?;
         if !can_queue_stack_webhook(expected_spec) {
             return Err(StackError::Conflict(

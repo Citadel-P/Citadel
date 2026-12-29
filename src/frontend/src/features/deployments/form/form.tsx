@@ -153,6 +153,7 @@ export const DeploymentForm = ({
   const disabled = readOnly || waitingForBaseline;
   const duplicateDraft = duplicateDraftData?.data;
   const adoptionDraft = adoptionDraftData?.data;
+  const trackingImage = adoptionDraft?.trackingImage;
   const duplicateWarnings = duplicateDraft?.warnings ?? [];
   const copyReview = useConfigurationCopyReview<DeploymentInput>({
     title: 'Review deployment copy',
@@ -427,6 +428,9 @@ export const DeploymentForm = ({
                 label: 'Image',
                 ariaLabel: 'Image Source',
                 key: 'spec.image.$type',
+                description: trackingImage
+                  ? 'Choose External and select a registry to track the original image without redeploying.'
+                  : undefined,
                 required: true,
                 validate: (v) => (!v ? 'Source is required' : null),
                 render: (val, set) => {
@@ -442,9 +446,11 @@ export const DeploymentForm = ({
                             image:
                               v === ImageSource.build
                                 ? ({ $type: 'Build', buildProjectId: '', redeployOnBuild: false } as any)
-                                : ({ $type: v } as any),
+                                : v === ImageSource.external && trackingImage
+                                  ? { $type: v, imageTag: trackingImage, registryId: '' }
+                                  : ({ $type: v } as any),
                             updateBehavior:
-                              v === ImageSource.build
+                              v !== ImageSource.external
                                 ? UpdateBehavior.Disabled
                                 : (prev.spec?.updateBehavior ?? UpdateBehavior.Disabled),
                             ports: portsAfterImageSourceChange(!!adoptFrom, prev.spec?.ports),
@@ -496,10 +502,11 @@ export const DeploymentForm = ({
                           return (
                             <FieldInput
                               value={val}
-                              onChange={(v) =>
+                              onChange={(v: string) =>
                                 set((prev) => ({
                                   spec: {
                                     ...prev.spec!,
+                                    ...(v.includes('@') && { updateBehavior: UpdateBehavior.Disabled }),
                                     image: {
                                       ...((prev.spec?.image as DeploymentImageInfoExternalImage) ?? {}),
                                       $type: 'External',
@@ -628,7 +635,9 @@ export const DeploymentForm = ({
                       label: 'Redeploy On Build',
                       dirtyDefault: false,
                       inlineDescription: true,
-                      description: 'Redeploy after a successful build.',
+                      description: adoptFrom
+                        ? 'Builds can redeploy this container after your first manual deployment.'
+                        : 'Redeploy after a successful build.',
                       requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
                       render: (val, set) => (
                         <FieldSwitch
@@ -798,7 +807,11 @@ export const DeploymentForm = ({
             },
             label: 'Auto Update',
             inlineDescription: true,
-            description: updateRestriction ?? 'Choose how to handle newer registry images.',
+            description:
+              updateRestriction ??
+              (adoptFrom
+                ? 'Checks can start after adoption. Auto Deploy starts after your first manual deployment.'
+                : 'Choose how to handle newer registry images.'),
             render: (value, set) => (
               <ItemSelector
                 collection={licensedUpdateBehaviors}
@@ -830,6 +843,7 @@ export const DeploymentForm = ({
       currentSpec.configFiles?.length,
       currentSpec.updateBehavior,
       availableImageSources,
+      trackingImage,
       mode,
       id,
       effectiveConfigurationNames,

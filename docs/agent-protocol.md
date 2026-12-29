@@ -81,7 +81,11 @@ Apply. The executor checks the Platform identity and project mapping.
 An authorized `Hint` request reports `discoveryConfigured` without
 scanning directories or disclosing root paths. A project name also requests
 Compose file suggestions from container labels. Only `Discover` lists files
-under configured roots.
+under configured roots. It returns the host paths of the configured roots
+in `projectDirectories`, absolute Compose file paths in `projects` and a
+`problem` for incomplete scans. Bulk import uses restricted `Read` requests
+on all executors, including for administrators. Core retains responsibility
+for validating ownership and associating containers.
 For open Stack pages, Core can send a conditional read (`Check`) with
 the last observed revision. The executor recaptures approved inputs and
 returns only the target and revision for an unchanged, readable project.

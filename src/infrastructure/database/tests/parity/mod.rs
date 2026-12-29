@@ -2,6 +2,7 @@ use citadel_database::{MigrationError, MigrationRunner};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
+mod adoption_monitoring;
 mod appearance;
 mod build_attempts;
 mod build_spec_references;

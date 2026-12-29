@@ -65,7 +65,7 @@ You can't move a saved Service to another Platform. You can change the
 scheduling mode in **Config** until Swarm creates the Service. For replicated
 Services, you can still adjust **Replicas** after that.
 
-**Apply** pulses before the first deployment and while saved changes are pending. When you save a configuration change that needs to be applied, the save notification reminds you to select **Apply**. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding).
+**Apply** pulses for a new Service or pending configuration changes. Adopting an existing Service alone leaves the button neutral. The reminder pauses while the Platform is offline or [bindings need review](/guides/variables-and-secrets#after-changing-a-binding).
 
 If Docker rejects the first attempt, save your correction and select **Apply** again. If Citadel reports an unknown outcome or an ownership conflict, the button stops pulsing. Check the Service in Docker Swarm and review **Activities** before retrying.
 
@@ -207,6 +207,10 @@ permission; the list updates live only while expanded.
 External tagged images support **Disabled**, **Notify only**, and **Auto
 deploy** update behavior. Disabled Services are not scanned in the background,
 but an authorized manual check remains available after the first Apply.
+For an adopted Service, select **Track tag** to check for updates before
+Apply when Docker reports both a tag and a digest. Citadel must be able to
+verify the original Service and image. Automatic deployment, **Scale** and
+**Restart Tasks** require a successful Apply.
 Digest-pinned and build-produced images do not support Registry update checks.
 
 | Update action | Required capability |

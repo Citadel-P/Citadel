@@ -43,7 +43,11 @@ impl SwarmServiceService {
         }
         input.spec = input.spec.for_create();
         input.spec.webhook = None;
-        input.spec.update_behavior = crate::UpdateBehavior::Disabled;
+        if input.spec.update_behavior == crate::UpdateBehavior::AutoDeploy {
+            return Err(validation(
+                "Choose Notify only until the first successful Service Apply.",
+            ));
+        }
         input.spec.validate()?;
         let created = self
             .adoption

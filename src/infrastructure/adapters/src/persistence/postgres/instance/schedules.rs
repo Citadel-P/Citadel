@@ -70,9 +70,10 @@ fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
                                          WHEN p.platformdescriptor->>'$type' IS DISTINCT FROM 'Docker' THEN 'Requires a standalone Docker platform.'
                                          WHEN d.spec->'Image'->>'$type' IS DISTINCT FROM 'External'
-                                           OR COALESCE(d.spec->'Image'->>'ResolvedDigest','')=''
+                                           OR (d.adoptedcontainerid IS NOT NULL AND NOT adopted_container_linked(d))
+                                           OR (d.adoptedcontainerid IS NULL AND COALESCE(d.spec->'Image'->>'ResolvedDigest','')='')
                                            OR position('@' in COALESCE(d.spec->'Image'->>'ImageTag',''))>0
-                                         THEN 'Requires an applied external image with a tracked tag.' END, d.status AS resourcestatus, p.status IN ('Online','Offline') AS actionable
+                                         THEN 'Requires a verifiable external image with a tracked tag.' END, d.status AS resourcestatus, p.status IN ('Online','Offline') AS actionable
                              FROM deployments d LEFT JOIN platforms p ON p.id=d.platformid",
         ServiceImages => "SELECT s.id, s.name, s.platformid, COALESCE(s.spec->>'UpdateBehavior' IN ('Notify','AutoDeploy'),false),
                                  NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
@@ -80,15 +81,16 @@ fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
                                       WHEN p.platformdescriptor->>'$type' IS DISTINCT FROM 'DockerSwarm' THEN 'Requires a Docker Swarm platform.'
                                       WHEN s.spec->'Image'->>'$type' IS DISTINCT FROM 'External'
-                                        OR COALESCE(s.appliedimagedigest,'')='' OR s.spec->'Image'->>'ImageTag' IS NULL
+                                        OR COALESCE(service_monitor_digest(s),'')='' OR s.spec->'Image'->>'ImageTag' IS NULL
                                         OR position('@' in COALESCE(s.spec->'Image'->>'ImageTag',''))>0
-                                      THEN 'Requires an applied external image with a tracked tag.' END, s.health AS resourcestatus, p.status IN ('Online','Offline') AS actionable
+                                      THEN 'Requires a verifiable external image with a tracked tag.' END, s.health AS resourcestatus, p.status IN ('Online','Offline') AS actionable
                           FROM swarmservices s LEFT JOIN platforms p ON p.id=s.platformid",
         StackImages => "SELECT s.id, s.name, r.platformid, COALESCE(r.spec->>'UpdateBehavior' IN ('Notify','StackAutoDeploy','ServiceAutoDeploy'),false),
                                NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
                                CASE WHEN p.status='Offline' THEN 'Platform is offline.'
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
-                                    WHEN r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an applied release.'
+                                    WHEN (s.lastappliedspec IS NULL AND s.importreference IS NULL) OR r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an active workload.'
+                                    WHEN s.stacksource='Git' AND s.importreference IS NOT NULL AND NOT stack_import_git_matches(s.importreference,r.spec) THEN 'No reviewed Git revision is available.'
                                     WHEN COALESCE(r.spec->>'RegistryId','') IN ('','00000000-0000-0000-0000-000000000000')
                                     THEN 'A registry is required for image checks.' END, COALESCE(r.status,'Unknown') AS resourcestatus,
                                (p.status='Offline' OR (p.status='Online' AND r.status IN ('Healthy','Degraded'))) AS actionable
@@ -97,9 +99,10 @@ fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow
         StackGit => "SELECT s.id, s.name, r.platformid, COALESCE(r.spec->>'UpdateBehavior' IN ('Notify','StackAutoDeploy','ServiceAutoDeploy'),false),
                             NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
                             CASE WHEN COALESCE(r.spec->>'CommitSha','')<>'' THEN 'The stack is pinned to a commit.'
+                                 WHEN s.importreference IS NOT NULL AND NOT stack_import_git_matches(s.importreference,r.spec) THEN 'No reviewed Git revision is available.'
                                  WHEN p.status='Offline' THEN 'Platform is offline.'
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
-                                 WHEN r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an applied release.' END, COALESCE(r.status,'Unknown') AS resourcestatus,
+                                 WHEN (s.lastappliedspec IS NULL AND s.importreference IS NULL) OR r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an active workload.' END, COALESCE(r.status,'Unknown') AS resourcestatus,
                             (COALESCE(r.spec->>'CommitSha','')='' AND p.status='Offline') AS actionable
                      FROM stacks s LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
                      LEFT JOIN platforms p ON p.id=r.platformid WHERE s.stacksource='Git'",

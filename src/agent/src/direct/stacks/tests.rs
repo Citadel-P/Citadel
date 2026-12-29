@@ -142,6 +142,7 @@ async fn host_hint_reports_discovery_without_listing_paths() {
     };
     let hints: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
     assert!(hints.discovery_configured.is_some());
+    assert!(hints.project_directories.is_empty());
     assert!(hints.projects.is_empty() && hints.files.is_empty());
 }
 

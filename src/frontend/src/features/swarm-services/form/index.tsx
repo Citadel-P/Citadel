@@ -27,6 +27,7 @@ import {
 } from '@/api/generated/api.types';
 import { RequiredFormComponents } from '@/pages/types';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
+import { ActionButton } from '@/components/custom/action-with-dialog';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { RuntimePanel } from '@/components/custom/runtime-panel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -144,6 +145,7 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
   const disabled =
     resource.spec.schedulingMode !== SchedulingMode.Replicated ||
     !resource.dockerServiceId ||
+    resource.isAdopted ||
     resource.controlState === ResourceControlState.Processing ||
     !hasCapability(resource, 'canWrite') ||
     !hasCapability(resource, 'canApply');
@@ -163,9 +165,17 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
   };
   return (
     <>
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={openDialog}>
-        <Maximize2 className="size-3.5" /> Scale
-      </Button>
+      <ActionButton
+        title="Scale"
+        variant="outline"
+        size="sm"
+        className="max-w-none flex-none"
+        icon={<Maximize2 className="size-3.5" />}
+        iconPosition="left"
+        disabled={disabled}
+        disabledReason={resource.isAdopted ? 'Apply this Service once before scaling it.' : undefined}
+        onClick={openDialog}
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>

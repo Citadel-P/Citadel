@@ -1,10 +1,18 @@
-import { AutoUpdateStatus, DeploymentStatus, DeploymentView, ResourceControlState } from '@/api/generated/api.types';
+import {
+  type AuthorizedRegistryView,
+  AutoUpdateStatus,
+  DeploymentStatus,
+  DeploymentView,
+  PlatformStatus,
+  ResourceControlState,
+} from '@/api/generated/api.types';
 
 export const getDeploymentUpdateCheckDisabledReason = (
   deployment: DeploymentView | null | undefined,
+  registries?: Pick<AuthorizedRegistryView, 'id'>[],
 ): string | undefined => {
   if (!deployment) return 'Select a deployment to check for updates.';
-  if (deployment.status === DeploymentStatus.Created) {
+  if (deployment.status === DeploymentStatus.Created && !deployment.adopted) {
     return 'Apply this deployment before checking for image updates.';
   }
   if (deployment.controlState === ResourceControlState.Processing) {
@@ -12,6 +20,15 @@ export const getDeploymentUpdateCheckDisabledReason = (
   }
 
   const image = deployment.spec?.image;
+  if (deployment.adopted && deployment.platformStatus === PlatformStatus.Offline) {
+    return 'The platform must be online to verify the adopted image.';
+  }
+  if (deployment.adopted && (!deployment.dockerContainerId || !deployment.dockerImageId)) {
+    return 'Refresh inventory to verify the adopted container and its image.';
+  }
+  if (deployment.adopted && image?.$type === 'Local') {
+    return 'To check for updates, choose External in Config and enter the original registry tag.';
+  }
   if (image?.$type !== 'External') {
     return 'Update checks are only available for external tagged images.';
   }
@@ -21,7 +38,10 @@ export const getDeploymentUpdateCheckDisabledReason = (
   if (!isTaggedImageReference(image.imageTag)) {
     return 'Use a tagged image reference such as nginx:latest. Digest-pinned images cannot be checked.';
   }
-  if (!image.resolvedDigest?.trim()) {
+  if (deployment.adopted && registries && !registries.some((registry) => registry.id === image.registryId)) {
+    return 'Choose an enabled registry you can read before checking for updates.';
+  }
+  if (!deployment.adopted && !image.resolvedDigest?.trim()) {
     return 'Redeploy this image once so Citadel has an applied digest to compare.';
   }
 

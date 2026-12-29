@@ -1,3 +1,4 @@
+import { ImportFromHost } from './import-from-host';
 import { workloadFilters, useWorkloadFilters } from '@/components/custom/workload-list';
 import { filterByNameAndId } from '@/lib/resource-search';
 import { RegularResourceComponents } from '@/pages/types';
@@ -14,6 +15,7 @@ export const StackComponents: RegularResourceComponents<StackView> = {
   header: {
     subtitle: 'Run and manage stacks on your servers.',
     ...workloadFilters('Stack'),
+    Actions: ImportFromHost,
   },
 
   Content: StacksTable,

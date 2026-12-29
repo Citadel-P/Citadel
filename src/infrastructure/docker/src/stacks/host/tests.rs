@@ -395,6 +395,101 @@ fn new_root(access: &str) -> (tempfile::TempDir, Vec<super::files::Root>, String
     (dir, roots, project)
 }
 
+#[test]
+fn discovery_lists_configured_roots_and_nested_projects_without_opening_contents() {
+    let cancel = CancellationToken::new();
+    let empty = super::files::discover(&[], &cancel).unwrap();
+    assert_eq!(empty.discovery_configured, Some(false));
+    assert!(empty.projects.is_empty() && empty.project_directories.is_empty());
+
+    let (dir, roots, _) = new_root("read");
+    let base = dir.path();
+    for path in [
+        "dev/photos/compose.override.yml",
+        "dev/photos/compose.yaml",
+        "dev/cache/docker-compose.yml",
+        "dev/cache/.env",
+        "dev/cache/not-compose.yaml",
+        ".hidden/compose.yaml",
+        "credentials/compose.yaml",
+        "compose.yml",
+    ] {
+        let file = base.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "private-sentinel").unwrap();
+    }
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("compose.yml"), "outside").unwrap();
+    symlink(outside.path(), base.join("alias")).unwrap();
+    let result = super::files::discover(&roots, &cancel).unwrap();
+    assert_eq!(result.discovery_configured, Some(true));
+    assert_eq!(result.project_directories, [base.to_str().unwrap()]);
+    assert_eq!(result.problem, None);
+    assert!(result.files.is_empty());
+    assert_eq!(
+        result.projects,
+        [
+            "compose.yml",
+            "dev/cache/docker-compose.yml",
+            "dev/photos/compose.yaml",
+            "dev/photos/compose.override.yml",
+        ]
+        .map(|p| base.join(p).display().to_string())
+    );
+    assert!(
+        !serde_json::to_string(&result)
+            .unwrap()
+            .contains("private-sentinel")
+    );
+
+    symlink(
+        outside.path().join("compose.yml"),
+        base.join("compose.override.yml"),
+    )
+    .unwrap();
+    fs::hard_link(
+        base.join("dev/cache/.env"),
+        base.join("dev/cache/docker-compose.override.yaml"),
+    )
+    .unwrap();
+    let blocked = super::files::discover(&roots, &cancel).unwrap();
+    assert!(blocked.problem.is_some());
+    assert_eq!(blocked.projects, result.projects[2..]);
+
+    cancel.cancel();
+    assert!(matches!(
+        super::files::discover(&roots, &cancel),
+        Err(citadel_stacks::StackError::Cancelled)
+    ));
+}
+
+#[test]
+fn discovery_reports_scan_limits_without_splitting_projects() {
+    let (dir, roots, _) = new_root("read");
+    let deep = dir.path().join("a/b/c/d/e/f/g/h");
+    fs::create_dir_all(deep.join("i")).unwrap();
+    fs::write(deep.join("compose.yml"), "").unwrap();
+    fs::write(deep.join("i/compose.yml"), "").unwrap();
+    let scan = || super::files::discover(&roots, &CancellationToken::new()).unwrap();
+    let limited = scan();
+    assert_eq!(
+        limited.projects,
+        [deep.join("compose.yml").display().to_string()]
+    );
+    assert!(limited.problem.is_some());
+    for i in (0..257).rev() {
+        let folder = dir.path().join(format!("app-{i:03}"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("compose.yml"), "").unwrap();
+        fs::write(folder.join("compose.override.yml"), "").unwrap();
+    }
+    let capped = scan();
+    assert!(capped.problem.is_some());
+    assert_eq!(capped.projects.len(), 512);
+    assert!(capped.projects[0].ends_with("app-000/compose.yml"));
+    assert!(capped.projects[511].ends_with("app-255/compose.override.yml"));
+}
+
 fn draft(path: &str, text: &str) -> HostEdit {
     HostEdit {
         path: path.into(),

@@ -146,6 +146,263 @@ fn input(draft: &Value) -> Value {
     json!({"name":draft["draft"]["name"],"description":draft["draft"]["description"],"spec":spec,"previewFingerprint":draft["previewFingerprint"]})
 }
 
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn service_adoption_monitors_a_verified_tag_without_claiming_an_apply() {
+    use citadel_primitives::{AutoUpdateState, auto_update::ApplyVersion};
+    use citadel_swarm_services::{
+        ServiceOperationKind, ServiceOperationRequest, SwarmServiceError, SwarmServiceRepository,
+    };
+
+    let (f, runtime) = setup().await;
+    let digest = format!("sha256:{}", "a".repeat(64));
+    {
+        let mut docker = runtime.lock().await;
+        let container = &mut docker.services.get_mut("service-1").unwrap()["Spec"]["TaskTemplate"]
+            ["ContainerSpec"];
+        container["Image"] = json!(format!("redis:latest@{digest}"));
+        container["Env"] = json!(["MODE=production"]);
+    }
+    let draft = status(
+        send(
+            &f,
+            &url(&f, "adoption-draft"),
+            Some(f.administrator.clone()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut body = input(&draft);
+    body["spec"]["image"]["imageTag"] = json!("redis:latest");
+    body["spec"]["updateBehavior"] = json!("Notify");
+    let adopted = status(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "adopt"),
+            f.administrator.clone(),
+            body,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let id = Uuid::parse_str(adopted["id"].as_str().unwrap()).unwrap();
+    assert_eq!(adopted["isAdopted"], true);
+    assert_eq!(adopted["hasPendingDesiredChanges"], false);
+    assert_eq!(adopted["synchronizationState"], "InSync");
+    assert_eq!(adopted["spec"]["updateBehavior"], "Notify");
+    assert_eq!(adopted["appliedImageDigest"], digest);
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT lastappliedspec IS NULL AND appliedimagedigest IS NULL FROM swarmservices WHERE id=$1"
+    ).bind(id).fetch_one(&f.pool).await.unwrap());
+
+    let store = PostgresSwarmServiceRepository::new(f.pool.clone());
+    let actor = f.administrator.actor_id;
+    let service = store.get_authorized(actor, true, id).await.unwrap();
+    let after = Some(Uuid::from_u128(id.as_u128() - 1));
+    assert!(
+        store
+            .update_check_candidates(after, 1)
+            .await
+            .unwrap()
+            .contains(&id)
+    );
+    let automatic = ServiceOperationRequest {
+        id,
+        kind: ServiceOperationKind::Apply,
+        replicas: None,
+        expected_version: Some(ApplyVersion {
+            row_version: service.row_version,
+            observation: None,
+        }),
+    };
+    assert!(matches!(
+        store.claim_operation(actor, true, automatic).await,
+        Err(SwarmServiceError::Conflict(_))
+    ));
+
+    // Inventory can invalidate a previously verified tag while a check runs.
+    let claim = store
+        .begin_update_check(actor, true, &service)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE swarmserviceprojections SET isstale=true WHERE swarmserviceid=$1")
+        .bind(id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let state = AutoUpdateState::checked(&digest, "new", chrono::Utc::now());
+    assert!(matches!(
+        store.complete_update_check(&claim, Some(&state)).await,
+        Err(SwarmServiceError::Conflict(_))
+    ));
+    let stale = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(stale.applied_image_digest.is_none());
+    assert_eq!(
+        stale.control_state,
+        citadel_primitives::ResourceControlState::Idle
+    );
+    assert_eq!(
+        stale.auto_update_state.status,
+        citadel_primitives::AutoUpdateStatus::Unknown
+    );
+    assert!(
+        !store
+            .update_check_candidates(after, 1)
+            .await
+            .unwrap()
+            .contains(&id)
+    );
+    sqlx::query("UPDATE swarmserviceprojections SET isstale=false,ownership='Unmanaged',swarmserviceid=NULL WHERE swarmserviceid=$1")
+        .bind(id).execute(&f.pool).await.unwrap();
+    let unlinked = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(unlinked.applied_image_digest.is_none());
+    assert_eq!(
+        unlinked.synchronization_state,
+        citadel_swarm_services::SwarmServiceSynchronizationState::OwnershipConflict
+    );
+    assert!(runtime.lock().await.mutations.is_empty());
+    f.docker_server.abort();
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn service_adoption_reverted_edits_resume_monitoring_and_apply_invalidates_old_results() {
+    use citadel_swarm_services::{
+        RuntimeServiceResult, ServiceOperationKind, ServiceOperationRequest,
+        SwarmServiceRepository, UpdateSwarmService,
+    };
+
+    let (f, runtime) = setup().await;
+    let digest = format!("sha256:{}", "a".repeat(64));
+    {
+        let mut docker = runtime.lock().await;
+        let container = &mut docker.services.get_mut("service-1").unwrap()["Spec"]["TaskTemplate"]
+            ["ContainerSpec"];
+        container["Image"] = json!(format!("redis:latest@{digest}"));
+        container["Env"] = json!(["MODE=production"]);
+    }
+    let draft = status(
+        send(
+            &f,
+            &url(&f, "adoption-draft"),
+            Some(f.administrator.clone()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut body = input(&draft);
+    body["spec"]["image"]["imageTag"] = json!("redis:other");
+    body["spec"]["environment"] = json!(["MODE=development"]);
+    body["spec"]["updateBehavior"] = json!("Notify");
+    let adopted = status(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "adopt"),
+            f.administrator.clone(),
+            body.clone(),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(adopted["hasPendingDesiredChanges"], true);
+    assert!(adopted["appliedImageDigest"].is_null());
+
+    let store = PostgresSwarmServiceRepository::new(f.pool.clone());
+    let actor = f.administrator.actor_id;
+    let id = Uuid::parse_str(adopted["id"].as_str().unwrap()).unwrap();
+    assert!(
+        !store
+            .update_check_candidates(Some(Uuid::from_u128(id.as_u128() - 1)), 1)
+            .await
+            .unwrap()
+            .contains(&id),
+        "a different tag must not schedule an image check"
+    );
+    body["spec"]["image"]["imageTag"] = json!("redis:latest");
+    body["spec"]["environment"] = json!(["MODE=production"]);
+    let reverted = store
+        .update(
+            actor,
+            true,
+            id,
+            &UpdateSwarmService {
+                row_version: adopted["rowVersion"].as_i64().unwrap(),
+                spec: serde_json::from_value(body["spec"].take()).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!reverted.has_pending_desired_changes);
+    assert_eq!(
+        reverted.applied_image_digest.as_deref(),
+        Some(digest.as_str())
+    );
+
+    let new_digest = format!("sha256:{}", "b".repeat(64));
+    sqlx::query(
+        "UPDATE swarmservices SET autoupdatestate_status='UpdateAvailable',
+        autoupdatestate_currentdigest=$3,autoupdatestate_remotedigest=$2 WHERE id=$1",
+    )
+    .bind(id)
+    .bind(&new_digest)
+    .bind(digest)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let claim = store
+        .claim_operation(
+            actor,
+            true,
+            ServiceOperationRequest {
+                id,
+                kind: ServiceOperationKind::Apply,
+                replicas: None,
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    store.mark_attempted(&claim).await.unwrap();
+    store
+        .complete_operation(
+            actor,
+            &claim,
+            &RuntimeServiceResult {
+                policy_violations: vec![],
+                admission_notices: vec![],
+                docker_service_id: "service-1".into(),
+                version_index: 2,
+                accepted: true,
+                rollout_complete: true,
+                rollout_error: None,
+                runtime_hash: "applied".into(),
+                applied_digest: Some(new_digest),
+                warnings: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let applied = store.get_authorized(actor, true, id).await.unwrap();
+    assert!(!applied.is_adopted);
+    assert_eq!(
+        applied.auto_update_state.status,
+        citadel_primitives::AutoUpdateStatus::Unknown
+    );
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT adopteddesiredspechash IS NULL AND autoupdatestate_currentdigest IS NULL AND autoupdatestate_remotedigest IS NULL FROM swarmservices WHERE id=$1"
+    ).bind(id).fetch_one(&f.pool).await.unwrap());
+    assert!(runtime.lock().await.mutations.is_empty());
+    f.docker_server.abort();
+    let _ = tokio::fs::remove_file(f.docker_socket).await;
+}
+
 // ManagedSwarmServiceEndpointTests: AdoptEndpoints_ShouldClaimUnmanagedServiceWithoutMutatingDocker,
 // DuplicateDraft_ShouldCreateServiceWithoutImageProvenance_AndRecordDuplicateActivity.
 #[tokio::test]
@@ -348,6 +605,21 @@ async fn service_adoption_rejects_unauthorized_stale_tampered_and_conflicting_so
             &url(&f, "adopt"),
             f.administrator.clone(),
             body,
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    // A valid but older inspection must not overwrite more recent inventory.
+    sqlx::query("UPDATE swarmserviceprojections SET versionindex=2 WHERE platformid=$1 AND dockerserviceid='service-1'")
+        .bind(f.platform_id).execute(&f.pool).await.unwrap();
+    status(
+        send_json(
+            &f,
+            Method::POST,
+            &url(&f, "adopt"),
+            f.administrator.clone(),
+            input(&draft),
         )
         .await,
         StatusCode::CONFLICT,

@@ -457,10 +457,25 @@ it('does not open a file reused as a secret even when an env reference appears f
 });
 
 it('shows Deploy for a running Host import until its first successful deployment', () => {
-  const imported = { ...stack, status: 'Healthy', hasApplied: false } as StackView;
+  const imported = {
+    ...stack,
+    status: 'Healthy',
+    hasApplied: false,
+    imported: true,
+    hasPendingDesiredChanges: false,
+  } as StackView;
   const { rerender } = renderCitadel(<HostAction stack={imported} action="Read" />);
   expect(button('Deploy')).toBeEnabled();
-  rerender(<HostAction stack={{ ...imported, hasApplied: true }} action="Read" />);
+  expect(button('Deploy')).toHaveAttribute('data-variant', 'outline');
+  expect(button('Deploy')).not.toHaveClass('motion-safe:animate-pending-action');
+  rerender(
+    <HostAction
+      stack={{ ...imported, spec: { ...imported.spec, $type: 'Host', changedFiles: ['.env'] } } as StackView}
+      action="Read"
+    />,
+  );
+  expect(button('Deploy')).toHaveClass('motion-safe:animate-pending-action');
+  rerender(<HostAction stack={{ ...imported, imported: false, hasApplied: true }} action="Read" />);
   expect(button('Redeploy')).toBeEnabled();
 });
 

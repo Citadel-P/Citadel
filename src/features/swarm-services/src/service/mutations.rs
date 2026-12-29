@@ -54,8 +54,17 @@ impl SwarmServiceService {
                 .and_then(|saved| saved.secret.clone());
         }
         input.spec.validate()?;
+        if current.is_adopted
+            && input.spec.update_behavior == crate::UpdateBehavior::AutoDeploy
+            && current.spec.update_behavior != crate::UpdateBehavior::AutoDeploy
+        {
+            return Err(validation(
+                "Choose Notify only until the first successful Service Apply.",
+            ));
+        }
         if current.spec.scheduling_mode != input.spec.scheduling_mode
             && current.applied_image_digest.is_some()
+            && !current.is_adopted
         {
             return Err(validation(
                 "Service scheduling mode cannot change after the first successful Apply.",

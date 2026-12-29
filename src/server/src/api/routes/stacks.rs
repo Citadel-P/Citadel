@@ -75,6 +75,8 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .normalized_routes(utoipa_axum::routes!(get_config))
         .normalized_routes(utoipa_axum::routes!(files))
         .workload_write(utoipa_axum::routes!(host_stack_files))
+        .normalized_routes(utoipa_axum::routes!(review_host_import))
+        .normalized_routes(utoipa_axum::routes!(import_host_stacks))
         .normalized_routes(utoipa_axum::routes!(duplicate_draft))
         .normalized_routes(utoipa_axum::routes!(releases))
         .normalized_routes(utoipa_axum::routes!(release_files))
@@ -425,6 +427,7 @@ fn stack_error(error: StackError) -> ApiError {
         StackError::Forbidden => ApiError::Forbidden,
         StackError::LicenseRequired(capability) => ApiError::LicenseRequired(capability),
         StackError::ProjectInUse
+        | StackError::HostImportReviewRequired
         | StackError::ProjectIdentityChanged
         | StackError::ProjectOwnership { .. } => ApiError::Conflict(error.to_string()),
         StackError::Conflict(message)
@@ -1741,6 +1744,7 @@ async fn host_stack_files(
             project: d.project,
             revision: d.revision,
             projects: d.projects,
+            project_directories: d.project_directories,
             discovery_configured: d.discovery_configured,
             services: d.services,
             changed_files: data.changed,
@@ -1889,5 +1893,98 @@ fn private_file_comparison(files: Vec<citadel_stacks::files::FileComparison>) ->
                 .collect::<Vec<_>>(),
         )
         .into_response(),
+    ))
+}
+
+async fn authorize_host_import(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    platform: Uuid,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    api_result(
+        state
+            .identity
+            .require_scope::<policy::CreateStack>(principal)
+            .await,
+        headers,
+    )?;
+    authorize_import_platform(state, principal, platform, headers).await?;
+    authorize_host_management(state, principal, platform, true, headers).await
+}
+
+#[utoipa::path(
+    post, path="/api/v1/platforms/{platformId}/host-stack-imports/review",
+    operation_id="reviewHostImport", tag="Stacks",
+    summary="Check a discovered Compose project without returning source contents",
+    request_body=HostImportSelection,
+    params(("platformId"=Uuid,Path)),
+    responses((status=200,description="Success",body=HostImportReviewView,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn review_host_import(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<HostImportSelection>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let Path(platform) = api_result(path.map_err(invalid_path), &headers)?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    authorize_host_import(&state, &principal, platform, &headers).await?;
+    let review = api_result(
+        state
+            .stacks
+            .review_host_import(
+                principal.actor_id,
+                principal.is_administrator(),
+                platform,
+                input.into(),
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    authorize_host_management(&state, &principal, platform, true, &headers).await?;
+    Ok(no_store(
+        Json(HostImportReviewView::from(review)).into_response(),
+    ))
+}
+
+#[utoipa::path(
+    post, path="/api/v1/stacks/import-host",
+    operation_id="importHostStacks", tag="Stacks",
+    summary="Import selected Host projects and stream independent results",
+    request_body=HostImportRequest,
+    responses((status=200,description="Success",body=Vec<HostImportStreamItem>,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn import_host_stacks(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    headers: HeaderMap,
+    input: Result<Json<HostImportRequest>, JsonRejection>,
+) -> HttpResult {
+    use futures_util::StreamExt;
+    let principal = api_result(require_actor(principal), &headers)?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    authorize_host_import(&state, &principal, input.platform_id, &headers).await?;
+    let receiver = api_result(
+        state
+            .stacks
+            .import_host_stacks(
+                principal.actor_id,
+                principal.is_administrator(),
+                input.platform_id,
+                input.projects.into_iter().map(Into::into).collect(),
+            )
+            .map_err(stack_error),
+        &headers,
+    )?;
+    Ok(crate::api::progress::json_response(
+        tokio_stream::wrappers::ReceiverStream::new(receiver).map(HostImportStreamItem::from),
     ))
 }

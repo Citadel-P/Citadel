@@ -85,7 +85,18 @@ impl StackService {
         } else if creating_files {
             return Err(validation("Only Host Stacks can create files on the host."));
         }
-        let created = self.store.create(actor, administrator, &input).await.map_err(|error| {
+        self.persist_creation(actor, administrator, &input, creating_files)
+            .await
+    }
+
+    pub(super) async fn persist_creation(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        input: &CreateStack,
+        creating_files: bool,
+    ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+        let created = self.store.create(actor, administrator, input).await.map_err(|error| {
             // A database rollback cannot undo a write to an independent host.
             // Retain original files and make recovery explicit instead of replaying the write.
             if creating_files && !matches!(error, StackError::Forbidden) {

@@ -554,6 +554,7 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
                 detected_secret_values: Default::default(),
             },
             &StackImportClaim {
+                git_source: None,
                 service_ids: Vec::new(),
                 orphaned_owner_id: None,
                 platform_id,
@@ -718,6 +719,15 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .unwrap();
     assert_eq!(compose_imported.status, StackReleaseStatus::Healthy);
     assert!(!compose_imported.has_applied);
+    assert!(!compose_imported.has_pending_desired_changes);
+    assert_eq!(
+        compose_imported.import_reference.as_ref().unwrap().services,
+        ["web"]
+    );
+    assert!(matches!(store.claim_apply_versioned(
+        ActorId::new(SYSTEM_ACTOR_ID), true, compose_imported.id, None, None,
+        citadel_stacks::StackApplyOptions { expected_version: Some(compose_imported.row_version), ..Default::default() }
+    ).await, Err(citadel_stacks::StackError::Conflict(message)) if message.contains("imported Stack")));
     assert!(
         store
             .import(actor, true, &compose_input, &compose_claim)
@@ -768,6 +778,12 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .await,
         Err(citadel_stacks::StackError::ProjectInUse)
     ));
+    let after_failure = store
+        .get_authorized(actor, true, compose_imported.id)
+        .await
+        .unwrap();
+    assert!(after_failure.import_reference.is_some());
+    assert!(!after_failure.has_applied);
     let compose_delete = store
         .claim_delete(actor, true, &[compose_imported.id, competitor.id])
         .await
@@ -868,6 +884,9 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .unwrap(),
         Some(imported.id)
     );
+    assert_ne!(imported.status, StackReleaseStatus::Created);
+    assert!(imported.import_reference.as_ref().unwrap().swarm);
+    assert!(!imported.has_applied);
     let imported_claim = store
         .claim_delete(actor, true, &[imported.id])
         .await
@@ -972,6 +991,41 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
             .is_none()
     );
     verify_git_stack_override(&pool, &store, actor, &git_stack, &first_source).await;
+    let failed = store
+        .claim_apply(actor, true, git_stack.id, None, None)
+        .await
+        .unwrap();
+    let mut attempted_source = first_source.clone();
+    attempted_source.resolved_commit_sha = "c".repeat(40);
+    store
+        .complete_apply(
+            actor,
+            &failed,
+            &StackRuntimeResult {
+                status: StackReleaseStatus::Failed,
+                messages: vec![],
+            },
+            &[],
+            Some(&attempted_source),
+            None,
+        )
+        .await
+        .unwrap();
+    let after_failure = store
+        .get_authorized(actor, true, git_stack.id)
+        .await
+        .unwrap();
+    let citadel_stacks::StackUpdateState::Git {
+        recreate_stack_on_new_commit_state,
+        ..
+    } = after_failure.resource.stack_update_state
+    else {
+        panic!("expected Git update state")
+    };
+    assert_eq!(
+        recreate_stack_on_new_commit_state.current_commit_sha, resolved_commit,
+        "a failed Apply cannot acknowledge the attempted commit"
+    );
     let git_delete = store
         .claim_delete(actor, true, &[git_stack.id])
         .await
@@ -4260,6 +4314,7 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         VALUES(gen_random_uuid(),1,$1,'img',$1,$2,'[]',$3,'Stopped',1,'Idle',$4)")
         .bind(&survivor).bind(platform).bind(&project).bind(id).execute(&pool).await.unwrap();
     let mut membership = StackImportClaim {
+        git_source: None,
         orphaned_owner_id: None,
         platform_id: platform,
         platform_name: platform.to_string(),

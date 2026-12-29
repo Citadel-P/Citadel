@@ -22,6 +22,15 @@ pub trait StackRuntime: Send + Sync {
     ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
         Box::pin(async { Err(StackError::Forbidden) })
     }
+    /// One live observation for a discovered project. Only a confirmed empty
+    /// result permits linking the files without importing containers.
+    fn host_import_claim<'a>(
+        &'a self,
+        platform: Uuid,
+        project: &'a str,
+        host: &'a crate::host::HostSelection,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<StackImportClaim>, StackError>>;
     fn host_files<'a>(
         &'a self,
         _platform: Uuid,

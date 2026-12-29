@@ -17,6 +17,7 @@ const requiredFiles = [
   'out/use-cases/team-access/index.html',
   'out/use-cases/operate-docker-swarm/index.html',
   'out/resources/platforms/docker-swarm/index.html',
+  'out/resources/stacks/host-files/index.html',
   'out/resources/stacks/swarm/index.html',
   'out/resources/swarm-services/index.html',
   'out/resources/build-pools/index.html',
@@ -146,6 +147,9 @@ for (const route of canonicalRoutes) {
   }
   if (route === '/resources/backups') {
     checkScreenshots('backup', ['policy-source-destination', 'policy-settings', 'schedule']);
+  }
+  if (route === '/resources/stacks/host-files') {
+    checkScreenshots('host-import', ['projects', 'progress']);
   }
   if (route === '/guides/backblaze-b2') {
     checkScreenshots('backblaze', ['secret', 'bindings', 'repository', 'maintenance', 'policy', 'progress', 'snapshot', 'restore']);

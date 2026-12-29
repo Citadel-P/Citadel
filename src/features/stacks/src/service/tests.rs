@@ -84,6 +84,7 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     crate::Stack {
         last_applied_git_commit: None,
         files_pending: false,
+        import_reference: None,
         has_applied: true,
         has_pending_desired_changes: false,
         binding_status: None,
@@ -125,6 +126,45 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
         tags: Vec::new(),
         latest_activity: None,
     }
+}
+
+#[test]
+fn observation_uses_imported_membership_without_enabling_repairs() {
+    let mut stack = stack(
+        StackReleaseStatus::Healthy,
+        StackDriftPolicy {
+            mode: crate::StackDriftMode::AutoFix,
+            auto_start_stopped_containers: true,
+            remove_extra_containers: true,
+            ..Default::default()
+        },
+    );
+    stack.has_applied = false;
+    assert!(!stack.can_observe_drift());
+    stack.import_reference = Some(crate::StackImportReference {
+        project: "observed".into(),
+        services: vec!["active".into()],
+        swarm: false,
+        git: None,
+    });
+    assert!(stack.can_observe_drift());
+    let mut runtime = StackRuntimeSnapshot {
+        containers: vec![crate::StackRuntimeContainer {
+            docker_container_id: "member".into(),
+            service_name: "active".into(),
+            state: "running".into(),
+            health: None,
+        }],
+        services: Vec::new(),
+    };
+    assert!(!calculate_drift(&stack, &runtime).unwrap().has_drift);
+    runtime.containers[0].state = "exited".into();
+    let report = calculate_drift(&stack, &runtime).unwrap();
+    assert!(report.has_drift);
+    assert!(!report.has_auto_fixable_drift);
+    let context = crate::StackDriftContext::from(stack);
+    assert_eq!(context.project(), "observed");
+    assert_eq!(context.drift_policy.mode, crate::StackDriftMode::DetectOnly);
 }
 
 #[test]
@@ -386,6 +426,7 @@ fn stale_state_recovery_only_accepts_stable_container_aggregates() {
 fn import_fingerprint_changes_with_authoritative_runtime_state() {
     let platform_id = Uuid::now_v7();
     let base = StackImportClaim {
+        git_source: None,
         service_ids: Vec::new(),
         orphaned_owner_id: None,
         platform_id,

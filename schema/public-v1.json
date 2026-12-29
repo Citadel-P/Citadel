@@ -5041,6 +5041,12 @@
           },
           "source": {
             "$ref": "#/components/schemas/AdoptionSource"
+          },
+          "trackingImage": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7921,6 +7927,10 @@
       },
       "DeploymentView": {
         "properties": {
+          "adopted": {
+            "description": "The reviewed Docker container is still linked and awaits its first Apply.",
+            "type": "boolean"
+          },
           "autoUpdateState": {
             "oneOf": [
               {
@@ -11795,6 +11805,7 @@
       "ManagedSwarmServiceView": {
         "properties": {
           "appliedImageDigest": {
+            "description": "Verified Docker Service digest. For an adoption, this comes from live inventory.",
             "type": [
               "string",
               "null"
@@ -11891,6 +11902,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "isAdopted": {
+            "description": "An existing Docker Service is linked and has yet to receive a full Apply.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -11980,6 +11995,7 @@
           "synchronizationState",
           "controlState",
           "autoUpdateState",
+          "isAdopted",
           "appliedImageDigest",
           "hasPendingDesiredChanges",
           "hasRuntimeDrift",
@@ -23118,6 +23134,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "imported": {
+            "description": "Linked to reviewed Docker resources, awaiting the first successful full Apply.",
+            "type": "boolean"
+          },
+          "importedGitCommit": {
+            "description": "A matching Git revision observed at import. This is not a deployed commit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "latestActivityView": {
             "oneOf": [
               {
@@ -23220,6 +23247,7 @@
         },
         "required": [
           "hasApplied",
+          "imported",
           "hasPendingDesiredChanges",
           "probeHealth",
           "id",

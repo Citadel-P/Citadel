@@ -34,7 +34,7 @@ import { StateBadge, isFailedRunStatus } from '@/components/custom/state-badge';
 import { useStackReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { StackFileComparison } from './stack-file-comparison';
 import { useFormDraftKey } from '@/lib/form-drafts';
-import { useMutate, useRead, useStreamProgress } from '@/lib/hooks';
+import { type StreamProgressState, useMutate, useRead, useStreamProgress } from '@/lib/hooks';
 import {
   ActivityView,
   AlertEventStatus,
@@ -155,7 +155,7 @@ interface TaskStreamLayoutProps {
   title: string;
   refName: string;
   type: ResourceType;
-  state: ReturnType<typeof useStreamProgress>;
+  state: StreamProgressState;
   dockerProgress?: DockerOperation;
   platformName?: string | null;
   stages?: ReactNode;
@@ -234,7 +234,7 @@ function TaskStreamLayout({
   );
 }
 
-function getTaskStreamIconClassName(state: ReturnType<typeof useStreamProgress>) {
+function getTaskStreamIconClassName(state: StreamProgressState) {
   if (state.error) return 'text-destructive';
   if (!state.isSuccess) return 'text-primary';
   if (state.status === 'warning') return 'text-status-warning';

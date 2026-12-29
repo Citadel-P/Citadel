@@ -119,6 +119,7 @@ impl StackRuntime for CompletingStackRuntime {
     ) -> BoxFuture<'a, Result<StackImportClaim, StackError>> {
         Box::pin(async move {
             Ok(StackImportClaim {
+                git_source: None,
                 service_ids: vec![],
                 orphaned_owner_id: None,
                 platform_id,
@@ -136,6 +137,28 @@ impl StackRuntime for CompletingStackRuntime {
                     states: vec!["running".into()],
                 }],
             })
+        })
+    }
+
+    fn host_import_claim<'a>(
+        &'a self,
+        platform: Uuid,
+        project: &'a str,
+        _: &'a citadel_stacks::host::HostSelection,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Option<StackImportClaim>, StackError>> {
+        Box::pin(async move {
+            if self.runtime_state.load(Ordering::Relaxed) == 0 {
+                return Ok(None);
+            }
+            self.import_claim(
+                platform,
+                project,
+                Some(StackImportKind::ComposeProject),
+                cancel,
+            )
+            .await
+            .map(Some)
         })
     }
 
@@ -384,7 +407,12 @@ impl StackRuntime for CompletingStackRuntime {
             Ok(StackRuntimeSnapshot {
                 containers: match self.runtime_state.load(Ordering::Relaxed) {
                     1 | 2 => vec![citadel_stacks::StackRuntimeContainer {
-                        docker_container_id: "docker-web".into(),
+                        docker_container_id: if project_name == "host-new" {
+                            "delegated-web"
+                        } else {
+                            "docker-web"
+                        }
+                        .into(),
                         service_name: "web".into(),
                         state: if self.runtime_state.load(Ordering::Relaxed) == 1 {
                             "Exited"
@@ -1152,6 +1180,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     .await
     .unwrap();
     *runtime.import_claim.lock().unwrap() = Some(StackImportClaim {
+        git_source: None,
         service_ids: vec![format!("import-service-{suffix}")],
         orphaned_owner_id: None,
         platform_id: swarm_platform_id,

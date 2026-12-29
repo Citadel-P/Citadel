@@ -47,7 +47,28 @@ describe('Stack update status', () => {
     ).toBe(false);
   });
 
-  it('requires an applied commit before checking an imported Git stack', () => {
+  it.each([StackSource.Host, StackSource.WebEditor])('allows checks on an idle %s import', (stackSource) => {
+    const stack = { status: StackReleaseStatus.Healthy, stackSource, hasApplied: false, imported: true } as StackView;
+    expect(canCheckStackUpdates(stack)).toBe(true);
+    expect(canCheckStackUpdates({ ...stack, controlState: ResourceControlState.Processing })).toBe(false);
+  });
+
+  it('uses the reviewed revision for Git imports without presenting a deployed commit', () => {
+    const stack = {
+      ...createGitStack('new-commit'),
+      stackSource: StackSource.Git,
+      status: StackReleaseStatus.Healthy,
+      hasApplied: false,
+      imported: true,
+      importedGitCommit: 'current-commit',
+    };
+    expect(canCheckStackUpdates(stack)).toBe(true);
+    expect(getDeployedStackCommit(stack)).toBeUndefined();
+    expect(hasStackUpdateAvailable(stack)).toBe(true);
+    expect(getStackGitUpdateState({ ...stack, importedGitCommit: null })).toBeNull();
+  });
+
+  it('requires a matching commit for a Git stack without an import reference', () => {
     const imported = {
       status: StackReleaseStatus.Healthy,
       controlState: ResourceControlState.Idle,
@@ -197,6 +218,7 @@ describe('Stack update status', () => {
       title: 'Updates available',
       description: '2 service images have newer digests. Redeploy the stack to apply the changes.',
     });
+    expect(getStackImageUpdateCheckMessage({ ...stack, imported: true }).description).toContain('Deploy the stack');
   });
 });
 

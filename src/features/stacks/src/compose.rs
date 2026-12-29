@@ -475,7 +475,7 @@ pub fn inject_ownership_labels(
     serde_yaml_ng::to_string(&document).map_err(|error| StackError::Validation(error.to_string()))
 }
 
-/// Creates the final Compose override used for Git-backed Stacks. Keeping the
+/// Creates the final Compose override used for Stacks. Keeping the
 /// generated labels in a separate file preserves the immutable repository
 /// snapshot and lets Docker apply normal multi-file Compose merge semantics.
 pub fn create_ownership_labels_override(
@@ -483,6 +483,7 @@ pub fn create_ownership_labels_override(
     stack_id: Uuid,
     release_id: Uuid,
     include_swarm_service_labels: bool,
+    host_source: Option<&str>,
 ) -> Result<String, StackError> {
     validate_input_limits(compose_files)?;
     let mut network_ownership = BTreeMap::new();
@@ -556,6 +557,9 @@ pub fn create_ownership_labels_override(
             &service_hash,
             service_count,
         );
+        if let Some(identity) = host_source {
+            labels.insert(crate::host::HOST_SOURCE_LABEL.into(), identity.into());
+        }
         service.insert(Value::String("labels".to_owned()), Value::Mapping(labels));
         if include_swarm_service_labels {
             let mut deploy = Mapping::new();
@@ -1359,9 +1363,14 @@ mod tests {
     fn swarm_ownership_override_preserves_the_declared_compose_version() {
         for version in ["3.8", "3.9"] {
             let source = format!("version: '{version}'\nservices:\n  web:\n    image: alpine\n");
-            let generated =
-                create_ownership_labels_override(&[source], Uuid::now_v7(), Uuid::now_v7(), true)
-                    .unwrap();
+            let generated = create_ownership_labels_override(
+                &[source],
+                Uuid::now_v7(),
+                Uuid::now_v7(),
+                true,
+                None,
+            )
+            .unwrap();
             let document: Value = serde_yaml_ng::from_str(&generated).unwrap();
             assert_eq!(document["version"].as_str(), Some(version));
         }
@@ -1379,7 +1388,7 @@ mod tests {
             ],
             stack_id,
             release_id,
-            true,
+            true, None,
         )
         .unwrap();
         let document: Value = serde_yaml_ng::from_str(&override_file).unwrap();
@@ -1410,7 +1419,8 @@ mod tests {
         let compose =
             "services: {web: {image: app}}\nnetworks: {internal: {}, shared: {external: true}}";
         let result =
-            create_ownership_labels_override(&[compose.into()], id, Uuid::now_v7(), false).unwrap();
+            create_ownership_labels_override(&[compose.into()], id, Uuid::now_v7(), false, None)
+                .unwrap();
         let doc: Value = serde_yaml_ng::from_str(&result).unwrap();
         for name in ["default", "internal"] {
             assert_eq!(
@@ -1424,6 +1434,7 @@ mod tests {
             id,
             Uuid::now_v7(),
             false,
+            None,
         )
         .unwrap();
         let doc: Value = serde_yaml_ng::from_str(&override_file).unwrap();
@@ -1443,6 +1454,7 @@ mod tests {
             Uuid::now_v7(),
             Uuid::now_v7(),
             false,
+            None,
         )
         .unwrap_err();
         assert!(error.to_string().contains("reserved com.citadel"));
@@ -1545,9 +1557,14 @@ networks:
                 "{flag}"
             );
             assert!(!model.unresolved_network_names, "{flag}");
-            let labels =
-                create_ownership_labels_override(&files, Uuid::now_v7(), Uuid::now_v7(), false)
-                    .unwrap();
+            let labels = create_ownership_labels_override(
+                &files,
+                Uuid::now_v7(),
+                Uuid::now_v7(),
+                false,
+                None,
+            )
+            .unwrap();
             let doc: Value = serde_yaml_ng::from_str(&labels).unwrap();
             assert_eq!(doc["networks"].get("shared").is_none(), external, "{flag}");
             assert!(

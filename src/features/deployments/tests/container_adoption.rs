@@ -25,6 +25,19 @@ fn draft(inspection: &Value) -> ContainerAdoptionDraft {
 }
 
 #[test]
+fn adoption_only_offers_tracking_for_a_registry_reference() {
+    let mut inspection = inspect();
+    assert_eq!(
+        draft(&inspection).tracking_image.as_deref(),
+        Some("nginx:latest")
+    );
+    for image in ["", "nginx@sha256:abc", "sha256:abc", "aa33cc11bb22"] {
+        inspection["Config"]["Image"] = json!(image);
+        assert!(draft(&inspection).tracking_image.is_none());
+    }
+}
+
+#[test]
 fn maps_supported_settings_and_redacts_sensitive_environment_like_dotnet() {
     let result = draft(&inspect());
     assert!(result.issues.iter().all(|i| i.severity != "Blocker"));

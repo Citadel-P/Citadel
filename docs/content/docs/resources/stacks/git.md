@@ -124,6 +124,12 @@ Explicit watch paths replace the defaults. For example, if a root-level
 list both paths on separate lines. Citadel compares the deployed commit
 with the branch head and marks the Stack outdated when relevant files change.
 
+For an [imported Stack](/guides/adopting-existing-workloads#safe-initial-settings),
+Citadel can compare the branch with the revision reviewed during import.
+If that revision is missing or the Git source has changed, deploy once to
+establish the comparison. Automatic deployments wait for a successful full
+deployment.
+
 After an update check, **Redeploy** pulses when a configured Compose file or repository environment file has changed within the watched paths. Other watched file changes and image updates highlight **Redeploy** without the pulse. Use **View changes** to review the Git diff before redeploying.
 
 If Citadel flags a Git revision as unavailable, **View changes** stays available and scheduled Git checks skip automatic deployment for that revision.

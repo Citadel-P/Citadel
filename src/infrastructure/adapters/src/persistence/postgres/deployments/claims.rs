@@ -246,7 +246,7 @@ impl PostgresDeploymentRepository {
             )
             .await?;
             let row = sqlx::query(
-                r#"SELECT d.id,d.platformid,d.name,d.description,d.spec,d.controlstate,d.rowversion,
+                r#"SELECT d.id,d.platformid,d.name,d.description,d.spec,d.controlstate,d.rowversion,d.adoptedcontainerid,
                           p.address,p.platformdescriptor,
                           c.id AS containerid,c.dockercontainerid,c.platformid AS containerplatformid,
                           c.state,c.healthstoprequestedat,c.health->>'startedAt' AS startedat,d.applystoprequestedat
@@ -263,6 +263,18 @@ impl PostgresDeploymentRepository {
             .await
             .map_err(storage)?
             .ok_or(DeploymentError::NotFound)?;
+            // Both the build consumer and the update worker use versioned Apply.
+            // Adoption grants monitoring only, even after a failed first Apply.
+            if expected_version.is_some()
+                && row
+                    .try_get::<Option<String>, _>("adoptedcontainerid")
+                    .map_err(storage)?
+                    .is_some()
+            {
+                return Err(DeploymentError::Conflict(
+                    "Deploy the adopted container manually before automatic deployment.".into(),
+                ));
+            }
             if expected_version.as_ref().is_some_and(|version| {
                 row.try_get::<i64, _>("rowversion").ok() != Some(version.row_version)
             }) {
@@ -445,8 +457,25 @@ impl PostgresDeploymentRepository {
                 return if completed { Ok(()) } else { Err(error) };
             }
             let container_id = upsert_apply_container(&mut tx, claim, result).await?;
+            // Recovery may confirm the replacement without an image digest.
+            // Never carry the adopted container's check over to that replacement.
             let previous_spec = sqlx::query_scalar::<_, Option<Value>>(
-                "UPDATE deployments SET status=$6,applystoprequestedat=NULL,spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate' ELSE autoupdatestate_status END,autoupdatestate_currentdigest=COALESCE($5,autoupdatestate_currentdigest),autoupdatestate_remotedigest=COALESCE($5,autoupdatestate_remotedigest),autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3 RETURNING OLD.lastappliedspec",
+                "UPDATE deployments SET status=$6,adoptedcontainerid=NULL,adoptedname=NULL,applystoprequestedat=NULL,
+                    spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,
+                    lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),
+                    controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,
+                    autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate'
+                        WHEN adoptedcontainerid IS NOT NULL THEN 'Unknown' ELSE autoupdatestate_status END,
+                    autoupdatestate_lastcheckedat=CASE WHEN adoptedcontainerid IS NOT NULL AND $5 IS NULL
+                        THEN '-infinity' ELSE autoupdatestate_lastcheckedat END,
+                    autoupdatestate_currentdigest=CASE WHEN $5 IS NOT NULL OR adoptedcontainerid IS NOT NULL
+                        THEN $5 ELSE autoupdatestate_currentdigest END,
+                    autoupdatestate_remotedigest=CASE WHEN $5 IS NOT NULL OR adoptedcontainerid IS NOT NULL
+                        THEN $5 ELSE autoupdatestate_remotedigest END,
+                    autoupdatestate_lasterror=CASE WHEN $5 IS NOT NULL OR adoptedcontainerid IS NOT NULL
+                        THEN NULL ELSE autoupdatestate_lasterror END
+                 WHERE id=$1 AND rowversion=$2 AND controlstate='Processing' AND controltriggeredby=$3
+                 RETURNING CASE WHEN OLD.adoptedcontainerid IS NULL THEN OLD.lastappliedspec END",
             )
             .bind(claim.id)
             .bind(claim.row_version)

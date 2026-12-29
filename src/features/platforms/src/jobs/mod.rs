@@ -16,7 +16,9 @@ pub use event_refresh::{
 pub use inventory_reconciliation::{InventoryCollectionTarget, collect_swarm_snapshot};
 
 mod swarm_rollout;
-pub use swarm_rollout::{rollout_complete_state, rollout_paused, stack_observed_status};
+pub use swarm_rollout::{
+    imported_stack_status, rollout_complete_state, rollout_paused, stack_observed_status,
+};
 
 mod generation;
 pub use generation::{ProjectionKind, ProjectionWrite, SnapshotGeneration};

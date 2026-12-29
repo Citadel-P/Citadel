@@ -176,7 +176,7 @@ async fn update_deployment(
     digest: Option<&str>,
 ) -> Result<Option<(i64, bool, Vec<String>)>, BuildError> {
     let Some(row) = sqlx::query(
-        "SELECT spec,rowversion,controlstate FROM deployments WHERE id=$1 FOR NO KEY UPDATE",
+        "SELECT spec,rowversion,controlstate,adoptedcontainerid IS NULL AS can_redeploy FROM deployments WHERE id=$1 FOR NO KEY UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -207,7 +207,9 @@ async fn update_deployment(
     *resolved_image_reference = Some(reference.into());
     *resolved_digest = digest.map(str::to_owned);
     *resolved_build_run_id = Some(run);
-    let redeploy = *redeploy_on_build;
+    // Publish the new image to the saved definition. First Apply after
+    // adoption remains manual even with a preconfigured build trigger.
+    let redeploy = *redeploy_on_build && row.try_get::<bool, _>("can_redeploy").map_err(storage)?;
     sqlx::query("UPDATE deployments SET spec=$2,rowversion=rowversion+1 WHERE id=$1")
         .bind(id)
         .bind(spec.to_storage_value().map_err(storage)?)
@@ -228,7 +230,7 @@ async fn update_stack(
     reference: &str,
     digest: Option<&str>,
 ) -> Result<Option<(i64, bool, Vec<String>)>, BuildError> {
-    let Some(row)=sqlx::query("SELECT r.spec,s.rowversion,s.controlstate,r.id releaseid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+    let Some(row)=sqlx::query("SELECT r.spec,s.rowversion,s.controlstate,r.id releaseid,s.importreference IS NULL AS can_redeploy FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
         .bind(id).fetch_optional(&mut **tx).await.map_err(storage)? else { return Ok(None); };
     if row.try_get::<&str, _>("controlstate").map_err(storage)? != "Idle" {
         return Err(BuildError::Conflict("Build consumer is busy.".into()));
@@ -236,6 +238,7 @@ async fn update_stack(
     let mut spec =
         StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?).map_err(storage)?;
     let mut changed = false;
+    let can_redeploy: bool = row.try_get("can_redeploy").map_err(storage)?;
     let mut redeploy = false;
     let mut services = Vec::new();
     // Host automation always checks and deploys a complete applied revision.
@@ -245,9 +248,11 @@ async fn update_stack(
             continue;
         }
         changed = true;
-        redeploy |= binding.redeploy_on_build;
-        if binding.redeploy_on_build && !full_stack {
-            services.push(binding.service_name.clone());
+        if can_redeploy && binding.redeploy_on_build {
+            redeploy = true;
+            if !full_stack {
+                services.push(binding.service_name.clone());
+            }
         }
         binding.resolved_image_reference = Some(reference.into());
         binding.resolved_digest = digest.map(str::to_owned);

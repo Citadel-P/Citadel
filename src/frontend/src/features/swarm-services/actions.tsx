@@ -62,9 +62,11 @@ export const forceUpdateSwarmServiceAction: ActionConfig<ManagedSwarmServiceView
   useHandler: ({ resources }) => {
     const { open } = useTaskSheet('SwarmService');
     const service = Array.isArray(resources) ? resources[0] : resources;
-    const canExecute = !!service && !Array.isArray(resources) && !!service.dockerServiceId && idle(service);
+    const canExecute =
+      !!service && !Array.isArray(resources) && !!service.dockerServiceId && !service.isAdopted && idle(service);
     return {
       canExecute,
+      disabledReason: service?.isAdopted ? 'Apply this Service once before restarting Tasks.' : undefined,
       isPending: false,
       run: () => {
         if (canExecute)
@@ -149,7 +151,10 @@ const getUpdateCheckDisabledReason = (
   if (!idle(service)) return 'Wait for the current Service operation to finish.';
   if (service.spec.image.$type !== 'External') return 'Image checks require an external tagged image.';
   if (service.spec.image.imageTag.includes('@')) return 'Digest-pinned images do not support image checks.';
-  if (!service.appliedImageDigest) return 'Deploy this Service once so Citadel has an applied digest to compare.';
+  if (!service.appliedImageDigest)
+    return service.isAdopted
+      ? 'Docker could not verify the current image digest for this tag.'
+      : 'Deploy this Service once so Citadel has an applied digest to compare.';
   return undefined;
 };
 
