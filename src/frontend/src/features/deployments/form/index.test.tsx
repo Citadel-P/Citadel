@@ -373,6 +373,27 @@ it('highlights a saved correction when Docker created the container but rejected
   expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
 });
 
+it('shows manual image updates with Auto Update disabled and hides stale versions on failure', () => {
+  const resource = deployment(DeploymentStatus.Healthy);
+  const autoUpdateState = {
+    status: AutoUpdateStatus.UpdateAvailable,
+    lastCheckedAt: failedApply.createdAt,
+    imageDetails: [
+      { os: 'linux', architecture: 'amd64', currentVersion: '1.8.4', availableVersion: '1.9.0', rebuilt: false },
+    ],
+  };
+  const { rerender } = renderCitadel(<SubHeader resource={{ ...resource, autoUpdateState }} />);
+  expect(screen.getByText('1.8.4 → 1.9.0')).toBeVisible();
+  expect(screen.getByText('Redeploy')).toBeVisible();
+  rerender(<SubHeader resource={{ ...resource, autoUpdateState, platformStatus: PlatformStatus.Offline }} />);
+  expect(screen.getByText('1.8.4 → 1.9.0')).toBeVisible();
+  expect(screen.queryByText('Redeploy')).toBeNull();
+  rerender(
+    <SubHeader resource={{ ...resource, autoUpdateState: { ...autoUpdateState, status: AutoUpdateStatus.Failed } }} />,
+  );
+  expect(screen.queryByText('1.8.4 → 1.9.0')).toBeNull();
+});
+
 it('emphasizes Redeploy while an image update is available', () => {
   const ActionButtons = DeploymentFormComponents.EditForm!.Header.ActionButtons;
   const resource = { ...deployment(DeploymentStatus.Healthy), name: 'web' };

@@ -10,6 +10,24 @@ use tokio_util::sync::CancellationToken;
 use crate::connectors::edge::EdgeRuntime;
 use citadel_docker::containers::inspection::*;
 
+/// A moved tag is still recorded in Config.Image. Only trust it for the
+/// exact container and immutable image observed in the inventory.
+pub(crate) fn verified_image_reference<'a>(
+    inspection: &'a Value,
+    container_id: &str,
+    image_id: &str,
+) -> Option<&'a str> {
+    use citadel_deployments::adoption::{text, tracking_image_reference};
+    if container_id.is_empty()
+        || image_id.is_empty()
+        || text(inspection, "Id") != container_id
+        || text(inspection, "Image") != image_id
+    {
+        return None;
+    }
+    tracking_image_reference(inspection)
+}
+
 impl ContainerInspectionPort for AgentClient {
     fn processes<'a>(
         &'a self,

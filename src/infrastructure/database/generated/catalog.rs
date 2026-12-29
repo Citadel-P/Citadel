@@ -6,4 +6,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0004", name: "external_secret_providers", file: "0004_external_secret_providers.sql", sql: include_str!("0004_external_secret_providers.sql"), transactional: true },
     EmbeddedMigration { id: "0005", name: "host_stack_sources", file: "0005_host_stack_sources.sql", sql: include_str!("0005_host_stack_sources.sql"), transactional: true },
     EmbeddedMigration { id: "0006", name: "adoption_monitoring", file: "0006_adoption_monitoring.sql", sql: include_str!("0006_adoption_monitoring.sql"), transactional: true },
+    EmbeddedMigration { id: "0007", name: "image_update_details", file: "0007_image_update_details.sql", sql: include_str!("0007_image_update_details.sql"), transactional: true },
 ];

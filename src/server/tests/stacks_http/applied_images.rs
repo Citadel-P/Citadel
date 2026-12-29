@@ -96,6 +96,7 @@ impl StackUpdateScanner for AppliedImageScanner {
 fn images(current: &str, remote: &str) -> RecreateStackOnNewImageState {
     RecreateStackOnNewImageState {
         auto_update_states: vec![ImageUpdateState {
+            image_details: Vec::new(),
             service_name: "web".into(),
             image_name: "nginx:alpine".into(),
             current_digest: current.into(),

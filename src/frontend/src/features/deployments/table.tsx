@@ -14,8 +14,8 @@ import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { HardDrive } from 'lucide-react';
 import { formatId } from '@/lib/utils';
-import { UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
+import { UpdateStatusIcon } from '@/components/custom/common';
+import { ImageUpdate, UpdateStatusPopover } from '@/components/custom/image-update';
 import { truncate } from '@/lib/truncate';
 import { EmptyValue } from '@/features/tags/components';
 import { deploymentImagePath } from './image-path';
@@ -136,61 +136,40 @@ const DeploymentUpdateStatusCell = ({ deployment }: { deployment: DeploymentView
   const state = deployment.autoUpdateState;
   if (!state) return <span className="text-muted-foreground text-sm">Not checked</span>;
   const status = state.status;
-  const { label } = UPDATE_STATUS_UI[status];
   if (state.status === AutoUpdateStatus.Unknown) {
     return <span className="text-muted-foreground text-sm">Not checked</span>;
   }
-  const trigger = (
-    <div className="flex items-center gap-2">
-      <UpdateStatusIcon updateStatus={status} />
-      <span>{label}</span>
-    </div>
-  );
-
-  const isUpdateAvailable = status === AutoUpdateStatus.UpdateAvailable;
+  const image = deployment.spec?.image?.$type === 'External' ? deployment.spec.image.imageTag : deployment.imageName;
+  if (status === AutoUpdateStatus.UpdateAvailable) {
+    return <ImageUpdate state={state} image={image} display="status" />;
+  }
 
   return (
-    <HoverCard openDelay={150} closeDelay={150}>
-      <HoverCardTrigger asChild>
-        <div className="inline-flex cursor-default items-center">{trigger}</div>
-      </HoverCardTrigger>
-      <HoverCardContent align="start" className="w-72 p-4 shadow-lg border-border">
-        <div className="flex justify-between items-start mb-4">
-          <div className="space-y-1">
-            <h4 className="text-sm font-medium leading-none text-foreground">{deployment.imageName}</h4>
-            <p className="text-xs text-muted-foreground">
-              {parseCitadelDate(state.lastCheckedAt) ? (
-                <>
-                  Checked <ProfileTimestamp value={state.lastCheckedAt} className="text-xs text-inherit" />
-                </>
-              ) : status === AutoUpdateStatus.UpToDate ? (
-                'Not checked since deployment'
-              ) : (
-                'No update check recorded'
-              )}
-            </p>
-          </div>
-          <UpdateStatusIcon updateStatus={status} />
+    <UpdateStatusPopover status={status}>
+      <div className="flex justify-between items-start mb-4">
+        <div className="space-y-1">
+          <h4 className="wrap-anywhere text-sm font-medium leading-none text-foreground">{image}</h4>
+          <p className="text-xs text-muted-foreground">
+            {parseCitadelDate(state.lastCheckedAt) ? (
+              <>
+                Checked <ProfileTimestamp value={state.lastCheckedAt} className="text-xs text-inherit" />
+              </>
+            ) : status === AutoUpdateStatus.UpToDate ? (
+              'Not checked since deployment'
+            ) : (
+              'No update check recorded'
+            )}
+          </p>
         </div>
+        <UpdateStatusIcon updateStatus={status} />
+      </div>
 
-        <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 text-sm">
-          <span className="text-muted-foreground text-xs">Current</span>
-          <span className="font-mono text-xs text-foreground/80 truncate" title={state.currentDigest ?? undefined}>
-            {formatId(state.currentDigest ?? undefined)}
-          </span>
-
-          {isUpdateAvailable && (
-            <>
-              <span className="text-muted-foreground text-xs">Available</span>
-              <span
-                className="font-mono text-xs text-status-warning-foreground truncate"
-                title={state.remoteDigest ?? undefined}>
-                {formatId(state.remoteDigest ?? undefined)}
-              </span>
-            </>
-          )}
-        </div>
-      </HoverCardContent>
-    </HoverCard>
+      <div className="flex items-center gap-4 text-xs text-muted-foreground">
+        Current
+        <span className="truncate font-mono text-foreground/80" title={state.currentDigest ?? undefined}>
+          {formatId(state.currentDigest ?? undefined)}
+        </span>
+      </div>
+    </UpdateStatusPopover>
   );
 };

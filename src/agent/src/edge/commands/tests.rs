@@ -55,6 +55,7 @@ impl Harness {
                     match request.uri().path() {
                         "/version" | "/v1.49/version" => Json(json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})).into_response(),
                         "/v1.49/info" => Json(json!({"ID":"fixture-daemon","OSType":"linux"})).into_response(),
+                        "/v1.49/distribution/redis/json" => Json(json!({"Descriptor":{"digest":"sha256:fixture"},"Platforms":[{"os":"linux","architecture":"amd64"}]})).into_response(),
                         "/_ping" => "OK".into_response(),
                         "/v1.49/volumes/create" => {
                             let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
@@ -212,6 +213,47 @@ async fn every_generated_command_reaches_its_protobuf_decoder() {
         assert!(EdgeCommandKind::try_from(retired).is_err());
     }
     assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn image_metadata_routes_only_untargeted_edge_requests_to_docker() {
+    use citadel_contracts::citadel::images::v1::{
+        DistributionInspectRequest, DistributionInspectResponse, OciPlatformResponse,
+    };
+    let h = Harness::new().await;
+    let (mut commands, mut receiver) = h.commands();
+    let kind = EdgeCommandKind::ImageDistributionInspect;
+    let mut request = DistributionInspectRequest {
+        image_name: "redis".into(),
+        ..Default::default()
+    };
+    start(&mut commands, h.command(kind, request.clone())).await;
+    finish(&mut commands).await;
+    let messages = take(&mut receiver);
+    let Some(AgentBody::CommandOutput(value)) = &messages[0].body else {
+        panic!("expected DistributionInspect output")
+    };
+    let result = DistributionInspectResponse::decode(value.payload.as_slice()).unwrap();
+    assert_eq!(result.descriptor.unwrap().digest, "sha256:fixture");
+    assert_eq!(result.platforms[0].architecture, "amd64");
+    assert!(result.metadata.is_none());
+
+    // An invalid pin must fail locally before any I/O, without a daemon fallback.
+    let calls = h.calls.load(Ordering::SeqCst);
+    request.target_platform = Some(OciPlatformResponse {
+        os: "linux".into(),
+        architecture: "amd64".into(),
+        ..Default::default()
+    });
+    request.image_name = "redis@sha256:invalid".into();
+    start(&mut commands, h.command(kind, request)).await;
+    finish(&mut commands).await;
+    let messages = take(&mut receiver);
+    assert!(matches!(
+        messages[0].body,
+        Some(AgentBody::CommandFailed(_))
+    ));
+    assert_eq!(h.calls.load(Ordering::SeqCst), calls);
 }
 
 #[tokio::test]

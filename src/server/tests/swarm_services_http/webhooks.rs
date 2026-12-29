@@ -32,13 +32,22 @@ struct Digests {
     same_content: AtomicBool,
 }
 impl ServiceImageDigestPort for Digests {
-    fn content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         _: &'a citadel_swarm_services::SwarmService,
         _: &'a ImageDigestObservation,
+        _: tokio::time::Instant,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
-        Box::pin(async { Ok(!self.same_content.load(Ordering::Relaxed)) })
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, SwarmServiceError>,
+    > {
+        Box::pin(async {
+            Ok(citadel_primitives::auto_update::ImageContentComparison {
+                changed: !self.same_content.load(Ordering::Relaxed),
+                ..Default::default()
+            })
+        })
     }
 
     fn digest<'a>(

@@ -379,6 +379,7 @@ mod tests {
             status: DeploymentStatus::Created,
             control_state: ResourceControlState::Idle,
             auto_update_state: Some(AutoUpdateState {
+                image_details: Vec::new(),
                 last_checked_at: Utc::now(),
                 status: citadel_primitives::AutoUpdateStatus::Unknown,
                 current_digest: None,

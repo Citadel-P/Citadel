@@ -66,10 +66,10 @@ export const { info: DeploymentActions } = createActionsBuilder<DeploymentView>(
 
           const result = await mutateAsync({ deploymentId: selected.id });
           if (hasDeploymentUpdateAvailable(result.data)) {
-            toast.info('Update available', { description: 'A newer image digest is available.' });
+            toast.info('Update available', { description: 'The image has changed for this tag.' });
           } else {
             toast.success('Deployment is up to date', {
-              description: 'No newer image digest was found.',
+              description: 'No image change was detected.',
             });
           }
 

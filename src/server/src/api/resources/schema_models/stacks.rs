@@ -372,6 +372,10 @@ schema_model! {
     #[serde(rename_all = "camelCase")]
     #[schema(as = ImageUpdateState)]
     pub struct ImageUpdateStateSchema {
+        /// Optional presentation metadata for changed platforms in the saved image check.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(value_type = Vec<crate::api::resources::schema_models::primitives::ImageUpdateTargetSchema>, required = false)]
+        pub image_details: Vec<citadel_primitives::auto_update::ImageUpdateTarget>,
         pub service_name: String,
         pub image_name: String,
         pub current_digest: String,

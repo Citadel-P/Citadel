@@ -98,7 +98,7 @@ const update_behaviors = {
   },
   [StackUpdateBehavior.ServiceAutoDeploy]: {
     label: 'Auto Deploy Services',
-    description: 'Redeploy only services with newer images. Available for Standalone Web Editor stacks.',
+    description: 'Redeploy only services whose images have changed. Available for Standalone Web Editor stacks.',
   },
   [StackUpdateBehavior.StackAutoDeploy]: {
     label: 'Auto Deploy Stack',
@@ -379,15 +379,15 @@ export const StackForm = ({
       resourceBindingLookupData?.data,
     ],
   );
-  const formOriginal = useMemo(
-    () =>
-      normalizeDisabledWebhook({
-        ...original,
-        ...(importedPlatformId && { platformId: importedPlatformId }),
-        ...(savedFiles.length && { files: savedFiles.map(draftFile) }),
-      }),
-    [importedPlatformId, original, savedFiles],
-  );
+  const formOriginal = useMemo(() => {
+    // Registry observations belong to the update notice, never to the editable configuration.
+    const { stackUpdateState: _updates, ...settings } = normalizeDisabledWebhook(original);
+    return {
+      ...settings,
+      ...(importedPlatformId && { platformId: importedPlatformId }),
+      ...(savedFiles.length && { files: savedFiles.map(draftFile) }),
+    };
+  }, [importedPlatformId, original, savedFiles]);
   const currentStackSource = (update as Partial<CreateStackInput>).stackSource ?? original.stackSource;
   const updatesEnabled =
     (update.spec?.updateBehavior ?? original.spec?.updateBehavior ?? StackUpdateBehavior.Disabled) !==
@@ -1355,7 +1355,7 @@ export const StackForm = ({
                       ? 'Choose Notify only for alerts. Automatic deployment starts after the first successful manual deploy.'
                       : currentStackSource === StackSource.Git
                         ? 'Choose how to handle Git and image updates.'
-                        : 'Choose how to handle newer registry images for this stack.',
+                        : 'Choose how to handle changes to service images.',
                   render: (value, set) => {
                     return (
                       <div className="flex flex-col gap-2">

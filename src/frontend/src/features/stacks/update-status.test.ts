@@ -201,7 +201,7 @@ describe('Stack update status', () => {
     expect(getStackImageUpdateCheckMessage(stack)).toEqual({
       kind: 'success',
       title: 'Stack images are up to date',
-      description: 'No newer service image digest was found.',
+      description: 'No service image changes were detected.',
     });
   });
 
@@ -216,7 +216,7 @@ describe('Stack update status', () => {
     expect(getStackImageUpdateCheckMessage(stack)).toEqual({
       kind: 'info',
       title: 'Updates available',
-      description: '2 service images have newer digests. Redeploy the stack to apply the changes.',
+      description: '2 service images have changed. Redeploy the stack to apply the changes.',
     });
     expect(getStackImageUpdateCheckMessage({ ...stack, imported: true }).description).toContain('Deploy the stack');
   });

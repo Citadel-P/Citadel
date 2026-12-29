@@ -1335,8 +1335,13 @@ async fn stack_sync_preserves_active_releases_and_recovers_stale_processing() {
             sqlx::query("INSERT INTO stackswarmnamespacereservations(stackid,platformid,namespace,importedcontainers)
                 SELECT $1,$2,'imported',array_agg(dockercontainerid) FROM containers WHERE stackid=$1")
                 .bind(stack).bind(platform).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE stacks SET importreference=jsonb_build_object('project','imported','swarm',false,'definition',stack_import_definition('{}'::jsonb),'services',ARRAY['web']) WHERE id=$1")
+                .bind(stack).execute(&pool).await.unwrap();
             for (state, expected) in [
                 ("running", "Healthy"),
+                ("created", "Stopped"),
+                ("restarting", "Pending"),
+                ("created", "Stopped"),
                 ("paused", "Paused"),
                 ("exited", "Stopped"),
             ] {

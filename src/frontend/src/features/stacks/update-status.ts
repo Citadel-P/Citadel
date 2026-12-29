@@ -86,7 +86,7 @@ export const getStackImageUpdateCheckMessage = (stack: StackView): StackImageUpd
       kind: 'info',
       title: 'Updates available',
       description: `${
-        updateCount === 1 ? '1 service image has a newer digest.' : `${updateCount} service images have newer digests.`
+        updateCount === 1 ? '1 service image has changed.' : `${updateCount} service images have changed.`
       } ${stack.imported ? 'Deploy' : 'Redeploy'} the stack to apply the ${updateCount === 1 ? 'change' : 'changes'}.`,
     };
   }
@@ -94,7 +94,7 @@ export const getStackImageUpdateCheckMessage = (stack: StackView): StackImageUpd
   return {
     kind: 'success',
     title: 'Stack images are up to date',
-    description: 'No newer service image digest was found.',
+    description: 'No service image changes were detected.',
   };
 };
 

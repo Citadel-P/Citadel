@@ -10,6 +10,12 @@ pub struct FleetReason {
     pub evidence: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_evidence: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "image_details"
+    )]
+    pub image_details: Vec<citadel_primitives::auto_update::ImageUpdateTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -19,6 +25,18 @@ pub struct FleetReason {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
 }
+
+// Stack update state uses PascalCase in storage. The dashboard reads only the
+// selected service's details, keeping the complete Stack document out of each row.
+fn image_details<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<citadel_primitives::auto_update::ImageUpdateTarget>, D::Error> {
+    use citadel_primitives::json_keys::{PropertyCase, map_property_keys};
+    let value = serde_json::Value::deserialize(deserializer)?;
+    serde_json::from_value(map_property_keys(value, PropertyCase::Camel, &[]))
+        .map_err(serde::de::Error::custom)
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FleetRow {

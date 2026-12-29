@@ -65,6 +65,7 @@ impl StackUpdateScanner for Scanner {
             };
             recreate_stack_on_new_image_state.auto_update_states =
                 vec![citadel_stacks::ImageUpdateState {
+                    image_details: Vec::new(),
                     service_name: "web".into(),
                     image_name: "nginx:alpine".into(),
                     current_digest: "sha256:old".into(),
@@ -123,6 +124,7 @@ impl StackUpdateScanner for Scanner {
             Ok(StackUpdateState::WebEditor {
                 recreate_stack_on_new_image_state: citadel_stacks::RecreateStackOnNewImageState {
                     auto_update_states: vec![citadel_stacks::ImageUpdateState {
+                        image_details: Vec::new(),
                         service_name: "web".into(),
                         image_name: "nginx:alpine".into(),
                         current_digest: "sha256:old".into(),

@@ -85,6 +85,37 @@ impl std::str::FromStr for AutoUpdateStatus {
     }
 }
 
+/// The tag check owns the decision. Descriptions can be dropped independently.
+#[derive(Debug, Default)]
+pub struct ImageContentComparison {
+    pub changed: bool,
+    pub image_details: Vec<ImageUpdateTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageUpdateRelease {
+    pub repository: String,
+    pub tag: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageUpdateTarget {
+    pub os: String,
+    pub architecture: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_version: Option<String>,
+    pub rebuilt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<ImageUpdateRelease>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoUpdateState {
@@ -96,9 +127,28 @@ pub struct AutoUpdateState {
     pub remote_digest: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_details: Vec<ImageUpdateTarget>,
 }
 
 impl AutoUpdateState {
+    pub fn from_comparison(
+        current: &str,
+        observation: &ImageDigestObservation,
+        comparison: &mut ImageContentComparison,
+    ) -> Self {
+        let mut state = Self::compared_content(
+            current,
+            &observation.digest,
+            comparison.changed,
+            observation.checked_at,
+        );
+        if comparison.changed {
+            state.image_details = std::mem::take(&mut comparison.image_details);
+        }
+        state
+    }
+
     pub fn checked(current: &str, remote: &str, checked_at: DateTime<Utc>) -> Self {
         Self::compared_content(
             current,
@@ -126,6 +176,7 @@ impl AutoUpdateState {
             current_digest: Some(image_digest(current).to_owned()),
             remote_digest: Some(image_digest(remote).to_owned()),
             last_error: None,
+            image_details: Vec::new(),
         }
     }
 }

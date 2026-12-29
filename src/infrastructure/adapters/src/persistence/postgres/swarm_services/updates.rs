@@ -80,10 +80,33 @@ impl PostgresSwarmServiceRepository {
         }
         // A stale check still owns the lease. Release it without changing evidence.
         let update = update.filter(|_| !stale);
-        let version = sqlx::query_scalar::<_, i64>("UPDATE swarmservices SET updatecheckid=NULL,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,rowversion=rowversion+1,autoupdatestate_lastcheckedat=COALESCE($3,autoupdatestate_lastcheckedat),autoupdatestate_status=COALESCE($4,autoupdatestate_status),autoupdatestate_currentdigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_currentdigest ELSE $5 END,autoupdatestate_remotedigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_remotedigest ELSE $6 END,autoupdatestate_lasterror=CASE WHEN $4::text IS NULL THEN autoupdatestate_lasterror ELSE $7 END WHERE id=$1 AND updatecheckid=$2 AND controlstate='Processing' RETURNING rowversion")
-            .bind(claim.service.id).bind(claim.lease_id).bind(update.map(|v|v.last_checked_at)).bind(update.map(|v|v.status.as_str()))
-            .bind(update.and_then(|v|v.current_digest.as_deref())).bind(update.and_then(|v|v.remote_digest.as_deref())).bind(update.and_then(|v|v.last_error.as_deref()))
-            .fetch_optional(&mut *tx).await.map_err(storage)?;
+        let details = update
+            .filter(|s| {
+                s.status == citadel_primitives::AutoUpdateStatus::UpdateAvailable
+                    && !s.image_details.is_empty()
+            })
+            .map(|s| sqlx::types::Json(&s.image_details));
+        let version = sqlx::query_scalar::<_, i64>(
+            "UPDATE swarmservices SET updatecheckid=NULL,controlstate='Idle',controlstartedat=NULL,controltriggeredby=NULL,
+                rowversion=rowversion+1,autoupdatestate_lastcheckedat=COALESCE($3,autoupdatestate_lastcheckedat),
+                autoupdatestate_status=COALESCE($4,autoupdatestate_status),
+                autoupdatestate_currentdigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_currentdigest ELSE $5 END,
+                autoupdatestate_remotedigest=CASE WHEN $4::text IS NULL THEN autoupdatestate_remotedigest ELSE $6 END,
+                autoupdatestate_lasterror=CASE WHEN $4::text IS NULL THEN autoupdatestate_lasterror ELSE $7 END,
+                autoupdatestate_imagedetails=CASE WHEN $4::text IS NULL THEN autoupdatestate_imagedetails ELSE $8 END
+             WHERE id=$1 AND updatecheckid=$2 AND controlstate='Processing' RETURNING rowversion",
+        )
+        .bind(claim.service.id)
+        .bind(claim.lease_id)
+        .bind(update.map(|v| v.last_checked_at))
+        .bind(update.map(|v| v.status.as_str()))
+        .bind(update.and_then(|v| v.current_digest.as_deref()))
+        .bind(update.and_then(|v| v.remote_digest.as_deref()))
+        .bind(update.and_then(|v| v.last_error.as_deref()))
+        .bind(details)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(storage)?;
         let Some(version) = version else {
             return Err(SwarmServiceError::Conflict(
                 "The update check lease has changed.".into(),

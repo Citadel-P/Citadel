@@ -1,4 +1,5 @@
 import {
+  AutoUpdateStatus,
   ManagedSwarmServiceView,
   PlatformStatus,
   ResourceControlState,
@@ -709,6 +710,31 @@ const managedService = (overrides: Partial<ManagedSwarmServiceView> = {}) =>
     },
     ...overrides,
   }) as unknown as ManagedSwarmServiceView;
+
+it('shows saved image updates only outside a service ownership review', async () => {
+  const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;
+  const resource = managedService({
+    autoUpdateState: {
+      status: AutoUpdateStatus.UpdateAvailable,
+      lastCheckedAt: '2026-08-06T09:00:00Z',
+      imageDetails: [{ os: 'linux', architecture: 'amd64', availableVersion: '1.9.0', rebuilt: false }],
+    },
+  });
+  const { user, rerender } = renderCitadel(<SubHeader resource={resource} />);
+  expect(screen.getByText('Unknown → 1.9.0')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Image details' }));
+  expect(screen.getByText('nginx:latest')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: 'Image details' })).toBeNull();
+  expect(screen.getByText('Apply')).toBeVisible();
+  rerender(<SubHeader resource={{ ...resource, bindingStatus: 'Missing' }} />);
+  expect(screen.queryByText('Apply')).toBeNull();
+  expect(screen.getByText('Unknown → 1.9.0')).toBeVisible();
+  rerender(
+    <SubHeader resource={{ ...resource, synchronizationState: SwarmServiceSynchronizationState.OwnershipConflict }} />,
+  );
+  expect(screen.queryByText('Unknown → 1.9.0')).toBeNull();
+});
 
 it('directs a service with changed bindings to Apply without a duplicate pending banner', () => {
   const SubHeader = SwarmServiceFormComponents.EditForm!.SubHeader!;

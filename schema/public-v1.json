@@ -1571,6 +1571,13 @@
               "null"
             ]
           },
+          "imageDetails": {
+            "description": "Optional presentation metadata for changed platforms in the saved image check.",
+            "items": {
+              "$ref": "#/components/schemas/ImageUpdateTarget"
+            },
+            "type": "array"
+          },
           "lastCheckedAt": {
             "format": "date-time",
             "type": "string"
@@ -11060,10 +11067,36 @@
         ],
         "type": "object"
       },
+      "ImageUpdateRelease": {
+        "properties": {
+          "repository": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "tag",
+          "url"
+        ],
+        "type": "object"
+      },
       "ImageUpdateState": {
         "properties": {
           "currentDigest": {
             "type": "string"
+          },
+          "imageDetails": {
+            "description": "Optional presentation metadata for changed platforms in the saved image check.",
+            "items": {
+              "$ref": "#/components/schemas/ImageUpdateTarget"
+            },
+            "type": "array"
           },
           "imageName": {
             "type": "string"
@@ -11104,6 +11137,53 @@
           "Unknown"
         ],
         "type": "string"
+      },
+      "ImageUpdateTarget": {
+        "properties": {
+          "architecture": {
+            "type": "string"
+          },
+          "availableVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "os": {
+            "type": "string"
+          },
+          "rebuilt": {
+            "type": "boolean"
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImageUpdateRelease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "os",
+          "architecture",
+          "rebuilt"
+        ],
+        "type": "object"
       },
       "ImageUsage": {
         "properties": {

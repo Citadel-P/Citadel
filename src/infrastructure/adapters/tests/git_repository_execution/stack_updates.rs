@@ -391,6 +391,16 @@ pub async fn verify(
     };
     let image = &recreate_stack_on_new_image_state.auto_update_states[0];
     assert!(image.update_available);
+    assert_eq!(image.image_details.len(), 1);
+    assert_eq!(
+        image.image_details[0].current_version.as_deref(),
+        Some("2.0")
+    );
+    assert_eq!(
+        image.image_details[0].available_version.as_deref(),
+        Some("1.9")
+    );
+    assert!(image.image_details[0].release.is_none());
     assert_eq!(image.image_name, "nginx:alpine");
     assert_eq!(image.last_checked_at, cached.checked_at);
     assert_eq!(image.current_digest, stack_images::deployed_digest());

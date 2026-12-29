@@ -10,13 +10,30 @@ pub(super) struct DigestFixture {
     started: tokio::sync::Notify,
 }
 impl ServiceImageDigestPort for DigestFixture {
-    fn content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         _: &'a citadel_swarm_services::SwarmService,
         _: &'a ImageDigestObservation,
+        _: tokio::time::Instant,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
-        Box::pin(async { Ok(!self.same_content.load(Ordering::Relaxed)) })
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, SwarmServiceError>,
+    > {
+        Box::pin(async {
+            Ok(citadel_primitives::auto_update::ImageContentComparison {
+                changed: !self.same_content.load(Ordering::Relaxed),
+                image_details: vec![citadel_primitives::auto_update::ImageUpdateTarget {
+                    os: "linux".into(),
+                    architecture: "amd64".into(),
+                    variant: None,
+                    current_version: Some("1.2.3".into()),
+                    available_version: Some("2.0.0".into()),
+                    rebuilt: false,
+                    release: None,
+                }],
+            })
+        })
     }
 
     fn digest<'a>(
@@ -128,6 +145,27 @@ pub(super) async fn exercise_update_checks(
             }
         );
         assert_eq!(persisted.auto_update_state.last_error.is_some(), mode == 2);
+        assert_eq!(
+            persisted.auto_update_state.image_details.is_empty(),
+            mode == 2
+        );
+        if status.is_success() {
+            assert_eq!(
+                body["autoUpdateState"]["imageDetails"][0]["currentVersion"],
+                "1.2.3"
+            );
+        } else {
+            assert!(body.get("autoUpdateState").is_none());
+        }
+        if status == StatusCode::CONFLICT {
+            // A rejected check leaves the previous successful observation intact.
+            assert_eq!(
+                persisted.auto_update_state.image_details[0]
+                    .current_version
+                    .as_deref(),
+                Some("1.2.3")
+            );
+        }
     }
     digests.mode.store(0, Ordering::Relaxed);
     digests.same_content.store(true, Ordering::Relaxed);
@@ -139,6 +177,7 @@ pub(super) async fn exercise_update_checks(
         checked.auto_update_state.status,
         citadel_primitives::AutoUpdateStatus::UpToDate
     );
+    assert!(checked.auto_update_state.image_details.is_empty());
     assert_eq!(
         checked.applied_image_digest.as_deref(),
         Some("sha256:fixture")

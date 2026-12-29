@@ -733,6 +733,8 @@ pub struct ImageUpdateState {
     pub remote_digest: Option<String>,
     pub last_checked_at: DateTime<Utc>,
     pub update_available: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_details: Vec<citadel_primitives::auto_update::ImageUpdateTarget>,
 }
 
 impl StackUpdateState {

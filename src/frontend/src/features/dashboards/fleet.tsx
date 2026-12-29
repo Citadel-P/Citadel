@@ -1,3 +1,4 @@
+import { ImageUpdate } from '@/components/custom/image-update';
 import { useDashboardRead } from './use-dashboard-read';
 import { useState, useContext, useEffect, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -238,11 +239,13 @@ function Observed({ reason, checked }: { reason: DashboardFleetReason; checked?:
   const label =
     reason.code === 'Backup overdue'
       ? 'Scheduled for'
-      : checked
-        ? 'Checked'
-        : reason.occurrences > 1
-          ? 'First observed'
-          : 'Observed';
+      : reason.code === 'Image update'
+        ? 'Last successful check'
+        : checked
+          ? 'Checked'
+          : reason.occurrences > 1
+            ? 'First observed'
+            : 'Observed';
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
       <Clock3 aria-hidden="true" className="size-3.5" />
@@ -293,16 +296,27 @@ function UpdateReasons({ reasons }: { reasons: DashboardFleetReason[] }) {
               {reason.image && (
                 <span
                   title={reason.image}
-                  className={cn('truncate font-mono text-xs', reason.service && 'text-muted-foreground')}>
+                  className={cn('wrap-anywhere font-mono text-xs', reason.service && 'text-muted-foreground')}>
                   {reason.image}
                 </span>
               )}
             </p>
           )}
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1 text-xs">
-            <Revision label={image ? 'Running' : 'Deployed'} value={reason.currentEvidence} />
-            <Revision label={image ? 'Available' : 'Latest'} value={reason.evidence} />
-          </dl>
+          {image ? (
+            <ImageUpdate
+              display="inline"
+              state={{
+                currentDigest: reason.currentEvidence,
+                remoteDigest: reason.evidence,
+                imageDetails: reason.imageDetails,
+              }}
+            />
+          ) : (
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1 text-xs">
+              <Revision label="Deployed" value={reason.currentEvidence} />
+              <Revision label="Latest" value={reason.evidence} />
+            </dl>
+          )}
           <Observed reason={reason} checked />
         </li>
       ))}

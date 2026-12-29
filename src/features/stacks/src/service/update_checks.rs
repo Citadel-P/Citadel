@@ -143,7 +143,7 @@ impl StackService {
         let next = tokio::select! {
             ()=cancel.cancelled()=>return Err(StackError::Cancelled),
             ()=self.shutdown.cancelled()=>return Err(StackError::Cancelled),
-            result=tokio::time::timeout(Duration::from_secs(60),scan)=>
+            result=tokio::time::timeout(crate::STACK_UPDATE_TIMEOUT,scan)=>
                 result.map_err(|_|StackError::Runtime("Stack update check timed out.".into()))??,
         };
         if let Some(crate::StackSpec::Host {

@@ -483,7 +483,8 @@ async fn reconcile_stacks(
     // Before its first Apply, a Compose import on a Swarm manager still owns
     // standalone containers. A new draft without imported members stays Created.
     let stacks = sqlx::query(
-        "SELECT s.id,s.name,s.controlstate,s.controltriggeredby,r.id releaseid,r.status,p.status platformstatus
+        "SELECT s.id,s.name,s.controlstate,s.controltriggeredby,r.id releaseid,r.status,p.status platformstatus,
+                s.importreference IS NOT NULL AS imported
          FROM stacks s
          JOIN stackreleases r ON r.id=s.currentstackreleaseid
          JOIN platforms p ON p.id=r.platformid
@@ -538,6 +539,9 @@ async fn reconcile_stacks(
                     .iter()
                     .map(|(_, s)| s.as_str())
                     .collect::<Vec<_>>(),
+                row.try_get::<bool, _>("imported")?
+                    && !processing
+                    && old != StackReleaseStatus::Failed,
             )
         };
         if old == next
@@ -660,18 +664,23 @@ pub(super) fn deployment_status(state: &str, old: &str) -> DeploymentStatus {
         _ => DeploymentStatus::Failed,
     }
 }
-pub(crate) fn stack_status(states: &[&str]) -> StackReleaseStatus {
+pub(crate) fn stack_status(states: &[&str], imported: bool) -> StackReleaseStatus {
+    // Compose create can leave an imported project indefinitely unstarted.
+    // During an Apply, created containers may still be starting.
     if states.is_empty() || states.contains(&"offline") {
         StackReleaseStatus::Degraded
     } else if states.iter().all(|s| *s == "running") {
         StackReleaseStatus::Healthy
     } else if states.iter().all(|s| *s == "paused") {
         StackReleaseStatus::Paused
-    } else if states.iter().all(|s| matches!(*s, "exited" | "stopped")) {
+    } else if states
+        .iter()
+        .all(|s| matches!(*s, "exited" | "stopped") || (imported && *s == "created"))
+    {
         StackReleaseStatus::Stopped
     } else if states
         .iter()
-        .any(|s| matches!(*s, "created" | "restarting" | "removing"))
+        .any(|s| matches!(*s, "restarting" | "removing") || (!imported && *s == "created"))
     {
         StackReleaseStatus::Pending
     } else if states.iter().all(|s| *s == "dead") {
@@ -904,8 +913,18 @@ mod tests {
             (vec!["unknown"], "Unknown"),
             (vec!["running", "exited"], "Degraded"),
         ] {
-            assert_eq!(stack_status(&states).as_str(), expected);
+            assert_eq!(stack_status(&states, false).as_str(), expected);
         }
+    }
+    #[test]
+    fn unstarted_compose_imports_are_not_pending_operations() {
+        use StackReleaseStatus::{Degraded, Pending, Stopped};
+        assert_eq!(stack_status(&["created"], false), Pending);
+        assert_eq!(stack_status(&["created"], true), Stopped);
+        assert_eq!(stack_status(&["created", "exited"], true), Stopped);
+        assert_eq!(stack_status(&["created", "running"], true), Degraded);
+        assert_eq!(stack_status(&["created", "restarting"], true), Pending);
+        assert_eq!(stack_status(&["created", "removing"], true), Pending);
     }
     #[test]
     fn status_activities_keep_dotnet_wire_names() {

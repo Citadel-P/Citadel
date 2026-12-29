@@ -17,12 +17,13 @@ import {
 import SortableCell from '@/components/custom/sortable-cell';
 import { sortFns, type ColumnDef, type StockFeatures } from '@tanstack/react-table';
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useSetSelectedResources } from '@/lib/atoms';
 import { DropdownActionComponent } from '@/pages/types';
 import { UPDATE_STATUS_UI, UpdateStatusIcon } from '@/components/custom/common';
 import { truncate } from '@/lib/truncate';
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
+import { ImageUpdate, UpdateStatusPopover } from '@/components/custom/image-update';
+import { parseCitadelDate } from '@/lib/date-time';
 import { formatId } from '@/lib/utils';
 import { FileText, GitBranch } from 'lucide-react';
 import { EmptyValue } from '@/features/tags/components';
@@ -160,49 +161,52 @@ const StackSourceCell = ({ stack }: { stack: StackView }) => {
 };
 
 const StackUpdateStatusCell = ({ stack }: { stack: StackView }) => {
-  const states = getStackImageUpdateStates(stack);
+  const states = [...getStackImageUpdateStates(stack)].sort(
+    (a, b) => Number(b.updateAvailable) - Number(a.updateAvailable),
+  );
   const gitState = getStackGitUpdateState(stack);
   const warning = getStackGitWarning(gitState);
   const status = getStackUpdateStatus(stack);
-  const { label } = UPDATE_STATUS_UI[status];
 
   if (status === AutoUpdateStatus.Unknown) {
     return <span className="text-muted-foreground text-sm">Not checked</span>;
   }
 
-  const updatedAt = getLatestStackUpdateCheckTime(stack);
+  const showSummary = gitState !== null || !states[0]?.updateAvailable;
+  const updatedAt = showSummary && getLatestStackUpdateCheckTime(stack);
 
   return (
-    <HoverCard openDelay={150} closeDelay={150}>
-      <HoverCardTrigger asChild>
-        <div className="inline-flex cursor-default items-center gap-2">
-          <UpdateStatusIcon updateStatus={status} />
-          <span>{label}</span>
-        </div>
-      </HoverCardTrigger>
-      <HoverCardContent align="start" className="w-96 p-4 shadow-lg border-border">
-        <div className="flex justify-between items-start mb-4">
-          <div className="space-y-1">
-            <h4 className="text-sm font-medium leading-none text-foreground">{stack.name}</h4>
-            {updatedAt && (
-              <p className="text-xs text-muted-foreground">
-                Checked <ProfileTimestamp value={updatedAt} className="text-inherit" />
-              </p>
-            )}
+    <UpdateStatusPopover status={status} className="divide-y p-0">
+      {showSummary && (
+        <div className="space-y-3 px-4 py-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
+              <h4 className="wrap-anywhere text-sm font-medium leading-none text-foreground">{stack.name}</h4>
+              {updatedAt && (
+                <p className="text-xs text-muted-foreground">
+                  Last successful check <ProfileTimestamp value={updatedAt} className="text-inherit" />
+                </p>
+              )}
+            </div>
+            <UpdateStatusIcon updateStatus={status} />
           </div>
-          <UpdateStatusIcon updateStatus={status} />
-        </div>
-
-        <div className="space-y-3">
           {gitState && <StackGitUpdateStateRow stack={stack} state={gitState} />}
           {warning && <p className="text-xs text-status-warning-foreground">{warning.description}</p>}
-          {states.slice(0, 4).map((state) => (
-            <StackUpdateStateRow key={`${state.serviceName}:${state.imageName}`} state={state} />
-          ))}
-          {states.length > 4 && <p className="text-xs text-muted-foreground">+{states.length - 4} more services</p>}
         </div>
-      </HoverCardContent>
-    </HoverCard>
+      )}
+      {states.slice(0, 4).map((state) => (
+        <StackUpdateStateRow key={`${state.serviceName}:${state.imageName}`} state={state} />
+      ))}
+      {states[4]?.updateAvailable ? (
+        <Link className="block px-4 py-2.5 text-xs text-primary hover:underline" to={`/stacks/edit/${stack.id}/`}>
+          View all image updates
+        </Link>
+      ) : (
+        states.length > 4 && (
+          <p className="px-4 py-2.5 text-xs text-muted-foreground">+{states.length - 4} more services</p>
+        )
+      )}
+    </UpdateStatusPopover>
   );
 };
 
@@ -237,30 +241,28 @@ const StackGitUpdateStateRow = ({ stack, state }: { stack: StackView; state: Rec
 };
 
 const StackUpdateStateRow = ({ state }: { state: ImageUpdateState }) => {
+  if (state.updateAvailable) return <ImageUpdate state={state} image={state.imageName} display="card" />;
+
+  const status = parseCitadelDate(state.lastCheckedAt) ? AutoUpdateStatus.UpToDate : AutoUpdateStatus.Unknown;
   return (
-    <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-      <span className="text-muted-foreground text-xs">Service</span>
-      <span className="truncate" title={state.serviceName}>
-        {state.serviceName}
-      </span>
-      <span className="text-muted-foreground text-xs">Image</span>
-      <span className="truncate text-xs" title={state.imageName}>
-        {truncate(state.imageName, 36)}
-      </span>
-      <span className="text-muted-foreground text-xs">Current</span>
-      <span className="font-mono text-xs text-foreground/80 truncate" title={state.currentDigest}>
-        {formatId(state.currentDigest)}
-      </span>
-      {state.updateAvailable && (
-        <>
-          <span className="text-muted-foreground text-xs">Available</span>
-          <span
-            className="font-mono text-xs text-status-warning-foreground truncate"
-            title={state.remoteDigest ?? undefined}>
-            {formatId(state.remoteDigest ?? undefined)}
-          </span>
-        </>
-      )}
+    <div
+      role="group"
+      aria-label={state.serviceName}
+      className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs text-muted-foreground">
+      <div className="min-w-0 wrap-anywhere">
+        <span className="block font-medium text-foreground">{state.serviceName}</span>
+        {state.imageName}
+      </div>
+      <div className="flex shrink-0 flex-col items-end">
+        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+          <UpdateStatusIcon updateStatus={status} />
+          {status === AutoUpdateStatus.Unknown ? 'Not checked' : UPDATE_STATUS_UI[status].label}
+        </span>
+        <span className="font-mono" title={state.currentDigest}>
+          <span className="sr-only">Current digest </span>
+          {formatId(state.currentDigest)}
+        </span>
+      </div>
     </div>
   );
 };

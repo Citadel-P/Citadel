@@ -1,11 +1,18 @@
 //! Compare immutable workload baselines without changing their deployment identity.
 use super::image_updates::ImageUpdateAdapter;
+use chrono::{DateTime, Utc};
+use citadel_platforms::image_updates::RegistryImageObservation;
 use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind, RuntimeSwarmNode, RuntimeSwarmTask,
     image_updates::{ImagePlatform, ImageUpdateRegistry, ImageUpdateResolver},
     images::ImageInspectionPort,
 };
-use std::collections::BTreeSet;
+use citadel_primitives::auto_update::{
+    ImageContentComparison, ImageDigestObservation, ImageUpdateRelease,
+};
+use futures_util::{StreamExt, stream};
+use std::{collections::BTreeSet, time::Duration};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -16,6 +23,44 @@ pub(crate) struct WorkloadImageCheck<'a> {
     pub current: &'a str,
     pub remote: &'a str,
     pub revision: &'a str,
+}
+
+/// Only immutable, platform-matched pairs survive the comparison. Keeping them
+/// until the whole scan has succeeded avoids any extra lookups for unchanged
+/// images or incomplete Stack scans.
+pub(crate) struct WorkloadComparison {
+    platform: Uuid,
+    registry: ImageUpdateRegistry,
+    current: String,
+    remote: String,
+    changes: Vec<ChangedTarget>,
+}
+
+struct ChangedTarget {
+    target: ImagePlatform,
+    before: RegistryImageObservation,
+    after: RegistryImageObservation,
+    release: Option<ImageUpdateRelease>,
+}
+
+impl WorkloadComparison {
+    pub(crate) fn finish(self) -> ImageContentComparison {
+        ImageContentComparison {
+            changed: !self.changes.is_empty(),
+            image_details: self
+                .changes
+                .into_iter()
+                .map(|c| {
+                    super::image_versions::describe(
+                        c.target,
+                        &c.before.metadata,
+                        &c.after.metadata,
+                        c.release,
+                    )
+                })
+                .collect(),
+        }
+    }
 }
 
 impl ImageUpdateAdapter {
@@ -38,16 +83,108 @@ impl ImageUpdateAdapter {
         Ok(registry)
     }
 
-    pub(crate) async fn workload_content_changed(
+    pub(crate) async fn compare_workload(
         &self,
         check: &WorkloadImageCheck<'_>,
         targets: &[ImagePlatform],
         cancel: &CancellationToken,
-    ) -> Result<bool, RuntimeCapabilityError> {
+    ) -> Result<WorkloadComparison, RuntimeCapabilityError> {
         let registry = self.workload_registry(check).await?;
         let changed = compare_content(self, &registry, check, targets, cancel).await?;
         self.check_revision(&registry).await?;
         Ok(changed)
+    }
+
+    pub(crate) async fn compare_and_describe(
+        &self,
+        check: &WorkloadImageCheck<'_>,
+        targets: &[ImagePlatform],
+        checked_at: DateTime<Utc>,
+        deadline: Instant,
+        cancel: &CancellationToken,
+    ) -> Result<ImageContentComparison, RuntimeCapabilityError> {
+        let mut comparison = self.compare_workload(check, targets, cancel).await?;
+        self.describe_changes(
+            std::iter::once(&mut comparison),
+            checked_at,
+            deadline,
+            cancel,
+        )
+        .await;
+        Ok(comparison.finish())
+    }
+
+    /// One budget per workload, shared across services and architectures. The
+    /// optional work borrows the results: timeout keeps all metadata ready so far.
+    pub(crate) async fn describe_changes<'a>(
+        &self,
+        comparisons: impl IntoIterator<Item = &'a mut WorkloadComparison>,
+        oldest_checked_at: DateTime<Utc>,
+        deadline: Instant,
+        cancel: &CancellationToken,
+    ) {
+        let now = Instant::now();
+        // The guarded write also rejects expired observations. A scheduled
+        // check can start with much less than a full TTL left on a cached tag.
+        let freshness = (ImageDigestObservation::TTL - (Utc::now() - oldest_checked_at))
+            .to_std()
+            .unwrap_or_default();
+        let remaining = deadline
+            .saturating_duration_since(now)
+            .min(freshness)
+            .saturating_sub(Duration::from_secs(2));
+        if remaining.is_zero() || cancel.is_cancelled() {
+            return;
+        }
+        let mut tasks = Vec::new();
+        for WorkloadComparison {
+            platform,
+            registry,
+            current,
+            remote,
+            changes,
+        } in comparisons
+        {
+            let (platform, registry, current, remote) =
+                (*platform, &*registry, current.as_str(), remote.as_str());
+            for c in changes {
+                tasks.push(async move {
+                    let (_, public) = tokio::join!(
+                        self.fill_metadata(
+                            platform,
+                            registry,
+                            current,
+                            &c.target,
+                            &mut c.before,
+                            cancel
+                        ),
+                        self.fill_metadata(
+                            platform,
+                            registry,
+                            remote,
+                            &c.target,
+                            &mut c.after,
+                            cancel
+                        ),
+                    );
+                    if public
+                        && let Some(candidate) = super::image_versions::release_candidate(
+                            &c.before.metadata,
+                            &c.after.metadata,
+                        )
+                    {
+                        c.release = self.cache.releases.find(registry, &candidate).await;
+                    }
+                });
+            }
+        }
+        let work = stream::iter(tasks)
+            .buffer_unordered(2)
+            .for_each(|_| async {});
+        tokio::select! {
+            _ = cancel.cancelled() => (),
+            _ = tokio::time::timeout_at(now + remaining.min(Duration::from_secs(5)),work) => (),
+        }
     }
 
     pub(crate) async fn deployed_image_target(
@@ -96,7 +233,7 @@ async fn compare_content(
     check: &WorkloadImageCheck<'_>,
     targets: &[ImagePlatform],
     cancel: &CancellationToken,
-) -> Result<bool, RuntimeCapabilityError> {
+) -> Result<WorkloadComparison, RuntimeCapabilityError> {
     if targets.is_empty() || targets.len() > 16 {
         return Err(unavailable(
             "The workload's image platforms are unavailable or exceed the check limit.",
@@ -114,7 +251,7 @@ async fn compare_content(
         check.reference,
         check.remote,
     )?;
-    let mut changed = false;
+    let mut changes = Vec::new();
     // Complete every comparison: incomplete coverage must never trigger Apply.
     for target in targets.iter().collect::<BTreeSet<_>>() {
         let before = resolver
@@ -130,9 +267,22 @@ async fn compare_content(
                 "The Registry did not confirm the requested immutable image.",
             ));
         }
-        changed |= before.config_digest != after.config_digest;
+        if before.config_digest != after.config_digest {
+            changes.push(ChangedTarget {
+                target: target.clone(),
+                before,
+                after,
+                release: None,
+            });
+        }
     }
-    Ok(changed)
+    Ok(WorkloadComparison {
+        platform: check.platform,
+        registry: registry.clone(),
+        current,
+        remote,
+        changes,
+    })
 }
 
 fn digest(value: &str) -> Result<&str, RuntimeCapabilityError> {
@@ -210,7 +360,6 @@ fn unavailable(message: &str) -> RuntimeCapabilityError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use citadel_platforms::image_updates::RegistryImageObservation;
     use futures_util::future::BoxFuture;
     use std::sync::Mutex;
     struct Resolver {
@@ -253,6 +402,18 @@ mod tests {
                     'c'
                 };
                 Ok(RegistryImageObservation {
+                    metadata: citadel_platforms::image_updates::ImageMetadata {
+                        manifest: citadel_platforms::image_updates::ImageMetadataRecord::bounded(
+                            match (latest, target.architecture.as_str()) {
+                                (false, _) => "1.0",
+                                (true, "arm64") => "1.1",
+                                (true, _) => "2.0",
+                            },
+                            "https://git.example.test/app/image",
+                            "",
+                        ),
+                        ..Default::default()
+                    },
                     config_digest: hash(config),
                     manifest_digest: hash('e'),
                     index_digest: if self.wrong_identity {
@@ -305,23 +466,36 @@ mod tests {
             !compare_content(&resolver, &registry, &check, &[target("amd64")], &cancel)
                 .await
                 .unwrap()
+                .finish()
+                .changed
         );
-        assert!(
-            compare_content(
-                &resolver,
-                &registry,
-                &check,
-                &[target("amd64"), target("arm64")],
-                &cancel
-            )
+        let targets = [target("amd64"), target("arm64")];
+        let arm_only = compare_content(&resolver, &registry, &check, &targets, &cancel)
             .await
             .unwrap()
-        );
+            .finish();
+        assert!(arm_only.changed);
+        assert_eq!(arm_only.image_details.len(), 1);
+        assert_eq!(arm_only.image_details[0].architecture, "arm64");
         resolver.host_changed = true;
+        let mixed = compare_content(&resolver, &registry, &check, &targets, &cancel)
+            .await
+            .unwrap()
+            .finish();
+        assert!(mixed.changed);
+        assert_eq!(
+            mixed.image_details[0].available_version.as_deref(),
+            Some("2.0")
+        );
+        assert_eq!(
+            mixed.image_details[1].available_version.as_deref(),
+            Some("1.1")
+        );
         assert!(
-            compare_content(&resolver, &registry, &check, &[target("amd64")], &cancel)
-                .await
-                .unwrap()
+            mixed
+                .image_details
+                .iter()
+                .all(|target| target.current_version.as_deref() == Some("1.0"))
         );
         resolver.fail_arm = true;
         assert!(

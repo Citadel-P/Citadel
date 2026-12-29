@@ -41,6 +41,7 @@ pub(super) async fn verify_automatic_apply(
         .await
         .unwrap();
     let state = adopted.auto_update_state.as_ref().unwrap();
+    assert_eq!(state.image_details.len(), 1);
     assert_eq!(
         state.status,
         citadel_primitives::AutoUpdateStatus::UpdateAvailable
@@ -373,12 +374,16 @@ pub(super) async fn verify(
                 StatusCode::OK
             }
         );
-        assert!(
-            !response_json(response)
-                .await
-                .to_string()
-                .contains("upstream-secret")
-        );
+        let body = response_json(response).await;
+        assert!(!body.to_string().contains("upstream-secret"));
+        if mode == 1 {
+            assert_eq!(
+                body["autoUpdateState"]["imageDetails"][0]["availableVersion"],
+                "2.0.0"
+            );
+        } else {
+            assert!(body["autoUpdateState"].get("imageDetails").is_none());
+        }
         let stored: (String, String, Option<String>, Option<Uuid>) = sqlx::query_as("SELECT controlstate,autoupdatestate_status,autoupdatestate_lasterror,updatecheckid FROM deployments WHERE id=$1").bind(id).fetch_one(pool).await.unwrap();
         assert_eq!(stored.0, "Idle");
         assert_eq!(stored.1, expected);

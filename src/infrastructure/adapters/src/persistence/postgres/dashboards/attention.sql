@@ -146,26 +146,26 @@
             WHERE g.resourcetype=$7 AND g.resourceid=p.id
         ) grants(level,specifics))
     )
-), reasons(kind,id,priority,rank,code,target,at,evidence,current,image,service) AS (
+), reasons(kind,id,priority,rank,code,target,at,evidence,current,image,service,image_details) AS (
     SELECT kind,id,CASE WHEN state='Degraded' THEN 1 ELSE 0 END,
-           CASE state WHEN 'Offline' THEN 0 WHEN 'Failed' THEN 1 ELSE 4 END,state,NULL::uuid,NULL::timestamptz,NULL::text,NULL::text,NULL::text,NULL::text
+           CASE state WHEN 'Offline' THEN 0 WHEN 'Failed' THEN 1 ELSE 4 END,state,NULL::uuid,NULL::timestamptz,NULL::text,NULL::text,NULL::text,NULL::text,NULL::jsonb
     FROM owners WHERE (kind='Platform' AND state='Offline') OR (kind IN ('Deployment','Stack','SwarmService') AND state IN ('Failed','Degraded'))
     UNION ALL
-    SELECT kind,id,CASE severity WHEN 'Critical' THEN 0 ELSE 1 END,2,severity||' alert',target,createdat,type,NULL,NULL,NULL
+    SELECT kind,id,CASE severity WHEN 'Critical' THEN 0 ELSE 1 END,2,severity||' alert',target,createdat,type,NULL,NULL,NULL,NULL
     FROM events WHERE severity IN ('Critical','Warning') AND type NOT IN ('DeploymentImageUpdateAvailable','StackImageUpdateAvailable','StackGitUpdateAvailable')
     UNION ALL
-    SELECT o.kind,o.id,1,3,'Backup '||r.status,r.id,r.completedat,NULL,NULL,NULL,NULL FROM owners o JOIN backuppolicies p ON p.id=o.id AND o.kind='BackupPolicy' AND p.enabled
+    SELECT o.kind,o.id,1,3,'Backup '||r.status,r.id,r.completedat,NULL,NULL,NULL,NULL,NULL FROM owners o JOIN backuppolicies p ON p.id=o.id AND o.kind='BackupPolicy' AND p.enabled
     CROSS JOIN LATERAL (SELECT id,status,completedat FROM backupruns WHERE backuppolicyid=p.id AND completedat IS NOT NULL AND status<>'Cancelled' ORDER BY completedat DESC,id DESC LIMIT 1) r
     WHERE r.status IN ('Failed','TimedOut','Rejected','Interrupted','SucceededWithWarnings')
     UNION ALL
-    SELECT 'BackupPolicy',id,1,4,'Backup overdue',NULL,due,NULL,NULL,NULL,NULL
+    SELECT 'BackupPolicy',id,1,4,'Backup overdue',NULL,due,NULL,NULL,NULL,NULL,NULL
     FROM schedules WHERE expires<=now()
     UNION ALL
     -- Priority 6 is reserved for setup reminders. A tag filter must not
     -- make a configured instance look empty. These owners already require
     -- global backup policy visibility and complete inventory.
     SELECT kind,id,CASE WHEN configured THEN 4 ELSE 6 END,0,
-           CASE WHEN configured THEN 'Unprotected storage' ELSE 'No backup policies' END,NULL,NULL,NULL,NULL,NULL,NULL
+           CASE WHEN configured THEN 'Unprotected storage' ELSE 'No backup policies' END,NULL,NULL,NULL,NULL,NULL,NULL,NULL
     FROM workload_owners CROSS JOIN (
         SELECT EXISTS (SELECT FROM backuppolicies WHERE archivedat IS NULL) AS configured
     ) backup_setup
@@ -173,37 +173,38 @@
         OR (kind='Stack' AND id=ANY($13::uuid[]))
         OR (kind='SwarmService' AND id=ANY($14::uuid[]))
     UNION ALL
-    SELECT 'Platform',id,CASE WHEN gap='No host check recorded' THEN 6 ELSE 5 END,0,gap,NULL,checked,NULL,NULL,NULL,NULL
+    SELECT 'Platform',id,CASE WHEN gap='No host check recorded' THEN 6 ELSE 5 END,0,gap,NULL,checked,NULL,NULL,NULL,NULL,NULL
     FROM host_checks WHERE gap IS NOT NULL
     UNION ALL
-    SELECT kind,id,5,1,'Security check '||lower(state),NULL,observedat,NULL,NULL,NULL,NULL
+    SELECT kind,id,5,1,'Security check '||lower(state),NULL,observedat,NULL,NULL,NULL,NULL,NULL
     FROM security_checks WHERE state IN ('Pending','Stale')
         -- Show a single outage when its platform is also in the visible scope.
         OR (state='Offline' AND platformid NOT IN (SELECT id FROM owners WHERE kind='Platform'))
     UNION ALL
-    SELECT 'Platform',id,2,0,'Host security updates',NULL,checked,pending::text,NULL,NULL,NULL
+    SELECT 'Platform',id,2,0,'Host security updates',NULL,checked,pending::text,NULL,NULL,NULL,NULL
     FROM host_security
     UNION ALL
     SELECT kind,id,CASE WHEN state='Current' THEN 2 ELSE 5 END,CASE WHEN state='Current' THEN 0 ELSE 1 END,
            CASE WHEN state='Current' THEN 'Policy findings' ELSE 'Security check unverified' END,NULL,
-           CASE WHEN state='Current' THEN observedat ELSE lastattemptat END,NULL,NULL,NULL,NULL
+           CASE WHEN state='Current' THEN observedat ELSE lastattemptat END,NULL,NULL,NULL,NULL,NULL
     FROM security_checks WHERE (state='Current' AND has_findings) OR state='Unverified'
     UNION ALL
     SELECT o.kind,o.id,3,5,'Image update',NULL,o.checked,o.digest,coalesce(d.autoupdatestate_currentdigest,sv.autoupdatestate_currentdigest),
-           coalesce(d.spec->'Image'->>'ImageTag',d.spec->'Image'->>'ImageId',sv.spec->'Image'->>'ImageTag'),NULL
+           coalesce(d.spec->'Image'->>'ImageTag',d.spec->'Image'->>'ImageId',sv.spec->'Image'->>'ImageTag'),NULL,
+           coalesce(d.autoupdatestate_imagedetails,sv.autoupdatestate_imagedetails)
     FROM owners o
     LEFT JOIN deployments d ON o.kind='Deployment' AND d.id=o.id
     LEFT JOIN swarmservices sv ON o.kind='SwarmService' AND sv.id=o.id
     WHERE o.digest IS NOT NULL
     UNION ALL
-    SELECT o.kind,o.id,3,5,'New Git commit',NULL,CASE WHEN pg_input_is_valid(g->>'LastCheckedAt','timestamptz') THEN (g->>'LastCheckedAt')::timestamptz END,g->>'RemoteCommitSha',g->>'CurrentCommitSha',NULL,NULL
+    SELECT o.kind,o.id,3,5,'New Git commit',NULL,CASE WHEN pg_input_is_valid(g->>'LastCheckedAt','timestamptz') THEN (g->>'LastCheckedAt')::timestamptz END,g->>'RemoteCommitSha',g->>'CurrentCommitSha',NULL,NULL,NULL
     FROM owners o JOIN stacks s ON s.id=o.id AND o.kind='Stack' JOIN stackreleases r ON r.id=s.currentstackreleaseid
     CROSS JOIN LATERAL (SELECT s.stackupdatestate->'RecreateStackOnNewCommitState' AS g) u
     WHERE s.stacksource='Git' AND r.source->>'SourceType'='Git' AND pg_input_is_valid(r.spec->>'GitRepoId','uuid') AND translate(lower(r.source->>'GitRepositoryId'),'{}-','')=translate(lower(r.spec->>'GitRepoId'),'{}-','') AND r.source->>'Branch'=r.spec->>'Branch'
     AND COALESCE(btrim(r.spec->>'CommitSha'),'')=''
     AND nullif(g->>'CurrentCommitSha','')=r.source->>'ResolvedCommitSha' AND nullif(g->>'RemoteCommitSha','')<>g->>'CurrentCommitSha'
     UNION ALL
-    SELECT o.kind,o.id,3,5,'Image update',NULL,(i->>'LastCheckedAt')::timestamptz,i->>'RemoteDigest',i->>'CurrentDigest',i->>'ImageName',i->>'ServiceName'
+    SELECT o.kind,o.id,3,5,'Image update',NULL,(i->>'LastCheckedAt')::timestamptz,i->>'RemoteDigest',i->>'CurrentDigest',i->>'ImageName',i->>'ServiceName',(i->'ImageDetails')::jsonb
     FROM owners o JOIN stacks s ON s.id=o.id AND o.kind='Stack' JOIN stackreleases r ON r.id=s.currentstackreleaseid
     CROSS JOIN LATERAL json_array_elements(CASE WHEN json_typeof(s.stackupdatestate->'RecreateStackOnNewImageState'->'AutoUpdateStates')='array' THEN s.stackupdatestate->'RecreateStackOnNewImageState'->'AutoUpdateStates' ELSE '[]'::json END) i
     WHERE CASE WHEN pg_input_is_valid(i->>'LastCheckedAt','timestamptz') THEN (i->>'LastCheckedAt')::timestamptz >= r.createdat ELSE false END AND i->>'UpdateAvailable'='true' AND nullif(i->>'CurrentDigest','')<>nullif(i->>'RemoteDigest','')
@@ -242,6 +243,7 @@
               'observedAt',coalesce(r.at,problem.at),
               'evidence',coalesce(r.evidence, CASE WHEN length(problem.message)>2048 THEN left(problem.message,2047)||'…' ELSE problem.message END),
               'currentEvidence',r.current,'image',r.image,'service',r.service,
+              'imageDetails',coalesce(r.image_details,'[]'::jsonb),
               'findings',CASE WHEN r.code='Policy findings' THEN sc.findings WHEN r.code='Security check unverified' THEN array_remove(ARRAY[sc.attemptissue],NULL) END,
               'truncated',CASE WHEN r.code='Policy findings' THEN sc.truncated END) ORDER BY r.priority,r.rank,r.at NULLS LAST,r.code,r.service,r.image,r.target,r.evidence) AS reasons
     FROM preview_reasons r JOIN owners o USING(kind,id)

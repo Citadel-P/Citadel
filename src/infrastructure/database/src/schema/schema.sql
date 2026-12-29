@@ -5199,3 +5199,7 @@ CREATE FUNCTION service_monitor_digest(s swarmservices) RETURNS text
                     CASE WHEN s.spec#>>'{Image,ImageTag}' ~ ':[^/]+$' THEN '' ELSE ':latest' END
                 AND p.liveruntimehash=s.lastappliedruntimehash AND s.lastappliedruntimehash<>'') END
 $$;
+
+-- Optional display metadata belongs to the last guarded workload image check.
+ALTER TABLE deployments ADD COLUMN autoupdatestate_imagedetails jsonb;
+ALTER TABLE swarmservices ADD COLUMN autoupdatestate_imagedetails jsonb;

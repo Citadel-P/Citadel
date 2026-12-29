@@ -157,7 +157,7 @@ impl PostgresStackRepository {
             let has_snapshot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stackreleases snapshot JOIN stackreleases current ON current.id=$1 WHERE snapshot.stackid=current.stackid AND snapshot.id<>current.id AND snapshot.version=current.version AND snapshot.status='Healthy')")
                 .bind(current_release).fetch_one(&mut *tx).await.map_err(storage)?;
             let preserve_host = matches!(&spec, StackSpec::Host { applied: true, .. });
-            let mut rollback_update_state = None;
+            let mut invalidate_git = false;
             let operation = if let Some(selected) = rollback_release_id {
                 if selected == current_release {
                     return Err(StackError::Validation(
@@ -203,7 +203,7 @@ impl PostgresStackRepository {
                 {
                     return Err(StackError::ProjectIdentityChanged);
                 }
-                rollback_update_state = update_checks::after_spec_change(&row, &spec, &restored)?;
+                invalidate_git = spec.git_tracking_changed(&restored);
                 spec = restored;
                 "Rollback"
             } else {
@@ -254,10 +254,9 @@ impl PostgresStackRepository {
                 sqlx::query("INSERT INTO stackreleases(id,stackid,platformid,status,version,spec,createdat,createdbyactorid) VALUES($1,$2,$3,'Applying',$4,$5,$6,$7)")
                     .bind(release_id).bind(id).bind(platform_id).bind(next).bind(seal_spec(self.protector.as_deref(),draft).map_err(storage)?).bind(Utc::now()).bind(actor.value())
                     .execute(&mut *tx).await.map_err(storage)?;
-                sqlx::query("UPDATE stacks SET currentstackreleaseid=$2,stackupdatestate=COALESCE($3::json,stackupdatestate) WHERE id=$1")
+                sqlx::query("UPDATE stacks SET currentstackreleaseid=$2 WHERE id=$1")
                     .bind(id)
                     .bind(release_id)
-                    .bind(rollback_update_state)
                     .execute(&mut *tx)
                     .await
                     .map_err(storage)?;
@@ -379,8 +378,13 @@ impl PostgresStackRepository {
                     .map_err(storage)?;
             }
             let now = Utc::now().timestamp();
-            sqlx::query("UPDATE stacks SET applyingbindings=NULL,applyfindings='{}',healthappliedspec=NULL,healthappliedplatformid=NULL,controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,applyservices=$4,rowversion=rowversion+1 WHERE id=$1")
-                .bind(id).bind(now).bind(actor.value()).bind(&options.service_names).execute(&mut *tx).await.map_err(storage)?;
+            let update_state = update_checks::invalidate_observation(
+                &row,
+                invalidate_git,
+                &options.service_names,
+            )?;
+            sqlx::query("UPDATE stacks SET applyingbindings=NULL,applyfindings='{}',healthappliedspec=NULL,healthappliedplatformid=NULL,controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,applyservices=$4,stackupdatestate=COALESCE($5::json,stackupdatestate),rowversion=rowversion+1 WHERE id=$1")
+                .bind(id).bind(now).bind(actor.value()).bind(&options.service_names).bind(update_state).execute(&mut *tx).await.map_err(storage)?;
             if let Some(set) = spec.common().file_set_id {
                 sqlx::query("UPDATE stackfilesets SET claimed=true WHERE stackid=$1 AND id=$2 AND NOT claimed")
                     .bind(id).bind(set).execute(&mut *tx).await.map_err(storage)?;

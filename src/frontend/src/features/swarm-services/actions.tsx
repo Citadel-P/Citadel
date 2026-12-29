@@ -102,8 +102,8 @@ const { dropdown, group, info } = createActionsBuilder<ManagedSwarmServiceView>(
           if (!service || disabledReason) return;
           const response = await mutateAsync({ id: service.id });
           if (response.data.autoUpdateState.status === 'UpdateAvailable')
-            toast.info('Image update available', { description: 'A newer image digest is available.' });
-          else toast.success('Image is up to date', { description: 'No newer image digest was found.' });
+            toast.info('Image update available', { description: 'The image has changed for this tag.' });
+          else toast.success('Image is up to date', { description: 'No image change was detected.' });
         },
       };
     },

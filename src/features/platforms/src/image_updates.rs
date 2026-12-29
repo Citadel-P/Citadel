@@ -43,11 +43,50 @@ pub struct ImagePlatform {
     pub variant: String,
 }
 pub use citadel_primitives::auto_update::ImageUpdateRegistry;
+
+/// Keep an OCI document's attribution together. Packaging and application
+/// repositories can publish different revisions for the same image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageMetadataRecord {
+    pub version: String,
+    pub source: String,
+    pub revision: String,
+}
+
+impl ImageMetadataRecord {
+    pub fn bounded(version: &str, source: &str, revision: &str) -> Option<Self> {
+        if (version.is_empty() && source.is_empty() && revision.is_empty())
+            // Keep credential-bearing URLs and signed query strings off the wire.
+            || source.contains(['@', '?'])
+            || [(version, 128), (source, 1024), (revision, 128)]
+                .into_iter()
+                .any(|(s, limit)| s.len() > limit || !s.bytes().all(|b| b.is_ascii_graphic()))
+        {
+            return None;
+        }
+        Some(Self {
+            version: version.into(),
+            source: source.into(),
+            revision: revision.into(),
+        })
+    }
+}
+
+/// Internal evidence, never sent to the public workload view.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImageMetadata {
+    pub labels: Option<ImageMetadataRecord>,
+    pub manifest: Option<ImageMetadataRecord>,
+    pub descriptor: Option<ImageMetadataRecord>,
+    pub rootfs_digest: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RegistryImageObservation {
     pub config_digest: String,
     pub manifest_digest: String,
     pub index_digest: String,
+    pub metadata: ImageMetadata,
     pub observed_at: DateTime<Utc>,
 }
 pub trait ImageUpdateResolver: Send + Sync {
@@ -729,6 +768,7 @@ mod tests {
             config_digest: format!("sha256:{}", "a".repeat(64)),
             manifest_digest: format!("sha256:{}", "b".repeat(64)),
             index_digest: format!("sha256:{}", "c".repeat(64)),
+            metadata: ImageMetadata::default(),
             observed_at: Utc::now(),
         };
         for digest in [&remote.index_digest, &remote.manifest_digest] {

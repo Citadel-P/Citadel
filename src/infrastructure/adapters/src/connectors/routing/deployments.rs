@@ -629,13 +629,17 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
         })
     }
 
-    fn image_content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         deployment: &'a citadel_deployments::Deployment,
         current: &'a str,
         remote: &'a ImageDigestObservation,
+        deadline: tokio::time::Instant,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, DeploymentError>,
+    > {
         Box::pin(async move {
             let (registry, reference, _) =
                 citadel_deployments::checkable_deployment_image(deployment)?;
@@ -658,7 +662,7 @@ impl DeploymentRuntime for DeploymentRuntimeRouter {
                 .await
                 .map_err(agent_runtime)?;
             adapter
-                .workload_content_changed(&check, &[target], cancel)
+                .compare_and_describe(&check, &[target], remote.checked_at, deadline, cancel)
                 .await
                 .map_err(agent_runtime)
         })
@@ -1212,12 +1216,10 @@ fn verified_adopted_reference(
     image_id: &str,
     expected: &str,
 ) -> bool {
-    use citadel_deployments::adoption::{text, tracking_image_reference};
+    use crate::connectors::containers::inspection::verified_image_reference;
     use citadel_platforms::image_reference::canonical_reference;
-    text(inspection, "Id") == id
-        && text(inspection, "Image") == image_id
-        && tracking_image_reference(inspection)
-            .is_some_and(|original| canonical_reference(original) == expected)
+    verified_image_reference(inspection, id, image_id)
+        .is_some_and(|original| canonical_reference(original) == expected)
 }
 
 fn adopted_repository_digest(digests: &[String], expected: &str) -> Option<String> {

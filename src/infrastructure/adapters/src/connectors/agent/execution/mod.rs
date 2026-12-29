@@ -366,6 +366,24 @@ impl AgentExecutionClient {
         }
     }
 
+    pub(crate) async fn container_inspection(
+        &self,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<serde_json::Value, RuntimeCapabilityError> {
+        use citadel_platforms::containers::ContainerInspectionPort;
+        match self {
+            Self::Direct(client) => client.inspection(id, cancel).await,
+            Self::Edge(session) => {
+                crate::connectors::edge::EdgeRuntime {
+                    session: session.clone(),
+                }
+                .inspection(id, cancel)
+                .await
+            }
+        }
+    }
+
     pub async fn list_containers(
         &self,
         cancellation: &CancellationToken,

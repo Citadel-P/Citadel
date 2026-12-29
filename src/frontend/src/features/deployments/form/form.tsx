@@ -63,7 +63,7 @@ const enum ImageSource {
 const update_behaviors = {
   [UpdateBehavior.Disabled]: {
     label: 'Disabled',
-    description: 'Do not check for updates.',
+    description: 'Do not check for updates automatically. Manual checks remain available.',
   },
   [UpdateBehavior.Notify]: {
     label: 'Notify Only',
@@ -71,7 +71,7 @@ const update_behaviors = {
   },
   [UpdateBehavior.AutoDeploy]: {
     label: 'Auto Deploy',
-    description: 'Periodically check and automatically redeploy when a new image is found.',
+    description: 'Check periodically and redeploy when the image changes for this tag.',
   },
 };
 
@@ -811,7 +811,7 @@ export const DeploymentForm = ({
               updateRestriction ??
               (adoptFrom
                 ? 'Checks can start after adoption. Auto Deploy starts after your first manual deployment.'
-                : 'Choose how to handle newer registry images.'),
+                : 'Choose how to handle changes to the configured image tag.'),
             render: (value, set) => (
               <ItemSelector
                 collection={licensedUpdateBehaviors}

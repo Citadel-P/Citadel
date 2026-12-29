@@ -103,6 +103,18 @@ Regression references include [forms](../../src/frontend/src/components/custom/f
 [drafts](../../src/frontend/src/lib/form-drafts.test.ts), [summary updates](../../src/frontend/src/pages/workload-summary.test.tsx)
 and [frontend boundaries](../../src/frontend/src/test/architecture.test.ts).
 
+## Image update cards
+
+Use the same image comparison card in the Deployment and Stack tables.
+Keep the Stack service name with its image and show changed services first.
+Label unchanged services **Up to date** beside their short digest. Use
+**Not checked** when a service has no recorded check time.
+Show up to four services in one popover and link to the Stack for additional
+updates. Each comparison expands its own digests. Copy always uses the full
+value. Keep Git revision details and warnings alongside image comparisons.
+The [Stack table tests](../../src/frontend/src/features/stacks/table.test.tsx)
+cover the shared card and multi-service behavior.
+
 ## Git Stack form
 
 Pair the repository with its branch and the two path editors with each other

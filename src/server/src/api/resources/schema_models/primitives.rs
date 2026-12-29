@@ -18,11 +18,44 @@ enum_schema!(
 );
 
 schema_model! {
+    citadel_primitives::auto_update::ImageUpdateRelease =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all = "camelCase")]
+    #[schema(as = ImageUpdateRelease)]
+    pub struct ImageUpdateReleaseSchema {
+        pub repository: String,
+        pub tag: String,
+        pub url: String,
+    }
+}
+
+schema_model! {
+    citadel_primitives::auto_update::ImageUpdateTarget =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all = "camelCase")]
+    #[schema(as = ImageUpdateTarget)]
+    pub struct ImageUpdateTargetSchema {
+        pub os: String,
+        pub architecture: String,
+        pub variant: Option<String>,
+        pub current_version: Option<String>,
+        pub available_version: Option<String>,
+        pub rebuilt: bool,
+        #[schema(value_type = Option<ImageUpdateReleaseSchema>)]
+        pub release: Option<citadel_primitives::auto_update::ImageUpdateRelease>,
+    }
+}
+
+schema_model! {
     citadel_primitives::AutoUpdateState =>
     #[derive(serde::Serialize, utoipa::ToSchema)]
     #[serde(rename_all = "camelCase")]
     #[schema(as = AutoUpdateState)]
     pub struct AutoUpdateStateSchema {
+        /// Optional presentation metadata for changed platforms in the saved image check.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schema(value_type = Vec<crate::api::resources::schema_models::primitives::ImageUpdateTargetSchema>, required = false)]
+        pub image_details: Vec<citadel_primitives::auto_update::ImageUpdateTarget>,
         pub last_checked_at: DateTime<Utc>,
         #[schema(value_type = crate::api::resources::schema_models::primitives::AutoUpdateStatusSchema)]
         pub status: citadel_primitives::AutoUpdateStatus,

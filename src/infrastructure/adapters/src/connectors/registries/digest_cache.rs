@@ -16,6 +16,12 @@ pub(crate) struct RegistryIdentity {
     platform: Option<Uuid>,
 }
 
+impl RegistryIdentity {
+    pub(super) fn public_endpoint(&self) -> bool {
+        self.platform.is_none()
+    }
+}
+
 pub(crate) fn identity(platform: Uuid, registry: Uuid, reference: &str) -> RegistryIdentity {
     let platform = match citadel_platforms::image_reference::reference_host(reference).as_str() {
         "docker.io"
@@ -30,26 +36,32 @@ pub(crate) fn identity(platform: Uuid, registry: Uuid, reference: &str) -> Regis
     RegistryIdentity { registry, platform }
 }
 type DigestKey = (RegistryIdentity, String, String);
+type MetadataSlot = std::sync::Arc<tokio::sync::Mutex<super::image_updates::MetadataAttempt>>;
 #[derive(Default)]
 pub struct ImageDigestCache {
-    metadata: Mutex<
-        BTreeMap<
-            super::image_updates::MetadataKey,
-            std::sync::Arc<tokio::sync::Mutex<super::image_updates::MetadataAttempt>>,
-        >,
-    >,
+    pub(super) releases: super::image_releases::ReleaseCache,
+    metadata: Mutex<BTreeMap<super::image_updates::MetadataKey, MetadataSlot>>,
     ready: std::sync::atomic::AtomicBool,
     completed: tokio::sync::Notify,
     entries: Mutex<BTreeMap<DigestKey, ImageDigestEntry>>,
 }
 impl ImageDigestCache {
+    // Optional lookups must not evict other observations to recreate a missing slot.
+    pub(super) fn cached_metadata(
+        &self,
+        key: &super::image_updates::MetadataKey,
+    ) -> Option<MetadataSlot> {
+        self.metadata
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
+    }
+
     pub(crate) fn metadata_slot(
         &self,
         key: super::image_updates::MetadataKey,
-    ) -> Result<
-        std::sync::Arc<tokio::sync::Mutex<super::image_updates::MetadataAttempt>>,
-        citadel_platforms::RuntimeCapabilityError,
-    > {
+    ) -> Result<MetadataSlot, citadel_platforms::RuntimeCapabilityError> {
         let mut slots = self.metadata.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = slots.get(&key) {
             return Ok(slot.clone());

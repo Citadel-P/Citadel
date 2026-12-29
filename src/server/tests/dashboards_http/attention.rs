@@ -28,6 +28,22 @@ async fn attention_matches_image_digests_without_repository_prefixes() {
         VALUES (gen_random_uuid(),$1,$2,'worker','worker','{}','desired','Healthy','Synchronized',now(),
                 'registry.example/worker@sha256:ABC','UpdateAvailable','sha256:abc','sha256:def')")
         .bind(platform).bind(admin.actor_id.value()).execute(&pool).await.unwrap();
+    let details = json!([{
+        "os":"linux","architecture":"amd64","rebuilt":false,
+        "currentVersion":"2.0","availableVersion":"1.0",
+        "release":{"repository":"example/image","tag":"v1.0","url":"https://github.com/example/image/releases/tag/v1.0"}
+    }]);
+    for sql in [
+        "UPDATE deployments SET autoupdatestate_imagedetails=$1 WHERE platformid=$2",
+        "UPDATE swarmservices SET autoupdatestate_imagedetails=$1 WHERE platformid=$2",
+    ] {
+        sqlx::query(sql)
+            .bind(&details)
+            .bind(platform)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let result = call(
         &app,
         &admin,
@@ -45,7 +61,25 @@ async fn attention_matches_image_digests_without_repository_prefixes() {
         assert_eq!(row["reasons"][0]["code"], "Image update");
         assert_eq!(row["reasons"][0]["currentEvidence"], "sha256:abc");
         assert_eq!(row["reasons"][0]["evidence"], "sha256:def");
+        assert_eq!(row["reasons"][0]["imageDetails"], details);
     }
+    let reader = actor(&pool, false).await;
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions)
+        SELECT gen_random_uuid(),$1,id,$2,$3,0 FROM deployments WHERE platformid=$4 AND name='forgejo'")
+        .bind(reader.actor_id.value()).bind(ResourceType::Deployment as i32)
+        .bind(PermissionLevel::Read as i32).bind(platform).execute(&pool).await.unwrap();
+    let visible = call(
+        &app,
+        &reader,
+        Method::GET,
+        "dashboards/fleet?read=Attention&tab=Updates",
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(visible["updates"], 1);
+    assert_eq!(visible["rows"][0]["name"], "forgejo");
+    assert_eq!(visible["rows"][0]["reasons"][0]["imageDetails"], details);
 }
 
 #[tokio::test]

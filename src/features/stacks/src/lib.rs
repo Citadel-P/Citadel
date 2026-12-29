@@ -73,8 +73,8 @@ pub use runtime::{
 };
 
 pub use updates::{
-    ManualStackImageCheck, ManualStackUpdateEvaluation, StackImageKey, StackImageUpdateItem,
-    StackRegistryObservation, StackUpdateCheck, build_manual_stack_checks,
+    ManualStackImageCheck, ManualStackUpdateEvaluation, STACK_UPDATE_TIMEOUT, StackImageKey,
+    StackImageUpdateItem, StackRegistryObservation, StackUpdateCheck, build_manual_stack_checks,
     build_stack_image_checks, evaluate_manual_stack_updates, stack_checks_for_compose, state_key,
 };
 

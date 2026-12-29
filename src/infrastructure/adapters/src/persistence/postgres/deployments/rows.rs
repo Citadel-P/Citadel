@@ -26,6 +26,11 @@ pub(super) fn map_deployment(
     let auto_remote_digest: Option<String> = row
         .try_get("autoupdatestate_remotedigest")
         .map_err(storage)?;
+    let details: Option<
+        sqlx::types::Json<Vec<citadel_primitives::auto_update::ImageUpdateTarget>>,
+    > = row
+        .try_get("autoupdatestate_imagedetails")
+        .map_err(storage)?;
     let auto_last_error: Option<String> =
         row.try_get("autoupdatestate_lasterror").map_err(storage)?;
     let files_pending: bool = row.try_get("files_pending").map_err(storage)?;
@@ -74,6 +79,7 @@ pub(super) fn map_deployment(
                 current_digest: auto_current_digest,
                 remote_digest: auto_remote_digest,
                 last_error: auto_last_error,
+                image_details: details.map(|details| details.0).unwrap_or_default(),
             }),
             spec,
 

@@ -173,6 +173,7 @@ async fn mock_docker(
         "/v1.49/containers/fixture/top"=>json!({"Titles":["USER","PID","PPID","TIME","COMMAND"],"Processes":[["root","42","1","00:00:01","server"]]}),
         "/v1.49/volumes/data" => json!({"Name":"data", "Scope":"local", "UsageData":{"Size":42,"RefCount":0}, "ClusterVolume":{"ID":"cluster", "Version":{"Index":9007199254740993_i64}, "Spec":{"Group":"g", "AccessMode":{"Scope":"multi", "Sharing":"readonly", "Availability":"active", "Secrets":[{"Key":"key","Secret":"secret"}], "CapacityRange":{"RequiredBytes":4096}}}, "Info":{"VolumeID":"csi", "CapacityBytes":8192, "VolumeContext":{"Mixed.Key":"v"}, "AccessibleTopology":[{"Zone.Name":"z"}]}, "PublishStatus":[{"NodeID":"node", "State":"published", "PublishContext":{"Mount.Path":"/data"}}]}}),
         "/v1.49/images/json"=>json!([{"Id":"sha256:fixture","ParentId":"parent","Created":123,"RepoTags":["redis:latest"],"RepoDigests":["redis@sha256:fixture"],"Size":9876543210i64,"SharedSize":-1,"VirtualSize":9876543210i64,"Containers":2,"Labels":{"test":"yes"}}]),
+        "/v1.49/distribution/redis/json"=>json!({"Descriptor":{"digest":"sha256:fixture"},"Platforms":[{"os":"linux","architecture":"amd64"}]}),
         "/v1.49/images/redis/json"=>json!({"Id":"sha256:fixture","Created":"2026-01-01T00:00:00Z","Size":9876543210i64,"Os":"linux","Architecture":"amd64","Config":{"User":"1000","WorkingDir":"/data","Entrypoint":["redis-server"],"StopSignal":"SIGTERM","ExposedPorts":{"6379/tcp":{}}}}),
         "/v1.49/images/redis/history"=>json!([{"Id":"layer","Created":123,"Size":9007199254740993i64,"CreatedBy":"RUN true","Comment":"fixture"}]),
         "/v1.49/images/create"=>return ([("content-type","application/json")],"{\"status\":\"Downloading\",\"progressDetail\":{\"current\":0,\"total\":100}}\n{\"errorDetail\":{\"code\":123,\"message\":\"pull failed\"},\"error\":\"pull failed\"}\n").into_response(),
@@ -623,6 +624,31 @@ async fn deployment_apply_passes_wire_resources_and_observes_the_started_contain
     assert_eq!(body["HostConfig"]["NanoCpus"], 1000000000);
     assert_eq!(body["HostConfig"]["Memory"], 268435456);
     assert_eq!(body["HostConfig"]["Mounts"][0]["ReadOnly"], true);
+}
+
+#[tokio::test]
+async fn image_metadata_without_a_target_still_uses_daemon_distribution_inspect() {
+    use citadel_contracts::citadel::images::v1::*;
+    let host = Harness::start().await;
+    let mut client = image_service_client::ImageServiceClient::new(host.channel().await);
+    let result = client
+        .distribution_inspect(signed(
+            &host.id,
+            DistributionInspectRequest {
+                image_name: "redis".into(),
+                ..Default::default()
+            },
+            "/citadel.images.v1.ImageService/DistributionInspect",
+            [25; 16],
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(result.descriptor.unwrap().digest, "sha256:fixture");
+    assert_eq!(result.platforms[0].architecture, "amd64");
+    assert!(result.metadata.is_none());
+    assert!(result.config_digest.is_empty());
+    assert!(result.manifest_digest.is_empty());
 }
 
 #[tokio::test]

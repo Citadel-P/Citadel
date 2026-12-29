@@ -81,18 +81,33 @@ impl DeploymentRuntime for RecordingRuntime {
             Ok(format!("sha256:{}", "a".repeat(64)))
         })
     }
-    fn image_content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         _: &'a citadel_deployments::Deployment,
         _: &'a str,
         _: &'a ImageDigestObservation,
+        _: tokio::time::Instant,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, DeploymentError>,
+    > {
         Box::pin(async {
             if self.digests.content_unavailable.load(Ordering::Relaxed) {
                 Err(DeploymentError::Runtime("metadata unavailable".into()))
             } else {
-                Ok(!self.digests.same_content.load(Ordering::Relaxed))
+                Ok(citadel_primitives::auto_update::ImageContentComparison {
+                    changed: !self.digests.same_content.load(Ordering::Relaxed),
+                    image_details: vec![citadel_primitives::auto_update::ImageUpdateTarget {
+                        os: "linux".into(),
+                        architecture: "amd64".into(),
+                        variant: None,
+                        current_version: Some("1.2.3".into()),
+                        available_version: Some("2.0.0".into()),
+                        rebuilt: false,
+                        release: None,
+                    }],
+                })
             }
         })
     }

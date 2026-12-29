@@ -197,12 +197,19 @@ impl ImageService for Runtime {
             };
             let observed = self
                 .docker
-                .inspect_image_metadata(&r.image_name, r.auth.as_deref(), &target, &self.shutdown)
+                .inspect_image_metadata(
+                    &r.image_name,
+                    r.auth.as_deref(),
+                    &target,
+                    None,
+                    &self.shutdown,
+                )
                 .await
                 .map_err(runtime_error)?;
             return Ok(Response::new(DistributionInspectResponse {
                 config_digest: observed.config_digest,
                 manifest_digest: observed.manifest_digest,
+                metadata: image_metadata(observed.metadata),
                 descriptor: Some(OciDescriptorResponse {
                     digest: observed.index_digest,
                     ..Default::default()
@@ -219,6 +226,7 @@ impl ImageService for Runtime {
         Ok(Response::new(DistributionInspectResponse {
             config_digest: String::new(),
             manifest_digest: String::new(),
+            metadata: None,
             descriptor: (!d.is_null()).then(|| OciDescriptorResponse {
                 media_type: text(d, "mediaType"),
                 digest: text(d, "digest"),
@@ -365,6 +373,23 @@ pub(super) fn summary(v: citadel_docker_api::models::ImageSummary) -> ImageReply
         labels: v.labels.unwrap_or_default(),
     }
 }
+fn image_metadata(value: citadel_platforms::image_updates::ImageMetadata) -> Option<ImageMetadata> {
+    if value == Default::default() {
+        return None;
+    }
+    let record = |m: citadel_platforms::image_updates::ImageMetadataRecord| ImageMetadataRecord {
+        version: m.version,
+        source: m.source,
+        revision: m.revision,
+    };
+    Some(ImageMetadata {
+        labels: value.labels.map(record),
+        manifest: value.manifest.map(record),
+        descriptor: value.descriptor.map(record),
+        rootfs_digest: value.rootfs_digest,
+    })
+}
+
 fn platform(v: &serde_json::Value) -> OciPlatformResponse {
     OciPlatformResponse {
         variant: text(v, "variant"),
@@ -372,4 +397,29 @@ fn platform(v: &serde_json::Value) -> OciPlatformResponse {
         os: text(v, "os"),
         os_version: text(v, "os.version"),
     }
+}
+
+#[test]
+fn targeted_image_metadata_keeps_config_and_manifest_records_separate() {
+    use citadel_platforms::image_updates::{ImageMetadata, ImageMetadataRecord};
+    use prost::Message;
+
+    assert!(image_metadata(ImageMetadata::default()).is_none());
+    let response = DistributionInspectResponse {
+        metadata: image_metadata(ImageMetadata {
+            labels: ImageMetadataRecord::bounded("v1.2.3", "https://github.com/app/server", ""),
+            manifest: ImageMetadataRecord::bounded("", "https://github.com/app/package", "abc"),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // Both Direct and Edge dispatch this handler and encode the same response.
+    let wire = DistributionInspectResponse::decode(response.encode_to_vec().as_slice())
+        .unwrap()
+        .metadata
+        .unwrap();
+    assert!(wire.labels.unwrap().revision.is_empty());
+    assert_eq!(wire.manifest.unwrap().revision, "abc");
+    assert!(wire.descriptor.is_none());
+    assert!(wire.rootfs_digest.is_none());
 }

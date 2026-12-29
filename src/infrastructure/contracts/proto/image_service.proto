@@ -30,8 +30,20 @@ message DistributionInspectRequest {
 message DistributionInspectResponse {
 	string configDigest = 3;
 	string manifestDigest = 4;
+	ImageMetadata metadata = 5;
 	OCIDescriptorResponse descriptor = 1;
 	repeated OCIPlatformResponse platforms = 2;
+}
+message ImageMetadata {
+	ImageMetadataRecord labels = 1;
+	ImageMetadataRecord manifest = 2;
+	ImageMetadataRecord descriptor = 3;
+	google.protobuf.StringValue rootfsDigest = 4;
+}
+message ImageMetadataRecord {
+	string version = 1;
+	string source = 2;
+	string revision = 3;
 }
 message OCIDescriptorResponse {
 	string mediaType = 1;
