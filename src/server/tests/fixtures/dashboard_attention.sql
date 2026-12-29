@@ -19,7 +19,8 @@ BEGIN
     INSERT INTO stacks(id,name,createdbyactorid,driftpolicy,stacksource,stackupdatestate)
     VALUES(stack_id,'web-stack',actor_id,'{}','WebEditor',json_build_object('RecreateStackOnNewImageState',
         json_build_object('AutoUpdateStates',json_build_array(json_build_object('UpdateAvailable',true,'CurrentDigest','old',
-        'RemoteDigest','new','LastCheckedAt',now(),'ServiceName','web','ImageName','nginx:1.27'),
+        'RemoteDigest','new','LastCheckedAt',now(),'ServiceName','web','ImageName','nginx:1.27',
+        'ImageDetails','[{"Os":"linux","Architecture":"arm64","CurrentVersion":"1.27.1","AvailableVersion":"1.27.2","Rebuilt":false}]'::json),
         json_build_object('UpdateAvailable',true,'CurrentDigest','old-cache','RemoteDigest','new-cache',
         'LastCheckedAt',now(),'ServiceName','cache','ImageName','redis:7')))));
     INSERT INTO stackreleases(id,stackid,platformid,createdbyactorid,spec,status,version)

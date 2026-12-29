@@ -464,6 +464,7 @@ impl PostgresDeploymentRepository {
                     spec=$4,lastappliedspec=$4,lastappliedbindings=applyingbindings,applyingbindings=NULL,
                     lastappliedconfigfiles=COALESCE($4::jsonb->'ConfigFiles','[]'::jsonb),
                     controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,
+                    autoupdatestate_imagedetails=NULL,
                     autoupdatestate_status=CASE WHEN $5::text IS NOT NULL THEN 'UpToDate'
                         WHEN adoptedcontainerid IS NOT NULL THEN 'Unknown' ELSE autoupdatestate_status END,
                     autoupdatestate_lastcheckedat=CASE WHEN adoptedcontainerid IS NOT NULL AND $5 IS NULL
@@ -587,6 +588,7 @@ impl PostgresDeploymentRepository {
                     status=CASE WHEN intact THEN 'Stopped' ELSE 'Failed' END,
                     applystoprequestedat=CASE WHEN intact THEN NULL ELSE applystoprequestedat END,
                     controlstate='Idle',controltriggeredby=NULL,controlstartedat=NULL,rowversion=rowversion+1,
+                    autoupdatestate_imagedetails=CASE WHEN $4 THEN NULL ELSE autoupdatestate_imagedetails END,
                     autoupdatestate_status=CASE WHEN $4 THEN 'Failed' ELSE autoupdatestate_status END,
                     autoupdatestate_lasterror=CASE WHEN $4 THEN 'Deployment Apply failed. Review its activity for details.' ELSE autoupdatestate_lasterror END
                  FROM (SELECT EXISTS (

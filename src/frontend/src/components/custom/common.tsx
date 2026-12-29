@@ -720,11 +720,12 @@ export const UpdateAvailableNotice = ({
   nextLabel,
   currentTitle,
   nextTitle,
+  children,
   dismissible = true,
   actions,
 }: {
   title?: string;
-  actionLabel: string;
+  actionLabel?: string;
   targetLabel: string;
   sourceLabel?: ReactNode;
   sourceTitle?: string | null;
@@ -732,6 +733,7 @@ export const UpdateAvailableNotice = ({
   nextLabel?: ReactNode;
   currentTitle?: string | null;
   nextTitle?: string | null;
+  children?: ReactNode;
   dismissible?: boolean;
   actions?: ReactNode;
 }) => {
@@ -740,15 +742,17 @@ export const UpdateAvailableNotice = ({
   if (dismissible && dismissed) return null;
 
   return (
-    <div className="flex items-center justify-between gap-4 rounded-md border border-status-warning-border bg-status-warning-subtle px-4 py-3">
-      <div className="flex items-center gap-3 overflow-hidden">
-        <ArrowUpCircle className="h-4 w-4 shrink-0 text-status-warning" />
-        <div className="flex items-center gap-2 truncate text-sm text-muted-foreground">
-          <span className="font-mono text-foreground/80">{title}</span>
-          <span className="truncate">
-            Click <span className="font-mono text-foreground/80">{actionLabel}</span> to apply the update to this{' '}
-            {targetLabel}.
-          </span>
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-2 rounded-md border border-status-warning-border bg-status-warning-subtle px-4 py-3">
+      <div className={cn('flex min-w-0 flex-1 gap-3', actions && 'basis-72')}>
+        <ArrowUpCircle className="mt-0.5 size-4 shrink-0 text-status-warning" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">{title}</span>
+          {actionLabel && (
+            <span>
+              Click <span className="font-mono text-foreground/80">{actionLabel}</span> to apply the update to this{' '}
+              {targetLabel}.
+            </span>
+          )}
           {sourceLabel ? (
             <span className="truncate text-xs text-muted-foreground" title={sourceTitle ?? undefined}>
               {sourceLabel}
@@ -769,13 +773,15 @@ export const UpdateAvailableNotice = ({
               ) : null}
             </div>
           ) : null}
+          {children}
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         {actions}
         {dismissible ? (
           <button
+            type="button"
             onClick={() => setDismissed(true)}
             className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-status-warning-border/40 hover:text-foreground"
             aria-label="Dismiss">

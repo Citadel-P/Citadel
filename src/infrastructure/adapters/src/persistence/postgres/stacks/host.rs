@@ -422,7 +422,7 @@ pub(super) async fn refresh(
         return Err(StackError::Forbidden);
     }
     let mut tx = repo.pool.begin().await.map_err(storage)?;
-    let row=sqlx::query("SELECT s.name,s.description,s.driftpolicy,s.controlstate,r.spec,r.version FROM stacks s
+    let row=sqlx::query("SELECT s.name,s.description,s.driftpolicy,s.controlstate,s.stackupdatestate,r.spec,r.version FROM stacks s
         JOIN stackhostsources h ON h.stackid=s.id JOIN stackreleases r ON r.id=s.currentstackreleaseid
         JOIN platforms p ON p.id=r.platformid
         WHERE s.id=$1 AND s.rowversion=$2 AND r.platformid=$3 AND h.project=$4 AND p.status='Online'
@@ -472,9 +472,10 @@ pub(super) async fn refresh(
     // Review replaces membership, never an existing definition or a full Apply.
     // A files-only draft can acquire its first containers through this same path.
     let states: Vec<_> = members.iter().map(|(_, state)| state.as_str()).collect();
-    let status = super::super::platforms::status::stack_status(&states);
+    let status = super::super::platforms::status::stack_status(&states, true);
+    let update_state = update_checks::invalidate_observation(&row, false, &[])?;
     sqlx::query("WITH reviewed AS (
-        UPDATE stacks s SET rowversion=s.rowversion+1,
+        UPDATE stacks s SET rowversion=s.rowversion+1,stackupdatestate=COALESCE($5::json,s.stackupdatestate),
           importreference=CASE WHEN s.lastappliedspec IS NULL THEN
             COALESCE(s.importreference, jsonb_build_object('project',$2::text,'swarm',false,
                 'definition',stack_import_definition(r.spec))) || jsonb_build_object('services',$3::text[])
@@ -483,7 +484,7 @@ pub(super) async fn refresh(
         RETURNING s.currentstackreleaseid,s.importreference)
         UPDATE stackreleases r SET status=$4 FROM reviewed
         WHERE r.id=reviewed.currentstackreleaseid AND reviewed.importreference IS NOT NULL AND r.status='Created'")
-        .bind(id).bind(&claim.project_name).bind(&claim.service_names).bind(status.as_str())
+        .bind(id).bind(&claim.project_name).bind(&claim.service_names).bind(status.as_str()).bind(update_state)
         .execute(&mut *tx).await.map_err(storage)?;
     let name: String = row.try_get("name").map_err(storage)?;
     let spec = StackSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;

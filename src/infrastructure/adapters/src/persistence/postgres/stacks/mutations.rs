@@ -399,9 +399,18 @@ impl PostgresStackRepository {
             {
                 super::files::discard_draft(&mut tx, id, old).await?;
             }
+            let update_state = if changed_definition {
+                update_checks::invalidate_observation(
+                    &row,
+                    old_spec.git_tracking_changed(spec),
+                    &[],
+                )?
+            } else {
+                None
+            };
             sqlx::query("UPDATE stacks SET name=$2,description=$3,driftpolicy=$4,stackupdatestate=COALESCE($5::json,stackupdatestate),rowversion=rowversion+1 WHERE id=$1")
                 .bind(id).bind(next_name).bind(&next_description).bind(new_drift.to_storage_value()?)
-                .bind(update_checks::after_spec_change(&row, &old_spec, spec)?)
+                .bind(update_state)
                 .execute(&mut *tx).await.map_err(database_error)?;
             let source = parse_stack_source(row.try_get("stacksource").map_err(storage)?)?;
             let old_snapshot = stack_snapshot(
@@ -638,7 +647,7 @@ impl PostgresStackRepository {
                     StackReleaseStatus::Degraded
                 } else {
                     let states: Vec<_> = members.iter().map(|(_, state)| state.as_str()).collect();
-                    super::super::platforms::status::stack_status(&states)
+                    super::super::platforms::status::stack_status(&states, true)
                 }
             } else {
                 use crate::connectors::containers::ownership::{Owner, owner};

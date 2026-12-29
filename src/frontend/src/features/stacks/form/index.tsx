@@ -11,6 +11,7 @@ import {
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
 import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { ResourceRemovalActions } from '@/components/custom/resource-deletion';
+import { ImageUpdate } from '@/components/custom/image-update';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { WorkloadContainerHealthCard } from '@/features/workload-health/card';
@@ -41,6 +42,7 @@ import {
 } from '@/api/generated/api.types';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { hasCapability } from '@/lib/resource-capabilities';
+import { updateActionLabel } from '@/lib/workload-apply';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StateBadge } from '@/components/custom/state-badge';
 import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
@@ -67,11 +69,12 @@ import { StackExec } from '@/features/docker-resources/containers/container-info
 import { RuntimeTargetSelect } from '@/components/custom/runtime-target-select';
 import { StackStats } from '@/features/docker-resources/containers/container-info/stack-stats';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
 import {
-  ArrowRight,
   Calendar,
   Check,
+  ChevronDown,
   Eye,
   FileText,
   Folder,
@@ -99,7 +102,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { StackReleaseConfig } from './release-config';
 import { GitRepositoryCompareAction } from '@/features/git-repos/browser/compare-dialog';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
-import { hasActionableStackDrift } from '../actions';
+import { hasActionableStackDrift, isFirstStackDeploy } from '../actions';
 import { getStackGitUpdateState, getStackImageUpdateStates, getStackGitWarning } from '../update-status';
 import { EmptyValue } from '@/features/tags/components';
 import { SwarmServiceListView, useServicesGroup } from '@/features/swarm-resources/services/hooks/useServicesGroup';
@@ -200,8 +203,34 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
 const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
   const gitState = getStackGitUpdateState(stack);
   const deployedCommit = gitState?.currentCommitSha;
+  const actionLabel = updateActionLabel(stack, isFirstStackDeploy(stack) ? 'Deploy' : 'Redeploy');
+  const updates = getStackImageUpdateStates(stack).filter((state) => state.updateAvailable);
+  const images = updates.length > 0 && (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {updates.map((state) => (
+        <div
+          key={`${state.serviceName}-${state.imageName}`}
+          className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-medium text-foreground">{state.serviceName}</span>
+          <span className="max-w-72 truncate" title={state.imageName}>
+            {state.imageName}
+          </span>
+          <ImageUpdate state={state} image={state.imageName} />
+        </div>
+      ))}
+    </div>
+  );
 
   if (gitState?.remoteCommitSha && deployedCommit && gitState.remoteCommitSha !== deployedCommit) {
+    const imageDetails = images && (
+      <Collapsible className="w-full min-w-0">
+        <CollapsibleTrigger className="group inline-flex items-center gap-1 py-1 text-xs hover:underline">
+          {updates.length} image {updates.length === 1 ? 'update' : 'updates'}
+          <ChevronDown aria-hidden className="size-3 group-data-[state=open]:rotate-180" />
+        </CollapsibleTrigger>
+        <CollapsibleContent>{images}</CollapsibleContent>
+      </Collapsible>
+    );
     const compare = stack.source?.gitRepositoryId && (
       <GitRepositoryCompareAction
         key={`${stack.source.gitRepositoryId}:${deployedCommit}:${gitState.remoteCommitSha}`}
@@ -217,13 +246,14 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
       return (
         <AlertMessage type="warning" title={warning.title} action={compare} defaultExpanded>
           {warning.description}
+          {imageDetails}
         </AlertMessage>
       );
     }
     return (
       <UpdateAvailableNotice
         title="Git update available:"
-        actionLabel="Redeploy"
+        actionLabel={actionLabel}
         targetLabel="stack"
         sourceLabel={`${stack.source?.gitRepositoryName ?? 'Git Repository'}${stack.source?.branch ? `/${stack.source.branch}` : ''}`}
         sourceTitle={stack.source?.gitRepositoryName ?? undefined}
@@ -231,38 +261,26 @@ const StackUpdateNotice = ({ stack }: { stack: StackView }) => {
         nextLabel={formatId(gitState.remoteCommitSha)}
         currentTitle={deployedCommit}
         nextTitle={gitState.remoteCommitSha}
-        actions={compare}
-      />
+        actions={compare}>
+        {imageDetails}
+      </UpdateAvailableNotice>
     );
   }
 
-  const updates = getStackImageUpdateStates(stack).filter((state) => state.updateAvailable);
-
-  if (!updates.length) return null;
+  if (!images) return null;
 
   return (
-    <AlertMessage type="info" title={updates.length === 1 ? 'Image update available' : 'Image updates available'}>
+    <AlertMessage
+      defaultExpanded
+      type="info"
+      title={updates.length === 1 ? 'Image update available' : 'Image updates available'}>
       <div className="flex min-w-0 flex-col gap-2">
-        <span>Click Redeploy to apply {updates.length === 1 ? 'this update' : 'these updates'}.</span>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          {updates.map((state) => (
-            <div
-              key={`${state.serviceName}-${state.imageName}`}
-              className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-medium text-foreground">{state.serviceName}</span>
-              <span className="max-w-72 truncate" title={state.imageName}>
-                {state.imageName}
-              </span>
-              <span className="font-mono text-muted-foreground" title={state.currentDigest}>
-                {formatId(state.currentDigest)}
-              </span>
-              <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-              <span className="font-mono text-status-warning-foreground" title={state.remoteDigest ?? undefined}>
-                {formatId(state.remoteDigest ?? undefined)}
-              </span>
-            </div>
-          ))}
-        </div>
+        {actionLabel && (
+          <span>
+            Click {actionLabel} to apply {updates.length === 1 ? 'this update' : 'these updates'}.
+          </span>
+        )}
+        {images}
       </div>
     </AlertMessage>
   );

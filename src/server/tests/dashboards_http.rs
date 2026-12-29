@@ -1199,6 +1199,14 @@ async fn fleet_ranks_before_limiting_and_counts_only_visible_owners() {
         .iter()
         .filter(|r| r["code"] == "Image update")
         .map(|r| {
+            if r["service"] == "web" {
+                assert_eq!(
+                    r["imageDetails"],
+                    json!([{"os":"linux","architecture":"arm64","currentVersion":"1.27.1","availableVersion":"1.27.2","rebuilt":false}])
+                );
+            } else {
+                assert!(r.get("imageDetails").is_none());
+            }
             (
                 r["service"].as_str().unwrap(),
                 r["image"].as_str().unwrap(),

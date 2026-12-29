@@ -220,12 +220,25 @@ impl Fixture {
         }
     }
 }
+fn image_details() -> Vec<citadel_primitives::auto_update::ImageUpdateTarget> {
+    serde_json::from_value(json!([{
+        "os":"linux","architecture":"amd64","rebuilt":false,
+        "currentVersion":"1.0","availableVersion":"2.0",
+        "release":{"repository":"example/image","tag":"v2.0","url":"https://github.com/example/image/releases/tag/v2.0"}
+    }])).unwrap()
+}
+
 fn state(web: &str, db: &str) -> StackUpdateState {
     StackUpdateState::WebEditor {
         recreate_stack_on_new_image_state: RecreateStackOnNewImageState {
             auto_update_states: [("web", web), ("db", db)]
                 .into_iter()
                 .map(|(service, digest)| ImageUpdateState {
+                    image_details: if digest == "sha256:new" {
+                        Vec::new()
+                    } else {
+                        image_details()
+                    },
                     service_name: service.into(),
                     image_name: format!("{service}:latest"),
                     current_digest: digest.into(),
@@ -235,6 +248,58 @@ fn state(web: &str, db: &str) -> StackUpdateState {
                 })
                 .collect(),
         },
+    }
+}
+#[tokio::test]
+#[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
+async fn stack_apply_invalidates_only_the_target_services_image_details() {
+    let f = Fixture::new().await;
+    let stacks = PostgresStackRepository::new(f.pool.clone());
+    let stack = f.web_stack(&stacks).await;
+    let pending = state("sha256:old", "sha256:old");
+    stacks
+        .save_update_check(f.actor, true, &stack, &pending.clone().into(), None)
+        .await
+        .unwrap();
+    let read = || stacks.get_authorized(f.actor, true, stack.id);
+    assert_eq!(read().await.unwrap().stack_update_state, pending);
+    for (services, db_expected) in [(vec!["web".to_owned()], image_details()), (vec![], vec![])] {
+        let claim = stacks
+            .claim_apply_versioned(
+                f.actor,
+                true,
+                stack.id,
+                None,
+                None,
+                citadel_stacks::StackApplyOptions {
+                    service_names: services,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        stacks
+            .complete_apply(
+                f.actor,
+                &claim,
+                &citadel_stacks::StackRuntimeResult {
+                    status: citadel_stacks::StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let StackUpdateState::WebEditor {
+            recreate_stack_on_new_image_state: images,
+        } = read().await.unwrap().resource.stack_update_state
+        else {
+            unreachable!()
+        };
+        assert!(images.auto_update_states[0].image_details.is_empty());
+        assert_eq!(images.auto_update_states[1].image_details, db_expected);
     }
 }
 fn target(web: &str, db: &str) -> serde_json::Value {
@@ -459,6 +524,13 @@ async fn stack_update_resolution_is_durable_exact_and_does_not_reopen() {
         .get_authorized(f.actor, true, stack.id)
         .await
         .unwrap();
+    let StackUpdateState::WebEditor {
+        recreate_stack_on_new_image_state: images,
+    } = &current.stack_update_state
+    else {
+        unreachable!()
+    };
+    assert_eq!(images.auto_update_states[1].image_details, image_details());
     stacks
         .save_update_check(
             f.actor,
@@ -608,6 +680,7 @@ async fn deployment_apply_resolves_only_its_installed_digest() {
     // Reconciliation can also verify an applied target. Failed and cancelled
     // checks must leave the pending alert untouched.
     for status in [
+        Some(citadel_primitives::AutoUpdateStatus::UpdateAvailable),
         None,
         Some(citadel_primitives::AutoUpdateStatus::Failed),
         Some(citadel_primitives::AutoUpdateStatus::UpToDate),
@@ -621,9 +694,14 @@ async fn deployment_apply_resolves_only_its_installed_digest() {
             .await
             .unwrap();
         let state = status.map(|status| citadel_primitives::AutoUpdateState {
+            image_details: image_details(),
             status,
             ..citadel_primitives::AutoUpdateState::checked(
-                "sha256:newer",
+                if status == citadel_primitives::AutoUpdateStatus::UpdateAvailable {
+                    "sha256:new"
+                } else {
+                    "sha256:newer"
+                },
                 "sha256:newer",
                 Utc::now(),
             )
@@ -632,6 +710,23 @@ async fn deployment_apply_resolves_only_its_installed_digest() {
             .complete_update_check(&check, state.as_ref())
             .await
             .unwrap();
+        let stored = deployments
+            .get_authorized(f.actor, true, deployment.id)
+            .await
+            .unwrap()
+            .resource
+            .auto_update_state
+            .unwrap();
+        assert_eq!(
+            stored.image_details,
+            if status.is_none()
+                || status == Some(citadel_primitives::AutoUpdateStatus::UpdateAvailable)
+            {
+                image_details()
+            } else {
+                vec![]
+            }
+        );
         f.drain().await;
         f.resolved(
             newer.id,

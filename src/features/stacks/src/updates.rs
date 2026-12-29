@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
+use citadel_primitives::auto_update::ImageContentComparison;
 use uuid::Uuid;
+
+pub const STACK_UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 use crate::ImageUpdateState;
 use crate::RecreateStackOnNewImageState;
@@ -95,6 +98,18 @@ pub fn build_stack_image_checks(
 }
 
 impl ManualStackImageCheck {
+    /// Limit fallback container inspections to services whose tag must come
+    /// from Docker. The normal list-only path needs no extra Compose parse.
+    pub fn runtime_services(
+        spec: &StackSpec,
+        compose_files: &[String],
+        imported: bool,
+    ) -> Result<BTreeSet<String>, StackError> {
+        Ok(checkable_images(spec, compose_files)?
+            .filter_map(|(name, image)| (imported || image.contains('$')).then_some(name))
+            .collect())
+    }
+
     /// Compose interpolation happens at the executor. Only Docker's observed
     /// reference can tell us which tag an imported or interpolated service uses.
     pub fn for_runtime(
@@ -159,6 +174,30 @@ pub fn stack_checks_for_compose(
     compose_checks(spec, compose_files, false, None)
 }
 
+fn checkable_images<'a>(
+    spec: &'a StackSpec,
+    compose_files: &[String],
+) -> Result<impl Iterator<Item = (String, String)> + 'a, StackError> {
+    let model = parse_compose(compose_files)?;
+    let build_services = spec
+        .common()
+        .build_image_bindings
+        .iter()
+        .map(|binding| binding.service_name.to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
+    Ok(model.services.into_iter().filter_map(move |service| {
+        let declared = service.image?;
+        if declared.contains('@')
+            || build_services.contains(&service.name.to_ascii_lowercase())
+            || matches!(spec, StackSpec::Host { snapshot: Some(applied), .. }
+                if !applied.services.contains(&service.name))
+        {
+            return None;
+        }
+        Some((service.name, declared))
+    }))
+}
+
 fn compose_checks(
     spec: &StackSpec,
     compose_files: &[String],
@@ -170,29 +209,13 @@ fn compose_checks(
         .registry_id
         .filter(|id| !id.is_nil())
         .ok_or_else(|| validation("The Stack has no Registry configured."))?;
-    let model = parse_compose(compose_files)?;
-    let build_services = common
-        .build_image_bindings
-        .iter()
-        .map(|binding| binding.service_name.to_ascii_lowercase())
-        .collect::<BTreeSet<_>>();
     let mut checks = Vec::new();
-    for service in model.services {
-        let Some(declared) = service.image else {
-            continue;
-        };
-        if declared.contains('@')
-            || build_services.contains(&service.name.to_ascii_lowercase())
-            || matches!(spec, StackSpec::Host { snapshot: Some(applied), .. }
-                if !applied.services.contains(&service.name))
-        {
-            continue;
-        }
+    for (name, declared) in checkable_images(spec, compose_files)? {
         let from_inventory = imported || declared.contains('$');
         let image = if from_inventory {
             // Static registry prefetch has no verified runtime references.
             let Some(images) = images else { continue };
-            let observed = images.get(&service.name);
+            let observed = images.get(&name);
             // Partial imports can legitimately omit inactive services.
             if imported && observed.is_none() {
                 continue;
@@ -203,8 +226,7 @@ fn compose_checks(
                 .filter(|value| citadel_platforms::image_reference::repository(value).is_some())
                 .ok_or_else(|| {
                     StackError::Conflict(format!(
-                        "Docker could not confirm the image reference for service '{}'.",
-                        service.name
+                        "Docker could not confirm the image reference for service '{name}'."
                     ))
                 })?;
             observed.clone()
@@ -215,7 +237,7 @@ fn compose_checks(
             continue;
         };
         checks.push(ManualStackImageCheck {
-            service_name: service.name,
+            service_name: name,
             image_name: image,
             from_inventory,
             key: StackImageKey {
@@ -233,7 +255,7 @@ pub fn evaluate_manual_stack_updates(
     checks: &[ManualStackImageCheck],
     remote_digests: &BTreeMap<StackImageKey, (String, DateTime<Utc>)>,
     deployed_digests: Option<&BTreeMap<String, String>>,
-    content_changes: Option<&BTreeMap<String, bool>>,
+    content_changes: Option<&BTreeMap<String, ImageContentComparison>>,
 ) -> ManualStackUpdateEvaluation {
     let prior = match previous {
         StackUpdateState::WebEditor {
@@ -281,7 +303,7 @@ pub fn evaluate_manual_stack_updates(
         };
         let update_available = match content_changes {
             Some(changes) => match changes.get(&key) {
-                Some(changed) => *changed,
+                Some(comparison) => comparison.changed,
                 None => continue,
             },
             None => !citadel_primitives::image_digests_equal(&current, remote),
@@ -295,6 +317,11 @@ pub fn evaluate_manual_stack_updates(
             last_checked_at: same_remote
                 .map_or(*checked_at, |state| state.last_checked_at.max(*checked_at)),
             update_available,
+            image_details: content_changes
+                .and_then(|m| m.get(&key))
+                .filter(|comparison| comparison.changed)
+                .map(|comparison| comparison.image_details.clone())
+                .unwrap_or_default(),
         });
         if update_available {
             let item = StackImageUpdateItem {
@@ -624,12 +651,29 @@ mod tests {
                 checked_at - chrono::Duration::minutes(5),
             ),
         )]);
+        // A later metadata lookup can succeed without generating a new notification.
+        let details = citadel_primitives::auto_update::ImageUpdateTarget {
+            os: "linux".into(),
+            architecture: "amd64".into(),
+            variant: None,
+            current_version: None,
+            available_version: Some("v2.1".into()),
+            rebuilt: false,
+            release: None,
+        };
+        let descriptions = BTreeMap::from([(
+            state_key(&checks[0].service_name, &checks[0].image_name),
+            ImageContentComparison {
+                changed: true,
+                image_details: vec![details.clone()],
+            },
+        )]);
         let repeated = evaluate_manual_stack_updates(
             &changed.state,
             &checks,
             &bare_remote,
             Some(&deployed),
-            None,
+            Some(&descriptions),
         );
         assert_eq!(repeated.available_updates.len(), 1);
         assert!(repeated.newly_detected_updates.is_empty());
@@ -639,6 +683,10 @@ mod tests {
         else {
             unreachable!()
         };
+        assert_eq!(
+            recreate_stack_on_new_image_state.auto_update_states[0].image_details,
+            [details]
+        );
         assert_eq!(
             recreate_stack_on_new_image_state.auto_update_states[0].last_checked_at,
             checked_at
@@ -659,7 +707,7 @@ mod tests {
             checks[0].key.clone(),
             ("sha256:new-index".into(), Utc::now()),
         )]);
-        let content = BTreeMap::from([(key, false)]);
+        let content = BTreeMap::from([(key, ImageContentComparison::default())]);
         let result = evaluate_manual_stack_updates(
             &stack.stack_update_state,
             &checks,

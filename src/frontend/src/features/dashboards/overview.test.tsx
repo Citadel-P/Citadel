@@ -754,7 +754,18 @@ it('details each image update with its workload and platform', async () => {
             state: 'Healthy',
             reasons: [
               update('redis', 'redis:7', 'sha256:aaaaaaaaaaaaaaaaaaaa', 'sha256:bbbbbbbbbbbbbbbbbbbb'),
-              update('vote', 'voting/vote:latest', 'sha256:cccccccccccccccccccc', 'sha256:dddddddddddddddddddd'),
+              {
+                ...update('vote', 'voting/vote:latest', 'sha256:cccccccccccccccccccc', 'sha256:dddddddddddddddddddd'),
+                imageDetails: [
+                  {
+                    os: 'linux',
+                    architecture: 'amd64',
+                    currentVersion: '1.8.4',
+                    availableVersion: '1.9.0',
+                    rebuilt: false,
+                  },
+                ],
+              },
             ],
           },
         ],
@@ -784,9 +795,14 @@ it('details each image update with its workload and platform', async () => {
   expect(sheet.getByText('2 images')).toBeVisible();
   expect(sheet.getByText('redis:7')).toBeVisible();
   expect(sheet.getByText('voting/vote:latest')).toBeVisible();
-  expect(sheet.getAllByText('Running')).toHaveLength(2);
-  expect(sheet.getByText('sha256:aaaaaaaaaaaa')).toHaveAttribute('title', 'sha256:aaaaaaaaaaaaaaaaaaaa');
-  expect(sheet.getByText('sha256:dddddddddddd')).toBeVisible();
+  expect(sheet.getAllByText('Running digest')).toHaveLength(2);
+  expect(sheet.getAllByText('Available digest')).toHaveLength(2);
+  expect(sheet.getByText('Image changed · version unknown')).toBeVisible();
+  expect(sheet.getAllByText('Last successful check')).toHaveLength(2);
+  expect(sheet.getByText('1.8.4 → 1.9.0')).toBeVisible();
+  expect(sheet.getByText('linux/amd64')).toBeVisible();
+  expect(sheet.getByText('sha256:aaaaaaaaaaaaaaaaaaaa')).toBeVisible();
+  expect(sheet.getByText('sha256:dddddddddddddddddddd')).toBeVisible();
   expect(sheet.getAllByRole('button', { name: 'Open alert' })).toHaveLength(1);
 });
 

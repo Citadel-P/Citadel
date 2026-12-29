@@ -1519,8 +1519,8 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         .run_scheduled_update_checks(&CancellationToken::new())
         .await
         .unwrap();
-    let status: String =
-        sqlx::query_scalar("SELECT autoupdatestate_status FROM swarmservices WHERE id=$1")
+    let (status, details): (String, serde_json::Value) =
+        sqlx::query_as("SELECT autoupdatestate_status, autoupdatestate_imagedetails FROM swarmservices WHERE id=$1")
             .bind(service.id)
             .fetch_one(&pool)
             .await
@@ -1529,6 +1529,9 @@ async fn image_scanner_includes_swarm_stacks_and_deduplicates_resources() {
         status, "UpdateAvailable",
         "Community Notify compares the cached tag against the applied platform image"
     );
+    assert_eq!(details[0]["architecture"], "amd64");
+    assert_eq!(details[0]["currentVersion"], "2.0");
+    assert_eq!(details[0]["availableVersion"], "1.9");
     done.send(()).unwrap();
     assert_eq!(
         peer.await.unwrap(),

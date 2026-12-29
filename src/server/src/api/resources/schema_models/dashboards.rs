@@ -243,11 +243,15 @@ enum_schema!(
     [Platform, Deployment, Stack, SwarmService, Container]
 );
 schema_model! { domain::FleetReason => #[derive(serde::Serialize,utoipa::ToSchema)] #[serde(rename_all="camelCase")] #[schema(as=DashboardFleetReason)] pub struct DashboardFleetReasonSchema {
+/// Optional presentation metadata for changed platforms in the saved image check.
+#[serde(default, skip_serializing_if = "Vec::is_empty")]
+#[schema(value_type = Vec<crate::api::resources::schema_models::primitives::ImageUpdateTargetSchema>, required = false)]
+pub image_details: Vec<citadel_primitives::auto_update::ImageUpdateTarget>,
 pub code: String,
     pub occurrences:i64,
 pub target: Option<Uuid>,
 pub observed_at: Option<String>,
-/// The newer value that raised the reason, such as an available image digest or remote commit.
+/// The available value that raised the reason, such as an available image digest or remote commit.
 pub evidence: Option<String>,
 /// The value currently deployed, such as the running image digest or current commit.
 pub current_evidence: Option<String>,

@@ -149,13 +149,22 @@ policy findings. Recovery reconciles an uncertain reply against inventory.
 
 ## Image metadata comparisons
 
-`DistributionInspect` accepts an optional target OS/architecture/variant. With that
-field, current Agents read only the matching OCI manifest/config metadata and
-return its configuration and manifest digests. Requests without it retain the
-existing top-level distribution descriptor behavior. Image inspection identifies
-the digest type so Core compares images correctly across Docker image stores.
-Checks read metadata only. Missing comparison fields from older Agents yield an
-unavailable comparison in Core. Node-local registry checks remain unavailable.
+`DistributionInspect` accepts an optional target OS/architecture/variant.
+Without a target, it retains the top-level distribution descriptor behavior.
+With a target, Direct and Edge Agents return the selected manifest and config
+digests. The optional `metadata` response field carries the bounded OCI version,
+source and revision separately for each platform descriptor, manifest and
+config label set. Config reads can also supply a digest of the ordered root
+filesystem layer identities. Agents never fetch layers for these checks.
+
+A multi-platform comparison reads only the index and selected manifest. When
+a changed image needs more information, Core can repeat the targeted request
+with the **selected manifest digest**. The Agent verifies this immutable
+manifest, the config digest and the requested platform before returning labels.
+Only config blobs can follow a single HTTPS redirect to a recognized storage
+host for Docker Hub or GHCR. The storage request omits registry credentials.
+Core resolves public release links separately. Missing display metadata
+doesn't affect the update decision. Node-local registry checks remain unavailable.
 
 ## Central Agent replacement
 

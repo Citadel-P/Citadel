@@ -99,7 +99,8 @@ impl PostgresDeploymentRepository {
                 ));
             }
             let previous = DeploymentSpec::from_storage_value(old_spec.clone())?;
-            let reset_tracking = adopted && previous.image != spec.image;
+            let image_changed = previous.image != spec.image;
+            let reset_tracking = adopted && image_changed;
             if adopted
                 && let DeploymentImageInfo::External { registry_id, .. } = &spec.image
                 && (reset_tracking
@@ -120,10 +121,12 @@ impl PostgresDeploymentRepository {
                 autoupdatestate_status=CASE WHEN $3 THEN 'Unknown' ELSE autoupdatestate_status END,
                 autoupdatestate_currentdigest=CASE WHEN $3 THEN NULL ELSE autoupdatestate_currentdigest END,
                 autoupdatestate_remotedigest=CASE WHEN $3 THEN NULL ELSE autoupdatestate_remotedigest END,
+                autoupdatestate_imagedetails=CASE WHEN $4 THEN NULL ELSE autoupdatestate_imagedetails END,
                 autoupdatestate_lasterror=CASE WHEN $3 THEN NULL ELSE autoupdatestate_lasterror END WHERE id=$1")
                 .bind(id)
                 .bind(&next_spec)
                 .bind(reset_tracking)
+                .bind(image_changed)
                 .execute(&mut *tx)
                 .await
                 .map_err(database_error)?;

@@ -1,17 +1,34 @@
 use super::*;
 
-pub(super) fn after_spec_change(
+/// Edits and Apply may replace the observed image. Drop display data in the
+/// same write, leaving digest decisions and unrelated services alone.
+pub(super) fn invalidate_observation(
     row: &PgRow,
-    previous: &StackSpec,
-    next: &StackSpec,
+    invalidate_git: bool,
+    services: &[String],
 ) -> Result<Option<Value>, StackError> {
-    if !previous.git_tracking_changed(next) {
-        return Ok(None);
-    }
     let mut state =
         StackUpdateState::from_storage_value(row.try_get("stackupdatestate").map_err(storage)?)?;
-    state.invalidate_git_check();
-    state.to_storage_value().map(Some)
+    if invalidate_git {
+        state.invalidate_git_check();
+    }
+    let (StackUpdateState::WebEditor {
+        recreate_stack_on_new_image_state,
+    }
+    | StackUpdateState::Git {
+        recreate_stack_on_new_image_state,
+        ..
+    }) = &mut state;
+    let mut changed = invalidate_git;
+    for image in &mut recreate_stack_on_new_image_state.auto_update_states {
+        if !image.image_details.is_empty()
+            && (services.is_empty() || services.contains(&image.service_name))
+        {
+            image.image_details.clear();
+            changed = true;
+        }
+    }
+    changed.then(|| state.to_storage_value()).transpose()
 }
 
 pub(super) async fn lock_registry(

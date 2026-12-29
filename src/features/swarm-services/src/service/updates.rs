@@ -35,12 +35,16 @@ pub struct ServiceUpdateCheck {
 }
 
 pub trait ServiceImageDigestPort: Send + Sync {
-    fn content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         service: &'a crate::SwarmService,
         remote: &'a ImageDigestObservation,
+        _deadline: tokio::time::Instant,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, SwarmServiceError>,
+    > {
         let _ = (service, remote, cancellation);
         Box::pin(async {
             Err(SwarmServiceError::Runtime(
@@ -300,11 +304,12 @@ impl SwarmServiceService {
                 .begin_update_check(actor, administrator, &snapshot)
                 .await?;
             service.notifier.changed(id, "update");
-            let scan = tokio::select! {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+            let mut scan = tokio::select! {
                 biased;
                 () = cancel.cancelled() => Err(SwarmServiceError::Cancelled),
                 () = service.shutdown.cancelled() => Err(SwarmServiceError::Cancelled),
-                result = tokio::time::timeout(Duration::from_secs(45), async {
+                result = tokio::time::timeout_at(deadline, async {
                     let observation = match cached_digest {
                         Some(digest) => digest,
                         None => digests.digest(snapshot.platform_id, registry, &reference, &cancel).await?,
@@ -312,14 +317,18 @@ impl SwarmServiceService {
                     let current = snapshot.applied_image_digest.as_deref().unwrap();
                     let remote = &observation.digest;
                     claim.observation = Some(observation.clone());
-                    let changed = !citadel_primitives::image_digests_equal(current, remote)
-                        && digests.content_changed(&snapshot, &observation, &cancel).await?;
+                    let changed = if citadel_primitives::image_digests_equal(current, remote) {
+                        Default::default()
+                    } else {
+                        digests.compare_image_content(&snapshot, &observation, deadline, &cancel).await?
+                    };
                     Ok((observation, changed))
                 }) => result.unwrap_or_else(|_| Err(SwarmServiceError::Runtime("Registry update check timed out.".into()))),
             };
-            let update = match &scan {
-                Ok((observation, changed)) => Some(AutoUpdateState::compared_content(snapshot.applied_image_digest.as_deref().unwrap(), &observation.digest, *changed, observation.checked_at)),
+            let update = match &mut scan {
+                Ok((observation, changed)) => Some(AutoUpdateState::from_comparison(snapshot.applied_image_digest.as_deref().unwrap(), observation, changed)),
                 Err(SwarmServiceError::Runtime(_)) => Some(AutoUpdateState {
+                    image_details: Vec::new(),
                     last_checked_at: Utc::now(), status: AutoUpdateStatus::Failed, current_digest: snapshot.applied_image_digest.clone(),
                     remote_digest: snapshot.auto_update_state.remote_digest.clone(),
                     last_error: Some("Registry update check failed. Verify registry connectivity and credentials.".into()),

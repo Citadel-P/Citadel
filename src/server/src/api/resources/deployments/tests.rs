@@ -90,6 +90,7 @@ fn update_checks_keep_digests_and_errors_across_serialization() {
         AutoUpdateStatus::Failed,
     ] {
         let state = AutoUpdateState {
+            image_details: Vec::new(),
             last_checked_at: Utc::now(),
             status,
             current_digest: Some("sha256:current".into()),
@@ -97,6 +98,7 @@ fn update_checks_keep_digests_and_errors_across_serialization() {
             last_error: Some("Registry unavailable".into()),
         };
         let json = serde_json::to_value(&state).unwrap();
+        assert!(json.get("imageDetails").is_none());
         assert_eq!(json["status"], status.as_str());
         assert_eq!(
             serde_json::from_value::<AutoUpdateState>(json).unwrap(),
@@ -210,6 +212,26 @@ fn deployments_and_swarm_services_publish_the_shared_auto_update_state() {
     assert_eq!(
         schemas["AutoUpdateState"]["properties"]["status"]["$ref"],
         "#/components/schemas/AutoUpdateStatus"
+    );
+    for model in [
+        "AutoUpdateState",
+        "ImageUpdateState",
+        "DashboardFleetReason",
+    ] {
+        assert_eq!(
+            schemas[model]["properties"]["imageDetails"]["items"]["$ref"],
+            "#/components/schemas/ImageUpdateTarget"
+        );
+        assert!(
+            !schemas[model]["required"]
+                .to_string()
+                .contains("imageDetails")
+        );
+    }
+    assert!(
+        schemas["ImageUpdateTarget"]["properties"]["release"]
+            .to_string()
+            .contains("#/components/schemas/ImageUpdateRelease")
     );
     assert!(schemas.get("deployments.model.AutoUpdateState").is_none());
     assert!(

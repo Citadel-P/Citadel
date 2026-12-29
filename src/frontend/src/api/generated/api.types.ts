@@ -1845,6 +1845,8 @@ export type AuthorizedTagView = TagView & {
 
 export interface AutoUpdateState {
   currentDigest?: string | null;
+  /** Optional presentation metadata for changed platforms in the saved image check. */
+  imageDetails?: ImageUpdateTarget[];
   /** @format date-time */
   lastCheckedAt: string;
   lastError?: string | null;
@@ -3458,11 +3460,13 @@ export interface DashboardFleetReason {
   code: string;
   /** The value currently deployed, such as the running image digest or current commit. */
   currentEvidence?: string | null;
-  /** The newer value that raised the reason, such as an available image digest or remote commit. */
+  /** The available value that raised the reason, such as an available image digest or remote commit. */
   evidence?: string | null;
   findings?: string[] | null;
   /** The image reference that an image update concerns. */
   image?: string | null;
+  /** Optional presentation metadata for changed platforms in the saved image check. */
+  imageDetails?: ImageUpdateTarget[];
   observedAt?: string | null;
   /** @format int64 */
   occurrences: number;
@@ -4820,14 +4824,32 @@ export interface ImageTagUpdate {
   status: ImageUpdateStatus;
 }
 
+export interface ImageUpdateRelease {
+  repository: string;
+  tag: string;
+  url: string;
+}
+
 export interface ImageUpdateState {
   currentDigest: string;
+  /** Optional presentation metadata for changed platforms in the saved image check. */
+  imageDetails?: ImageUpdateTarget[];
   imageName: string;
   /** @format date-time */
   lastCheckedAt: string;
   remoteDigest?: string | null;
   serviceName: string;
   updateAvailable: boolean;
+}
+
+export interface ImageUpdateTarget {
+  architecture: string;
+  availableVersion?: string | null;
+  currentVersion?: string | null;
+  os: string;
+  rebuilt: boolean;
+  release?: ImageUpdateRelease | null;
+  variant?: string | null;
 }
 
 export interface ImageUsage {

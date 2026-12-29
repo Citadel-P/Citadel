@@ -254,6 +254,12 @@ not match it.
 ## Safe Initial Settings
 
 An imported workload can be **Healthy** before Citadel has deployed it.
+If you ran `docker compose create` without starting the containers, the
+imported Stack shows **Stopped**. You can check for image updates before
+starting it. On Docker Standalone, users with Stack **Execute** permission
+can **Start** or **Stop** the imported containers before the first deployment.
+These actions keep the existing images and container settings.
+
 **Deploy** stays available. A new import alone does not prompt you to deploy.
 If you create a Stack from files without linking running or stopped containers,
 it still needs its first deployment.
@@ -269,9 +275,11 @@ You can monitor these workloads before deploying them.
   the ownership labels added by the first successful deployment.
 - **Stack** — Select a registry to check tagged images. Citadel verifies the
   imported containers or services and uses their actual image tags, including
-  tags supplied by Compose variables. For Git, Citadel compares the branch
-  with the revision reviewed at import. Older imports without a matching
-  revision need a successful deployment to establish one.
+  tags supplied by Compose variables. If Docker lists only an image ID,
+  Citadel checks the original tag recorded on the container. You can check
+  for updates without pulling the image or redeploying. For Git, Citadel
+  compares the branch with the revision reviewed at import. Older imports
+  without a matching revision need a successful deployment to establish one.
 
 Choose **Check for updates** for a manual check or **Notify only** for scheduled
 checks. A digest alone cannot identify a tag to track. On Docker Standalone,

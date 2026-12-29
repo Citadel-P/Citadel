@@ -67,23 +67,61 @@ export async function dashboard({ page, routes, fixture, id, platform, capturedA
   await page.setViewportSize(size);
 }
 
-export async function updates({ page, routes, stack, platform, id, capturedAt, expect, captureThemes }) {
+export async function updates({ page, routes, stack, platform, id, fixture, capturedAt, expect, captureThemes }) {
+  const image = "traefik:3.8";
+  const lastCheckedAt = new Date(capturedAt - 60_000).toISOString();
+  const comparison = {
+    lastCheckedAt,
+    currentDigest: "sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17",
+    remoteDigest: "sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
+    imageDetails: [{
+      os: "linux", architecture: "amd64", currentVersion: "v3.8.0", availableVersion: "v3.8.3", rebuilt: false,
+      release: { repository: "traefik/traefik", tag: "v3.8.3", url: "https://github.com/traefik/traefik/releases/tag/v3.8.3" },
+    }],
+  };
+  const deployment = fixture("DeploymentView", {
+    id: id(156), name: "Reverse proxy", status: "Healthy", controlState: "Idle", rowVersion: 1,
+    platformId: platform.id, platformName: platform.name, platformStatus: "Online",
+    capabilities: { ...stack.capabilities, canApply: true },
+    imageName: image, spec: {
+      image: { $type: "External", registryId: id(4), imageTag: image }, updateBehavior: "Notify", networks: ["bridge"],
+    },
+    autoUpdateState: { ...comparison, status: "UpdateAvailable" },
+  });
+  const deploymentPath = `/deployments/${deployment.id}`;
+  routes[deploymentPath] = routes[deploymentPath + "/_cfg"] = deployment;
+  routes[`/platforms/${platform.id}/security/workloads/Deployment/${deployment.id}`] = {
+    policy: { mode: "Disabled", protections: [], restrictLimits: false },
+  };
+  const size = page.viewportSize();
+  await page.setViewportSize({ ...size, width: 1140 });
+  await captureThemes(`deployments/edit/${deployment.id}#config`, async (capture) => {
+    const notice = page.getByText("Update available:", { exact: true }).locator("../../..");
+    await expect(notice.getByRole("link", { name: "View release" })).toBeVisible();
+    await capture("deployment-image-update", notice);
+    await notice.getByRole("button", { name: "Image details" }).click();
+    const details = page.getByRole("dialog", { name: "Image details" });
+    await expect(details.getByText("v3.8.3", { exact: true })).toBeVisible();
+    await capture("image-update-details", details);
+  });
+  await page.setViewportSize(size);
+
+  const webDigest = "sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8";
   const app = {
     ...stack, id: id(155), status: "Healthy", controlState: "Idle", stackSource: "WebEditor",
     platformId: platform.id, platformName: platform.name, platformType: platform.type,
     capabilities: { ...stack.capabilities, canApply: true },
     spec: {
       $type: "WebEditor", updateBehavior: "Notify", registryId: stack.spec.registryId,
-      composeFile: "services:\n  web:\n    image: nginx:stable-alpine", buildImageBindings: [],
+      composeFile: `services:\n  proxy:\n    image: ${image}\n  web:\n    image: nginx:alpine`, buildImageBindings: [],
     },
     stackUpdateState: {
       $type: "WebEditor",
       recreateStackOnNewImageState: {
-        autoUpdateStates: [{
-          imageName: "nginx:stable-alpine", serviceName: "web",
-          currentDigest: "sha256:" + "839c145a".repeat(8), remoteDigest: "sha256:" + "e48a729b".repeat(8),
-          updateAvailable: true, lastCheckedAt: new Date(capturedAt).toISOString(),
-        }],
+        autoUpdateStates: [
+          { ...comparison, imageName: image, serviceName: "proxy", updateAvailable: true },
+          { imageName: "nginx:alpine", serviceName: "web", currentDigest: webDigest, remoteDigest: webDigest, updateAvailable: false, lastCheckedAt },
+        ],
       },
     },
   };
@@ -93,11 +131,18 @@ export async function updates({ page, routes, stack, platform, id, capturedAt, e
   routes[`/platforms/${platform.id}/security/workloads/Stack/${app.id}`] = {
     policy: { mode: "Disabled", protections: [], restrictLimits: false },
   };
+  const catalog = routes["/stacks"];
+  routes["/stacks"] = { ...catalog, stacks: [app] };
+  await captureThemes("stacks", async (capture) => {
+    await page.getByRole("button", { name: "Update Available" }).click();
+    const details = page.getByRole("dialog", { name: "Update Available" });
+    await expect(details.getByRole("group", { name: "web" })).toContainText("Up to date");
+    await expect(details.getByText("proxy", { exact: true })).toBeVisible();
+    await capture("stack-image-update", details);
+  });
+  routes["/stacks"] = catalog;
   await captureThemes(`stacks/edit/${app.id}#config`, async (capture) => {
-    const notice = page.getByText("Image update available", { exact: true }).locator("../../..");
-    await expect(notice).toContainText("nginx:stable-alpine");
-    await capture("stack-image-update", notice);
-    const policy = page.locator("fieldset").filter({ hasText: "Choose how to handle newer registry images" });
+    const policy = page.locator("fieldset").filter({ hasText: "Choose how to handle changes to service images" });
     await policy.scrollIntoViewIfNeeded();
     await policy.getByRole("combobox").click();
     const options = page.getByRole("listbox");

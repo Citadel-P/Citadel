@@ -24,7 +24,7 @@ import {
 } from '@/api/generated/api.types';
 import { ResourceDetailHeader } from '@/components/custom/resource-detail-header';
 import { renderCitadel } from '@/test/render-citadel';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { StackFormComponents } from '.';
 import { StackGroupActions } from '../actions';
 
@@ -211,6 +211,44 @@ describe('Stack subheader', () => {
     },
   );
 
+  it('starts and stops an imported Host Stack with Execute before its first deployment', async () => {
+    const { ActionButtons } = StackFormComponents.EditForm!.Header;
+    const resource = {
+      ...stack(PlatformType.Docker),
+      platformId: 'platform',
+      stackSource: StackSource.Host,
+      imported: true,
+      hasApplied: false,
+      controlState: ResourceControlState.Idle,
+      capabilities: { canRead: true, canWrite: true, canExecute: true, canApply: false } as StackView['capabilities'],
+    };
+    const requests: unknown[] = [];
+    server.use(
+      http.post('*/api/v1/stacks/:action', async ({ params, request }) => {
+        requests.push([params.action, await request.json()]);
+        return HttpResponse.json({});
+      }),
+    );
+    const { user, rerender } = renderCitadel(
+      <ActionButtons resource={{ ...resource, status: StackReleaseStatus.Stopped }} />,
+    );
+    const button = (name: string) => screen.getByRole('button', { name });
+    expect(button('Deploy')).toBeDisabled();
+    expect(button('Stop')).toBeDisabled();
+    await user.click(button('Start'));
+    await waitFor(() => expect(requests).toEqual([['start', [resource.id]]]));
+
+    rerender(<ActionButtons resource={resource} />);
+    expect(button('Start')).toBeDisabled();
+    await user.click(button('Stop'));
+    await waitFor(() =>
+      expect(requests).toEqual([
+        ['start', [resource.id]],
+        ['stop', [resource.id]],
+      ]),
+    );
+  });
+
   it('requires Execute on every selected Stack for bulk controls', () => {
     const resource = (canExecute: boolean) => ({
       ...stack(PlatformType.Docker),
@@ -223,6 +261,56 @@ describe('Stack subheader', () => {
     rerender(<StackGroupActions.stop resources={[selections[0]]} />);
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
   });
+
+  it.each([undefined, StackGitChange.MissingConfiguration])(
+    'keeps image updates accessible alongside Git comparisons (%s)',
+    async (change) => {
+      const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+      const state = {
+        serviceName: 'proxy',
+        imageName: 'nginx:latest',
+        lastCheckedAt: '2026-09-10T12:00:00Z',
+        currentDigest: 'sha256:applied',
+        remoteDigest: 'sha256:available',
+        updateAvailable: true,
+        imageDetails: [
+          { os: 'linux', architecture: 'amd64', currentVersion: '1.8.4', availableVersion: '1.9.0', rebuilt: false },
+        ],
+      };
+      const resource: StackView = {
+        ...stack(PlatformType.Docker),
+        status: StackReleaseStatus.Healthy,
+        stackSource: StackSource.Git,
+        capabilities: { canRead: true, canApply: false } as StackView['capabilities'],
+        source: { sourceType: StackSource.Git, gitRepositoryId: 'repo', resolvedCommitSha: 'deployed' },
+        stackUpdateState: {
+          $type: 'Git',
+          recreateStackOnNewImageState: { autoUpdateStates: [state] },
+          recreateStackOnNewCommitState: {
+            currentCommitSha: 'deployed',
+            remoteCommitSha: 'available',
+            change,
+            lastCheckedAt: '',
+          },
+        },
+      };
+      const { user, rerender } = renderCitadel(<SubHeader resource={resource} />);
+      expect(screen.getByRole('button', { name: 'View changes' })).toBeVisible();
+      expect(screen.queryByText('Redeploy')).toBeNull();
+      expect(screen.queryByText('1.8.4 → 1.9.0')).toBeNull();
+      await user.click(screen.getByRole('button', { name: '1 image update' }));
+      expect(screen.getByText('1.8.4 → 1.9.0')).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Image details' }));
+      expect(screen.getByText(/Last successful check/)).toBeVisible();
+      rerender(
+        <SubHeader resource={{ ...resource, source: { ...resource.source!, resolvedCommitSha: 'available' } }} />,
+      );
+      expect(screen.getByText('proxy')).toBeVisible();
+      expect(screen.getByText('nginx:latest')).toBeVisible();
+      expect(screen.getByText('1.8.4 → 1.9.0')).toBeVisible();
+      expect(screen.queryByText(/Click Redeploy/)).toBeNull();
+    },
+  );
 
   it('compares the deployed source commit and emphasizes Redeploy for an available Git update', () => {
     const SubHeader = StackFormComponents.EditForm!.SubHeader!;

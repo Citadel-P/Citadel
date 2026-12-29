@@ -156,6 +156,7 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
         name: 'counter',
         platformId: '019f0000-0000-7000-8000-000000000011',
         stackSource: 'WebEditor',
+        stackUpdateState: { $type: 'WebEditor', recreateStackOnNewImageState: { autoUpdateStates: [] } },
         rowVersion: live.version,
         spec: {
           $type: 'WebEditor',
@@ -621,7 +622,7 @@ it('previews and restores file-only Stack edits, then discards them with the for
   const preview = JSON.parse(dialog.getByTestId('changes').textContent!);
   expect(preview.original.files).toMatchObject([{ path: 'saved.env' }]);
   expect(preview.modified.files).toMatchObject([{ path: 'saved.env' }, { path: 'app.json' }]);
-  expect(JSON.stringify(preview)).not.toMatch(/8080|composeFile|revision/);
+  expect(JSON.stringify(preview)).not.toMatch(/8080|composeFile|revision|stackUpdateState/);
   expect(JSON.stringify(preview)).not.toContain('private-sentinel');
   expect(JSON.stringify(preview)).not.toContain('draftId');
   expect(JSON.stringify(localStorage)).not.toContain('private-sentinel');

@@ -1,8 +1,10 @@
 import { SwarmServiceSummary } from './swarm-service-summary';
 import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
 import { activitiesTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
+import { ImageUpdate } from '@/components/custom/image-update';
+import { UpdateAvailableNotice } from '@/components/custom/common';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
-import { canSuggestApply } from '@/lib/workload-apply';
+import { canSuggestApply, updateActionLabel } from '@/lib/workload-apply';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
 import { DuplicateWorkloadButton } from '@/components/custom/resource-copies/duplicate-workload';
 import { ResourceCopyKind } from '@/api/generated/api.types';
@@ -20,6 +22,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import {
+  AutoUpdateStatus,
   ManagedSwarmServiceView,
   ResourceBindingScope,
   ResourceControlState,
@@ -76,6 +79,16 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
       <>
         <SwarmServiceFailureAlert resource={resource} />
         <SwarmServicePendingChangesAlert resource={resource} />
+        {!serviceReviewState(resource) &&
+          resource.spec.image?.$type === 'External' &&
+          resource.autoUpdateState?.status === AutoUpdateStatus.UpdateAvailable && (
+            <UpdateAvailableNotice
+              key={resource.autoUpdateState.remoteDigest}
+              actionLabel={updateActionLabel(resource, 'Apply')}
+              targetLabel="Service">
+              <ImageUpdate state={resource.autoUpdateState} image={resource.spec.image.imageTag} />
+            </UpdateAvailableNotice>
+          )}
       </>
     ),
     TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="SwarmService" />,

@@ -166,6 +166,12 @@ SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactori
        d.autoupdatestate_status,
        d.autoupdatestate_currentdigest, d.autoupdatestate_remotedigest,
        d.autoupdatestate_lasterror,
+       CASE WHEN d.autoupdatestate_status='UpdateAvailable' AND d.spec->'Image'->>'$type'='External' AND
+           CASE WHEN d.adoptedcontainerid IS NOT NULL THEN
+                    c.dockercontainerid=d.adoptedcontainerid AND c.dockerimageid<>'' AND c.projectionstalesince IS NULL
+                ELSE lower(split_part(d.spec->'Image'->>'ResolvedDigest','@',-1))=
+                     lower(split_part(d.autoupdatestate_currentdigest,'@',-1)) END
+           THEN d.autoupdatestate_imagedetails END AS autoupdatestate_imagedetails,
        p.status AS platform_status, p.name AS platform_name,
        CASE WHEN c.id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object('containerId',c.id,'dockerContainerId',c.dockercontainerid,'platformId',c.platformid,'nodeId',c.dockernodeid,'name',c.name,'service','','state',c.state,'available',(c.id IS NOT NULL AND c.projectionstalesince IS NULL AND (c.dockernodeid IS NULL OR EXISTS(SELECT 1 FROM swarmnoderuntimeprojectionstates ns WHERE ns.platformid=c.platformid AND ns.dockernodeid=c.dockernodeid AND NOT ns.isstale))),'stopRequestedAt',c.healthstoprequestedat,'observation',c.health)) END health_members,
        c.id AS container_id, c.dockercontainerid, c.dockerimageid,

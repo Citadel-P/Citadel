@@ -49,7 +49,7 @@ pub(super) async fn finish(
     let stacks = if selection.is_some_and(|s| s.stack_ids.is_empty()) {
         vec![]
     } else {
-        sqlx::query("SELECT s.id,s.name,s.controltriggeredby,r.id releaseid,r.status,r.platformid FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.containeroperationid=$1 AND ($2::uuid[] IS NULL OR s.id=ANY($2)) ORDER BY s.id FOR NO KEY UPDATE OF s,r")
+        sqlx::query("SELECT s.id,s.name,s.controltriggeredby,r.id releaseid,r.status,r.platformid,s.importreference IS NOT NULL AS imported FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid WHERE s.containeroperationid=$1 AND ($2::uuid[] IS NULL OR s.id=ANY($2)) ORDER BY s.id FOR NO KEY UPDATE OF s,r")
             .bind(claim).bind(selection.map(|s| &s.stack_ids)).fetch_all(&mut *tx).await.map_err(storage)?
     };
     let deployment_ids: Vec<Uuid> = deployments.iter().map(|r| r.get("id")).collect();
@@ -146,7 +146,7 @@ pub(super) async fn finish(
             .filter(|c| c.get::<Option<Uuid>, _>("stackid") == Some(id))
             .collect();
         let states: Vec<&str> = members.iter().map(|c| c.get("state")).collect();
-        let next = status::stack_status(&states);
+        let next = status::stack_status(&states, row.get("imported"));
         if row
             .try_get::<&str, _>("status")
             .map_err(storage)?
@@ -168,7 +168,7 @@ pub(super) async fn finish(
                 StackReleaseStatus::Healthy => c.get::<&str, _>("state") == "running",
                 StackReleaseStatus::Paused => c.get::<&str, _>("state") == "paused",
                 StackReleaseStatus::Stopped => {
-                    matches!(c.get::<&str, _>("state"), "exited" | "stopped")
+                    matches!(c.get::<&str, _>("state"), "created" | "exited" | "stopped")
                 }
                 _ => false,
             })

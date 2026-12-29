@@ -101,11 +101,12 @@ impl DeploymentService {
             let _permit = permit;
             let mut claim = service.store.begin_update_check(actor, administrator, &snapshot).await?;
             service.notifier.changed(snapshot.id, "updated");
-            let scan = tokio::select! {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+            let mut scan = tokio::select! {
                 biased;
                 () = cancel.cancelled() => Err(DeploymentError::Cancelled),
                 () = service.shutdown.cancelled() => Err(DeploymentError::Cancelled),
-                result = tokio::time::timeout(Duration::from_secs(45), async {
+                result = tokio::time::timeout_at(deadline, async {
                     let observation = match cached_digest {
                         Some(digest) => digest,
                         None => service.runtime.remote_image_digest(snapshot.platform_id, registry, &reference, &cancel).await?,
@@ -116,8 +117,11 @@ impl DeploymentService {
                         Some(digest) => digest.clone(),
                         None => service.runtime.adopted_image_digest(&snapshot, &observation, &cancel).await?,
                     };
-                    let changed = !citadel_primitives::image_digests_equal(&baseline, remote)
-                        && service.runtime.image_content_changed(&snapshot, &baseline, &observation, &cancel).await?;
+                    let changed = if citadel_primitives::image_digests_equal(&baseline, remote) {
+                        Default::default()
+                    } else {
+                        service.runtime.compare_image_content(&snapshot, &baseline, &observation, deadline, &cancel).await?
+                    };
                     Ok((observation, changed, baseline))
                 }) => result.unwrap_or_else(|_| Err(DeploymentError::Runtime("Registry update check timed out.".into()))),
             };
@@ -129,10 +133,11 @@ impl DeploymentService {
             };
             // A registry outage does not invalidate a previously verified local image.
             let previous = snapshot.auto_update_state.as_ref().filter(|_| !identity_conflict);
-            let update = match &scan {
-                Ok((observation, changed, baseline)) => Some(AutoUpdateState::compared_content(baseline, &observation.digest, *changed, observation.checked_at)),
+            let update = match &mut scan {
+                Ok((observation, changed, baseline)) => Some(AutoUpdateState::from_comparison(baseline, observation, changed)),
                 Err(DeploymentError::Cancelled) => None,
                 Err(_) => Some(AutoUpdateState {
+                    image_details: Vec::new(),
                     last_checked_at: Utc::now(), status: AutoUpdateStatus::Failed,
                     current_digest: current.or_else(|| previous.and_then(|state| state.current_digest.clone())),
                     remote_digest: previous.and_then(|state| state.remote_digest.clone()),

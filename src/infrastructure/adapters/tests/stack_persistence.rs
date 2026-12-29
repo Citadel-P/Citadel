@@ -4300,6 +4300,18 @@ async fn host_apply_rollback_membership_and_offline_detach() {
     assert!(matches!(&desired.spec,Some(StackSpec::Host{host,..}) if host.profiles==["preview"]));
     assert!(desired.has_pending_desired_changes);
     select(vec![]).await;
+    let pending: citadel_stacks::StackUpdateState = serde_json::from_value(json!({
+        "$type":"WebEditor", "recreateStackOnNewImageState":{"autoUpdateStates":[{
+            "serviceName":"web","imageName":"web:latest","lastCheckedAt":chrono::Utc::now(),
+            "currentDigest":"sha256:old","remoteDigest":"sha256:new","updateAvailable":true,
+            "imageDetails":[{"os":"linux","architecture":"amd64","rebuilt":false,"availableVersion":"2.0"}]
+        }]}
+    })).unwrap();
+    let current = store.get_authorized(actor, true, id).await.unwrap();
+    store
+        .save_update_check(actor, true, &current, &pending.clone().into(), None)
+        .await
+        .unwrap();
     let observed = store.get_authorized(actor, true, id).await.unwrap();
     store
         .record_host_check(id, observed.row_version, None, vec![])
@@ -4365,11 +4377,35 @@ async fn host_apply_rollback_membership_and_offline_detach() {
             .await
             .is_err()
     );
+    assert_eq!(
+        store
+            .get_authorized(actor, true, id)
+            .await
+            .unwrap()
+            .stack_update_state,
+        pending
+    );
     store
         .refresh_host_members(actor, true, id, observed.row_version, membership.clone())
         .await
         .unwrap();
     assert!(!needs_review().await);
+    let mut expected = pending;
+    let citadel_stacks::StackUpdateState::WebEditor {
+        recreate_stack_on_new_image_state: images,
+    } = &mut expected
+    else {
+        unreachable!()
+    };
+    images.auto_update_states[0].image_details.clear();
+    assert_eq!(
+        store
+            .get_authorized(actor, true, id)
+            .await
+            .unwrap()
+            .stack_update_state,
+        expected
+    );
     assert!(matches!(
         store.claim_apply(actor, true, id, None, None).await,
         Err(citadel_stacks::StackError::Validation(_))

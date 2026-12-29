@@ -7,7 +7,6 @@ import { ActivitiesTable } from './table';
 import { ActivityEventType, ActivityResourceType, LookupResourceType } from '@/api/generated/api.types';
 import { ActivityFiltersState, useActivityQuery } from '@/lib/atoms';
 import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } from '@/components/custom/common';
-import TaskSheet from '@/components/custom/task-sheet';
 import { Link } from 'react-router';
 import { CitadelIcons } from '@/lib/icons';
 import { formatActivityEvent, humanizeResourceLabel } from '@/lib/utils';
@@ -234,7 +233,6 @@ export function ActivitiesTab({
         <span>Show All</span>
         <MoveUpRight className="h-3.5 w-3.5" />
       </Link>
-      <TaskSheet type={'Activity'} />
     </div>
   );
 }

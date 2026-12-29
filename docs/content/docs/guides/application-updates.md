@@ -11,14 +11,59 @@ follow [Upgrade and rollback](/operations/upgrade-and-rollback).
 | Source | Check and apply path |
 | --- | --- |
 | Deployment with an external image tag | **Check for updates**, review the result, then **Redeploy**. |
-| Web Editor Stack | **Check for updates** compares supported service image tags; deploy the Stack to apply the intended change. |
-| Git Stack | **Check for updates** looks for a relevant newer commit; review source and deploy. |
+| Web Editor or Host files Stack | **Check for updates** compares eligible service image tags. Review the files before deploying. |
+| Git Stack | Review relevant commits and any eligible image changes for deployed services with a configured Registry. |
 | Managed Swarm Service with an external tag | **Check for updates**, then **Apply**; Scale and Restart Tasks retain the applied image. |
 | Citadel Build output | Run the Build, review its artifact, then deploy the consuming resource. Registry tag checks do not replace this workflow. |
 
 Manual checks remain available with periodic updates disabled. They record update
 state without deploying. **Updates available** filters on the Deployment and
 Stack lists show detected changes, excluding unknown and failed checks.
+
+## Read an image update
+
+Citadel follows the tag you configured. In this example, the Deployment
+runs Traefik **v3.8.0** and the same `traefik:3.8` tag now points to
+**v3.8.3**. Select **View release** to read the publisher's notes before
+you redeploy.
+
+![Deployment banner showing the update from v3.8.0 to v3.8.3 with View release and Image details](../../../public/screenshots/deployment-image-update.png)
+![Deployment banner showing the update from v3.8.0 to v3.8.3 with View release and Image details](../../../public/screenshots/deployment-image-update-dark.png)
+
+Hover over, focus or tap **Image details** to compare **Running** and
+**Available** for the target platform. Select **Full digests** to expand
+the shortened values. The copy buttons always copy the full digest.
+A Swarm Service can have different versions on different architectures.
+
+![Traefik image details comparing running and available versions and digests on linux/amd64](../../../public/screenshots/image-update-details.png)
+![Traefik image details comparing running and available versions and digests on linux/amd64](../../../public/screenshots/image-update-details-dark.png)
+
+### Check individual Stack services
+
+In the Deployments and Stacks tables, open **Update Available** in the
+**Update status** column. The Stacks table shows changed services first.
+Here, only `proxy` has an update. The `web` service is **Up to date**.
+If more than four images changed, select **View all image updates** to
+see the rest.
+
+![Stack update card showing a Traefik update for proxy and nginx:alpine up to date for web](../../../public/screenshots/stack-image-update.png)
+![Stack update card showing a Traefik update for proxy and nginx:alpine up to date for web](../../../public/screenshots/stack-image-update-dark.png)
+
+### How Citadel identifies versions and releases
+
+Versions come from the image publisher's metadata. A packaging suffix such as
+`-ls11` can change even when the application stays the same. **Unknown** means
+Citadel couldn't identify that build reliably. **Image rebuilt** means the
+publisher reported the same version, source and revision, but the filesystem
+layers changed. An update can also point to an older version.
+
+For anonymous checks on recognized public registries, Core can ask GitHub for
+the release matching the published repository and version. Select the repository
+and tag in the card or **View release** in the banner to open it. The release
+may describe the packaged image or the application.
+If the release can't be verified or has no notes, Citadel omits the link.
+Missing versions or release links never block an update. Opening the card uses
+the saved result and sends no new requests to the registry or GitHub.
 
 ## Review and apply
 
@@ -42,13 +87,6 @@ Use [Git update and recovery instructions](/resources/stacks/git#review-and-depl
 or the [Build-to-deployment workflow](/resources/builds#deploy-the-image)
 for those sources. To change a fixed image version, edit its tag explicitly;
 digest-pinned images do not follow a moving tag.
-
-In this Web Editor Stack, the `web` service still uses `nginx:stable-alpine`.
-The digest on the left identifies the applied image. The digest on the right
-identifies the newer image published under the same tag.
-
-![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](../../../public/screenshots/stack-image-update.png)
-![Image update available for the web service with the applied and registry digests for nginx:stable-alpine](../../../public/screenshots/stack-image-update-dark.png)
 
 Pulling an image downloads it to the host. Workload checks still compare against
 what each workload has applied, so its update remains available until it is deployed
@@ -78,7 +116,7 @@ Automatic operations require the capabilities described in each resource guide.
 An accepted webhook or successful Build is not proof that the application is ready.
 
 In a Standalone Web Editor Stack, **Auto Deploy Services** redeploys only the
-services with newer images. **Auto Deploy Stack** redeploys the whole Stack.
+services with changed images. **Auto Deploy Stack** redeploys the whole Stack.
 Swarm Stacks always apply the full Stack using Swarm’s rollout settings.
 
 ![Auto Update menu with Notify Only selected and the two automatic deployment options marked Team](../../../public/screenshots/stack-update-policy.png)
@@ -88,7 +126,7 @@ See [Stack update behavior](/resources/stacks/web-editor#update-behavior).
 
 ## Handle drift separately
 
-Drift means runtime state differs from the Stack's desired state. A newer image
+Drift means runtime state differs from the Stack's desired state. A changed image
 or Git commit is an update, even when the existing runtime has no drift.
 
 For a Docker Standalone Stack, inspect its drift report before selecting

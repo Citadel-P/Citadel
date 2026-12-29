@@ -37,7 +37,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
 import { resourceTabBarClassName, resourceTabCardContentClassName } from '@/components/custom/resource-tabs';
 import { DeploymentInspect } from '@/features/docker-resources/containers/container-info/container-inspect';
-import { formatId, normalizeDockerId } from '@/lib/utils';
+import { normalizeDockerId } from '@/lib/utils';
 import { DeploymentContainerInfoTable } from '@/features/docker-resources/containers/container-info/container-info-table';
 import { useContainerInfoGroup } from '@/features/docker-resources/containers/hooks/useContainerInfoGroup';
 import { DeploymentExec } from '@/features/docker-resources/containers/container-info/container-exec';
@@ -46,6 +46,8 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { DeploymentLogs } from '@/features/docker-resources/containers/container-info/container-logs';
 import { hasCapability } from '@/lib/resource-capabilities';
+import { updateActionLabel } from '@/lib/workload-apply';
+import { ImageUpdate } from '@/components/custom/image-update';
 import { UpdateAvailableNotice } from '@/components/custom/common';
 import { useState } from 'react';
 import { useRead } from '@/lib/hooks';
@@ -203,22 +205,15 @@ const DeploymentUpdateNotice = ({ deployment }: { deployment: DeploymentView }) 
       </AlertMessage>
     );
   }
-  if (
-    deployment.spec?.updateBehavior === UpdateBehavior.Disabled ||
-    deployment.autoUpdateState?.status !== AutoUpdateStatus.UpdateAvailable
-  ) {
-    return null;
-  }
-
+  const state = deployment.autoUpdateState;
+  if (state?.status !== AutoUpdateStatus.UpdateAvailable) return null;
   return (
     <UpdateAvailableNotice
-      actionLabel="Redeploy"
-      targetLabel="deployment"
-      currentLabel={formatId(deployment.autoUpdateState.currentDigest ?? undefined)}
-      nextLabel={formatId(deployment.autoUpdateState.remoteDigest ?? undefined)}
-      currentTitle={deployment.autoUpdateState.currentDigest ?? deployment.name}
-      nextTitle={deployment.autoUpdateState.remoteDigest ?? deployment.name}
-    />
+      key={state.remoteDigest}
+      actionLabel={updateActionLabel(deployment, 'Redeploy')}
+      targetLabel="deployment">
+      <ImageUpdate state={state} image={image?.$type === 'External' ? image.imageTag : deployment.imageName} />
+    </UpdateAvailableNotice>
   );
 };
 

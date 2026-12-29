@@ -26,6 +26,43 @@ Duplication starts from configuration. Treat copying storage as a separate
 [resource copy](../../src/features/resource-copies/src/service.rs) with its
 own target validation, permissions and [restore rules](backups.md).
 
+## Image update evidence
+
+Manual and scheduled checks compare the applied or verified runtime digest
+with the observed tag on each workload target. The selected config digest
+decides whether that target changed. Keep the two immutable observations
+together even when a pull or a subsequent tag change occurs during the scan.
+Other architectures and attestations cannot trigger an update.
+
+For imported Compose projects and interpolated image names, Docker may list
+only an image ID after a tag moves. Verify project membership first, then
+inspect only containers missing a required reference on that same connection.
+Use the original `Config.Image` only when the container and image IDs match
+inventory and replicas agree on the reference. An inconclusive check must
+preserve the previous observation.
+
+After all mandatory comparisons succeed, one optional pass across the workload
+can fill in missing OCI labels and public GitHub release links. It processes up
+to two target pairs at a time for at most five seconds. Reserve two seconds
+before the check deadline or the oldest cached tag expires, whichever comes
+first. Lookups reuse the registry scope and credential
+revision. Config reads use the selected digest through the existing
+[Agent transport](../agent-protocol.md) or local Docker connector.
+Core only queries GitHub for anonymous public checks. Use an exact tag or a
+single leading `v` alternative after a 404. Verify a supplied source revision
+against the tag commit, including when another record identifies that same
+release with a leading `v` or a `.git` repository suffix. Conflicting revisions
+for one repository leave the version unknown. Concurrent lookups share
+transient failures, and a later check can retry. Never persist release bodies
+or raw image metadata.
+
+Store changed targets with the parent observation in the same guarded write.
+Dropping display data must leave timestamps, notifications, automatic actions
+and Apply inputs unchanged. Reads project the saved data without provider I/O.
+The [registry tests](../../src/infrastructure/adapters/src/connectors/registries/)
+cover immutable comparison and optional lookups. The workload and dashboard
+HTTP suites cover authorized projections and stale or cleared results.
+
 ## Stack command ownership
 
 Core admits state changes, deletion and manual drift repair through the
@@ -120,7 +157,11 @@ boundaries in the [Host HTTP tests](../../src/server/tests/stacks_http/host.rs).
 ## Compose import status
 
 Initialize the Stack status from the locked container rows used to verify
-the import. Use the same state rules as inventory reconciliation. A complete
+the import. Use the same state rules as inventory reconciliation. For an idle
+Compose import, count never-started Docker containers (`created`) as stopped.
+A mix of running and never-started containers is **Degraded**. Restarting or
+removing containers still indicate **Pending**. Preserve active operations
+and failed deployment results while containers are starting. A complete
 inventory sweep also reconciles imports still marked Created while preserving
 unattached drafts. On a Swarm manager, imported Compose containers remain
 the source of status until conversion to native services.

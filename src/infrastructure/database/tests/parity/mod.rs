@@ -10,6 +10,7 @@ mod coarse_history;
 mod container_io;
 mod dashboards;
 mod health_retention;
+mod image_update_details;
 mod instance_settings;
 mod job_history;
 mod job_history_indexes;

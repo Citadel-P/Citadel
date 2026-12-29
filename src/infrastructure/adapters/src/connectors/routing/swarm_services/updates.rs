@@ -4,12 +4,16 @@ use citadel_primitives::auto_update::{ImageDigestObservation, ImageUpdateScopes}
 use citadel_swarm_services::ServiceImageDigestPort;
 
 impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
-    fn content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         service: &'a citadel_swarm_services::SwarmService,
         remote: &'a ImageDigestObservation,
+        deadline: tokio::time::Instant,
         cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, SwarmServiceError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, SwarmServiceError>,
+    > {
         Box::pin(async move {
             let (registry, reference) = citadel_swarm_services::checkable_image(service)?;
             let id = service.docker_service_id.as_deref().ok_or_else(|| {
@@ -43,7 +47,7 @@ impl ServiceImageDigestPort for SwarmServiceRuntimeRouter {
                 revision: &remote.revision,
             };
             adapter
-                .workload_content_changed(&check, &targets, cancel)
+                .compare_and_describe(&check, &targets, remote.checked_at, deadline, cancel)
                 .await
                 .map_err(update_check_error)
         })

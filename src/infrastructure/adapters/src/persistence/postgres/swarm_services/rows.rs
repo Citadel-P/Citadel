@@ -157,10 +157,21 @@ pub(super) fn map_service(
                     current_digest: None,
                     remote_digest: None,
                     last_error: None,
+                    image_details: Vec::new(),
                 }
             } else {
                 AutoUpdateState {
                     last_checked_at: last_checked,
+                    image_details: if digest.is_some() && checked_digest.is_some() {
+                        row.try_get::<Option<sqlx::types::Json<Vec<_>>>, _>(
+                            "autoupdatestate_imagedetails",
+                        )
+                        .map_err(storage)?
+                        .map(|details| details.0)
+                        .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
                     status: row
                         .try_get::<&str, _>("autoupdatestate_status")
                         .map_err(storage)?

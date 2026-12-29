@@ -64,7 +64,7 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
         (
             "image_service.proto",
             include_str!("../proto/image_service.proto"),
-            "52e00bd9b28b9eab99dc01a922ff2f05f88cc66322595fd7f2389558fa42ca9a",
+            "888a4968b179f6176f4ad39c5c0baccb42665b64ee983f96d1af1167332849fc",
         ),
         (
             "network_service.proto",
@@ -457,8 +457,8 @@ fn container_metadata_and_capture_time_are_additive_wire_fields() {
 #[test]
 fn image_comparison_fields_are_additive_and_old_peers_preserve_unknown_metadata() {
     use citadel_contracts::citadel::images::v1::{
-        DistributionInspectRequest, DistributionInspectResponse, InspectImageResponse,
-        OciDescriptorResponse, OciPlatformResponse,
+        DistributionInspectRequest, DistributionInspectResponse, ImageMetadata,
+        ImageMetadataRecord, InspectImageResponse, OciDescriptorResponse, OciPlatformResponse,
     };
     use prost::Message;
 
@@ -471,6 +471,7 @@ fn image_comparison_fields_are_additive_and_old_peers_preserve_unknown_metadata(
     let old_response = DistributionInspectResponse::decode(&[][..]).unwrap();
     assert!(old_response.config_digest.is_empty());
     assert!(old_response.manifest_digest.is_empty());
+    assert!(old_response.metadata.is_none());
     assert!(
         InspectImageResponse::decode(&[][..])
             .unwrap()
@@ -495,6 +496,17 @@ fn image_comparison_fields_are_additive_and_old_peers_preserve_unknown_metadata(
         ..Default::default()
     };
     assert_eq!(metadata.encode_to_vec(), [0x1a, 1, b'c', 0x22, 1, b'm']); // fields 3 and 4
+    let version = DistributionInspectResponse {
+        metadata: Some(ImageMetadata {
+            labels: Some(ImageMetadataRecord {
+                version: "2".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_eq!(version.encode_to_vec(), [0x2a, 5, 0x0a, 3, 0x0a, 1, b'2']); // field 5
     let platform = OciPlatformResponse {
         variant: "v".into(),
         ..Default::default()
@@ -514,6 +526,7 @@ fn image_comparison_fields_are_additive_and_old_peers_preserve_unknown_metadata(
         platforms: Vec<OciPlatformResponse>,
     }
     let response = DistributionInspectResponse {
+        metadata: version.metadata,
         descriptor: Some(OciDescriptorResponse {
             digest: "top-level-digest".into(),
             ..Default::default()

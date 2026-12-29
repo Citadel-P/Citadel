@@ -160,16 +160,17 @@ impl PostgresSwarmServiceRepository {
             let spec = seal_spec(self.protector.as_deref(), input.spec.to_storage_value()?)
                 .map_err(storage)?;
             let desired = input.spec.desired_hash();
-            let reset_tracking =
-                adoption::is_adopted(&old_row)? && old_snapshot.spec["Image"] != spec["Image"];
+            let image_changed = old_snapshot.spec["Image"] != spec["Image"];
+            let reset_tracking = adoption::is_adopted(&old_row)? && image_changed;
             let changed=sqlx::query("UPDATE swarmservices SET spec=$3,desiredspechash=$4,synchronizationstate=CASE WHEN lastapplieddesiredspechash=$4 THEN 'InSync' ELSE 'DesiredChangesPending' END,rowversion=rowversion+1,updatedat=$5,
                 autoupdatestate_lastcheckedat=CASE WHEN $6 THEN '-infinity' ELSE autoupdatestate_lastcheckedat END,
                 autoupdatestate_status=CASE WHEN $6 THEN 'Unknown' ELSE autoupdatestate_status END,
                 autoupdatestate_currentdigest=CASE WHEN $6 THEN NULL ELSE autoupdatestate_currentdigest END,
                 autoupdatestate_remotedigest=CASE WHEN $6 THEN NULL ELSE autoupdatestate_remotedigest END,
+                autoupdatestate_imagedetails=CASE WHEN $7 THEN NULL ELSE autoupdatestate_imagedetails END,
                 autoupdatestate_lasterror=CASE WHEN $6 THEN NULL ELSE autoupdatestate_lasterror END
                 WHERE id=$1 AND rowversion=$2 AND controlstate='Idle'")
-                .bind(id).bind(input.row_version).bind(spec).bind(desired).bind(Utc::now()).bind(reset_tracking).execute(&mut *tx).await.map_err(database_error)?.rows_affected();
+                .bind(id).bind(input.row_version).bind(spec).bind(desired).bind(Utc::now()).bind(reset_tracking).bind(image_changed).execute(&mut *tx).await.map_err(database_error)?.rows_affected();
             if changed != 1 {
                 return Err(SwarmServiceError::Conflict(
                     "The Service was changed by another operation.".to_owned(),

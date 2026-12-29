@@ -1,6 +1,7 @@
 //! Share image inventory only within one scheduled page, keyed by resolved daemon binding.
 use super::{DockerClient, PlatformTarget, StackError, update_scanner::runtime_failure};
 use crate::connectors::agent::execution::AgentExecutionClient;
+use crate::connectors::containers::inspection::verified_image_reference;
 use crate::connectors::containers::ownership::{Owner, owner};
 use crate::persistence::postgres::stacks::runtime_inventory::ProjectEvidence;
 use citadel_platforms::{ConnectorKind, RuntimeContainerSummary};
@@ -88,9 +89,58 @@ struct Member {
 }
 
 #[derive(Default)]
-pub(super) struct RuntimeImages {
+pub(super) struct RuntimeImages<'a> {
     pub references: BTreeMap<String, String>,
     pub ids: BTreeMap<String, BTreeSet<String>>,
+    unresolved: Vec<(&'a str, &'a Member)>,
+}
+
+impl<'a> RuntimeImages<'a> {
+    fn record_reference(&mut self, service: &str, reference: &str) -> Result<(), StackError> {
+        let current = self.references.entry(service.to_owned()).or_default();
+        if current.is_empty() {
+            current.push_str(reference);
+        } else if current != reference {
+            // Never choose a tag from one replica of a mixed rollout.
+            return Err(StackError::Conflict("The Stack has replicas with different image references. Finish the rollout before checking images.".into()));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn resolve_missing<F>(
+        &mut self,
+        spec: &citadel_stacks::StackSpec,
+        files: &[String],
+        imported: bool,
+        inspect: impl Fn(&'a str) -> F,
+    ) -> Result<(), StackError>
+    where
+        F: Future<Output = Result<serde_json::Value, StackError>> + Send,
+    {
+        if self.unresolved.is_empty() {
+            return Ok(());
+        }
+        let needed =
+            citadel_stacks::ManualStackImageCheck::runtime_services(spec, files, imported)?;
+        for (id, member) in std::mem::take(&mut self.unresolved) {
+            if !needed.contains(&member.service) {
+                continue;
+            }
+            if id.is_empty() || member.image_id.is_empty() {
+                return Err(changed_members());
+            }
+            let inspection = inspect(id).await?;
+            let reference = verified_image_reference(&inspection, id, &member.image_id)
+                .ok_or_else(|| {
+                    StackError::Conflict(format!(
+                        "Docker could not confirm the image reference for service '{}'.",
+                        member.service
+                    ))
+                })?;
+            self.record_reference(&member.service, reference)?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn changed_members() -> StackError {
@@ -108,7 +158,7 @@ impl StackImageInventory {
         stack: Uuid,
         project: &str,
         evidence: Option<&ProjectEvidence>,
-    ) -> Result<RuntimeImages, StackError> {
+    ) -> Result<RuntimeImages<'_>, StackError> {
         let members = self.projects.get(project);
         let expected = evidence.map(|e| e.containers.iter().collect::<BTreeSet<_>>());
         if let Some(expected) = &expected
@@ -129,13 +179,17 @@ impl StackImageInventory {
             } else if member.owner != Ok(Some(Owner::Stack(stack))) {
                 continue;
             }
-            let image = images
-                .references
-                .entry(member.service.clone())
-                .or_insert_with(|| member.image.clone());
-            if image != &member.image {
-                // Never choose a tag from one replica of a mixed rollout.
-                return Err(StackError::Conflict("The Stack has replicas with different image references. Finish the rollout before checking images.".into()));
+            // Docker's list can report just the image ID after its tag moves.
+            // Defer inspection until ownership of the entire project is verified.
+            let image = member.image.trim();
+            if image == member.image_id
+                || (image.len() >= 12 && image.bytes().all(|c| c.is_ascii_hexdigit()))
+                || citadel_platforms::image_reference::repository(image).is_none()
+            {
+                images.unresolved.push((id, member));
+                images.references.entry(member.service.clone()).or_default();
+            } else {
+                images.record_reference(&member.service, image)?;
             }
             images
                 .ids
@@ -287,6 +341,7 @@ impl StackImageInventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     fn container(id: &str, former: Option<Uuid>) -> RuntimeContainerSummary {
         let mut labels = BTreeMap::from([
             ("com.docker.compose.service".into(), "web".into()),
@@ -315,7 +370,9 @@ mod tests {
                 ..Default::default()
             };
             let verified = |inventory: &StackImageInventory| {
-                inventory.verified_images(stack, "demo", Some(&evidence))
+                inventory
+                    .verified_images(stack, "demo", Some(&evidence))
+                    .map(|_| ())
             };
             let mut inventory = StackImageInventory::default();
             assert!(verified(&inventory).is_err());
@@ -331,7 +388,9 @@ mod tests {
             inventory.insert(protected);
             assert!(verified(&inventory).is_err());
             inventory.insert(container("one", former_owner));
-            let verified = verified(&inventory).unwrap();
+            let verified = inventory
+                .verified_images(stack, "demo", Some(&evidence))
+                .unwrap();
             assert_eq!(verified.references["web"], "nginx:stable");
             assert_eq!(verified.ids["web"], BTreeSet::from(["sha256:one".into()]));
         }
@@ -353,6 +412,81 @@ mod tests {
                 .verified_images(Uuid::now_v7(), "demo", Some(&evidence))
                 .is_err()
         );
+    }
+
+    fn host_spec() -> citadel_stacks::StackSpec {
+        serde_json::from_value(json!({
+            "$type": "Host", "host": {"directory": "/srv/demo", "composePaths": ["compose.yaml"]},
+            "registryId": Uuid::now_v7(), "projectName": "demo"
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn imported_stack_recovers_the_original_tag_only_for_id_only_members() {
+        let mut inventory = StackImageInventory::default();
+        let mut proxy = container("proxy-id", None);
+        proxy
+            .labels
+            .insert("com.docker.compose.service".into(), "proxy".into());
+        proxy.image_id = format!("sha256:{}", "a".repeat(64));
+        proxy.image = proxy.image_id.clone();
+        let image_id = proxy.image_id.clone();
+        inventory.insert(proxy);
+        inventory.insert(container("web-id", None));
+        let mut pinned = container("pinned-id", None);
+        pinned
+            .labels
+            .insert("com.docker.compose.service".into(), "pinned".into());
+        pinned.image = pinned.image_id.clone();
+        inventory.insert(pinned);
+        let evidence = ProjectEvidence {
+            host: true,
+            containers: vec!["proxy-id".into(), "web-id".into(), "pinned-id".into()],
+            ..Default::default()
+        };
+        let mut images = inventory
+            .verified_images(Uuid::now_v7(), "demo", Some(&evidence))
+            .unwrap();
+        let files = ["services:\n  proxy:\n    image: traefik:latest\n  web:\n    image: nginx:stable\n  pinned:\n    image: busybox@sha256:abc".to_owned()];
+        images
+            .resolve_missing(&host_spec(), &files, true, async |id| {
+                assert_eq!(id, "proxy-id");
+                Ok(json!({"id": id, "image": image_id, "config": {"image": "traefik:v3.8"}}))
+            })
+            .await
+            .unwrap();
+        assert_eq!(images.references["proxy"], "traefik:v3.8");
+        assert_eq!(images.ids["proxy"], BTreeSet::from([image_id]));
+        assert_eq!(images.references["web"], "nginx:stable");
+    }
+
+    #[tokio::test]
+    async fn interpolated_replicas_must_confirm_the_same_tag_and_identity() {
+        let stack = Uuid::now_v7();
+        let mut inventory = StackImageInventory::default();
+        inventory.insert(container("one", Some(stack)));
+        let mut second = container("two", Some(stack));
+        second.image = "00c9734983e7".into();
+        inventory.insert(second);
+        let files = ["services:\n  web:\n    image: nginx:${TAG}".to_owned()];
+        for (id, image, tag, valid) in [
+            ("two", "sha256:one", "nginx:stable", true),
+            ("other", "sha256:one", "nginx:stable", false),
+            ("two", "sha256:other", "nginx:stable", false),
+            ("two", "sha256:one", "nginx:alpine", false),
+            ("two", "sha256:one", "sha256:one", false),
+            ("two", "sha256:one", "", false),
+        ] {
+            let mut images = inventory.verified_images(stack, "demo", None).unwrap();
+            let result = images
+                .resolve_missing(&host_spec(), &files, false, async |requested| {
+                    assert_eq!(requested, "two");
+                    Ok(json!({"Id": id, "Image": image, "Config": {"Image": tag}}))
+                })
+                .await;
+            assert_eq!(result.is_ok(), valid, "{id} {image} {tag}");
+        }
     }
 
     #[tokio::test]

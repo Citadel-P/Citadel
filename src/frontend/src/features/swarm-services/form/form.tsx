@@ -114,8 +114,11 @@ function schedulingFields(mode: SchedulingMode | undefined, locked: boolean) {
 }
 
 const updateBehaviors = {
-  Disabled: { label: 'Disabled', description: 'Do not check this image for updates.' },
-  Notify: { label: 'Notify only', description: 'Report when a newer image digest is available.' },
+  Disabled: {
+    label: 'Disabled',
+    description: 'Do not check for updates automatically. Manual checks remain available.',
+  },
+  Notify: { label: 'Notify only', description: 'Report when the image changes for this tag.' },
   AutoDeploy: { label: 'Auto deploy', description: 'Apply an available image update automatically.' },
 };
 
@@ -702,7 +705,7 @@ export const SwarmServiceForm = ({
                 ? 'Configure auto update after creating the copy.'
                 : beforeFirstApply
                   ? 'Notifications need a matching Docker tag and digest. Apply once to enable automatic deployments.'
-                  : 'Choose how to handle newer registry images.',
+                  : 'Choose how to handle changes to the configured image tag.',
             render: (value, set) => (
               <ItemSelector
                 value={value}

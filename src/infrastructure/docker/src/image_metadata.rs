@@ -2,7 +2,9 @@
 use base64::Engine;
 use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind,
-    image_updates::{ImagePlatform, RegistryImageObservation, reference_host},
+    image_updates::{
+        ImageMetadata, ImageMetadataRecord, ImagePlatform, RegistryImageObservation, reference_host,
+    },
 };
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -53,13 +55,44 @@ fn valid_digest(digest: &str) -> bool {
         .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 fn hash(bytes: &[u8]) -> String {
+    digest_string(&Sha256::digest(bytes))
+}
+fn digest_string(bytes: &[u8]) -> String {
     format!(
         "sha256:{}",
-        Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     )
+}
+
+fn metadata_record(values: &Value) -> Option<ImageMetadataRecord> {
+    let field = |key| match values.get(key) {
+        Some(value) => value.as_str(),
+        None => Some(""),
+    };
+    ImageMetadataRecord::bounded(
+        field("org.opencontainers.image.version")?,
+        field("org.opencontainers.image.source")?,
+        field("org.opencontainers.image.revision")?,
+    )
+}
+
+// Compare the ordered, fixed-width layer identities without retaining layer
+// lists or fetching a layer. Incomplete evidence must not imply a rebuild.
+fn rootfs_digest(config: &Value) -> Option<String> {
+    let rootfs = &config["rootfs"];
+    let ids = rootfs["diff_ids"].as_array()?;
+    if rootfs["type"] != "layers" || ids.is_empty() || ids.len() > 1024 {
+        return None;
+    }
+    let mut digest = Sha256::new();
+    for id in ids {
+        let value = id.as_str()?;
+        if !valid_digest(value) || value.bytes().any(|b| b.is_ascii_uppercase()) {
+            return None;
+        }
+        digest.update(value.as_bytes());
+    }
+    Some(digest_string(&digest.finalize()))
 }
 
 impl crate::client::DockerClient {
@@ -81,11 +114,14 @@ impl crate::client::DockerClient {
             .map_err(|_| failed())
     }
 
+    /// Local enrichment can reuse a verified observation for the same
+    /// repository and platform. Agents revalidate the pinned manifest.
     pub async fn inspect_image_metadata(
         &self,
         reference: &str,
         auth: Option<&str>,
         target: &ImagePlatform,
+        verified: Option<&RegistryImageObservation>,
         cancel: &CancellationToken,
     ) -> Result<RegistryImageObservation, RuntimeCapabilityError> {
         let client = self.registry_metadata_client()?;
@@ -96,7 +132,7 @@ impl crate::client::DockerClient {
             &host
         };
         let base = url::Url::parse(&format!("https://{endpoint}/")).map_err(|_| failed())?;
-        inspect_with_client(client, base, reference, auth, target, cancel).await
+        inspect_with_client(client, base, reference, auth, target, verified, cancel).await
     }
 }
 async fn inspect_with_client(
@@ -105,6 +141,7 @@ async fn inspect_with_client(
     reference: &str,
     auth: Option<&str>,
     target: &ImagePlatform,
+    verified: Option<&RegistryImageObservation>,
     cancel: &CancellationToken,
 ) -> Result<RegistryImageObservation, RuntimeCapabilityError> {
     let operation = async {
@@ -171,11 +208,23 @@ async fn inspect_with_client(
             credentials,
             token: None,
         };
+        if let Some(verified) = verified {
+            if pinned.is_none() || tag != verified.manifest_digest {
+                return Err(failed());
+            }
+            let mut observed = verified.clone();
+            session
+                .read_config(&observed.config_digest, target, &mut observed.metadata)
+                .await?;
+            return Ok(observed);
+        }
         let (top_digest, mut manifest) = session.document("manifests", tag).await?;
         if pinned.is_some() && top_digest != tag {
             return Err(failed());
         }
         let mut manifest_digest = top_digest.clone();
+        let mut metadata = ImageMetadata::default();
+        let standalone = !manifest["manifests"].is_array();
         if let Some(manifests) = manifest.get("manifests").and_then(Value::as_array) {
             if manifests.len() > 256 {
                 return Err(unknown());
@@ -192,6 +241,7 @@ async fn inspect_with_client(
             if matches.len() != 1 {
                 return Err(unknown());
             }
+            metadata.descriptor = metadata_record(&matches[0]["annotations"]);
             let digest = text(matches[0], "digest");
             if !valid_digest(digest) {
                 return Err(unknown());
@@ -202,22 +252,6 @@ async fn inspect_with_client(
             }
             manifest = selected;
             manifest_digest = observed;
-        } else {
-            // A standalone manifest has no platform descriptor: verify its config.
-            let digest = text(&manifest["config"], "digest");
-            if !valid_digest(digest) {
-                return Err(unknown());
-            }
-            let (observed, config) = session.document("blobs", digest).await?;
-            if observed != digest {
-                return Err(failed());
-            }
-            if text(&config, "os") != target.os
-                || text(&config, "architecture") != target.architecture
-                || text(&config, "variant") != target.variant
-            {
-                return Err(unknown());
-            }
         }
         if manifest["schemaVersion"].as_u64() != Some(2)
             || !matches!(
@@ -237,10 +271,20 @@ async fn inspect_with_client(
         {
             return Err(unknown());
         }
+        metadata.manifest = metadata_record(&manifest["annotations"]);
+        let config_digest = text(config, "digest");
+        if standalone {
+            // Standalone images have no platform descriptor. The config
+            // read remains mandatory for platform verification.
+            session
+                .read_config(config_digest, target, &mut metadata)
+                .await?;
+        }
         Ok(RegistryImageObservation {
-            config_digest: text(config, "digest").into(),
+            config_digest: config_digest.into(),
             manifest_digest,
             index_digest: top_digest,
+            metadata,
             observed_at: chrono::Utc::now(),
         })
     };
@@ -254,6 +298,30 @@ struct Session {
     token: Option<zeroize::Zeroizing<String>>,
 }
 impl Session {
+    async fn read_config(
+        &mut self,
+        expected_digest: &str,
+        target: &ImagePlatform,
+        metadata: &mut ImageMetadata,
+    ) -> Result<(), RuntimeCapabilityError> {
+        if !valid_digest(expected_digest) {
+            return Err(unknown());
+        }
+        let (digest, config) = self.document("blobs", expected_digest).await?;
+        if digest != expected_digest {
+            return Err(failed());
+        }
+        if text(&config, "os") != target.os
+            || text(&config, "architecture") != target.architecture
+            || text(&config, "variant") != target.variant
+        {
+            return Err(unknown());
+        }
+        metadata.labels = metadata_record(&config["config"]["Labels"]);
+        metadata.rootfs_digest = rootfs_digest(&config);
+        Ok(())
+    }
+
     async fn document(
         &mut self,
         kind: &str,
@@ -317,12 +385,64 @@ impl Session {
             self.token = Some(zeroize::Zeroizing::new(token.to_owned()));
             response = self.request(url).send().await.map_err(|_| failed())?;
         }
-        let bytes = body(response).await?;
+        let bytes = if kind == "blobs"
+            && matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+        {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or_else(failed)?;
+            let storage = self
+                .storage_request(location)?
+                .send()
+                .await
+                .map_err(|_| failed())?;
+            storage_body(storage).await?
+        } else {
+            body(response).await?
+        };
         Ok((
             hash(&bytes),
             serde_json::from_slice(&bytes).map_err(|_| failed())?,
         ))
     }
+
+    fn storage_request(
+        &self,
+        location: &str,
+    ) -> Result<reqwest::RequestBuilder, RuntimeCapabilityError> {
+        // URL parsing discards an empty userinfo prefix such as https://@host/.
+        let authority = location
+            .strip_prefix("https://")
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .ok_or_else(failed)?;
+        if authority.is_empty() || authority.contains(['@', '\\']) {
+            return Err(failed());
+        }
+        let destination = url::Url::parse(location).map_err(|_| failed())?;
+        if [&self.base, &destination].iter().any(|url| {
+            url.scheme() != "https"
+                || url.port_or_known_default() != Some(443)
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()
+        }) || !matches!(
+            (self.base.host_str(), destination.host_str()),
+            (
+                Some("registry-1.docker.io"),
+                Some("production.cloudfront.docker.com" | "production.cloudflare.docker.com")
+            ) | (
+                Some("ghcr.io"),
+                Some("pkg-containers.githubusercontent.com")
+            )
+        ) {
+            return Err(failed());
+        }
+        // Start clean. In particular, Session::request supplies registry credentials.
+        Ok(self.client.get(destination))
+    }
+
     fn request(&self, url: url::Url) -> reqwest::RequestBuilder {
         let request = self.client.get(url).header(reqwest::header::ACCEPT, ACCEPT);
         if let Some(token) = &self.token {
@@ -333,6 +453,11 @@ impl Session {
             request
         }
     }
+}
+// A storage error or a second redirect says nothing about whether the image
+// is private or unpublished. Never include a signed URL in errors.
+async fn storage_body(response: reqwest::Response) -> Result<Vec<u8>, RuntimeCapabilityError> {
+    body(response).await.map_err(|_| failed())
 }
 async fn body(response: reqwest::Response) -> Result<Vec<u8>, RuntimeCapabilityError> {
     if !response.status().is_success() {
@@ -384,12 +509,28 @@ mod tests {
         }
     }
     async fn fixture(single: bool, duplicate: bool, arm_digest: &str) -> (Fixture, String) {
-        let config=serde_json::json!({"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}).to_string();
+        let config = serde_json::json!({
+            "architecture":"amd64","os":"linux",
+            "config": {"Labels": {
+                "org.opencontainers.image.version": "v1.2.3",
+                "org.opencontainers.image.source": "https://github.com/app/server",
+                "private": "do-not-export"
+            }},
+            "rootfs":{"type":"layers","diff_ids":[hash(b"layer")]}
+        })
+        .to_string();
         let config_digest = hash(config.as_bytes());
-        let manifest=serde_json::json!({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":config_digest},"layers":[]}).to_string();
+        let manifest = serde_json::json!({
+            "schemaVersion":2, "mediaType":"application/vnd.oci.image.manifest.v1+json",
+            "config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":config_digest},
+            "annotations":{"org.opencontainers.image.version":"1.2.3-alpine"},
+            "layers":[]
+        }).to_string();
         let digest = hash(manifest.as_bytes());
-        let amd =
-            serde_json::json!({"digest":digest,"platform":{"os":"linux","architecture":"amd64"}});
+        let amd = serde_json::json!({
+            "digest":digest, "platform":{"os":"linux","architecture":"amd64"},
+            "annotations":{"org.opencontainers.image.source":"https://github.com/app/packaging"}
+        });
         let mut entries = vec![
             amd.clone(),
             serde_json::json!({"digest":arm_digest,"platform":{"os":"linux","architecture":"arm64","variant":"v8"}}),
@@ -479,12 +620,21 @@ mod tests {
         }
     }
     async fn read(f: &Fixture) -> Result<RegistryImageObservation, RuntimeCapabilityError> {
+        read_target(f, "nginx:ReleaseA", &target(), None).await
+    }
+    async fn read_target(
+        f: &Fixture,
+        reference: &str,
+        platform: &ImagePlatform,
+        verified: Option<&RegistryImageObservation>,
+    ) -> Result<RegistryImageObservation, RuntimeCapabilityError> {
         inspect_with_client(
             reqwest::Client::new(),
             f.base.clone(),
-            "nginx:ReleaseA",
+            reference,
             None,
-            &target(),
+            platform,
+            verified,
             &CancellationToken::new(),
         )
         .await
@@ -514,6 +664,7 @@ mod tests {
                 "nginx:ReleaseA",
                 auth.as_deref(),
                 &target(),
+                None,
                 &CancellationToken::new(),
             )
             .await
@@ -574,7 +725,11 @@ mod tests {
     #[tokio::test]
     async fn single_manifest_verifies_config_and_ambiguous_platforms_remain_unknown() {
         let (single, config) = fixture(true, false, "").await;
-        assert_eq!(read(&single).await.unwrap().config_digest, config);
+        let result = read(&single).await.unwrap();
+        assert_eq!(result.config_digest, config);
+        assert_eq!(result.metadata.labels.unwrap().version, "v1.2.3");
+        assert!(result.metadata.descriptor.is_none());
+        assert!(result.metadata.rootfs_digest.is_some());
         assert_eq!(single.paths.lock().unwrap().len(), 2);
         let (ambiguous, _) = fixture(false, true, "").await;
         assert_eq!(
@@ -584,18 +739,98 @@ mod tests {
         let mut arm = target();
         arm.architecture = "arm64".into();
         assert_eq!(
-            inspect_with_client(
-                reqwest::Client::new(),
-                ambiguous.base.clone(),
-                "nginx:ReleaseA",
-                None,
-                &arm,
-                &CancellationToken::new()
-            )
-            .await
-            .unwrap_err()
-            .kind,
+            read_target(&ambiguous, "nginx:ReleaseA", &arm, None)
+                .await
+                .unwrap_err()
+                .kind,
             RuntimeErrorKind::Unavailable
+        );
+    }
+
+    #[tokio::test]
+    async fn enrichment_uses_only_the_verified_config_and_keeps_each_source_separate() {
+        let (f, digest) = fixture(false, false, "").await;
+        let comparison = read(&f).await.unwrap();
+        assert!(comparison.metadata.labels.is_none());
+        assert_eq!(
+            comparison.metadata.manifest.as_ref().unwrap().version,
+            "1.2.3-alpine"
+        );
+        assert_eq!(
+            comparison.metadata.descriptor.as_ref().unwrap().source,
+            "https://github.com/app/packaging"
+        );
+        f.paths.lock().unwrap().clear();
+        let pinned = format!("nginx@{}", comparison.manifest_digest);
+        let enriched = read_target(&f, &pinned, &target(), Some(&comparison))
+            .await
+            .unwrap();
+        let labels = enriched.metadata.labels.as_ref().unwrap();
+        assert_eq!(labels.version, "v1.2.3");
+        assert_eq!(labels.source, "https://github.com/app/server");
+        assert!(!format!("{:?}", enriched.metadata).contains("do-not-export"));
+        assert_eq!(enriched.metadata.manifest, comparison.metadata.manifest);
+        assert_eq!(enriched.observed_at, comparison.observed_at);
+        assert_eq!(
+            *f.paths.lock().unwrap(),
+            [format!("/v2/library/nginx/blobs/{digest}")]
+        );
+
+        // A stateless Agent re-verifies the same selected manifest by digest.
+        let agent = read_target(&f, &pinned, &target(), None).await.unwrap();
+        assert_eq!(agent.metadata.labels, enriched.metadata.labels);
+        assert_eq!(
+            agent.metadata.rootfs_digest,
+            enriched.metadata.rootfs_digest
+        );
+        assert_eq!(agent.config_digest, digest);
+        assert_eq!(agent.index_digest, comparison.manifest_digest);
+
+        f.paths.lock().unwrap().clear();
+        for reference in ["nginx:ReleaseA", &format!("nginx@{}", hash(b"other"))] {
+            assert!(
+                read_target(&f, reference, &target(), Some(&comparison))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(f.paths.lock().unwrap().is_empty());
+        let mut wrong = target();
+        wrong.variant = "v8".into();
+        assert!(
+            read_target(&f, &pinned, &wrong, Some(&comparison))
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn malformed_or_oversized_evidence_is_unavailable() {
+        let valid = "https://github.com/app/one";
+        for (version, source) in [
+            ("v2\nsecret", valid),
+            (&"x".repeat(129), valid),
+            ("v1.0", "https://user:password@github.com/app/one"),
+            ("v1.0", "https://github.com/app/one?token=secret"),
+        ] {
+            assert!(
+                metadata_record(&serde_json::json!({
+                    "org.opencontainers.image.version": version,
+                    "org.opencontainers.image.source": source,
+                }))
+                .is_none()
+            );
+        }
+        let evidence = |ids: &[String]| {
+            rootfs_digest(&serde_json::json!({
+                "rootfs": {"type":"layers", "diff_ids":ids}
+            }))
+        };
+        assert!(evidence(&[]).is_none());
+        assert!(evidence(&[hash(b"a"), "invalid".into()]).is_none());
+        assert_ne!(
+            evidence(&[hash(b"a"), hash(b"b")]),
+            evidence(&[hash(b"b"), hash(b"a")])
         );
     }
     #[tokio::test]
@@ -603,16 +838,9 @@ mod tests {
         let (fixture, config) = fixture(false, false, &format!("sha256:{}", "a".repeat(64))).await;
         let current = read(&fixture).await.unwrap();
         for digest in [&current.index_digest, &current.manifest_digest] {
-            let result = inspect_with_client(
-                reqwest::Client::new(),
-                fixture.base.clone(),
-                &format!("nginx@{digest}"),
-                None,
-                &target(),
-                &CancellationToken::new(),
-            )
-            .await
-            .unwrap();
+            let result = read_target(&fixture, &format!("nginx@{digest}"), &target(), None)
+                .await
+                .unwrap();
             assert_eq!(result.index_digest, *digest);
             assert_eq!(result.config_digest, config);
         }
@@ -627,13 +855,22 @@ mod tests {
             task,
         };
         assert!(
-            inspect_with_client(
-                reqwest::Client::new(),
-                substitute.base.clone(),
-                &format!("nginx@{}", current.index_digest),
-                None,
+            read_target(
+                &substitute,
+                &format!("nginx@{}", current.manifest_digest),
                 &target(),
-                &CancellationToken::new(),
+                Some(&current)
+            )
+            .await
+            .is_err(),
+            "config blob digest mismatch"
+        );
+        assert!(
+            read_target(
+                &substitute,
+                &format!("nginx@{}", current.index_digest),
+                &target(),
+                None
             )
             .await
             .is_err()
@@ -661,12 +898,78 @@ mod tests {
                 "nginx:ReleaseA",
                 Some(&auth),
                 &target(),
+                None,
                 &CancellationToken::new()
             )
             .await
             .is_err()
         );
         assert!(f.paths.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn storage_redirects_are_exact_and_do_not_reuse_the_registry_request() {
+        let session = |base: &str| Session {
+            client: reqwest::Client::new(),
+            base: base.parse().unwrap(),
+            repository: "library/nginx".into(),
+            credentials: Some(("demo".to_owned().into(), "private".to_owned().into())),
+            token: Some("private".to_owned().into()),
+        };
+        let hub = session("https://registry-1.docker.io/");
+        let github = session("https://ghcr.io/");
+        for (registry, host) in [
+            (&hub, "production.cloudfront.docker.com"),
+            (&hub, "production.cloudflare.docker.com"),
+            (&github, "pkg-containers.githubusercontent.com"),
+        ] {
+            let url = format!("https://{host}/blob?signature=example");
+            let request = registry.storage_request(&url).unwrap().build().unwrap();
+            assert_eq!(request.url().as_str(), url);
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert!(request.headers().is_empty());
+        }
+        for bad in [
+            "https://production.cloudfront.docker.com.example.org/",
+            "https://@production.cloudfront.docker.com/",
+            "https://user:pass@production.cloudfront.docker.com/",
+            "https://production.cloudfront.docker.com:8443/",
+            "http://production.cloudfront.docker.com/",
+            "https://pkg-containers.githubusercontent.com/",
+            "/relative",
+        ] {
+            assert!(hub.storage_request(bad).is_err());
+        }
+        for bad in [
+            "https://example.test/",
+            "http://ghcr.io/",
+            "https://ghcr.io:8443/",
+        ] {
+            assert!(
+                session(bad)
+                    .storage_request("https://pkg-containers.githubusercontent.com/")
+                    .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn storage_responses_reject_second_hops_and_do_not_classify_registry_access() {
+        for status in [307, 401, 403, 404] {
+            let response = Response::builder()
+                .status(status)
+                .header(
+                    "location",
+                    "https://production.cloudfront.docker.com/blob?secret",
+                )
+                .body(Vec::<u8>::new())
+                .unwrap();
+            let error = storage_body(response.into()).await.unwrap_err();
+            assert_eq!(error.kind, RuntimeErrorKind::Remote);
+            assert!(!error.message.contains("secret"));
+        }
+        let too_large = Response::new(vec![b' '; LIMIT + 1]);
+        assert!(storage_body(too_large.into()).await.is_err());
     }
 
     #[tokio::test]
@@ -701,16 +1004,9 @@ mod tests {
                 requests: Default::default(),
                 task,
             };
-            let error = inspect_with_client(
-                reqwest::Client::new(),
-                fixture.base.clone(),
-                "citadel-agent:local",
-                None,
-                &target(),
-                &CancellationToken::new(),
-            )
-            .await
-            .unwrap_err();
+            let error = read_target(&fixture, "citadel-agent:local", &target(), None)
+                .await
+                .unwrap_err();
             assert_eq!(error.kind, expected, "HTTP {status}");
             assert!(!error.message.contains("secret"));
             assert!(!error.message.contains("private-registry"));

@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use tokio::time::Instant;
 
 use super::image_inventory::{BatchObservations, StackImageInventory, changed_members};
 use crate::connectors::containers::ownership::{Owner, owner};
@@ -45,7 +46,8 @@ impl StackUpdateScanner for StackUpdateRuntime {
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
-        self.scan_images(stack, false, cancel)
+        // The post-Apply refresh only restores the runtime baseline.
+        self.scan_images(stack, false, None, cancel)
     }
     fn scan<'a>(
         &'a self,
@@ -53,6 +55,7 @@ impl StackUpdateScanner for StackUpdateRuntime {
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
+            let started = Instant::now();
             if matches!(stack.spec, Some(StackSpec::Git { .. }))
                 && stack
                     .import_reference
@@ -79,7 +82,8 @@ impl StackUpdateScanner for StackUpdateRuntime {
             let mut result = if checked.spec.as_ref().is_some_and(|spec| {
                 !matches!(spec, StackSpec::Git { .. }) || spec.common().registry_id.is_some()
             }) {
-                self.scan_images(&checked, false, cancel).await?
+                self.scan_images(&checked, false, Some(started), cancel)
+                    .await?
             } else if matches!(&stack.spec, Some(StackSpec::Git { commit_sha, .. }) if commit_sha.as_deref().is_some_and(|sha| !sha.trim().is_empty()))
             {
                 return Err(StackError::Validation("The Stack is pinned to a Git commit and has no Registry configured for image checks.".into()));
@@ -102,7 +106,7 @@ impl StackUpdateScanner for StackUpdateRuntime {
         stack: &'a citadel_stacks::Stack,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
-        self.scan_images(stack, true, cancel)
+        self.scan_images(stack, true, Some(Instant::now()), cancel)
     }
 }
 impl StackUpdateRuntime {
@@ -231,7 +235,8 @@ impl StackUpdateRuntime {
                 recreate_stack_on_new_commit_state.last_checked_at = checked_at;
                 return Ok(next.into());
             }
-            self.scan_images(stack, scheduled, cancel).await
+            self.scan_images(stack, scheduled, Some(Instant::now()), cancel)
+                .await
         })
     }
 
@@ -239,6 +244,7 @@ impl StackUpdateRuntime {
         &'a self,
         stack: &'a citadel_stacks::Stack,
         scheduled: bool,
+        check_started: Option<Instant>,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<StackUpdateCheck, StackError>> {
         Box::pin(async move {
@@ -384,8 +390,18 @@ impl StackUpdateRuntime {
                 )
                 .await?;
                 let mut images = if needs_references {
-                    let images =
+                    use citadel_platforms::containers::ContainerInspectionPort;
+                    let mut images =
                         inventory.verified_images(stack.id, &project, evidence.as_ref())?;
+                    images
+                        .resolve_missing(spec, &files, reference.is_some(), async |id| {
+                            match &peer {
+                                Some(peer) => peer.container_inspection(id, cancel).await,
+                                None => self.runtime.docker.inspection(id, cancel).await,
+                            }
+                            .map_err(runtime_failure)
+                        })
+                        .await?;
                     checks = make_checks(Some(&images.references))?;
                     images
                 } else {
@@ -573,6 +589,7 @@ impl StackUpdateRuntime {
             };
             let platform = stack.platform_id.ok_or(StackError::NotFound)?;
             let mut content_changes = BTreeMap::new();
+            let mut comparisons = BTreeMap::new();
             for check in &checks {
                 let key = state_key(&check.service_name, &check.image_name);
                 let current = &deployed[&key];
@@ -593,7 +610,7 @@ impl StackUpdateRuntime {
                     ));
                 }
                 if citadel_primitives::image_digests_equal(current, latest) {
-                    content_changes.insert(key, false);
+                    content_changes.insert(key, Default::default());
                     continue;
                 }
                 inspected = true;
@@ -641,12 +658,30 @@ impl StackUpdateRuntime {
                     targets.into_iter().collect()
                 };
                 let changed = adapter
-                    .workload_content_changed(&comparison, &targets, cancel)
+                    .compare_workload(&comparison, &targets, cancel)
                     .await
                     .map_err(runtime_failure)?;
-                content_changes.insert(key, changed);
+                comparisons.insert(key, changed);
             }
+            let oldest_checked_at = remote.values().map(|(_, at)| *at).min().ok_or_else(|| {
+                StackError::Conflict("No registry observation is available.".into())
+            })?;
             if inspected {
+                if let Some(started) = check_started {
+                    adapter
+                        .describe_changes(
+                            comparisons.values_mut(),
+                            oldest_checked_at,
+                            started + citadel_stacks::STACK_UPDATE_TIMEOUT,
+                            cancel,
+                        )
+                        .await;
+                }
+                content_changes.extend(
+                    comparisons
+                        .into_iter()
+                        .map(|(key, value)| (key, value.finish())),
+                );
                 verify_platform().await?;
             }
             if inspected
@@ -672,9 +707,6 @@ impl StackUpdateRuntime {
                     entry.checked_at,
                 );
             }
-            let oldest_checked_at = remote.values().map(|(_, at)| *at).min().ok_or_else(|| {
-                StackError::Conflict("No registry observation is available.".into())
-            })?;
             let evaluation = evaluate_manual_stack_updates(
                 &stack.stack_update_state,
                 &checks,

@@ -27,13 +27,17 @@ pub trait DeploymentRuntime: Send + Sync {
             ))
         })
     }
-    fn image_content_changed<'a>(
+    fn compare_image_content<'a>(
         &'a self,
         deployment: &'a Deployment,
         _current: &'a str,
         remote: &'a ImageDigestObservation,
+        _deadline: tokio::time::Instant,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<bool, DeploymentError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<citadel_primitives::auto_update::ImageContentComparison, DeploymentError>,
+    > {
         let _ = (deployment, remote, cancellation);
         Box::pin(async {
             Err(DeploymentError::Runtime(

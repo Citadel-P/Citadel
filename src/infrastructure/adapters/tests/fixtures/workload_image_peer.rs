@@ -183,6 +183,19 @@ pub async fn start(
                         }),
                         config_digest,
                         manifest_digest: digest.into(),
+                        metadata: Some(ImageMetadata {
+                            labels: Some(ImageMetadataRecord {
+                                version: if digest == deployed_digest() {
+                                    "2.0"
+                                } else {
+                                    "1.9"
+                                }
+                                .into(),
+                                source: "https://git.example.test/team/image".into(),
+                                revision: String::new(),
+                            }),
+                            ..Default::default()
+                        }),
                         ..Default::default()
                     }
                     .encode_to_vec()
