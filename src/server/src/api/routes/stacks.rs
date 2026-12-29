@@ -78,6 +78,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .normalized_routes(utoipa_axum::routes!(duplicate_draft))
         .normalized_routes(utoipa_axum::routes!(releases))
         .normalized_routes(utoipa_axum::routes!(release_files))
+        .normalized_routes(utoipa_axum::routes!(activity_files))
         .workload_write(utoipa_axum::routes!(update))
         .normalized_routes(affects_tag_usage(utoipa_axum::routes!(update_metadata)))
         .normalized_routes(utoipa_axum::routes!(drift))
@@ -110,14 +111,54 @@ async fn authorize_import_platform(
     )
 }
 
+async fn authorize_host_management(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    platform: Uuid,
+    unlinked: bool,
+    headers: &HeaderMap,
+) -> Result<(), crate::api::error::HttpError> {
+    if state.identity.is_shared_user(principal.subject_id) {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    if principal.is_administrator() {
+        return Ok(());
+    }
+    let requirement = citadel_identity::permissions::MANAGE_HOST_STACK_FILES;
+    api_result(
+        state
+            .identity
+            .authorize_resource(
+                principal,
+                requirement.resource_type,
+                platform,
+                requirement.level,
+                requirement.specific,
+            )
+            .await,
+        headers,
+    )?;
+    if unlinked
+        && !api_result(
+            state.identity.authorization_snapshot(principal).await,
+            headers,
+        )?
+        .can_create_host_stack()
+    {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    Ok(())
+}
+
 async fn authorize_stack_source(
     state: &StacksHttpState,
     principal: &ActorPrincipal,
+    platform: Uuid,
     spec: &StackSpec,
     headers: &HeaderMap,
 ) -> Result<(), crate::api::error::HttpError> {
-    if matches!(spec, StackSpec::Host { .. }) && !principal.is_administrator() {
-        return api_result(Err(ApiError::Forbidden), headers);
+    if matches!(spec, StackSpec::Host { .. }) {
+        return authorize_host_management(state, principal, platform, true, headers).await;
     }
     let StackSpec::Git { git_repo_id, .. } = spec else {
         return Ok(());
@@ -432,7 +473,7 @@ async fn preflight(
         &headers,
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, input.platform_id, &input.spec, &headers).await?;
     authorize_import_platform(&state, &principal, input.platform_id, &headers).await?;
     let platform = api_result(
         state
@@ -577,11 +618,12 @@ async fn validate_import_draft(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
-    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, platform_id, &input.spec, &headers).await?;
     let value = api_result(
         state
             .stacks
             .validate_import(
+                (principal.actor_id, principal.is_administrator()),
                 platform_id,
                 &project_name,
                 &input.name,
@@ -630,7 +672,7 @@ async fn import(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
-    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, platform_id, &input.spec, &headers).await?;
     if input.stack_source != input.spec.clone().source() {
         return Err(crate::api::error::HttpError::from_parts(
             ApiError::Validation("Stack source and specification type must match.".to_owned()),
@@ -729,7 +771,18 @@ async fn create(
         &headers,
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    authorize_stack_source(&state, &principal, &input.spec, &headers).await?;
+    authorize_stack_source(&state, &principal, input.platform_id, &input.spec, &headers).await?;
+    let mut input = input;
+    let new_files = input.new_host_files.take().map(|files| {
+        files
+            .into_iter()
+            .map(|file| citadel_stacks::host::HostEdit {
+                path: file.path,
+                content: file.content,
+                revision: String::new(),
+            })
+            .collect()
+    });
     let input = api_result(
         citadel_stacks::CreateStack::try_from(input).map_err(stack_error),
         &headers,
@@ -737,13 +790,14 @@ async fn create(
     let value = api_result(
         state
             .stacks
-            .create(
+            .create_with_host_files(
                 caller
                     .map(|Extension(value)| value)
                     .filter(|c| c.actor() == principal.actor_id)
                     .unwrap_or_else(|| principal.actor_id.into()),
                 principal.is_administrator(),
                 input,
+                new_files,
             )
             .await
             .map_err(stack_error),
@@ -1561,6 +1615,7 @@ async fn files(
  extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false))))]
 async fn host_stack_files(
     State(state): State<StacksHttpState>,
+    caller: Option<Extension<citadel_stacks::StackCaller>>,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
@@ -1582,11 +1637,36 @@ async fn host_stack_files(
             authorize::<policy::WriteStackBindings>(&state, &principal, id, &headers).await?
         }
     }
-    if !admin && (input.stack_id.is_none() || input.action != "Read") {
+    if input.stack_id.is_none() || input.action == "Save" {
+        authorize_host_management(
+            &state,
+            &principal,
+            platform,
+            input.stack_id.is_none(),
+            &headers,
+        )
+        .await?;
+    } else if !admin && input.action != "Read" {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
     let path = input.path.clone();
+    let settings = if let Some(patch) = input.settings {
+        if input.action != "Save" || input.stack_id.is_none() {
+            return api_result(
+                Err(stack_error(StackError::Validation(
+                    "Settings require a linked Stack file save.".into(),
+                ))),
+                &headers,
+            );
+        }
+        authorize_git_patch_source(&state, &principal, patch.spec.as_ref(), &headers).await?;
+        let caller = stack_move_caller(&state, &principal, caller, false, &headers).await?;
+        Some((caller, patch.into()))
+    } else {
+        None
+    };
     let query = citadel_stacks::host::HostQuery {
+        settings,
         stack: input.stack_id,
         selection: input.host,
         project: input.project.unwrap_or_default(),
@@ -1619,6 +1699,9 @@ async fn host_stack_files(
         authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
         authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
     }
+    if input.stack_id.is_none() {
+        authorize_host_management(&state, &principal, platform, true, &headers).await?;
+    }
     let d = data.disk;
     let mut original = data.original;
     let files = d
@@ -1641,6 +1724,19 @@ async fn host_stack_files(
         .collect();
     Ok(no_store(
         Json(HostFilesView {
+            settings_error: data.settings_error.map(|error| match error {
+                StackError::Validation(message) | StackError::Conflict(message) => message,
+                _ => "Review your Stack settings and permissions before retrying.".to_owned(),
+            }),
+            new_project: d.new_project,
+            compose_path: (input.action == "Inspect" && !d.new_project)
+                .then(|| {
+                    d.selection
+                        .compose_paths
+                        .first()
+                        .map(|file| format!("{}/{}", d.selection.directory, file))
+                })
+                .flatten(),
             files,
             project: d.project,
             revision: d.revision,
@@ -1656,6 +1752,19 @@ async fn host_stack_files(
         })
         .into_response(),
     ))
+}
+
+async fn authorize_host_comparison(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    id: Uuid,
+    platform: Uuid,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    authorize_import_platform(state, principal, platform, headers).await?;
+    authorize::<policy::WriteStack>(state, principal, id, headers).await?;
+    authorize::<policy::ReadStackBindings>(state, principal, id, headers).await?;
+    authorize::<policy::RevealPrivateEnvFiles>(state, principal, id, headers).await
 }
 
 #[utoipa::path(
@@ -1683,13 +1792,7 @@ async fn release_files(
     let (principal, id) =
         actor_and_id::<policy::ViewStackReleases>(&state, principal, path, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let check_access = async || {
-        authorize_import_platform(&state, &principal, input.platform_id, &headers).await?;
-        authorize::<policy::WriteStack>(&state, &principal, id, &headers).await?;
-        authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
-        authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await
-    };
-    check_access().await?;
+    authorize_host_comparison(&state, &principal, id, input.platform_id, &headers).await?;
     let files = api_result(
         state
             .stacks
@@ -1708,8 +1811,70 @@ async fn release_files(
             .map_err(stack_error),
         &headers,
     )?;
-    check_access().await?;
+    authorize_host_comparison(&state, &principal, id, input.platform_id, &headers).await?;
     authorize::<policy::ViewStackReleases>(&state, &principal, id, &headers).await?;
+    private_file_comparison(files)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/stacks/{stackId}/activities/files",
+    operation_id = "compareStackActivityFiles",
+    tag = "Stacks",
+    summary = "Read a historical Stack file or compare its recorded revisions",
+    request_body = StackActivityFilesRequest,
+    responses(
+        (status = 200, description = "Saved files with text for the selected path", body = [StackReleaseFileView], content_type = "application/json"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    params(("stackId" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn activity_files(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<StackActivityFilesRequest>, JsonRejection>,
+) -> HttpResult {
+    let (principal, id) =
+        actor_and_id::<policy::ReadStack>(&state, principal, path, &headers).await?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.stack_source == StackSource::Host {
+        authorize_host_comparison(&state, &principal, id, input.platform_id, &headers).await?;
+    }
+    let files = api_result(
+        state
+            .stacks
+            .activity_files(
+                principal.actor_id,
+                principal.is_administrator(),
+                id,
+                citadel_stacks::files::ActivityFilesQuery {
+                    stack_source: input.stack_source,
+                    platform_id: input.platform_id,
+                    activity_id: input.activity_id,
+                    path: input.path,
+                },
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    if input.stack_source == StackSource::Host {
+        authorize_host_comparison(&state, &principal, id, input.platform_id, &headers).await?;
+    } else {
+        authorize::<policy::ReadStack>(&state, &principal, id, &headers).await?;
+        if files.iter().any(|file| file.role == "environment") {
+            authorize::<policy::ReadStackBindings>(&state, &principal, id, &headers).await?;
+            authorize::<policy::RevealPrivateEnvFiles>(&state, &principal, id, &headers).await?;
+        }
+    }
+    private_file_comparison(files)
+}
+
+fn private_file_comparison(files: Vec<citadel_stacks::files::FileComparison>) -> HttpResult {
     Ok(no_store(
         Json(
             files

@@ -12,6 +12,25 @@ fn error(e: PolicyError) -> ApiError {
     }
 }
 
+async fn require_security_management(
+    state: &PlatformsHttpState,
+    actor: &ActorPrincipal,
+    platform: Uuid,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    if api_result(
+        state
+            .identity
+            .can_manage_platform_security(actor, platform)
+            .await,
+        headers,
+    )? {
+        Ok(())
+    } else {
+        api_result(Err(ApiError::Forbidden), headers)
+    }
+}
+
 #[utoipa::path(get,path="/api/v1/platforms/{id}/security",operation_id="getPlatformSecurity",summary="Get platform security",tag="Platforms",
     params(("id"=Uuid,Path)),responses((status=200,description="Platform protections",body=PlatformSecurityView),crate::openapi::errors::ResourceErrors),
     security(("Bearer"=[])),extensions(("x-citadel-principal"=json!("actor")),("x-citadel-public"=json!(true)),("x-citadel-setup-exempt"=json!(false))))]
@@ -50,14 +69,7 @@ pub(super) async fn set_policy(
     headers: HeaderMap,
     input: Result<Json<ReplacePlatformPolicy>, JsonRejection>,
 ) -> HttpResult {
-    if !state
-        .identity
-        .can_manage_platform_security(&actor, id)
-        .await
-        .map_err(|e| crate::api::error::HttpError::from_parts(e, &headers))?
-    {
-        return api_result(Err(ApiError::Forbidden), &headers);
-    }
+    require_security_management(&state, &actor, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     let policy = api_result(
         state
@@ -158,7 +170,7 @@ pub(super) async fn check_host_updates(
     ApiPath(id): ApiPath<Uuid>,
     headers: HeaderMap,
 ) -> HttpResult {
-    authorize_platform_level(&state, &actor, id, PermissionLevel::Write, &headers).await?;
+    require_security_management(&state, &actor, id, &headers).await?;
     let cancel = CancellationToken::new();
     let _guard = cancel.clone().drop_guard();
     let platform = required(
@@ -226,7 +238,7 @@ pub(super) async fn request_scan(
     ApiPath(id): ApiPath<Uuid>,
     headers: HeaderMap,
 ) -> HttpResult {
-    authorize_platform_level(&state, &actor, id, PermissionLevel::Write, &headers).await?;
+    require_security_management(&state, &actor, id, &headers).await?;
     if !api_result(
         state.security.request_scan(id).await.map_err(error),
         &headers,

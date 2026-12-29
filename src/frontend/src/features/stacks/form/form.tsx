@@ -15,6 +15,7 @@ import {
 } from './git-source-fields';
 import { useAtomValue } from 'jotai';
 import { dirtyHostStack } from './host-state';
+import { HostDraftPreview } from './host-editor';
 import { hostFromPath, useHostSelection } from './host-selection';
 import { deploymentFields } from './deployment-fields';
 import { getDeployedStackCommit } from '../update-status';
@@ -28,6 +29,7 @@ import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { draftFile, useFileDraft, withoutDraftId } from './file-draft';
+import { StackDraftPreview, previewSettings } from './draft-preview';
 import { useFormDraftKey } from '@/lib/form-drafts';
 import {
   HostSelection,
@@ -54,6 +56,7 @@ import {
   StackImportKind,
 } from '@/api/generated/api.types';
 import {
+  areValuesEqual,
   formEditorClass,
   FormShell,
   type FieldChange,
@@ -122,13 +125,16 @@ const stack_source = {
   },
   [StackSource.Host]: {
     label: 'Host files',
-    description: 'Manage an existing Compose project using files on a Linux Standalone Docker host.',
+    description: 'Create or manage a Compose project on a Linux Standalone Docker host.',
   },
 };
 
 // FormBuilder only receives the draft-safe representation. The full files
 // stay in the editor until the private save request.
-export type StackInput = (CreateStackInput | PatchStackInput) & { files?: StackFileView[]; rowVersion?: number | null };
+export type StackInput = (Omit<CreateStackInput, 'newHostFiles'> | PatchStackInput) & {
+  files?: StackFileView[];
+  rowVersion?: number | null;
+};
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
 const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
@@ -218,7 +224,9 @@ export const StackForm = ({
   const { mutateAsync: validateComposeProjectImportDraft, isPending: isImportValidationPending } = useMutate(
     'validateComposeProjectImportDraft',
   );
-  const { mutateAsync: updateStack, savePrivate: updateWithFiles } = useMutate('updateStack');
+  const { mutateAsync: updateStack, savePrivate: updateWithFiles } = useMutate('updateStack', {
+    meta: { suppressErrorToast: true },
+  });
   const { mutateAsync: preflightSwarmStack, isPending: isSwarmPreflightPending } = useMutate('preflightSwarmStack');
   const { data: stackCfg } = useRead('getStackConfig', { stackId: id });
   const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
@@ -419,28 +427,58 @@ export const StackForm = ({
   const isSwarmStack = currentPlatformType === PlatformType.DockerSwarm;
   const { data: profile } = useRead('getCurrentProfile', undefined, { enabled: mode === 'add' || isHost });
   const admin = profile?.data?.authorization?.isAdministrator === true;
+  const personalAccount = profile?.data?.authentication?.isSharedAccount === false;
+  const { data: linkedPlatform } = useRead(
+    'getPlatfom',
+    { id: currentPlatformId ?? '' },
+    {
+      enabled: !!id && isHost && !!currentPlatformId && personalAccount && !admin && canWriteEnv && canReveal,
+    },
+  );
+  const hostPlatforms = useMemo(
+    () =>
+      selectablePlatforms.filter(
+        (platform) => supportsHostFiles(platform) && (admin || platform.capabilities?.canManageHostStackFiles),
+      ),
+    [admin, selectablePlatforms],
+  );
+  const hasHostPlatform = currentPlatformId
+    ? hostPlatforms.some((platform) => platform.id === currentPlatformId)
+    : admin || hostPlatforms.length > 0;
+  // Only an administrator may retarget an existing link. File edits use
+  // the platform grant and the linked Stack's own file permissions.
   const hostAllowed =
-    admin && !isSwarmStack && supportsHostFiles(stackPlatforms.find((p) => p.id === currentPlatformId));
+    !isSwarmStack &&
+    (id ? personalAccount && admin : !!profile?.data?.authorization?.canCreateHostStack && hasHostPlatform);
+  const hostWrite =
+    personalAccount && (admin || (!!id && !!linkedPlatform?.data?.capabilities?.canManageHostStackFiles));
   const savedHost = original.spec?.$type === 'Host' ? original.spec.host : undefined;
   const selectedHost: HostSelection =
     (update.spec?.$type === 'Host' && update.spec.host) || savedHost || hostFromPath('');
+  const suggestedHostName = useRef<string>(undefined);
   const host = useHostSelection({
     stackId: id,
+    admin,
     platformId: isHost ? (currentPlatformId ?? undefined) : undefined,
     rowVersion: version,
     host: selectedHost,
     saved: savedHost,
     project: importProject || update.spec?.projectName || original.spec?.projectName,
     selectable: !!isHost && !!hostAllowed && !disabled,
-    writable: admin && canWriteEnv && !disabled && !conflict,
-    canView: !id || (canWriteFiles && canReveal),
+    writable: hostWrite && canWriteEnv && canReveal && !disabled && !conflict,
+    canView: id ? canWriteFiles && canReveal : hostAllowed,
     // A silent token renewal must not discard unsaved Host files. Reuse the
     // file draft's session and permission boundary without exposing its key.
-    access: JSON.stringify([accessGeneration, admin]),
+    access: JSON.stringify([accessGeneration, admin, hostAllowed, hostWrite]),
     lookup: resourceBindingLookupData?.data,
     updatedAt: stackViewData?.hostFilesUpdatedAt ?? dataUpdatedAt,
     importing: isComposeImport && isHost,
-    suggestName: (name) => setUpdate((previous) => (previous.name ? previous : { ...previous, name })),
+    suggestName: (name) => {
+      const last = suggestedHostName.current;
+      if (update.name && update.name !== last) return;
+      suggestedHostName.current = name;
+      setUpdate((previous) => (previous.name && previous.name !== last ? previous : { ...previous, name }));
+    },
   });
   const needsHostImport = isHost && host.needsImport;
   // A loaded Host selection already identifies the project. Keep its file
@@ -452,16 +490,16 @@ export const StackForm = ({
   if (isHost && !host.revision && importValidation) setImportValidation(null);
   const reviewedSpec = useCallback(
     (spec: StackSpec): StackSpec =>
-      isHost && host.revision
+      isHost && (host.revision || host.newSelection)
         ? {
             ...spec,
             $type: 'Host',
-            host: selectedHost,
+            host: host.newSelection ?? selectedHost,
             projectName: host.project,
-            revision: host.revision,
+            revision: host.revision ?? '',
           }
         : spec,
-    [host.project, host.revision, isHost, selectedHost],
+    [host.project, host.revision, host.newSelection, isHost, selectedHost],
   );
   const composeEdited = useRef(false);
   const starter = isSwarmStack ? swarmStarter : standaloneStarter;
@@ -670,17 +708,24 @@ export const StackForm = ({
         });
       }
 
+      if (isHost && host.newHostFiles)
+        return createWithFiles({ data: { ...normalizedPayload, newHostFiles: host.newHostFiles } });
       if (update.files)
         return createWithFiles({
           data: { ...normalizedPayload, spec: { ...normalizedPayload.spec, files: files.map(fileForSave) } },
         });
       return createStack({ data: normalizedPayload });
     },
-    onUpdate: async () => {
+    onUpdate: async (payload) => {
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
       if (conflict) throw new Error('The Stack changed. Reset the form before saving.');
       const data = toPatchStackInput(update, original);
       if (data.spec && isHost) data.spec = reviewedSpec(data.spec);
+      if (isHost && host.editor.pendingChanges) {
+        // A reverted field can still be present in the patch. Match the settings preview.
+        const settings = Object.keys(data).length && !areValuesEqual(payload, formOriginal) ? data : undefined;
+        return host.editor.save(settings);
+      }
       if (update.files)
         return updateWithFiles({
           stackId: id,
@@ -792,7 +837,7 @@ export const StackForm = ({
                   navigation: { icon: CitadelIcons.Platform },
                   label: 'Platform',
                   required: true,
-                  disabled: isComposeImport,
+                  disabled: isComposeImport || hostFields?.dirty,
                   inlineDescription: true,
                   description: lockedPlatformType
                     ? `Select another ${lockedPlatformType === PlatformType.DockerSwarm ? 'Docker Swarm' : 'Docker Standalone'} platform.`
@@ -802,7 +847,7 @@ export const StackForm = ({
                       sourceType={LookupResourceType.Stack}
                       targetType={LookupResourceType.Platform}
                       selected={importedPlatformSelection ?? value}
-                      items={isHost ? selectablePlatforms.filter(supportsHostFiles) : selectablePlatforms}
+                      items={isHost ? hostPlatforms : selectablePlatforms}
                       renderItem={(platform) => (
                         <span className="flex min-w-0 items-center justify-between gap-3">
                           <span className="truncate">{platform.name}</span>
@@ -1484,6 +1529,7 @@ export const StackForm = ({
       id,
       currentStackSource,
       hostFields,
+      hostPlatforms,
       hostAllowed,
       isHost,
       requiresImageRegistry,
@@ -1655,13 +1701,42 @@ export const StackForm = ({
       )}
       <FormShell
         showValidationLink={mode === 'edit'}
-        pendingChanges={!!update.files}
+        pendingChanges={!!update.files || host.editor.pendingChanges}
+        renderPreview={
+          !isHost && id
+            ? (settings) => (
+                <StackDraftPreview
+                  key={fileScope}
+                  stackId={id}
+                  saved={savedFiles}
+                  files={files}
+                  canReveal={canReveal}
+                  compose={original.spec?.$type === 'WebEditor' ? original.spec.composeFile : undefined}
+                  draft={formUpdate.spec?.$type === 'WebEditor' ? formUpdate.spec.composeFile : undefined}
+                  settings={settings}
+                />
+              )
+            : isHost && id && currentPlatformId && canWriteFiles && canReveal && host.editor.pendingChanges
+              ? (settings) => (
+                  <HostDraftPreview
+                    controller={host.editor}
+                    stackId={id}
+                    platformId={currentPlatformId}
+                    settings={settings}
+                  />
+                )
+              : undefined
+        }
         mode={mode}
         schema={schema}
         original={formOriginal}
         update={formUpdate}
         setUpdate={setFormUpdate}
-        preparePreview={(value) => (value.files ? { ...value, files: value.files.map(withoutDraftId) } : value)}
+        preparePreview={
+          !isHost && id
+            ? previewSettings
+            : (value) => (value.files ? { ...value, files: value.files.map(withoutDraftId) } : value)
+        }
         normalizeUpdate={(patch) => {
           if (!('files' in patch)) return patch;
           // Restored drafts can contain a redundant file list and its version guard.
@@ -1670,7 +1745,13 @@ export const StackForm = ({
           return rest;
         }}
         onReset={() => {
+          if (host.editor.pendingChanges) {
+            if (!window.confirm('Discard all unsaved host file and Stack settings changes?')) return false;
+            host.editor.reset();
+          }
           composeEdited.current = false;
+          suggestedHostName.current = undefined;
+          host.resetDraft();
           clearFiles();
           setFileEpoch((n) => n + 1);
           setFormUpdate({});
@@ -1684,6 +1765,7 @@ export const StackForm = ({
         pending={isPending || isSwarmPreflightPending || isImportValidationPending}
         disabled={disabled}
         saveDisabled={
+          host.editor.saveDisabled ||
           (isHost && (!host.ready || (!id && !hostAllowed))) ||
           incomplete.length > 0 ||
           conflict ||

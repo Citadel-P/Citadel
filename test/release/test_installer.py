@@ -1,5 +1,6 @@
 """Fresh installation with isolated files and no network or Docker daemon."""
 from pathlib import Path
+import json
 import os
 import shutil
 import stat
@@ -45,6 +46,8 @@ esac''')
             (self.root / file).touch()
         script = (INSTALL / "install.sh").read_text()
         script = script.replace("/opt", str(self.root))
+        self.srv = self.root / "srv"
+        script = script.replace("/srv", str(self.srv))
         start = script.index("PATH=")
         script = script[:start] + f"PATH={self.root}" + script[script.index("\n", start):]
         self.script = self.root / "install.sh"
@@ -77,8 +80,14 @@ esac''')
         self.assertEqual(stat.S_IMODE(self.directory.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
         settings = env.read_text()
-        self.assertRegex(settings, r"^PG_PASSWORD=[0-9a-f]{64}\n$")
-        self.assertNotIn(settings.strip().split("=")[1], output)
+        password, roots = settings.splitlines()
+        self.assertRegex(password, r"^PG_PASSWORD=[0-9a-f]{64}$")
+        self.assertNotIn(password.split("=")[1], output)
+        directory = self.srv / "citadel/stacks"
+        self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+        self.assertEqual(json.loads(roots.removeprefix("CITADEL_STACK_HOST_ROOTS=")), [
+            dict(id="default", hostPath=str(directory), executorPath="/mnt/stack-roots/default", access="readWrite")
+        ])
         self.install("already exists")
         self.assertEqual(env.read_text(), settings)
         self.assertEqual((self.root / "attempts").read_text(), "started\n")
@@ -88,6 +97,18 @@ esac''')
         self.install("checksum mismatch")
         (self.root / "version").write_text("2.29.7")
         self.install("2.30 or newer")
+        self.assertFalse(self.directory.exists())
+
+    def test_refuses_existing_or_redirected_stack_storage(self):
+        stacks = self.srv / "citadel/stacks"
+        stacks.mkdir(parents=True)
+        (stacks / "original").write_text("keep")
+        self.install("Existing files were left untouched")
+        self.assertEqual((stacks / "original").read_text(), "keep")
+        (self.srv / "citadel").rename(self.srv / "existing")
+        (self.srv / "citadel").symlink_to(self.root)
+        self.install("root-owned")
+        self.assertFalse((self.root / "stacks").exists())
         self.assertFalse(self.directory.exists())
 
     def test_refuses_stopped_project_or_retained_data(self):

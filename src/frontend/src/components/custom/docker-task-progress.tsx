@@ -69,7 +69,15 @@ const operations = {
   stack: { label: 'Stack stages', steps: stackSteps('Deploy') },
   rollback: { label: 'Rollback stages', steps: stackSteps('Rollback') },
 };
-export type DockerOperation = keyof typeof operations;
+export type DockerOperation = keyof typeof operations | 'swarm';
+
+function progressLabel(operation: DockerOperation, message?: string) {
+  if (message === 'Submitting Stack deployment to Docker...') {
+    return operation === 'rollback' ? 'Restoring the selected release…' : 'Deploying services to Docker…';
+  }
+  return message?.slice(0, 160) || 'Waiting for Docker…';
+}
+
 type Progress = ReturnType<typeof useStreamProgress>;
 
 // Only simplify confirmed receipts. In particular, keep "Rollout in progress" verbatim.
@@ -102,8 +110,9 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
   const receipt = completionMessage?.match(policyReceipt);
   const result = error || (receipt ? `${receipt[1]} successfully.` : completionMessage);
   const details = warnings.filter((message) => message !== completionMessage);
-  const notices = !operation ? logs.filter((log) => log.severity === 'info').map((log) => log.message) : [];
-  const stepper = operation && operations[operation];
+  const notices =
+    !operation || operation === 'swarm' ? logs.filter((log) => log.severity === 'info').map((log) => log.message) : [];
+  const stepper = operation && operation !== 'swarm' && operations[operation];
   const current = logs.at(-1);
   const progress = completionMessage
     ? 'complete'
@@ -121,6 +130,15 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
             {result}
           </span>
         </AlertMessage>
+      )}
+      {operation === 'swarm' && progress === 'active' && (
+        <TaskProgress
+          label={
+            current?.severity === 'warning' || current?.severity === 'info'
+              ? 'Waiting for Docker Swarm…'
+              : current?.message || 'Preparing the service…'
+          }
+        />
       )}
       {stepper && progress && (
         <div className="space-y-3 rounded-lg border bg-background px-4 py-3">
@@ -141,11 +159,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
               <PullProgress layers={layers} />
             ) : (
               <TaskProgress
-                label={
-                  current?.severity === 'warning' || !current?.message
-                    ? 'Waiting for Docker'
-                    : current.message.slice(0, 160)
-                }
+                label={progressLabel(operation, current?.severity === 'warning' ? undefined : current?.message)}
               />
             ))}
         </div>
@@ -165,7 +179,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
           <div className="whitespace-pre-wrap wrap-anywhere">{notices.join('\n')}</div>
         </AlertMessage>
       )}
-      {hasDetails && <TechnicalLogs logs={logs} live={isPending} />}
+      {hasDetails && <TechnicalLogs logs={logs} live={isPending} failed={!!error} />}
     </div>
   );
 });

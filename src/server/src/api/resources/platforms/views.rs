@@ -22,6 +22,7 @@ pub struct PlatformCapabilitiesView {
     pub can_open_terminal: bool,
     pub can_pull: bool,
     pub can_manage_node_agents: bool,
+    pub can_manage_host_stack_files: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]

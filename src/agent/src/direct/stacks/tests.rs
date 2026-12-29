@@ -125,6 +125,7 @@ async fn host_hint_reports_discovery_without_listing_paths() {
     let platform = uuid::Uuid::now_v7();
     fixture.runtime.host_platform = Some(platform);
     let operation = HostRequest::Hint {
+        restricted: true,
         project: String::new(),
     };
     let result = fixture
@@ -159,6 +160,27 @@ async fn conditional_host_check_only_returns_files_on_change() {
         compose_paths: vec!["compose.yaml".into()],
         ..Default::default()
     };
+    // A linked observation stays readable. A delegated fresh selection of the
+    // same directory still requires a configured root.
+    if std::env::var_os("CITADEL_STACK_HOST_ROOTS").is_none() {
+        let request = HostRequest::Inspect {
+            directory: host.directory.clone(),
+            restricted: true,
+        };
+        let response = fixture
+            .runtime
+            .host_files(Request::new(HostFilesRequest {
+                platform_id: platform.to_string(),
+                operation_json: serde_json::to_vec(&request).unwrap(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            response.result,
+            Some(HostResult::Error(HostFilesError::Forbidden.into()))
+        );
+    }
     let check = |known_revision: String| {
         let operation = HostRequest::Check {
             host: host.clone(),

@@ -30,7 +30,8 @@ test('Host file editor, Monaco draft and banner comparisons, and private save', 
           import { ApiClientContext } from '@/api/api-client-context';
           import { createApiClient } from '@/api/api-client-provider';
           import { AppearanceContext } from '@/lib/appearance/appearance-context';
-          import { HostEditor } from '@/features/stacks/form/host-editor';
+          import { FormShell, defineField } from '@/components/custom/form-builder';
+          import { HostEditor, useHostEditor, HostDraftPreview } from '@/features/stacks/form/host-editor';
           import { HostAction, HostStatus } from '@/features/stacks/form/host-actions';
           import './main.css';
           const client = new QueryClient();
@@ -51,6 +52,19 @@ test('Host file editor, Monaco draft and banner comparisons, and private save', 
             const { data } = useRead('getStack', { stackId: stack.id }, { enabled: false });
             return <HostStatus stack={data?.data ?? stack} />;
           }
+          function EditorForm() {
+            const controller = useHostEditor();
+            return <FormShell mode="edit" saveLabel="Save Changes"
+              original={{ files: '' }} update={{}} setUpdate={() => {}}
+              pendingChanges={controller.pendingChanges} saveDisabled={controller.saveDisabled}
+              onSave={() => controller.save()} onReset={controller.reset}
+              renderPreview={(settings) => <HostDraftPreview controller={controller} platformId="platform" stackId="stack" settings={settings} />}
+              schema={{ General: { items: [defineField({ key: 'files', label: 'Files', render: () => (
+                <HostEditor controller={controller} firstPath="compose.yaml" request={{ stackId: 'stack' }}
+                  platformId="platform" rowVersion={3} writable canView />
+              ) })] } }}
+            />;
+          }
           const router = createMemoryRouter([{ path: '/', element: (
               <QueryClientProvider client={client}>
                 <ApiClientContext.Provider value={{ apiClient: createApiClient(location.origin) }}>
@@ -58,14 +72,7 @@ test('Host file editor, Monaco draft and banner comparisons, and private save', 
                     <div className="p-6">
                       <HostAction stack={stack} action="Read" />
                       <Banner />
-                      <HostEditor
-                        firstPath="compose.yaml"
-                        request={{ stackId: 'stack' }}
-                        platformId="platform"
-                        rowVersion={3}
-                        writable
-                        canView
-                      />
+                      <EditorForm />
                     </div>
                   </AppearanceContext.Provider>
                 </ApiClientContext.Provider>
@@ -129,16 +136,17 @@ test('Host file editor, Monaco draft and banner comparisons, and private save', 
   // Rapid input must survive rerenders and file switches.
   await page.keyboard.type('-modified');
   await expect(button('Deploy')).toBeDisabled();
-  await button('Preview').click();
+  await button('Preview Changes').click();
   await expect(page.locator('.monaco-diff-editor .view-lines').first()).not.toBeEmpty();
   await expect(page.locator('.monaco-diff-editor')).toContainText('photo-fixture-modified');
   await expect(page.locator('.monaco-diff-editor .char-insert').first()).toBeVisible({ timeout: 15000 });
-  await button('Back to editor').click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).not.toBeVisible();
   await button('app.conf').click();
   await expect(lines).toContainText('protected-app-config');
   await button('.env').click();
   await expect(lines).toContainText('photo-fixture-modified');
-  await button('Save to host').click();
+  await button('Save Changes').click();
   await expect(button('Deploy')).toBeEnabled();
   await expect(button('.env')).toContainText('Changed');
   await expect(lines).toContainText('photo-fixture-modified');

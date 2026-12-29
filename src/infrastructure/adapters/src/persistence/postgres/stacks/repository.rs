@@ -25,13 +25,74 @@ impl PostgresStackRepository {
     }
 }
 impl StackRepository for PostgresStackRepository {
+    fn authorize_host_files(
+        &self,
+        actor: ActorId,
+        platform: Uuid,
+        stack: Option<Uuid>,
+    ) -> BoxFuture<'_, Result<(), StackError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            ensure_host_files(&mut tx, actor, platform, stack).await?;
+            tx.commit().await.map_err(storage)
+        })
+    }
+
+    fn check_host_creation<'a>(
+        &'a self,
+        actor: ActorId,
+        administrator: bool,
+        input: &'a CreateStack,
+        daemon: &'a str,
+    ) -> BoxFuture<'a, Result<(), StackError>> {
+        Box::pin(async move {
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            if self.protector.is_none() {
+                return Err(StackError::Conflict(
+                    "Protected Stack file storage is unavailable.".into(),
+                ));
+            }
+            mutations::validate_creation(&mut tx, actor, administrator, input).await?;
+            let project = input
+                .spec
+                .common()
+                .project_name
+                .as_deref()
+                .ok_or(StackError::Forbidden)?;
+            host::guard_project(
+                &mut tx,
+                Uuid::nil(),
+                input.platform_id,
+                project,
+                Some(daemon),
+            )
+            .await?;
+            tx.commit().await.map_err(storage)
+        })
+    }
+
+    fn activity_files(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        query: citadel_stacks::files::ActivityFilesQuery,
+    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::files::FileComparison>, StackError>> {
+        Box::pin(activity::activity_files(
+            self,
+            actor,
+            administrator,
+            id,
+            query,
+        ))
+    }
     fn release_files(
         &self,
         actor: ActorId,
         administrator: bool,
         id: Uuid,
         query: citadel_stacks::host::ReleaseFilesQuery,
-    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::host::ReleaseFile>, StackError>> {
+    ) -> BoxFuture<'_, Result<Vec<citadel_stacks::files::FileComparison>, StackError>> {
         Box::pin(host::release_files(self, actor, administrator, id, query))
     }
     fn host_reference(
@@ -48,6 +109,19 @@ impl StackRepository for PostgresStackRepository {
     ) -> BoxFuture<'_, Result<Vec<Uuid>, StackError>> {
         Box::pin(host::candidates(&self.pool, after, limit))
     }
+    fn record_host_save<'a>(
+        &'a self,
+        actor: ActorId,
+        stack: &'a citadel_stacks::Stack,
+        disk: &'a citadel_stacks::host::HostSnapshot,
+        changed: &'a [String],
+        edits: &'a [citadel_stacks::host::HostEdit],
+        settings: Option<&'a citadel_stacks::host::HostSettingsUpdate>,
+    ) -> BoxFuture<'a, Result<Option<StackError>, StackError>> {
+        Box::pin(host::record_save(
+            self, actor, stack, disk, changed, edits, settings,
+        ))
+    }
     fn record_host_check(
         &self,
         id: Uuid,
@@ -55,7 +129,9 @@ impl StackRepository for PostgresStackRepository {
         problem: Option<String>,
         changed: Vec<String>,
     ) -> BoxFuture<'_, Result<bool, StackError>> {
-        Box::pin(host::record(&self.pool, id, version, problem, changed))
+        Box::pin(async move {
+            host::record(&self.pool, id, version, problem.as_deref(), &changed).await
+        })
     }
     fn detach(
         &self,

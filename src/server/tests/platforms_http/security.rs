@@ -338,3 +338,48 @@ async fn override_writes_check_the_license_target_and_workload_reader_separately
         assert_eq!(list["revision"], revision + 1);
     }
 }
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
+async fn manual_checks_require_platform_security_management() {
+    use citadel_primitives::{PermissionLevel, ResourceType, SpecificPermission};
+
+    for team in [false, true] {
+        let f = fixture_with_license(String::new(), team).await;
+        let base = format!("/api/v1/platforms/{}/security", f.platform_id);
+        let mut cases = vec![(f.administrator.clone(), true)];
+        for specific in [0, SpecificPermission::ManagePlatformSecurity as i32] {
+            let actor = super::lookup::subject(&f).await;
+            sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)")
+                .bind(actor.actor_id.value())
+                .bind(PermissionLevel::Write as i32)
+                .bind(f.platform_id)
+                .bind(ResourceType::Platform as i32)
+                .bind(specific)
+                .execute(&f.pool).await.unwrap();
+            cases.push((actor, team && specific != 0));
+        }
+
+        for (actor, allowed) in cases {
+            let settings = json_body(send(&f, &base, Some(actor.clone())).await).await;
+            assert_eq!(settings["canManage"], allowed);
+            for (endpoint, status) in [
+                ("scan", StatusCode::ACCEPTED),
+                // The fixture has no Swarm nodes reporting PackageKit coverage.
+                ("hostUpdates/check", StatusCode::CONFLICT),
+            ] {
+                let uri = format!("{base}/{endpoint}");
+                let response = send_json(&f, Method::POST, &uri, actor.clone(), json!({})).await;
+                assert_eq!(
+                    response.status(),
+                    if allowed {
+                        status
+                    } else {
+                        StatusCode::FORBIDDEN
+                    },
+                    "{endpoint}, team={team}, allowed={allowed}",
+                );
+            }
+        }
+    }
+}

@@ -49,7 +49,7 @@ it('links to host setup when Citadel has no package check', async () => {
   renderCitadel(<HostUpdates />);
   expect(await screen.findByText('No package check recorded')).toBeVisible();
   expect(screen.getByText(/Install it on the Docker host/)).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Check again' })).toBeDisabled();
   expect(screen.getByRole('link', { name: 'Host setup guide' })).toHaveAttribute(
     'href',
     'https://docs.citadelplane.com/operations/host-package-updates/',

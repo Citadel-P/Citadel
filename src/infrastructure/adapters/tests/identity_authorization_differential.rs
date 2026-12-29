@@ -106,6 +106,10 @@ fn rust_permission_matrix_matches_the_shared_dotnet_contract() {
                 SpecificPermission::ManagePlatformSecurity,
                 PermissionLevel::Write,
             );
+            expected_capability.specifics.insert(
+                SpecificPermission::ManageHostStackFiles,
+                PermissionLevel::Read,
+            );
         }
         if resource_type == ResourceType::Stack {
             expected_capability

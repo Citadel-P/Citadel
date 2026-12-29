@@ -49,7 +49,10 @@ chmod 600 .env docker-compose.yml
 </InstallationStep>
 
 Set `PG_PASSWORD` in `.env` to a long, unique password using letters and numbers
-without quotes. In `docker-compose.yml`, replace **only** the two entries
+without quotes. Set `CITADEL_STACK_HOST_ROOTS=[]` in `.env` and remove
+`/srv/citadel/stacks:/mnt/stack-roots/default:rw` from `docker-compose.yml`.
+The rootless layout exposes only Docker's data directory for host metrics.
+Replace the two entries
 `/var/run/docker.sock:/var/run/docker.sock` and `/:/host:ro` under
 `services.server.volumes`. The complete list for UID `1000` and Docker data
 directory `/home/demo/.local/share/docker` looks like this.

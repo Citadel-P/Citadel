@@ -878,6 +878,10 @@ pub enum ActivityEventInfoSchema {
     },
 
     SwarmServiceApplied {
+        #[serde(rename = "Spec", default)]
+        spec: Option<serde_json::Value>,
+        #[serde(rename = "PreviousSpec", default)]
+        previous_spec: Option<serde_json::Value>,
         #[serde(rename = "OperationId")]
         operation_id: Uuid,
         #[serde(rename = "Warnings")]
@@ -907,6 +911,8 @@ pub enum ActivityEventInfoSchema {
     },
 
     SwarmServiceOperationFailed {
+        #[serde(rename = "Spec", default)]
+        spec: Option<serde_json::Value>,
         #[serde(rename = "OperationId")]
         operation_id: Uuid,
         #[serde(rename = "Kind")]
@@ -1919,10 +1925,14 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 Self::SwarmServiceDeleted { service }
             }
             citadel_activities::ActivityEventInfo::SwarmServiceApplied {
+                spec,
+                previous_spec,
                 operation_id,
                 warnings,
                 notices,
             } => Self::SwarmServiceApplied {
+                spec,
+                previous_spec,
                 operation_id,
                 warnings,
                 notices,
@@ -1948,12 +1958,14 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 notices,
             },
             citadel_activities::ActivityEventInfo::SwarmServiceOperationFailed {
+                spec,
                 operation_id,
                 kind,
                 reason,
                 warnings,
                 notices,
             } => Self::SwarmServiceOperationFailed {
+                spec,
                 operation_id,
                 kind,
                 reason,
@@ -2806,6 +2818,8 @@ schema_model! {
     #[derive(serde::Serialize, utoipa::ToSchema)]
     #[schema(as = DeploymentResultActivitySnapshot)]
     pub struct DeploymentResultActivitySnapshotSchema {
+        #[serde(rename = "PreviousSpec", default)]
+        pub previous_spec: Option<Value>,
         #[serde(rename = "ContainerIds")]
         pub container_ids: Option<Vec<String>>,
         #[serde(rename = "Message")]

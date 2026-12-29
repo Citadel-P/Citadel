@@ -89,6 +89,7 @@ The command includes environment variables similar to:
 ```text
 CITADEL_AGENT_MODE=edge
 CITADEL_EDGE_AGENT_PROFILE=edge-agent
+CITADEL_STACK_HOST_ROOTS=[{"id":"default","hostPath":"/srv/citadel/stacks","executorPath":"/mnt/stack-roots/default","access":"readWrite"}]
 CITADEL_CORE_URL=https://edge.citadel.example.com
 CITADEL_EDGE_ENROLLMENT_TOKEN=...
 CITADEL_EDGE_AGENT_KEY_PATH=/app/data/edge-agent.key
@@ -100,8 +101,13 @@ The container should mount:
 ```text
 /var/run/docker.sock:/var/run/docker.sock
 /:/host:ro
+/srv/citadel/stacks:/mnt/stack-roots/default:rw
 citadel_edge_agent_data:/app/data
 ```
+
+The dedicated writable directory enables [Host files](/resources/stacks/host-files)
+on Linux Standalone. Use a trusted directory. Omit that mount and the
+`CITADEL_STACK_HOST_ROOTS` setting to disable file management.
 
 The generated Platform Edge Agent command also includes:
 

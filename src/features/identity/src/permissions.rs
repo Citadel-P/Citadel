@@ -8,6 +8,13 @@ pub const MANAGE_PLATFORM_SECURITY: citadel_primitives::PermissionRequirement =
         specific: Some(SpecificPermission::ManagePlatformSecurity),
     };
 
+pub const MANAGE_HOST_STACK_FILES: citadel_primitives::PermissionRequirement =
+    citadel_primitives::PermissionRequirement {
+        resource_type: ResourceType::Platform,
+        level: PermissionLevel::Read,
+        specific: Some(SpecificPermission::ManageHostStackFiles),
+    };
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PermissionGrant {
     pub resource_type: ResourceType,
@@ -40,6 +47,21 @@ pub struct AuthorizationSnapshot {
 }
 
 impl AuthorizationSnapshot {
+    /// Only global Stack grants apply before creation. The selected Platform
+    /// supplies the separate ManageHostStackFiles permission.
+    #[must_use]
+    pub fn can_create_host_stack(&self) -> bool {
+        self.permits(ResourceType::Stack, PermissionLevel::Write, None)
+            && [
+                SpecificPermission::ResourceBindings,
+                SpecificPermission::RevealPrivateEnvFiles,
+            ]
+            .into_iter()
+            .all(|specific| {
+                self.permits(ResourceType::Stack, PermissionLevel::Read, Some(specific))
+            })
+    }
+
     #[must_use]
     pub fn writable_resource_types(&self) -> Vec<ResourceType> {
         ResourceType::ALL
@@ -78,6 +100,10 @@ const SERVICE_ACCOUNT: &[(SpecificPermission, PermissionLevel)] = &[
 ];
 
 const PLATFORM: &[(SpecificPermission, PermissionLevel)] = &[
+    (
+        SpecificPermission::ManageHostStackFiles,
+        PermissionLevel::Read,
+    ),
     (
         SpecificPermission::ManagePlatformSecurity,
         PermissionLevel::Write,

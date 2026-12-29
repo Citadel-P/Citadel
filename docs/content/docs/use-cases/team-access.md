@@ -72,8 +72,8 @@ passwords the application writes to its logs.
 
 ## Giving operations an inventory
 
-Under **Access → Roles**, create `Operations reader`. In the **Permissions
-Matrix**, select **Read** for Platforms, Deployments and Stacks. Leave
+Under **Access → Roles**, create `Operations reader`. In the permissions
+table, select **Read** for Platforms, Deployments and Stacks. Leave
 other types at **None** and additional capabilities unselected.
 
 ![Operations reader with Read on Platforms, Deployments and Stacks and no grant on Swarm Services](../../../public/screenshots/role-permissions.png)

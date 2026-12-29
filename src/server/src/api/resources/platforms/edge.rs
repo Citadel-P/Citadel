@@ -34,7 +34,7 @@ impl EdgeHttpContext {
             "edge-agent"
         };
         let volume = name.replace('-', "_") + "_data";
-        let environment = std::collections::BTreeMap::from([
+        let mut environment = std::collections::BTreeMap::from([
             ("CITADEL_AGENT_MODE", "edge".to_owned()),
             ("CITADEL_EDGE_AGENT_PROFILE", name.to_owned()),
             ("CITADEL_CORE_URL", self.core_url.clone()),
@@ -55,8 +55,11 @@ impl EdgeHttpContext {
             "  -v /var/run/docker.sock:/var/run/docker.sock".into(),
         ];
         if target.resource_type == 0 {
+            use citadel_platforms::agent_setup::{STACK_MOUNT, STACK_ROOTS};
+            environment.insert("CITADEL_STACK_HOST_ROOTS", STACK_ROOTS.to_owned());
             lines.extend([
                 "  -v /:/host:ro".into(),
+                STACK_MOUNT.into(),
                 "  --label com.citadel.system=true".into(),
                 "  --label com.citadel.system-role=edge-agent".into(),
             ]);

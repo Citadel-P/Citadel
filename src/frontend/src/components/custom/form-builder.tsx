@@ -975,6 +975,7 @@ export function FormShell<T>({
   normalizeUpdate,
   prepareDraft,
   preparePreview,
+  renderPreview,
   saveLabel,
   saveDisabled = false,
   showValidationLink = false,
@@ -993,14 +994,16 @@ export function FormShell<T>({
   draftKey?: string;
   draftVersion?: string | number;
   draftStorage?: DraftStorage;
-  onReset?: () => void;
+  onReset?: () => void | false;
   pendingChanges?: boolean;
   /** Remove reverted edits before updating form state or persisting a browser draft. */
   normalizeUpdate?: (update: Partial<T>) => Partial<T>;
   /** Select draftable settings before applying shared secret exclusions on save and restore. */
   prepareDraft?: (value: Partial<T>) => Partial<T>;
   /** Remove editor-only metadata before masking and displaying changes. */
-  preparePreview?: (value: T) => T;
+  preparePreview?: (value: T) => unknown;
+  /** Include private editor diffs without putting their contents into the form or its persisted draft. */
+  renderPreview?: (settings: React.ReactNode) => React.ReactNode;
   saveLabel?: string;
   saveDisabled?: boolean;
   showValidationLink?: boolean;
@@ -1146,7 +1149,9 @@ export function FormShell<T>({
     return () => cancelAnimationFrame(frame);
   }, [navigationTargetKey]);
 
-  const hasChanges = pendingChanges || !areValuesEqual(effectiveOriginal, merged);
+  const settingsChanged = !areValuesEqual(effectiveOriginal, merged);
+  const hasChanges = pendingChanges || settingsChanged;
+  if (previewOpen && !hasChanges) setPreviewOpen(false);
   const isValid = useMemo(() => Object.values(errors).every((v) => !v), [errors]);
   const canSave = hasChanges && !disabled && !saveDisabled && isValid;
 
@@ -1256,7 +1261,7 @@ export function FormShell<T>({
 
   const reset = useCallback(() => {
     if (onReset) {
-      onReset();
+      if (onReset() === false) return;
     } else {
       setUpdate({});
     }
@@ -1358,6 +1363,15 @@ export function FormShell<T>({
   /*                                    UI                                     */
   /* -------------------------------------------------------------------------- */
 
+  const previewOriginal = previewOpen && preparePreview ? preparePreview(effectiveOriginal) : effectiveOriginal;
+  const previewModified = previewOpen && preparePreview ? preparePreview(merged) : merged;
+  const settingsPreview = previewOpen && (!renderPreview || !areValuesEqual(previewOriginal, previewModified)) && (
+    <MonacoDiff
+      original={maskFormSecrets(previewOriginal, JSON.parse(excludedDraftPaths))}
+      modified={maskFormSecrets(previewModified, JSON.parse(excludedDraftPaths))}
+      format="yaml"
+    />
+  );
   const reviewErrors = showValidationLink && hasChanges && !disabled && !isValid && (
     <button
       type="button"
@@ -1690,17 +1704,13 @@ export function FormShell<T>({
             <DialogTitle icon={Eye}>Configuration changes</DialogTitle>
           </DialogHeader>
 
-          <MonacoDiff
-            original={maskFormSecrets(effectiveOriginal, JSON.parse(excludedDraftPaths))}
-            modified={maskFormSecrets(preparePreview ? preparePreview(merged) : merged, JSON.parse(excludedDraftPaths))}
-            format="yaml"
-          />
+          {renderPreview ? renderPreview(settingsPreview || null) : settingsPreview}
         </DialogContent>
       </Dialog>
     </div>
   );
 }
-function areValuesEqual(a: any, b: any): boolean {
+export function areValuesEqual(a: any, b: any): boolean {
   if (a === b) return true;
   const isEmptyA =
     a === undefined ||

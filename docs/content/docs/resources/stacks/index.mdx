@@ -74,6 +74,24 @@ a mixed Stack. Hiding **Health** in **Columns** pauses its filter without cleari
 your selection. Large detail lists show up to 200 containers, prioritizing
 failures; summary counts include all current members.
 
+## Review a Stack activity
+
+Open **Activities** and select a creation, import, duplication, save, deployment
+or rollback. Choose **Configuration** for settings or a file tab for its recorded
+contents. **Stack Updated** shows the changes from one save.
+
+For **Stack Applied**, **Snapshot** shows the inputs for that operation.
+Choose **Changes** to compare them with the previous successful full deployment.
+A rollback opens the comparison first. A service-only deployment lists the
+selected services and leaves the full deployment baseline unchanged.
+A failed operation shows the attempted configuration when available. Check the status and error before retrying.
+
+Host files come from the recorded revision. Web Editor includes its Compose file
+and attached files. Git shows the recorded revision and Citadel attachments.
+Use the Git repository to inspect source files at that commit. Private files
+require permission to reveal them. Removing a Stack removes its protected files.
+Older activities can only show details recorded at the time.
+
 ## Terminal
 
 Open **Services** and choose **Terminal**. Select a running container or Swarm
@@ -121,7 +139,8 @@ failures still stop the subscription and show an error.
 The sheet follows **Prepare → Deploy → Save** or **Prepare → Rollback → Save**.
 Compose can pull an image for one service while starting another. Both activities
 appear in the middle stage. During **Save**, Citadel records the Stack release.
-Expand **Technical logs** to follow individual services and review errors.
+Expand **Technical logs** to follow individual services. If the operation fails,
+Citadel opens the logs automatically when there are details to review.
 
 Deploy and rollback progress stays connected during quiet periods, such as long
 image pulls, with keepalive data that does not add log entries. A connection
@@ -169,7 +188,7 @@ project name can also change which named volumes Compose uses.
 | --- | --- |
 | [Web Editor](/resources/stacks/web-editor) | You want to store and edit Compose content in Citadel |
 | [Git](/resources/stacks/git) | Your Compose files belong in a versioned repository |
-| [Host files](/resources/stacks/host-files) | Your existing Compose files live on the Docker host |
+| [Host files](/resources/stacks/host-files) | You want to create or manage Compose files on the Docker host |
 
 Web Editor and Git support Standalone and Swarm Platforms. Host files requires
 Linux Docker Standalone. Choose the source where you want to maintain the files.

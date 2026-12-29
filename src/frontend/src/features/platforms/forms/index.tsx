@@ -126,9 +126,7 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
         Icon: Shield,
         route: { href: (platform) => `/platforms/edit/${platform.id}#security` },
         Count: PlatformSecurityCount,
-        Content: ({ resource }) => (
-          <PlatformSecurityTab platform={resource} canCheck={hasCapability(resource, 'canWrite')} />
-        ),
+        Content: ({ resource }) => <PlatformSecurityTab platform={resource} />,
       },
       {
         label: 'Activity',

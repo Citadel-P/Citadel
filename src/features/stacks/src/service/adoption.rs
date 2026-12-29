@@ -135,6 +135,7 @@ impl StackService {
 
     pub async fn validate_import(
         &self,
+        (actor, administrator): (ActorId, bool),
         platform_id: Uuid,
         project_name: &str,
         name: &str,
@@ -152,7 +153,9 @@ impl StackService {
         let mut normalized = spec.clone();
         set_import_project(&mut normalized, project_name)?;
         if matches!(normalized, StackSpec::Host { .. }) {
-            let capture = self.preview_host_spec(platform_id, &normalized).await?;
+            let capture = self
+                .preview_host_spec(actor, administrator, platform_id, &normalized)
+                .await?;
             normalized.link_host(capture)?;
         }
         let spec = &normalized;
@@ -267,11 +270,8 @@ impl StackService {
         set_import_project(&mut input.spec, &input.project_name)?;
         input.spec.validate()?;
         if matches!(input.spec, StackSpec::Host { .. }) {
-            if !administrator {
-                return Err(StackError::Forbidden);
-            }
             let capture = self
-                .preview_host_spec(input.platform_id, &input.spec)
+                .preview_host_spec(actor, administrator, input.platform_id, &input.spec)
                 .await?;
             input.spec.link_host(capture)?;
         }
@@ -360,13 +360,7 @@ impl StackService {
                 if import_kind != crate::StackImportKind::ComposeProject {
                     return Err(validation("Host files require Standalone Docker."));
                 }
-                if let Some(data) = snapshot {
-                    data.source(host)
-                } else {
-                    self.preview_host_spec(platform_id, spec)
-                        .await?
-                        .source(host)
-                }
+                snapshot.as_ref().ok_or(StackError::Forbidden)?.source(host)
             }
             StackSpec::WebEditor { compose_file, .. } => Ok(crate::StackApplySource {
                 host: None,
@@ -433,6 +427,8 @@ fn set_import_project(spec: &mut StackSpec, project: &str) -> Result<(), StackEr
 impl StackService {
     pub(super) async fn preview_host_spec(
         &self,
+        actor: ActorId,
+        administrator: bool,
         platform: Uuid,
         spec: &StackSpec,
     ) -> Result<crate::host::HostSnapshot, StackError> {
@@ -445,11 +441,17 @@ impl StackService {
         else {
             return Err(StackError::Forbidden);
         };
+        if !administrator {
+            self.store
+                .authorize_host_files(actor, platform, None)
+                .await?;
+        }
         let disk = self
             .runtime
             .host_files(
                 platform,
                 crate::host::HostRequest::Read {
+                    restricted: !administrator,
                     preview_path: None,
                     host: host.clone(),
                     project: common.project_name.clone().unwrap_or_default(),

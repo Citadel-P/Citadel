@@ -226,7 +226,7 @@ impl PostgresSwarmServiceRepository {
     ) -> BoxFuture<'a, Result<(), SwarmServiceError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT name,platformid,operationkind,operationstate,spec,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
+            let row = sqlx::query("SELECT name,platformid,operationkind,operationstate,spec,lastappliedspec,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             if row
@@ -266,6 +266,8 @@ impl PostgresSwarmServiceRepository {
                     &operation_kind,
                     claim.operation_id,
                     operation_spec.replicas,
+                    row.try_get("spec").map_err(storage)?,
+                    row.try_get("lastappliedspec").map_err(storage)?,
                     split_admission_messages(warnings),
                 ),
                 ActivityStatus::Success,
@@ -305,7 +307,7 @@ impl PostgresSwarmServiceRepository {
                 citadel_swarm_services::SwarmServiceSynchronizationState::DesiredChangesPending
             };
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row = sqlx::query("SELECT name,platformid,operationkind,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
+            let row = sqlx::query("SELECT name,platformid,operationkind,spec,warnings FROM swarmservices WHERE id=$1 AND operationid=$2 FOR UPDATE")
                 .bind(claim.id).bind(claim.operation_id).fetch_optional(&mut *tx).await.map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             let changed = sqlx::query("UPDATE swarmservices SET operationstate=$3,completedat=$4,resultcode=$5,resultmessage=$6,
@@ -335,6 +337,7 @@ impl PostgresSwarmServiceRepository {
                         claim.operation_id,
                         row.try_get("operationkind").map_err(storage)?,
                         message.to_owned(),
+                        row.try_get("spec").map_err(storage)?,
                         admission_messages(&row)?,
                     ),
                     ActivityStatus::Failure,

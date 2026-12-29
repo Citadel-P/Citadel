@@ -28,7 +28,18 @@ impl StackService {
         &self,
         caller: impl Into<crate::StackCaller>,
         administrator: bool,
+        input: CreateStack,
+    ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
+        self.create_with_host_files(caller, administrator, input, None)
+            .await
+    }
+
+    pub async fn create_with_host_files(
+        &self,
+        caller: impl Into<crate::StackCaller>,
+        administrator: bool,
         mut input: CreateStack,
+        new_files: Option<Vec<crate::host::HostEdit>>,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let caller = caller.into();
         let actor = caller.actor();
@@ -52,31 +63,6 @@ impl StackService {
         input.spec = input.spec.for_create();
         caller.authorize_commands(&input.spec)?;
         input.spec.validate()?;
-        if matches!(input.spec, StackSpec::Host { .. }) {
-            if !administrator || input.duplicate_source.is_some() {
-                return Err(StackError::Forbidden);
-            }
-            let capture = self
-                .preview_host_spec(input.platform_id, &input.spec)
-                .await?;
-            if !self
-                .runtime
-                .runtime_snapshot(
-                    input.platform_id,
-                    &capture.project,
-                    StackOrchestrationMode::DockerCompose,
-                    &self.shutdown.child_token(),
-                )
-                .await?
-                .containers
-                .is_empty()
-            {
-                return Err(validation(
-                    "Import the existing Compose project before deploying.",
-                ));
-            }
-            input.spec.link_host(capture)?;
-        }
         input.drift_policy = Some(input.drift_policy.unwrap_or_default().normalized());
         if input.duplicate_source.is_some() {
             input
@@ -87,7 +73,27 @@ impl StackService {
         if input.tag_ids.len() > 100 {
             return Err(validation("A Stack cannot contain more than 100 Tags."));
         }
-        let created = self.store.create(actor, administrator, &input).await?;
+        let creating_files = new_files.is_some();
+        if matches!(input.spec, StackSpec::Host { .. }) {
+            if input.duplicate_source.is_some() {
+                return Err(StackError::Forbidden);
+            }
+            let capture = self
+                .prepare_host_project(actor, administrator, &input, new_files)
+                .await?;
+            input.spec.link_host(capture)?;
+        } else if creating_files {
+            return Err(validation("Only Host Stacks can create files on the host."));
+        }
+        let created = self.store.create(actor, administrator, &input).await.map_err(|error| {
+            // A database rollback cannot undo a write to an independent host.
+            // Retain original files and make recovery explicit instead of replaying the write.
+            if creating_files && !matches!(error, StackError::Forbidden) {
+                StackError::Conflict("Files were created on the host. Refresh Stacks and load the directory to link it if needed.".into())
+            } else {
+                error
+            }
+        })?;
         self.notifier.changed(created.id, "created");
         Ok(created)
     }
@@ -101,13 +107,32 @@ impl StackService {
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let caller = caller.into();
         let actor = caller.actor();
+        let current = self.store.get_authorized(actor, administrator, id).await?;
+        let expected = input.row_version.unwrap_or(current.row_version);
+        let spec = self
+            .prepare_update(caller, administrator, &current, &mut input)
+            .await?;
+        let updated = self
+            .store
+            .update(caller, administrator, id, expected, &input, &spec)
+            .await?;
+        self.notifier.changed(id, "updated");
+        Ok(updated)
+    }
+
+    pub(super) async fn prepare_update(
+        &self,
+        caller: crate::StackCaller,
+        administrator: bool,
+        current: &crate::Stack,
+        input: &mut UpdateStack,
+    ) -> Result<StackSpec, StackError> {
         if let Some(name) = input.name.as_mut() {
             normalize_name(name)?;
         }
         if let Some(description) = input.description.as_mut() {
             normalize_description(description)?;
         }
-        let current = self.store.get_authorized(actor, administrator, id).await?;
         if input
             .spec
             .as_ref()
@@ -118,7 +143,6 @@ impl StackService {
                 "Include the current Stack version when saving files.",
             ));
         }
-        let expected = input.row_version.unwrap_or(current.row_version);
         let mut api = serde_json::to_value(current.spec.as_ref().ok_or_else(|| {
             StackError::Storage("Stack has no current specification.".to_owned())
         })?)
@@ -168,6 +192,7 @@ impl StackService {
                     .host_files(
                         current.platform_id.ok_or(StackError::NotFound)?,
                         crate::host::HostRequest::Read {
+                            restricted: false,
                             preview_path: None,
                             host: host.clone(),
                             project: common.project_name.clone().unwrap_or_default(),
@@ -186,12 +211,7 @@ impl StackService {
                 }
             }
         }
-        let updated = self
-            .store
-            .update(caller, administrator, id, expected, &input, &spec)
-            .await?;
-        self.notifier.changed(id, "updated");
-        Ok(updated)
+        Ok(spec)
     }
 
     pub async fn update_metadata(

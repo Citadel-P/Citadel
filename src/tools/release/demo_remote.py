@@ -134,7 +134,8 @@ def deployment_compose(source):
     # CI owns guarded registration/refresh for these installations. Keep that
     # explicit host-state flow; do not start a second first-install registrar.
     return source.replace('      CITADEL_UPDATE_STATE_DIRECTORY: /var/lib/citadel-updates\n', '').replace(
-        '      - ./.citadel-updates:/var/lib/citadel-updates:ro\n', '')
+        '      - ./.citadel-updates:/var/lib/citadel-updates:ro\n', '').replace(
+        '      - /srv/citadel/stacks:/mnt/stack-roots/default:rw\n', '')
 
 
 def compose_override(channel, rootless=None, packagekit_address=None):

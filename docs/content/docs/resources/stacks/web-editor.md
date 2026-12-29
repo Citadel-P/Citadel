@@ -114,7 +114,21 @@ Select an attached file and use **File actions** to change its position, rename 
 
 The editor stays read-only while Citadel loads the initial Stack files. A dot beside a filename indicates unsaved changes. When editing a Stack, choose **Preview** to compare files and Stack settings together. If another editor saves while you work, Citadel keeps your edits open and disables **Save Changes**. Copy your edits before choosing **Reset**, then reapply them to the latest version.
 
-Reloading the same tab while signed in restores your draft, including edits to `.env` files. Once you edit a private file, Citadel keeps the Stack draft in that tab so edits in another tab cannot replace it. Private file contents are encrypted and omitted from **Preview**.
+Before saving, choose **Preview Changes** to compare each edited file with its
+saved version. For example, editing Compose, `.env` and Auto Update gives you
+three tabs. Select **compose.yml**, **.env** or **Stack settings**.
+Comparing private files requires **Reveal private env files**. Citadel records
+access to the saved revision. The settings comparison excludes file contents.
+
+After saving, open **Activities → Stack Updated** to compare the previous
+and saved versions of each changed file. This works before deployment.
+Select **Configuration** if the same save also changed Stack settings.
+Changes to private environment files appear only if you can read bindings
+and reveal private files. Comparisons are encrypted, can contain old
+credentials, and are removed with the Stack. Older activities may have only
+the configuration snapshot.
+
+Reloading the same tab while signed in restores your draft, including edits to `.env` files. Once you edit a private file, Citadel keeps the Stack draft in that tab so edits in another tab cannot replace it. Citadel encrypts private file contents in the tab’s draft.
 
 Wait for the encrypted draft confirmation before reloading. Citadel keeps the draft while saving. If saving fails, you can retry without re-entering the files. Wait for a successful save before closing the tab or signing out. If the editor reports that edits are only in memory, save or download the files before leaving. Encrypted drafts require HTTPS or localhost and available browser storage.
 

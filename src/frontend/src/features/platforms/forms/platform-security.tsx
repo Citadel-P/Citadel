@@ -853,8 +853,9 @@ const supportTone = (value?: boolean | null) =>
   value == null ? 'text-muted-foreground' : value ? 'text-status-success-foreground' : 'text-status-warning-foreground';
 const supportLabel = (value?: boolean | null) => (value == null ? 'Unknown' : value ? 'Supported' : 'Unsupported');
 
-export function PlatformSecurityTab({ platform, canCheck }: { platform: PlatformView; canCheck: boolean }) {
+export function PlatformSecurityTab({ platform }: { platform: PlatformView }) {
   const { security: query, settings, findings } = usePlatformFindings(platform.id);
+  const canCheck = settings?.canManage === true;
   const hostUpdates = useHostUpdates(platform);
   const descriptor = platform.platformDescriptor;
   const info = descriptor?.$type === 'Docker' || descriptor?.$type === 'DockerSwarm' ? descriptor.security : undefined;

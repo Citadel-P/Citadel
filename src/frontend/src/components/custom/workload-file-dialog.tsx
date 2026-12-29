@@ -19,13 +19,13 @@ function overlaps(a: string, b: string) {
   return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
 }
 
-export function fileLocationError({ path, target }: Location, others: Location[]) {
+export function fileLocationError({ path, target }: Location, others: Location[], composePath = 'compose.yml') {
   const valid = (name: string) =>
     !/[\\:$]/.test(name) &&
     name.split('/').every((part) => part.trim() === part && !['', '.', '..', '.git', '.citadel'].includes(part));
   if (!valid(path)) return 'Enter a relative path such as config/app.json.';
   if (target === undefined) {
-    if (overlaps(path, 'compose.yml')) return 'The path compose.yml is reserved for the Compose file.';
+    if (overlaps(path, composePath)) return `The path ${composePath} is reserved for the Compose file.`;
     if (others.some((f) => overlaps(f.path, path))) return 'Choose a unique path that does not overlap another file.';
   } else {
     if (others.some((f) => f.path === path)) return 'Choose a unique filename.';
@@ -40,6 +40,7 @@ export function WorkloadFileDialog({
   initial,
   environment,
   managed,
+  host,
   others,
   onSave,
   onClose,
@@ -47,6 +48,7 @@ export function WorkloadFileDialog({
   initial?: Location;
   environment: boolean;
   managed: boolean;
+  host?: boolean;
   others: Location[];
   onSave: (location: Location) => void;
   onClose: () => void;
@@ -57,7 +59,7 @@ export function WorkloadFileDialog({
   );
   const [target, setTarget] = useState(initial?.target);
   const location = managed ? { path, target: target ?? '/etc/' + path } : { path };
-  const error = fileLocationError(location, others);
+  const error = fileLocationError(location, others, host ? 'compose.yaml' : 'compose.yml');
   const [submitted, setSubmitted] = useState(false);
   return (
     <Dialog
@@ -79,11 +81,13 @@ export function WorkloadFileDialog({
           <DialogDescription>
             {initial && !managed
               ? 'Update any Compose references to the new path before saving the Stack.'
-              : environment
-                ? 'This file is private. Choose a path relative to the project directory.'
-                : managed
-                  ? 'The container receives a read-only file. Use Secrets for sensitive values.'
-                  : 'Anyone who can read the Stack can read this file. Use a private environment file for credentials.'}
+              : host
+                ? 'Use a path relative to the project directory. Citadel writes this file to the Docker host when you create the Stack.'
+                : environment
+                  ? 'This file is private. Choose a path relative to the project directory.'
+                  : managed
+                    ? 'The container receives a read-only file. Use Secrets for sensitive values.'
+                    : 'Anyone who can read the Stack can read this file. Use a private environment file for credentials.'}
           </DialogDescription>
         </DialogHeader>
         <form

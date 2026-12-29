@@ -27,6 +27,7 @@ const profile: CurrentProfileView = {
   authorization: {
     writableResourceTypes: [],
     isAdministrator: false,
+    canCreateHostStack: false,
     tags: capabilities,
     bindings: capabilities,
     alertRules: capabilities,

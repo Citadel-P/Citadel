@@ -1,4 +1,7 @@
-import { EmptyValue } from '@/features/tags/components';
+import { ResourceReadError } from '@/components/custom/resource-read-error';
+import { SearchField } from '@/components/custom/search-field';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { cn } from '@/lib/utils';
 import {
   RoleView,
   RoleType,
@@ -6,7 +9,6 @@ import {
   PermissionLevel,
   SpecificPermission,
   RolePermissionInput,
-  RolePermissionView,
   PermissionMatrixViewItem,
   LicenseCapability,
 } from '@/api/generated/api.types';
@@ -28,8 +30,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useLocalStorage, useMutate, useRead } from '@/lib/hooks';
-import { LayoutDashboard, Lock, Plus, Loader2, Trash } from 'lucide-react';
-import { useState, useMemo } from 'react';
+import { Info, LayoutDashboard, Lock, Plus, Loader2, Trash } from 'lucide-react';
+import { useState } from 'react';
 import { atom, useAtom } from 'jotai';
 import { useQueryClient } from '@tanstack/react-query';
 import { CitadelIcons } from '@/lib/icons';
@@ -41,8 +43,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 type PermissionMatrix = Record<string, PermissionMatrixViewItem>;
 
 type ResourcePermissionState = {
-  permissionLevel: PermissionLevel | null;
+  permissionLevel: PermissionLevel;
   specificPermissions: SpecificPermission[];
+  accessHint?: string;
 };
 
 type SelectedPermissions = Record<string, ResourcePermissionState>;
@@ -129,25 +132,33 @@ export const RESOURCE_ICONS: Record<RolePermissionResourceType, ResourceIcon> = 
   [ResourceType.BuildAgentPool]: CitadelIcons.BuildAgentPool,
 };
 
-const buildPermissionsFromView = (permissions: RolePermissionView[]): SelectedPermissions => {
+const buildPermissionsFromView = (role: RoleView): SelectedPermissions => {
   const result: SelectedPermissions = {};
-  for (const perm of permissions) {
+  for (const perm of role.permissions) {
+    if (perm.permissionLevel === PermissionLevel.None) continue;
     result[perm.resourceType] = {
       permissionLevel: perm.permissionLevel,
       specificPermissions: perm.specificPermissions ?? [],
+    };
+  }
+  // Dashboard access is built into Admin and has no stored permission row.
+  if (role.roleType === RoleType.System && role.name.toLowerCase() === 'admin') {
+    result[ResourceType.Dashboard] = {
+      permissionLevel: PermissionLevel.Write,
+      specificPermissions: [],
+      accessHint:
+        'Administrators can manage shared and restricted dashboards. Only owners can access their private dashboards.',
     };
   }
   return result;
 };
 
 const buildPermissionInputs = (selected: SelectedPermissions): RolePermissionInput[] =>
-  Object.entries(selected)
-    .filter(([, state]) => state.permissionLevel)
-    .map(([resourceType, state]) => ({
-      resourceType: resourceType as ResourceType,
-      permissionLevel: state.permissionLevel!,
-      specificPermissions: state.specificPermissions.length > 0 ? state.specificPermissions : null,
-    }));
+  Object.entries(selected).map(([resourceType, state]) => ({
+    resourceType: resourceType as ResourceType,
+    permissionLevel: state.permissionLevel,
+    specificPermissions: state.specificPermissions.length > 0 ? state.specificPermissions : null,
+  }));
 
 const updatePermissionState = (
   selected: SelectedPermissions,
@@ -165,7 +176,10 @@ const updatePermissionState = (
 };
 
 export const Roles = ({ items, isLoading }: { items: RoleView[]; isLoading: boolean }) => {
-  const roles = items ?? [];
+  const roles = [...(items ?? [])].sort((a, b) => {
+    if (a.roleType !== b.roleType) return a.roleType === RoleType.System ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
   const queryClient = useQueryClient();
   const permissionMatrix = useRead('getPermissionMatrix');
   const { mutate: deleteRoles, isPending: isDeletingRole } = useMutate('deleteRoles', {
@@ -176,144 +190,168 @@ export const Roles = ({ items, isLoading }: { items: RoleView[]; isLoading: bool
   const [isCreateOpen, setCreateOpen] = useAtom(createRoleOpenAtom);
 
   const [selectedRoleId, setSelectedRoleId] = useLocalStorage<string | null>('access-selected-role-id', null);
-  const selectedRole = roles.find((r) => r.id === selectedRoleId) ?? null;
+  const selectedRole = roles.find((r) => r.id === selectedRoleId) ?? roles[0];
 
-  const handleDeleteRole = (role: RoleView) => {
-    if (selectedRoleId === role.id) {
-      setSelectedRoleId(null);
-    }
-    deleteRoles({ data: { ids: [role.id] } });
-  };
+  if (permissionMatrix.error)
+    return (
+      <ResourceReadError
+        error={permissionMatrix.error}
+        refetch={permissionMatrix.refetch}
+        isFetching={permissionMatrix.isFetching}
+      />
+    );
 
   return (
-    <div className="flex flex-col md:flex-row gap-4 min-h-100">
-      <div className="w-full md:w-1/3 flex flex-col border border-border rounded-md overflow-hidden">
-        <div className="p-3 border-b border-border bg-accent/60 font-medium text-sm">Roles</div>
-        <div className="flex-1 overflow-auto divide-y divide-border">
+    <div className="flex min-w-0 flex-col items-start gap-4 lg:flex-row">
+      <div className="w-full shrink-0 overflow-hidden rounded-lg border lg:w-60 xl:w-68">
+        <h2 className="flex items-center gap-2 border-b bg-muted/20 px-3 py-2.5 text-sm font-medium">
+          Roles <Badge variant="secondary">{roles.length}</Badge>
+        </h2>
+        <div className="max-h-48 divide-y overflow-auto lg:max-h-[65dvh]">
           {isLoading ? (
-            <div className="p-4 text-center text-muted-foreground text-sm">Loading…</div>
+            <div className="p-4 text-center text-sm text-muted-foreground">Loading…</div>
           ) : roles.length === 0 ? (
-            <div className="p-4 text-center text-muted-foreground text-sm">No roles found</div>
+            <div className="p-4 text-center text-sm text-muted-foreground">No roles found</div>
           ) : (
-            roles.map((role) => (
-              <div
-                key={role.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelectedRoleId(role.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setSelectedRoleId(role.id);
-                  }
-                }}
-                className={`group w-full text-left px-4 py-3 flex items-center justify-between transition-colors border-l-4 cursor-pointer ${
-                  selectedRoleId === role.id
-                    ? 'bg-primary/5 border-l-primary'
-                    : 'hover:bg-accent/40 border-l-transparent'
-                }`}>
-                <div className="flex items-center gap-3">
-                  <CitadelIcons.Role className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">{role.name}</span>
-                </div>
-                {role.roleType === RoleType.System ? (
-                  <Badge variant="outline" className="text-xs bg-accent/60">
-                    System
-                  </Badge>
-                ) : (
-                  <ActionWithDialog
-                    name={role.name}
-                    title="Delete"
-                    icon={<Trash className="h-4 w-4" />}
-                    iconPosition="left"
-                    onClick={() => handleDeleteRole(role)}
-                    disabled={isDeletingRole}
-                    variant="destructive"
-                    targetClassName="!size-9 !min-w-9 !max-w-9 md:!size-7 md:!min-w-7 md:!max-w-7 !flex-none !p-0 justify-center gap-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [&>span]:sr-only"
-                  />
-                )}
-              </div>
-            ))
+            roles.map((role) => {
+              const selected = selectedRole.id === role.id;
+              return (
+                <button
+                  key={role.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setSelectedRoleId(role.id)}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 border-l-2 px-3 py-3 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                    selected
+                      ? 'border-l-primary bg-primary/5 font-medium text-primary'
+                      : 'border-l-transparent hover:bg-accent/40',
+                  )}>
+                  <CitadelIcons.Role className={cn('size-4 shrink-0', !selected && 'text-muted-foreground')} />
+                  <span className="min-w-0 flex-1 truncate" title={role.name}>
+                    {role.name}
+                  </span>
+                  {role.roleType === RoleType.System && (
+                    <Badge variant="outline" className="font-normal text-muted-foreground">
+                      System
+                    </Badge>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
       </div>
-
-      <div className="flex-1 border border-border rounded-md overflow-hidden flex flex-col">
-        {selectedRole ? (
-          <RoleDetail role={selectedRole} permissionMatrix={permissionMatrix.data?.data ?? EMPTY_MATRIX} />
-        ) : (
-          <div className="flex-1 flex items-center justify-center flex-col gap-3 text-muted-foreground p-8">
-            <CitadelIcons.Role className="w-10 h-10 text-muted-foreground/30" />
-            <p className="text-sm">Select a role to view its permissions</p>
-          </div>
-        )}
-      </div>
+      {selectedRole && (
+        <RoleDetail
+          key={selectedRole.id}
+          role={selectedRole}
+          permissionMatrix={permissionMatrix.data?.data ?? EMPTY_MATRIX}
+          deleting={isDeletingRole}
+          onDelete={() => deleteRoles({ data: { ids: [selectedRole.id] } })}
+        />
+      )}
 
       <CreateRoleDialog
         open={isCreateOpen}
         onOpenChange={setCreateOpen}
+        onCreated={setSelectedRoleId}
         permissionMatrix={permissionMatrix.data?.data ?? EMPTY_MATRIX}
       />
     </div>
   );
 };
 
-const RoleDetail = ({ role, permissionMatrix }: { role: RoleView; permissionMatrix: PermissionMatrix }) => {
+const RoleDetail = ({
+  role,
+  permissionMatrix,
+  onDelete,
+  deleting,
+}: {
+  role: RoleView;
+  permissionMatrix: PermissionMatrix;
+  onDelete: () => void;
+  deleting: boolean;
+}) => {
   const queryClient = useQueryClient();
   const { hasCapability } = useLicenseEntitlements();
   const canExpandPermissions = hasCapability(LicenseCapability.CustomAccessControl);
-  const { mutate: updatePermissions } = useMutate('updateRolePermissions', {
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['listRoles'] });
-    },
+  const system = role.roleType === RoleType.System;
+  const {
+    mutate: updatePermissions,
+    isPending: saving,
+    isError,
+  } = useMutate('updateRolePermissions', {
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['listRoles'] }),
   });
-  const permissions = useMemo(() => (role.permissions ?? []) as RolePermissionView[], [role.permissions]);
-  const selectedPermissions = useMemo(() => buildPermissionsFromView(permissions), [permissions]);
+  const selectedPermissions = buildPermissionsFromView(role);
+  const grants = ROLE_PERMISSION_RESOURCES.flatMap((resource) => selectedPermissions[resource] ?? []);
+  const capabilities = grants.reduce((sum, grant) => sum + (grant.specificPermissions?.length ?? 0), 0);
 
   const handleChange = (
     resource: string,
     permissionLevel: PermissionLevel | null,
     specificPermissions: SpecificPermission[],
   ) => {
+    if (system || saving || deleting) return;
     const nextSelected = updatePermissionState(selectedPermissions, resource, permissionLevel, specificPermissions);
     updatePermissions({ id: role.id, data: { permissions: buildPermissionInputs(nextSelected) } });
   };
 
   return (
-    <div className="flex-1 overflow-auto p-4 space-y-4">
-      <div>
-        <div className="flex flex-row gap-2 items-center">
-          <h2 className="text-base font-semibold">{role.name}</h2>
-          {role.roleType === RoleType.System && (
-            <p className="flex flex-row gap-2 items-center text-xs text-status-warning-foreground bg-status-warning-subtle px-2 rounded-4xl">
-              <Lock className="h-3 w-3" />
-              System Role
-            </p>
-          )}
+    <div className="w-full min-w-0 space-y-3 rounded-lg border p-3 sm:p-4 lg:flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold wrap-anywhere">
+            {role.name}
+            {system && (
+              <Badge variant="secondary">
+                <Lock aria-hidden />
+                Read-only
+              </Badge>
+            )}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {grants.length} resource {grants.length === 1 ? 'type' : 'types'} · {capabilities}{' '}
+            {capabilities === 1 ? 'capability' : 'capabilities'}
+            {!system && !canExpandPermissions && ' · Team is required to expand permissions.'}
+          </p>
         </div>
-        <p className="text-xs text-muted-foreground">
-          {role.roleType === RoleType.System ? (
-            'System roles are read-only and cannot be modified.'
-          ) : (
-            <>
-              {permissions.length} permission{permissions.length !== 1 && 's'}
-              {!canExpandPermissions ? ' - Team is required to expand permissions' : null}
-            </>
-          )}
-        </p>
+        {!system && (
+          <ActionWithDialog
+            name={role.name}
+            title="Delete role"
+            targetClassName="flex-none"
+            icon={<Trash className="size-4" />}
+            iconPosition="left"
+            onClick={onDelete}
+            disabled={deleting || saving}
+            variant="destructive"
+          />
+        )}
       </div>
-      <Tabs defaultValue="config" className="w-full">
-        <TabsList className="w-fit">
-          <TabsTrigger value="config">Config</TabsTrigger>
+      <Tabs defaultValue="permissions" className="w-full">
+        <TabsList>
+          <TabsTrigger value="permissions">Permissions</TabsTrigger>
           <TabsTrigger value="activities">Activities</TabsTrigger>
         </TabsList>
-        <TabsContent value="config" className="pt-3">
-          <h6 className="font-medium mb-4">Permissions Matrix</h6>
+        <TabsContent value="permissions" className="space-y-3 pt-1">
+          {!system && (
+            <p role="status" className={cn('text-xs text-muted-foreground', isError && 'text-destructive')}>
+              {saving
+                ? 'Saving permissions…'
+                : isError
+                  ? 'Couldn’t save changes. Review the permissions and try again.'
+                  : 'Changes save automatically and apply to all resources of each granted type.'}
+            </p>
+          )}
           <PermissionsMatrixTable
             permissionMatrix={permissionMatrix}
             selectedPermissions={selectedPermissions}
             onPermissionChange={handleChange}
-            disabled={role.roleType === RoleType.System}
+            readOnly={system}
+            resetOnFailure={isError}
+            disabled={saving || deleting}
             allowExpansion={canExpandPermissions}
           />
         </TabsContent>
@@ -328,17 +366,20 @@ const RoleDetail = ({ role, permissionMatrix }: { role: RoleView; permissionMatr
 const CreateRoleDialog = ({
   open,
   onOpenChange,
+  onCreated,
   permissionMatrix,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated: (id: string) => void;
   permissionMatrix: PermissionMatrix;
 }) => {
   const [roleName, setRoleName] = useState('');
   const queryClient = useQueryClient();
   const { mutate, isPending } = useMutate('createRole', {
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['listRoles'] });
+    onSuccess: async ({ data }) => {
+      await queryClient.invalidateQueries({ queryKey: ['listRoles'] });
+      onCreated(data.id);
       onOpenChange(false);
       setRoleName('');
       setSelectedPermissions({});
@@ -361,18 +402,19 @@ const CreateRoleDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent scrollBody className="sm:max-w-225">
+      <DialogContent scrollBody className="h-[min(90dvh,48rem)] sm:max-w-225">
         <DialogHeader>
           <DialogTitle icon={CitadelIcons.Role}>Add Role</DialogTitle>
-          <DialogDescription>Enter a role name and assign permissions by resource.</DialogDescription>
+          <DialogDescription>Grants apply to all resources of each selected type.</DialogDescription>
         </DialogHeader>
 
-        <DialogBody className="flex flex-col gap-4">
+        <DialogBody className="flex flex-1 flex-col gap-4">
           <div className="grid grid-cols-1 gap-2 shrink-0">
             <label htmlFor="create-role-name" className="text-sm">
               Role name
             </label>
             <Input
+              disabled={isPending}
               id="create-role-name"
               value={roleName}
               onChange={(e) => setRoleName(e.target.value)}
@@ -380,23 +422,19 @@ const CreateRoleDialog = ({
             />
           </div>
 
-          <div className="flex min-h-32 flex-col overflow-hidden">
-            <h3 className="mb-3 shrink-0 font-medium">Permissions Matrix</h3>
-            <div className="overflow-y-auto flex-1">
-              <PermissionsMatrixTable
-                permissionMatrix={permissionMatrix}
-                selectedPermissions={selectedPermissions}
-                onPermissionChange={handlePermissionChange}
-              />
-            </div>
-          </div>
+          <PermissionsMatrixTable
+            permissionMatrix={permissionMatrix}
+            selectedPermissions={selectedPermissions}
+            onPermissionChange={handlePermissionChange}
+            disabled={isPending}
+          />
         </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleCreate} disabled={!roleName.trim() || isPending}>
+          <Button onClick={handleCreate} disabled={!roleName.trim() || isPending || permissionMatrix === EMPTY_MATRIX}>
             Create Role {isPending && <Loader2 className="w-4 h-4 animate-spin mr-1" />}
           </Button>
         </DialogFooter>
@@ -410,6 +448,8 @@ const PermissionsMatrixTable = ({
   selectedPermissions,
   onPermissionChange,
   disabled,
+  readOnly = false,
+  resetOnFailure,
   allowExpansion = true,
 }: {
   permissionMatrix: PermissionMatrix;
@@ -420,54 +460,110 @@ const PermissionsMatrixTable = ({
     specificPermissions: SpecificPermission[],
   ) => void;
   disabled?: boolean;
+  readOnly?: boolean;
+  resetOnFailure?: boolean;
   allowExpansion?: boolean;
 }) => {
-  const orderedResources = ROLE_PERMISSION_RESOURCES.filter((resource) => permissionMatrix[resource]);
-
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const resources = ROLE_PERMISSION_RESOURCES.filter((resource) => permissionMatrix[resource]);
+  const granted = resources.filter((resource) => selectedPermissions[resource]?.permissionLevel);
+  const search = query.trim().toLowerCase();
+  const matches = (filter === 'granted' ? granted : resources).filter((resource) => {
+    const { label, specificPermissionLabels, specificPermissions } = permissionMatrix[resource];
+    const capabilities =
+      filter === 'granted' || readOnly
+        ? (selectedPermissions[resource]?.specificPermissions ?? [])
+        : Object.keys(specificPermissions);
+    return [label ?? resource, ...capabilities.map((p) => specificPermissionLabels?.[p] ?? p)].some((text) =>
+      text.toLowerCase().includes(search),
+    );
+  });
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-48">Resource</TableHead>
-          <TableHead className="w-32">Level</TableHead>
-          <TableHead className="flex-1">Capabilities</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {orderedResources.map((resource) => {
-          const matrixData = permissionMatrix[resource];
-          const Icon = RESOURCE_ICONS[resource];
-          const currentState = selectedPermissions[resource];
-
-          return (
+    <div className="@container min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SearchField
+          className="mb-0 min-w-0 flex-1 basis-60 @xl:max-w-88"
+          placeholder="Search resources or capabilities…"
+          ariaLabel="Search resources or capabilities"
+          onSearch={setQuery}
+        />
+        <SegmentedControl
+          aria-label="Permission filter"
+          size="form"
+          value={filter}
+          onValueChange={setFilter}
+          options={[
+            {
+              value: 'all',
+              label: (
+                <>
+                  All <span className="text-muted-foreground tabular-nums">{resources.length}</span>
+                </>
+              ),
+            },
+            {
+              value: 'granted',
+              label: (
+                <>
+                  Granted <span className="text-muted-foreground tabular-nums">{granted.length}</span>
+                </>
+              ),
+            },
+          ]}
+        />
+      </div>
+      <Table className="table-fixed @max-xl:block">
+        <TableHeader className="@max-xl:hidden">
+          <TableRow>
+            <TableHead className="w-[28%]">Resource</TableHead>
+            <TableHead className="w-36">Access level</TableHead>
+            <TableHead>Capabilities</TableHead>
+          </TableRow>
+        </TableHeader>
+        {/* Restore the saved chip selection if an immediate change was rejected. */}
+        <TableBody key={resetOnFailure ? 'failed' : 'ready'} className="@max-xl:block">
+          {!matches.length && (
+            <TableRow className="@max-xl:block">
+              <TableCell colSpan={3} className="py-6 text-center whitespace-normal text-muted-foreground @max-xl:block">
+                {search
+                  ? 'No matching resources or capabilities.'
+                  : filter === 'granted'
+                    ? 'No permissions granted. Select All to see available resources.'
+                    : permissionMatrix === EMPTY_MATRIX
+                      ? 'Loading permissions…'
+                      : 'No permissions available.'}
+              </TableCell>
+            </TableRow>
+          )}
+          {matches.map((resource) => (
             <PermissionMatrixRow
               key={resource}
               resource={resource}
-              icon={Icon}
-              matrixData={matrixData}
-              currentState={currentState}
+              matrixData={permissionMatrix[resource]}
+              currentState={selectedPermissions[resource]}
               onPermissionChange={onPermissionChange}
               disabled={disabled}
+              readOnly={readOnly}
               allowExpansion={allowExpansion}
             />
-          );
-        })}
-      </TableBody>
-    </Table>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 };
 
 const PermissionMatrixRow = ({
   resource,
-  icon: Icon,
   matrixData,
   currentState,
   onPermissionChange,
   disabled,
+  readOnly,
   allowExpansion,
 }: {
-  resource: ResourceType;
-  icon: ResourceIcon;
+  resource: RolePermissionResourceType;
   matrixData: PermissionMatrixViewItem;
   currentState?: ResourcePermissionState;
   onPermissionChange: (
@@ -476,86 +572,124 @@ const PermissionMatrixRow = ({
     specificPermissions: SpecificPermission[],
   ) => void;
   disabled?: boolean;
+  readOnly?: boolean;
   allowExpansion: boolean;
 }) => {
   const currentLevel = currentState?.permissionLevel ?? null;
-  const currentSpecific = useMemo(() => currentState?.specificPermissions ?? [], [currentState?.specificPermissions]);
-
-  const maxLevelIndex = useMemo(
-    () => PERMISSION_LEVELS.indexOf(matrixData.maximumLevel as PermissionLevel),
-    [matrixData.maximumLevel],
+  const Icon = RESOURCE_ICONS[resource];
+  const currentSpecific = currentState?.specificPermissions ?? [];
+  const maxLevel = PERMISSION_LEVELS.indexOf(matrixData.maximumLevel);
+  const availableLevels = PERMISSION_LEVELS.filter(
+    (_, index) =>
+      index <= maxLevel && (allowExpansion || index <= PERMISSION_LEVELS.indexOf(currentLevel ?? PermissionLevel.None)),
   );
-  const availableLevels = useMemo(() => {
-    const currentLevelIndex = currentLevel ? PERMISSION_LEVELS.indexOf(currentLevel) : -1;
-    return PERMISSION_LEVELS.filter((_, i) => i <= maxLevelIndex && (allowExpansion || i <= currentLevelIndex));
-  }, [allowExpansion, currentLevel, maxLevelIndex]);
-
-  const availableSpecific = useMemo(() => {
-    if (!currentLevel) return [];
-    const currentLevelIndex = PERMISSION_LEVELS.indexOf(currentLevel);
-    return Object.entries(matrixData.specificPermissions)
-      .filter(([, minLevel]) => PERMISSION_LEVELS.indexOf(minLevel as PermissionLevel) <= currentLevelIndex)
-      .map(([perm]) => perm as SpecificPermission)
-      .filter((permission) => allowExpansion || currentSpecific.includes(permission));
-  }, [allowExpansion, currentLevel, currentSpecific, matrixData.specificPermissions]);
-
-  const handlePermissionChange = (level?: string, values?: string[]) => {
-    if (level !== undefined) {
-      const permLevel = level && level !== 'NONE' ? (level as PermissionLevel) : null;
-      const levelIndex = permLevel ? PERMISSION_LEVELS.indexOf(permLevel) : -1;
-      const filtered = permLevel
-        ? currentSpecific.filter(
-            (s) => PERMISSION_LEVELS.indexOf(matrixData.specificPermissions[s] as PermissionLevel) <= levelIndex,
-          )
-        : [];
-      onPermissionChange(resource, permLevel, filtered);
-    } else if (values !== undefined) {
-      onPermissionChange(resource, currentLevel, values as SpecificPermission[]);
-    }
+  const supports = (permission: SpecificPermission, level: PermissionLevel) => {
+    const minimum = matrixData.specificPermissions[permission];
+    return minimum != null && PERMISSION_LEVELS.indexOf(minimum) <= PERMISSION_LEVELS.indexOf(level);
+  };
+  const availableSpecific = currentLevel
+    ? (Object.keys(matrixData.specificPermissions) as SpecificPermission[]).filter(
+        (permission) => supports(permission, currentLevel) && (allowExpansion || currentSpecific.includes(permission)),
+      )
+    : [];
+  const changeLevel = (value: string) => {
+    const level = value === 'NONE' ? null : (value as PermissionLevel);
+    onPermissionChange(
+      resource,
+      level,
+      level ? currentSpecific.filter((permission) => supports(permission, level)) : [],
+    );
   };
 
+  const label = matrixData.label ?? resource;
+  const showCapabilities = currentLevel && (readOnly ? currentSpecific.length > 0 : availableSpecific.length > 0);
   return (
-    <TableRow>
-      <TableCell className="font-normal text-sm">
-        <div className="flex items-center gap-3">
-          <Icon className="h-3.5 w-3.5 text-muted-foreground" />
-          <span>{matrixData.label ?? resource}</span>
+    <TableRow
+      className={cn(
+        '@max-xl:grid @max-xl:grid-cols-[minmax(0,1fr)_8.25rem] @max-xl:items-center @max-xl:py-1 @max-xl:[&>td]:h-auto',
+        currentLevel && !readOnly && 'bg-primary/5 even:bg-primary/5 hover:bg-primary/10',
+      )}>
+      <TableCell className="whitespace-normal">
+        <div className={cn('flex items-center gap-2', currentLevel && 'font-medium')}>
+          <Icon className={cn('size-3.5 shrink-0', currentLevel ? 'text-primary' : 'text-muted-foreground')} />
+          <span className="wrap-anywhere">{label}</span>
         </div>
       </TableCell>
       <TableCell>
-        <Select
-          value={currentLevel ?? 'NONE'}
-          onValueChange={(v) => handlePermissionChange(v)}
-          disabled={disabled || (!allowExpansion && !currentLevel)}>
-          <SelectTrigger className={currentLevel === null ? 'w-full text-muted-foreground/90' : 'w-full'}>
-            <SelectValue placeholder="Select level" />
-          </SelectTrigger>
-          <SelectContent className="text-xs">
-            <SelectItem value="NONE">None</SelectItem>
-            {availableLevels.map((level) => (
-              <SelectItem key={level} value={level}>
-                {level}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </TableCell>
-      <TableCell>
-        {currentLevel && availableSpecific.length > 0 ? (
-          <MultiSelect
-            options={availableSpecific.map((sp) => ({
-              label: matrixData.specificPermissionLabels?.[sp] ?? sp,
-              value: sp,
-            }))}
-            defaultValue={currentSpecific}
-            onValueChange={(v) => handlePermissionChange(undefined, v)}
-            placeholder="Select capabilities"
-            maxCount={4}
-            animation={0}
-            disabled={disabled}
-          />
+        {readOnly ? (
+          <div className="flex items-center gap-1">
+            <span className={currentLevel ? 'font-medium' : 'text-muted-foreground'}>{currentLevel ?? 'None'}</span>
+            {currentState?.accessHint && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    aria-label={`About ${label} access`}>
+                    <Info />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">{currentState.accessHint}</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
         ) : (
-          <p className="text-xs text-muted-foreground">{currentLevel ? 'No capabilities' : <EmptyValue />}</p>
+          <Select
+            value={currentLevel ?? 'NONE'}
+            onValueChange={changeLevel}
+            disabled={disabled || (!allowExpansion && !currentLevel)}>
+            <SelectTrigger
+              aria-label={'Access level for ' + label}
+              className={currentLevel === null ? 'w-full text-muted-foreground/90' : 'w-full'}>
+              <SelectValue placeholder="Select level" />
+            </SelectTrigger>
+            <SelectContent className="text-xs">
+              <SelectItem value="NONE">None</SelectItem>
+              {availableLevels.map((level) => (
+                <SelectItem key={level} value={level}>
+                  {level}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </TableCell>
+      <TableCell className={showCapabilities ? '@max-xl:col-span-2 @max-xl:min-w-0' : '@max-xl:hidden'}>
+        {showCapabilities ? (
+          readOnly ? (
+            <div className="flex flex-wrap gap-1">
+              {currentSpecific.map((sp) => (
+                <Badge key={sp} variant="outline" className="max-w-full whitespace-normal wrap-anywhere font-normal">
+                  {matrixData.specificPermissionLabels?.[sp] ?? sp}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <MultiSelect
+              aria-label={'Capabilities for ' + label}
+              minWidth="0px"
+              hideClearAll
+              className="min-h-(--control-height) py-0.5 [&>div>div:first-child]:min-w-0 [&_[data-slot=badge]]:my-0.5 [&_[data-slot=badge]]:max-w-[calc(100%-0.5rem)]"
+              options={availableSpecific.map((sp) => ({
+                label: matrixData.specificPermissionLabels?.[sp] ?? sp,
+                value: sp,
+              }))}
+              defaultValue={currentSpecific}
+              onValueChange={(values) => onPermissionChange(resource, currentLevel, values as SpecificPermission[])}
+              placeholder="Select capabilities"
+              maxCount={4}
+              animation={0}
+              disabled={disabled}
+            />
+          )
+        ) : (
+          currentLevel && (
+            <span className="text-xs text-muted-foreground whitespace-normal">
+              {readOnly ? 'None granted' : 'No capabilities at this level'}
+            </span>
+          )
         )}
       </TableCell>
     </TableRow>

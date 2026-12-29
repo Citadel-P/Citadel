@@ -284,7 +284,7 @@ fn preflight_prevents_partial_writes_and_interruption_preserves_the_competing_ed
         .is_err()
     );
     let edits = updates(&snapshot);
-    super::project::save_batch(&mut snapshot, edits, |edit| {
+    super::project::save_batch(&mut snapshot, edits.clone(), |edit| {
         if edit.path == ".env" {
             fs::write(dir.join(".env"), "A=ssh\n").unwrap()
         }
@@ -293,6 +293,16 @@ fn preflight_prevents_partial_writes_and_interruption_preserves_the_competing_ed
     .unwrap();
     assert_eq!(snapshot.saved, ["compose.yaml"]);
     assert_eq!(snapshot.uncertain, [".env"]);
+    let diff = saved_files(&snapshot, &edits);
+    assert_eq!(diff.len(), 1);
+    assert_eq!(diff[0].original, snapshot.files[0].content);
+    assert_eq!(diff[0].content.as_ref(), Some(&edits[0].content));
+    assert_eq!(snapshot.save_originals.len(), 1);
+    assert_eq!(snapshot.save_originals[0].path, "compose.yaml");
+    assert_eq!(
+        snapshot.save_originals[0].content,
+        snapshot.files[0].content
+    );
     assert_eq!(fs::read_to_string(dir.join(".env")).unwrap(), "A=ssh\n");
     assert!(
         fs::read_to_string(dir.join("compose.yaml"))
@@ -369,5 +379,239 @@ fn reserved_project_controls_are_rejected_before_rendering() {
                 .problem
                 .is_some()
         );
+    }
+}
+
+fn new_root(access: &str) -> (tempfile::TempDir, Vec<super::files::Root>, String) {
+    let dir = tempfile::Builder::new()
+        .prefix("citadel-host-")
+        .tempdir()
+        .unwrap();
+    let roots = serde_json::from_value(serde_json::json!([{
+        "id":"apps", "hostPath":dir.path(),"access":access
+    }]))
+    .unwrap();
+    let project = dir.path().join("app").display().to_string();
+    (dir, roots, project)
+}
+
+fn draft(path: &str, text: &str) -> HostEdit {
+    HostEdit {
+        path: path.into(),
+        revision: String::new(),
+        content: text.into(),
+    }
+}
+
+#[test]
+fn inspect_keeps_direct_admin_reads_but_confines_delegated_selection() {
+    use super::create::inspect;
+    let (dir, roots, path) = new_root("read");
+    let inspect_path =
+        |restricted, roots: &[super::files::Root]| inspect(path.clone(), "host", restricted, roots);
+    assert!(inspect_path(true, &roots).is_err());
+    assert!(inspect_path(false, &roots).is_err());
+    assert!(!Path::new(&path).exists());
+    fs::create_dir(&path).unwrap();
+    assert!(inspect_path(true, &roots).is_err());
+    fs::write(Path::new(&path).join("docker-compose.yml"), "services: {}").unwrap();
+    assert!(!inspect_path(false, &[]).unwrap().new_project);
+    assert!(inspect_path(true, &[]).is_err());
+    assert_eq!(
+        inspect_path(true, &roots).unwrap().selection.compose_paths,
+        ["docker-compose.yml"]
+    );
+    let alias = dir.path().join("alias");
+    symlink(&path, &alias).unwrap();
+    assert!(inspect(alias.display().to_string(), "host", true, &roots).is_err());
+    assert!(super::files::accessible_hint(
+        &roots,
+        &format!("{path}/docker-compose.yml")
+    ));
+    assert!(!super::files::accessible_hint(
+        &roots,
+        &format!("{}/docker-compose.yml", alias.display())
+    ));
+    let overlapping = serde_json::from_value::<Vec<super::files::Root>>(serde_json::json!([
+        {"id":"apps","hostPath":dir.path(),"access":"readWrite"},
+        {"id":"child","hostPath":path,"access":"read"}
+    ]))
+    .unwrap();
+    assert!(inspect_path(true, &overlapping).is_err());
+    let outside = format!("{}-other/compose.yaml", dir.path().display());
+    assert!(super::files::root_for(&roots, &outside).is_err());
+}
+
+#[test]
+fn existing_project_stays_readable_without_a_verified_write_mapping() {
+    let (dir, valid, directory) = new_root("readWrite");
+    fs::create_dir(&directory).unwrap();
+    fs::write(Path::new(&directory).join("compose.yaml"), "services: {}").unwrap();
+    let inspected = super::create::inspect(directory, "host", true, &valid).unwrap();
+    let mut host = inspected.selection;
+    host.target = inspected.target;
+    assert!(
+        Project::open_scoped(&host, "host", true, &valid)
+            .unwrap()
+            .writable
+    );
+    let roots = serde_json::from_value::<Vec<super::files::Root>>(serde_json::json!([{
+        "id":"apps", "hostPath":dir.path(), "access":"readWrite",
+        "executorPath":dir.path().join("unmounted")
+    }]))
+    .unwrap();
+    for restricted in [false, true] {
+        assert!(Project::open_scoped(&host, "different-daemon", restricted, &roots).is_err());
+        let project = Project::open_scoped(&host, "host", restricted, &roots).unwrap();
+        let file = project.entry("compose.yaml", "compose", true).unwrap();
+        assert!(file.content.is_some());
+        assert!(!project.writable && !file.writable);
+        let mut edit = draft("compose.yaml", "services: {}");
+        edit.revision = file.revision;
+        assert!(project.replace(&edit).is_err());
+    }
+    let other = dir.path().join("unmounted/app");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("compose.yaml"), "wrong file").unwrap();
+    let project = Project::open_scoped(&host, "host", true, &roots).unwrap();
+    assert!(!project.writable);
+    let file = project.entry("compose.yaml", "compose", true).unwrap();
+    assert_eq!(file.content.as_deref(), Some("services: {}"));
+    assert!(Project::open_scoped(&host, "host", true, &[]).is_err());
+    assert!(
+        !Project::open_scoped(&host, "host", false, &[])
+            .unwrap()
+            .writable
+    );
+}
+
+#[tokio::test]
+async fn new_project_refuses_redirects_stale_destinations_and_unselected_files() {
+    use super::create::{create, inspect};
+    let (dir, roots, path) = new_root("readWrite");
+    let preview = inspect(path.clone(), "host", true, &roots).unwrap();
+    assert!(preview.new_project);
+    assert!(!Path::new(&path).exists());
+    let cancel = CancellationToken::new();
+    let write = |edits| {
+        create(
+            preview.selection.clone(),
+            "app".into(),
+            preview.target.clone(),
+            edits,
+            "host",
+            &cancel,
+            &roots,
+        )
+    };
+    let compose = || draft("compose.yaml", "services: {web: {image: nginx}}");
+    for edits in [
+        vec![draft("compose.yaml", "services: [")],
+        vec![compose(), draft("other.txt", "not selected")],
+        vec![compose(), draft("../escape", "bad")],
+        vec![compose(), draft("compose.yaml", "duplicate")],
+        vec![compose(), draft(".env", "DOCKER_HOST=wrong")],
+        vec![
+            draft("compose.yaml", "secrets: {token: {file: token}}"),
+            draft("token", "hidden"),
+        ],
+    ] {
+        assert!(write(edits).await.is_err());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    }
+    let different = tempfile::tempdir().unwrap();
+    let bad_root = serde_json::from_value::<Vec<super::files::Root>>(serde_json::json!([{
+        "id":"apps","hostPath":dir.path(),"executorPath":different.path(),"access":"readWrite"
+    }]))
+    .unwrap();
+    assert!(inspect(path.clone(), "host", true, &bad_root).is_err());
+    symlink(different.path(), &path).unwrap();
+    assert!(write(vec![compose()]).await.is_err());
+    assert_eq!(different.path().read_dir().unwrap().count(), 0);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(write(vec![compose()]).await.is_err());
+    let empty = inspect(path.clone(), "host", true, &roots).unwrap();
+    assert!(empty.new_project);
+    let file = Path::new(&path).join(".env");
+    fs::write(&file, "KEEP=1").unwrap();
+    assert!(
+        create(
+            empty.selection,
+            "app".into(),
+            empty.target,
+            vec![compose(), draft(".env", "OTHER=2")],
+            "host",
+            &cancel,
+            &roots
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "KEEP=1");
+    assert_eq!(Path::new(&path).read_dir().unwrap().count(), 1);
+}
+
+#[tokio::test]
+#[ignore = "uses the installed Docker Compose CLI without a daemon"]
+async fn create_checks_compose_before_publishing_new_and_empty_projects() {
+    use super::create::{create, inspect};
+    for existing in [false, true] {
+        let (_dir, roots, path) = new_root("readWrite");
+        if existing {
+            fs::create_dir(&path).unwrap();
+        }
+        let preview = inspect(path.clone(), "host", true, &roots).unwrap();
+        assert!(preview.new_project);
+        let cancel = CancellationToken::new();
+        let write = |edits| {
+            create(
+                preview.selection.clone(),
+                "app".into(),
+                preview.target.clone(),
+                edits,
+                "host",
+                &cancel,
+                &roots,
+            )
+        };
+        assert!(
+            write(vec![draft(
+                "compose.yaml",
+                "services: {web: {unknown_key: nope}}"
+            )])
+            .await
+            .is_err()
+        );
+        if existing {
+            assert_eq!(Path::new(&path).read_dir().unwrap().count(), 0);
+        } else {
+            assert!(!Path::new(&path).exists());
+        }
+        let edits = || {
+            vec![
+                draft(
+                    "compose.yaml",
+                    "services:\n  web:\n    image: nginx:${TAG}\n    env_file: env/web.env\n    configs: [app]\nconfigs:\n  app: {file: app.conf}\n",
+                ),
+                draft(".env", "TAG=alpine\n"),
+                draft("env/web.env", "MODE=demo\n"),
+                draft("app.conf", "setting=1\n"),
+            ]
+        };
+        let saved = write(edits()).await.unwrap();
+        assert!(saved.problem.is_none());
+        assert_eq!(saved.services, ["web"]);
+        assert_eq!(saved.selection.target, saved.target);
+        assert_eq!(saved.files.len(), 4);
+        for edit in edits() {
+            let name = Path::new(&path).join(edit.path);
+            assert_eq!(fs::read_to_string(&name).unwrap(), edit.content);
+            assert_eq!(fs::metadata(&name).unwrap().mode() & 0o777, 0o600);
+        }
+        let linked = inspect(path, "host", true, &roots).unwrap();
+        assert!(!linked.new_project);
+        assert_eq!(saved.target, linked.target);
+        assert!(write(edits()).await.is_err());
     }
 }

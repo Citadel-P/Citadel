@@ -220,6 +220,7 @@ impl StackService {
             if !manual && !paused {
                 paused = if let Some(applied) = self.store.host_reference(id, true).await? {
                     let request = crate::host::HostRequest::Read {
+                        restricted: false,
                         preview_path: None,
                         host: host.clone(),
                         project,

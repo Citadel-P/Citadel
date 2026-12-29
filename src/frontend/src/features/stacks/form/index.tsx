@@ -601,6 +601,7 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
                       stackId: stack.id,
                       releaseId: release.id,
                       name: stack.name,
+                      platformName: stack.platformName,
                       version: release.version,
                     },
                   })
@@ -611,7 +612,16 @@ const StackReleasesTab = ({ stack }: { stack: StackView }) => {
         },
       },
     ],
-    [canRollback, openSheet, stack.currentStackReleaseId, stack.id, stack.name, stack.stackSource, formatDateTime],
+    [
+      canRollback,
+      openSheet,
+      stack.currentStackReleaseId,
+      stack.id,
+      stack.name,
+      stack.platformName,
+      stack.stackSource,
+      formatDateTime,
+    ],
   );
 
   if (error) {

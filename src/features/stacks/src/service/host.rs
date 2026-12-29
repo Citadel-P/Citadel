@@ -2,6 +2,104 @@ use super::*;
 use crate::host::*;
 
 impl StackService {
+    pub(super) async fn prepare_host_project(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        input: &CreateStack,
+        files: Option<Vec<HostEdit>>,
+    ) -> Result<HostSnapshot, StackError> {
+        let StackSpec::Host {
+            host,
+            common,
+            revision,
+            ..
+        } = &input.spec
+        else {
+            return Err(StackError::Forbidden);
+        };
+        let project = common
+            .project_name
+            .as_deref()
+            .ok_or(StackError::Forbidden)?;
+        let platform = input.platform_id;
+        let cancel = self.shutdown.child_token();
+        let Some(edits) = files else {
+            let capture = self
+                .preview_host_spec(actor, administrator, platform, &input.spec)
+                .await?;
+            self.check_unused_project(platform, &capture.project)
+                .await?;
+            return Ok(capture);
+        };
+        if !revision.is_empty() || !host.target.is_empty() || edits.is_empty() || edits.len() > 64 {
+            return Err(validation(
+                "Select a new Host project and provide its files.",
+            ));
+        }
+        if !administrator {
+            self.store
+                .authorize_host_files(actor, platform, None)
+                .await?;
+        }
+        let inspected = self
+            .runtime
+            .host_files(
+                platform,
+                HostRequest::Inspect {
+                    directory: host.directory.clone(),
+                    restricted: !administrator,
+                },
+                &cancel,
+            )
+            .await?;
+        if !inspected.new_project {
+            return Err(StackError::Conflict(
+                "The directory already contains files. Load the project instead.".into(),
+            ));
+        }
+        let daemon = inspected
+            .target
+            .rsplitn(3, ':')
+            .nth(2)
+            .filter(|s| !s.is_empty())
+            .ok_or(StackError::ProjectIdentityChanged)?;
+        self.check_unused_project(platform, project).await?;
+        self.store
+            .check_host_creation(
+                actor,
+                administrator,
+                input,
+                daemon.strip_suffix(":missing").unwrap_or(daemon),
+            )
+            .await?;
+        let request = HostRequest::Create {
+            host: host.clone(),
+            project: project.to_owned(),
+            edits,
+            target: inspected.target,
+        };
+        self.runtime.host_files(platform, request, &cancel).await
+    }
+
+    async fn check_unused_project(&self, platform: Uuid, project: &str) -> Result<(), StackError> {
+        let snapshot = self
+            .runtime
+            .runtime_snapshot(
+                platform,
+                project,
+                StackOrchestrationMode::DockerCompose,
+                &self.shutdown.child_token(),
+            )
+            .await?;
+        if !snapshot.containers.is_empty() {
+            return Err(validation(
+                "Import the existing Compose project before deploying.",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn host_files(
         &self,
         actor: ActorId,
@@ -11,11 +109,19 @@ impl StackService {
         query: HostQuery,
     ) -> Result<HostReview, StackError> {
         let cancel = self.shutdown.child_token();
-        if !admin && action != "Read" {
-            return Err(StackError::Forbidden);
+        if !admin {
+            if query.stack.is_none() || action == "Save" {
+                self.store
+                    .authorize_host_files(actor, platform, query.stack)
+                    .await?;
+            } else if action != "Read" {
+                return Err(StackError::Forbidden);
+            }
         }
         let mut reply = HostReview::default();
         let mut prior = None;
+        let mut saving = None;
+        let mut settings = None;
         let mut version = None;
         let mut project = query.project;
         let mut selection = query.selection;
@@ -68,6 +174,7 @@ impl StackService {
                     .host_files(
                         platform,
                         HostRequest::Read {
+                            restricted: false,
                             preview_path: None,
                             host: host.clone(),
                             project: name.clone(),
@@ -130,13 +237,49 @@ impl StackService {
                     .await?
                     .ok_or(StackError::NotFound)?,
             );
-        } else if !admin {
-            return Err(StackError::Forbidden);
+            if action == "Save" {
+                if let Some((caller, mut patch)) = query.settings {
+                    if caller.actor() != actor || patch.platform_id.is_some_and(|p| p != platform) {
+                        return Err(StackError::Forbidden);
+                    }
+                    if patch.row_version.is_some_and(|v| v != current.row_version) {
+                        return Err(StackError::ProjectIdentityChanged);
+                    }
+                    let spec = self
+                        .prepare_update(caller, admin, &current, &mut patch)
+                        .await?;
+                    // The write and its observation both refer to the current selection.
+                    if !matches!(&spec, StackSpec::Host { host: next, common, .. }
+                        if next == host && common.project_name.as_ref() == Some(name))
+                    {
+                        return Err(StackError::ProjectIdentityChanged);
+                    }
+                    settings = Some(HostSettingsUpdate {
+                        caller,
+                        administrator: admin,
+                        patch,
+                        spec,
+                    });
+                }
+                saving = Some(current.resource);
+            }
         }
         let request = match action {
-            "Discover" if admin => HostRequest::Discover,
-            "Hint" if admin => HostRequest::Hint { project },
+            "Discover" if query.stack.is_none() => HostRequest::Discover,
+            "Hint" if query.stack.is_none() => HostRequest::Hint {
+                project,
+                restricted: !admin,
+            },
+            "Inspect" if query.stack.is_none() => HostRequest::Inspect {
+                directory: query
+                    .path
+                    .clone()
+                    .ok_or_else(|| validation("Select a project directory."))?,
+                restricted: !admin,
+            },
             "Read" | "Preview" => HostRequest::Read {
+                // Existing links remain pinned to their approved inputs and target.
+                restricted: !admin && query.stack.is_none(),
                 preview_path: query.path.clone(),
                 host: selection.ok_or_else(|| validation("Select a host project."))?,
                 project,
@@ -146,44 +289,64 @@ impl StackService {
                     prior.as_ref().map(HostSnapshot::approved)
                 },
             },
-            "Save" if admin => {
+            "Save" => {
                 let baseline = prior.as_ref().ok_or(StackError::Forbidden)?;
                 HostRequest::Save {
+                    restricted: !admin,
                     host: selection.ok_or(StackError::Forbidden)?,
                     project,
                     target: baseline.target.clone(),
                     approved: baseline.approved(),
-                    edits: query.edits,
+                    edits: query.edits.clone(),
                 }
             }
             _ => return Err(StackError::Forbidden),
         };
         let mut disk = self.runtime.host_files(platform, request, &cancel).await?;
-        if let Some(id) = query.stack {
+        if let (Some(id), Some(reference)) = (query.stack, &mut prior) {
+            if disk.target != reference.target {
+                return Err(StackError::ProjectIdentityChanged);
+            }
+            if saving.is_some() && !disk.save_originals.is_empty() {
+                reference.compact_for_comparison();
+            }
+            reply.changed = disk.changed_files(reference);
+            // Do not lose the audit record if permissions or settings changed
+            // while the executor was saving. Reauthorize before returning data.
+            if let Some(stack) = saving {
+                reply.settings_error = self
+                    .store
+                    .record_host_save(
+                        actor,
+                        &stack,
+                        &disk,
+                        &reply.changed,
+                        &query.edits,
+                        settings.as_ref(),
+                    )
+                    .await?;
+                if settings.is_some() && reply.settings_error.is_none() {
+                    version = Some(stack.row_version + 1);
+                }
+                disk.save_originals.clear();
+                self.notifier.changed(id, "hostFiles");
+            }
             let fresh = self.store.get_authorized(actor, admin, id).await?;
             if Some(fresh.row_version) != version || fresh.platform_id != Some(platform) {
                 return Err(StackError::ProjectIdentityChanged);
             }
-            if let Some(reference) = &prior {
-                if disk.target != reference.target {
-                    return Err(StackError::ProjectIdentityChanged);
-                }
-                reply.changed = disk.changed_files(reference);
-                if action == "Read" || action == "Save" {
-                    if self
-                        .store
-                        .record_host_check(
-                            id,
-                            fresh.row_version,
-                            disk.problem.clone(),
-                            reply.changed.clone(),
-                        )
-                        .await?
-                        || action == "Save"
-                    {
-                        self.notifier.changed(id, "hostFiles")
-                    }
-                }
+            if action == "Read"
+                && self
+                    .store
+                    .record_host_check(
+                        id,
+                        fresh.row_version,
+                        disk.problem.clone(),
+                        reply.changed.clone(),
+                    )
+                    .await?
+            {
+                self.notifier.changed(id, "hostFiles")
             }
         }
         if action == "Preview" && disk.problem.is_none() && !disk.project.is_empty() {
@@ -223,7 +386,7 @@ impl StackService {
             }) {
                 reply.original = old.content.clone()
             }
-            f.writable &= admin && query.stack.is_some();
+            f.writable &= query.stack.is_some();
         }
         if !disk.revision.is_empty() {
             disk.revision = disk.review_revision();
@@ -325,6 +488,7 @@ impl StackService {
                 }
             }
             _ => HostRequest::Read {
+                restricted: false,
                 preview_path: None,
                 host: host.clone(),
                 project,

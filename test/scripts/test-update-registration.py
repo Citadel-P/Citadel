@@ -212,6 +212,7 @@ class Fixture:
             if self.rootless and source == "docker-compose.yml":
                 content = content.replace('/var/run/docker.sock:/var/run/docker.sock', f'{self.socket}:/var/run/docker.sock')
                 content = content.replace('- /:/host:ro', f'- {self.docker_root}:/host{self.docker_root}:ro')
+                content = content.replace('      - /srv/citadel/stacks:/mnt/stack-roots/default:rw\n', '')
             if edge:
                 content = "# Local installation notes; not a byte-for-byte template.\n" + content
                 if source == "docker-compose.yml":

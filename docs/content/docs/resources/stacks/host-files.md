@@ -1,21 +1,39 @@
 ---
 title: "Host files"
-description: "Link an existing Linux Compose project, compare host edits, deploy and stop managing it safely."
+description: "Create or link a Linux Compose project, compare host edits and deploy it."
 ---
 
-Choose **Host files** when your Compose files already live on a Linux Docker
-Standalone host and you want to keep maintaining them there. You can continue
+Choose **Host files** to keep your Compose project on a Linux Docker
+Standalone host. You can continue
 using SSH and Docker Compose. Linking a project leaves the files, containers,
 networks and volumes in place. Host files is available in Community. Optional
 Stack capabilities keep their usual license requirements.
 
-## Link a project
+## Create or link a project
 
-1. As an administrator, open **Stacks → Add Stack**. Choose the Platform and
+New rootful Linux installations and generated Platform Agent commands include
+`/srv/citadel/stacks` as a writable directory. To try it, enter
+`/srv/citadel/stacks/photos` and choose **Load**. The project directory can
+be new. Leave the parent directory for Citadel to browse.
+
+Administrators can load existing projects by absolute path. To delegate
+access, grant **Manage Host Stack files** on the Platform and configure
+[directories](#discovery-and-editing) on its executor. The user also needs
+Platform Read, Stack Write, access to read Stack bindings and permission to
+reveal private environment files. For new Stacks those Stack permissions
+must come from roles. For a linked Stack, resource overrides also count.
+Treat this grant as access to private project files throughout the configured
+directories on that Platform. Deployment still requires Execute and Apply.
+
+1. Open **Stacks → Add Stack**. Choose the Platform and
    select **Host files** under **Stack Source**.
-2. Enter the absolute path on that Docker host, for example
-   `/opt/apps/photos/compose.yaml`. Choose **Load Compose file**.
-   You can do this for a single project without setting up discovery.
+2. Enter a directory such as `/srv/citadel/stacks/photos` or the full path to an
+   existing Compose file on the Docker host. Choose **Load**.
+   For a new project, use an empty directory or a new child of an existing
+   directory inside a `readWrite` root. Edit `compose.yaml` and add a
+   `.env` or referenced files in the editor. Nothing is written until you
+   choose **Create Stack**. Keep a copy of unsaved text before reloading.
+   For an existing project, check the selected Compose file.
    If **Browse projects** is available, you can instead select a suggested
    Compose file. Citadel loads it immediately. Selecting an override in the
    same directory adds it to the preview.
@@ -34,6 +52,12 @@ Stack capabilities keep their usual license requirements.
 5. Check **Services**. Choose **Deploy** when you're ready to start the
    project. Until the first successful deployment, Citadel compares changes
    against the files you linked. Importing creates no rollback target.
+
+Creating a project validates the files and saves them on the host without
+starting containers. Citadel refuses to overwrite existing files. If a
+request is interrupted, check the directory and Stack list first. Some files
+may already exist. Complete any missing files on the host and load the
+existing project to link it.
 
 If Citadel offers **Open existing Stack**, use that Stack. For a conflicting
 project, verify the Platform, project name, running containers and resource
@@ -68,7 +92,7 @@ not become Citadel deployment inputs.
 In `.env` and service `env_file` files, put one assignment per line, such as
 `APP_ENV=development`. Run shell commands like `echo` and `mkdir` in a terminal.
 If loading fails with a filename and line number, correct that line on the
-host and select **Load Compose file** again.
+host and select **Load** again.
 
 Keep all inputs and bind sources inside the project. For a relative mount
 such as `./data:/data`, create the directory first. Citadel can load a project
@@ -85,7 +109,9 @@ Host projects cannot use Compose `build`, `include` or `extends`.
 
 ## Discovery and editing
 
-By default, host files are read-only. You can deploy a readable project with
+The packaged default grants writes only under `/srv/citadel/stacks`.
+Older installations keep their existing settings. If no directories are
+configured, host files are read-only. You can deploy a readable project with
 normal Stack permissions. Platform Read alone gives no access to file contents.
 Only trust people who can change the project with deployment inputs.
 
@@ -95,30 +121,48 @@ need the read-only `/:/host:ro` mount. If a path is unavailable, check this
 mount on the correct container and verify permissions on the host. Always
 enter the actual host path in Citadel, even when the process uses a mapped path.
 
-To enable **Browse projects**, set the optional `CITADEL_STACK_HOST_ROOTS`
-environment variable to a JSON array, for example
+To customize **Browse projects**, edit the `CITADEL_STACK_HOST_ROOTS`
+JSON array in the executor's environment. Keep the existing default entry
+if you want to continue using it. For example, a read-only configuration is
 `[{"id":"apps","hostPath":"/srv/compose","access":"read"}]`. Discovery
 checks conventional filenames under immediate project subdirectories when
 you click **Browse projects**. The button appears only when the selected
-Core or Agent has discovery directories configured. Enter the full path
+Core or Agent has discovery directories configured. Use **Check again**
+after configuring directories or if the check fails. Enter the full path
 if a project does not appear.
 
-For editing in a packaged installation, add a separate writable mount of the
-specific directory. The following excerpt goes on the Core or Agent service.
-Merge these entries into the existing volumes and environment.
+A `read` root allows discovery and linking existing projects. Creation and
+file saves require `readWrite`, including for administrators. With no roots,
+administrators can still link existing projects by path. Existing links
+keep their normal read and deployment permissions.
+
+To disable discovery and writes, set `CITADEL_STACK_HOST_ROOTS=[]`.
+Remove the dedicated writable bind too if Core should have no write access
+to this directory. Keep `/:/host:ro`.
+
+For each additional writable directory, add a dedicated bind mount and a
+matching entry. The following example retains the standard path and adds
+`/srv/compose`. Put the volume entries on Core or the Platform Agent.
+Keep a single roots setting in the raw environment file. Custom mounts
+require [manual Core updates](/operations/upgrade-and-rollback#manual-updates).
 
 ```yaml
 volumes:
   - /:/host:ro
+  - /srv/citadel/stacks:/mnt/stack-roots/default:rw
   - /srv/compose:/mnt/stack-roots/apps:rw
-environment:
-  CITADEL_STACK_HOST_ROOTS: '[{"id":"apps","hostPath":"/srv/compose","executorPath":"/mnt/stack-roots/apps","access":"readWrite"}]'
+```
+
+```dotenv
+CITADEL_STACK_HOST_ROOTS=[{"id":"default","hostPath":"/srv/citadel/stacks","executorPath":"/mnt/stack-roots/default","access":"readWrite"},{"id":"apps","hostPath":"/srv/compose","executorPath":"/mnt/stack-roots/apps","access":"readWrite"}]
 ```
 
 Recreate that container with its existing data volumes. Keep `/host` read-only.
 When running directly on the host, omit `executorPath` and restart the process
 with the updated environment. Citadel checks that the mapping points at the
 same directory and that writes preserve file ownership and mode.
+If the writable mount is missing or points elsewhere, readable projects
+stay read-only until you fix the mount.
 For editing, the existing file must be owner-writable and its numeric owner
 and group must match the process running Compose. If they differ, the file
 stays read-only. You can still edit it on the host.
@@ -129,26 +173,46 @@ Open **Config → Files**. Authorized readers see the original text when
 opening a tab. YAML and environment files can contain credentials. Keep
 downloads private. Viewing file contents requires Stack Write, permission
 to read bindings and permission to reveal private environment files.
-Only administrators can save changes to a writable host directory.
+Saving requires administrator access or the Platform grant described above.
 
 - Edit existing Compose, project environment and service `env_file` inputs.
   Config and label inputs are read-only, even if a service also uses the
   same file as an environment file. Citadel never opens secret mounts
-  or data directories in the editor. Create new files on the host.
-- **Preview** compares the current draft with disk. **Reset** discards your
-  unsaved edits after confirmation. Save drafts before leaving the editor.
-- **Save to host** writes only changed files. **Save Changes** saves Citadel
-  settings. Neither deploys the project. External watchers and live mounts
-  can react to changes independently.
-- If someone edits the same file, use **Compare with disk**, copy your
-  changes, then **Reload** and merge them. Each file is replaced separately.
-  After an interrupted save, verify saved and uncertain files on disk before
-  retrying. Keep any outstanding draft until you have compared both versions.
+  or data directories in the editor. Add extra files to an already linked project on the host.
+- **Preview** compares each edited file with its current contents on disk.
+  If you also changed Stack settings, select **Stack settings** to review them.
+- **Save Changes** writes edited files first, then saves any Stack settings.
+  Saving does not deploy. External watchers and live mounts can react immediately.
+- **Reset** discards unsaved files and settings after confirmation. If someone
+  edited the same file, use **Preview** to compare and copy your edits before
+  resetting, then merge them into the latest version.
+- Citadel replaces each file separately. If a save is interrupted, check the
+  results on disk before retrying. Citadel keeps unresolved drafts and skips
+  the settings update. If only the settings update fails, retrying saves the
+  remaining settings without rewriting the files.
+- If a file disappears from the project, Citadel keeps its unsaved draft
+  hidden in the open page. Restore its reference on the host to recover
+  the draft. **Reset** discards all unsaved changes. If a read fails after
+  saving, choose **Reload** to check the latest file before editing again.
 
-After **Save Changes**, open **Activities → Stack Updated** to compare saved
-settings such as the registry ID and Auto Update mode. **Notify only** appears
-as `Notify`. This comparison excludes Host paths, file contents and hook
-commands. If an event did not record the changed settings, Citadel says so.
+Open **Activities → Stack Updated** to compare each changed file immediately
+before and after that save. Select a file tab to switch comparisons. Partial
+saves show which writes were confirmed and counts for the remaining files.
+Older events that recorded only counts cannot show a comparison.
+
+Open **Stack Created**, **Stack Imported** or **Stack Applied** to inspect
+the captured Compose and environment files. The editor uses the saved revision
+even if someone has since changed the files on disk. Bind sources and mounted
+secrets stay out of the viewer.
+
+Comparisons can include old credentials. Citadel encrypts them with the Stack
+files and removes them when you remove the Stack. Viewing them requires
+Platform read access, Stack write access, permission to read bindings and
+permission to reveal private environment files. Other activity readers see
+counts instead of private file contents. When you change files and settings
+together, open **Configuration** in the same event to see changes such as
+the registry ID and Auto Update mode. **Notify only** appears as `Notify`.
+If the files were saved but the settings failed, the event shows a warning.
 
 ## Deploy and recover
 

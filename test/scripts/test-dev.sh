@@ -111,6 +111,9 @@ fi
 
 # Generate contracts before building the image. Never replace Core after a failed build.
 if [[ ! -f /.dockerenv && -S /var/run/docker.sock ]]; then
+  export HOME="$fixture/test home"
+  mkdir -p "$HOME"
+  unset CITADEL_STACK_HOST_ROOTS
   export DEV_TEST_DOCKER_LOG="$fixture/docker.log"
   printf 'CITADEL_DATABASE_URL=postgres://citadel:citadel@127.0.0.1:15432/citadel\nCITADEL_DOCKER_SOCKET=/var/run/docker.sock\nDOCKER_HOST=unix:///var/run/docker.sock\nCITADEL_DATA_ROOT=%s/runtime\n' "$fixture" > "$env_file"
   docker() {
@@ -118,6 +121,7 @@ if [[ ! -f /.dockerenv && -S /var/run/docker.sock ]]; then
     if [[ "$*" == *' build core' ]]; then
       [[ "$CITADEL_VERSION" == fixture && "$CITADEL_INFORMATIONAL_VERSION" == fixture+sha ]] || return 1
       [[ "${DEV_TEST_FAIL_BUILD:-false}" != true ]] || return 1
+      printf '%s\n' "$CITADEL_STACK_HOST_ROOTS" > "$DEV_TEST_DOCKER_LOG.roots"
       printf 'profile=%s jobs=%s\n' "$CITADEL_COMPOSE_PROFILE" "$CARGO_BUILD_JOBS" >> "$DEV_TEST_DOCKER_LOG"
     fi
     printf '%s\n' "$*" >> "$DEV_TEST_DOCKER_LOG"
@@ -129,10 +133,31 @@ echo generate >> "$DEV_TEST_DOCKER_LOG"
 [[ "${DEV_TEST_FAIL_GENERATION:-false}" != true ]]
 EOF
   bash "$dev" compose-up
-  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*"profile=dev jobs=4"*"-f $fixture/deploy/compose.development.yml build core"*--force-recreate* ]]
+  [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*"profile=dev jobs=4"*"-f $fixture/deploy/compose.development.yml -f $fixture/deploy/compose.development-stacks.yml build core"*--force-recreate* ]]
   : > "$DEV_TEST_DOCKER_LOG"
-  CITADEL_COMPOSE_PROFILE=release CARGO_BUILD_JOBS=2 bash "$dev" compose-up
+  [[ $(stat -c %a "$HOME/citadel-stacks") == 700 ]]
+  chmod 770 "$HOME/citadel-stacks"
+  if bash "$dev" compose-up 2>/dev/null; then exit 1; fi
+  chmod 700 "$HOME/citadel-stacks"
+  python3 - "$DEV_TEST_DOCKER_LOG.roots" <<'PYTHON'
+import json, os, sys
+with open(sys.argv[1]) as file:
+    assert json.load(file) == [dict(id="default", hostPath=os.path.expanduser("~/citadel-stacks"),
+                                    executorPath="/mnt/stack-roots/default", access="readWrite")]
+PYTHON
+  # A custom root list can retain the built-in mapping under a different ID.
+  CITADEL_STACK_HOST_ROOTS="$(sed 's/"default"/"projects"/' "$DEV_TEST_DOCKER_LOG.roots")" bash "$dev" compose-up
+  [[ $(cat "$DEV_TEST_DOCKER_LOG") == *compose.development-stacks.yml* ]]
+  : > "$DEV_TEST_DOCKER_LOG"
+  rmdir "$HOME/citadel-stacks"
+  CITADEL_STACK_HOST_ROOTS='[]' CITADEL_COMPOSE_PROFILE=release CARGO_BUILD_JOBS=2 bash "$dev" compose-up
+  [[ ! -e "$HOME/citadel-stacks" && $(cat "$DEV_TEST_DOCKER_LOG") != *compose.development-stacks.yml* ]]
+  [[ $(cat "$DEV_TEST_DOCKER_LOG.roots") == '[]' ]]
   [[ "$(cat "$DEV_TEST_DOCKER_LOG")" == *generate*"profile=release jobs=2"*' build core'*--force-recreate* ]]
+  : > "$DEV_TEST_DOCKER_LOG"
+  CITADEL_STACK_HOST_ROOTS='[{"id":"apps","hostPath":"/srv/apps","executorPath":"/mnt/stack-roots/default","access":"readWrite"}]' bash "$dev" compose-up
+  [[ ! -e "$HOME/citadel-stacks" && $(cat "$DEV_TEST_DOCKER_LOG") != *compose.development-stacks.yml* ]]
+  if CITADEL_STACK_HOST_ROOTS='invalid' bash "$dev" compose-up 2>/dev/null; then exit 1; fi
   if CITADEL_COMPOSE_PROFILE=invalid bash "$dev" compose-up 2>/dev/null; then exit 1; fi
   : > "$DEV_TEST_DOCKER_LOG"
   if DEV_TEST_FAIL_GENERATION=true bash "$dev" compose-up; then

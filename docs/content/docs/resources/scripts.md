@@ -338,7 +338,8 @@ Citadel caps logs and redacts obvious sensitive values such as bearer tokens and
 The Activities tab shows audit history for the script.
 
 It records configuration changes and run outcomes. Open a configuration-change
-activity to compare the old and new values.
+activity to compare the old and new values. The viewer separates settings,
+TypeScript source and default arguments. Updates show only changed sections.
 
 ## Permissions
 

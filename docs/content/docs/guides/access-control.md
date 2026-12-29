@@ -49,9 +49,14 @@ own. Company sign-in can instead provision accounts through
 
 ## Configure a Role
 
-Open **Access → Roles** and select a Role to inspect its **Permissions Matrix**.
-Choose a permission **Level** for each resource type and review its optional
-**Capabilities** separately. Assign the Role to the Users or Teams that need it.
+Open **Access → Roles**, select a Role and open **Permissions**. Search by
+resource type or capability. **Granted** shows only the access this Role
+provides. Switch to **All** to add access to another resource type.
+
+Choose an **Access level** and any additional **Capabilities**. Changes to
+existing Roles save automatically and apply to everyone assigned the Role.
+For a new Role, review **Granted** before selecting **Create Role**. Assign
+the Role to the Users or Teams that need it.
 
 ![Excerpt of the Operations reader role matrix with Read access to Platforms, Deployments, and Stacks and no Swarm Service access](../../../public/screenshots/role-permissions.png)
 
@@ -62,6 +67,9 @@ may still provide access because permissions are additive.
 
 Custom Roles require Team's **Custom access control** capability. Built-in System
 Roles can be inspected but cannot be edited.
+
+The **Admin** role includes **Write** access to shared and restricted
+dashboards. Only the owner can access a private dashboard.
 
 ### Roles and resource overrides have different scopes
 
@@ -81,6 +89,25 @@ Creating repositories separately requires **Backup Repository → Write**.
 These Role permissions apply across the resource type, so review the intended
 scope before granting them. Access to dependencies, such as the selected backup
 repository and source, is also required.
+
+### Delegate Host Stack files
+
+To let someone manage [Host files](/resources/stacks/host-files) on one Linux
+Standalone Platform, use a Platform override. A Role grants the same capability
+across Platforms.
+
+1. Check `CITADEL_STACK_HOST_ROOTS` on the Core or Agent that runs Compose.
+   New rootful Linux installs and generated Platform Agent commands include
+   `/srv/citadel/stacks`. Only include trusted project directories. Creating or
+   editing files requires a `readWrite` directory and filesystem write access.
+2. Grant **Read** and **Manage Host Stack files** on the Platform.
+3. Grant **Write**, **Resource Bindings**, and **Reveal private env files** on
+   Stacks. To allow discovery, creation or import, grant these through a Role.
+   To allow edits to one existing Stack, use a Stack override instead.
+
+These permissions can expose environment values and configuration files.
+Neither Viewer nor Operator includes **Manage Host Stack files** by default.
+Deploying still requires **Execute** and **Apply** on the Stack.
 
 ### Global Bindings
 
@@ -120,7 +147,7 @@ Team's **Custom access control** capability to create or expand the grant.
 3. Choose **Advanced → Overrides → Grant Access** and select the **Stack** resource type.
 4. Give only `Storefront` the **Read** level and select **Logs**. Leave capabilities
    such as Terminal and Resource Bindings unselected unless they are needed.
-5. Save the dialog, then save the User form.
+5. Choose **Apply to form**, then save the User form.
 6. In a separate browser session, sign in as that teammate and verify the access
    described below. Keep your administrator session available for corrections.
 

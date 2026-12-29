@@ -48,7 +48,9 @@ sudo sh install.sh
 
 The installer verifies the Compose file, generates a database password in
 `/opt/citadel/.env`, and starts both services. It stops if it finds an existing
-installation.
+installation or if `/srv/citadel/stacks` already exists. New
+[Host files](/resources/stacks/host-files) projects can be saved under
+`/srv/citadel/stacks` without additional configuration.
 
 </Tab>
 <Tab id="manual" keepMounted>
@@ -57,12 +59,16 @@ installation.
 
 **Download the files.** Run `sudo -i` to open a root shell. Enter your Linux
 password if prompted. Copy this block into the same terminal. If
-`/opt/citadel` already exists, stop and keep your existing files.
+`/opt/citadel` or `/srv/citadel/stacks` already exists, stop and keep your
+existing files. Use trusted, root-owned parent directories. The latter path
+will hold writable [Host files](/resources/stacks/host-files) projects.
 Continue only if the entire block succeeds.
 
 <InstallationStep name="download">
 
 ```bash
+mkdir -p /srv/citadel &&
+mkdir -m 700 /srv/citadel/stacks &&
 mkdir -m 700 /opt/citadel &&
 cd /opt/citadel &&
 curl -fsSLO https://raw.githubusercontent.com/Citadel-P/Citadel/main/deploy/install/docker-compose.yml &&

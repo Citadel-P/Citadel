@@ -103,6 +103,8 @@ pub struct CurrentProfileAuthorizationView {
     #[schema(value_type = Vec<crate::api::resources::vocabulary::ResourceTypeSchema>)]
     pub writable_resource_types: Vec<citadel_primitives::ResourceType>,
     pub is_administrator: bool,
+    /// Global Stack permissions only. Check the selected Platform's file capability separately.
+    pub can_create_host_stack: bool,
     pub alert_rules: ResourceCapabilitiesView,
     pub bindings: ResourceCapabilitiesView,
     pub tags: ResourceCapabilitiesView,
@@ -115,6 +117,7 @@ impl From<CurrentProfileAuthorizationView>
         Self {
             writable_resource_types: value.writable_resource_types,
             is_administrator: value.is_administrator,
+            can_create_host_stack: value.can_create_host_stack,
             alert_rules: value.alert_rules.into(),
             bindings: value.bindings.into(),
             tags: value.tags.into(),
@@ -129,6 +132,7 @@ impl From<citadel_identity::CurrentProfileAuthorizationDetails>
         Self {
             writable_resource_types: value.writable_resource_types,
             is_administrator: value.is_administrator,
+            can_create_host_stack: value.can_create_host_stack,
             alert_rules: value.alert_rules.into(),
             bindings: value.bindings.into(),
             tags: value.tags.into(),

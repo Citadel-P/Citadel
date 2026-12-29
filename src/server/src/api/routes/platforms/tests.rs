@@ -150,7 +150,24 @@ fn execute_implies_write_and_read_without_granting_specific_operations() {
     assert!(capabilities.can_write);
     assert!(capabilities.can_execute);
     assert!(capabilities.can_manage_node_agents);
+    assert!(!capabilities.can_manage_host_stack_files);
     assert!(!capabilities.can_inspect);
+}
+
+#[test]
+fn host_stack_files_require_a_readable_platform_and_an_explicit_grant() {
+    for (level, expected) in [
+        (PermissionLevel::None, false),
+        (PermissionLevel::Read, true),
+    ] {
+        let capabilities = platform_capabilities(EffectivePlatformPermission {
+            level_mask: level as i32,
+            specific_mask: SpecificPermission::ManageHostStackFiles as i32,
+        });
+        assert_eq!(capabilities.can_manage_host_stack_files, expected);
+        assert!(!capabilities.can_write);
+        assert!(!capabilities.can_execute);
+    }
 }
 
 #[test]

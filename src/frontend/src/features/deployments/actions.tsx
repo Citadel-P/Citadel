@@ -33,7 +33,11 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
       return {
         canExecute:
           !!selected && selected.status !== DeploymentStatus.Applying && !isProcessing(selected) && !multiSelect,
-        run: () => openSheet({ kind: 'deploy', payload: { id: selected.id, name: selected.name } }),
+        run: () =>
+          openSheet({
+            kind: 'deploy',
+            payload: { id: selected.id, name: selected.name, platformName: selected.platformName },
+          }),
       };
     },
   },
@@ -51,7 +55,11 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
         isPending: selected?.status === DeploymentStatus.Applying,
         canExecute:
           !!selected && selected.status !== DeploymentStatus.Applying && !isProcessing(selected) && !multiSelect,
-        run: () => openSheet({ kind: 'deploy', payload: { id: selected.id, name: selected.name, recreate: true } }),
+        run: () =>
+          openSheet({
+            kind: 'deploy',
+            payload: { id: selected.id, name: selected.name, platformName: selected.platformName, recreate: true },
+          }),
       };
     },
   },

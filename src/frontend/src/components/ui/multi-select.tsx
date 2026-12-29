@@ -93,6 +93,7 @@ interface MultiSelectProps
   className?: string;
 
   hideSelectAll?: boolean;
+  hideClearAll?: boolean;
 
   searchable?: boolean;
 
@@ -170,6 +171,7 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
       asChild: _asChild = false,
       className,
       hideSelectAll = false,
+      hideClearAll = false,
       searchable = true,
       searchValue: controlledSearchValue,
       onSearchValueChange,
@@ -647,9 +649,10 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
               aria-haspopup="listbox"
               aria-controls={isPopoverOpen ? listboxId : undefined}
               aria-describedby={`${triggerDescriptionId} ${selectedCountId}`}
-              aria-label={`Multi-select: ${selectedValues.length} of ${
-                getAllOptions().length
-              } options selected. ${placeholder}`}
+              aria-label={
+                props['aria-label'] ??
+                `Multi-select: ${selectedValues.length} of ${getAllOptions().length} options selected. ${placeholder}`
+              }
               className={cn(
                 'flex p-1 rounded-md border min-h-10 h-auto items-center justify-between bg-transparent hover:bg-transparent [&_svg]:pointer-events-auto',
                 autoSize ? 'w-auto' : 'w-full',
@@ -778,25 +781,29 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                     )}
                   </div>
                   <div className="flex items-center justify-between">
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleClear();
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          handleClear();
-                        }
-                      }}
-                      aria-label={`Clear all ${selectedValues.length} selected options`}
-                      className="flex items-center justify-center h-4 w-4 mx-2 cursor-pointer text-muted-foreground hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1 rounded-sm">
-                      <XIcon className="h-4 w-4" />
-                    </div>
-                    <Separator orientation="vertical" className="flex min-h-6 h-full" />
+                    {!hideClearAll && (
+                      <>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleClear();
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              handleClear();
+                            }
+                          }}
+                          aria-label={`Clear all ${selectedValues.length} selected options`}
+                          className="flex items-center justify-center h-4 w-4 mx-2 cursor-pointer text-muted-foreground hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1 rounded-sm">
+                          <XIcon className="h-4 w-4" />
+                        </div>
+                        <Separator orientation="vertical" className="flex min-h-6 h-full" />
+                      </>
+                    )}
                     <ChevronDown className="h-4 mx-2 cursor-pointer text-muted-foreground" aria-hidden="true" />
                   </div>
                 </div>

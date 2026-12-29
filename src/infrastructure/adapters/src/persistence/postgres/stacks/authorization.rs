@@ -24,6 +24,45 @@ pub(super) async fn ensure_access(
     Ok(())
 }
 
+/// Use role grants only for a new Stack. A linked Stack may also have an override.
+pub(super) async fn ensure_host_files(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    platform: Uuid,
+    stack: Option<Uuid>,
+) -> Result<(), StackError> {
+    use citadel_primitives::ResourceType;
+    for (resource, id, requirements) in [
+        (
+            ResourceType::Platform,
+            Some(platform),
+            &[citadel_identity::permissions::MANAGE_HOST_STACK_FILES][..],
+        ),
+        (
+            ResourceType::Stack,
+            stack,
+            &[
+                policy::WriteStack::REQUIREMENT,
+                policy::ReadStackBindings::REQUIREMENT,
+                policy::RevealPrivateEnvFiles::REQUIREMENT,
+            ][..],
+        ),
+    ] {
+        let (level, specifics) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
+            .bind(actor.value())
+            .bind(resource as i32)
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(storage)?;
+        let grant = decode_permission(false, level, specifics)?;
+        if !requirements.iter().all(|required| grant.allows(*required)) {
+            return Err(StackError::Forbidden);
+        }
+    }
+    Ok(())
+}
+
 /// Check the actual principal because background workers can claim Apply with elevated access.
 pub(super) async fn authorize_host_commands(
     tx: &mut Transaction<'_, Postgres>,

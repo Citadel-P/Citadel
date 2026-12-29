@@ -29,6 +29,38 @@ const accepted = 'Scale accepted with 1 policy finding. Rollout in progress.';
 const failed = 'Service rollout failed.';
 const violation = 'Set the memory ceiling on the service.';
 
+it('shows live Swarm activity without policy findings and keeps acceptance distinct from completion', async () => {
+  const encoder = new TextEncoder();
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  server.use(
+    http.post(
+      '*/api/v1/swarmServices/api/scale',
+      () =>
+        new HttpResponse(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              stream = controller;
+              controller.enqueue(encoder.encode('[{"stage":"Scaling","message":"Scaling to 3 replicas."}'));
+            },
+          }),
+        ),
+    ),
+  );
+  renderCitadel(<TaskSheet type="SwarmService" />);
+  expect(await screen.findByRole('progressbar', { name: 'Scaling to 3 replicas.' })).not.toHaveAttribute(
+    'aria-valuenow',
+  );
+  expect(screen.getByRole('heading', { name: 'Scaling API' })).toBeVisible();
+  const message = 'Scale accepted. Rollout in progress.';
+  stream.enqueue(
+    encoder.encode(',' + JSON.stringify({ stage: 'Accepted', message, isCompleted: true, isWarning: true }) + ']'),
+  );
+  stream.close();
+  expect(await screen.findByText(message, { selector: '[role="status"]' })).toBeVisible();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'false');
+});
+
 it.each([
   { terminal: { stage: 'Accepted', message: accepted, isCompleted: true, isWarning: true }, expected: accepted },
   { terminal: { stage: 'Failed', errorMessage: failed }, expected: failed },
@@ -45,8 +77,12 @@ it.each([
     ),
   );
   renderCitadel(<TaskSheet type="SwarmService" />);
-  expect(await screen.findByText(expected)).toBeVisible();
-  expect(screen.getByText(violation)).toBeVisible();
+  expect(
+    await screen.findByText(expected, {
+      selector: terminal?.stage === 'Accepted' ? '[role="status"]' : '[role="alert"]',
+    }),
+  ).toBeVisible();
+  expect(screen.getByText(violation, { selector: '.bg-status-warning-subtle *' })).toBeVisible();
   if (terminal?.stage === 'Accepted') await waitFor(() => expect(warning).toHaveBeenCalledWith(accepted));
   else expect(warning).not.toHaveBeenCalled();
   expect(success).not.toHaveBeenCalled();

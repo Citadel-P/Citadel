@@ -158,7 +158,7 @@ const ScaleServiceButton = ({ resource }: { resource: ManagedSwarmServiceView })
     setOpen(false);
     taskSheet.open({
       kind: 'swarmService',
-      payload: { id: resource.id, name: resource.name, action: 'scale', replicas },
+      payload: { id: resource.id, name: resource.name, platformName: resource.platformName, action: 'scale', replicas },
     });
   };
   return (

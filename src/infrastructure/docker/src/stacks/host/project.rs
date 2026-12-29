@@ -18,17 +18,49 @@ pub async fn execute(
     }
     let mut preview = None;
     let mut previous = None;
-    let (host, name, approved, save) = match request {
+    let (host, name, approved, save, restricted) = match request {
         HostRequest::Discover => return discover(),
-        HostRequest::Hint { project } => {
+        HostRequest::Inspect {
+            directory,
+            restricted,
+        } => {
+            return super::create::inspect(
+                directory,
+                &info.id,
+                restricted,
+                &super::files::roots()?,
+            );
+        }
+        HostRequest::Create {
+            host,
+            project,
+            target,
+            edits,
+        } => {
+            return super::create::create(
+                host,
+                project,
+                target,
+                edits,
+                &info.id,
+                cancel,
+                &super::files::roots()?,
+            )
+            .await;
+        }
+        HostRequest::Hint {
+            project,
+            restricted,
+        } => {
             // Opening the file picker must not scan directories or enumerate containers.
             let mut hints = HostSnapshot {
                 discovery_configured: Some(super::files::discovery_configured()),
                 ..Default::default()
             };
-            if project.is_empty() {
+            if project.is_empty() || (restricted && hints.discovery_configured != Some(true)) {
                 return Ok(hints);
             }
+            let roots = super::files::roots()?;
             let rows = client.list_containers(true).await.map_err(|_| denied())?;
             hints.projects = rows
                 .iter()
@@ -38,6 +70,7 @@ pub async fn execute(
                 .flat_map(|s| s.split(','))
                 .filter(|p| p.strip_prefix('/').is_some_and(valid_selector))
                 .take(20)
+                .filter(|p| !restricted || super::files::accessible_hint(&roots, p))
                 .map(str::to_owned)
                 .collect();
             return Ok(hints);
@@ -49,26 +82,35 @@ pub async fn execute(
             known_revision,
         } => {
             previous = Some(known_revision);
-            (host, project, Some(approved), None)
+            (host, project, Some(approved), None, false)
         }
         HostRequest::Read {
+            restricted,
             host,
             project,
             approved,
             preview_path,
         } => {
             preview = preview_path;
-            (host, project, approved, None)
+            (host, project, approved, None, restricted)
         }
         HostRequest::Save {
+            restricted,
             host,
             project,
             target,
             approved,
             edits,
-        } => (host, project, Some(approved), Some((target, edits))),
+        } => (
+            host,
+            project,
+            Some(approved),
+            Some((target, edits)),
+            restricted,
+        ),
     };
-    let project = Project::open(&host, &info.id)?;
+    let roots = super::files::roots()?;
+    let project = Project::open_scoped(&host, &info.id, restricted, &roots)?;
     let mut data = capture(&project, &host, &name, approved.as_deref())?;
     // Only the monitor can request a conditional read. Never skip validation
     // for an editor, deployment, save or the scheduled background pass.
@@ -87,7 +129,7 @@ pub async fn execute(
             if cancel.is_cancelled() {
                 return Err(StackError::Cancelled);
             }
-            let live = Project::open(&host, &info.id)?;
+            let live = Project::open_scoped(&host, &info.id, restricted, &roots)?;
             if live.target != target || !live.writable {
                 return Err(denied());
             }
@@ -96,6 +138,7 @@ pub async fn execute(
         match capture(&project, &host, &name, approved.as_deref()) {
             Ok(mut fresh) => {
                 fresh.saved = data.saved;
+                fresh.save_originals = data.save_originals;
                 fresh.uncertain = data.uncertain;
                 if !fresh.uncertain.is_empty() {
                     fresh.problem =
@@ -113,6 +156,9 @@ pub async fn execute(
             StackError::Validation(message) => message,
             _ => "Cannot verify host paths or render the project with Docker Compose.".into(),
         })
+    }
+    if !data.save_originals.is_empty() {
+        data.compact_for_comparison();
     }
     if let Some(path) = preview
         && let Some(file) = data
@@ -383,6 +429,10 @@ pub(super) fn save_batch(
             }
             data.uncertain.push(edit.path);
             break;
+        }
+        // These are the exact bytes whose revision was checked before replacement.
+        if let Some(file) = data.files.iter().find(|f| f.path == edit.path) {
+            data.save_originals.push(file.clone());
         }
         data.saved.push(edit.path);
     }

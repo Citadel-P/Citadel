@@ -10,7 +10,8 @@ import { StackSource } from '@/api/generated/api.types';
 import { StackGroupActions } from '../actions';
 import { StopManagingStack, StackActions } from './actions';
 import { HostAction, HostStatus } from './host-actions';
-import { HostEditor } from './host-editor';
+import { FormShell, defineField } from '@/components/custom/form-builder';
+import { HostEditor, useHostEditor, HostDraftPreview } from './host-editor';
 import { hostFromPath } from './host-selection';
 
 const monacoEditor = vi.hoisted(() => ({
@@ -114,25 +115,60 @@ function host() {
   return { calls, files, state };
 }
 
-function page(version = 0, lookup?: LookupResourceInfo[]) {
+function EditorForm({ version, lookup }: { version: number; lookup?: LookupResourceInfo[] }) {
+  const controller = useHostEditor();
   return (
     <>
-      <HostEditor
-        firstPath="compose.yaml"
-        request={{ stackId: 's' }}
-        platformId="p"
-        rowVersion={3}
-        writable
-        canView
-        updatedAt={version}
-        lookup={lookup}
+      <FormShell
+        mode="edit"
+        saveLabel="Save Changes"
+        original={{ files: '' }}
+        update={{}}
+        setUpdate={() => {}}
+        pendingChanges={controller.pendingChanges}
+        saveDisabled={controller.saveDisabled}
+        onSave={() => controller.save()}
+        onReset={() => {
+          if (!window.confirm('Discard changes?')) return false;
+          controller.reset();
+        }}
+        renderPreview={(settings) => (
+          <HostDraftPreview controller={controller} platformId="p" stackId="s" settings={settings} />
+        )}
+        schema={{
+          General: {
+            items: [
+              defineField<{ files: string }>({
+                key: 'files',
+                label: 'Files',
+                render: () => (
+                  <HostEditor
+                    controller={controller}
+                    firstPath="compose.yaml"
+                    request={{ stackId: 's' }}
+                    platformId="p"
+                    rowVersion={3}
+                    writable
+                    canView
+                    updatedAt={version}
+                    lookup={lookup}
+                  />
+                ),
+              }),
+            ],
+          },
+        }}
       />
       <HostAction stack={stack} action="Read" />
     </>
   );
 }
 
-const button = (name: string) => screen.getByRole('button', { name });
+function page(version = 0, lookup?: LookupResourceInfo[]) {
+  return <EditorForm version={version} lookup={lookup} />;
+}
+
+const button = (name: string) => screen.getAllByRole('button', { name })[0];
 const editor = () => screen.getByRole('textbox', { name: 'File text' });
 const edit = (value: string) => fireEvent.change(editor(), { target: { value } });
 
@@ -204,7 +240,7 @@ it('refreshes clean files, saves only dirty inputs with their own revisions and 
   files[0].content = 'services: {} # changed again';
   files[0].revision = 'new';
   state.saveStatus = 409;
-  await user.click(button('Save to host'));
+  await user.click(button('Save Changes'));
   expect(await screen.findByText(/Changed on disk/)).toHaveClass('text-destructive');
   expect(calls.filter((c) => c.action === 'Save')).toEqual([
     {
@@ -215,16 +251,51 @@ it('refreshes clean files, saves only dirty inputs with their own revisions and 
     },
   ]);
   expect(editor()).toHaveValue('services: {} # draft');
-  expect(button('Save to host')).toBeDisabled();
-  await user.click(button('Compare with disk'));
+  expect(button('Save Changes')).toBeDisabled();
+  await user.click(button('Preview Changes'));
   expect(await screen.findByTestId('changes')).toHaveTextContent(/changed again.*draft/);
+  await user.keyboard('{Escape}');
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  await user.click(button('Reload'));
+  await user.click(button('Reset'));
   expect(button('Deploy')).toBeDisabled();
-  await user.click(button('Reload'));
+  await user.click(button('Reset'));
   expect(await screen.findByDisplayValue(files[0].content)).toBeInTheDocument();
   expect(button('Deploy')).toBeEnabled();
   confirm.mockRestore();
+});
+
+it('does not reopen the old file for editing when the read after a save fails', async () => {
+  const { state } = host();
+  const { user } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  edit('services: {} # saved');
+  state.status = 503;
+  await user.click(button('Save Changes'));
+  await screen.findByRole('button', { name: 'Reload' });
+  expect(screen.queryByDisplayValue(documents[0].content)).toBeNull();
+  expect(button('Save Changes')).toBeDisabled();
+});
+
+it('keeps an unresolved draft private until the project lists its file again', async () => {
+  const { files, state } = host();
+  const { user, rerender } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  edit('services: {} # changed');
+  await user.click(button('.env'));
+  await screen.findByDisplayValue('DB_PASS=private');
+  edit('DB_PASS=new');
+  state.uncertain = ['.env'];
+  const removed = files.splice(1, 2);
+  await user.click(button('Save Changes'));
+  await screen.findByText(/Saved compose.yaml.*Uncertain .env/);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '.env' })).toBeNull());
+  expect(screen.queryByDisplayValue('DB_PASS=new')).toBeNull();
+  expect(button('Save Changes')).toBeDisabled();
+  expect(button('Deploy')).toBeDisabled();
+  files.push(...removed);
+  rerender(page(2));
+  expect(await screen.findByDisplayValue('DB_PASS=new')).toBeVisible();
+  await waitFor(() => expect(button('Save Changes')).toBeEnabled());
 });
 
 it('retains the unresolved env edit after an interrupted save and clears all text on permission loss', async () => {
@@ -236,7 +307,7 @@ it('retains the unresolved env edit after an interrupted save and clears all tex
   await screen.findByDisplayValue('DB_PASS=private');
   edit('DB_PASS=new');
   state.uncertain = ['.env'];
-  await user.click(button('Save to host'));
+  await user.click(button('Save Changes'));
   expect(await screen.findByText(/Saved compose.yaml.*Uncertain .env/)).toHaveClass('text-destructive');
   expect(calls.filter((c) => c.action === 'Save')[0].edits).toHaveLength(2);
   expect(await screen.findByDisplayValue('DB_PASS=new')).toBeInTheDocument();
@@ -244,7 +315,8 @@ it('retains the unresolved env edit after an interrupted save and clears all tex
   rerender(page(2));
   await screen.findByText(/do not have permission/);
   expect(screen.queryByDisplayValue('DB_PASS=new')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Save to host' })).toBeNull();
+  expect(button('Save Changes')).toBeDisabled();
+  expect(button('Preview Changes')).toBeDisabled();
 });
 
 function CurrentTask() {
@@ -358,7 +430,7 @@ it('marks changed editor tabs independently of unsaved drafts', async () => {
   expect(button('.env')).not.toHaveTextContent('Changed');
   edit('services: {} # unsaved');
   expect(button('compose.yaml')).toHaveTextContent('Changed · Unsaved');
-  await user.click(button('Preview'));
+  await user.click(button('Preview Changes'));
   expect(await screen.findByTestId('changes')).toHaveTextContent(/private.*unsaved/);
 });
 
@@ -450,6 +522,19 @@ it('keeps unsaved Host drafts and the deployment guard active when a tab change 
   expect(await screen.findByText('Services panel')).toBeInTheDocument();
 });
 
+it('clears private text and exits Preview when the comparison read loses access', async () => {
+  const { state } = host();
+  const { user } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  edit('services: {} # unsaved');
+  state.status = 403;
+  await user.click(button('Preview Changes'));
+  await screen.findByText(/do not have permission/);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByDisplayValue('services: {} # unsaved')).toBeNull();
+  expect(button('Save Changes')).toBeDisabled();
+});
+
 it('reauthorizes a private download and clears the editor when permission was revoked', async () => {
   const { state, calls } = host();
   const { user } = renderCitadel(page());
@@ -494,6 +579,10 @@ it('discards the deployment review on lost Apply permission and requires a fresh
   await screen.findByText(/Changed files · compose.yaml/);
   rerender(action(false));
   expect(screen.queryByRole('dialog')).toBeNull();
+  expect(button('Deploy')).toBeDisabled();
+  await user.hover(button('Deploy').parentElement!);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Requires Stack Execute and Apply.');
+  expect(calls).toHaveLength(1);
   rerender(action(true));
   expect(screen.queryByRole('dialog')).toBeNull();
   await user.click(button('Deploy'));

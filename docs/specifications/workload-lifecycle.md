@@ -58,10 +58,37 @@ For regression cases compare [Deployment recovery](../../src/features/deployment
 [Service scaling](../../src/features/swarm-services/src/health.rs) and
 [workload summaries](../../src/frontend/src/pages/workload-summary.test.tsx).
 
+## Activity snapshots
+
+Record the previous successfully applied spec in the same transaction that
+completes Deployment, Stack and Swarm Service Apply. Recovered Swarm applies
+use the same event shape. Scale and force update never publish a pending spec
+as an applied configuration. Omit optional comparison data first when the
+activity size limit would prevent recording the outcome.
+
+For Stack creation, duplication, import, Apply and rollback, tie the encrypted
+file index to the Stack and activity IDs. Keep referenced Host revisions
+and managed file sets until Stack deletion. Never follow a mutable release
+row or a Git branch to reconstruct an event. Capture attempted Host inputs
+only if available. Show a baseline for full successful deployments and
+rollbacks. Use the same access checks, private file filtering, single-file
+disclosure and auditing as for saved changes.
+
 ## Stack releases
 
 When saving settings, persist both sides of **Stack Updated** in the same
-transaction. Host activity snapshots include the registry ID, update behavior,
+transaction. Compare Web Editor Compose text and changed Web Editor or Git
+attachments by path before removing a displaced draft. Store only changed text
+in the encrypted comparison tied to the Stack and event. Preserve empty,
+added and deleted files. When the attachment set changes without a text
+change, record that fact without disclosing file names or binding details.
+Exclude private attachments on both sides before fetching their revisions
+for a reader lacking access. Never resolve bindings or fetch Git content for
+these comparisons. Omit Compose text and webhook secrets from the update
+event. Keep the comparison until Stack removal. See the [Stack history
+tests](../../src/server/tests/stacks_http/releases.rs).
+
+Host activity snapshots include the registry ID, update behavior,
 destroy-before-deploy setting and configured build image bindings. Exclude
 Host paths, file text, hook commands and runtime observations. Compare recorded
 settings without actor differences. If a Host event has no recorded difference,
@@ -108,8 +135,29 @@ Keep Docker health check coverage separate from the lifecycle status.
 
 Show **Browse projects** only when the selected executor reports configured
 roots. Scan directories on request. Selecting a result previews that selection
-through the same checks as **Load Compose file**. Typing a path or restoring an
-Add Stack draft must not trigger a file read.
+through the same checks as **Load**. Typing a path or restoring an
+Add Stack draft must not trigger a file read. If a separate writable bind
+is missing or does not match the host directory, verified project reads
+remain available. Keep creation and saves disabled for that mapping.
+
+Record a **Stack Updated** activity for each Host file save result, even if
+the pending file list is unchanged. Persist the actor and outcome counts
+with the version-checked observation. Keep file paths and contents out of
+the activity payload. In the same transaction, store encrypted before/after
+text for confirmed changes in a Stack file revision bound to the activity ID.
+Exclude unchanged, unconfirmed and unsaved files. Never infer earlier text
+from a release or a later disk read. Reads never record an update.
+For a mixed save, commit the settings, observation and file comparison in
+one Stack update transaction after the executor confirms all writes.
+If writes are incomplete or the settings transaction cannot be staged,
+record the file outcome as a warning without applying settings. Never replay
+file writes to retry settings. Saving does not advance the deployed reference.
+
+A new Host project goes through the same Stack create operation. Check
+project ownership and Docker inventory before publishing files. Validate
+the staged inputs with Compose, publish without replacement and capture
+the host files as the initial reference. A database failure after publication
+leaves the files available for linking. Never retry publication blindly.
 
 When Add Stack detects an unmanaged Compose project, **Import Stack** validates
 the current Host selection and opens the standard import confirmation in place.

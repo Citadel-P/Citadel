@@ -9,7 +9,7 @@ import {
   StackView,
 } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
-import { hasActionableStackDrift, syncAction } from './actions';
+import { hasActionableStackDrift, StackGroupActions } from './actions';
 
 const mocks = vi.hoisted(() => ({
   licensed: true,
@@ -54,13 +54,7 @@ const report: StackDriftReport = {
 };
 
 function Reconcile({ resource = stack }: { resource?: StackView }) {
-  if (syncAction.type !== 'command' || !syncAction.useHandler) throw new Error('Expected reconcile handler');
-  const handler = syncAction.useHandler({ title: 'Reconcile drift', resources: resource });
-  return (
-    <button disabled={!handler.canExecute} onClick={handler.run}>
-      Reconcile drift
-    </button>
-  );
+  return <StackGroupActions.sync resources={[resource]} />;
 }
 
 beforeEach(() => {
@@ -77,6 +71,17 @@ it('enables manual repair in DetectOnly with a license, but rechecks drift befor
   await user.click(button);
   expect(mocks.refetch).toHaveBeenCalledOnce();
   expect(mocks.mutateAsync).not.toHaveBeenCalled();
+});
+
+it('requires Execute to repair drift even when a licensed Stack writer can see the report', () => {
+  const resource = (canExecute: boolean) => ({
+    ...stack,
+    capabilities: { canWrite: true, canExecute } as StackView['capabilities'],
+  });
+  const { rerender } = renderCitadel(<Reconcile resource={resource(false)} />);
+  expect(screen.getByRole('button', { name: 'Reconcile drift' })).toBeDisabled();
+  rerender(<Reconcile resource={resource(true)} />);
+  expect(screen.getByRole('button', { name: 'Reconcile drift' })).toBeEnabled();
 });
 
 it('keeps manual repair disabled without OperationalGuardrails', () => {

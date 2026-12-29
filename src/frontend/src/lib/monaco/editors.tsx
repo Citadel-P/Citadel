@@ -1,5 +1,5 @@
 import { serializeData } from '@/lib/serialize-data';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DiffEditor, Editor, Monaco, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 
@@ -7,10 +7,8 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useAppearance } from '@/lib/appearance/appearance-context';
 import { useLocalStorage, useWindowDimensions } from '../hooks';
 import { cn } from '../utils';
-import { ButtonGroup } from '@/components/ui/button-group';
-import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Columns2, Rows4 } from 'lucide-react';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 export { configureScriptEditor } from './script';
 
@@ -808,7 +806,11 @@ export function MonacoDiff({
   format,
   title,
   language,
+  sortKeys = false,
+  layoutSlot: LayoutSlot,
 }: {
+  layoutSlot?: ComponentType<{ children: ReactNode }>;
+  sortKeys?: boolean;
   original: unknown;
   modified: unknown;
   format: DiffFormat;
@@ -826,12 +828,12 @@ export function MonacoDiff({
   const { currentTheme, handleBeforeMount } = useThemeEditor();
 
   const originalText = useMemo(
-    () => (format === 'text' ? String(original ?? '') : serializeData(original, format)),
-    [original, format],
+    () => (format === 'text' ? String(original ?? '') : serializeData(original, format, { sortKeys })),
+    [original, format, sortKeys],
   );
   const modifiedText = useMemo(
-    () => (format === 'text' ? String(modified ?? '') : serializeData(modified, format)),
-    [modified, format],
+    () => (format === 'text' ? String(modified ?? '') : serializeData(modified, format, { sortKeys })),
+    [modified, format, sortKeys],
   );
 
   const maxLineCount = useMemo(() => {
@@ -885,9 +887,44 @@ export function MonacoDiff({
     };
   }, []);
 
+  const control = (
+    <SegmentedControl
+      aria-label="Diff layout"
+      value={layout}
+      onValueChange={(value) => setLayout(value as DiffLayout)}
+      options={[
+        {
+          value: 'inline',
+          title: 'Inline diff',
+          label: (
+            <>
+              <Rows4 className="size-3.5" />
+              <span className="sr-only">Inline diff</span>
+            </>
+          ),
+        },
+        {
+          value: 'side-by-side',
+          title: 'Side-by-side diff',
+          label: (
+            <>
+              <Columns2 className="size-3.5" />
+              <span className="sr-only">Side-by-side diff</span>
+            </>
+          ),
+        },
+      ]}
+    />
+  );
   return (
     <div className="flex flex-col gap-2 w-full min-w-0">
-      <DiffEditorHeader layout={layout} onChange={setLayout} title={title} />
+      {LayoutSlot && <LayoutSlot>{control}</LayoutSlot>}
+      {(title || !LayoutSlot) && (
+        <div className="flex items-center justify-between w-full gap-2">
+          <span className="text-sm font-medium text-foreground truncate">{title}</span>
+          {!LayoutSlot && control}
+        </div>
+      )}
 
       <DiffEditor
         original={originalText}
@@ -898,6 +935,8 @@ export function MonacoDiff({
         options={{
           automaticLayout: true,
           renderSideBySide: layout === 'side-by-side',
+          // Mobile already defaults to inline. Honor an explicit split view even in a narrow sheet.
+          useInlineViewWhenSpaceIsLimited: false,
           // Indentation and trailing spaces can change YAML and environment values.
           ignoreTrimWhitespace: format !== 'text',
           wordWrap: mobile ? 'on' : 'off',
@@ -922,50 +961,6 @@ export function MonacoDiff({
   );
 }
 
-function DiffEditorHeader({
-  layout,
-  title,
-  onChange,
-}: {
-  layout: DiffLayout;
-  title?: string;
-  onChange: (layout: DiffLayout) => void;
-}) {
-  const tooltip = layout === 'side-by-side' ? 'Switch to inline diff' : 'Switch to side-by-side diff';
-
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <div className="flex items-center justify-between w-full gap-2">
-          <span className="text-sm font-medium text-foreground truncate">{title}</span>
-          <TooltipTrigger asChild>
-            <ButtonGroup aria-label="Diff layout">
-              <Button
-                variant={layout === 'inline' ? 'secondary' : 'outline'}
-                size="icon-sm"
-                className="rounded-none"
-                onClick={() => onChange('inline')}
-                disabled={layout === 'inline'}>
-                <Rows4 className="size-3.5" />
-              </Button>
-
-              <Button
-                variant={layout === 'side-by-side' ? 'secondary' : 'outline'}
-                size="icon-sm"
-                className="rounded-none"
-                onClick={() => onChange('side-by-side')}
-                disabled={layout === 'side-by-side'}>
-                <Columns2 className="size-3.5" />
-              </Button>
-            </ButtonGroup>
-          </TooltipTrigger>
-        </div>
-
-        <TooltipContent side="top">{tooltip}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-}
 function countLines(text: string) {
   return text.split(/\r\n|\r|\n/).length;
 }

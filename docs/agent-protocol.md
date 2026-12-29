@@ -71,10 +71,14 @@ the start, `ApplyDeploymentResponse` carries the container ID, the observed stat
 before reporting or recording the failure and keeps the ID for the next redeploy.
 
 For Linux Standalone, `StackService.HostFiles` (Edge 135) carries a
-Platform ID and a typed project request for discovery, path suggestions, reading or saving.
+Platform ID and a typed project request. Core sets the root restriction
+on unlinked reads, hints and directory inspection from the caller's access.
+`Inspect` checks a directory without creating it. `Create` checks the target
+identity and requires an explicit writable root before publishing validated
+files without replacement. Linked reads remain pinned to approved inputs.
 It uses the same Direct authentication or current Edge session as Stack
 Apply. The executor checks the Platform identity and project mapping.
-An administrator's `Hint` request reports `discoveryConfigured` without
+An authorized `Hint` request reports `discoveryConfigured` without
 scanning directories or disclosing root paths. A project name also requests
 Compose file suggestions from container labels. Only `Discover` lists files
 under configured roots.
@@ -82,7 +86,12 @@ For open Stack pages, Core can send a conditional read (`Check`) with
 the last observed revision. The executor recaptures approved inputs and
 returns only the target and revision for an unchanged, readable project.
 Changed inputs follow the full read path. Apply, save and background
-validation always use full reads.
+validation always use full reads. A Save response includes `saveOriginals`
+with the revision-checked original text of confirmed replacements only.
+When originals are present, send only content digests for the post-write
+comparison. Core compares those with the digests of the reference files
+and pairs each original with the submitted edit for the activity.
+Keep these values out of the public save response and logs.
 Swarm-node sessions and Build Pools cannot handle these requests. A
 missing reply can mean a save reached disk. Refresh from the same
 executor before attempting another save. Core never retries a write.
@@ -280,6 +289,7 @@ Read configuration once at startup. Docker can load the templates with
 | CITADEL_SWARM_NODE_HOSTNAME | required node hostname | Swarm-node |
 | CITADEL_SWARM_CLUSTER_ID | required cluster identity | Swarm-node |
 | DOCKER_HOST | unix:///var/run/docker.sock; Unix sockets and TCP/HTTP endpoints are supported by the Linux Agent | all |
+| CITADEL_STACK_HOST_ROOTS | [Host file directories](content/docs/resources/stacks/host-files.md), with a dedicated writable mapping in generated Platform Agent commands | Platform |
 | CITADEL_HOST_ROOT | /host; optional host filesystem mount for disk usage | all |
 | RUST_LOG | citadel_agent=info; optional tracing filter | all; Rust host diagnostics |
 

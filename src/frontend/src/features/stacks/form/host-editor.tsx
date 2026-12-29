@@ -1,8 +1,18 @@
-import { useState, useId, useRef, useLayoutEffect, useEffect, useEffectEvent, useMemo } from 'react';
+import {
+  useImperativeHandle,
+  type ReactNode,
+  useState,
+  useId,
+  useRef,
+  useLayoutEffect,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+} from 'react';
 import { useSetAtom } from 'jotai';
 import type { editor as Monaco } from 'monaco-editor';
 import { FileCode2, FileText, LockKeyhole } from 'lucide-react';
-import type { HostFilesRequest, HostFilesView, LookupResourceInfo } from '@/api/generated/api.types';
+import type { HostFilesRequest, HostFilesView, LookupResourceInfo, PatchStackInput } from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
 import {
   FileEditorPane,
@@ -19,6 +29,7 @@ import { useDraftUnloadWarning } from '@/lib/form-drafts';
 import { useMutate } from '@/lib/hooks';
 import { MonacoEditor, MonacoDiff } from '@/lib/monaco';
 import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error';
+import { DraftPreviewTabs } from './draft-preview';
 import { dirtyHostStack } from './host-state';
 
 type File = HostFilesView['files'][number];
@@ -54,11 +65,15 @@ export function HostFileDiff({
   stackId,
   path,
   applied,
+  draft,
+  onAccessLost,
 }: {
   platformId: string;
   stackId: string;
   path: string;
   applied: boolean;
+  draft?: string;
+  onAccessLost?: (error: unknown) => void;
 }) {
   const { savePrivate } = useMutate('hostStackFiles', { meta: { suppressErrorToast: true } });
   const [file, setFile] = useState<File>();
@@ -68,7 +83,11 @@ export function HostFileDiff({
       .then(({ data }) => {
         if (signal.aborted) return;
         const current = tabs(data.files).find((f) => f.path === path);
-        if (data.problem) setError(data.problem);
+        if (draft != null) {
+          if (!current || protectedRole(current) || current.content == null)
+            setError('This file is unavailable for comparison.');
+          else setFile(current);
+        } else if (data.problem) setError(data.problem);
         else if (!data.changedFiles.includes(path)) setError('This file no longer differs from the saved version.');
         else if (!current || protectedRole(current) || (current.original == null && current.content == null))
           setError('No text comparison is available for this file.');
@@ -77,7 +96,9 @@ export function HostFileDiff({
         else setFile(current);
       })
       .catch((e) => {
-        if (!signal.aborted) setError(requestErrorMessage(e));
+        if (signal.aborted) return;
+        if (!canShowCachedResource(e)) onAccessLost?.(e);
+        setError(requestErrorMessage(e));
       }),
   );
   useLayoutEffect(() => {
@@ -89,16 +110,92 @@ export function HostFileDiff({
   if (!file) return <p role="status">Loading changes…</p>;
   return (
     <MonacoDiff
-      title={applied ? 'Last deployed → Current host file' : 'Initial files → Current host file'}
+      title={
+        draft != null
+          ? 'Current host file → Draft'
+          : applied
+            ? 'Last deployed → Current host file'
+            : 'Initial files → Current host file'
+      }
       format="text"
       language={fileLanguage(file)}
-      original={file.original ?? ''}
-      modified={file.content ?? ''}
+      original={draft != null ? file.content : (file.original ?? '')}
+      modified={draft ?? file.content ?? ''}
     />
   );
 }
 
+type EditorHandle = {
+  save: (settings?: PatchStackInput) => Promise<void>;
+  reset: () => void;
+  failed: (error: unknown) => void;
+};
+
+// Only dirty/blocked transitions rerender FormBuilder. Keystrokes and
+// original bytes stay inside this editor until the preview opens.
+export function useHostEditor() {
+  const ref = useRef<EditorHandle>(null);
+  const [previewOpen, onPreviewChange] = useState(false);
+  const [preview, setPreview] = useState<{ drafts: Map<string, Draft>; path?: string; updatedAt?: number }>();
+  const [state, setState] = useState<'clean' | 'dirty' | 'blocked'>('clean');
+  return {
+    ref,
+    setState,
+    preview,
+    setPreview,
+    previewOpen,
+    onPreviewChange,
+    pendingChanges: state !== 'clean',
+    saveDisabled: state === 'blocked',
+    async save(settings?: PatchStackInput) {
+      if (!ref.current || state !== 'dirty') throw new Error('Review the host files before saving.');
+      await ref.current.save(settings);
+    },
+    reset() {
+      ref.current?.reset();
+    },
+  };
+}
+
+type Controller = ReturnType<typeof useHostEditor>;
+
+export function HostDraftPreview({
+  controller,
+  platformId,
+  stackId,
+  settings,
+}: {
+  controller: Controller;
+  platformId: string;
+  stackId: string;
+  settings: ReactNode;
+}) {
+  const { onPreviewChange } = controller;
+  useLayoutEffect(() => {
+    onPreviewChange(true);
+    return () => onPreviewChange(false);
+  }, [onPreviewChange]);
+  if (!controller.preview) return null;
+  const { drafts: files, path } = controller.preview;
+  return (
+    <DraftPreviewTabs files={[...files.keys()]} initial={path} settings={settings}>
+      {(selected) => (
+        <HostFileDiff
+          key={JSON.stringify([selected, controller.preview?.updatedAt])}
+          platformId={platformId}
+          stackId={stackId}
+          path={selected}
+          applied={false}
+          draft={files.get(selected)?.content}
+          onAccessLost={(error) => controller.ref.current?.failed(error)}
+        />
+      )}
+    </DraftPreviewTabs>
+  );
+}
+
 type Props = {
+  controller: Controller;
   platformId: string;
   request: Pick<HostFilesRequest, 'stackId' | 'host' | 'project'>;
   preview?: HostFilesView;
@@ -114,6 +211,7 @@ type Props = {
 // Private bytes and drafts live only in this selection's mounted editor.
 // A stack refresh rechecks the visible file, never all environment files.
 export function HostEditor({
+  controller,
   platformId,
   firstPath,
   request,
@@ -134,7 +232,6 @@ export function HostEditor({
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<Monaco.IStandaloneCodeEditor>();
-  const [compare, setCompare] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
   const [outcome, setOutcome] = useState('');
@@ -157,7 +254,6 @@ export function HostEditor({
   const draft = path ? drafts.get(path) : undefined;
   const disk = canView && active && !protectedRole(active) ? active.content : undefined;
   const text = canView ? (draft?.content ?? disk) : undefined;
-  const conflict = draft && (active?.revision !== draft.revision || !!outcome);
   const editable = canView && !!stackId && writable && active?.writable && !protectedRole(active);
   const changes = snapshot?.changedFiles ?? [];
   const readPath = !canView
@@ -175,17 +271,17 @@ export function HostEditor({
     return composeVariables(text, project, [], lookup);
   }, [active, text, files, lookup]);
   useEffect(() => {
-    if (!variables || compare || !editor?.getModel()) return;
+    if (!variables || !editor?.getModel()) return;
     return highlightBindings(editor, variables.highlights, true);
-  }, [editor, variables, compare]);
+  }, [editor, variables]);
 
   function failed(e: unknown) {
     if (!canShowCachedResource(e)) {
       setDrafts(new Map());
       setSnapshot(undefined);
+      setOutcome('');
       setDenied(true);
       onInvalidPreview?.(requestErrorMessage(e));
-      setCompare(false);
     }
     setError(requestErrorMessage(e));
   }
@@ -220,10 +316,15 @@ export function HostEditor({
           current.some((f) => f.path === readPath && f.content != null && !protectedRole(f))
         )
           downloadText(readPath, text);
-        setDrafts(
-          (previous) =>
-            new Map([...previous].filter(([key]) => current.some((f) => f.path === key && !protectedRole(f)))),
-        );
+        // A partial save or invalid Compose file can temporarily omit inputs.
+        // Keep their drafts hidden and blocked until the same revisions return.
+        setDrafts((previous) => {
+          const protectedPaths = current.filter((f) => protectedRole(f) && previous.has(f.path));
+          if (!protectedPaths.length) return previous;
+          const next = new Map(previous);
+          for (const file of protectedPaths) next.delete(file.path);
+          return next;
+        });
       })
       .catch((e) => {
         if (!signal.aborted) failed(e);
@@ -250,50 +351,77 @@ export function HostEditor({
     setOutcome('');
   }
 
-  async function save() {
-    if (!stackId || saving || !dirty) return;
+  async function save(settings?: PatchStackInput) {
+    if (!stackId || blocked || !dirty) throw new Error('Review the host files before saving.');
     setSaving(true);
     setLoaded(undefined);
     setOutcome('');
     try {
       const edits = [...drafts].map(([path, { revision, content }]) => ({ path, revision, content }));
-      const { data } = await savePrivate({ platformId, data: { action: 'Save', stackId, rowVersion, edits } });
+      const { data } = await savePrivate({
+        platformId,
+        data: { action: 'Save', stackId, rowVersion, edits, ...(settings && { settings }) },
+      });
+      // A save returns fresh metadata without file bodies. Retire the old
+      // editable text immediately, even if the follow-up private read fails.
+      setSnapshot(data);
       const remaining = new Map(drafts);
       for (const path of data.saved) remaining.delete(path);
       setDrafts(remaining);
       const unsaved = [...remaining.keys()].filter((p) => !data.uncertain.includes(p));
-      setOutcome(
-        [
-          data.problem,
-          data.saved.length && 'Saved ' + data.saved.join(', '),
-          unsaved.length && 'Unsaved ' + unsaved.join(', '),
-          data.uncertain.length && 'Uncertain ' + data.uncertain.join(', '),
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      );
-      setCompare(false);
+      const summary = [
+        data.problem,
+        data.saved.length && 'Saved ' + data.saved.join(', '),
+        unsaved.length && 'Unsaved ' + unsaved.join(', '),
+        data.uncertain.length && 'Uncertain ' + data.uncertain.join(', '),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      setOutcome(summary);
+      if (remaining.size || data.uncertain.length) {
+        const detail = 'Check the host file results before retrying. Stack settings were not changed.';
+        throw Object.assign(new Error(detail), { error: { detail } });
+      }
+      if (data.settingsError) {
+        const detail = 'Host files saved. Stack settings were not saved. ' + data.settingsError;
+        throw Object.assign(new Error(detail), { error: { detail } });
+      }
     } catch (e) {
       if (!canShowCachedResource(e)) failed(e);
-      else setOutcome(requestErrorMessage(e) + ' Check these files before retrying · ' + [...drafts.keys()].join(', '));
+      reconcile();
+      throw e;
     } finally {
       setSaving(false);
-      reconcile();
+      setReload((n) => n + 1);
     }
   }
 
   function reset() {
-    if (dirty && !window.confirm('Discard all unsaved file edits and reload from the Docker host?')) return;
     setDrafts(new Map());
-    setCompare(false);
     setOutcome('');
     setDenied(false);
     setReload((n) => n + 1);
   }
   const busy = saving || loading;
-  const stale = [...drafts]
-    .filter(([key, d]) => !files.some((f) => f.path === key && f.writable && f.revision === d.revision))
-    .map(([key]) => key);
+  const missing: string[] = [];
+  const stale: string[] = [];
+  for (const [key, draft] of drafts) {
+    const file = files.find((f) => f.path === key);
+    if (!file) missing.push(key);
+    else if (!file.writable || file.revision !== draft.revision) stale.push(key);
+  }
+  const blocked = !writable || busy || !!error || !!stale.length || !!missing.length;
+  useImperativeHandle(controller.ref, () => ({ save, reset, failed }));
+  const { setState, previewOpen, setPreview } = controller;
+  useLayoutEffect(() => {
+    if (!previewOpen || !dirty || !canView) return;
+    setPreview({ drafts, path, updatedAt });
+    return () => setPreview(undefined);
+  }, [previewOpen, dirty, canView, drafts, path, updatedAt, setPreview]);
+  useLayoutEffect(() => {
+    setState(!dirty ? 'clean' : blocked ? 'blocked' : 'dirty');
+    return () => setState('clean');
+  }, [dirty, blocked, setState]);
   return (
     <div className="space-y-2 text-xs">
       {snapshot?.problem && (
@@ -332,7 +460,6 @@ export function HostEditor({
             }))}
             onSelect={(index) => {
               setSelected(files[index].path);
-              setCompare(false);
             }}
           />
           <FileEditorToolbar
@@ -345,21 +472,6 @@ export function HostEditor({
                     setReload((v) => v + 1);
                   }
                 : undefined
-            }
-            actions={
-              draft && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setCompare(true);
-                    setReload((v) => v + 1);
-                  }}>
-                  {conflict ? 'Compare with disk' : 'Preview'}
-                </Button>
-              )
             }>
             <span className="font-medium wrap-anywhere">{active.path}</span>
             {!active.present
@@ -373,24 +485,10 @@ export function HostEditor({
                   : !editable
                     ? ['configs', 'label_file'].includes(active.role)
                       ? 'Read-only configuration'
-                      : 'Read-only · Editing requires administrator access and a writable file in a readWrite host directory'
+                      : 'Read-only · Editing requires Host file permission and a writable project directory.'
                     : null}
           </FileEditorToolbar>
-          {compare && (
-            <Button type="button" size="sm" variant="ghost" onClick={() => setCompare(false)}>
-              Back to editor
-            </Button>
-          )}
-          {canView && compare && !busy && !error && !protectedRole(active) && draft ? (
-            <MonacoDiff
-              key={path}
-              title="Current host file → Draft"
-              format="text"
-              language={fileLanguage(active)}
-              original={disk ?? ''}
-              modified={draft.content}
-            />
-          ) : !compare && text != null && !protectedRole(active) ? (
+          {text != null && !protectedRole(active) ? (
             <FileEditorPane
               editor={editor}
               expanded={expanded}
@@ -421,27 +519,35 @@ export function HostEditor({
           ) : null}
         </div>
       )}
-      {!!stale.length && (
+      {!!missing.length && (
         <p role="alert" className="text-destructive">
-          Changed on disk or no longer writable · {stale.join(', ')}. Compare and copy your edits before reloading.
+          The project no longer lists {missing.join(', ')}. Restore the file references on the host to recover your
+          edits, or reset to discard them.
         </p>
       )}
-      {stackId && (
-        <div className="flex flex-wrap items-center gap-2">
-          {dirty && (
-            <Button type="button" size="sm" disabled={!writable || busy || !!error || !!stale.length} onClick={save}>
-              Save to host
-            </Button>
-          )}
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={reset}>
-            {stale.length || error ? 'Reload' : 'Reset'}
-          </Button>
-          <span className="text-muted-foreground">
-            {dirty
-              ? 'Saving won’t deploy. Live mounts and external watchers can react immediately.'
-              : 'Save Changes updates Citadel settings only.'}
-          </span>
-        </div>
+      {!!stale.length && (
+        <p role="alert" className="text-destructive">
+          Changed on disk or no longer writable · {stale.join(', ')}. Use Preview to compare and copy your edits before
+          resetting.
+        </p>
+      )}
+      {dirty && (
+        <p className="text-muted-foreground">
+          Save Changes writes to the host without deploying. Live mounts and file watchers may react immediately.
+        </p>
+      )}
+      {stackId && error && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            setDenied(false);
+            setReload((n) => n + 1);
+          }}>
+          Reload
+        </Button>
       )}
     </div>
   );

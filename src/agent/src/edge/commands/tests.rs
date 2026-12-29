@@ -54,7 +54,7 @@ impl Harness {
                     calls.fetch_add(1, Ordering::SeqCst);
                     match request.uri().path() {
                         "/version" | "/v1.49/version" => Json(json!({"ApiVersion":"1.49","MinAPIVersion":"1.41"})).into_response(),
-                        "/v1.49/info" => Json(json!({"ID":"fixture-daemon"})).into_response(),
+                        "/v1.49/info" => Json(json!({"ID":"fixture-daemon","OSType":"linux"})).into_response(),
                         "/_ping" => "OK".into_response(),
                         "/v1.49/volumes/create" => {
                             let body = axum::body::to_bytes(request.into_body(), 1024 * 1024).await.unwrap();
@@ -234,6 +234,103 @@ async fn host_files_reject_a_different_inner_platform_without_touching_docker() 
     assert_eq!(messages.len(), 1);
     failed(&messages[0], "permission_denied");
     assert_eq!(h.calls.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_TEST_HOST_ROOT configured as readWrite and Docker Compose"]
+async fn host_files_create_through_edge_preserves_existing_files() {
+    use citadel_contracts::citadel::stacks::v1::{
+        HostFilesRequest, HostFilesResponse, host_files_response::Result as HostResult,
+    };
+    use citadel_stacks::host::{HostEdit, HostRequest, HostSnapshot};
+
+    let h = Harness::new().await;
+    let run = async |operation: HostRequest| {
+        let (mut commands, mut receiver) = h.commands();
+        let request = HostFilesRequest {
+            platform_id: h.identity.platform_id.to_string(),
+            operation_json: serde_json::to_vec(&operation).unwrap(),
+        };
+        start(
+            &mut commands,
+            h.command(EdgeCommandKind::StackHostFiles, request),
+        )
+        .await;
+        finish(&mut commands).await;
+        let messages = take(&mut receiver);
+        let Some(AgentBody::CommandOutput(value)) = &messages[0].body else {
+            panic!("expected HostFiles output");
+        };
+        HostFilesResponse::decode(value.payload.as_slice())
+            .unwrap()
+            .result
+            .unwrap()
+    };
+    let parent = std::env::var("CITADEL_TEST_HOST_ROOT").unwrap();
+    let directory = format!("{parent}/edge-{}", Uuid::now_v7());
+    let HostResult::SnapshotJson(bytes) = run(HostRequest::Inspect {
+        directory: directory.clone(),
+        restricted: true,
+    })
+    .await
+    else {
+        panic!("expected a new directory")
+    };
+    let inspected: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert!(inspected.new_project);
+    let yaml = "services: {web: {image: nginx}}";
+    let create = || HostRequest::Create {
+        host: inspected.selection.clone(),
+        target: inspected.target.clone(),
+        project: "edge-test".into(),
+        edits: vec![HostEdit {
+            path: "compose.yaml".into(),
+            content: yaml.into(),
+            revision: String::new(),
+        }],
+    };
+    let HostResult::SnapshotJson(created) = run(create()).await else {
+        panic!("expected a created project")
+    };
+    let mut created: HostSnapshot = serde_json::from_slice(&created).unwrap();
+    let file = std::path::Path::new(&directory).join("compose.yaml");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), yaml);
+    let edit = HostEdit {
+        path: "compose.yaml".into(),
+        revision: created
+            .files
+            .iter()
+            .find(|f| f.path == "compose.yaml")
+            .unwrap()
+            .revision
+            .clone(),
+        content: format!("# saved\n{yaml}"),
+    };
+    let HostResult::SnapshotJson(saved) = run(HostRequest::Save {
+        host: created.selection.clone(),
+        target: created.target.clone(),
+        restricted: true,
+        approved: created.approved(),
+        project: "edge-test".into(),
+        edits: vec![edit.clone()],
+    })
+    .await
+    else {
+        panic!("expected a saved project")
+    };
+    let saved: HostSnapshot = serde_json::from_slice(&saved).unwrap();
+    let diff = citadel_stacks::host::saved_files(&saved, &[edit]);
+    assert_eq!(diff[0].original.as_deref(), Some(yaml));
+    assert_eq!(
+        diff[0].content.as_ref().unwrap(),
+        &std::fs::read_to_string(&file).unwrap()
+    );
+    created.compact_for_comparison();
+    assert_eq!(saved.changed_files(&created), ["compose.yaml"]);
+    std::fs::write(&file, "# external edit").unwrap();
+    assert!(matches!(run(create()).await, HostResult::Error(_)));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# external edit");
 }
 
 #[tokio::test]

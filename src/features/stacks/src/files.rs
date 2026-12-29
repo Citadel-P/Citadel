@@ -3,6 +3,45 @@ use crate::{StackApplySource, StackError, StackSourceFile, StackSpec, validation
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub struct ActivityFilesQuery {
+    pub stack_source: crate::StackSource,
+    pub platform_id: Uuid,
+    pub activity_id: Uuid,
+    pub path: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FileComparison {
+    pub path: String,
+    pub role: String,
+    pub changed: bool,
+    pub original: Option<String>,
+    pub content: Option<String>,
+}
+
+/// Disclose one file at a time, starting with the first change.
+pub fn select_file(
+    mut files: Vec<FileComparison>,
+    path: Option<&str>,
+    comparing: bool,
+) -> Result<Vec<FileComparison>, StackError> {
+    let selected = match path {
+        Some(path) => files
+            .iter()
+            .position(|f| f.path == path)
+            .ok_or(StackError::NotFound)?,
+        None if comparing => files.iter().position(|f| f.changed).unwrap_or(files.len()),
+        None => 0,
+    };
+    for (index, file) in files.iter_mut().enumerate() {
+        if index != selected {
+            file.original = None;
+            file.content = None;
+        }
+    }
+    Ok(files)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum FileRequest {
     Metadata,

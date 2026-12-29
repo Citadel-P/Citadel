@@ -425,7 +425,7 @@ impl PostgresStackRepository {
                 claim.service_names.is_empty() && result.status == StackReleaseStatus::Healthy;
             let host_release = matches!(claim.spec, StackSpec::Host { .. });
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let row=sqlx::query("SELECT s.name,s.description,s.stacksource,s.driftpolicy,s.stackupdatestate,s.applyfindings,r.spec,r.version,s.lastappliedspec IS NULL AS first_apply FROM stacks s JOIN stackreleases r ON r.id=$2 AND r.stackid=s.id WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.controlstate='Processing' AND s.rowversion=$3 FOR NO KEY UPDATE OF s,r")
+            let row=sqlx::query("SELECT s.name,s.description,s.stacksource,s.driftpolicy,s.stackupdatestate,s.applyfindings,r.spec,r.version,s.lastappliedspec FROM stacks s JOIN stackreleases r ON r.id=$2 AND r.stackid=s.id WHERE s.id=$1 AND s.currentstackreleaseid=$2 AND s.controlstate='Processing' AND s.rowversion=$3 FOR NO KEY UPDATE OF s,r")
                 .bind(claim.stack_id).bind(claim.release_id).bind(claim.row_version).fetch_optional(&mut *tx).await.map_err(storage)?;
             let Some(row) = row else {
                 // A committed completion can be retried after its acknowledgement
@@ -454,6 +454,7 @@ impl PostgresStackRepository {
                     ))
                 };
             };
+            let last: Option<Value> = row.try_get("lastappliedspec").map_err(storage)?;
             let update_state = if let Some(source) =
                 source.filter(|source| source.source_type == StackSource::Git)
             {
@@ -498,17 +499,17 @@ impl PostgresStackRepository {
                         &claim.spec,
                     )
                     .await?;
-                    if row.try_get::<bool, _>("first_apply").map_err(storage)?
+                    if last.is_none()
                         && let StackSpec::Host { revision, .. } = &claim.spec
                     {
-                        host::discard_initial(&mut tx, claim.stack_id, revision).await?;
+                        host::advance_initial(&mut tx, claim.stack_id, revision).await?;
                     }
                     value["Applied"] = json!(true);
                 }
                 value
             };
             let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=CASE WHEN spec->>'$type'='Host' THEN jsonb_set($6,'{Host}',spec->'Host') ELSE $6 END WHERE id=$1 AND stackid=$2 AND status='Applying'")
-                .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(source).bind(&stored_spec)
+                .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(&source).bind(&stored_spec)
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
                 return Err(StackError::Conflict(
@@ -589,7 +590,7 @@ impl PostgresStackRepository {
                 .await
                 .map_err(storage)?;
             }
-            let snapshot = stack_snapshot(
+            let mut snapshot = stack_snapshot(
                 claim.stack_id,
                 row.try_get("name").map_err(storage)?,
                 row.try_get("description").map_err(storage)?,
@@ -623,39 +624,49 @@ impl PostgresStackRepository {
                 }
             }
             let has_findings = !findings.is_empty();
+            let failed = result.status != StackReleaseStatus::Healthy;
             let result = StackResultActivitySnapshot::new(
                 container_ids.map(|ids| ids.observed.clone()),
-                Some(format!("Stack {action} completed.")),
+                Some(if failed {
+                    format!("Stack {action} failed.")
+                } else {
+                    format!("Stack {action} completed.")
+                }),
                 serde_json::to_value(bindings).ok(),
                 AdmissionMessages {
                     warnings: findings.into_iter().collect(),
                     notices,
                 },
             );
-            let info = if claim.operation == "Rollback" {
-                ActivityEventInfo::StackRollback {
-                    old_stack: None,
-                    new_stack: Some(snapshot),
-                    result,
+            let previous = last
+                .filter(|_| successful)
+                .map(StackSpec::from_storage_value)
+                .transpose()?;
+            if let Some(mut git) = source.filter(|_| applied_git_commit.is_some())
+                && let Some(release) = snapshot.stack_release.as_mut()
+            {
+                if let Some(fields) = git.as_object_mut() {
+                    fields.remove("GitRepositoryUrl");
                 }
-            } else {
-                ActivityEventInfo::StackApplied {
-                    stack: Some(snapshot),
-                    result,
-                }
-            };
-            insert_stack_activity(
+                release["Source"] = git;
+            }
+            insert_snapshot_activity(
                 &mut tx,
-                claim.stack_id,
-                &claim.name,
+                self.protector.as_deref(),
                 claim.platform_id,
                 actor,
-                info,
-                if has_findings {
+                snapshot,
+                &claim.spec,
+                previous.as_ref(),
+                &claim.service_names,
+                if failed {
+                    ActivityStatus::Failure
+                } else if has_findings {
                     ActivityStatus::Warning
                 } else {
                     ActivityStatus::Success
                 },
+                |stack| apply_info(claim, stack, result),
             )
             .await?;
             webhooks::settle(&mut tx, claim, None).await?;
@@ -725,26 +736,17 @@ impl PostgresStackRepository {
                         notices: Vec::new(),
                     },
                 );
-                let info = if claim.operation == "Rollback" {
-                    ActivityEventInfo::StackRollback {
-                        old_stack: None,
-                        new_stack: Some(snapshot),
-                        result,
-                    }
-                } else {
-                    ActivityEventInfo::StackApplied {
-                        stack: Some(snapshot),
-                        result,
-                    }
-                };
-                insert_stack_activity(
+                insert_snapshot_activity(
                     &mut tx,
-                    claim.stack_id,
-                    &claim.name,
+                    self.protector.as_deref(),
                     claim.platform_id,
                     actor,
-                    info,
+                    snapshot,
+                    &claim.spec,
+                    None,
+                    &claim.service_names,
                     ActivityStatus::Failure,
+                    |stack| apply_info(claim, stack, result),
                 )
                 .await?;
             }
@@ -798,4 +800,23 @@ async fn mark_mixed_files(
     sqlx::query("UPDATE stacks SET mixedfiles=true WHERE id=$1 AND lastappliedfilesetid IS DISTINCT FROM $2")
         .bind(claim.stack_id).bind(claim.spec.common().file_set_id).execute(&mut **tx).await.map_err(storage)?;
     Ok(())
+}
+
+fn apply_info(
+    claim: &StackOperationClaim,
+    stack: StackActivitySnapshot,
+    result: StackResultActivitySnapshot,
+) -> ActivityEventInfo {
+    if claim.operation == "Rollback" {
+        ActivityEventInfo::StackRollback {
+            old_stack: None,
+            new_stack: Some(stack),
+            result,
+        }
+    } else {
+        ActivityEventInfo::StackApplied {
+            stack: Some(stack),
+            result,
+        }
+    }
 }

@@ -7449,6 +7449,17 @@
           "name": {
             "type": "string"
           },
+          "newHostFiles": {
+            "description": "Original Compose and environment files for a new Host project only.",
+            "items": {
+              "$ref": "#/components/schemas/NewHostFile",
+              "writeOnly": true
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "platformId": {
             "format": "uuid",
             "type": "string"
@@ -8022,6 +8033,10 @@
           "bindings": {
             "$ref": "#/components/schemas/ResourceCapabilitiesView"
           },
+          "canCreateHostStack": {
+            "description": "Global Stack permissions only. Check the selected Platform's file capability separately.",
+            "type": "boolean"
+          },
           "isAdministrator": {
             "type": "boolean"
           },
@@ -8038,6 +8053,7 @@
         "required": [
           "writableResourceTypes",
           "isAdministrator",
+          "canCreateHostStack",
           "alertRules",
           "bindings",
           "tags"
@@ -9562,6 +9578,7 @@
               "null"
             ]
           },
+          "previousSpec": {},
           "resourceBindings": {}
         },
         "type": "object"
@@ -12546,6 +12563,17 @@
               "null"
             ]
           },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PatchStackInput",
+                "description": "Apply this settings patch only after every requested file is confirmed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stackId": {
             "format": "uuid",
             "type": [
@@ -12566,6 +12594,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "composePath": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "containers": {
             "items": {
@@ -12592,6 +12626,10 @@
               "$ref": "#/components/schemas/HostFileView"
             },
             "type": "array"
+          },
+          "newProject": {
+            "description": "Inspect found a missing or empty project in an authorized writable directory.",
+            "type": "boolean"
           },
           "problem": {
             "type": [
@@ -12623,6 +12661,13 @@
             },
             "type": "array"
           },
+          "settingsError": {
+            "description": "Present only when files reached disk but the settings update failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "uncertain": {
             "items": {
               "type": "string"
@@ -12631,6 +12676,7 @@
           }
         },
         "required": [
+          "newProject",
           "project",
           "projects",
           "revision",
@@ -16468,6 +16514,22 @@
         ],
         "type": "object"
       },
+      "NewHostFile": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "type": "object"
+      },
       "NewRegistry": {
         "additionalProperties": false,
         "properties": {
@@ -18536,6 +18598,9 @@
           "canInspect": {
             "type": "boolean"
           },
+          "canManageHostStackFiles": {
+            "type": "boolean"
+          },
           "canManageNodeAgents": {
             "type": "boolean"
           },
@@ -18563,7 +18628,8 @@
           "canInspect",
           "canOpenTerminal",
           "canPull",
-          "canManageNodeAgents"
+          "canManageNodeAgents",
+          "canManageHostStackFiles"
         ],
         "type": "object"
       },
@@ -22420,6 +22486,8 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "previousSpec": {},
+              "spec": {},
               "warnings": {
                 "items": {
                   "type": "string"
@@ -22527,6 +22595,7 @@
               "reason": {
                 "type": "string"
               },
+              "spec": {},
               "warnings": {
                 "items": {
                   "type": "string"
@@ -27861,9 +27930,38 @@
           "Use",
           "ManageCredentials",
           "ManagePlatformSecurity",
-          "RevealPrivateEnvFiles"
+          "RevealPrivateEnvFiles",
+          "ManageHostStackFiles"
         ],
         "type": "string"
+      },
+      "StackActivityFilesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "activityId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platformId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "stackSource": {
+            "$ref": "#/components/schemas/StackSource"
+          }
+        },
+        "required": [
+          "stackSource",
+          "platformId",
+          "activityId"
+        ],
+        "type": "object"
       },
       "StackActivitySnapshot": {
         "properties": {
@@ -82074,6 +82172,139 @@
         ],
         "x-citadel-principal": "actor",
         "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/stacks/{stackId}/activities/files": {
+      "post": {
+        "operationId": "compareStackActivityFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "stackId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StackActivityFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StackReleaseFileView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Saved files with text for the selected path"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Read a historical Stack file or compare its recorded revisions",
+        "tags": [
+          "Stacks"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
         "x-citadel-setup-exempt": false
       }
     },

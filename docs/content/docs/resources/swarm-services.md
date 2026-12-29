@@ -105,8 +105,14 @@ periods to keep the progress connection active. Closing the progress sheet does
 not cancel a claimed operation; check the Service status and activity history
 before retrying after a connection failure.
 
+In **Activities**, open **Swarm Service Applied** to review the recorded
+configuration. When a previous configuration is available, choose **Changes**
+to see which sections changed. The **Config files** tab lists file metadata.
+Failed Apply events include the attempted configuration when available.
+
 The progress sheet lists advisory policy findings separately from the rollout
-result. Expand **Technical logs** to see the original messages.
+result. Expand **Technical logs** to see the original messages. The logs open
+automatically on failure when details are available.
 
 **Rollout in progress** means the manager accepted the operation. If a task
 fails later, check **Activities** for the reported cause. For a published port

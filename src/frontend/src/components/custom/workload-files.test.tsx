@@ -198,6 +198,50 @@ it('tracks rename, order and removal by revision without marking remaining files
   expect(button('compose.yml')).toHaveAttribute('aria-pressed', 'true');
 });
 
+it('opens only .env for a Git editor and keeps the selected tab when another attachment is edited', async () => {
+  const other = { ...env, path: 'app.env', revision: 'app' };
+  const change = vi.fn();
+  const view = (files: StackFileView[]) => (
+    <StackFiles git stackId="stack" saved={[other, env]} files={files} change={change} canWrite canWriteEnv canReveal />
+  );
+  const { apiClient, user, rerender, queryClient } = renderCitadel(view([]));
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ data: [{ ...env, content: 'TAG=one' }] })
+    .mockResolvedValueOnce({ data: [{ ...other, content: 'MODE=test' }] });
+  apiClient.api.getStackFiles = read;
+  rerender(view([other, env]));
+  expect(screen.getByRole('heading', { name: 'Private environment files' })).toBeVisible();
+  expect(await screen.findByDisplayValue('TAG=one')).toBeVisible();
+  expect(button('.env')).toHaveAttribute('aria-pressed', 'true');
+  expect(read).toHaveBeenCalledOnce();
+  expect(read.mock.calls[0][1]).toEqual({ revision: 'env', download: false });
+  expect(change).not.toHaveBeenCalled();
+  await user.click(button('app.env'));
+  fireEvent.change(await screen.findByDisplayValue('MODE=test'), { target: { value: 'MODE=prod' } });
+  rerender(view(change.mock.calls[0][0]));
+  expect(button('app.env')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByDisplayValue('MODE=prod')).toBeVisible();
+  await user.click(button('.env'));
+  expect(screen.getByDisplayValue('TAG=one')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(queryClient.getQueriesData({}))).not.toContain('TAG=one');
+});
+
+it('waits for a read-only Git user to open private text explicitly', async () => {
+  const view = (files: StackFileView[]) => (
+    <StackFiles git stackId="stack" files={files} change={vi.fn()} canWrite={false} canReveal />
+  );
+  const { user, rerender, apiClient } = renderCitadel(view([]));
+  const read = vi.fn().mockResolvedValue({ data: [{ ...env, content: 'TAG=one' }] });
+  apiClient.api.getStackFiles = read;
+  rerender(view([env]));
+  expect(read).not.toHaveBeenCalled();
+  await user.click(button('Open .env'));
+  expect(await screen.findByDisplayValue('TAG=one')).toBeVisible();
+  expect(read).toHaveBeenCalledOnce();
+});
+
 it('lists locked private filenames on Git Stacks without selecting or loading them', async () => {
   const { apiClient, user } = renderCitadel(
     <StackFiles git saved={[env]} stackId="stack" files={[env]} change={vi.fn()} canWrite={false} canReveal={false} />,

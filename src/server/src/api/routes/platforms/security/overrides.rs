@@ -19,15 +19,7 @@ pub(crate) async fn override_workloads(
     ApiPath(platform): ApiPath<Uuid>,
     headers: HeaderMap,
 ) -> HttpResult {
-    if !api_result(
-        state
-            .identity
-            .can_manage_platform_security(&actor, platform)
-            .await,
-        &headers,
-    )? {
-        return api_result(Err(ApiError::Forbidden), &headers);
-    }
+    require_security_management(&state, &actor, platform, &headers).await?;
     let (revision, rows) = api_result(
         state
             .security
@@ -66,15 +58,7 @@ async fn management_target(
     headers: &HeaderMap,
 ) -> HttpResult<WorkloadTarget> {
     let kind = workload_kind(kind, headers)?;
-    if !api_result(
-        state
-            .identity
-            .can_manage_platform_security(actor, platform)
-            .await,
-        headers,
-    )? {
-        return api_result(Err(ApiError::Forbidden), headers);
-    }
+    require_security_management(state, actor, platform, headers).await?;
     if !actor.is_administrator() {
         api_result(
             state

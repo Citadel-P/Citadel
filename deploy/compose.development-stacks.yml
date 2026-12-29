@@ -1,0 +1,9 @@
+# dev.sh includes this overlay only when the development root is writable.
+services:
+  core:
+    volumes:
+      - type: bind
+        source: "${CITADEL_DEV_STACK_DIR:?}"
+        target: /mnt/stack-roots/default
+        bind:
+          create_host_path: false

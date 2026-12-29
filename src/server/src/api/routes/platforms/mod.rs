@@ -3,7 +3,8 @@ use crate::api::error::runtime_error_response;
 use crate::api::mutation_notifications::affects_tag_usage;
 use crate::api::resources::capabilities::ResourceCapabilitiesView;
 use crate::api::resources::platforms::capabilities::{
-    container_capabilities, permission_for, platform_capabilities, resource_capabilities,
+    ALL_LEVELS, ALL_PLATFORM_SPECIFIC, container_capabilities, permission_for,
+    platform_capabilities, resource_capabilities,
 };
 use crate::api::resources::platforms::container_views::{
     ContainerRuntimeListView, ContainerRuntimeView, ContainerSummaryView,
@@ -84,15 +85,6 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use uuid::Uuid;
-
-const ALL_LEVELS: i32 =
-    PermissionLevel::Read as i32 | PermissionLevel::Write as i32 | PermissionLevel::Execute as i32;
-
-const ALL_PLATFORM_SPECIFIC: i32 = SpecificPermission::Logs as i32
-    | SpecificPermission::Inspect as i32
-    | SpecificPermission::Pull as i32
-    | SpecificPermission::Terminal as i32
-    | SpecificPermission::ManageNodeAgents as i32;
 
 const MAX_DOCKER_RESOURCE_ID_BYTES: usize = 256;
 

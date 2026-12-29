@@ -732,6 +732,38 @@ fn packagekit_bind_is_only_allowed_for_configured_rootless_core() {
 }
 
 #[test]
+fn packaged_stacks_allow_only_the_dedicated_rootful_bind() {
+    let mut config = resolved();
+    let bind =
+        json!({"type":"bind", "source":"/srv/citadel/stacks","target":"/mnt/stack-roots/default"});
+    config["services"]["server"]["volumes"]
+        .as_array_mut()
+        .unwrap()
+        .push(bind.clone());
+    super::profile::validate_resolved(&config).unwrap();
+    for (field, value) in [
+        ("source", json!("/srv")),
+        ("target", json!("/host")),
+        ("read_only", json!(true)),
+        ("type", json!("volume")),
+        ("bind", json!({"propagation":"shared"})),
+    ] {
+        let mut bad = config.clone();
+        bad["services"]["server"]["volumes"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()[field] = value;
+        assert!(super::profile::validate_resolved(&bad).is_err(), "{field}");
+    }
+    config["services"]["server"]["volumes"]
+        .as_array_mut()
+        .unwrap()
+        .push(bind);
+    assert!(super::profile::validate_resolved(&config).is_err());
+}
+
+#[test]
 fn automatic_state_bind_is_stable_across_snapshots_and_rejects_other_directories() {
     let mut config = resolved();
     config["services"]["server"]["environment"]["CITADEL_UPDATE_STATE_DIRECTORY"] =

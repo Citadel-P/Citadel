@@ -41,6 +41,24 @@ type ResourceItem = {
   type?: PlatformType;
 };
 
+const levels = [PermissionLevel.Read, PermissionLevel.Write, PermissionLevel.Execute];
+
+function capabilityOptions(
+  matrix: PermissionMatrixViewItem | undefined,
+  level: PermissionLevel | null,
+  type?: PlatformType,
+) {
+  if (!matrix || !level) return [];
+  return Object.entries(matrix.specificPermissions)
+    .filter(([permission, minLevel]) => {
+      if (levels.indexOf(minLevel) > levels.indexOf(level)) return false;
+      if (permission === SpecificPermission.ManageNodeAgents) return type === PlatformType.DockerSwarm;
+      if (permission === SpecificPermission.ManageHostStackFiles) return type === PlatformType.Docker;
+      return true;
+    })
+    .map(([value]) => ({ label: matrix.specificPermissionLabels?.[value] ?? value, value }));
+}
+
 export type OverrideResourceType =
   | ResourceType.Platform
   | ResourceType.Deployment
@@ -264,9 +282,9 @@ const ResourceLinkCell = ({
   const Icon = OVERRIDE_RESOURCE_CONFIG[resourceType].icon;
   const path = getResourceEditPath(resourceType, resourceId);
   return (
-    <TableCell>
+    <TableCell className="min-w-0">
       <Link to={path} className="table-link flex gap-2 items-center max-w-48 sm:max-w-72" title={resourceName}>
-        <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{resourceName}</span>
       </Link>
     </TableCell>
@@ -276,10 +294,10 @@ const ResourceLinkCell = ({
 const ResourceActionsCell = ({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) => (
   <TableCell className="w-px pr-6 text-right">
     <div className="flex items-center justify-end gap-1">
-      <Button variant="ghost" size="icon" aria-label="Edit override" onClick={onEdit}>
+      <Button type="button" variant="ghost" size="icon" aria-label="Edit override" onClick={onEdit}>
         <Pencil className="size-4 text-muted-foreground" />
       </Button>
-      <Button variant="ghost" size="icon" aria-label="Remove override" onClick={onDelete}>
+      <Button type="button" variant="ghost" size="icon" aria-label="Remove override" onClick={onDelete}>
         <Trash2 className="size-4 text-muted-foreground" />
       </Button>
     </div>
@@ -300,13 +318,13 @@ export const ResourceOverridesField = ({
   const canExpandAccess = hasCapability(LicenseCapability.CustomAccessControl);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dashboardPage, setDashboardPage] = useState(0);
-  const [dashboardSearch, setDashboardSearch] = useState('');
-  const searchDashboards = useCallback(
+  const [search, setSearch] = useState('');
+  const searchResources = useCallback(
     (value: string) => {
-      setDashboardSearch(value);
+      setSearch(value.trim());
       setDashboardPage(0);
     },
-    [setDashboardSearch, setDashboardPage],
+    [setSearch, setDashboardPage],
   );
   const [selectedType, setSelectedType] = useState<OverrideResourceType>(ResourceType.Platform);
   const [draftSelectionsByType, setDraftSelectionsByType] = useState<ResourceDraftSelections>(() =>
@@ -347,7 +365,7 @@ export const ResourceOverridesField = ({
     selectingDashboards
       ? {
           query: {
-            search: dashboardSearch,
+            search,
             limit: DASHBOARD_PAGE_SIZE + 1,
             offset: dashboardPage * DASHBOARD_PAGE_SIZE,
           },
@@ -361,11 +379,16 @@ export const ResourceOverridesField = ({
 
   const resources = useMemo<DisplayResourceItem[]>(
     () =>
-      selectedTypeConfig.readItems(selectedTypeRead.data?.data).map((resource) => ({
-        ...resource,
-        resourceType: effectiveSelectedType,
-      })),
-    [selectedTypeRead.data, effectiveSelectedType, selectedTypeConfig],
+      selectedTypeConfig
+        .readItems(selectedTypeRead.data?.data)
+        .filter(
+          (resource) =>
+            selectingDashboards ||
+            !search ||
+            rowName(resource.name, resource.id).toLowerCase().includes(search.toLowerCase()),
+        )
+        .map((resource) => ({ ...resource, resourceType: effectiveSelectedType })),
+    [selectedTypeRead.data, effectiveSelectedType, selectedTypeConfig, selectingDashboards, search],
   );
 
   const isResourcesLoading = selectedTypeRead.isLoading;
@@ -375,9 +398,13 @@ export const ResourceOverridesField = ({
   );
 
   const selectedByResourceKey = draftSelectionsByType[effectiveSelectedType];
+  const grantCount = Object.values(draftSelectionsByType).reduce(
+    (total, grants) => total + Object.keys(grants).length,
+    0,
+  );
 
   const openDialogWithDraft = (resourceType: OverrideResourceType) => {
-    searchDashboards('');
+    searchResources('');
     setSelectedType(resourceType);
     setDraftSelectionsByType(buildDraftSelections(entries));
     setDialogOpen(true);
@@ -416,6 +443,7 @@ export const ResourceOverridesField = ({
   return (
     <div className="space-y-3">
       <Button
+        type="button"
         variant="outline"
         className="w-full max-w-lg flex flex-row gap-2"
         disabled={!canExpandAccess}
@@ -473,25 +501,11 @@ export const ResourceOverridesField = ({
                 const resourceType = row.resourceType as OverrideResourceType;
                 const resourceName = rowName(row.resourceName, row.resourceId);
                 const matrix = permissionMatrix[resourceType];
-                const availableSpecific =
-                  row.permissionLevel && matrix
-                    ? Object.entries(matrix.specificPermissions)
-                        .filter(
-                          ([permission]) =>
-                            permission !== SpecificPermission.ManageNodeAgents ||
-                            (resourceType === ResourceType.Platform &&
-                              platforms?.find((platform) => platform.id === row.resourceId)?.type ===
-                                PlatformType.DockerSwarm),
-                        )
-                        .filter(([, minLevel]) => {
-                          const levels = [PermissionLevel.Read, PermissionLevel.Write, PermissionLevel.Execute];
-                          return (
-                            levels.indexOf(minLevel as PermissionLevel) <=
-                            levels.indexOf(row.permissionLevel as PermissionLevel)
-                          );
-                        })
-                        .map(([perm]) => perm)
-                    : [];
+                const platformType =
+                  resourceType === ResourceType.Platform
+                    ? platforms?.find((platform) => platform.id === row.resourceId)?.type
+                    : undefined;
+                const availableSpecific = capabilityOptions(matrix, row.permissionLevel, platformType);
                 return (
                   <TableRow key={getResourceRowKey(row.resourceType, row.resourceId)}>
                     <ResourceLinkCell
@@ -515,9 +529,9 @@ export const ResourceOverridesField = ({
                       {row.permissionLevel && availableSpecific.length > 0 ? (
                         <div className="w-full min-w-0 max-w-full">
                           <MultiSelect
-                            options={availableSpecific.map((sp) => ({ label: sp, value: sp }))}
+                            options={availableSpecific}
                             defaultValue={row.specificPermissions.filter((permission) =>
-                              availableSpecific.includes(permission),
+                              availableSpecific.some(({ value }) => value === permission),
                             )}
                             placeholder="Select capabilities"
                             onValueChange={() => {}}
@@ -551,46 +565,65 @@ export const ResourceOverridesField = ({
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent scrollBody className="sm:max-w-225">
+        <DialogContent scrollBody className="sm:max-w-208">
           <DialogHeader>
             <DialogTitle icon={CitadelIcons.Access}>Resource Overrides</DialogTitle>
-            <DialogDescription>Select resources and assign direct permissions for this user.</DialogDescription>
+            <DialogDescription>
+              Select <strong>None</strong> to keep only inherited access.
+            </DialogDescription>
           </DialogHeader>
 
-          <DialogBody className="flex flex-col gap-4">
-            <div className="w-full sm:w-72 sm:ml-auto space-y-1">
+          <DialogBody className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <SelectField
+                aria-label="Resource type"
+                className="sm:w-64"
                 value={effectiveSelectedType}
-                onChange={(next) => setSelectedType(next as OverrideResourceType)}
+                onChange={(next) => {
+                  searchResources('');
+                  setSelectedType(next as OverrideResourceType);
+                }}
                 options={resourceTypeOptions}
                 placeholder="Select resource type"
                 allLabel="Resource Type"
                 selectableLabel={false}
               />
+              <SearchField
+                key={effectiveSelectedType}
+                className="mb-0 min-w-0 flex-1"
+                onSearch={searchResources}
+                placeholder="Search by name…"
+              />
             </div>
 
-            {selectingDashboards && <SearchField onSearch={searchDashboards} placeholder="Search dashboards…" />}
-            <div className="overflow-auto flex-1 min-h-0 max-h-[55vh]">
-              <Table>
-                <TableHeader>
+            <div className="[&>[data-slot=table-container]]:max-h-[50dvh]">
+              <Table className="table-fixed max-md:block">
+                <TableHeader className="sticky top-0 z-10 bg-sidebar max-md:hidden">
                   <TableRow>
-                    <TableHead>Resource</TableHead>
-                    <TableHead className="w-32">Level</TableHead>
-                    <TableHead className="flex-1">Capabilities</TableHead>
+                    <TableHead className="w-[30%]">Resource</TableHead>
+                    <TableHead className="w-36">Access level</TableHead>
+                    <TableHead>Capabilities</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="max-md:block">
                   {resources.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={2} className="text-sm text-muted-foreground">
-                        {isResourcesLoading ? 'Loading resources...' : 'No resources found for this type.'}
+                    <TableRow className="max-md:block">
+                      <TableCell
+                        colSpan={3}
+                        className="text-center text-sm text-muted-foreground max-md:flex max-md:items-center max-md:justify-center">
+                        {isResourcesLoading
+                          ? 'Loading resources…'
+                          : selectedTypeRead.isError
+                            ? 'Could not load resources.'
+                            : search
+                              ? 'No matching resources.'
+                              : 'No resources found for this type.'}
                       </TableCell>
                     </TableRow>
                   ) : (
                     resources.map((resource) => {
                       const matrix = permissionMatrix[resource.resourceType];
                       if (!matrix) return null;
-                      const levels = [PermissionLevel.Read, PermissionLevel.Write, PermissionLevel.Execute];
                       const maxIndex = levels.indexOf(matrix.maximumLevel as PermissionLevel);
                       const currentState = selectedByResourceKey[resource.id];
                       const currentLevel = currentState?.permissionLevel ?? null;
@@ -599,27 +632,15 @@ export const ResourceOverridesField = ({
                       const availableLevels = levels.filter(
                         (_, i) => i <= maxIndex && (canExpandAccess || i <= currentLevelIndex),
                       );
-                      const availableSpecific = !currentLevel
-                        ? []
-                        : Object.entries(matrix.specificPermissions)
-                            .filter(
-                              ([permission]) =>
-                                permission !== SpecificPermission.ManageNodeAgents ||
-                                (resource.resourceType === ResourceType.Platform &&
-                                  resource.type === PlatformType.DockerSwarm),
-                            )
-                            .filter(
-                              ([, minLevel]) =>
-                                levels.indexOf(minLevel as PermissionLevel) <= levels.indexOf(currentLevel),
-                            )
-                            .map(([perm]) => perm)
-                            .filter(
-                              (permission) =>
-                                canExpandAccess || currentSpecific.includes(permission as SpecificPermission),
-                            );
+                      const availableSpecific = capabilityOptions(matrix, currentLevel, resource.type).filter(
+                        ({ value }) => canExpandAccess || currentSpecific.includes(value as SpecificPermission),
+                      );
 
+                      const showCapabilities = currentLevel && availableSpecific.length > 0;
                       return (
-                        <TableRow key={getResourceRowKey(resource.resourceType, resource.id)}>
+                        <TableRow
+                          key={getResourceRowKey(resource.resourceType, resource.id)}
+                          className="max-md:grid max-md:grid-cols-[minmax(0,1fr)_8.5rem] max-md:items-center max-md:py-1 max-md:[&>td]:h-auto">
                           <ResourceLinkCell
                             resourceType={resource.resourceType}
                             resourceId={resource.id}
@@ -627,15 +648,26 @@ export const ResourceOverridesField = ({
                           />
                           <TableCell>
                             <Select
-                              value={currentLevel ?? ''}
+                              value={currentLevel ?? 'NONE'}
                               disabled={!canExpandAccess && !currentLevel}
-                              onValueChange={(v) =>
-                                handleResourcePermissionChange(resource.id, v ? (v as PermissionLevel) : null, [])
-                              }>
-                              <SelectTrigger className="w-40">
-                                <SelectValue placeholder="Select level" />
+                              onValueChange={(v) => {
+                                const level = v === 'NONE' ? null : (v as PermissionLevel);
+                                const allowed = capabilityOptions(matrix, level, resource.type);
+                                handleResourcePermissionChange(
+                                  resource.id,
+                                  level,
+                                  currentSpecific.filter((permission) =>
+                                    allowed.some((option) => option.value === permission),
+                                  ),
+                                );
+                              }}>
+                              <SelectTrigger
+                                aria-label={`Access level for ${resource.name}`}
+                                className={currentLevel ? 'w-full' : 'w-full text-muted-foreground'}>
+                                <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
+                                <SelectItem value="NONE">None</SelectItem>
                                 {availableLevels.map((level) => (
                                   <SelectItem key={level} value={level}>
                                     {level}
@@ -644,12 +676,17 @@ export const ResourceOverridesField = ({
                               </SelectContent>
                             </Select>
                           </TableCell>
-                          <TableCell>
-                            {currentLevel && availableSpecific.length > 0 ? (
+                          <TableCell
+                            className={showCapabilities ? 'max-md:col-span-2 max-md:min-w-0' : 'max-md:hidden'}>
+                            {showCapabilities ? (
                               <MultiSelect
-                                options={availableSpecific.map((sp) => ({ label: sp, value: sp }))}
+                                aria-label={`Capabilities for ${resource.name}`}
+                                className="min-h-(--control-height) py-0.5 [&>div>div:first-child]:min-w-0 [&_[data-slot=badge]]:my-0.5 [&_[data-slot=badge]]:max-w-[calc(100%-0.5rem)]"
+                                minWidth="0px"
+                                hideClearAll
+                                options={availableSpecific}
                                 defaultValue={currentSpecific.filter((permission) =>
-                                  availableSpecific.includes(permission),
+                                  availableSpecific.some(({ value }) => value === permission),
                                 )}
                                 onValueChange={(v) =>
                                   handleResourcePermissionChange(resource.id, currentLevel, v as SpecificPermission[])
@@ -660,9 +697,9 @@ export const ResourceOverridesField = ({
                                 disabled={isResourcesLoading}
                               />
                             ) : (
-                              <p className="text-xs text-muted-foreground">
+                              <span className="text-xs text-muted-foreground">
                                 {currentLevel ? 'No capabilities' : <EmptyValue />}
-                              </p>
+                              </span>
                             )}
                           </TableCell>
                         </TableRow>
@@ -695,16 +732,20 @@ export const ResourceOverridesField = ({
             )}
           </DialogBody>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
+          <DialogFooter className="flex-row flex-wrap items-center justify-end">
+            <span className="mr-auto text-xs text-muted-foreground max-sm:basis-full" aria-live="polite">
+              {grantCount} {grantCount === 1 ? 'resource' : 'resources'} selected
+            </span>
+            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
               Cancel
             </Button>
             <Button
+              type="button"
               onClick={() => {
                 onChange(flattenDraftSelections(draftSelectionsByType));
                 setDialogOpen(false);
               }}>
-              Save
+              Apply to form
             </Button>
           </DialogFooter>
         </DialogContent>

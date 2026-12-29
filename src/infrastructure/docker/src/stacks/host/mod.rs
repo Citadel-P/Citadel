@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+mod create;
+#[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
 mod project;

@@ -332,6 +332,7 @@ impl From<citadel_stacks::StackDuplicateDraft> for StackDuplicateDraftView {
     fn from(value: citadel_stacks::StackDuplicateDraft) -> Self {
         Self {
             draft: CreateStackInput {
+                new_host_files: None,
                 name: value.draft.name,
                 platform_id: value.draft.platform_id,
                 description: value.draft.description,
@@ -589,6 +590,12 @@ pub struct HostFileView {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostFilesView {
+    /// Present only when files reached disk but the settings update failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings_error: Option<String>,
+    /// Inspect found a missing or empty project in an authorized writable directory.
+    pub new_project: bool,
+    pub compose_path: Option<String>,
     pub project: String,
     pub projects: Vec<String>,
     /// Only returned for Hint. Discovery runs on explicit request.

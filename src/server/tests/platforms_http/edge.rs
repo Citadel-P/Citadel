@@ -85,6 +85,13 @@ async fn edge_platform_creation_and_enrollment_endpoints_preserve_ui_contract_an
         result["instructions"]["environment"]["CITADEL_EDGE_ENROLLMENT_TOKEN"],
         result["token"]
     );
+    let instructions = &result["instructions"];
+    let command = instructions["dockerRunCommand"].as_str().unwrap();
+    assert!(command.contains(citadel_platforms::agent_setup::STACK_MOUNT));
+    assert_eq!(
+        instructions["environment"]["CITADEL_STACK_HOST_ROOTS"],
+        citadel_platforms::agent_setup::STACK_ROOTS
+    );
     let status = request(
         &app,
         Method::GET,

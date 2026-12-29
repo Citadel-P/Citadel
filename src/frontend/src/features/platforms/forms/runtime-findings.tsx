@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { TargetCell, targetPath } from '@/components/custom/common';
 import { DetailSection } from '@/components/custom/resource-detail';
-import { SecurityCheckSummary } from './security-check-summary';
+import { SecurityCheckButton, SecurityCheckSummary } from './security-check-summary';
 import { Timestamp } from '@/components/custom/timestamp';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { useMutate } from '@/lib/hooks';
@@ -148,17 +148,13 @@ export function RuntimeFindings({
       title="Policy findings"
       icon={ClipboardList}
       actions={
-        canCheck && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={pending}
-            onClick={() => request.mutate({ id: platformId })}>
-            <Play />
-            Run now
-          </Button>
-        )
+        <SecurityCheckButton
+          canCheck={canCheck}
+          title="Run now"
+          icon={<Play />}
+          disabled={pending}
+          onClick={() => request.mutate({ id: platformId })}
+        />
       }>
       <SecurityCheckSummary
         tone={clean ? 'success' : attention ? 'warning' : pending && online ? 'info' : 'unknown'}

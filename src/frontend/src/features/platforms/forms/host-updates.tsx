@@ -5,7 +5,7 @@ import { useDockerDaemonGroup } from '@/features/platforms/hooks/useDockerDaemon
 import { DetailSection } from '@/components/custom/resource-detail';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { SegmentedControl } from '@/components/ui/segmented-control';
-import { SecurityCheckSummary } from './security-check-summary';
+import { SecurityCheckButton, SecurityCheckSummary } from './security-check-summary';
 import { SearchField } from '@/components/custom/search-field';
 import { ArrowUpRight, ChevronDown, CircleHelp, Package, PackageSearch, RefreshCw, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
@@ -121,16 +121,13 @@ export function HostUpdatesSection({
       title="Host updates"
       icon={PackageSearch}
       actions={
-        canCheck && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={checking || platform.status !== 'Online'}
-            onClick={() => refresh.mutate({ id: platform.id })}>
-            <RefreshCw className={checking ? 'motion-safe:animate-spin' : undefined} />
-            {checking ? 'Checking…' : 'Check again'}
-          </Button>
-        )
+        <SecurityCheckButton
+          canCheck={canCheck}
+          title={checking ? 'Checking…' : 'Check again'}
+          icon={<RefreshCw className={checking ? 'motion-safe:animate-spin' : undefined} />}
+          disabled={checking || platform.status !== 'Online'}
+          onClick={() => refresh.mutate({ id: platform.id })}
+        />
       }>
       {swarm ? (
         <ClusterUpdates platform={platform} query={updates.cluster} coverage={updates.coverage} />

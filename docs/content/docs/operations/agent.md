@@ -177,6 +177,8 @@ docker run -d \
   -p 9000:9000 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /:/host:ro \
+  -v /srv/citadel/stacks:/mnt/stack-roots/default:rw \
+  -e 'CITADEL_STACK_HOST_ROOTS=[{"id":"default","hostPath":"/srv/citadel/stacks","executorPath":"/mnt/stack-roots/default","access":"readWrite"}]' \
   -e CITADEL_CORE_PUBLIC_KEY="..." \
   -e CITADEL_AGENT_ID="<generated-agent-id>" \
   AGENT_IMAGE
@@ -226,12 +228,18 @@ services:
     ports:
       - "9000:9000"
     environment:
+      CITADEL_STACK_HOST_ROOTS: '[{"id":"default","hostPath":"/srv/citadel/stacks","executorPath":"/mnt/stack-roots/default","access":"readWrite"}]'
       CITADEL_CORE_PUBLIC_KEY: "..."
       CITADEL_AGENT_ID: "<generated-agent-id>"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /:/host:ro
+      - /srv/citadel/stacks:/mnt/stack-roots/default:rw
 ```
+
+The dedicated writable bind enables [Host files](/resources/stacks/host-files)
+on Linux Standalone. Use a trusted directory. Omit that bind and its
+`CITADEL_STACK_HOST_ROOTS` setting if you do not need file management.
 
 The read-only `/host` bind lets the Agent report the capacity of the filesystem
 containing Docker's configured data root. It exposes host paths to the trusted

@@ -25,7 +25,7 @@ vi.mock('@/lib/hooks', async (original) => ({
     logs: [],
     policyFindings: [],
     warnings: [],
-    elapsedLabel: '1',
+    elapsedMs: 1000,
   }),
 }));
 vi.mock('@/lib/monaco', () => ({ MonacoDiff: () => null, MonacoEditor: () => null }));

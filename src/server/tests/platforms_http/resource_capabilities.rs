@@ -4,6 +4,43 @@ use citadel_server::realtime_groups::{Group, GroupReadPort};
 
 #[tokio::test]
 #[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
+async fn host_stack_files_capability_follows_platform_override_in_list_and_detail() {
+    let f = fixture().await;
+    let bit = citadel_primitives::SpecificPermission::ManageHostStackFiles as i32;
+    for (specific, allowed) in [(0, false), (bit, true)] {
+        let actor = super::lookup::subject(&f).await;
+        super::lookup::grant(
+            &f,
+            actor.actor_id.value(),
+            ResourceType::Platform,
+            f.platform_id,
+            specific,
+        )
+        .await;
+        let list = json_body(send(&f, "/api/v1/platforms", Some(actor.clone())).await).await;
+        let detail = json_body(
+            send(
+                &f,
+                &format!("/api/v1/platforms/{}", f.platform_id),
+                Some(actor),
+            )
+            .await,
+        )
+        .await;
+        let capabilities = &detail["capabilities"];
+        assert_eq!(capabilities["canRead"], true);
+        assert_eq!(capabilities["canWrite"], false);
+        assert_eq!(capabilities["canManageHostStackFiles"], allowed);
+        assert_eq!(list["platforms"][0]["id"], json!(f.platform_id));
+        assert_eq!(&list["platforms"][0]["capabilities"], capabilities);
+    }
+    f.docker_server.abort();
+    f.pool.close().await;
+    std::fs::remove_file(&f.docker_socket).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_PLATFORM_DATABASE_URL"]
 async fn docker_realtime_rows_preserve_platform_capabilities() {
     let f = fixture().await;
     let actor = super::lookup::subject(&f).await;

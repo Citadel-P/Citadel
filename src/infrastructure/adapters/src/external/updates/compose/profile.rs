@@ -1,6 +1,9 @@
 //! Supported Docker Compose installation layout, independent of installer text.
 //! This is an adapter policy, not the shared update protocol or a Compose schema.
-use super::super::layout::{PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, rootless_packagekit};
+use super::super::layout::{
+    PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, STACKS_SOURCE, STACKS_TARGET, packaged_stacks,
+    rootless_packagekit,
+};
 use super::resolution::unsupported;
 use citadel_updates::UpdateError;
 use serde_json::Value;
@@ -217,6 +220,9 @@ pub(super) fn validate_resolved(config: &Value) -> Result<(), UpdateError> {
             return Err(invalid());
         }
         core_mounts.push(("bind", source, super::super::AUTOMATIC_STATE_MOUNT, true));
+    }
+    if packaged_stacks(config, rootless) {
+        core_mounts.push(("bind", STACKS_SOURCE, STACKS_TARGET, false));
     }
     if rootless_packagekit(config, rootless) {
         core_mounts.push(("bind", PACKAGEKIT_SOURCE, PACKAGEKIT_TARGET, true));

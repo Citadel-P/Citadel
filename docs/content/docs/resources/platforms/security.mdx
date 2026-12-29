@@ -7,7 +7,7 @@ Open **Platforms**, select a Platform, and choose **Security**. Its policy appli
 
 The shield lists active rules by group and shows CPU and memory limits per container. A lock marks a mandatory rule. **Override Off** keeps a disabled rule visible without counting it as active. Hover over a rule or focus it with the keyboard to read its description when available. If you have Platform read access, **View platform security** opens the full policy.
 
-Platform readers can expand **Host access** and **Container privileges** to inspect each rule. Readers without policy management access see the saved mode, baseline, rules and resource limits as read-only values. Administrators can change the Platform policy. With Team custom access control, you can delegate management to someone with Platform Write and **Manage Platform security**.
+Platform readers can expand **Host access** and **Container privileges** to inspect each rule. Readers without policy management access see the saved mode, baseline, rules and resource limits as read-only values. Administrators can change the policy and start manual checks. With Team custom access control, you can delegate these actions to a user with Platform Write and **Manage Platform security**. Without this access, **Run now** and **Check again** are disabled. Scheduled checks continue automatically.
 
 See how to [verify Agent connections and introduce workload policies](/use-cases/secure-docker-environment) across two remote hosts.
 
@@ -58,7 +58,7 @@ To see what changed, open **Platform Protections Changed** in the Platform’s *
 
 In **Evaluate** and **Enforced**, Core schedules each deployed managed workload for another check 15 minutes after its last complete check. Both modes inspect Docker settings read-only. Running containers keep running and stopped containers stay stopped.
 
-Under **Policy findings**, **Next run** shows the next deadline. With Platform Write access, select **Run now** to queue an earlier check. A queued or running request uses the same worker as scheduled checks. An offline Platform waits for reconnection. **Disabled** pauses configurable checks and retains earlier evidence.
+Under **Policy findings**, **Next run** shows the next deadline. With permission to manage Platform security, select **Run now** to queue an earlier check. A queued or running request uses the same worker as scheduled checks. An offline Platform waits for reconnection. **Disabled** pauses configurable checks and retains earlier evidence.
 
 While checks are disabled, the **Security** tab hides its workload count and the **Policy findings** section. Host updates and their security badge remain visible. Stack and Deployment pages hide earlier policy warnings in the workload header. You can still review the original findings in **Activities**. Deployment failures remain visible.
 
@@ -190,7 +190,7 @@ Expand the update total to inspect packages. When the list includes security upd
 
 Citadel lists up to 100 packages, with security updates first. Both counts cover the full result, even when you filter the list. On Swarm, the first three nodes appear with security updates prioritized. Choose **Show all** to see the remaining nodes. Expand a node to see its packages. Only reachable nodes with fresh results count as checked. A node with a current positive security count shows it beside its update total.
 
-Opening the page reads the saved result. **Check again** requests a metadata refresh and requires Platform Write. Citadel normally refreshes metadata every six hours. **Last known** can appear after six hours, a failed check or a lost connection. The card keeps the previous result visible.
+Opening the page reads the saved result. Users who can manage Platform security can select **Check again** to refresh package metadata. Citadel normally refreshes metadata every six hours. **Last known** can appear after six hours, a failed check or a lost connection. The card keeps the previous result visible.
 
 Choose the setup guide for the Docker host that runs Core or the Agent. Use [rootless Docker](/operations/host-package-updates-rootless) when **Host & daemon → Rootless daemon** says **Reported**. For rootful Docker or to check which setup you have, see [Set up host update monitoring](/operations/host-package-updates). Both guides use a filtered D-Bus socket.
 

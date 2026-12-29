@@ -11,7 +11,7 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Root {
+pub(super) struct Root {
     id: String,
     host_path: String,
     executor_path: Option<PathBuf>,
@@ -24,7 +24,7 @@ pub(super) fn denied() -> StackError {
 fn stale() -> StackError {
     StackError::Conflict("A host file changed. Compare with disk before saving again.".into())
 }
-fn roots() -> Result<Vec<Root>, StackError> {
+pub(super) fn roots() -> Result<Vec<Root>, StackError> {
     let roots: Vec<Root> = serde_json::from_str(
         &std::env::var("CITADEL_STACK_HOST_ROOTS").unwrap_or_else(|_| "[]".into()),
     )
@@ -39,7 +39,7 @@ fn roots() -> Result<Vec<Root>, StackError> {
     }
     Ok(roots)
 }
-fn directory(p: &Path) -> Result<File, StackError> {
+pub(super) fn directory(p: &Path) -> Result<File, StackError> {
     openat2(
         CWD,
         p,
@@ -50,7 +50,7 @@ fn directory(p: &Path) -> Result<File, StackError> {
     .map(File::from)
     .map_err(|_| denied())
 }
-fn physical(path: &str) -> Result<PathBuf, StackError> {
+pub(super) fn physical(path: &str) -> Result<PathBuf, StackError> {
     let name = path
         .strip_prefix('/')
         .filter(|v| valid_selector(v))
@@ -107,7 +107,7 @@ fn physical(path: &str) -> Result<PathBuf, StackError> {
         Ok(PathBuf::from(path))
     }
 }
-fn identity(dir: &File) -> Result<String, StackError> {
+pub(super) fn identity(dir: &File) -> Result<String, StackError> {
     let s = dir.metadata().map_err(|_| denied())?;
     Ok(format!("{}:{}", s.dev(), s.ino()))
 }
@@ -119,7 +119,7 @@ pub(super) fn beneath(dir: &File, name: &str, flags: OFlags) -> std::io::Result<
     open_confined(dir, name, flags)
 }
 
-fn open_confined(dir: &File, name: &str, flags: OFlags) -> std::io::Result<File> {
+pub(super) fn open_confined(dir: &File, name: &str, flags: OFlags) -> std::io::Result<File> {
     openat2(
         dir,
         name,
@@ -133,6 +133,87 @@ fn open_confined(dir: &File, name: &str, flags: OFlags) -> std::io::Result<File>
     .map(File::from)
     .map_err(Into::into)
 }
+// Root boundaries apply to the executor, even for paths typed directly or
+// suggested by a container label. Never resolve a project through a nested mount.
+pub(super) fn root_for<'a>(roots: &'a [Root], path: &str) -> Result<&'a Root, StackError> {
+    let path = Path::new(path);
+    let root = roots
+        .iter()
+        .find(|r| path.starts_with(&r.host_path))
+        .ok_or(StackError::Forbidden)?;
+    if roots.iter().any(|r| {
+        !std::ptr::eq(r, root)
+            && (r.id == root.id
+                || Path::new(&r.host_path).starts_with(&root.host_path)
+                || Path::new(&root.host_path).starts_with(&r.host_path))
+    }) {
+        return Err(StackError::Conflict(
+            "Configure distinct, non-overlapping Host directories.".into(),
+        ));
+    }
+    physical(&root.host_path)?;
+    Ok(root)
+}
+
+impl Root {
+    pub(super) fn contains_child(&self, path: &str) -> bool {
+        Path::new(path) != Path::new(&self.host_path)
+    }
+    pub(super) fn open(&self, path: &str, write: bool) -> Result<File, StackError> {
+        let base = physical(&self.host_path)?;
+        let mut dir = directory(&base)?;
+        if write {
+            if self.access.as_deref() != Some("readWrite") {
+                return Err(StackError::Forbidden);
+            }
+            let mapped = self
+                .executor_path
+                .as_deref()
+                .unwrap_or(Path::new(&self.host_path));
+            if (base.starts_with("/host") && self.executor_path.is_none())
+                || !mapped.is_absolute()
+                || mapped.starts_with("/host")
+                || mapped
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err(denied());
+            }
+            let dest = directory(mapped)?;
+            if identity(&dest)? != identity(&dir)? {
+                return Err(denied());
+            }
+            dir = dest;
+        }
+        let relative = Path::new(path)
+            .strip_prefix(&self.host_path)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(denied)?;
+        if relative.is_empty() {
+            return Ok(dir);
+        }
+        let selected =
+            beneath(&dir, relative, OFlags::DIRECTORY | OFlags::RDONLY).map_err(|_| denied())?;
+        if write && identity(&selected)? != identity(&directory(&physical(path)?)?)? {
+            return Err(denied());
+        }
+        Ok(selected)
+    }
+}
+
+pub(super) fn writable(dir: &File) -> bool {
+    use rustix::fs::{Access, AtFlags, StatVfsMountFlags, accessat, fstatvfs};
+    fstatvfs(dir).is_ok_and(|s| !s.f_flag.contains(StatVfsMountFlags::RDONLY))
+        && accessat(
+            dir,
+            ".",
+            Access::WRITE_OK | Access::EXEC_OK,
+            AtFlags::EACCESS,
+        )
+        .is_ok()
+}
+
 pub(crate) struct Project {
     pub dir: File,
     pub target: String,
@@ -140,9 +221,25 @@ pub(crate) struct Project {
 }
 impl Project {
     pub fn open(host: &HostSelection, daemon: &str) -> Result<Self, StackError> {
+        Self::open_scoped(host, daemon, false, &roots()?)
+    }
+    pub(super) fn open_scoped(
+        host: &HostSelection,
+        daemon: &str,
+        restricted: bool,
+        roots: &[Root],
+    ) -> Result<Self, StackError> {
         host.validate()?;
         let base = physical(&host.directory)?;
-        let mut dir = directory(&base)?;
+        let root = match root_for(roots, &host.directory) {
+            Ok(root) => Some(root),
+            Err(StackError::Forbidden) if !restricted => None,
+            Err(error) => return Err(error),
+        };
+        let mut dir = match root {
+            Some(root) => root.open(&host.directory, false)?,
+            None => directory(&base)?,
+        };
         if !host.base().is_empty() {
             beneath(&dir, host.base(), OFlags::PATH | OFlags::DIRECTORY).map_err(|_| {
                 StackError::Validation(
@@ -155,47 +252,23 @@ impl Project {
         if !host.target.is_empty() && host.target != target {
             return Err(stale());
         }
-        let mut writable = false;
-        for root in roots()? {
-            let Ok(relative) = Path::new(&host.directory).strip_prefix(&root.host_path) else {
-                continue;
-            };
-            if root.access.as_deref() != Some("readWrite") {
-                continue;
-            }
-
-            let mapped = root
-                .executor_path
-                .as_deref()
-                .unwrap_or(Path::new(&root.host_path));
-            if (base.starts_with("/host") && root.executor_path.is_none())
-                || !mapped.is_absolute()
-                || mapped.starts_with("/host")
-                || mapped
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
-            {
-                return Err(denied());
-            }
-            if self::identity(&directory(mapped)?)?
-                != self::identity(&directory(&physical(&root.host_path)?)?)?
-            {
-                return Err(denied());
-            }
-            let dest = directory(&mapped.join(relative))?;
+        // A missing writable bind must not prevent reading a verified source.
+        // Never use the read handle to replace files, even on a native executor.
+        let mut can_write = false;
+        if let Some(root) = root
+            && root.access.as_deref() == Some("readWrite")
+            && let Ok(dest) = root.open(&host.directory, true)
+        {
             if self::identity(&dest)? != identity {
                 return Err(denied());
             }
-            writable = !rustix::fs::fstatvfs(&dest)
-                .map_err(|_| denied())?
-                .f_flag
-                .contains(rustix::fs::StatVfsMountFlags::RDONLY);
+            can_write = writable(&dest);
             dir = dest;
         }
         Ok(Self {
             dir,
             target,
-            writable,
+            writable: can_write,
         })
     }
     pub fn entry(&self, path: &str, role: &str, required: bool) -> Result<HostFile, StackError> {
@@ -335,9 +408,30 @@ pub(super) fn discovery_configured() -> bool {
     roots().is_ok_and(|roots| !roots.is_empty())
 }
 
+pub(super) const COMPOSE_NAMES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.yml",
+];
+
+pub(super) fn accessible_hint(roots: &[Root], path: &str) -> bool {
+    let Some((path, file)) = path.rsplit_once('/') else {
+        return false;
+    };
+    physical(path)
+        .and_then(|_| root_for(roots, path)?.open(path, false))
+        .is_ok_and(|dir| {
+            beneath(&dir, file, OFlags::PATH)
+                .is_ok_and(|f| f.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1))
+        })
+}
+
 pub(super) fn discover() -> Result<HostSnapshot, StackError> {
     let mut projects = Vec::new();
-    for root in roots()? {
+    let roots = roots()?;
+    for root in &roots {
+        root_for(&roots, &root.host_path)?;
         let dir = directory(&physical(&root.host_path)?)?;
         for entry in rustix::fs::Dir::read_from(&dir)
             .map_err(|_| denied())?
@@ -352,16 +446,16 @@ pub(super) fn discover() -> Result<HostSnapshot, StackError> {
             else {
                 continue;
             };
-            for file in [
-                "compose.yaml",
-                "compose.yml",
-                "docker-compose.yaml",
-                "docker-compose.yml",
+            let project = format!("{}/{name}", root.host_path);
+            if physical(&project).is_err() {
+                continue;
+            }
+            for file in COMPOSE_NAMES.into_iter().chain([
                 "compose.override.yaml",
                 "compose.override.yml",
                 "docker-compose.override.yml",
                 "docker-compose.override.yaml",
-            ] {
+            ]) {
                 if projects.len() >= 100 {
                     break;
                 }
