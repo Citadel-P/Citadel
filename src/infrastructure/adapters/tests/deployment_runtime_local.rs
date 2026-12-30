@@ -92,6 +92,7 @@ async fn fixture() -> Fixture {
             networks: None,
             command: Some(vec!["sleep".to_owned(), "30".to_owned()]),
             config_files: None,
+            sops: None,
             environment_import: Vec::new(),
             environment_variables: None,
         },

@@ -47,7 +47,7 @@ export type BindingTableRow =
       status: 'Saved' | 'Unassigned';
     };
 
-// A file binding uses its Stack's versioned save and never participates
+// A file binding uses the workload's versioned save and never participates
 // in variable overrides or bulk deletion.
 export type EncryptedFileBinding = {
   id: string;

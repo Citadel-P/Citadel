@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+citadel-bindings = { path = "../bindings" }
 citadel-primitives = { path = "../primitives" }
 citadel-tags = { path = "../tags" }
 citadel-activities = { path = "../activities" }

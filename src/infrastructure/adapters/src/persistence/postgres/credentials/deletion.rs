@@ -36,19 +36,13 @@ impl PostgresCredentialRepository {
                     .ok_or(Error::NotFound)?;
             // Association writers hold FOR SHARE on this credential. Check
             // after taking the write lock so a concurrent attach cannot race us.
-            if sops && sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (
-                SELECT FROM stacks s JOIN stackreleases r ON r.stackid=s.id
-                WHERE (r.id=s.currentstackreleaseid OR r.status='Applying' OR s.controlstate='Processing')
-                    AND r.spec #>> '{Sops,CredentialId}'=$1::uuid::text
-            )",
-            )
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)? {
+            if sops
+                && super::sops_in_use(&mut tx, Some(id))
+                    .await
+                    .map_err(storage)?
+            {
                 return Err(Error::Conflict(
-                    "Disconnect this credential from its Stacks before deleting it.".into(),
+                    "Disconnect this credential from all workloads before deleting it.".into(),
                 ));
             }
             sqlx::query("DELETE FROM credentials WHERE id=$1")

@@ -21,6 +21,7 @@ mod workload;
 pub use repository::PostgresBindingRepository;
 
 pub mod secret_resolver;
+pub(super) mod sops;
 
 pub(crate) mod access;
 pub(crate) mod files;

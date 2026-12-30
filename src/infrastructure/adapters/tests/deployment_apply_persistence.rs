@@ -1207,6 +1207,7 @@ fn create_input(platform_id: Uuid, prefix: &str) -> CreateDeployment {
             networks: None,
             command: None,
             config_files: None,
+            sops: None,
             environment_import: Vec::new(),
             environment_variables: None,
         },

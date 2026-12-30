@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,11 +10,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { isSopsDotenv } from '@/lib/compose-files';
 import { containsCredential } from '@/lib/form-drafts';
 import { AlertMessage } from './alert-message';
 
-async function readAssignments(file: File) {
-  if (file.size > 256 * 1024) throw new Error('Choose a file up to 256 KiB.');
+async function readAssignments(file: File, supportsSops: boolean) {
+  const limit = supportsSops ? 512 : 256;
+  if (file.size > limit * 1024) throw new Error(`Choose a file up to ${limit} KiB.`);
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
@@ -22,6 +24,8 @@ async function readAssignments(file: File) {
     throw new Error('Could not read the file. Choose a UTF-8 text file.');
   }
   if (text.includes('\0')) throw new Error('Choose a UTF-8 text file.');
+  if (isSopsDotenv(text)) return { encrypted: true as const, path: file.name, content: text };
+  if (file.size > 256 * 1024) throw new Error('Choose a file up to 256 KiB.');
   const lines = text.split(/\r\n?|\n/);
   const keys = new Set<string>();
   for (const [index, line] of lines.entries()) {
@@ -34,28 +38,48 @@ async function readAssignments(file: File) {
   }
   if (!keys.size) throw new Error('The file has no assignments.');
   const flagged = lines.flatMap((line, index) => (containsCredential(line) ? [index + 1] : []));
-  return { lines, flagged, count: keys.size, name: file.name };
+  return { encrypted: false as const, lines, flagged, count: keys.size, name: file.name };
 }
 
-export function LoadEnvironmentFile({ value, onLoad }: { value: string[]; onLoad: (lines: string[]) => void }) {
+type Assignments = Awaited<ReturnType<typeof readAssignments>>;
+
+export function LoadEnvironmentFile({
+  value,
+  onLoad,
+  onEncrypted,
+  encryptedOnly = false,
+}: {
+  value: string[];
+  onLoad: (lines: string[]) => void;
+  onEncrypted?: (file: { path: string; content: string }) => void;
+  encryptedOnly?: boolean;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
-  const [replacement, setReplacement] = useState<Awaited<ReturnType<typeof readAssignments>>>();
+  const [replacement, setReplacement] = useState<Extract<Assignments, { encrypted: false }>>();
   const hasEntries = value.some((line) => line.trim());
-  const occupied = useRef(hasEntries);
-  useEffect(() => {
-    occupied.current = hasEntries;
-  }, [hasEntries]);
+  // File reads may finish after a draft edit or a permission change.
+  const latest = useRef({ hasEntries, onLoad, onEncrypted });
+  useLayoutEffect(() => {
+    latest.current = { hasEntries, onLoad, onEncrypted };
+  }, [hasEntries, onLoad, onEncrypted]);
 
   async function load(file: File) {
     setError('');
     setReading(true);
     try {
-      const contents = await readAssignments(file);
+      const contents = await readAssignments(file, !!onEncrypted);
       if (!input.current) return;
-      if (occupied.current || contents.flagged.length) setReplacement(contents);
-      else onLoad(contents.lines);
+      if (contents.encrypted) {
+        if (!onEncrypted || !latest.current.onEncrypted)
+          throw new Error('You can’t load SOPS files here. Encrypted entries cannot be imported as plain variables.');
+        latest.current.onEncrypted({ path: contents.path, content: contents.content });
+        return;
+      }
+      if (encryptedOnly) throw new Error('Choose a SOPS-encrypted .env file.');
+      if (latest.current.hasEntries || contents.flagged.length) setReplacement(contents);
+      else latest.current.onLoad(contents.lines);
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -75,7 +99,7 @@ export function LoadEnvironmentFile({ value, onLoad }: { value: string[]; onLoad
         ref={input}
         hidden
         type="file"
-        aria-label="Upload environment file"
+        aria-label={encryptedOnly ? 'Upload encrypted replacement' : 'Upload environment file'}
         disabled={reading}
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -84,7 +108,7 @@ export function LoadEnvironmentFile({ value, onLoad }: { value: string[]; onLoad
         }}
       />
       <Button type="button" variant="outline" size="sm" disabled={reading} onClick={() => input.current?.click()}>
-        <Upload /> Load .env
+        <Upload /> {encryptedOnly ? 'Replace encrypted file' : 'Load .env'}
       </Button>
       <Dialog
         open={!!replacement}

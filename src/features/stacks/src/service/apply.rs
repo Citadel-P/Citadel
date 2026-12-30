@@ -399,7 +399,7 @@ pub(super) async fn execute_apply(
     source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
     store: Arc<dyn StackRepository>,
     bindings: Arc<dyn StackBindingResolverPort>,
-    sops: Option<Arc<dyn crate::sops::SopsResolver>>,
+    sops: Option<Arc<dyn citadel_bindings::sops::SopsResolver>>,
     build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
     notifier: Arc<dyn StackChangeNotifier>,
     alerts: Option<Arc<dyn AlertEventSink>>,
@@ -711,8 +711,11 @@ pub(super) async fn execute_apply(
     if let Err(error) = bindings.verify(claim.stack_id, &resolved.evidence).await {
         return fail_before_runtime(&claim, &error.to_string()).await;
     }
-    if let (Some((credential, scope, revision)), Some(resolver)) = (protected, sops.as_ref())
-        && let Err(error) = resolver.verify(None, credential, &scope, revision).await
+    if let (Some(evidence), Some(resolver)) = (protected, sops.as_ref())
+        && let Err(error) = evidence
+            .verify(resolver.as_ref())
+            .await
+            .map_err(StackError::from_sops)
     {
         return fail_before_runtime(&claim, &error.to_string()).await;
     }

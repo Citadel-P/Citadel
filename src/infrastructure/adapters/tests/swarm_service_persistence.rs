@@ -34,6 +34,125 @@ async fn operation_activity(
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn swarm_sops_requires_binding_write_and_excludes_uploads_from_lists_copies_and_activity() {
+    use citadel_swarm_services::{ServiceOperationRequest, SwarmServiceError, SwarmServiceSops};
+
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let store = PostgresSwarmServiceRepository::new(pool.clone());
+    let system = ActorId::new(SYSTEM_ACTOR_ID);
+    let editor = ActorId::new(Uuid::now_v7());
+    let suffix = Uuid::now_v7().simple().to_string();
+    let (platform, registry) = swarm_service::platform_and_registry(&pool, &suffix).await;
+    let service = store
+        .create(
+            system,
+            true,
+            &CreateSwarmService {
+                name: format!("sops-{suffix}"),
+                platform_id: platform,
+                description: None,
+                spec: spec(registry, 1),
+                tag_ids: vec![],
+                duplicate_source: None,
+            },
+        )
+        .await
+        .unwrap();
+    let id = service.id;
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(editor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(gen_random_uuid(),$1,1,$2,0,0),(gen_random_uuid(),$1,2,$3,20,0),(gen_random_uuid(),$1,1,$4,3,0)")
+        .bind(editor.value()).bind(platform).bind(id).bind(registry).execute(&pool).await.unwrap();
+    let mut update = UpdateSwarmService {
+        spec: service.spec.clone(),
+        row_version: service.row_version,
+    };
+    update.spec.sops = Some(SwarmServiceSops {
+        path: "demo.enc.env".into(),
+        revision: "v1".into(),
+        credential_id: None,
+        material_revision: None,
+        content: None,
+        sealed: "sealed-fixture".into(),
+    });
+    for administrator in [false, true] {
+        assert!(matches!(
+            store.update(editor, administrator, id, &update).await,
+            Err(SwarmServiceError::Forbidden)
+        ));
+    }
+    sqlx::query(
+        "UPDATE resourceaccesses SET specificpermissions=$3 WHERE actorid=$1 AND resourceid=$2",
+    )
+    .bind(editor.value())
+    .bind(id)
+    .bind(citadel_primitives::SpecificPermission::ResourceBindings as i32)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let saved = store.update(editor, false, id, &update).await.unwrap();
+    assert_eq!(saved.spec.sops, update.spec.sops);
+    assert!(matches!(
+        store.update(editor, false, id, &update).await,
+        Err(SwarmServiceError::Conflict(_))
+    ));
+    for limit in [None, Some(1)] {
+        let filter = SwarmServiceFilter {
+            platform_id: Some(platform),
+            limit,
+            ..Default::default()
+        };
+        let items = store.list_authorized(editor, false, &filter).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].spec.needs_sops_credential());
+        assert!(items[0].spec.sops.as_ref().unwrap().sealed.is_empty());
+    }
+    let apply = ServiceOperationRequest {
+        id,
+        kind: ServiceOperationKind::Apply,
+        replicas: None,
+        expected_version: None,
+    };
+    assert!(
+        matches!(store.claim_operation(system, true, apply).await, Err(SwarmServiceError::Validation(message)) if message.contains("Bindings"))
+    );
+    let copy = store.duplicate_draft(system, true, id).await.unwrap();
+    assert!(copy.spec.sops.is_none());
+    assert!(!copy.warnings.is_empty());
+    store
+        .update(
+            editor,
+            false,
+            id,
+            &UpdateSwarmService {
+                spec: service.spec.clone(),
+                row_version: saved.row_version,
+            },
+        )
+        .await
+        .unwrap();
+    let events: Vec<String> =
+        sqlx::query_scalar("SELECT info::text FROM activityevents WHERE resourceid=$1")
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(events.iter().any(|e| e.contains("BindingRevision")));
+    assert!(
+        events
+            .iter()
+            .all(|e| !e.contains("demo.enc.env") && !e.contains("sealed-fixture"))
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn managed_swarm_service_crud_projection_and_operation_state_are_persisted() {
     let database_url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL")
         .expect("CITADEL_WORKLOAD_DATABASE_URL is required for this fixture");

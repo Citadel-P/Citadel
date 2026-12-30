@@ -138,6 +138,10 @@ pub trait DeploymentRuntime: Send + Sync {
 }
 
 pub trait DeploymentBindingResolverPort: Send + Sync {
+    fn sops(&self) -> Result<&dyn citadel_bindings::sops::SopsResolver, DeploymentError> {
+        Err(DeploymentError::Forbidden)
+    }
+
     fn verify<'a>(
         &'a self,
         _target: Uuid,

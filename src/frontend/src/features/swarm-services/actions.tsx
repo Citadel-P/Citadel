@@ -25,7 +25,9 @@ export const applySwarmServiceAction: ActionConfig<ManagedSwarmServiceView, any>
   icon: Rocket,
   title: 'Apply',
   emphasized: (service) =>
-    !serviceReviewState(service) && service.autoUpdateState?.status === AutoUpdateStatus.UpdateAvailable,
+    !service.needsSopsCredential &&
+    !serviceReviewState(service) &&
+    service.autoUpdateState?.status === AutoUpdateStatus.UpdateAvailable,
   pendingHint: (service) =>
     service.hasPendingDesiredChanges && canSuggestApply(service) && !serviceReviewState(service)
       ? 'Apply the saved configuration to this Service.'
@@ -36,9 +38,13 @@ export const applySwarmServiceAction: ActionConfig<ManagedSwarmServiceView, any>
   useHandler: ({ resources }) => {
     const { open } = useTaskSheet('SwarmService');
     const service = Array.isArray(resources) ? resources[0] : resources;
-    const canExecute = !!service && !Array.isArray(resources) && idle(service);
+    const disabledReason = service?.needsSopsCredential
+      ? 'Connect an age credential in Bindings before applying.'
+      : undefined;
+    const canExecute = !!service && !disabledReason && !Array.isArray(resources) && idle(service);
     return {
       canExecute,
+      disabledReason,
       isPending: !!service && !idle(service) && service.currentOperation?.kind === SwarmServiceOperationKind.Apply,
       run: () => {
         if (canExecute)

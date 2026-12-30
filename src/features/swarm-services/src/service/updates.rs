@@ -200,7 +200,10 @@ impl SwarmServiceService {
         }
         // A Docker observation can support notifications, never an automatic
         // first Apply. This also covers queued and webhook-triggered checks.
-        if checked.is_adopted || checked.spec.update_behavior == UpdateBehavior::Notify {
+        if checked.is_adopted
+            || checked.spec.needs_sops_credential()
+            || checked.spec.update_behavior == UpdateBehavior::Notify
+        {
             return Ok(ServiceUpdateOutcome::UpdateAvailable);
         }
         let Some(entitlements) = &self.entitlements else {

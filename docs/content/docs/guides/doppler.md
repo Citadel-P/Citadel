@@ -79,9 +79,9 @@ Open the Stack's **Bindings** tab and select **Add Binding → Secret**.
 
 | Field | Value |
 | --- | --- |
-| Name | `DB_PASSWORD` |
 | Source | **Doppler · doppler-test** |
 | Secret key | `DATABASE_PASSWORD` (case-sensitive) |
+| Binding name | Change the suggestion to `DB_PASSWORD` |
 
 ![Stack binding mapping DB_PASSWORD to the Doppler key DATABASE_PASSWORD](../../../public/screenshots/doppler-binding.png)
 ![Stack binding mapping DB_PASSWORD to the Doppler key DATABASE_PASSWORD](../../../public/screenshots/doppler-binding-dark.png)

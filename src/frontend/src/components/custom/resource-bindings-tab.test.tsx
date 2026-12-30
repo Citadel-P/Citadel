@@ -281,8 +281,12 @@ it.each(workloads)(
     await user.click(screen.getByRole('button', { name: 'Add Binding' }));
     expect(screen.getAllByRole('menuitem')).toHaveLength(2);
     await user.click(screen.getByRole('menuitem', { name: 'Secret' }));
-    await user.type(screen.getByPlaceholderText('DATABASE_URL'), 'DB_PASSWORD');
+    const source = screen.getByLabelText('Source');
+    const name = screen.getByLabelText('Binding name');
     const field = screen.getByLabelText('Secret value');
+    expect(source).toAppearBefore(name);
+    expect(name).toAppearBefore(field);
+    await user.type(name, 'DB_PASSWORD');
     expect(field).toHaveAttribute('type', 'password');
     await user.type(field, 'synthetic-private-value');
     await user.click(screen.getByRole('button', { name: 'Add secret' }));
@@ -359,6 +363,39 @@ it('requires confirmation of both revisions before restoring a shadowed global',
   );
 });
 
+it('suggests the saved secret name until the user edits or clears it', async () => {
+  const secrets = ['FIRST', 'SECOND'].map((name) => ({ id: name, name, providerType: 'InternalEncrypted' }));
+  server.use(
+    http.get('*/api/v1/resourceBindings/Deployment/r1', () => HttpResponse.json({ entries: [], effectiveEntries: [] })),
+    http.get('*/api/v1/resourceBindings/secrets', () => HttpResponse.json({ secrets, capabilities: {} })),
+  );
+  const { user } = renderCitadel(<ResourceBindingsTab scope={ResourceBindingScope.Deployment} resourceId="r1" />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await user.click(screen.getByRole('button', { name: 'Add Binding' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Secret' }));
+  await user.click(screen.getByLabelText('Source'));
+  await user.click(screen.getByRole('option', { name: 'Existing secret' }));
+  const name = screen.getByLabelText('Binding name');
+  const picker = screen.getByLabelText('Saved secret');
+  expect(picker).toAppearBefore(name);
+  const choose = async (option: RegExp) => {
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: option }));
+  };
+  await choose(/FIRST/);
+  expect(name).toHaveValue('FIRST');
+  await choose(/SECOND/);
+  expect(name).toHaveValue('SECOND');
+  await user.clear(name);
+  await choose(/FIRST/);
+  expect(name).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Add secret' })).toBeDisabled();
+  await user.type(name, 'MY_ALIAS');
+  await choose(/SECOND/);
+  expect(name).toHaveValue('MY_ALIAS');
+});
+
 it('offers only usable connections and submits a KV reference without probing it', async () => {
   const submitted = vi.fn();
   const probe = vi.fn();
@@ -396,7 +433,7 @@ it('offers only usable connections and submits a KV reference without probing it
   });
   await user.click(screen.getByRole('button', { name: 'Add Binding' }));
   await user.click(screen.getByRole('menuitem', { name: 'Secret' }));
-  await user.type(screen.getByPlaceholderText('DATABASE_URL'), 'PASSWORD');
+  const name = screen.getByLabelText('Binding name');
   await user.click(screen.getByLabelText('Source'));
   for (const name of ['Vault / OpenBao · production', 'Infisical · payments', 'Doppler · payments']) {
     const option = await screen.findByRole('option', { name });
@@ -407,6 +444,8 @@ it('offers only usable connections and submits a KV reference without probing it
   expect(screen.getByPlaceholderText('/')).toHaveValue('/');
   expect(screen.getByText('finance · prod')).toBeVisible();
   await user.type(screen.getByPlaceholderText('api_key'), 'DISCARD');
+  expect(screen.getByPlaceholderText('api_key')).toAppearBefore(name);
+  expect(name).toHaveValue('DISCARD');
   await user.click(screen.getByLabelText('Source'));
   await user.click(await screen.findByText('Doppler · payments'));
   expect(screen.getByText('finance · dev')).toBeVisible();
@@ -414,12 +453,17 @@ it('offers only usable connections and submits a KV reference without probing it
   expect(screen.queryByText('Folder')).toBeNull();
   expect(screen.queryByText('Version')).toBeNull();
   expect(screen.getByPlaceholderText('api_key')).toHaveValue('');
+  expect(name).toHaveValue('');
   await user.type(screen.getByPlaceholderText('api_key'), 'MixedCase');
+  expect(name).toHaveValue('MixedCase');
+  await user.clear(name);
+  await user.type(name, 'PASSWORD');
   expect(screen.getByRole('button', { name: 'Add secret' })).toBeEnabled();
   await user.click(screen.getByLabelText('Source'));
   await user.click(await screen.findByText('Vault / OpenBao · production'));
   await user.type(screen.getByPlaceholderText('apps/api/prod'), 'db/main');
   await user.type(screen.getByPlaceholderText('api_key'), 'password');
+  expect(name).toHaveValue('PASSWORD');
   expect(screen.getByRole('button', { name: 'Test access' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: 'Add secret' }));
   await waitFor(() =>
@@ -1014,6 +1058,8 @@ it('selects a saved secret directly from the filtered table', async () => {
   await user.click(screen.getByRole('menuitem', { name: 'Use in binding' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Add secret' }));
   expect(dialog.getByText(/Database password/)).toBeVisible();
+  expect(dialog.getByLabelText('Binding name')).toHaveValue('');
+  expect(dialog.getByRole('button', { name: 'Add secret' })).toBeDisabled();
   expect(dialog.queryByText('Manage saved secrets')).toBeNull();
 });
 

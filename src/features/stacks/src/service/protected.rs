@@ -2,8 +2,9 @@ use super::source::Selection;
 use super::*;
 use crate::{
     host::HostRequest,
-    sops::{Plan, SopsResolver, SopsReview, SopsSource},
+    sops::{Plan, SopsReview},
 };
+use citadel_bindings::sops::{self as file_bindings, SopsEvidence, SopsResolver};
 use citadel_primitives::ActorId;
 
 pub(super) async fn prepare_apply(
@@ -13,7 +14,7 @@ pub(super) async fn prepare_apply(
     source: &mut StackApplySource,
     cancel: &CancellationToken,
     sender: &mpsc::Sender<StackProgressItem>,
-) -> Result<Option<(Uuid, SopsSource, i64)>, StackError> {
+) -> Result<Option<SopsEvidence>, StackError> {
     let spec = &claim.spec;
     let Some(config) = spec.common().sops.as_ref() else {
         // Git and Web Editor check the paths while preparing Compose inputs.
@@ -59,10 +60,12 @@ pub(super) async fn prepare_apply(
     // Count each verified input once, even when several services share it.
     // The deployment stream must not reveal the names inside private files.
     let _ = sender
-        .send(StackProgressItem::system(resolution_message::sops_summary(
-            plan.selected.len(),
-            plan.selected.iter().map(|file| file.keys.len()).sum(),
-        )))
+        .send(StackProgressItem::system(
+            citadel_primitives::sops::summary(
+                plan.selected.len(),
+                plan.selected.iter().map(|file| file.keys.len()).sum(),
+            ),
+        ))
         .await;
     // Historical releases use the current authorized material. Verify that same
     // observed revision at dispatch, even if a newer identity can open old data.
@@ -77,7 +80,7 @@ async fn open(
     source: &mut StackApplySource,
     plan: &mut Plan,
     cancel: &CancellationToken,
-) -> Result<(Uuid, SopsSource, i64), StackError> {
+) -> Result<SopsEvidence, StackError> {
     let Some(config) = spec.common().sops.as_ref() else {
         return Err(validation("Choose an age credential."));
     };
@@ -89,24 +92,20 @@ async fn open(
         .iter()
         .map(|file| source.files[file.source].content.as_slice())
         .collect();
-    let (outputs, revision) = tokio::time::timeout(
-        Duration::from_secs(30),
-        resolver.open(actor, credential, &scope, inputs, cancel),
-    )
-    .await
-    .map_err(|_| validation("SOPS verification timed out."))??;
-    if outputs.len() != plan.selected.len() {
-        return Err(StackError::Forbidden);
+    let (mut outputs, evidence) =
+        file_bindings::resolve(resolver, actor, credential, scope, inputs, cancel)
+            .await
+            .map_err(StackError::from_sops)?;
+    for (file, plaintext) in plan.selected.iter().zip(outputs.iter()) {
+        plan.check_plain(plaintext, &file.keys)?;
     }
-    for (file, plaintext) in plan.selected.iter().zip(outputs) {
-        plan.check_plain(&plaintext, &file.keys)?;
+    for (file, plaintext) in plan.selected.iter().zip(outputs.iter_mut()) {
         plan.review.files[file.row].names = file.keys.iter().cloned().collect();
-        source.files[file.source].content = plaintext;
+        source.files[file.source].content = std::mem::take(plaintext);
     }
     source.private_environment = true;
     source.protected_dotenv = true;
-    resolver.verify(actor, credential, &scope, revision).await?;
-    Ok((credential, scope, revision))
+    Ok(evidence)
 }
 
 async fn validate_host(
@@ -300,7 +299,7 @@ impl StackService {
     ) -> Result<(), StackError> {
         let cancel = self.shutdown.child_token();
         let _guard = cancel.clone().drop_guard();
-        let (_, _, revision) = open(
+        let evidence = open(
             self.sops.as_deref(),
             Some(actor.0),
             platform,
@@ -326,7 +325,7 @@ impl StackService {
             .as_mut()
             .ok_or(StackError::Forbidden)?;
         config.approval.clone_from(&plan.review.approval);
-        config.material_revision = Some(revision);
+        config.material_revision = Some(evidence.revision);
         Ok(())
     }
 
@@ -380,9 +379,14 @@ fn setup_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use citadel_bindings::sops::{SopsError, SopsSource};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct Resolver(AtomicUsize);
+    #[derive(Default)]
+    struct Resolver {
+        opens: AtomicUsize,
+        block_recheck: bool,
+    }
 
     impl SopsResolver for Resolver {
         fn open<'a>(
@@ -392,12 +396,14 @@ mod tests {
             scope: &'a SopsSource,
             documents: Vec<&'a [u8]>,
             _: &'a CancellationToken,
-        ) -> BoxFuture<'a, Result<crate::sops::OpenedDocuments, StackError>> {
+        ) -> BoxFuture<'a, Result<file_bindings::OpenedDocuments, SopsError>> {
             Box::pin(async move {
                 assert!(matches!(scope, SopsSource::WebEditor(_)));
-                assert_eq!(documents.len(), 1);
-                self.0.fetch_add(1, Ordering::SeqCst);
-                Ok((vec![b"TOKEN=synthetic-secret".to_vec()], 42))
+                self.opens.fetch_add(1, Ordering::SeqCst);
+                Ok((
+                    vec![b"TOKEN=synthetic-secret".to_vec(); documents.len()],
+                    42,
+                ))
             })
         }
         fn verify<'a>(
@@ -406,17 +412,20 @@ mod tests {
             _: Uuid,
             _: &'a SopsSource,
             revision: i64,
-        ) -> BoxFuture<'a, Result<(), StackError>> {
+        ) -> BoxFuture<'a, Result<(), SopsError>> {
             Box::pin(async move {
                 assert_eq!(revision, 42);
+                if self.block_recheck {
+                    std::future::pending::<()>().await;
+                }
                 Ok(())
             })
         }
     }
 
-    #[tokio::test]
-    async fn repeated_uses_open_once_and_never_mutate_the_saved_upload() {
-        let text = "TOKEN=ENC[AES256_GCM,...]\nsops_age__list_0__map_recipient=age1fixture\nsops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nsops_version=3.13.3\nsops_mac=ENC[AES256_GCM,...]\n";
+    const TEXT: &str = "TOKEN=ENC[AES256_GCM,...]\nsops_age__list_0__map_recipient=age1fixture\nsops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nsops_version=3.13.3\nsops_mac=ENC[AES256_GCM,...]\n";
+
+    fn project() -> (StackSpec, StackApplySource) {
         let yaml =
             "services: {api: {image: test, env_file: .env}, worker: {image: test, env_file: .env}}";
         let mut spec: StackSpec = serde_json::from_value(serde_json::json!({
@@ -428,11 +437,11 @@ mod tests {
             path: ".env".into(),
             kind: crate::files::FileKind::Environment,
             project: true,
-            content: Some(text.into()),
+            content: Some(TEXT.into()),
             revision: Some(Uuid::now_v7()),
             bindings: None,
         }]);
-        let mut input = StackApplySource {
+        let input = StackApplySource {
             host: None,
             private_environment: false,
             protected_dotenv: false,
@@ -448,8 +457,83 @@ mod tests {
                 content: yaml.as_bytes().to_vec(),
             }],
         };
+        (spec, input)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_credential_rechecks_respect_cancellation_and_the_resolution_deadline() {
+        let resolver = Resolver {
+            block_recheck: true,
+            ..Default::default()
+        };
+        for cancel_early in [true, false] {
+            let cancel = CancellationToken::new();
+            let result = file_bindings::resolve(
+                &resolver,
+                None,
+                Uuid::now_v7(),
+                SopsSource::WebEditor(Uuid::now_v7()),
+                vec![TEXT.as_bytes()],
+                &cancel,
+            );
+            tokio::pin!(result);
+            assert!(futures_util::poll!(&mut result).is_pending());
+            if cancel_early {
+                cancel.cancel();
+                assert!(matches!(
+                    futures_util::poll!(&mut result),
+                    std::task::Poll::Ready(Err(SopsError::Cancelled))
+                ));
+            } else {
+                let timed = tokio::time::timeout(Duration::from_secs(31), result).await;
+                assert!(
+                    matches!(timed, Ok(Err(SopsError::Validation(message))) if message.contains("timed out"))
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_second_document_leaves_the_entire_source_encrypted() {
+        let (mut spec, mut input) = project();
+        let common = spec.common_mut();
+        let files = common.files.as_mut().unwrap();
+        let mut second = files[0].clone();
+        second.path = "second.env".into();
+        second.revision = Some(Uuid::now_v7());
+        second.content = Some(TEXT.replace("TOKEN=", "OTHER="));
+        common
+            .sops
+            .as_mut()
+            .unwrap()
+            .files
+            .push(crate::sops::SopsFile {
+                path: second.path.clone(),
+                use_as: None,
+            });
+        files.push(second);
         let mut plan = setup_plan(&spec, &mut input, true).unwrap();
-        let resolver = Resolver(AtomicUsize::new(0));
+        let before = input.clone();
+        let result = open(
+            Some(&Resolver::default()),
+            None,
+            Uuid::now_v7(),
+            &spec,
+            &mut input,
+            &mut plan,
+            &CancellationToken::new(),
+        )
+        .await;
+        assert!(matches!(result, Err(StackError::Validation(_))));
+        assert_eq!(input, before);
+        assert!(plan.review.files.iter().all(|file| file.names.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn repeated_uses_open_once_and_never_mutate_the_saved_upload() {
+        let (spec, mut input) = project();
+        let mut plan = setup_plan(&spec, &mut input, true).unwrap();
+        let resolver = Resolver::default();
         open(
             Some(&resolver),
             None,
@@ -461,7 +545,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(resolver.0.load(Ordering::SeqCst), 1);
+        assert_eq!(resolver.opens.load(Ordering::SeqCst), 1);
+        assert_eq!(plan.selected.len(), 1);
         assert!(input.private_environment && input.protected_dotenv);
         assert_eq!(plan.review.files[0].role, "both");
         assert_eq!(plan.review.files[0].services, ["api", "worker"]);
@@ -473,7 +558,7 @@ mod tests {
         );
         assert_eq!(
             spec.common().files.as_ref().unwrap()[0].content.as_deref(),
-            Some(text)
+            Some(TEXT)
         );
     }
 }

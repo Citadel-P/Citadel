@@ -218,6 +218,9 @@ schema_model! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub environment_variables: Option<Vec<String>>,
         #[serde(default,skip_serializing_if="Option::is_none")]
+        #[schema(value_type = Option<crate::api::resources::bindings::spec::WorkloadSopsSchema>)]
+        pub sops: Option<citadel_deployments::DeploymentSops>,
+        #[serde(default,skip_serializing_if="Option::is_none")]
         #[schema(value_type = Option<Vec<crate::api::resources::schema_models::primitives::ConfigFileSchema>>)]
         pub config_files:Option<Vec<citadel_primitives::config_file::ConfigFile>>,
         #[serde(default,skip_serializing_if="Vec::is_empty")]

@@ -47,6 +47,7 @@ fn spec() -> DeploymentSpec {
         networks: None,
         command: None,
         config_files: None,
+        sops: None,
         environment_import: Vec::new(),
         environment_variables: None,
     }
@@ -267,6 +268,19 @@ fn deployment_error_redaction_preserves_kind_and_formats_runtime_context_once() 
         redact_error(DeploymentError::Cancelled, &values),
         DeploymentError::Cancelled
     ));
+}
+
+#[test]
+fn runtime_error_masks_overlapping_values_without_expanding_masks() {
+    let mut message = "Docker rejected clé-long and token".to_owned();
+    redact_message(
+        &mut message,
+        &["clé".into(), "clé-long".into(), "token".into(), "*".into()],
+    );
+    assert_eq!(message, "Docker rejected ******** and ********");
+    let mut message = "invalid *".to_owned();
+    redact_message(&mut message, &["*".into(), "*".into()]);
+    assert_eq!(message, "Sensitive output hidden.");
 }
 
 #[test]
@@ -1434,6 +1448,7 @@ async fn create_rejects_new_auto_deploy_without_its_entitlement() {
             networks: None,
             command: None,
             config_files: None,
+            sops: None,
             environment_import: Vec::new(),
             environment_variables: None,
         },
@@ -1612,4 +1627,148 @@ async fn stale_apply_keeps_its_claim_when_the_runtime_cannot_be_observed() {
     assert_eq!(service.reconcile_stale_applies(1, 10).await.unwrap(), 0);
     assert_eq!(completions.load(Ordering::Relaxed), 0);
     assert_eq!(failures.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn sops_apply_checks_conflicts_and_rotation_before_replacing_a_container() {
+    #[derive(Default)]
+    struct Alerts(AtomicUsize);
+    impl AlertEventSink for Alerts {
+        fn observe<'a>(
+            &'a self,
+            observation: &'a AlertObservation,
+        ) -> BoxFuture<'a, Result<Option<citadel_alerts::AlertEvent>, citadel_alerts::AlertError>>
+        {
+            assert_eq!(
+                observation.alert_type,
+                "DeploymentConfigurationResolutionFailed"
+            );
+            assert!(!observation.info.to_string().contains("literal"));
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    struct Bindings {
+        checks: AtomicUsize,
+        reject_check: usize,
+    }
+    impl DeploymentBindingResolverPort for Bindings {
+        fn resolve<'a>(
+            &'a self,
+            _: Uuid,
+            _: &'a [String],
+            _: &'a [citadel_primitives::file_binding::FileBinding],
+            _: Option<i64>,
+        ) -> BoxFuture<'a, Result<ResolvedDeploymentBindings, DeploymentError>> {
+            Box::pin(async {
+                Ok(ResolvedDeploymentBindings {
+                    entries: vec![],
+                    evidence: Default::default(),
+                })
+            })
+        }
+        fn sops(&self) -> Result<&dyn SopsResolver, DeploymentError> {
+            Ok(self)
+        }
+    }
+
+    use citadel_bindings::sops::{OpenedDocuments, SopsError, SopsResolver, SopsSource};
+    impl SopsResolver for Bindings {
+        fn unseal(&self, _: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, SopsError> {
+            Ok(zeroize::Zeroizing::new(b"APP_MODE=ENC[AES256_GCM,...]\nsops_age__list_0__map_recipient=age1fixture\nsops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nsops_version=3.13.3\nsops_mac=ENC[AES256_GCM,...]\n".to_vec()))
+        }
+
+        fn open<'a>(
+            &'a self,
+            actor: Option<ActorId>,
+            _: Uuid,
+            source: &'a SopsSource,
+            _: Vec<&'a [u8]>,
+            _: &'a CancellationToken,
+        ) -> BoxFuture<'a, Result<OpenedDocuments, SopsError>> {
+            assert!(actor.is_none());
+            assert!(matches!(source, SopsSource::Deployment(_)));
+            Box::pin(async { Ok((vec![b"APP_MODE=literal=${NAME}".to_vec()], 1)) })
+        }
+        fn verify<'a>(
+            &'a self,
+            _: Option<ActorId>,
+            _: Uuid,
+            _: &'a SopsSource,
+            revision: i64,
+        ) -> BoxFuture<'a, Result<(), SopsError>> {
+            assert_eq!(revision, 1);
+            Box::pin(async move {
+                if self.checks.fetch_add(1, Ordering::Relaxed) + 1 == self.reject_check {
+                    return Err(SopsError::Forbidden);
+                }
+                Ok(())
+            })
+        }
+    }
+    // Revocation after decryption or first admission preserves the old
+    // container. Revocation after deletion must still prevent dispatch.
+    for (name, revision, reject_check, deleted, accepted) in [
+        ("APP_MODE", 1, 0, false, false),
+        ("OTHER", 2, 0, false, false),
+        ("OTHER", 1, 1, false, false),
+        ("OTHER", 1, 2, false, false),
+        ("OTHER", 1, 3, true, false),
+        ("OTHER", 1, 0, true, true),
+    ] {
+        let id = Uuid::now_v7();
+        let mut store = apply_store(id, Arc::default(), Arc::default());
+        let claim = store.apply_claim.as_mut().unwrap();
+        claim.existing_docker_container_id = Some("original".into());
+        claim.spec.environment_variables = Some(vec![format!("{name}=configured")]);
+        claim.spec.sops = Some(
+            serde_json::from_value(serde_json::json!({
+                "path":".env","credentialId":Uuid::now_v7(),"materialRevision":revision
+            }))
+            .unwrap(),
+        );
+        let runtime = Arc::new(SuccessfulApplyRuntime {
+            start_error: Some("invalid literal=${NAME}".into()),
+            ..Default::default()
+        });
+        let alerts = Arc::new(Alerts::default());
+        let service = DeploymentService::new(
+            Arc::new(TestTasks::default()),
+            Arc::new(store),
+            runtime.clone(),
+            Arc::new(AllowEntitlements),
+            Arc::new(Bindings {
+                checks: AtomicUsize::new(0),
+                reject_check,
+            }),
+            CancellationToken::new(),
+        )
+        .with_alerts(alerts.clone());
+        let mut progress = service
+            .apply(ActorId::new(Uuid::now_v7()), true, id, true)
+            .await
+            .unwrap();
+        while let Some(item) = progress.recv().await {
+            assert!(!format!("{item:?}").contains("literal"));
+        }
+        assert_eq!(alerts.0.load(Ordering::Relaxed), usize::from(!accepted));
+        assert_eq!(
+            runtime.deletions.load(Ordering::Relaxed),
+            usize::from(deleted)
+        );
+        let commands = runtime.commands.lock().unwrap();
+        assert_eq!(commands.len(), usize::from(accepted));
+        if accepted {
+            assert_eq!(
+                commands[0].environment_variables,
+                ["OTHER=configured", "APP_MODE=literal=${NAME}"]
+            );
+            assert!(commands[0].spec.sops.is_none());
+            assert_eq!(
+                commands[0].spec.labels.as_ref().unwrap()[citadel_primitives::SOPS_ENV_LABEL],
+                "true"
+            );
+        }
+    }
 }

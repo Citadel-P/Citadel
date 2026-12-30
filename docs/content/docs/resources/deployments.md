@@ -203,6 +203,22 @@ Define referenced values on the deployment `Bindings` tab or as global bindings.
 
 For more detail, see [Variables and secrets](/guides/variables-and-secrets).
 
+### Encrypted environment file (SOPS)
+
+Use one age-encrypted dotenv file up to 512 KiB per Deployment. If you need a test file or a key, follow the [SOPS guide](/guides/sops).
+
+1. In **Config → Environment**, choose **Load .env** and select the encrypted file. It opens in a read-only tab with a **SOPS** badge. Switch to **Environment** to edit ordinary variables. Save the Deployment.
+2. Open **Bindings → Add Binding → Encrypted environment file (SOPS)**. Choose an [age credential](/resources/credentials#import-an-age-credential-for-sops) that can open the file. Check the number of verified keys and select **Add binding**.
+3. Deploy or redeploy. Core decrypts the file and passes every entry directly to the container. Leave those names out of the Environment editor. A duplicate name blocks deployment.
+
+Values from this file are literal. You do not need to reference them with `${NAME}` or add individual bindings. They are unavailable to configuration file templates. Anyone with access to the Docker daemon or the process environment can still read them.
+
+Replacing the file disconnects the credential. Connect it again before deploying. After rotating the key, test access and save the updated binding. Removing the binding leaves the encrypted file in place and blocks deployment until you reconnect or remove the file. Saving a change leaves the running container alone.
+
+After saving, open the file tab to review the original encrypted text and binding status. The preview is read-only and works before you connect an age credential. It shows any comments or fields left unencrypted in the original file. Preview, replacement and removal require a personal account with Deployment Write, Resource Bindings and Platform Read. Keep a copy of the file because browser drafts exclude it.
+
+Duplicating a Deployment omits both the file and its binding, even when copying volume data. Upload the file and connect an age credential on the copy before deploying. Citadel cannot reconstruct the encrypted file by adopting a container previously deployed with SOPS.
+
 ## Configuration Files
 
 Under **Config → Configuration Files**, choose **Add configuration file** to name a file and paste its contents, or **Upload files** to import existing text files. Select **Edit file location** beside the filename to change the relative filename or the absolute container destination, such as `/etc/app/settings.toml`. Avoid overlapping a volume or another file. Anyone who can read the Deployment can read this configuration.

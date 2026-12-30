@@ -100,7 +100,9 @@ pub(super) fn managed(
     result["Mode"] = mode;
     result["UpdateConfig"]=json!(s.update_policy.map(|v|json!({"Parallelism":v.parallelism,"Delay":v.delay_nanoseconds,"Order":if v.order.eq_ignore_ascii_case("StartFirst"){"start-first"}else{"stop-first"},"FailureAction":v.failure_action.to_ascii_lowercase()})));
     result["EndpointSpec"] = json!({"Mode":"vip","Ports":s.ports.into_iter().map(|v|json!({"TargetPort":v.target_port,"PublishedPort":v.published_port,"Protocol":v.protocol.to_ascii_lowercase(),"PublishMode":v.publish_mode.to_ascii_lowercase()})).collect::<Vec<_>>()});
-    Ok(result)
+    Ok(citadel_docker::swarm::service_update::sync_task_protection(
+        result,
+    ))
 }
 pub(super) fn system(
     s: SystemSwarmServiceSpecMessage,
@@ -145,6 +147,34 @@ pub(super) fn system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn managed_task_protection_tracks_the_applied_service() {
+        use citadel_docker::containers::inspection::SOPS_ENV_LABEL;
+        let mut current = None;
+        for protected in [true, false] {
+            let mut labels = HashMap::new();
+            if protected {
+                labels.insert(SOPS_ENV_LABEL.into(), "true".into());
+            }
+            let spec = managed(
+                SwarmServiceMutationSpecMessage {
+                    image: "app".into(),
+                    scheduling_mode: "Replicated".into(),
+                    ..Default::default()
+                },
+                "app".into(),
+                labels,
+                current,
+            )
+            .unwrap();
+            assert_eq!(
+                spec["TaskTemplate"]["ContainerSpec"]["Labels"][SOPS_ENV_LABEL] == "true",
+                protected
+            );
+            current = Some(spec);
+        }
+    }
+
     #[test]
     fn managed_restarts_increment_the_live_counter_and_scale_preserves_it() {
         let mut current = json!({"TaskTemplate":{"ForceUpdate":0}});

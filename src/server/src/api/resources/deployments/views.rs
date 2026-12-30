@@ -31,6 +31,9 @@ pub struct DeploymentCapabilities {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentView {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub needs_sops_credential: bool,
     pub row_version: i64,
     /// The reviewed Docker container is still linked and awaits its first Apply.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -177,11 +180,18 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
         value: AuthorizedResource<citadel_deployments::Deployment>,
     ) -> Result<Self, Self::Error> {
         let permission = value.effective_permission;
-        let value = value.resource;
+        let mut value = value.resource;
+        let capabilities =
+            crate::api::resources::deployments::capabilities::capabilities(permission);
+        let needs_sops_credential = value.spec.needs_sops_credential();
+        if !capabilities.can_view_resource_bindings {
+            value.spec.sops = None;
+        }
         let adopted = value.has_linked_adoption();
         Ok(Self {
             row_version: value.row_version,
             adopted,
+            needs_sops_credential,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
             published_ports: (!value.published_ports.bindings.is_empty())
@@ -210,9 +220,7 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
             docker_image_id: value.docker_image_id,
             tags: value.tags.into_iter().map(Into::into).collect(),
             latest_activity_view: value.latest_activity.map(LatestActivityView::from),
-            capabilities: Some(
-                crate::api::resources::deployments::capabilities::capabilities(permission),
-            ),
+            capabilities: Some(capabilities),
         })
     }
 }
@@ -362,6 +370,7 @@ mod tests {
     #[test]
     fn api_serialization_omits_null_properties_like_the_dotnet_contract() {
         let view = DeploymentView {
+            needs_sops_credential: false,
             row_version: 1,
             adopted: false,
             has_pending_desired_changes: false,
@@ -402,6 +411,7 @@ mod tests {
                 networks: None,
                 command: None,
                 config_files: None,
+                sops: None,
                 environment_import: Vec::new(),
                 environment_variables: None,
             },

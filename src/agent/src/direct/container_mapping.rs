@@ -1,6 +1,7 @@
 //! Docker inspection documents mapped explicitly to the public wire contract.
 use super::strings;
 use citadel_contracts::citadel::shared_models::v1::*;
+use citadel_docker::containers::inspection::{SOPS_ENV_LABEL, redact_protected_entry};
 use serde_json::Value;
 
 fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
@@ -83,6 +84,34 @@ pub(super) fn inspect_container_response(v: &Value) -> InspectContainerResponse 
         network_settings: (!field(v, "networkSettings").is_null())
             .then(|| network_settings(field(v, "networkSettings"))),
     };
+    // Keep protected values off both Direct and Edge inspection responses,
+    // before any probe output is truncated or sent to Core.
+    if let Some(config) = &mut response.config
+        && config
+            .labels
+            .get(SOPS_ENV_LABEL)
+            .is_some_and(|v| v == "true")
+    {
+        config.env.iter_mut().for_each(redact_protected_entry);
+        if let Some(check) = &mut config.healthcheck {
+            for argument in check.test.iter_mut().skip(1) {
+                *argument = "********".into();
+            }
+        }
+        if let Some(state) = &mut response.state {
+            if state.error.as_ref().is_some_and(|error| !error.is_empty()) {
+                state.error = Some("********".into());
+            }
+            if let Some(health) = &mut state.health {
+                for log in &mut health.log {
+                    if log.output.is_some() {
+                        log.output = Some("********".into());
+                    }
+                }
+            }
+        }
+        return response;
+    }
     let environment = response
         .config
         .as_ref()
@@ -600,6 +629,23 @@ pub(super) fn health(v: &Value) -> Health {
 #[cfg(test)]
 mod health_tests {
     use super::*;
+    #[test]
+    fn sops_values_never_reach_the_inspection_response() {
+        let document = serde_json::json!({
+            "Id":"abc",
+            "Config":{"Labels":{(SOPS_ENV_LABEL): "true"}, "Env":["APP_MODE=private=value"],
+                "Healthcheck":{"Test":["CMD-SHELL","check private"]}},
+            "State":{"Error":"private", "Health":{"Log":[{"Output":"private"}]}}
+        });
+        let response = inspect_container_response(&document);
+        assert_eq!(response.config.as_ref().unwrap().env, ["APP_MODE=********"]);
+        assert!(
+            !serde_json::to_string(&response)
+                .unwrap()
+                .contains("private")
+        );
+    }
+
     #[test]
     fn inspection_preserves_check_settings_and_bounds_redacted_probe_output() {
         let output = format!("{}private-value", "x".repeat(4090));

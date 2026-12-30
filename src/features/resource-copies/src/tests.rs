@@ -161,6 +161,27 @@ fn every_distinct_volume_requires_a_snapshot_and_receives_a_distinct_target() {
 }
 
 #[test]
+fn copy_warns_when_an_encrypted_environment_is_omitted() {
+    let mut source = deployment(json!(["data:/data"]));
+    let CopySpec::Deployment(spec) = &mut source.spec else {
+        unreachable!()
+    };
+    spec.sops = Some(
+        serde_json::from_value(json!({"path":"app.env","credentialId":Uuid::now_v7()})).unwrap(),
+    );
+    let snapshot = snapshot("data", None);
+    let request = request_fn(&source, &snapshot);
+    let plan = planning::plan(Uuid::now_v7(), source, request, vec![snapshot]).unwrap();
+    assert!(matches!(plan.spec, CopySpec::Deployment(spec) if spec.sops.is_none()));
+    assert!(
+        plan.preview
+            .warnings
+            .iter()
+            .any(|text| text.contains("age credential"))
+    );
+}
+
+#[test]
 fn deployment_copy_maps_repeated_mounts_to_one_independent_volume_and_preserves_flags() {
     let source = deployment(json!(["data:/data:ro", "data:/shared:rw"]));
     let snapshot = snapshot("data", None);
@@ -256,6 +277,12 @@ fn unsupported_storage_and_compose_indirection_are_blocked_without_partial_rewri
 #[test]
 fn pinned_single_replica_service_preserves_node_placement_and_rejects_global_data() {
     let mut source=source(CopySpec::SwarmService(Box::new(serde_json::from_value(json!({"image":{"$type":"External","registryId":Uuid::now_v7(),"imageTag":"alpine"},"schedulingMode":"Replicated","replicas":1,"mounts":[{"kind":"Volume","source":"data","target":"/data","readOnly":false}],"placementConstraints":["node.id == abc"]})).unwrap())));
+    if let CopySpec::SwarmService(spec) = &mut source.spec {
+        spec.sops = Some(
+            serde_json::from_value(json!({"path":"app.env","credentialId":Uuid::now_v7()}))
+                .unwrap(),
+        );
+    }
     let snapshot = snapshot("data", Some("abc"));
     let plan = planning::plan(
         Uuid::now_v7(),
@@ -272,6 +299,13 @@ fn pinned_single_replica_service_preserves_node_placement_and_rejects_global_dat
     let CopySpec::SwarmService(spec) = plan.spec else {
         panic!()
     };
+    assert!(spec.sops.is_none());
+    assert!(
+        plan.preview
+            .warnings
+            .iter()
+            .any(|text| text.contains("age credential"))
+    );
     assert_eq!(spec.placement_constraints, vec!["node.id == abc"]);
     if let CopySpec::SwarmService(spec) = &mut source.spec {
         spec.scheduling_mode = citadel_swarm_services::SchedulingMode::Global;

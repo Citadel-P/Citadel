@@ -906,6 +906,7 @@ fn deployment_command() -> RuntimeDeploymentCommand {
                     })
                     .into(),
             ),
+            sops: None,
             environment_import: Vec::new(),
             environment_variables: None,
         },

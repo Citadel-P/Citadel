@@ -46,6 +46,7 @@ import {
   HardDrive,
   Info,
   Layers,
+  LoaderCircle,
   LucideIcon,
   Megaphone,
   Network,
@@ -209,6 +210,8 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   clearLabel = 'None',
   clearSelected,
   emptyMessage = 'No results found.',
+  loadingMessage,
+  matchTriggerWidth,
   createAction,
   isItemDisabled,
 }: {
@@ -234,13 +237,15 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   /** Distinguish an explicit clear choice from a field that still needs a selection. */
   clearSelected?: boolean;
   emptyMessage?: ReactNode;
+  loadingMessage?: string;
+  matchTriggerWidth?: boolean;
   createAction?: { label: string; onSelect: () => void };
   isItemDisabled?: (item: T) => boolean;
 } & ({ targetType: LookupResourceType; items?: T[] } | { targetType?: never; items: T[] })) {
   const accessibility = useFormFieldAccessibility();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const { ref: triggerRef, width: contentWidth, measure } = useMeasuredWidth(400);
+  const { ref: triggerRef, width: contentWidth, measure } = useMeasuredWidth(matchTriggerWidth ? Infinity : 400);
 
   const read = useRead(
     `lookup`,
@@ -309,9 +314,10 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
         <Button
           id={id}
           ref={triggerRef as any}
-          disabled={disabled}
+          disabled={disabled || !!loadingMessage}
           variant="outline"
           role="combobox"
+          aria-busy={!!loadingMessage}
           aria-expanded={open}
           aria-label={ariaLabel ?? accessibility?.label}
           aria-describedby={accessibility?.describedBy}
@@ -319,13 +325,18 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
           data-placeholder={selectedItem || clearSelected ? undefined : ''}
           className={cn(
             'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
+            loadingMessage && 'disabled:opacity-100',
             className,
           )}>
-          {selectedItem && getIcon && <ResourceSelectorIcon icon={getIcon(selectedItem)} />}
-          <span className="min-w-0 flex-1 truncate text-left" title={defaultDisplay(selectedItem)}>
-            {defaultDisplay(selectedItem) ?? placeholder}
+          {!loadingMessage && selectedItem && getIcon && <ResourceSelectorIcon icon={getIcon(selectedItem)} />}
+          <span className="min-w-0 flex-1 truncate text-left" title={loadingMessage ?? defaultDisplay(selectedItem)}>
+            {loadingMessage ?? defaultDisplay(selectedItem) ?? placeholder}
           </span>
-          <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+          {loadingMessage ? (
+            <LoaderCircle aria-hidden className="size-4 shrink-0 text-primary motion-safe:animate-spin" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+          )}
         </Button>
       </PopoverTrigger>
 

@@ -28,6 +28,13 @@ pub struct SwarmServiceSpec {
     pub arguments: Vec<String>,
     #[serde(default)]
     pub environment: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "sops_patch"
+    )]
+    #[schema(value_type = Option<crate::api::resources::bindings::spec::WorkloadSopsSchema>, required=false)]
+    pub sops: Option<Option<citadel_swarm_services::SwarmServiceSops>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<crate::api::resources::schema_models::primitives::ConfigFileSchema>>)]
     pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
@@ -82,6 +89,7 @@ impl TryFrom<citadel_swarm_services::SwarmServiceSpec> for SwarmServiceSpec {
             command: value.command,
             arguments: value.arguments,
             environment: value.environment,
+            sops: value.sops.map(Some),
             config_files: value.config_files,
             environment_import: value.environment_import,
             labels: value.labels,
@@ -114,6 +122,7 @@ impl From<SwarmServiceSpec> for citadel_swarm_services::SwarmServiceSpec {
             command: value.command,
             arguments: value.arguments,
             environment: value.environment,
+            sops: value.sops.flatten(),
             config_files: value.config_files,
             environment_import: value.environment_import,
             labels: value.labels,
@@ -162,4 +171,12 @@ impl From<DuplicateSourceInput> for citadel_swarm_services::SwarmServiceDuplicat
 
 const fn one_option() -> Option<i32> {
     Some(1)
+}
+
+// Omission keeps the saved upload even for editors without binding visibility.
+// An explicit null requests removal and requires the same permission as replacement.
+fn sops_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<citadel_swarm_services::SwarmServiceSops>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }

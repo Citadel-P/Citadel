@@ -1,3 +1,6 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { invalidateCredentials } from '@/features/credentials/queries';
+import { useUploadedEnvironmentActor } from '@/features/bindings/uploaded-environment';
 import { CitadelIcons } from '@/lib/icons';
 import { Braces, Files, KeyRound, PackagePlus } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -7,7 +10,7 @@ import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { WorkloadEnvironment } from '@/components/custom/workload-environment';
-import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
+import { normalizeWorkloadUpdate, previewWorkload, useWorkloadDraft, withoutSops } from '@/lib/use-workload-draft';
 import { useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
@@ -98,11 +101,13 @@ export const DeploymentForm = ({
   mode,
   metadataChanged,
   bindingNotice,
+  canViewResourceBindings,
   disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
   bindingNotice?: boolean;
+  canViewResourceBindings?: boolean;
   disabled?: boolean;
 }) => {
   const id = useParams().id;
@@ -125,9 +130,10 @@ export const DeploymentForm = ({
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
 
-  const { mutateAsync: createDeployment } = useMutate('createDeployment');
+  const queryClient = useQueryClient();
+  const { mutateAsync: createDeployment, savePrivate: createPrivate } = useMutate('createDeployment');
   const { mutateAsync: adoptContainer } = useMutate('adoptContainer');
-  const { mutateAsync: updateDeployment } = useMutate('updateDeployment');
+  const { mutateAsync: updateDeployment, savePrivate: updatePrivate } = useMutate('updateDeployment');
   const { data: deploymentCfg } = useRead('getDeploymentConfig', { deploymentId: id });
   const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
   const { data: duplicateDraftData, isFetching: isDuplicateDraftLoading } = useRead(
@@ -244,6 +250,10 @@ export const DeploymentForm = ({
   const protectionResourceId = mode === 'edit' && currentPlatformId === original.platformId ? id : undefined;
   const { policy } = useWorkloadProtections(currentPlatformId, 'Deployment', protectionResourceId);
   const currentSpec = { ...original.spec, ...update.spec };
+  const sopsActor = useUploadedEnvironmentActor(
+    !disabled && !adoptFrom && !duplicateFrom && (mode === 'add' || !!canViewResourceBindings),
+    mode === 'add' ? 'Deployment' : undefined,
+  );
   const currentImage = update.spec?.image ?? original.spec?.image;
   const provider = currentImage?.$type;
   const updateRestriction =
@@ -379,12 +389,19 @@ export const DeploymentForm = ({
       }
 
       const data = payload as CreateDeploymentInput;
-      return createDeployment({ data });
+      return data.spec.sops?.content ? createPrivate({ data }) : createDeployment({ data });
     },
     onUpdate: async (payload) => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
-      const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: payload.spec };
-      return updateDeployment({ deploymentId: id, data });
+      // A replacement must never inherit the previous file's credential or revision
+      // from FormBuilder's deep merge. Omit the binding on unrelated settings edits.
+      const sops = update.spec?.sops;
+      const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: { ...payload.spec, sops } };
+      const save = sops?.content ? updatePrivate : updateDeployment;
+      const result = await save({ deploymentId: id, data });
+      const previous = original.spec?.sops?.credentialId;
+      if (sops !== undefined && previous) void invalidateCredentials(queryClient, [previous]);
+      return result;
     },
     onRefresh: () => reconcile(),
   });
@@ -776,6 +793,15 @@ export const DeploymentForm = ({
                 lookup={resourceBindingLookupData?.data}
                 disabled={disabled}
                 canLoad={!adoptFrom && !duplicateFrom}
+                sops={canViewResourceBindings || sopsActor ? currentSpec.sops : undefined}
+                savedPreview={
+                  sopsActor && id && currentSpec.sops?.revision
+                    ? { actor: sopsActor, id, revision: currentSpec.sops.revision }
+                    : undefined
+                }
+                onEncrypted={
+                  sopsActor ? (sops) => set((previous) => ({ spec: { ...previous.spec!, sops } })) : undefined
+                }
                 onChange={(environmentVariables) =>
                   set((previous) => ({ spec: { ...previous.spec!, environmentVariables } }))
                 }
@@ -840,6 +866,9 @@ export const DeploymentForm = ({
       currentSpec.networks?.length,
       currentSpec.volumes?.length,
       currentSpec.environmentVariables?.length,
+      currentSpec.sops,
+      sopsActor,
+      canViewResourceBindings,
       currentSpec.configFiles?.length,
       currentSpec.updateBehavior,
       availableImageSources,
@@ -931,7 +960,9 @@ export const DeploymentForm = ({
         original={original}
         update={update}
         setUpdate={setUpdate}
-        normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
+        prepareDraft={withoutSops}
+        preparePreview={previewWorkload}
+        normalizeUpdate={(patch) => normalizeWorkloadUpdate(patch, original)}
         onReset={() => setUpdate({})}
         onSave={async (value) => {
           await handleSave(

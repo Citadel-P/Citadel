@@ -8,7 +8,7 @@ Citadel bindings let you attach variables and secret keys to Stacks, Deployments
 ## Supply a secret to an application
 
 1. Open the Stack, Deployment or managed Swarm Service and select **Bindings → Add Binding → Secret**.
-2. Enter `API_TOKEN` as the name. Choose **Citadel encrypted secret**, enter the value and save. To reuse a saved definition, select **Existing secret** and choose one available to this workload.
+2. Under **Source**, choose **Citadel encrypted secret**. Enter `API_TOKEN` as the **Binding name**, enter the value and save. To reuse a saved definition, select **Existing secret**, choose a saved secret and confirm or edit the suggested binding name.
 3. Reference `API_TOKEN: ${API_TOKEN}` under the Compose service’s `environment`, or enter `API_TOKEN=${API_TOKEN}` under **Environment** on a Deployment or managed Swarm Service.
 4. Save and deploy. Verify authentication without printing the secret.
 
@@ -187,15 +187,15 @@ For Compose interpolation, later sources take precedence when they define the sa
 For a complete example, [use a KV v2 secret in a Stack](/guides/vault), rotate it and pin a previous version.
 
 1. Open **Configuration → Credentials → Add Credential**. Choose **Secret Provider**. Name the credential `production-vault`, enter the base URL and mount path, then provide the Vault token. See [Credentials](/resources/credentials).
-2. In **Bindings**, select **Add Binding → Secret**. Name it `POSTGRES_PASSWORD` and choose **Vault / OpenBao · production-vault** under **Source**. You can also connect a provider here. Saving that credential and then cancelling the binding leaves the credential available.
+2. In **Bindings**, select **Add Binding → Secret**. Choose **Vault / OpenBao · production-vault** under **Source**. You can also connect a provider here. Saving that credential and then cancelling the binding leaves the credential available.
 3. For a record at `secret/databases/postgres` on mount `secret`, enter `databases/postgres` as the path and `PASSWORD` as the key. Leave **Version** blank to read the latest value on each full deployment, or enter a positive version to pin it.
-4. **Test access** checks the selected field without displaying its value. Save the binding and use `${POSTGRES_PASSWORD}` in your workload.
+4. Change **Binding name** from `PASSWORD` to `POSTGRES_PASSWORD`. Select **Test access** to check the selected field without displaying its value. Save the binding and use `${POSTGRES_PASSWORD}` in your workload.
 
 Opening Bindings does not contact the provider. Citadel resolves the value during execution. Unavailable references block deployment. Citadel allows up to 90 seconds to resolve a batch of secrets. A shorter operation timeout takes precedence. Rotating a remote value does not automatically redeploy workloads.
 
 ## SOPS environment files
 
-For a Stack with a SOPS-encrypted dotenv file, connect one age credential
+For a Stack, [Deployment](/resources/deployments#encrypted-environment-file-sops) or [Swarm Service](/resources/swarm-services#encrypted-environment-file-sops) with a SOPS-encrypted dotenv file, connect one age credential
 under **Bindings → Add Binding → Encrypted environment file (SOPS)**.
 One binding covers all selected encrypted files. Follow the
 [SOPS guide](/guides/sops) to try it with two variables.
@@ -205,7 +205,7 @@ One binding covers all selected encrypted files. Follow the
 To test a secret in a running container and verify rotation, follow [Use Infisical secrets in a Deployment](/guides/infisical) or [Use Doppler secrets in a Stack](/guides/doppler).
 
 1. Save a [Secret Provider credential](/resources/credentials) named `payments-prod`.
-2. Open **Bindings → Add Binding → Secret**. Name the binding `DATABASE_URL`, select that credential and enter the exact key `PRIMARY_DB_URL`. For Infisical, set **Folder** to `/api` or keep `/` for the root. Doppler uses the credential’s config.
+2. Open **Bindings → Add Binding → Secret**. Select the credential under **Source**. For Infisical, set **Folder** to `/api` or keep `/` for the root. Doppler uses the credential’s config. Enter the exact **Secret key** `PRIMARY_DB_URL` and change the suggested **Binding name** to `DATABASE_URL`.
 3. Choose **Test access**, save the binding and use `${DATABASE_URL}` in your workload. Deploy to read the current value. Privileged runtime users can inspect environment values.
 
 Infisical reads shared secrets by name through the v4 API. Imports are disabled. Infisical expands references within values, so restrict the machine identity’s access to referenced secrets as well. Doppler returns computed values. Citadel checks the managed project and config identifiers on each filtered read. It leaves literal placeholders unchanged. Missing identifiers or a different scope fail the read.

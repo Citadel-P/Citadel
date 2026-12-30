@@ -1,4 +1,5 @@
 use super::*;
+use citadel_bindings::sops::{ResolvedEnvironment, SopsSource};
 
 impl DeploymentService {
     pub async fn apply(
@@ -271,34 +272,44 @@ impl ApplyOperation {
             .environment_variables
             .as_deref()
             .unwrap_or_default();
-        let referenced = match referenced_binding_names(configured_environment) {
-            Ok(referenced) => referenced,
-            Err(error) => {
-                self.report_configuration_failure(&error.to_string()).await;
-                return Err(error);
-            }
-        };
+        let referenced = self
+            .configuration_result(referenced_binding_names(configured_environment))
+            .await?;
         let links = citadel_primitives::config_file::links(&self.claim.spec.config_files)
             .map_err(DeploymentError::Validation)?;
-        let resolved = tokio::select! {
+        let resolution = tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(DeploymentError::Cancelled),
-            resolved = self.bindings.resolve(self.claim.id, &referenced,&links, Some(self.claim.row_version)) => match resolved {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    self.report_configuration_failure(&error.to_string()).await;
-                    return Err(error);
-                }
-            },
+            result = self.bindings.resolve(self.claim.id, &referenced, &links, Some(self.claim.row_version)) => result,
         };
-        let environment = match build_environment(configured_environment, &referenced, &resolved) {
-            Ok(environment) => environment,
-            Err(error) => {
-                self.report_configuration_failure(&error.to_string()).await;
-                return Err(error);
-            }
-        };
+        let resolved = self.configuration_result(resolution).await?;
+        let mut environment = self
+            .configuration_result(build_environment(
+                configured_environment,
+                &referenced,
+                &resolved,
+            ))
+            .await?;
         self.send(DeploymentProgress::info(binding_message(&resolved)));
+        // Resolve before any destructive operation. Keep plaintext out of
+        // persisted claims, binding snapshots and configuration templates.
+        let encrypted = if let Some(file) = &self.claim.spec.sops {
+            let result = file
+                .resolve(
+                    self.bindings.sops()?,
+                    None,
+                    SopsSource::Deployment(self.claim.platform_id),
+                    &environment.values,
+                    cancellation,
+                )
+                .await
+                .map_err(DeploymentError::from_sops);
+            let result = self.configuration_result(result).await?;
+            self.send(DeploymentProgress::info(result.summary()));
+            Some(result)
+        } else {
+            None
+        };
         self.send(DeploymentProgress {
             status: Some("Applying".into()),
             ..DeploymentProgress::info(format!(
@@ -321,6 +332,7 @@ impl ApplyOperation {
             spec: self.claim.spec.clone(),
             environment_variables: environment.values,
         };
+        command.spec.sops = None;
         if !links.is_empty() {
             let variables = resolved
                 .entries
@@ -345,9 +357,7 @@ impl ApplyOperation {
             )
             .await?;
         self.report_admission(messages).await?;
-        self.bindings
-            .verify(self.claim.id, &resolved.evidence)
-            .await?;
+        self.verify_bindings(&resolved, encrypted.as_ref()).await?;
         if self.recreate
             && let Some(container_id) = self.claim.existing_docker_container_id.as_deref()
         {
@@ -374,16 +384,21 @@ impl ApplyOperation {
                     )),
                 })?;
             self.report_admission(messages).await?;
+            self.verify_bindings(&resolved, encrypted.as_ref()).await?;
         }
 
-        command
-            .spec
-            .labels
-            .get_or_insert_with(Default::default)
-            .insert(
-                crate::APPLY_VERSION_LABEL.into(),
-                self.claim.row_version.to_string(),
+        let labels = command.spec.labels.get_or_insert_with(Default::default);
+        if let Some(encrypted) = encrypted {
+            encrypted.inject(
+                &mut command.environment_variables,
+                &mut environment.redaction_values,
             );
+            labels.insert(citadel_primitives::SOPS_ENV_LABEL.into(), "true".into());
+        }
+        labels.insert(
+            crate::APPLY_VERSION_LABEL.into(),
+            self.claim.row_version.to_string(),
+        );
         let mut runtime_result = self
             .runtime
             .apply_container(self.claim.platform_id, &command, cancellation)
@@ -472,8 +487,40 @@ impl ApplyOperation {
         Ok(())
     }
 
-    async fn report_configuration_failure(&self, message: &str) {
-        let Some(alerts) = &self.alerts else { return };
+    async fn verify_bindings(
+        &self,
+        resolved: &ResolvedDeploymentBindings,
+        encrypted: Option<&ResolvedEnvironment>,
+    ) -> Result<(), DeploymentError> {
+        self.configuration_result(
+            self.bindings
+                .verify(self.claim.id, &resolved.evidence)
+                .await,
+        )
+        .await?;
+        if let Some(encrypted) = encrypted {
+            let checked = encrypted
+                .evidence
+                .verify(self.bindings.sops()?)
+                .await
+                .map_err(DeploymentError::from_sops);
+            self.configuration_result(checked).await?;
+        }
+        Ok(())
+    }
+
+    async fn configuration_result<T>(
+        &self,
+        result: Result<T, DeploymentError>,
+    ) -> Result<T, DeploymentError> {
+        let (Some(alerts), Err(error)) = (&self.alerts, &result) else {
+            return result;
+        };
+        let message = match error {
+            DeploymentError::Cancelled => return result,
+            DeploymentError::Storage(_) => "Could not read the Deployment configuration.".into(),
+            _ => error.to_string(),
+        };
         let observation = AlertObservation {
             alert_type: "DeploymentConfigurationResolutionFailed".to_owned(),
             info: serde_json::json!({
@@ -491,6 +538,7 @@ impl ApplyOperation {
             matched: true,
         };
         let _ = alerts.observe(&observation).await;
+        result
     }
 
     async fn report_admission(

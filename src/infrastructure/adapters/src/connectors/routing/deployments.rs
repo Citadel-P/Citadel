@@ -1358,6 +1358,7 @@ mod tests {
                 networks: Some(vec!["frontend".to_owned()]),
                 command: Some(vec!["nginx".to_owned()]),
                 config_files: None,
+                sops: None,
                 environment_import: Vec::new(),
                 environment_variables: Some(vec!["IGNORED=source".to_owned()]),
             },

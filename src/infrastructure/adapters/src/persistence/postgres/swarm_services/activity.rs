@@ -42,7 +42,7 @@ pub(crate) fn activity_snapshot(
         description: row.try_get("description").map_err(storage)?,
         docker_name: row.try_get("dockername").map_err(storage)?,
         docker_service_id: row.try_get("dockerserviceid").map_err(storage)?,
-        spec: row.try_get("spec").map_err(storage)?,
+        spec: super::super::bindings::sops::activity_spec(row.try_get("spec").map_err(storage)?),
     })
 }
 pub(crate) async fn insert_swarm_activity(

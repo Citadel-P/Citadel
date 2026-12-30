@@ -26,6 +26,7 @@ pub use repository::SecretProtector;
 mod service;
 pub use service::SecretService;
 pub mod secret_providers;
+pub mod sops;
 pub use secret_providers::{
     SecretProviderTester, SecretTestResult, TestSecretProviderInput, VaultReference,
 };

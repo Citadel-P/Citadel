@@ -33,6 +33,7 @@ mod bindings;
 mod delete;
 mod mutations;
 mod read;
+mod sops;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -69,6 +70,7 @@ pub struct DeploymentService {
     delete_timeout: Duration,
     apply_timeout: Duration,
     apply_slots: Arc<Semaphore>,
+    review_slots: Arc<Semaphore>,
     alerts: Option<Arc<dyn AlertEventSink>>,
     adoption: Option<Arc<dyn crate::adoption::ContainerAdoptionPort>>,
 }
@@ -94,6 +96,7 @@ impl DeploymentService {
             delete_timeout: Duration::from_secs(30),
             apply_timeout: Duration::from_secs(10 * 60),
             apply_slots: Arc::new(Semaphore::new(4)),
+            review_slots: Arc::new(Semaphore::new(4)),
             alerts: None,
             adoption: None,
         }

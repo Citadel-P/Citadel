@@ -130,6 +130,26 @@ describe('SwarmServiceFormComponents', () => {
     );
   }
 
+  it('requires a credential before applying encrypted files without blocking existing tasks', async () => {
+    server.use(
+      http.get('*/api/v1/profile', () =>
+        HttpResponse.json({ id: 'alice', authentication: { isSharedAccount: false } }),
+      ),
+    );
+    const resource = managedService({ needsSopsCredential: true, hasPendingDesiredChanges: true });
+    resource.capabilities!.canViewResourceBindings = true;
+    const { rerender } = renderCitadel(serviceHeader(resource));
+    const apply = () => screen.getByRole('button', { name: 'Apply' });
+    expect(apply()).toBeDisabled();
+    expect(apply()).not.toHaveClass('motion-safe:animate-pending-action');
+    expect(screen.getByText('SOPS credential required')).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Configure binding' })).toHaveAttribute('href', '/#bindings');
+    expect(screen.getByRole('button', { name: 'Restart Tasks' })).toBeEnabled();
+    rerender(serviceHeader({ ...resource, needsSopsCredential: false }));
+    expect(apply()).toBeEnabled();
+    expect(apply()).toHaveClass('motion-safe:animate-pending-action');
+  });
+
   it('pulses for the first Apply and a corrected draft after Docker rejects creation', async () => {
     const draft = managedService({
       health: SwarmServiceHealth.Created,

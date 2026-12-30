@@ -344,9 +344,12 @@ has a 90-second deadline, shorter than Swarm's prepared-operation expiry.
 `PostgresSecretValueResolver` opens sealed credentials for both capabilities
 and selects the connector from `ProviderReaders`. For
 [SOPS](specifications/secret-bindings.md#reusable-age-identities-for-sops),
-the Stack owns file selection and approval. The resolver checks the source
-and credential grants, releases database locks before decryption and rechecks
-access and material revision after I/O. The `FileDecryptor` receives only
+[Bindings](../src/features/bindings/src/sops.rs) owns the shared file resolver
+contract and the checks after decryption. Stacks approve Compose inputs and
+their destinations. Deployments and Swarm Services use a sealed dotenv upload and pin the tested
+credential revision. The PostgreSQL adapter checks grants and releases locks
+before provider I/O. All three workloads recheck the observed revision before
+dispatch. The `FileDecryptor` receives only
 ciphertext, key material and cancellation. The SOPS connector owns the
 executable and its private input pipe.
 

@@ -528,7 +528,11 @@ pub fn map_service(value: SwarmService) -> RuntimeSwarmService {
         running_task_count: bounded_i32(unsigned(&value.service_status, &["RunningTasks"])),
         desired_task_count: bounded_i32(unsigned(&value.service_status, &["DesiredTasks"])),
         update_state: string_or_default(&value.update_status, &["State"]),
-        update_message: string(&value.update_status, &["Message"]),
+        update_message: if crate::swarm::inspection::protected_service(&value.spec) {
+            None
+        } else {
+            string(&value.update_status, &["Message"])
+        },
         ports: port_strings(&value.endpoint),
         network_ids: crate::swarm::inspection::service_network_ids(&value.spec, &value.endpoint),
         secret_ids: string_array(

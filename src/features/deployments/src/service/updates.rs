@@ -240,6 +240,7 @@ impl DeploymentService {
                         return Ok(());
                     }
                     if checked.adopted_container_id.is_some()
+                        || checked.spec.needs_sops_credential()
                         || checked.spec.update_behavior != UpdateBehavior::AutoDeploy
                         || !self
                             .entitlements

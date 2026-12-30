@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { ConfigFile, StackFileView } from '@/api/generated/api.types';
+import type { ConfigFile, StackFileView, SwarmServiceSpec, WorkloadSops } from '@/api/generated/api.types';
+import { fileForSave } from './file-bindings';
 
 // Compare in mount order, independently of the property order returned by the API.
 export function sameWorkloadFiles<T extends ConfigFile | StackFileView>(files: T[], saved: T[]) {
@@ -30,6 +31,40 @@ export function omitUnchangedConfigFiles<T extends { spec?: { configFiles?: Conf
   const { configFiles: _files, ...other } = spec;
   return (Object.keys(other).length ? { ...rest, spec: other } : rest) as T;
 }
+
+type WorkloadUpdate = { spec?: { configFiles?: ConfigFile[] | null; sops?: WorkloadSops | null } };
+
+// Encrypted uploads only belong in the private save request, never browser drafts or previews.
+export function withoutSops<T extends WorkloadUpdate>(value: T): T {
+  if (!value.spec || !('sops' in value.spec)) return value;
+  const { sops: _sops, ...spec } = value.spec;
+  const { spec: _spec, ...other } = value;
+  return (Object.keys(spec).length ? { ...other, spec } : other) as T;
+}
+
+export function previewWorkload(value: WorkloadUpdate) {
+  const file = value.spec?.sops;
+  if (!file?.content) return value;
+  return {
+    ...value,
+    spec: { ...value.spec, sops: { path: file.path, status: 'Connect an age credential after saving' } },
+  };
+}
+
+export function normalizeWorkloadUpdate<T extends WorkloadUpdate>(patch: T, original: WorkloadUpdate): T {
+  const next = omitUnchangedConfigFiles(patch, original.spec?.configFiles);
+  return next.spec?.sops === null && !original.spec?.sops ? withoutSops(next) : next;
+}
+
+export const prepareSwarmServiceSpecForWrite = (spec: SwarmServiceSpec): SwarmServiceSpec => {
+  const { $type, ...image } = spec.image;
+  const imageType = $type ?? ('buildProjectId' in image ? 'Build' : 'External');
+  return {
+    ...spec,
+    ...(spec.configFiles && { configFiles: spec.configFiles.map(fileForSave) }),
+    image: { $type: imageType, ...image } as SwarmServiceSpec['image'],
+  };
+};
 
 // Keep the original and its concurrency token together across realtime refreshes.
 export function useWorkloadDraft<T extends { rowVersion?: number | string }>(

@@ -211,3 +211,16 @@ impl From<citadel_bindings::BindingUse> for BindingUseView {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkloadSopsReview {
+    pub names: Vec<String>,
+    pub material_revision: i64,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct WorkloadSopsFile {
+    pub revision: Uuid,
+    pub content: String,
+}

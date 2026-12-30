@@ -135,17 +135,7 @@ pub(super) fn resolve_environment(
     Ok((environment, redactions))
 }
 
-pub(super) fn redact(mut message: String, secrets: &[String]) -> String {
-    for value in secrets.iter().filter(|value| !value.is_empty()) {
-        if message.contains(value) {
-            if value.contains('*') || message.len() > 65536 {
-                return "Sensitive output hidden.".into();
-            }
-            message = message.replace(value, "********");
-        }
-    }
-    message
-}
+pub(super) use citadel_primitives::redaction::redact_message as redact;
 
 pub(super) fn redact_runtime_messages(result: &mut StackRuntimeResult, secrets: &[String]) {
     for item in &mut result.messages {

@@ -3,6 +3,7 @@ use citadel_contracts::citadel::shared_models::v1::ContainerStateType;
 use citadel_platforms::{
     RuntimeCapabilityError, RuntimeErrorKind, containers::ContainerInspectionPort,
 };
+pub use citadel_primitives::SOPS_ENV_LABEL;
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
@@ -66,11 +67,27 @@ pub fn invalid(message: &str) -> RuntimeCapabilityError {
     RuntimeCapabilityError::new(RuntimeErrorKind::Conflict, message, false)
 }
 
+/// A SOPS file can supply arbitrary names. The immutable container label
+/// remains authoritative after the file is replaced or disconnected.
+pub fn redact_protected_entry(entry: &mut String) {
+    if let Some(index) = entry.find('=') {
+        entry.truncate(index + 1);
+        entry.push_str("********");
+    }
+}
+
 /// Preserve dictionary keys (labels, paths, port names, network names), unlike
 /// indiscriminately camel-casing every JSON key. Agent/protobuf containers and
 /// Docker responses have the same information but different collection wrappers.
 pub fn map_inspection(document: Value, expected_id: &str) -> Result<Value, RuntimeCapabilityError> {
     let mut result = normalize(document, "");
+    let protected = result["config"]["labels"][SOPS_ENV_LABEL] == "true";
+    if protected
+        && let Some(error) = result.pointer_mut("/state/error")
+        && error.as_str().is_some_and(|s| !s.is_empty())
+    {
+        *error = Value::String("********".into());
+    }
     let secrets = result
         .pointer("/config/env")
         .and_then(Value::as_array)
@@ -78,7 +95,9 @@ pub fn map_inspection(document: Value, expected_id: &str) -> Result<Value, Runti
         .flatten()
         .filter_map(|v| v.as_str()?.split_once('='))
         .filter(|(name, value)| {
-            !value.is_empty() && citadel_primitives::is_sensitive_environment_name(name)
+            !protected
+                && !value.is_empty()
+                && citadel_primitives::is_sensitive_environment_name(name)
         })
         .map(|(_, value)| value.to_owned())
         .collect::<Vec<_>>();
@@ -91,7 +110,7 @@ pub fn map_inspection(document: Value, expected_id: &str) -> Result<Value, Runti
         }
         for log in logs {
             if let Some(output) = log.get_mut("output") {
-                redact_health_text(output, &secrets);
+                redact_health_text(output, &secrets, protected);
             }
         }
     }
@@ -99,8 +118,8 @@ pub fn map_inspection(document: Value, expected_id: &str) -> Result<Value, Runti
         .pointer_mut("/config/healthcheck/test")
         .and_then(Value::as_array_mut)
     {
-        for argument in command {
-            redact_health_text(argument, &secrets);
+        for (i, argument) in command.iter_mut().enumerate() {
+            redact_health_text(argument, &secrets, protected && i > 0);
         }
     }
     if result["id"].as_str() != Some(expected_id) {
@@ -113,11 +132,13 @@ pub fn map_inspection(document: Value, expected_id: &str) -> Result<Value, Runti
         .and_then(Value::as_array_mut)
     {
         for entry in environment {
-            if let Some((name, value)) = entry.as_str().and_then(|value| value.split_once('='))
-                && !value.is_empty()
-                && citadel_primitives::is_sensitive_environment_name(name)
+            if let Value::String(entry) = entry
+                && (protected
+                    || entry.split_once('=').is_some_and(|(name, value)| {
+                        !value.is_empty() && citadel_primitives::is_sensitive_environment_name(name)
+                    }))
             {
-                *entry = Value::String(format!("{name}=********"));
+                redact_protected_entry(entry);
             }
         }
     }
@@ -149,7 +170,11 @@ pub fn map_inspection(document: Value, expected_id: &str) -> Result<Value, Runti
     Ok(result)
 }
 
-fn redact_health_text(value: &mut Value, secrets: &[String]) {
+fn redact_health_text(value: &mut Value, secrets: &[String], protected: bool) {
+    if protected {
+        *value = Value::String("********".into());
+        return;
+    }
     if let Some(text) = value.as_str() {
         let mut text = text.to_owned();
         for secret in secrets {
@@ -290,6 +315,27 @@ fn field_name(name: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sops_masks_arbitrary_environment_names_and_probe_details() {
+        let document = json!({
+            "Id":"abc",
+            "Config":{
+                "Labels":{(SOPS_ENV_LABEL):"true"},
+                "Env":["APP_MODE=private=value\nmore", "EMPTY="],
+                "Healthcheck":{"Test":["CMD-SHELL","check private"]}
+            },
+            "State":{"Error":"private", "Health":{"Log":[{"Output":"private","ExitCode":1}]}}
+        });
+        let result = map_inspection(document, "abc").unwrap();
+        assert_eq!(
+            result["config"]["env"],
+            json!(["APP_MODE=********", "EMPTY=********"])
+        );
+        assert_eq!(result["state"]["health"]["log"][0]["exitCode"], 1);
+        assert!(!result.to_string().contains("private"));
+        assert_eq!(map_inspection(result.clone(), "abc").unwrap(), result);
+    }
 
     #[test]
     fn terminal_trust_uses_effective_mounts_and_namespaces_without_a_live_grant() {

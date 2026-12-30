@@ -34,3 +34,4 @@ pub mod updates;
 
 pub mod instance;
 mod instance_tools;
+mod workload_sops;

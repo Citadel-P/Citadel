@@ -11,6 +11,109 @@ use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn deployment_sops_file_requires_binding_access_and_blocks_unbound_claims() {
+    let url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new().connect(&url).await.unwrap();
+    let store = PostgresDeploymentRepository::new(pool.clone());
+    let editor = ActorId::new(Uuid::now_v7());
+    let platform = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES($1,$2,'Local',1,0,1048576,$2,0,'{"$type":"Docker"}','Online',0)"#)
+        .bind(platform).bind(format!("sops-{platform}")).execute(&pool).await.unwrap();
+    let created = store
+        .create(
+            ActorId::new(SYSTEM_ACTOR_ID),
+            true,
+            &CreateDeployment {
+                name: format!("sops-{platform}"),
+                platform_id: platform,
+                description: None,
+                spec: local_spec(None),
+                tag_ids: vec![],
+                duplicate_source: None,
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(editor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(gen_random_uuid(),$1,1,$2,0,0),(gen_random_uuid(),$1,2,$3,1,0)")
+        .bind(editor.value()).bind(platform).bind(created.id).execute(&pool).await.unwrap();
+    let mut spec = created.spec.clone();
+    spec.sops = Some(citadel_deployments::DeploymentSops {
+        path: "demo.enc.env".into(),
+        revision: "v1".into(),
+        credential_id: None,
+        material_revision: None,
+        content: None,
+        sealed: "sealed-fixture".into(),
+    });
+    for administrator in [false, true] {
+        assert!(matches!(
+            store
+                .update_config(
+                    editor,
+                    administrator,
+                    created.id,
+                    created.row_version,
+                    &spec
+                )
+                .await,
+            Err(DeploymentError::Forbidden)
+        ));
+    }
+    sqlx::query(
+        "UPDATE resourceaccesses SET specificpermissions=$3 WHERE actorid=$1 AND resourceid=$2",
+    )
+    .bind(editor.value())
+    .bind(created.id)
+    .bind(citadel_primitives::SpecificPermission::ResourceBindings as i32)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let saved = store
+        .update_config(editor, false, created.id, created.row_version, &spec)
+        .await
+        .unwrap();
+    assert_eq!(saved.spec.sops, spec.sops);
+    for limit in [None, Some(1)] {
+        let filter = DeploymentFilter {
+            platform_id: Some(platform),
+            limit,
+            ..Default::default()
+        };
+        let items = store.list_authorized(editor, false, &filter).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].spec.needs_sops_credential());
+        assert!(items[0].spec.sops.as_ref().unwrap().sealed.is_empty());
+    }
+    let system = ActorId::new(SYSTEM_ACTOR_ID);
+    assert!(
+        matches!(store.claim_apply(system, true, created.id).await, Err(DeploymentError::Validation(message)) if message.contains("Bindings"))
+    );
+    assert!(
+        store
+            .duplicate_draft(system, true, created.id)
+            .await
+            .unwrap()
+            .draft
+            .spec
+            .sops
+            .is_none()
+    );
+    store
+        .update_config(editor, false, created.id, saved.row_version, &created.spec)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn deployment_crud_duplicate_acl_and_delete_are_transactional() {
     let database_url = std::env::var("CITADEL_WORKLOAD_DATABASE_URL")
         .expect("CITADEL_WORKLOAD_DATABASE_URL is required for this fixture");
@@ -639,6 +742,7 @@ fn local_spec(volume: Option<&str>) -> DeploymentSpec {
         networks: None,
         command: None,
         config_files: None,
+        sops: None,
         environment_import: Vec::new(),
         environment_variables: None,
     }

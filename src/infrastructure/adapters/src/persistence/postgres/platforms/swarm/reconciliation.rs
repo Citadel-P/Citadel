@@ -1,5 +1,6 @@
 //! Operation outcomes are established by a complete, identity-validated manager
 //! snapshot. A failed inspection is never evidence that a Service is absent.
+use crate::persistence::postgres::bindings::sops::activity_spec;
 use chrono::{DateTime, Utc};
 use citadel_activities::{ActivityEventInfo, ActivityStatus};
 use citadel_platforms::{RuntimeInventorySnapshot, RuntimeSwarmInventory, RuntimeSwarmService};
@@ -251,26 +252,13 @@ pub(crate) async fn reconcile(
                     ActivityEventInfo::swarm_service_deleted(service),
                     ActivityStatus::Success,
                 ));
-                crate::persistence::postgres::bindings::lifecycle::remove_workload(
+                crate::persistence::postgres::swarm_services::remove_service(
                     tx,
                     actor,
-                    citadel_bindings::ResourceBindingScope::SwarmService,
                     id,
+                    operation_id,
                 )
-                .await
-                .map_err(storage)?;
-                sqlx::query("DELETE FROM swarmservices WHERE id=$1")
-                    .bind(id)
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(storage)?;
-                crate::persistence::postgres::tags::links::remove_for_deleted_resource(
-                    tx,
-                    citadel_tags::TaggableResourceType::SwarmService,
-                    id,
-                )
-                .await
-                .map_err(storage)?;
+                .await?;
             }
             Outcome::Complete => {
                 let live = live.unwrap();
@@ -288,8 +276,10 @@ pub(crate) async fn reconcile(
                         &kind,
                         operation_id,
                         spec.replicas,
-                        row.try_get("spec").map_err(storage)?,
-                        row.try_get("lastappliedspec").map_err(storage)?,
+                        activity_spec(row.try_get("spec").map_err(storage)?),
+                        row.try_get::<Option<_>, _>("lastappliedspec")
+                            .map_err(storage)?
+                            .map(activity_spec),
                         crate::persistence::postgres::swarm_services::admission_messages(&row)?,
                     ),
                     ActivityStatus::Success,
@@ -317,7 +307,7 @@ pub(crate) async fn reconcile(
                         operation_id,
                         kind.clone(),
                         message.clone(),
-                        row.try_get("spec").map_err(storage)?,
+                        activity_spec(row.try_get("spec").map_err(storage)?),
                         crate::persistence::postgres::swarm_services::admission_messages(&row)?,
                     ),
                     ActivityStatus::Failure,

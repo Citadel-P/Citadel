@@ -299,7 +299,7 @@ const toolDetails: Record<string, [ComponentType<{ className?: string }>, string
   pg_restore: [Database, 'Restore database backups'],
   psql: [Database, 'Run database operations'],
   createdb: [Database, 'Create recovery databases'],
-  SOPS: [CitadelIcons.Secret, 'Decrypt Stack environment files'],
+  SOPS: [CitadelIcons.Secret, 'Decrypt environment files for Stacks, Deployments and Swarm Services'],
 };
 
 type ToolRowProps = {

@@ -3,6 +3,7 @@ import { AlertMessage } from './alert-message';
 
 type Workload = {
   bindingStatus?: string | null;
+  needsSopsCredential?: boolean;
   controlState: ResourceControlState;
   platformStatus: PlatformStatus;
 };
@@ -23,6 +24,7 @@ export function WorkloadBindingNotice({
       </AlertMessage>
     );
   }
+  if (resource.needsSopsCredential) return null;
   return (
     <AlertMessage type="info" title="Redeployment required">
       Referenced variables or secrets have changed since the last deployment.{' '}

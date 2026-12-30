@@ -10,6 +10,7 @@ mod runtime;
 pub mod permissions;
 
 mod tasks;
+pub use citadel_bindings::sops::UploadedEnvironment as SwarmServiceSops;
 pub use tasks::SwarmServiceTaskSpawner;
 
 mod commands;

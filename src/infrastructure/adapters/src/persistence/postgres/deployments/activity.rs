@@ -1,4 +1,6 @@
+use super::super::bindings::sops::activity_spec;
 use super::*;
+
 pub(super) async fn insert_deployment_activity(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -58,7 +60,7 @@ pub(super) fn apply_result(
     bindings: &[DeploymentBindingSnapshot],
 ) -> Result<DeploymentResultActivitySnapshot, DeploymentError> {
     Ok(DeploymentResultActivitySnapshot {
-        previous_spec,
+        previous_spec: previous_spec.map(activity_spec),
         container_ids,
         message,
         resource_bindings: if bindings.is_empty() {
@@ -81,6 +83,6 @@ pub(super) fn snapshot(
         name: name.to_owned(),
         platform_id,
         description,
-        spec,
+        spec: activity_spec(spec),
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
-use crate::persistence::postgres::authorization::EFFECTIVE_RESOURCE_PERMISSION;
+use crate::persistence::postgres::authorization::effective_workload_permission;
+
 pub(super) async fn ensure_registry_read(
     tx: &mut Transaction<'_, Postgres>,
     actor: ActorId,
@@ -110,14 +111,9 @@ pub(super) async fn effective_permission(
     resource_type: i32,
     resource_id: Option<Uuid>,
 ) -> Result<EffectivePermission, DeploymentError> {
-    let (level, specifics) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
-        .bind(actor_id.value())
-        .bind(resource_type)
-        .bind(resource_id)
-        .fetch_one(&mut **tx)
+    effective_workload_permission(tx, actor_id, resource_type, resource_id)
         .await
-        .map_err(storage)?;
-    decode_permission(false, level, specifics)
+        .map_err(DeploymentError::Storage)
 }
 
 pub(super) async fn has_resource_access(

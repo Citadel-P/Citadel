@@ -855,13 +855,15 @@ impl DockerClient {
         spec: &Value,
         auth: Option<&str>,
     ) -> Result<Value, DockerError> {
-        document(
+        crate::swarm::service_update::mutation_result(
+            spec,
             self.api_result(
                 ServiceApiClient::new(self.configuration().await?)
                     .service_create(body(spec)?, auth)
                     .await,
             )
-            .await?,
+            .await
+            .and_then(document),
         )
     }
     pub async fn update_swarm_service(
@@ -881,13 +883,15 @@ impl DockerClient {
         auth: Option<&str>,
     ) -> Result<Value, DockerError> {
         validate_identifier(id)?;
-        document(
+        crate::swarm::service_update::mutation_result(
+            spec,
             self.api_result(
                 ServiceApiClient::new(self.configuration().await?)
                     .service_update(id, version, body(spec)?, Some("spec"), None, auth)
                     .await,
             )
-            .await?,
+            .await
+            .and_then(document),
         )
     }
     pub async fn delete_swarm_service(&self, id: &str) -> Result<(), DockerError> {

@@ -22,6 +22,9 @@ pub struct SwarmServiceSpecView {
     #[serde(default)]
     pub environment: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<crate::api::resources::bindings::spec::WorkloadSopsSchema>, required=false)]
+    pub sops: Option<citadel_swarm_services::SwarmServiceSops>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<crate::api::resources::schema_models::primitives::ConfigFileSchema>>)]
     pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
     #[serde(default)]
@@ -71,6 +74,7 @@ impl TryFrom<citadel_swarm_services::SwarmServiceSpec> for SwarmServiceSpecView 
             command: value.command,
             arguments: value.arguments,
             environment: value.environment,
+            sops: value.sops,
             config_files: value.config_files,
             labels: value.labels,
             user: value.user,

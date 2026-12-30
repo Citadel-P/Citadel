@@ -124,11 +124,11 @@ Open the Stack's **Bindings** tab and select **Add Binding → Secret**.
 
 | Field | Value |
 | --- | --- |
-| Name | `DB_PASSWORD` |
 | Source | **Vault / OpenBao · vault-test** |
 | Secret path | `citadel/database` |
 | Secret key | `PASSWORD` (case-sensitive) |
 | Version | Leave empty for the latest version |
+| Binding name | Change the suggestion to `DB_PASSWORD` |
 
 The [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 uses `secret/data/citadel/database` in the policy. Citadel supplies the mount and

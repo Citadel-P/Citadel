@@ -153,6 +153,11 @@ async fn ownership(
     tx: &mut Transaction<'_, Postgres>,
     labels: &Value,
 ) -> Result<(), SwarmServiceError> {
+    if labels.get(citadel_primitives::SOPS_ENV_LABEL).is_some() {
+        return Err(conflict(
+            "Services using SOPS cannot be adopted from Docker.",
+        ));
+    }
     if labels["com.docker.stack.namespace"]
         .as_str()
         .is_some_and(|v| !v.trim().is_empty())
@@ -257,6 +262,11 @@ impl SwarmServiceAdoptionPort for PostgresSwarmServiceAdoption {
         Result<AuthorizedResource<citadel_swarm_services::SwarmService>, SwarmServiceError>,
     > {
         Box::pin(async move {
+            if input.spec.sops.is_some() {
+                return Err(validation(
+                    "Add encrypted environment files after adoption.",
+                ));
+            }
             let (_, service) = self.load(actor, admin, platform, id, cancel).await?;
             if !bool::from(
                 self.fingerprint(platform, &service)?
@@ -479,6 +489,7 @@ fn definition(service: &SwarmServiceMessage) -> Result<SwarmServiceSpec, SwarmSe
     }
     Ok(SwarmServiceSpec {
         config_files: None,
+        sops: None,
         environment_import: Vec::new(),
         image: SwarmServiceImageInfo::External {
             registry_id: Uuid::nil(),

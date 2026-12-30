@@ -112,6 +112,7 @@ pub fn plan(
     if blockers.is_empty() {
         rewrite(&source, &mut spec, &mapping)?;
     }
+    let encrypted_file_copy_warning = "Upload the encrypted environment file again and connect an age credential before applying the copy. Review shared references and published ports.";
     let preview = CopyPreview {
         destination_node_id: None,
         id, source_name: source.name.clone(), platform_id: source.platform_id,
@@ -119,7 +120,15 @@ pub fn plan(
         warnings: vec![
             "The copy stays undeployed. Automatic updates, build redeploys, webhooks and deployment hooks are disabled.".into(),
             "Only the selected volume data is restored. Image data, tmpfs and container writable layers are not copied.".into(),
-            "Bindings, networks and external services remain shared references. Review credentials and published ports before applying the copy.".into(),
+            match &source.spec {
+                CopySpec::Deployment(spec) if spec.sops.is_some() =>
+                    encrypted_file_copy_warning.into(),
+                CopySpec::SwarmService(spec) if spec.sops.is_some() =>
+                    encrypted_file_copy_warning.into(),
+                CopySpec::Stack(spec) if spec.common().sops.is_some() =>
+                    "Configure the encrypted environment files and reconnect SOPS before applying the copy. Review shared references and published ports.".into(),
+                _ => "Bindings, networks and external services remain shared references. Review credentials and published ports before applying the copy.".into(),
+            },
             if current { "Volumes are copied one at a time, not as an atomic application snapshot. Keep applications quiesced until the copy completes. Temporary snapshots and new volumes require free disk space on the source host.".into() } else { "Snapshots may have different timestamps. Application consistency depends on how each backup was taken.".into() },
         ],
     };

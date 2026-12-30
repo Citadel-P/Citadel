@@ -256,8 +256,10 @@ runtime inputs and Binding precedence. Set `CITADEL_RUN_SWARM_LIFECYCLE=true`
 on an active disposable manager to inspect the resulting zero-replica Swarm
 service environment. Discard the daemon after the run.
 Set `CITADEL_TEST_SOPS_DATABASE_URL` to a separate disposable PostgreSQL
-database to exercise Web Editor upload, Test access, saving, credential
-usage, dispatch to a test runtime and activity redaction through the Stack API.
+database to exercise encrypted upload, Test access, saving, credential
+usage, dispatch to a test runtime and activity redaction through the Deployment,
+Swarm Service and Stack APIs. The Deployment and Service fixtures also check
+preview access, disconnection and removal.
 The Host fixture binds a credential after creation, checks the active services
 after a profile override, then rolls back after removing the live binding.
 The Tools checks cover the removal guard, a failed audit commit after removal,

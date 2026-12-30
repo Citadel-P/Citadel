@@ -40,6 +40,11 @@ pub(crate) fn secret_operation(lower_path: &str) -> bool {
     starts_with_segments(lower_path, "/api/v1/resourcebindings/secrets")
         || starts_with_segments(lower_path, "/api/v1/credentials/secret-provider")
         || starts_with_segments(lower_path, "/api/v1/stacks/sops")
+        || lower_path
+            .strip_prefix("/api/v1/deployments/")
+            .or_else(|| lower_path.strip_prefix("/api/v1/swarmservices/"))
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(_, operation)| starts_with_segments(operation, "sops"))
         || starts_with_segments(lower_path, "/api/v1/instance/tools/sops")
 }
 
@@ -153,6 +158,9 @@ mod tests {
                 "/api/v1/resourceBindings/secrets",
                 "/api/v1/CREDENTIALS/secret-provider/test",
                 "/API/v1/stacks/SOPS",
+                "/api/v1/deployments/id/sops",
+                "/api/v1/swarmServices/id/sops",
+                "/api/v1/swarmServices/id/sops/revision",
                 "/api/v1/instance/tools/sops/install",
                 "/api/v1/instance/tools/sops",
                 "/api/v1/platforms/id/containers/id/Terminal",

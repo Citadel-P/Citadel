@@ -48,6 +48,7 @@ pub fn spec(registry_id: Uuid, replicas: i32) -> SwarmServiceSpec {
         command: Vec::new(),
         arguments: Vec::new(),
         config_files: None,
+        sops: None,
         environment_import: Vec::new(),
         environment: Vec::new(),
         labels: BTreeMap::new(),

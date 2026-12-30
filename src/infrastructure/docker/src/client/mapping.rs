@@ -431,6 +431,22 @@ impl TryFrom<wire::Service> for SwarmService {
         })
     }
 }
+impl SwarmTask {
+    /// Apply at the common Docker boundary before either Core or an Agent maps a task.
+    pub(super) fn redact_protected(mut self) -> Self {
+        if self.spec["ContainerSpec"]["Labels"][citadel_primitives::SOPS_ENV_LABEL] == "true" {
+            if let Some(container) = self.spec["ContainerSpec"].as_object_mut() {
+                container.remove("Env");
+            }
+            if let Some(status) = self.status.as_object_mut() {
+                status.remove("Message");
+                status.remove("Err");
+            }
+        }
+        self
+    }
+}
+
 impl TryFrom<wire::Task> for SwarmTask {
     type Error = DockerError;
     fn try_from(v: wire::Task) -> Result<Self, Self::Error> {
@@ -446,7 +462,8 @@ impl TryFrom<wire::Task> for SwarmTask {
             node_id: v.node_id.unwrap_or_default(),
             status: json(v.status)?,
             desired_state: v.desired_state.map(|s| s.to_string()).unwrap_or_default(),
-        })
+        }
+        .redact_protected())
     }
 }
 impl TryFrom<wire::Secret> for SwarmSecret {

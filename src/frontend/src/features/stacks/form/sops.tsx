@@ -5,10 +5,8 @@ import type { StackSpec } from '@/api/generated/api.types';
 import { FieldInput, type FieldChange } from '@/components/custom/form-builder';
 import { FormFieldAccessibilityContext } from '@/components/custom/form-field-accessibility';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { StateBadge } from '@/components/custom/state-badge';
 import { Button } from '@/components/ui/button';
-import { CredentialPicker } from '@/features/credentials/picker';
-import { SopsInstallControl } from '@/features/instance/tools';
+import { SopsCredentialControl } from '@/features/bindings/sops';
 import type { StackInput } from './form';
 import { pendingSops, type useSopsReview } from './hooks/useSopsReview';
 
@@ -52,22 +50,9 @@ function MissingInput({ path, apply }: { path: string; apply: (source: string, p
 
 type Panel = ReturnType<typeof useSopsReview>['panel'];
 
-function VerificationStatus({ model }: { model: Panel }) {
-  const { credential, tool, testing, pending, verified, material, needsReview } = model.verification;
-  if (!model.permitted) return 'Restricted';
-  if (testing || pending) return 'Testing…';
-  if (model.verification.error) return 'Test failed';
-  if (verified) {
-    const revision = model.source === 'Git' ? model.commit : verified.revision.replace(/^sha256:/, '');
-    const { keys } = verified;
-    return (
-      <StateBadge
-        value="Valid"
-        title={revision ?? undefined}
-        label={`Verified · ${keys} ${keys === 1 ? 'key' : 'keys'}`}
-      />
-    );
-  }
+function credentialStatus(model: Panel) {
+  const { credential, tool, material, needsReview, error } = model.verification;
+  if (error) return 'Test failed';
   if (needsReview) return 'Review required';
   if (!credential) return null;
   return tool?.ready && material && model.connected ? 'Connected' : 'Unverified';
@@ -88,7 +73,7 @@ function SopsSetup({ model, include }: { model: Panel; include: (credential?: st
     inFiles,
   } = model;
   const { ready, target, generation } = model.review;
-  const { credential, pending, setup, tool, revisionChanged, canTest, check, verified, material } = verification;
+  const { credential, setup, tool, verified, material } = verification;
   if (bindLater && !pendingFiles) {
     if (!permitted) return null;
     return (
@@ -117,22 +102,7 @@ function SopsSetup({ model, include }: { model: Panel; include: (credential?: st
     );
   }
   const summary = mode === 'test';
-  const picker = !bindLater && permitted && target && tool?.ready && (
-    <CredentialPicker
-      key={generation + '/' + credential}
-      usage="Sops"
-      target={target}
-      summary={summary}
-      disabled={locked}
-      value={credential ? { kind: 'Credential', credentialId: credential } : undefined}
-      onRevisionChange={revisionChanged}
-      onChange={(v) => {
-        if (v.kind !== 'Credential' || locked) return;
-        if (verification.select(v.credentialId)) include(v.credentialId);
-      }}
-    />
-  );
-  const hasPicker = !!picker && !moving && !editingHost && !!credential;
+  const hasPicker = !bindLater && permitted && !!target && !!tool?.ready && !moving && !editingHost && !!credential;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="inline-flex items-center gap-1.5 font-medium">
@@ -150,18 +120,21 @@ function SopsSetup({ model, include }: { model: Panel; include: (credential?: st
           <span>Choose a platform and load the source to connect a credential.</span>
         ) : editingHost ? (
           <span>Save or reset host edits before testing the files on disk.</span>
-        ) : picker ? (
-          <div className={summary ? 'min-w-0 truncate' : 'min-w-32 max-w-60 flex-1'}>{picker}</div>
-        ) : verification.loading ? (
-          <span role="status">Checking SOPS…</span>
         ) : (
-          <SopsInstallControl key={generation} disabled={locked}>
-            {tool?.canManage ? 'Set up SOPS' : 'Check SOPS availability'}
-          </SopsInstallControl>
+          <SopsCredentialControl
+            key={generation}
+            target={target}
+            summary={summary}
+            locked={locked}
+            verification={verification}
+            status={credentialStatus(model)}
+            allowTest={!setup && (!inFiles || !verified)}
+            include={include}
+          />
         ))}
-      {!bindLater && (
-        <span role="status" className="empty:hidden text-xs text-muted-foreground">
-          <VerificationStatus model={model} />
+      {!bindLater && !permitted && (
+        <span role="status" className="text-xs text-muted-foreground">
+          Restricted
         </span>
       )}
       {permitted && inFiles && (bindLater ? pendingFiles : hasPicker && setup) && (
@@ -172,11 +145,6 @@ function SopsSetup({ model, include }: { model: Panel; include: (credential?: st
           disabled={locked || (bindLater ? !ready : !material)}
           onClick={() => include()}>
           Include new files
-        </Button>
-      )}
-      {hasPicker && !setup && (!inFiles || !verified) && (
-        <Button type="button" size="sm" variant="outline" disabled={locked || !canTest || pending} onClick={check}>
-          Test access
         </Button>
       )}
     </div>

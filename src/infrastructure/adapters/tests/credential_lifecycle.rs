@@ -977,8 +977,8 @@ async fn provider_usage_groups_visible_consumers_and_never_treats_a_grant_as_a_w
 async fn scoped_age_credential_tracks_active_stack_and_rechecks_rotation_and_access() {
     use citadel_adapters::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
     use citadel_bindings::secret_providers::{FileDecryptionError, FileDecryptor};
+    use citadel_bindings::sops::{SopsResolver, SopsSource};
     use citadel_primitives::SpecificPermission;
-    use citadel_stacks::sops::{SopsResolver, SopsSource};
     use futures_util::future::BoxFuture;
     use tokio_util::sync::CancellationToken;
 
@@ -1079,6 +1079,13 @@ async fn scoped_age_credential_tracks_active_stack_and_rechecks_rotation_and_acc
     assert_eq!(protector.reads.load(Ordering::Relaxed), 0);
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,0,1,0)")
         .bind(restricted.value()).bind(platform).execute(&pool).await.unwrap();
+    assert_eq!(
+        open(caller, &SopsSource::SwarmService(platform), 7)
+            .await
+            .unwrap()
+            .0,
+        [b"RESULT=ok".to_vec()]
+    );
     let (files, revision) = open(caller, &destination, 7).await.unwrap();
     assert_eq!(files, [b"RESULT=ok".to_vec()]);
     let second = Uuid::now_v7();
@@ -1163,6 +1170,87 @@ async fn scoped_age_credential_tracks_active_stack_and_rechecks_rotation_and_acc
     );
     sqlx::query("UPDATE stacks SET currentstackreleaseid=NULL WHERE id=$1")
         .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // A Deployment's saved binding also protects the identity from deletion.
+    // Visibility requires permission to read the workload's bindings.
+    let deployment = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO deployments(id,name,platformid,status,createdat,createdbyactorid,spec,autoupdatestate_lastcheckedat,autoupdatestate_status,controlstate,rowversion)
+         VALUES($1,'sops-deployment',$2,'Created',now(),$3,$4,'-infinity','Unknown','Idle',0)",
+    )
+    .bind(deployment)
+    .bind(platform)
+    .bind(admin.value())
+    .bind(serde_json::json!({"Sops":{"CredentialId":id}}))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let usage = service.usage(admin, true, id).await.unwrap();
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].id, deployment);
+    assert!(!usage[0].supports_read_check);
+    assert!(matches!(
+        service.delete(admin, &[id]).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    assert!(
+        service
+            .usage(restricted, false, id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,1,1,$3)")
+        .bind(restricted.value()).bind(deployment).bind(SpecificPermission::ResourceBindings as i32)
+        .execute(&pool).await.unwrap();
+    assert_eq!(
+        service.usage(restricted, false, id).await.unwrap()[0].id,
+        deployment
+    );
+    sqlx::query("UPDATE deployments SET lastappliedspec=spec,spec='{}' WHERE id=$1")
+        .bind(deployment)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let swarm = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO swarmservices(id,name,dockername,platformid,createdbyactorid,spec,desiredspechash,health,synchronizationstate,updatedat)
+         VALUES($1,'sops-service','sops-service',$2,$3,$4,'fixture','Created','NeverApplied',now())",
+    )
+    .bind(swarm)
+    .bind(platform)
+    .bind(admin.value())
+    .bind(serde_json::json!({"Sops":{"CredentialId":id}}))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let usage = service.usage(admin, true, id).await.unwrap();
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].id, swarm);
+    assert!(!usage[0].supports_read_check);
+    assert!(
+        service
+            .usage(restricted, false, id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        service.delete(admin, &[id]).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,20,1,$3)")
+        .bind(restricted.value()).bind(swarm).bind(SpecificPermission::ResourceBindings as i32)
+        .execute(&pool).await.unwrap();
+    assert_eq!(
+        service.usage(restricted, false, id).await.unwrap()[0].id,
+        swarm
+    );
+    sqlx::query("UPDATE swarmservices SET lastappliedspec=spec,spec='{}' WHERE id=$1")
+        .bind(swarm)
         .execute(&pool)
         .await
         .unwrap();

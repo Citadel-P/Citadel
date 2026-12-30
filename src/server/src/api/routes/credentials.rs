@@ -645,7 +645,7 @@ async fn test_credential(
     if value.scope.method == citadel_credentials::Method::SopsAge {
         return api_result(
             Err(crate::api::error::ApiError::Validation(
-                "Test SOPS access from the Stack's Bindings tab.".into(),
+                "Test SOPS access in Bindings on the Stack, Deployment or Swarm Service.".into(),
             )),
             &headers,
         );

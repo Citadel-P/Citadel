@@ -115,7 +115,7 @@ In **Bindings**, choose **Add Binding → Variable** twice.
 For the password, use a throwaway value. Nginx doesn't need a database.
 This entry lets you verify secret delivery without displaying its value.
 
-Choose **Add Binding → Secret**. Enter `DEMO_PASSWORD`, choose **Citadel encrypted secret**, supply a dummy value and save.
+Choose **Add Binding → Secret**. Select **Citadel encrypted secret**, enter `DEMO_PASSWORD` as the **Binding name**, supply a dummy value and save.
 
 ![Local Stack bindings with DEMO_TITLE, DEMO_LOG_LEVEL and a masked DEMO_PASSWORD](../../../public/screenshots/stack-tutorial-bindings.png)
 ![Local Stack bindings with DEMO_TITLE, DEMO_LOG_LEVEL and a masked DEMO_PASSWORD](../../../public/screenshots/stack-tutorial-bindings-dark.png)

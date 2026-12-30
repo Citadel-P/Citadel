@@ -371,7 +371,7 @@ export async function backblaze({ page, routes, lookups, platform, id, fixture, 
   await captureThemes("bindings", async (capture) => {
     await page.locator('[data-slot="data-table"]').getByRole("button", { name: "Add Binding" }).click();
     await page.getByRole("menuitem", { name: "Secret", exact: true }).click();
-    await dialog.getByPlaceholder("DATABASE_URL").fill(secrets[2].name);
+    await dialog.getByLabel("Binding name").fill(secrets[2].name);
     const value = dialog.getByLabel("Secret value");
     await expect(value).toHaveAttribute("type", "password");
     await value.fill("example-only");
@@ -576,6 +576,7 @@ async function providerLogin({ page, routes, expect, captureThemes, fixture, cap
   const writable = routes["/profile"].authorization.writableResourceTypes;
   if (!writable.includes("Credential")) writable.push("Credential");
   routes["/credentials"] = { credentials: [credential], capabilities };
+  routes["/instance/tools/sops"] ??= { ready: false, canManage: true, state: "Not installed" };
   routes[`/credentials/${credential.id}/_cfg`] = credential;
   routes[`/credentials/${credential.id}/usage`] = [];
   await page.setViewportSize({ ...size, width: 660 });
@@ -629,7 +630,6 @@ async function providerBinding({ page, expect, captureThemes }, path, credential
     await page.getByRole("button", { name: "Add Binding" }).first().click();
     await page.getByRole("menuitem", { name: "Secret", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Add secret" });
-    await dialog.getByPlaceholder("DATABASE_URL").fill(name);
     await dialog.getByLabel("Source", { exact: true }).click();
     const provider = credential.method === "VaultKvV2" ? "Vault / OpenBao" : credential.method;
     await page.getByText(`${provider} · ${credential.name}`, { exact: true }).click();
@@ -638,7 +638,10 @@ async function providerBinding({ page, expect, captureThemes }, path, credential
     if (secretPath) await dialog.getByPlaceholder("apps/api/prod").fill(secretPath);
     const key = dialog.getByPlaceholder("api_key");
     await key.fill(secretKey);
-    await key.blur();
+    const binding = dialog.getByLabel("Binding name");
+    await expect(binding).toHaveValue(secretKey);
+    await binding.fill(name);
+    await binding.blur();
     await expect(dialog.getByRole("button", { name: "Test access" })).toBeEnabled();
     await capture(`${providerSlug(credential.method)}-binding`, dialog);
   });
@@ -671,10 +674,10 @@ export async function infisical(context) {
     policy: { mode: "Disabled", protections: [], restrictLimits: false },
   };
   const path = `deployments/edit/${deployment.id}`;
+  lookups.Network = [{ id: id(246), name: "bridge" }];
   await providerBinding(context, path, credential, "MY_SECRET", "CITADEL_TEST_SECRET");
 
   const binding = { name: "MY_SECRET", scope: "Deployment", kind: "Secret", bindingId: id(243), secretRef: id(244) };
-  lookups.Network = [{ id: id(246), name: "bridge" }];
   lookups.ResourceBinding = [{ id: binding.bindingId, name: binding.name, binding }];
   deployment.spec.environmentVariables = ["MY_SECRET=${MY_SECRET}"];
   await page.goto("about:blank");

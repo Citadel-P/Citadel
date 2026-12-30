@@ -1,3 +1,4 @@
+import { prepareSwarmServiceSpecForWrite } from '@/lib/use-workload-draft';
 import { createManagedSwarmService } from '@/test/factories/resources';
 import {
   ManagedSwarmServiceView,
@@ -18,19 +19,25 @@ import {
   getServiceNetworkOptions,
   getSwarmResourceProfile,
   getSwarmResourcesForProfile,
-  prepareSwarmServiceSpecForWrite,
   SwarmServiceForm,
 } from './form';
 
 const mutate = vi.hoisted(() => vi.fn());
+const savePrivate = vi.hoisted(() => vi.fn());
+const profile = vi.hoisted(() => vi.fn());
 const platformId = '00000000-0000-0000-0000-000000000200';
 
 vi.mock('@/lib/hooks', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/hooks')>();
   return {
     ...actual,
-    useMutate: () => ({ mutateAsync: mutate }),
+    useMutate: () => ({ mutateAsync: mutate, savePrivate }),
     useRead: (resource: string) => {
+      if (resource === 'getCurrentProfile') {
+        return {
+          data: { data: { id: 'alice', authentication: { isSharedAccount: false }, authorization: profile() } },
+        };
+      }
       if (resource === 'listPlatforms') {
         return {
           data: {
@@ -347,6 +354,7 @@ describe('SwarmServiceForm', () => {
       healthCheck: { test: ['CMD', 'true'], retries: 3, intervalNanoseconds: 5_000_000_000 },
       restartPolicy: { maximumAttempts: 4, delayNanoseconds: 2_000_000_000 },
       updatePolicy: { parallelism: 2 },
+      sops: { path: 'old.env', revision: 'r1', credentialId: 'age', materialRevision: 7 },
     };
     const { user } = renderCitadel(
       <Routes>
@@ -362,11 +370,66 @@ describe('SwarmServiceForm', () => {
     fireEvent.change(duration('Stop Grace Period'), { target: { value: '0' } });
     await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
     expect(mutate).toHaveBeenCalledOnce();
+    expect(mutate.mock.calls[0][0].data.spec.sops).toBeUndefined();
     expect(mutate.mock.calls[0][0].data.spec).toMatchObject({
       healthCheck: { test: ['CMD', 'true'], retries: 3, intervalNanoseconds: 10_000_000_000 },
       restartPolicy: { maximumAttempts: 4, delayNanoseconds: null },
       updatePolicy: { parallelism: 2, delayNanoseconds: 3_000_000_000 },
       stopGracePeriodNanoseconds: 0,
+    });
+  });
+
+  it.each([true, false])('uses Swarm Service binding access when creating with SOPS (%s)', async (allowed) => {
+    profile.mockReturnValue({ canCreateSwarmServiceBindings: allowed, canCreateDeploymentBindings: !allowed });
+    const { user } = renderCitadel(<SwarmServiceForm mode="add" />);
+    const file = new File([], 'demo.enc.env');
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => new TextEncoder().encode('sops_version=3.10').buffer,
+    });
+    await user.upload(screen.getByLabelText('Upload environment file'), file);
+    if (!allowed) {
+      expect(await screen.findByText(/can’t load SOPS files/)).toBeVisible();
+      expect(screen.queryByText(file.name)).toBeNull();
+      return;
+    }
+    expect(await screen.findByRole('button', { name: file.name, pressed: true })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Remove encrypted file' }));
+    expect(screen.queryByText(file.name)).toBeNull();
+  });
+
+  it('saves encrypted uploads privately without drafting the file or replacing ordinary variables', async () => {
+    const resource = createManagedSwarmService({
+      id: 'service-id',
+      platformId,
+      rowVersion: 4,
+      capabilities: { canWrite: true, canViewResourceBindings: true } as ManagedSwarmServiceView['capabilities'],
+    });
+    resource.spec = {
+      ...resource.spec,
+      schedulingMode: SchedulingMode.Replicated,
+      replicas: 1,
+      environment: ['PORT=8080'],
+    };
+    const { user } = renderCitadel(
+      <Routes>
+        <Route path="/services/edit/:id" element={<SwarmServiceForm mode="edit" resource={resource} />} />
+      </Routes>,
+      {
+        route: '/services/edit/service-id',
+        auth: { accessToken: `header.${btoa(JSON.stringify({ sub: 'alice' }))}.signature` },
+      },
+    );
+    const content = 'MODE=ENC[AES256_GCM,data:mock-ciphertext]\nsops_version=3.10';
+    const file = new File([content], 'demo.enc.env');
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(content).buffer });
+    await user.upload(screen.getByLabelText('Upload environment file'), file);
+    expect(await screen.findByRole('button', { name: file.name, pressed: true })).toBeVisible();
+    expect(JSON.stringify(localStorage)).not.toMatch(/mock-ciphertext|demo.enc.env/);
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(savePrivate).toHaveBeenCalledExactlyOnceWith({
+      id: 'service-id',
+      data: { rowVersion: 4, spec: { ...resource.spec, sops: { path: file.name, content } } },
     });
   });
 

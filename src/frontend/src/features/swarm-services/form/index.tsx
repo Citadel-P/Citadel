@@ -1,3 +1,4 @@
+import { UploadedEnvironmentBindingsTab, UploadedEnvironmentRequired } from '@/features/bindings/uploaded-environment';
 import { SwarmServiceSummary } from './swarm-service-summary';
 import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
 import { activitiesTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
@@ -78,6 +79,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
     SubHeader: ({ resource }) => (
       <>
         <SwarmServiceFailureAlert resource={resource} />
+        {resource.needsSopsCredential && <UploadedEnvironmentRequired resource={resource} />}
         <SwarmServicePendingChangesAlert resource={resource} />
         {!serviceReviewState(resource) &&
           resource.spec.image?.$type === 'External' &&
@@ -100,7 +102,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
         disabled: (resource) => !resource.dockerServiceId,
         Content: ({ resource }) => <ServiceRuntime resource={resource} />,
       },
-      bindingsTab(ResourceBindingScope.SwarmService),
+      bindingsTab(ResourceBindingScope.SwarmService, UploadedEnvironmentBindingsTab),
       activitiesTab('SwarmService'),
     ],
     useData: (id) => {

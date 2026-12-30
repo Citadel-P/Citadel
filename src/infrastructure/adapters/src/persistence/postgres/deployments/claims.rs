@@ -128,6 +128,11 @@ impl PostgresDeploymentRepository {
                 )
                 .await
                 .map_err(storage)?;
+                if let Some(id) = claim.spec.sops.as_ref().and_then(|file| file.credential_id) {
+                    super::super::credentials::usage_event(&mut tx, actor_id, Some(id), None)
+                        .await
+                        .map_err(storage)?;
+                }
                 let stored_spec = claim.spec.to_storage_value()?;
                 insert_deployment_activity(
                     &mut tx,
@@ -283,6 +288,14 @@ impl PostgresDeploymentRepository {
                 ));
             }
             ensure_idle(&row)?;
+            let mut spec =
+                DeploymentSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
+            if spec.needs_sops_credential() {
+                return Err(DeploymentError::Validation(
+                    "Connect an age credential in Bindings before deploying this encrypted file."
+                        .into(),
+                ));
+            }
             let platform_id: Uuid = row.try_get("platformid").map_err(storage)?;
             let descriptor: Value = row.try_get("platformdescriptor").map_err(storage)?;
             if platform_kind(&descriptor) != "Docker" {
@@ -340,8 +353,6 @@ impl PostgresDeploymentRepository {
                     "The Deployment already has an operation in progress.".to_owned(),
                 ));
             }
-            let mut spec =
-                DeploymentSpec::from_storage_value(row.try_get("spec").map_err(storage)?)?;
             super::super::config_files::Owner::Deployment(id)
                 .claim(&mut tx, &mut spec.config_files)
                 .await

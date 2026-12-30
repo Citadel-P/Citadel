@@ -53,6 +53,23 @@ SELECT COALESCE(MAX(permissionlevel),0)::integer, COALESCE(bit_or(specificpermis
 FROM grants"#
 );
 
+/// A missing resource id checks only global grants, as required on creation.
+pub(super) async fn effective_workload_permission(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    actor: citadel_primitives::ActorId,
+    resource_type: i32,
+    id: Option<uuid::Uuid>,
+) -> Result<citadel_primitives::EffectivePermission, String> {
+    let (level, specifics) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
+        .bind(actor.value())
+        .bind(resource_type)
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|error| error.to_string())?;
+    workload_permission(false, level, specifics)
+}
+
 pub(crate) const ENABLED_HUMAN_ADMINISTRATOR: &str = concat!(
     include_str!("enabled_actor_scope.sql"),
     r#"

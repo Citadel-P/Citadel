@@ -1,3 +1,4 @@
+use citadel_bindings::sops::{SopsError, StoredSops};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -219,6 +220,8 @@ pub struct SwarmServiceSpec {
     #[serde(default)]
     pub environment: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sops: Option<crate::SwarmServiceSops>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
     #[serde(default, skip_serializing)]
     pub environment_import: Vec<citadel_primitives::environment::EnvironmentImport>,
@@ -253,6 +256,12 @@ const fn one_option() -> Option<i32> {
 }
 
 impl SwarmServiceSpec {
+    pub fn needs_sops_credential(&self) -> bool {
+        self.sops
+            .as_ref()
+            .is_some_and(|file| file.credential_id.is_none())
+    }
+
     #[must_use]
     pub fn for_create(mut self) -> Self {
         self.image = self.image.without_provenance();
@@ -262,6 +271,7 @@ impl SwarmServiceSpec {
     #[must_use]
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
+        copy.sops = None;
         copy.config_files = None;
         copy.environment_import.clear();
         copy.update_behavior = UpdateBehavior::Disabled;
@@ -270,6 +280,11 @@ impl SwarmServiceSpec {
     }
 
     pub fn validate_duplicate(&self) -> Result<(), SwarmServiceError> {
+        if self.sops.is_some() {
+            return Err(validation(
+                "Upload an encrypted environment file after creating the copy.",
+            ));
+        }
         if self.update_behavior != UpdateBehavior::Disabled || self.webhook.is_some() {
             return Err(validation(
                 "Configuration copies must have automatic updates and webhooks disabled. Enable them on the new resource after review.",
@@ -448,12 +463,28 @@ impl SwarmServiceSpec {
     pub fn to_storage_value(&self) -> Result<Value, SwarmServiceError> {
         let mut spec = self.clone();
         spec.config_files = citadel_primitives::config_file::metadata(&self.config_files);
-        let value = serde_json::to_value(spec).map_err(json_error)?;
-        Ok(pascalize(value))
+        // Only the private database representation includes the storage envelope.
+        let file = spec.sops.take();
+        let mut value = pascalize(serde_json::to_value(spec).map_err(json_error)?);
+        if let Some(file) = file {
+            value["Sops"] = serde_json::to_value(StoredSops::from(&file)).map_err(json_error)?;
+        }
+        Ok(value)
     }
 
-    pub fn from_storage_value(value: Value) -> Result<Self, SwarmServiceError> {
-        serde_json::from_value(camelize(value)).map_err(json_error)
+    pub fn from_storage_value(mut value: Value) -> Result<Self, SwarmServiceError> {
+        let file = value
+            .as_object_mut()
+            .and_then(|object| object.remove("Sops"));
+        let mut spec: Self = serde_json::from_value(camelize(value)).map_err(json_error)?;
+        if let Some(file) = file {
+            spec.sops = Some(
+                serde_json::from_value::<StoredSops>(file)
+                    .map_err(json_error)?
+                    .into(),
+            );
+        }
+        Ok(spec)
     }
 
     #[must_use]
@@ -520,6 +551,18 @@ pub enum SwarmServiceError {
     Storage(String),
     #[error("Swarm Service operation was cancelled.")]
     Cancelled,
+}
+
+impl SwarmServiceError {
+    pub fn from_sops(error: SopsError) -> Self {
+        match error {
+            SopsError::Forbidden => Self::Forbidden,
+            SopsError::Conflict(message) => Self::Conflict(message),
+            SopsError::Validation(message) => Self::Validation(message),
+            SopsError::Storage(message) => Self::Storage(message),
+            SopsError::Cancelled => Self::Cancelled,
+        }
+    }
 }
 
 pub(crate) fn validation(message: &str) -> SwarmServiceError {

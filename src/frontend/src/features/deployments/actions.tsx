@@ -15,6 +15,33 @@ export const useVariables = (resources: DeploymentView | DeploymentView[]) => ({
 
 export const isProcessing = (resource: DeploymentView) => resource.controlState === ResourceControlState.Processing;
 
+function useDeploy(resources: DeploymentView | DeploymentView[], recreate = false) {
+  const { open } = useTaskSheet('Deployment');
+  const { selected, multiSelect } = singleSelection(resources);
+  const isPending = selected?.status === DeploymentStatus.Applying;
+  const disabledReason = selected?.needsSopsCredential
+    ? 'Connect an age credential in Bindings before deployment.'
+    : undefined;
+  const canExecute = !!selected && !disabledReason && !isPending && !isProcessing(selected) && !multiSelect;
+  return {
+    isPending,
+    canExecute,
+    disabledReason,
+    run: () => {
+      if (!canExecute) return;
+      open({
+        kind: 'deploy',
+        payload: {
+          id: selected.id,
+          name: selected.name,
+          platformName: selected.platformName,
+          ...(recreate && { recreate }),
+        },
+      });
+    },
+  };
+}
+
 export const deployAction: ToggleAction<DeploymentView, any> = {
   key: 'deployToggle',
   type: 'toggle',
@@ -26,20 +53,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
     confirm: true,
     resourceType: 'Deployment',
     requiredCapabilities: ['canRead', 'canApply'],
-    useHandler: ({ resources }) => {
-      const { open: openSheet } = useTaskSheet('Deployment');
-      const { selected, multiSelect } = singleSelection(resources);
-
-      return {
-        canExecute:
-          !!selected && selected.status !== DeploymentStatus.Applying && !isProcessing(selected) && !multiSelect,
-        run: () =>
-          openSheet({
-            kind: 'deploy',
-            payload: { id: selected.id, name: selected.name, platformName: selected.platformName },
-          }),
-      };
-    },
+    useHandler: ({ resources }) => useDeploy(resources),
   },
   secondary: {
     title: 'Redeploy',
@@ -47,21 +61,7 @@ export const deployAction: ToggleAction<DeploymentView, any> = {
     confirm: true,
     resourceType: 'Deployment',
     requiredCapabilities: ['canRead', 'canApply'],
-    useHandler: ({ resources }) => {
-      const { open: openSheet } = useTaskSheet('Deployment');
-      const { selected, multiSelect } = singleSelection(resources);
-
-      return {
-        isPending: selected?.status === DeploymentStatus.Applying,
-        canExecute:
-          !!selected && selected.status !== DeploymentStatus.Applying && !isProcessing(selected) && !multiSelect,
-        run: () =>
-          openSheet({
-            kind: 'deploy',
-            payload: { id: selected.id, name: selected.name, platformName: selected.platformName, recreate: true },
-          }),
-      };
-    },
+    useHandler: ({ resources }) => useDeploy(resources, true),
   },
 };
 

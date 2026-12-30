@@ -33,6 +33,8 @@ pub struct CurrentProfileAuthorizationDetails {
     pub writable_resource_types: Vec<ResourceType>,
     pub is_administrator: bool,
     pub can_create_host_stack: bool,
+    pub can_create_deployment_bindings: bool,
+    pub can_create_swarm_service_bindings: bool,
     pub alert_rules: ResourceCapabilities,
     pub bindings: ResourceCapabilities,
     pub tags: ResourceCapabilities,

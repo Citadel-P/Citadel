@@ -43,6 +43,8 @@ use uuid::Uuid;
 
 #[path = "swarm_services_http/operations.rs"]
 mod operations;
+#[path = "swarm_services_http/sops.rs"]
+mod sops;
 #[path = "swarm_services_http/updates.rs"]
 mod updates;
 #[path = "swarm_services_http/webhooks.rs"]
@@ -55,6 +57,20 @@ impl SwarmServiceRuntime for CompletingRuntime {
         claim: &'a ServiceOperationClaim,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<RuntimeServiceResult, SwarmServiceError>> {
+        assert!(claim.spec.sops.is_none());
+        if claim
+            .spec
+            .labels
+            .contains_key(citadel_primitives::SOPS_ENV_LABEL)
+        {
+            assert!(
+                claim
+                    .spec
+                    .environment
+                    .iter()
+                    .any(|entry| entry == "DB_PASSWORD=synthetic-A")
+            );
+        }
         Box::pin(async move { Ok(completed(claim)) })
     }
     fn scale<'a>(
@@ -158,7 +174,7 @@ async fn managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle() {
                 PostgresSwarmServiceRepository::new(pool.clone()).with_protector(test_protector()),
             ),
             Arc::new(CompletingRuntime),
-            Arc::new(citadel_swarm_services::EmptySwarmServiceBindingResolver),
+            Arc::new(citadel_adapters::persistence::postgres::swarm_services::bindings::PostgresSwarmServiceBindingResolver::new(pool.clone(),test_protector()).unwrap()),
             CancellationToken::new(),
         )
         .with_image_digests(digests.clone()),
@@ -315,6 +331,7 @@ async fn managed_swarm_service_endpoints_enforce_auth_and_persist_lifecycle() {
 
     task_ownership::verify(&pool, admin.actor_id, id).await;
     let remaining = tag_usage::partial_deletion(&app, &pool, &admin, platform_id, id, &spec).await;
+    sops::verify(&app, &pool, &admin, platform_id, &spec).await;
     let deleted = request(
         &app,
         Method::DELETE,

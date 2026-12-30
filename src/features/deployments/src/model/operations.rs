@@ -121,7 +121,7 @@ pub struct ResolvedDeploymentBuild {
     pub build_run_id: Uuid,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RuntimeDeploymentCommand {
     pub create_only: bool,
     pub no_new_privileges: bool,

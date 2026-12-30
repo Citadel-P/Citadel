@@ -3393,8 +3393,10 @@ export interface CurrentProfileAuthenticationView {
 export interface CurrentProfileAuthorizationView {
   alertRules: ResourceCapabilitiesView;
   bindings: ResourceCapabilitiesView;
+  canCreateDeploymentBindings?: boolean;
   /** Global Stack permissions only. Check the selected Platform's file capability separately. */
   canCreateHostStack: boolean;
+  canCreateSwarmServiceBindings?: boolean;
   isAdministrator: boolean;
   tags: ResourceCapabilitiesView;
   writableResourceTypes: ResourceType[];
@@ -3859,6 +3861,7 @@ export interface DeploymentSpec {
   ports?: string[] | null;
   resourceSpec?: ResourceSpec | null;
   securitySpec?: DeploymentSecuritySpec | null;
+  sops?: WorkloadSops | null;
   /** @default "Disabled" */
   updateBehavior?: UpdateBehavior;
   volumes?: string[] | null;
@@ -3901,6 +3904,7 @@ export interface DeploymentView {
   imageName?: string | null;
   latestActivityView?: LatestActivityView | null;
   name: string;
+  needsSopsCredential?: boolean;
   /** @format uuid */
   platformId: string;
   platformName?: string | null;
@@ -5659,6 +5663,7 @@ export interface ManagedSwarmServiceView {
   /** An existing Docker Service is linked and has yet to receive a full Apply. */
   isAdopted: boolean;
   name: string;
+  needsSopsCredential?: boolean;
   /** @format uuid */
   platformId: string;
   platformName: string | null;
@@ -8163,6 +8168,13 @@ export interface ReviewUpdateInput {
   version: string;
 }
 
+export interface ReviewWorkloadSopsInput {
+  /** @format uuid */
+  credentialId: string;
+  /** @format int64 */
+  rowVersion: number;
+}
+
 export interface RevokeOtherProfileSessionsView {
   /** @format int64 */
   count: number;
@@ -9771,6 +9783,7 @@ export interface SwarmServiceSpec {
   restartPolicy?: SwarmServiceRestartPolicy | null;
   schedulingMode?: SchedulingMode;
   secrets?: SwarmServiceSecretReference[];
+  sops?: WorkloadSops | null;
   /** @format int64 */
   stopGracePeriodNanoseconds?: number | null;
   updateBehavior?: UpdateBehavior;
@@ -9800,6 +9813,7 @@ export interface SwarmServiceSpecView {
   restartPolicy?: SwarmServiceRestartPolicy | null;
   schedulingMode?: SchedulingMode;
   secrets?: SwarmServiceSecretReference[];
+  sops?: WorkloadSops | null;
   /** @format int64 */
   stopGracePeriodNanoseconds?: number | null;
   updateBehavior?: UpdateBehavior;
@@ -10511,6 +10525,28 @@ export interface WorkloadPort {
 export interface WorkloadPorts {
   bindings: WorkloadPort[];
   truncated: boolean;
+}
+
+export interface WorkloadSops {
+  content?: string | null;
+  /** @format uuid */
+  credentialId?: string | null;
+  /** @format int64 */
+  materialRevision?: number | null;
+  path: string;
+  revision?: string | null;
+}
+
+export interface WorkloadSopsFile {
+  content: string;
+  /** @format uuid */
+  revision: string;
+}
+
+export interface WorkloadSopsReview {
+  /** @format int64 */
+  materialRevision: number;
+  names: string[];
 }
 
 export interface WorkloadStatusCounts {
@@ -15379,6 +15415,70 @@ export class Api<
     ) =>
       this.request<DeploymentDuplicateDraftView, ProblemDetails>({
         path: `/api/v1/deployments/${deploymentId}/duplicate-draft`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Deployments
+     * @name ReviewDeploymentSops
+     * @summary Test an age credential against the saved encrypted environment file
+     * @request POST:/api/v1/deployments/{deploymentId}/sops
+     * @secure
+     * @response `200` `WorkloadSopsReview` Verified environment names
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewDeploymentSops: (
+      deploymentId: string,
+      data: ReviewWorkloadSopsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkloadSopsReview, ProblemDetails>({
+        path: `/api/v1/deployments/${deploymentId}/sops`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Deployments
+     * @name GetDeploymentSopsFile
+     * @summary Preview the current encrypted environment file
+     * @request GET:/api/v1/deployments/{deploymentId}/sops/{revision}
+     * @secure
+     * @response `200` `WorkloadSopsFile` Original SOPS ciphertext
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getDeploymentSopsFile: (
+      deploymentId: string,
+      revision: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkloadSopsFile, ProblemDetails>({
+        path: `/api/v1/deployments/${deploymentId}/sops/${revision}`,
         method: "GET",
         secure: true,
         format: "json",
@@ -24020,6 +24120,70 @@ export class Api<
         body: data,
         secure: true,
         type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags SwarmServices
+     * @name ReviewSwarmServiceSops
+     * @summary Test an age credential against the saved encrypted environment file
+     * @request POST:/api/v1/swarmServices/{id}/sops
+     * @secure
+     * @response `200` `WorkloadSopsReview` Verified environment names
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewSwarmServiceSops: (
+      id: string,
+      data: ReviewWorkloadSopsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkloadSopsReview, ProblemDetails>({
+        path: `/api/v1/swarmServices/${id}/sops`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags SwarmServices
+     * @name GetSwarmServiceSopsFile
+     * @summary Preview the current encrypted environment file
+     * @request GET:/api/v1/swarmServices/{id}/sops/{revision}
+     * @secure
+     * @response `200` `WorkloadSopsFile` Original SOPS ciphertext
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getSwarmServiceSopsFile: (
+      id: string,
+      revision: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkloadSopsFile, ProblemDetails>({
+        path: `/api/v1/swarmServices/${id}/sops/${revision}`,
+        method: "GET",
+        secure: true,
         format: "json",
         ...params,
       }),

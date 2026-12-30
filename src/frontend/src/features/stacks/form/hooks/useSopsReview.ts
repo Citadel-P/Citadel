@@ -2,16 +2,14 @@ import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useState } from 
 import type { HostFilesView, StackFileView, StackSpec, StackSpecView } from '@/api/generated/api.types';
 import { areValuesEqual } from '@/components/custom/form-builder';
 import type { ResourceResponse } from '@/api/types';
-import { useSopsAvailability } from '@/features/instance/tools';
+import { reviewSops, useSopsTest, type ReviewResult } from '@/features/bindings/useSopsTest';
 import { isEncryptedEnvironment } from '@/lib/compose-files';
 import { fileForSave } from '@/lib/file-bindings';
 import { useMutate } from '@/lib/hooks';
-import { requestErrorMessage } from '@/lib/request-error';
 
 type Config = NonNullable<StackSpec['sops']>;
 type Mapping = Config['files'][number];
 type Review = ResourceResponse<'reviewStackSops'>['data'];
-type ReviewResult = { data: Review; error?: never } | { error: string; data?: never };
 type SopsInputs = {
   platformId?: string | null;
   stackId?: string;
@@ -122,9 +120,9 @@ function useSourceReview(props: SopsInputs, canInspect: boolean, directory?: str
   const generation = changed ? previous.generation + 1 : previous.generation;
   if (changed) setPrevious({ source, compose, draft, generation });
   const { savePrivate } = useMutate('reviewStackSops', { meta: { suppressErrorToast: true } });
-  const [review, setReview] = useState<{ generation: number; result: ReviewResult }>();
+  const [review, setReview] = useState<{ generation: number; result: ReviewResult<Review> }>();
   const current = review?.generation === generation ? review.result : undefined;
-  const inspect = (signal: AbortSignal, test: boolean): Promise<ReviewResult> =>
+  const inspect = (signal: AbortSignal, test: boolean) =>
     savePrivate({
       data: {
         platformId: platformId!,
@@ -144,12 +142,9 @@ function useSourceReview(props: SopsInputs, canInspect: boolean, directory?: str
         revision: test ? current?.data?.revision : undefined,
       },
       params: { signal },
-    }).then(
-      ({ data }) => ({ data }),
-      (error) => ({ error: requestErrorMessage(error) }),
-    );
+    });
   const discover = useEffectEvent(async (signal: AbortSignal) => {
-    const result = await inspect(signal, false);
+    const result = await reviewSops(inspect(signal, false));
     if (!signal.aborted) setReview({ generation, result });
   });
   useLayoutEffect(() => {
@@ -246,91 +241,25 @@ function useSopsVerification(props: SopsInputs, review: ReturnType<typeof useSop
   const config = spec.sops;
   const bindLater = props.mode === 'files';
   const credential = config?.credentialId ?? undefined;
-  const availability = useSopsAvailability(!bindLater && permitted && !!target && !!selected.length);
-  const tool = availability.isError ? undefined : availability.data?.data;
-  const [material, setMaterial] = useState<number>();
-  const [test, setTest] = useState<{ key: string; result?: ReviewResult }>();
-  // Keep the result local until Save. Never copy approval or discovered names
-  // into a FormBuilder draft or let a stale request authorize a different key.
-  const testKey = JSON.stringify([
-    generation,
+  const setup = !!selected.length && (!credential || newFiles);
+  const test = useSopsTest({
+    enabled: !bindLater && permitted && !!target && !!selected.length,
     credential,
-    tool?.revision,
-    tool?.ready,
-    material,
-    config?.approval,
-    config?.materialRevision,
-  ]);
-  if (test && test.key !== testKey) setTest(undefined);
-  const tested = test?.key === testKey ? test.result : undefined;
-  const verified = tested?.data;
-  const testing = test?.key === testKey && !tested;
+    onTestStart,
+    generation,
+    newFiles,
+    approval: config?.approval,
+    materialRevision: config?.materialRevision,
+    eligible: canReview && !setup && !hooks && !unused.length && !current?.error,
+    ready: !!current?.data,
+    inspect: (signal) => inspect(signal, true),
+  });
+  const { material, verified } = test;
   const rotated =
     !editingHost && material != null && config?.materialRevision != null && material !== config.materialRevision;
   const needsReview =
     !!stackId && previouslyProtected && (!config?.approval || current?.data?.needsReview || rotated) && !verified;
-  const setup = !!selected.length && (!credential || newFiles);
-  const [selection, setSelection] = useState<{ generation: number; credential: string; tool?: string | null }>();
-  const revisionChanged = useCallback((revision?: number) => {
-    setMaterial(revision);
-    if (!revision) setSelection(undefined);
-  }, []);
-  const eligible = canReview && !setup && !hooks && !unused.length && !!tool?.ready;
-  const pending =
-    eligible &&
-    !current?.error &&
-    selection?.generation === generation &&
-    selection.credential === credential &&
-    selection.tool === tool?.revision;
-  if (selection && !pending) setSelection(undefined);
-  const canTest = eligible && !!material && !!current?.data;
-  const check = () => setTest({ key: testKey });
-  // Only selection and explicit Test actions can start verification. Keep the
-  // same request alive from the queued selection through its running state.
-  const requested = canTest && (pending || !!onTestStart || testing);
-  const verify = useEffectEvent(async (signal: AbortSignal) => {
-    onTestStart?.();
-    setSelection(undefined);
-    if (!testing) check();
-    const result = await inspect(signal, true);
-    if (!signal.aborted) setTest({ key: testKey, result });
-  });
-  useLayoutEffect(() => {
-    if (!requested) return;
-    const controller = new AbortController();
-    // Allow a superseding render or unmount to cancel before using the credential.
-    queueMicrotask(() => {
-      if (!controller.signal.aborted) void verify(controller.signal);
-    });
-    return () => controller.abort();
-  }, [requested, testKey]);
-  function select(id: string) {
-    if (!setup && credential === id) {
-      if (canTest) check();
-      return false;
-    }
-    setMaterial(undefined);
-    // Including newly detected files advances the source generation once.
-    setSelection({ generation: newFiles ? generation + 1 : generation, credential: id, tool: tool?.revision });
-    return true;
-  }
-  return {
-    tool,
-    loading: availability.isLoading,
-    material,
-    revisionChanged,
-    credential,
-    pending,
-    setup,
-    canTest,
-    testing,
-    error: tested?.error,
-    verified,
-    needsReview,
-    rotated,
-    select,
-    check,
-  };
+  return { ...test, setup, needsReview, rotated };
 }
 
 export function useSopsReview(inputs: SopsInputs) {
@@ -412,7 +341,7 @@ export function useSopsReview(inputs: SopsInputs) {
       verification: {
         ...verification,
         verified: verified && {
-          revision: verified.revision,
+          revision: spec.$type === 'Git' ? props.commit : verified.revision.replace(/^sha256:/, ''),
           keys: verified.files.reduce((count, file) => count + (file.encrypted ? file.names.length : 0), 0),
         },
       },

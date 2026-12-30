@@ -1,9 +1,14 @@
 import { useState } from 'react';
 import { WorkloadEnvironment } from './workload-environment';
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { renderCitadel } from '@/test/render-citadel';
+import { server } from '@/test/server';
+import { http, HttpResponse } from 'msw';
 
 vi.mock('@/lib/monaco', () => ({
+  MonacoEditor: ({ value, readOnly, options }: import('@/lib/monaco/editors').MonacoEditorProps) => (
+    <textarea aria-label={options?.ariaLabel} value={value} readOnly={readOnly} />
+  ),
   MonacoToArrayEditor: ({
     value = [],
     onChange,
@@ -22,8 +27,8 @@ vi.mock('@/lib/monaco', () => ({
   ),
 }));
 
-function fileWith(source: string) {
-  const file = new File([source], '.env');
+function fileWith(source: string, name = '.env') {
+  const file = new File([source], name);
   Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(source).buffer });
   return file;
 }
@@ -194,3 +199,171 @@ it('updates the preview when a different spelling wins the binding lookup', () =
   expect(screen.getByText('Missing')).toBeVisible();
   expect(screen.queryByText('Secret')).toBeNull();
 });
+
+it('never loads encrypted entries as plain environment variables without SOPS support', async () => {
+  const { user } = renderCitadel(<EnvironmentForm />);
+  await user.upload(
+    screen.getByLabelText('Upload environment file'),
+    fileWith('MODE=ENC[AES256_GCM,data:example]\nsops_version=3.10'),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent('SOPS');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('textbox')).toHaveValue(displayed);
+});
+
+it('opens SOPS uploads read-only and keeps ordinary edits separate across replacement and removal', async () => {
+  function Form() {
+    const [value, setValue] = useState<string[]>([]);
+    const [sops, setSops] = useState<{ path: string; content: string } | null>(null);
+    return (
+      <WorkloadEnvironment
+        names={[]}
+        resource="deployment"
+        canLoad
+        value={value}
+        onChange={setValue}
+        sops={sops}
+        onEncrypted={setSops}
+      />
+    );
+  }
+  const { user } = renderCitadel(<Form />);
+  const content = 'MODE=ENC[AES256_GCM,data:example]\nsops_version=3.10';
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'PORT=8080' } });
+  await user.upload(screen.getByLabelText('Upload environment file'), fileWith(content, 'demo.enc.env'));
+  const encrypted = await screen.findByRole('button', { name: 'demo.enc.env', pressed: true });
+  expect(screen.getByRole('textbox', { name: 'Encrypted environment file' })).toHaveValue(content);
+  expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+  await user.click(screen.getByRole('button', { name: 'Environment' }));
+  expect(screen.getByRole('textbox')).toHaveValue('PORT=8080');
+  expect(screen.getByRole('textbox')).not.toHaveAttribute('readonly');
+  await user.click(encrypted);
+  const replace = screen.getByLabelText('Upload encrypted replacement');
+  await user.upload(replace, fileWith('PORT=9090'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('SOPS-encrypted');
+  expect(screen.getByRole('textbox')).toHaveValue(content);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const next = content.replace('example', 'replacement');
+  await user.upload(replace, fileWith(next, 'demo.enc.env'));
+  expect(screen.getByRole('textbox')).toHaveValue(next);
+  expect(screen.queryByRole('alert')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Remove encrypted file' }));
+  expect(screen.queryByText('demo.enc.env')).toBeNull();
+  expect(screen.getByRole('textbox')).toHaveValue('PORT=8080');
+});
+
+it.each([
+  ['deployment', 'deployments', 'getDeploymentSopsFile'],
+  ['Service', 'swarmServices', 'getSwarmServiceSopsFile'],
+] as const)(
+  'loads only the selected %s revision, supports retry and clears the preview when access changes',
+  async (resource, endpoint, operation) => {
+    const ciphertext = 'TOKEN=ENC[AES256_GCM,example]\nsops_version=3.10';
+    const read = vi.fn();
+    server.use(
+      http.get('*/api/v1/' + endpoint + '/web/sops/:revision', ({ params }) => {
+        read(params.revision);
+        if (read.mock.calls.length === 1) return HttpResponse.json({ detail: 'Preview unavailable' }, { status: 409 });
+        return HttpResponse.json({ revision: params.revision, content: ciphertext + params.revision });
+      }),
+    );
+    const editor = (revision?: string) => (
+      <WorkloadEnvironment
+        names={[]}
+        resource={resource}
+        canLoad
+        sops={{ path: 'saved.env' }}
+        savedPreview={revision ? { actor: 'person', id: 'web', revision } : undefined}
+        onChange={vi.fn()}
+      />
+    );
+    const { user, rerender, queryClient } = renderCitadel(editor('r1'));
+    expect(read).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'saved.env' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Preview unavailable');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('textbox')).toHaveValue(ciphertext + 'r1');
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+    expect(queryClient.getQueriesData({ queryKey: [operation] })).toEqual([]);
+    rerender(editor('r2'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(await screen.findByRole('textbox')).toHaveValue(ciphertext + 'r2');
+    rerender(editor());
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(read.mock.calls).toEqual([['r1'], ['r1'], ['r2']]);
+  },
+);
+
+it('aborts a pending private read when switching back to ordinary variables', async () => {
+  const { user, apiClient } = renderCitadel(
+    <WorkloadEnvironment
+      names={[]}
+      resource="deployment"
+      canLoad
+      value={['PORT=8080']}
+      sops={{ path: 'saved.env' }}
+      savedPreview={{ actor: 'person', id: 'web', revision: 'r1' }}
+      onChange={vi.fn()}
+    />,
+  );
+  let finish!: () => void;
+  const pending = new Promise((resolve) => {
+    finish = () => resolve({ data: { revision: 'r1', content: 'MODE=ENC[AES256_GCM,late]' } });
+  });
+  const read = vi.fn().mockReturnValue(pending);
+  apiClient.api.getDeploymentSopsFile = read;
+  await user.click(screen.getByRole('button', { name: 'saved.env' }));
+  expect(screen.getByRole('status')).toHaveTextContent('Loading encrypted file');
+  await user.click(screen.getByRole('button', { name: 'Environment' }));
+  expect(read.mock.calls[0][2].signal.aborted).toBe(true);
+  await act(async () => {
+    finish();
+    await pending;
+  });
+  expect(screen.getByRole('textbox')).toHaveValue('PORT=8080');
+});
+
+it('shows only metadata without preview access and keeps file actions behind write access', async () => {
+  const { user } = renderCitadel(
+    <WorkloadEnvironment
+      names={[]}
+      resource="deployment"
+      canLoad
+      disabled
+      sops={{ path: 'saved.env' }}
+      onChange={vi.fn()}
+      onEncrypted={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'saved.env' }));
+  expect(screen.getByText('Connect an age credential in Bindings.')).toBeVisible();
+  expect(screen.getByText(/Saved file contents are private/)).toBeVisible();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Replace|Remove|Expand/ })).toBeNull();
+});
+
+it.each([true, false])(
+  'uses current permissions and form handlers after reading encrypted input (allowed %s)',
+  async (allowed) => {
+    const stale = vi.fn();
+    const current = vi.fn();
+    const plain = vi.fn();
+    const editor = (onEncrypted?: () => void) => (
+      <WorkloadEnvironment names={[]} canLoad resource="deployment" onChange={plain} onEncrypted={onEncrypted} />
+    );
+    const { user, rerender } = renderCitadel(editor(stale));
+    const file = new File([], '.env');
+    let finish!: (bytes: ArrayBuffer) => void;
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: () => new Promise<ArrayBuffer>((resolve) => (finish = resolve)),
+    });
+    await user.upload(screen.getByLabelText('Upload environment file'), file);
+    rerender(editor(allowed ? current : undefined));
+    const content = 'sops_version=3.10';
+    await act(async () => finish(new TextEncoder().encode(content).buffer));
+    expect(stale).not.toHaveBeenCalled();
+    expect(plain).not.toHaveBeenCalled();
+    if (allowed) expect(current).toHaveBeenCalledExactlyOnceWith({ path: file.name, content });
+    else expect(screen.getByRole('alert')).toHaveTextContent('SOPS');
+  },
+);

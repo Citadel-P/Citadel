@@ -1,5 +1,5 @@
 use super::*;
-use citadel_primitives::AuthorizedResource;
+use citadel_primitives::{AuthorizedResource, PermissionPolicy};
 impl DeploymentService {
     pub async fn create(
         &self,
@@ -32,6 +32,8 @@ impl DeploymentService {
         }
         input.spec = input.spec.for_create();
         input.spec.validate()?;
+        self.prepare_sops(actor_id, input.platform_id, &mut input.spec, None)
+            .await?;
         self.ensure_expansion_entitlements(None, &input.spec)
             .await?;
         let created = self.store.create(actor_id, administrator, &input).await?;
@@ -52,9 +54,20 @@ impl DeploymentService {
             .store
             .get_authorized(actor_id, administrator, id)
             .await?;
+        if spec
+            .as_ref()
+            .is_some_and(|patch| patch.get("sops").is_some())
+            && !current
+                .effective_permission
+                .allows(crate::permissions::WriteDeploymentBindings::REQUIREMENT)
+        {
+            return Err(DeploymentError::Forbidden);
+        }
         if expected_version.is_none()
             && spec.as_ref().is_some_and(|patch| {
-                patch.get("configFiles").is_some() || patch.get("environmentImport").is_some()
+                patch.get("sops").is_some()
+                    || patch.get("configFiles").is_some()
+                    || patch.get("environmentImport").is_some()
             })
         {
             return Err(DeploymentError::Validation(
@@ -75,8 +88,15 @@ impl DeploymentService {
             Some(patch) => merge_spec(&current.spec, patch)?,
             None => current.spec.clone(),
         };
-        let spec = spec.for_update(&current.spec);
+        let mut spec = spec.for_update(&current.spec);
         spec.validate()?;
+        self.prepare_sops(
+            actor_id,
+            current.platform_id,
+            &mut spec,
+            current.spec.sops.as_ref(),
+        )
+        .await?;
         self.ensure_expansion_entitlements(Some(&current.spec), &spec)
             .await?;
         let updated = self
@@ -198,8 +218,14 @@ pub(super) fn merge_spec(
     let mut merged = serde_json::to_value(current).map_err(|error| {
         DeploymentError::Storage(format!("failed to serialize Deployment spec: {error}"))
     })?;
+    // A file binding is replaced as a unit. Never inherit credential data from a prior upload.
+    if patch.get("sops").is_some()
+        && let Some(fields) = merged.as_object_mut()
+    {
+        fields.remove("sops");
+    }
     merge_json(&mut merged, &patch);
-    let importing = merged.get("environmentImport").is_some();
+    let importing = merged.get("environmentImport").is_some() || merged.get("sops").is_some();
     serde_json::from_value(merged).map_err(|error| {
         if importing {
             return DeploymentError::Validation(

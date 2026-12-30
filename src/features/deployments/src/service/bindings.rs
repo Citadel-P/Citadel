@@ -64,9 +64,7 @@ pub(super) fn binding_message(resolved: &ResolvedDeploymentBindings) -> String {
 }
 
 pub(super) fn redact_message(message: &mut String, values: &[String]) {
-    for value in values.iter().filter(|value| !value.is_empty()) {
-        *message = message.replace(value, "********");
-    }
+    *message = citadel_primitives::redaction::redact_message(std::mem::take(message), values);
 }
 
 pub(super) fn redact_error(mut error: DeploymentError, values: &[String]) -> DeploymentError {
