@@ -95,13 +95,15 @@ pub(super) async fn run_group_connection(
                 if event.event_kind == "resyncRequired" { return Err(RealtimeError::Overloaded); }
                 // Background statistics and unrelated resources should not cause
                 // a database authentication read for every open browser socket.
-                let administrator_event = match event.resource_type {
-                    "ApplicationInfo" => Some("ApplicationInfoChanged"),
-                    "InstallationSettings" => Some("InstallationSettingsChanged"),
+                let instance_event = |principal: &citadel_identity::ActorPrincipal| match event.resource_type {
+                    "ApplicationInfo" if principal.is_administrator() => Some("ApplicationInfoChanged"),
+                    "InstallationSettings" if principal.is_administrator() => Some("InstallationSettingsChanged"),
+                    // Availability is visible to all human users. The hint carries no tool details.
+                    "InstanceTools" if principal.is_human() => Some("InstanceToolsChanged"),
                     _ => None,
-                }.filter(|_| subscription.principal.is_administrator());
+                };
                 let tag_catalog_changed = matches!(event.event_kind, "tagChanged" | "resourceTagsChanged" | "tagUsageChanged");
-                if !tag_catalog_changed && event.resource_type!="License" && administrator_event.is_none() && !state.groups.values().any(|g|g.expects_event(&event, &subscription.lease)) {
+                if !tag_catalog_changed && event.resource_type!="License" && instance_event(&subscription.principal).is_none() && !state.groups.values().any(|g|g.expects_event(&event, &subscription.lease)) {
                     continue;
                 }
                 // Readers without a generation contract retain their conservative
@@ -113,7 +115,7 @@ pub(super) async fn run_group_connection(
                 if event.resource_type=="License" {
                     send_group_message(socket,service,&crate::realtime_groups::ClientEvent::new("LicenseStateChanged",vec![])).await?;
                 }
-                if let Some(target) = administrator_event.filter(|_| subscription.principal.is_administrator()) {
+                if let Some(target) = instance_event(&subscription.principal) {
                     send_group_message(socket,service,&crate::realtime_groups::ClientEvent::new(target,vec![])).await?;
                 }
                 let mut oversized = Vec::new();

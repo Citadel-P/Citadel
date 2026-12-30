@@ -319,7 +319,7 @@ changes and session revocation in the services, not just the UI. Shared public
 accounts remain non-administrator/read-only; existing administrator recovery and
 MFA requirements still apply.
 
-Credentials own Git, registry and secret provider login material. Repositories and Registries
+Credentials own logins and decryption identities. Repositories and Registries
 store references. List and discovery queries read authorized metadata only.
 Attachment requires Credential Use and target Write. Configured operations
 use the target's permission policy. Resolve material at execution against the
@@ -333,13 +333,23 @@ The reference selects a relative record, field and optional version. Infisical c
 fix the HTTPS base, project and environment. References select a folder and key.
 Doppler credentials fix the project and config on the fixed service host. References
 select one key. Only same-scope login rotation is available for these two methods.
-PostgreSQL
-filters authorized definitions and loads revisions. The connector handles HTTP
-through the KV v2 and provider reader ports. Core groups authorized reads by
-credential, deduplicates references, and shares one Infisical login per group or
-filters Doppler chunks with both managed identifiers. Workloads
-recheck the sources after I/O. A batch has a 90-second deadline, shorter than
-Swarm's prepared-operation expiry. File rendering stays separate from scalar lookup.
+PostgreSQL filters authorized definitions, loads revisions and groups deduplicated
+references by credential. The [provider interfaces](../src/features/bindings/src/secret_providers.rs)
+separate scalar lookup from file decryption. Each scalar connector implements
+`ProviderReader` for probes and ordered reads. Vault groups fields by record and
+version, Infisical shares a login within a batch and Doppler checks both managed
+identifiers on every chunk. Workloads recheck the sources after I/O. A batch
+has a 90-second deadline, shorter than Swarm's prepared-operation expiry.
+
+`PostgresSecretValueResolver` opens sealed credentials for both capabilities
+and selects the connector from `ProviderReaders`. For
+[SOPS](specifications/secret-bindings.md#reusable-age-identities-for-sops),
+the Stack owns file selection and approval. The resolver checks the source
+and credential grants, releases database locks before decryption and rechecks
+access and material revision after I/O. The `FileDecryptor` receives only
+ciphertext, key material and cancellation. The SOPS connector owns the
+executable and its private input pipe.
+
 A temporary Creator grant is consumed atomically with the first Build or Backup
 Repository attachment. The target grant survives independently.
 Backup attachments lock secret definitions for share. Value and external reference
@@ -354,8 +364,9 @@ revisions across binding and definition reads before offering confirmation.
 To add a scalar source, define its credential settings in `features/credentials`
 and its typed reference and read capability in `features/bindings`. Extend the
 schema constraints, source fingerprint and PostgreSQL mapping together. Implement
-the reader in `adapters/src/connectors` and wire it in Server composition. Keep
-batching rules with the reference. Reuse the target grant and freshness checks
+the reader in `adapters/src/connectors/secret_providers`, register it in
+`ProviderReaders` and construct it in `secret_readers` for Server composition.
+Keep provider-specific batching in the connector. Reuse the target grant and freshness checks
 for workloads, builds and backups. Update the shared binding editor and source
 labels, regenerate the API and test the reader against a disposable fixture.
 File decryption belongs in file configuration, outside this lookup path.

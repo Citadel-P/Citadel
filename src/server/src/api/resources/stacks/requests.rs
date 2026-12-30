@@ -432,3 +432,16 @@ pub struct HostImportRequest {
     pub platform_id: Uuid,
     pub projects: Vec<HostImportInput>,
 }
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSopsReviewRequest {
+    pub platform_id: Uuid,
+    pub stack_id: Option<Uuid>,
+    pub row_version: Option<i64>,
+    #[schema(value_type = crate::api::resources::schema_models::stacks::StackSpecSchema)]
+    pub spec: StackSpec,
+    #[serde(default)]
+    pub test: bool,
+    pub revision: Option<String>,
+}

@@ -4,7 +4,7 @@ import { Layers } from 'lucide-react';
 import type { AuthorizedCredentialView } from '@/api/generated/api.types';
 import { ResourceMultiFilter } from '@/components/custom/resource-filter';
 import { CitadelIcons } from '@/lib/icons';
-import { methodIcons, methodLabels, usageOptions } from './methods';
+import { methodIcons, methodLabels, usageOption, usageOptions } from './methods';
 
 const options = {
   usage: usageOptions.map(({ value, label, icon: Icon }) => ({ value, label, icon: <Icon className="size-3.5" /> })),
@@ -25,7 +25,9 @@ export function useCredentialFilters(items: AuthorizedCredentialView[]) {
     const methods = selected(params, 'method');
     if (!usages.length && !methods.length) return items;
     return items.filter(
-      (item) => (!usages.length || usages.includes(item.usage)) && (!methods.length || methods.includes(item.method)),
+      (item) =>
+        (!usages.length || usages.includes(usageOption(item.usage)?.value ?? item.usage)) &&
+        (!methods.length || methods.includes(item.method)),
     );
   }, [items, params]);
 }

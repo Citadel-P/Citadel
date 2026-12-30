@@ -573,7 +573,7 @@ impl ApplicationGroupReader {
                 };
                 let revisions = resources
                     .iter()
-                    .filter(|c| c.scope.method.is_secret_provider())
+                    .filter(|c| c.scope.method.is_private())
                     .map(|c| (c.id.to_string(), c.usage_revision.clone()))
                     .collect();
                 let views = crate::api::resources::credentials::views::authorized_credentials(

@@ -60,6 +60,7 @@ message StackApplyRequest {
     bool private_environment = 28;
     optional string registry_namespace = 29;
     optional bytes host_selection_json = 30;
+    bool protected_dotenv = 31;
 }
 
 enum StackOrchestrationMode {

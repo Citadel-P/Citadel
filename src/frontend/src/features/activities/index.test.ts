@@ -78,6 +78,7 @@ it('keeps Instance administrator-only and separate from Updates', () => {
   );
   expect(getActivityEventOptions(ActivityResourceType.Instance)).toEqual([
     ActivityEventType.InstanceConfigurationUpdated,
+    ActivityEventType.InstanceToolChanged,
     ActivityEventType.InstanceRestarted,
     ActivityEventType.InstanceHomeDashboardChanged,
   ]);

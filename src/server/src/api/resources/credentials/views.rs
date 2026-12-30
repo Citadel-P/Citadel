@@ -67,12 +67,13 @@ impl AuthorizedCredentialView {
         admin: bool,
     ) -> Self {
         let capabilities = ResourceCapabilitiesView::from(grant);
+        let can_use = capabilities.can_read
+            && (v.scope.method != citadel_credentials::Method::SopsAge || capabilities.can_execute)
+            && grant.is_some_and(|g| g.has_specific(SpecificPermission::Use));
         Self {
             credential: v.into(),
             capabilities,
-            can_use: admin
-                || capabilities.can_read
-                    && grant.is_some_and(|g| g.has_specific(SpecificPermission::Use)),
+            can_use: admin || can_use,
             can_replace: admin
                 || capabilities.can_write
                     && grant.is_some_and(|g| g.has_specific(SpecificPermission::ManageCredentials)),

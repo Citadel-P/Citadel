@@ -170,6 +170,11 @@ async fn remove(
     )
     .await
     .map_err(storage)?;
+    if let Some(id) = spec.common().sops.as_ref().and_then(|c| c.credential_id) {
+        super::super::credentials::usage_event(tx, actor, Some(id), None)
+            .await
+            .map_err(storage)?;
+    }
     sqlx::query("DELETE FROM stacks WHERE id=$1")
         .bind(id)
         .execute(&mut **tx)

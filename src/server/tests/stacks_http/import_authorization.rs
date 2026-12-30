@@ -8,18 +8,12 @@ pub(super) struct Source(AtomicUsize);
 impl citadel_stacks::StackSourceMaterializerPort for Source {
     fn materialize<'a>(
         &'a self,
-        claim: &'a StackOperationClaim,
+        _: Uuid,
+        _: citadel_stacks::GitRevision<'a>,
+        _: Option<&'a [String]>,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackApplySource, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::GitStackSnapshot, StackError>> {
         Box::pin(async move {
-            if let citadel_stacks::StackSpec::Host {
-                host,
-                snapshot: Some(data),
-                ..
-            } = &claim.spec
-            {
-                return data.source(host);
-            }
             self.0.fetch_add(1, Ordering::Relaxed);
             Err(StackError::NotFound)
         })

@@ -5,6 +5,7 @@
     "web-editor",
     "git",
     "host-files",
+    "sops",
     "swarm"
   ]
 }

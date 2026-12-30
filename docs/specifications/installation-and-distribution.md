@@ -36,6 +36,34 @@ installations omit it. The updater accepts the exact bind on rootful Core,
 checks the running mount and continues to accept installations without it.
 [Host file permissions](../decisions/0016-host-file-access.md) still apply.
 
+## Core tools
+
+The Instance Tools tab reads the bundled version list emitted by
+`install-server-deps.sh` and bounded local version probes for external tools. SOPS
+is an optional Core executable. Human administrators can install only approved
+Linux artifacts from the fixed upstream release or a raw offline upload.
+The installer defaults to the upstream download. Expanding **Install from local
+file** requires a file. Collapsing it clears the selection and restores the download.
+`tools.yml` verifies the signed SOPS checksums, workflow identity, release tag and
+asset bytes when the compiled pins change. Both install paths validate the same
+size and digest, probe the verified descriptor and atomically replace the file
+under the private Core data directory. Execution holds a read lease on the
+verified descriptor. The installer rechecks the administrator and takes the
+exclusive counterpart of the Stack credential reference lock before activation.
+Only active references block removal. Historical rollback may need SOPS installed
+again. No worker downloads it.
+
+Core commits a tool activity before replacing or removing SOPS. It rechecks
+administrator access and Stack references in the transaction that finalizes
+the activity. A directory sync error leaves a warning about the visible change.
+An interrupted final commit leaves an unconfirmed activity. The next tool
+request records the observed state there, including on an idempotent retry.
+If installation or removal takes effect with a warning, the dialog keeps the
+warning visible and offers **Done** once the inventory confirms the change.
+Human sessions refresh tool availability through a payload-free realtime hint
+and recheck on reconnect. Inventory and activity reads retain their own access
+checks.
+
 ## First use and continuity
 
 1. Verify [database admission](../decisions/0009-postgresql.md) and Core

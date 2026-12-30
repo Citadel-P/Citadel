@@ -123,6 +123,18 @@ pub enum ActivityEventInfoSchema {
         #[serde(rename = "MfaPolicy")]
         mfa_policy: String,
     },
+    InstanceToolChanged {
+        #[serde(rename = "Tool")]
+        tool: String,
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "PreviousVersion")]
+        previous_version: Option<String>,
+        #[serde(rename = "Version")]
+        version: Option<String>,
+        #[serde(rename = "Outcome")]
+        outcome: String,
+    },
     InstanceRestarted {
         #[serde(rename = "Phase")]
         phase: String,
@@ -1391,6 +1403,19 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 previous_mfa_policy,
                 mfa_policy,
             },
+            citadel_activities::ActivityEventInfo::InstanceToolChanged {
+                tool,
+                action,
+                previous_version,
+                version,
+                outcome,
+            } => Self::InstanceToolChanged {
+                tool,
+                action,
+                previous_version,
+                version,
+                outcome,
+            },
             citadel_activities::ActivityEventInfo::InstanceRestarted {
                 phase,
                 completed_at,
@@ -2402,6 +2427,7 @@ enum_schema!(
         StackImported,
         StackWebhookReceived,
         InstanceConfigurationUpdated,
+        InstanceToolChanged,
         InstanceRestarted,
         InstallationSettingsUpdated,
         UpdateDiscovered,

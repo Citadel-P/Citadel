@@ -22,6 +22,8 @@ pub struct HostSelection {
     pub env_file_paths: Vec<String>,
     #[serde(default)]
     pub profiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sops_files: Vec<crate::sops::SopsFile>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostEnvMode {
@@ -102,7 +104,23 @@ impl HostSelection {
         }
     }
 
+    pub fn physical_input<'a>(&'a self, logical: &'a str) -> &'a str {
+        self.sops_files
+            .iter()
+            .find(|f| f.logical() == logical)
+            .map_or(logical, |f| &f.path)
+    }
     pub fn validate(&self) -> Result<(), StackError> {
+        crate::sops::SopsFile::validate(&self.sops_files)?;
+        if self.sops_files.iter().any(|f| {
+            f.logical() == f.path
+                || self
+                    .compose_paths
+                    .iter()
+                    .any(|p| p == &f.path || p == f.logical())
+        }) {
+            return Err(StackError::Forbidden);
+        }
         if !self.directory.strip_prefix('/').is_some_and(valid_selector)
             || self.compose_paths.is_empty()
             || self.compose_paths.len() > 20
@@ -162,6 +180,8 @@ impl std::fmt::Debug for HostFile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encrypted_paths: Vec<String>,
     pub selection: HostSelection,
     pub files: Vec<HostFile>,
     pub revision: String,
@@ -194,6 +214,14 @@ pub struct HostEdit {
 }
 #[derive(Serialize, Deserialize)]
 pub enum HostRequest {
+    /// An authenticated Core-only dry run. The reply never contains file contents.
+    ValidateSops {
+        restricted: bool,
+        host: HostSelection,
+        project: String,
+        revision: String,
+        inputs: Vec<(String, String)>,
+    },
     Discover,
     Hint {
         project: String,
@@ -253,6 +281,7 @@ impl HostSnapshot {
         Ok(StackApplySource {
             host: Some(host.clone()),
             config_volumes: Default::default(),
+            protected_dotenv: false,
             private_environment: true,
             generated_env_path: None,
             files: self
@@ -278,7 +307,7 @@ impl HostSnapshot {
                 .filter(|p| {
                     self.files
                         .iter()
-                        .any(|f| f.path == *p && f.content.is_some())
+                        .any(|f| f.path == host.physical_input(p) && f.content.is_some())
                 })
                 .collect(),
             working_directory: if host.base().is_empty() {

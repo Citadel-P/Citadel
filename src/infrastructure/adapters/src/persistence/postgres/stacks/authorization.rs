@@ -31,11 +31,20 @@ pub(super) async fn ensure_host_files(
     platform: Uuid,
     stack: Option<Uuid>,
 ) -> Result<(), StackError> {
+    ensure_private_stack_files(tx, actor, stack, Some(platform)).await
+}
+
+pub(super) async fn ensure_private_stack_files(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    stack: Option<Uuid>,
+    host_platform: Option<Uuid>,
+) -> Result<(), StackError> {
     use citadel_primitives::ResourceType;
     for (resource, id, requirements) in [
         (
             ResourceType::Platform,
-            Some(platform),
+            host_platform,
             &[citadel_identity::permissions::MANAGE_HOST_STACK_FILES][..],
         ),
         (
@@ -48,6 +57,9 @@ pub(super) async fn ensure_host_files(
             ][..],
         ),
     ] {
+        if resource == ResourceType::Platform && id.is_none() {
+            continue;
+        }
         let (level, specifics) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
             .bind(actor.value())
             .bind(resource as i32)

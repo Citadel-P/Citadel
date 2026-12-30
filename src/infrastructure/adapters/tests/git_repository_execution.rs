@@ -16,10 +16,7 @@ use citadel_git::{
     GitCli, GitRepositoryExecutionPersistence, GitRepositoryExecutionService, SyncResult,
 };
 use citadel_primitives::ActorId;
-use citadel_stacks::{
-    StackOperationClaim, StackSourceMaterializerPort, StackSpec, StackSpecCommon,
-    StackUpdateBehavior,
-};
+use citadel_stacks::{GitRevision, StackSourceMaterializerPort};
 use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -430,45 +427,27 @@ async fn synchronization_claims_recover_and_real_git_results_are_persisted() {
     assert_eq!(selected.files[0].relative_path, "compose.yaml");
     assert_eq!(selected.files[0].content, snapshot.files[0].content);
 
-    let claim = StackOperationClaim {
-        registry_association: None,
-        stack_id: Uuid::now_v7(),
-        release_id: Uuid::now_v7(),
-        platform_id: Uuid::now_v7(),
-        name: "git-stack".to_owned(),
-        project_name: "git-stack".to_owned(),
-        platform_type: citadel_platforms::PlatformKind::Docker,
-        spec: StackSpec::Git {
-            git_repo_id: repository_id,
-            branch: "main".to_owned(),
-            commit_sha: Some(expected.trim().to_owned()),
-            update_behavior: StackUpdateBehavior::Disabled,
-            webhook: None,
-            compose_paths: vec!["compose.yaml".to_owned()],
-            working_directory: None,
-            compose_env_files_from_repo: Vec::new(),
-            watch_paths: Vec::new(),
-            additional_env_file_from_repo: Vec::new(),
-            common: StackSpecCommon::default(),
-        },
-        row_version: 1,
-        actor_id: actor,
-        operation: "Apply".to_owned(),
-        service_names: Vec::new(),
-    };
     let materializer = GitStackSourceMaterializer::new(Arc::clone(&service));
     let source = materializer
-        .materialize(&claim, &CancellationToken::new())
+        .materialize(
+            repository_id,
+            GitRevision::Cached(expected.trim()),
+            None,
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
     let compose = materializer
-        .compose_contents(&claim, &CancellationToken::new())
+        .materialize(
+            repository_id,
+            GitRevision::Cached(expected.trim()),
+            Some(&["compose.yaml".into()]),
+            &CancellationToken::new(),
+        )
         .await
         .unwrap();
-    assert_eq!(compose, source.compose_contents().unwrap());
-    assert_eq!(source.compose_paths, ["compose.yaml"]);
-    assert_eq!(source.working_directory, ".");
-    assert_eq!(source.resolved_commit_sha.as_deref(), Some(expected.trim()));
+    assert_eq!(compose.files, source.files[..1]);
+    assert_eq!(source.resolved_commit_sha, expected.trim());
     assert_eq!(source.files.len(), 2);
     let activity_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM activityevents WHERE resourceid=$1 AND eventtype='GitRepoCloned' AND status='Success'",

@@ -67,3 +67,7 @@ pub(crate) async fn payload<T: DeserializeOwned>(response: Response) -> Result<T
         .map(|object| object.0)
         .map_err(|_| invalid())
 }
+
+pub(super) fn bearer(token: &str) -> Result<reqwest::header::HeaderValue, Error> {
+    sensitive(&Zeroizing::new(format!("Bearer {token}")))
+}

@@ -167,7 +167,8 @@ impl ServerComponents {
             citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess::new(
                 entitlements.clone(),
             );
-        let (instance, jobs) = instance::build(config, &pool, schedule_access.clone());
+        let (instance, jobs) =
+            instance::build(config, &pool, realtime_hub.clone(), schedule_access.clone());
         let restart = crate::restart::RestartControl::new(instance.restart().cloned());
         let identity::IdentityComponents {
             identity,

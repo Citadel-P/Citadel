@@ -996,3 +996,17 @@ one valid `X-Forwarded-For` chain and one `X-Forwarded-Proto: https` header.
 These checks run before Edge authentication. They do not authenticate an Agent
 or encrypt the private upstream. See the [transport guide](content/docs/operations/tls-and-secure-agent-transport.md)
 for deployment details.
+
+### Protected Stack environment files
+
+Core resolves SOPS credentials locally. Direct and Edge use the authenticated
+Host files operation for a revision-checked private Compose validation.
+`ValidateSops` receives the selected Host project and transient inputs and
+returns the target, revision and service names only. The executor reopens
+the confined project, verifies the captured source and stages mapped names
+privately. No age identity or SOPS binary is sent to the Agent.
+
+`StackApplyRequest.protected_dotenv` preserves project input order on Standalone
+and requires private execution without pre/post commands. The executor keeps
+its normal admission checks and private diagnostic filtering. This is a
+same-build Core and Agent contract.

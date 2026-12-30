@@ -1,11 +1,6 @@
-use super::providers::{Batch, Connection, ProviderSources};
+use super::providers::{Batch, Connection};
 pub use citadel_bindings::SecretValueError;
-use citadel_bindings::{
-    BindingError, ExternalReference, SecretProtector, SecretProviderTester, SecretTestResult,
-    TestSecretProviderInput,
-    secret_providers::{ProviderReader, VaultKvV2},
-};
-use futures_util::future::BoxFuture;
+use citadel_bindings::{ExternalReference, SecretProtector, secret_providers::ProviderReaders};
 use sqlx::{PgPool, Row};
 use std::{
     collections::{HashMap, HashSet},
@@ -16,9 +11,9 @@ use zeroize::Zeroizing;
 
 #[derive(Clone)]
 pub struct PostgresSecretValueResolver {
-    pub(super) pool: PgPool,
-    protector: Arc<dyn SecretProtector>,
-    providers: ProviderSources,
+    pub(in crate::persistence::postgres) pool: PgPool,
+    pub(super) protector: Arc<dyn SecretProtector>,
+    pub(super) readers: ProviderReaders,
 }
 
 #[derive(PartialEq)]
@@ -45,23 +40,16 @@ impl PostgresSecretValueResolver {
         Ok(Self::with_readers(
             pool,
             protector,
-            crate::connectors::secret_reader()?,
-            Arc::new(crate::connectors::secret_providers::RemoteReader::new()?),
+            crate::connectors::secret_readers()?,
         ))
     }
     pub fn with_readers(
         pool: PgPool,
         protector: Arc<dyn SecretProtector>,
-        vault: Arc<dyn VaultKvV2>,
-        remote: Arc<dyn ProviderReader>,
+        readers: ProviderReaders,
     ) -> Self {
         Self {
-            providers: ProviderSources {
-                pool: pool.clone(),
-                protector: protector.clone(),
-                vault,
-                remote,
-            },
+            readers,
             pool,
             protector,
         }
@@ -177,37 +165,10 @@ impl PostgresSecretValueResolver {
                     .push(id),
             }
         }
-        self.providers
-            .read(batch, &sources.connections, &mut values)
-            .await?;
+        self.read(batch, &sources.connections, &mut values).await?;
         if sources != self.sources(ids, scope, target).await? {
             return Err(unavailable());
         }
         Ok(values)
     }
-}
-
-impl SecretProviderTester for PostgresSecretValueResolver {
-    fn test_connection<'a>(
-        &'a self,
-        input: &'a TestSecretProviderInput,
-    ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        timed_probe(self.providers.test_connection(input))
-    }
-    fn test_external<'a>(
-        &'a self,
-        input: &'a ExternalReference,
-    ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        timed_probe(self.providers.test_external(input))
-    }
-}
-
-fn timed_probe(
-    f: BoxFuture<'_, Result<SecretTestResult, BindingError>>,
-) -> BoxFuture<'_, Result<SecretTestResult, BindingError>> {
-    Box::pin(async move {
-        tokio::time::timeout(std::time::Duration::from_secs(90), f)
-            .await
-            .unwrap_or_else(|_| Ok(SecretTestResult::new(false, "Provider request timed out.")))
-    })
 }

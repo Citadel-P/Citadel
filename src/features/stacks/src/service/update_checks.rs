@@ -398,6 +398,7 @@ impl StackService {
             .check_updates_mode(actor, true, candidate.id, mode, batch, cancellation)
             .await?;
         let paused = !checked.has_applied
+            || checked.needs_sops_credential
             || matches!(&checked.spec,
             Some(StackSpec::Host { changed_files, source_problem, needs_container_review, applied, .. })
             if !*applied || !changed_files.is_empty() || source_problem.is_some() || *needs_container_review);

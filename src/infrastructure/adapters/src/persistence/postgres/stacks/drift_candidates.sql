@@ -1,5 +1,12 @@
 SELECT s.id,s.name,s.importreference,s.controlstate,s.rowversion,s.currentstackreleaseid,s.driftpolicy,
-       COALESCE(r.gitcheckrevision,r.id) AS input_revision,CASE WHEN s.importreference IS NOT NULL THEN NULL WHEN s.stacksource='Host' THEN s.lastappliedspec ELSE r.spec END spec,r.platformid,r.status,COALESCE(r.source->>'ResolvedCommitSha',r.source->>'resolvedCommitSha') AS deployed_commit,
+       (r.spec ? 'Sops' AND r.spec #>> '{Sops,CredentialId}' IS NULL) AS needs_sops_credential,
+       COALESCE(r.gitcheckrevision,r.id) AS input_revision,
+       CASE WHEN s.importreference IS NOT NULL THEN NULL
+            WHEN s.stacksource='Host' THEN s.lastappliedspec
+            -- Rename pins an implicit project name on the saved release.
+            WHEN s.stacksource='Git' THEN jsonb_build_object('ProjectName',r.spec->'ProjectName') || (s.lastappliedspec - 'Webhook')
+            ELSE r.spec END spec,
+       r.platformid,r.status,s.lastappliedgitcommitsha AS deployed_commit,
        p.status AS platform_status,COALESCE(p.platformdescriptor->>'$type',p.platformdescriptor->>'type','Docker') AS platform_kind,
        CASE WHEN last.info->>'$type'='StackDriftDetected'
             THEN COALESCE(last.info->>'Fingerprint',last.info->>'fingerprint') END AS previous_fingerprint

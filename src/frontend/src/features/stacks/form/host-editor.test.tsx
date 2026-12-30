@@ -12,7 +12,7 @@ import { StopManagingStack, StackActions } from './actions';
 import { HostAction, HostStatus } from './host-actions';
 import { FormShell, defineField } from '@/components/custom/form-builder';
 import { HostEditor, useHostEditor, HostDraftPreview } from './host-editor';
-import { hostFromPath } from './host-selection';
+import { hostFromPath } from '@/lib/compose-files';
 
 const monacoEditor = vi.hoisted(() => ({
   getModel: () => ({}),
@@ -115,7 +115,19 @@ function host() {
   return { calls, files, state };
 }
 
-function EditorForm({ version, lookup }: { version: number; lookup?: LookupResourceInfo[] }) {
+function EditorForm({
+  version,
+  lookup,
+  protectedFiles,
+  sopsNames,
+  pendingProtection,
+}: {
+  version: number;
+  lookup?: LookupResourceInfo[];
+  protectedFiles?: { path: string }[];
+  sopsNames?: ReadonlyMap<string, string[]>;
+  pendingProtection?: boolean;
+}) {
   const controller = useHostEditor();
   return (
     <>
@@ -151,6 +163,9 @@ function EditorForm({ version, lookup }: { version: number; lookup?: LookupResou
                     writable
                     canView
                     updatedAt={version}
+                    protectedFiles={protectedFiles}
+                    sopsNames={sopsNames}
+                    pendingProtection={pendingProtection}
                     lookup={lookup}
                   />
                 ),
@@ -180,6 +195,40 @@ it('splits absolute paths, keeping nested overrides in explicit project director
   ).toMatchObject({ directory: '/opt/stacks/photos', composePaths: ['config/base.yaml', 'prod.yaml'] });
 });
 
+it('keeps a protected dotenv read-only when another role and the host directory allow writes', async () => {
+  const { files } = host();
+  const ciphertext = 'KEY=ENC[...]\nsops_mac=ENC[...]';
+  Object.assign(files[1], { content: ciphertext });
+  Object.assign(files[2], { content: ciphertext, encrypted: true });
+  const { user } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  await user.click(button('.env'));
+  await screen.findByText('SOPS · Read-only');
+  expect(editor()).toHaveValue(ciphertext);
+  expect(editor()).toHaveAttribute('readonly');
+  edit('KEY=changed');
+  expect(editor()).toHaveValue(ciphertext);
+});
+
+it('keeps configured SOPS inputs read-only after an external plaintext replacement', async () => {
+  host();
+  const { user } = renderCitadel(<EditorForm version={0} protectedFiles={[{ path: '.env' }]} />);
+  await screen.findByDisplayValue(documents[0].content);
+  await user.click(button('.env'));
+  await screen.findByDisplayValue(documents[1].content);
+  expect(editor()).toHaveAttribute('readonly');
+});
+
+it('waits for SOPS settings to be saved or reset before accepting host file edits', async () => {
+  host();
+  const { rerender } = renderCitadel(<EditorForm version={0} pendingProtection />);
+  await screen.findByDisplayValue(documents[0].content);
+  expect(screen.getByText('Save or reset SOPS changes before editing host files.')).toBeVisible();
+  expect(editor()).toHaveAttribute('readonly');
+  rerender(page());
+  expect(editor()).not.toHaveAttribute('readonly');
+});
+
 it('highlights the bound name inside a Compose default and clears it when the binding disappears', async () => {
   const { files, calls } = host();
   const line = '  APP_MODE: ${APP_MODE:-development}';
@@ -200,6 +249,26 @@ it('highlights the bound name inside a Compose default and clears it when the bi
   rerender(page(0, []));
   expect(collection.clear).toHaveBeenCalledOnce();
   expect(editor()).toHaveValue(line);
+  expect(calls.map((c) => c.path)).toEqual(['compose.yaml']);
+});
+
+it('highlights a SOPS reference without opening the encrypted Host file', async () => {
+  const { files, calls } = host();
+  const line = '  DB: ${DB_PASS:?required}';
+  files[0].content = line;
+  const { rerender } = renderCitadel(<EditorForm version={0} sopsNames={new Map([['.env', ['DB_PASS']]])} />);
+  await screen.findByDisplayValue(line.trim());
+  const startColumn = line.indexOf('DB_PASS') + 1;
+  expect(monacoEditor.createDecorationsCollection).toHaveBeenCalledWith([
+    {
+      range: { startLineNumber: 1, endLineNumber: 1, startColumn, endColumn: startColumn + 'DB_PASS'.length },
+      options: { inlineClassName: 'file-secret', hoverMessage: { value: expect.stringContaining('SOPS secret') } },
+    },
+  ]);
+  expect(screen.getByText('SOPS · .env')).toBeVisible();
+  const collection = monacoEditor.createDecorationsCollection.mock.results.at(-1)!.value;
+  rerender(page());
+  expect(collection.clear).toHaveBeenCalled();
   expect(calls.map((c) => c.path)).toEqual(['compose.yaml']);
 });
 

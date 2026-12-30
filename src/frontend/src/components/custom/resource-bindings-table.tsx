@@ -21,7 +21,18 @@ import { DataTable, type DataTableEmptyState } from '@/components/ui/data-table'
 import { useSetSelectedResources } from '@/lib/atoms';
 import type { DropdownActionComponent } from '@/pages/types';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
-import { Box, CircleHelp, Globe, KeyRound, Replace, RotateCcw, ShieldCheck, Variable } from 'lucide-react';
+import {
+  Box,
+  CircleHelp,
+  FileLock2,
+  Globe,
+  KeyRound,
+  LockKeyhole,
+  Replace,
+  RotateCcw,
+  ShieldCheck,
+  Variable,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 
@@ -35,6 +46,19 @@ export type BindingTableRow =
       secretId: string;
       status: 'Saved' | 'Unassigned';
     };
+
+// A file binding uses its Stack's versioned save and never participates
+// in variable overrides or bulk deletion.
+export type EncryptedFileBinding = {
+  id: string;
+  kind: 'Encrypted file';
+  name: string;
+  additionalFiles: string[];
+  source: ReactNode;
+  menu?: ReactNode;
+};
+
+type DisplayRow = BindingTableRow | EncryptedFileBinding;
 
 export type GlobalColumns = {
   usage: (row: BindingTableRow) => ReactNode;
@@ -56,10 +80,11 @@ type BindingTableProps = {
   emptyState?: DataTableEmptyState;
 } & (
   | { global: GlobalColumns; workload?: never; items: BindingTableRow[] }
-  | { workload: WorkloadColumns; global?: never; items: ResourceBindingView[] }
+  | { workload: WorkloadColumns; global?: never; items: (ResourceBindingView | EncryptedFileBinding)[] }
 );
 
-const selectable = (entry: BindingTableRow) => !('status' in entry) && !entry.isInherited && !entry.inheritedRevision;
+const selectable = (entry: DisplayRow) =>
+  entry.kind !== 'Encrypted file' && !('status' in entry) && !entry.isInherited && !entry.inheritedRevision;
 
 export const ResourceBindingsDataTable = ({
   items,
@@ -71,7 +96,7 @@ export const ResourceBindingsDataTable = ({
   isLoading,
   emptyState,
 }: BindingTableProps) => {
-  const setSelectedResources = useSetSelectedResources<BindingTableRow>('Binding');
+  const setSelectedResources = useSetSelectedResources<DisplayRow>('Binding');
   const definitions = useMemo(() => new Map(secrets.map((secret) => [secret.id, secret])), [secrets]);
   const showSelection = !readOnly && (!!global || items.some(selectable));
   const cols = useMemo(
@@ -105,8 +130,8 @@ const columns = (
   mode: GlobalColumns | WorkloadColumns,
   definitions: Map<string, SecretDefinitionView>,
   canTest?: boolean,
-): ColumnDef<StockFeatures, BindingTableRow>[] => [
-  selectionColumn<BindingTableRow>((entry) => ('usage' in mode || selectable(entry) ? 'Select binding' : null)),
+): ColumnDef<StockFeatures, DisplayRow>[] => [
+  selectionColumn<DisplayRow>((entry) => ('usage' in mode || selectable(entry) ? 'Select binding' : null)),
   {
     accessorKey: 'name',
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
@@ -123,6 +148,7 @@ const columns = (
     id: 'source',
     header: 'Source',
     cell: ({ row }) => {
+      if (row.original.kind === 'Encrypted file') return row.original.source;
       const s = definitions.get(row.original.secretId ?? '');
       const source = row.original.secretId ? bindingSource(s) : 'Citadel';
       const Icon = bindingSourceIcon(source);
@@ -145,7 +171,7 @@ const columns = (
   {
     id: 'usage',
     header: 'Usage',
-    cell: ({ row }) => ('usage' in mode ? mode.usage(row.original) : null),
+    cell: ({ row }) => ('usage' in mode && row.original.kind !== 'Encrypted file' ? mode.usage(row.original) : null),
   },
   {
     id: 'scope',
@@ -163,7 +189,14 @@ const columns = (
     cell: ({ row }) => {
       const entry = row.original;
       if ('status' in entry) return null;
-      const label = entry.isInherited ? 'Inherited' : entry.inheritedRevision ? 'Override' : 'Local';
+      const label =
+        entry.kind === 'Encrypted file'
+          ? 'Local'
+          : entry.isInherited
+            ? 'Inherited'
+            : entry.inheritedRevision
+              ? 'Override'
+              : 'Local';
       const Icon = scopeIcons[label];
       return (
         <span className="inline-flex items-center gap-1.5 text-xs">
@@ -177,6 +210,7 @@ const columns = (
     id: 'actions',
     cell: ({ row }) => {
       const entry = row.original;
+      if (entry.kind === 'Encrypted file') return entry.menu ?? null;
       const definition = definitions.get(entry.secretId ?? '');
       if ('menu' in mode)
         return (
@@ -224,14 +258,30 @@ const columns = (
   },
 ];
 
-const NameCell = ({ entry }: { entry: BindingTableRow }) => (
+const NameCell = ({ entry }: { entry: DisplayRow }) => (
   <div className="flex flex-wrap items-center gap-2 py-2">
-    {entry.kind === ResourceBindingKind.Secret ? (
+    {entry.kind === 'Encrypted file' ? (
+      <FileLock2 className="size-3.5 text-muted-foreground" />
+    ) : entry.kind === ResourceBindingKind.Secret ? (
       <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
     ) : (
       <Variable className="h-3.5 w-3.5 text-muted-foreground" />
     )}
     <span className="font-mono text-xs break-all">{entry.name}</span>
+    {entry.kind === 'Encrypted file' && entry.additionalFiles.length > 0 && (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Badge variant="secondary" tabIndex={0} aria-label={entry.additionalFiles.length + ' more files'}>
+            +{entry.additionalFiles.length}
+          </Badge>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs max-h-56 overflow-y-auto font-mono break-all">
+          {entry.additionalFiles.map((path) => (
+            <div key={path}>{path}</div>
+          ))}
+        </TooltipContent>
+      </Tooltip>
+    )}
     {'status' in entry && <Badge variant="secondary">{entry.status}</Badge>}
   </div>
 );
@@ -242,9 +292,15 @@ const ValueCell = ({
   definitions,
 }: {
   global: boolean;
-  entry: BindingTableRow;
+  entry: DisplayRow;
   definitions: Map<string, SecretDefinitionView>;
 }) => {
+  if (entry.kind === 'Encrypted file')
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <LockKeyhole className="size-3.5" /> Encrypted
+      </span>
+    );
   if (entry.kind === ResourceBindingKind.Secret) {
     const definition = entry.secretId ? definitions.get(entry.secretId) : undefined;
     const reference =

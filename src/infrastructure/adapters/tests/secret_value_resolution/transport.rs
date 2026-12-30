@@ -307,8 +307,8 @@ async fn probe_requires_a_token_lookup_and_never_renders_the_response() {
 #[ignore = "requires CITADEL_EXECUTION_DATABASE_URL"]
 async fn one_connection_pool_allows_revocation_while_a_record_is_read() {
     use citadel_bindings::{
-        SecretTestResult, SecretValueError,
-        secret_providers::{Values, VaultKvV2, VaultRead},
+        ExternalReference, SecretTestResult, SecretValueError,
+        secret_providers::{ProviderReader, ProviderReaders, Values},
     };
     use futures_util::future::BoxFuture;
     struct RevokingReader {
@@ -316,23 +316,26 @@ async fn one_connection_pool_allows_revocation_while_a_record_is_read() {
         secret: Uuid,
         calls: AtomicUsize,
     }
-    impl VaultKvV2 for RevokingReader {
+    impl ProviderReader for RevokingReader {
         fn probe<'a>(
             &'a self,
-            _: &'a str,
-            _: &'a str,
+            _: &'a citadel_credentials::Scope,
+            _: &'a citadel_credentials::Material,
             _: bool,
-        ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
+        ) -> BoxFuture<'a, Result<SecretTestResult, SecretValueError>> {
             panic!("Resolution must never probe the connection")
         }
         fn read<'a>(
             &'a self,
-            request: VaultRead<'a>,
+            _: &'a citadel_credentials::Scope,
+            _: &'a citadel_credentials::Material,
+            keys: &'a [ExternalReference],
         ) -> BoxFuture<'a, Result<Values, SecretValueError>> {
             Box::pin(async move {
                 self.calls.fetch_add(1, Ordering::SeqCst);
-                assert_eq!(request.fields, ["TOKEN"]);
-                if request.path == "stall" {
+                assert_eq!(keys.len(), 1);
+                assert_eq!(keys[0].key(), "TOKEN");
+                if keys[0].path() == Some("stall") {
                     tokio::time::pause();
                     return std::future::pending().await;
                 }
@@ -380,8 +383,10 @@ async fn one_connection_pool_allows_revocation_while_a_record_is_read() {
     let resolver = PostgresSecretValueResolver::with_readers(
         pool.clone(),
         protector.clone(),
-        reader.clone(),
-        Arc::new(citadel_adapters::connectors::RemoteReader::new().unwrap()),
+        ProviderReaders {
+            vault: reader.clone(),
+            ..citadel_adapters::connectors::secret_readers().unwrap()
+        },
     );
     let store = PostgresBindingRepository::new(pool.clone());
     let local = store

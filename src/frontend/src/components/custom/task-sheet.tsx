@@ -669,6 +669,24 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
       title="Configuration changes"
     />
   ),
+  InstanceToolChanged: (info, activity) => (
+    <div className="space-y-1 text-sm">
+      <p className="font-medium">
+        {info.action} {info.tool}
+      </p>
+      {activity.status === 'Success' ? (
+        <p className="text-muted-foreground">
+          {info.previousVersion ?? '—'} → {info.version ?? '—'}
+        </p>
+      ) : (
+        <>
+          {info.previousVersion && <p>Previous version · {info.previousVersion}</p>}
+          {info.version && <p>Requested version · {info.version}</p>}
+        </>
+      )}
+      <p>{info.outcome}</p>
+    </div>
+  ),
   InstanceRestarted: (info) => <InstanceRestartDetails info={info} />,
   UpdateChecksChanged: (info) => (
     <MonacoDiff

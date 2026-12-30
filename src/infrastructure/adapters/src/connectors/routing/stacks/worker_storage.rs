@@ -144,6 +144,7 @@ volumes: { data: {}, shared: {external: true}, other: {} }
         let source = StackApplySource {
             host: None,
             config_volumes: Default::default(),
+            protected_dotenv: false,
             private_environment: false,
             generated_env_path: None,
             files: vec![StackSourceFile {

@@ -872,6 +872,7 @@ volumes:
         source_compose_file_paths: vec!["compose.yml".into()],
         source_env_file_paths: vec![".env".into()],
         config_volumes: [("example.conf".into(), name.clone())].into(),
+        protected_dotenv: false,
         private_environment: true,
         source_files: [
             ("compose.yml", compose.as_str()),
@@ -1042,6 +1043,7 @@ volumes:"#,
         let request = StackApplyRequest {
             stack_name: project.clone(),
             orchestration_mode: StackOrchestrationMode::DockerSwarm as i32,
+            protected_dotenv: false,
             private_environment: true,
             workload_admission_json: serde_json::to_string(&admission).unwrap(),
             compose_file_content: Some(format!(

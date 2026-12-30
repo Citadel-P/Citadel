@@ -1,6 +1,6 @@
 # Credentials and secret bindings
 
-A credential authenticates to a destination. A secret definition identifies
+A credential stores a login or a decryption identity. A secret definition identifies
 an encrypted local value or an external reference. A binding assigns a name to
 a value in a scope. Several workloads can inherit one definition without
 acquiring permission to read the provider login or reuse the definition elsewhere.
@@ -18,6 +18,82 @@ checks the row version on replacement. Editing metadata advances the row
 version. Replacing the login also advances the material revision. A target
 switching credentials changes its association version. These checks protect
 different edits from overwriting one another.
+
+### Reusable age identities for SOPS
+
+A Stack uses one sealed credential for its SOPS dotenv documents. A credential
+contains up to 32 native age identities or a 64 KiB keys file. New `SopsAge`
+credentials use an empty `destination`. Creating one requires no resource lookup
+or project inspection. A restriction sealed into an existing credential still
+requires an exact source match, including after key rotation.
+
+**Add Credential**, the list, filters and the detail view group **SOPS (age)**
+under **Secret Provider**. The API retains the distinct `Sops` usage for file
+decryption. The standalone form disables SOPS until Core reports it ready.
+Standalone and inline imports save the same credential. Switching methods clears
+private inputs and preserves the current draft version. A SOPS draft restores
+the type and method without restoring identities. Choosing another keys file
+clears the previous identity before the upload is read. An unavailable tool or
+failed file read leaves Save disabled until a new key is supplied. Scalar Bindings, network
+probes, backup secret selectors and scripts cannot use these identities.
+
+The Stack file editor records a single SOPS selection. A Stack can save its
+encrypted inputs before choosing an identity. **Bindings → Add Binding →
+Encrypted environment file (SOPS)** connects one credential to all selected files.
+Authorized users can always select the menu item. Without saved encrypted
+files, it explains how to add them for the current source and links to Config.
+With a connected credential, it opens the existing editor without testing the key.
+The Bindings table counts this association once under **Local** and **All**,
+regardless of file count. The **Encrypted file** row supports **Edit**,
+**Test access** and **Remove binding**. Bulk selection excludes this row.
+Removal clears the credential and approval through the Stack patch and
+preserves file mappings. Deployment waits for a new binding.
+Existing Docker project imports select the credential during import to
+verify ownership against the resolved Compose services.
+
+An uploaded encrypted dotenv defaults to
+project interpolation unless a service already uses that path. For Git uploads,
+interpolation stays off if source usage is still unknown at upload time.
+Replacing an upload preserves its scope. Selecting an age credential or
+importing one from the picker requests one test for the selected inputs.
+Opening Bindings lists the saved association without inspecting files.
+Config offers SOPS mappings for missing required environment inputs. Optional
+inputs, including the default Host `.env`, are offered only when an encrypted
+file is detected or configured. Review exposes Compose's `required` flag
+independently of whether a file is missing.
+Restoring a draft or opening the file editor performs structural discovery only.
+Changes to the source, credential material or tool invalidate the test.
+Bindings saves a verified change through the versioned Stack patch, including
+the current revision for Host files. There is no per-variable SOPS binding.
+
+For an existing Stack, structural review returns `referencedNames` only for
+project inputs when both the saved selection and its approved consumers
+match. It includes only names already used in Compose. Full `names` still
+requires an explicit access test. Web Editor and Host use the shared Compose
+reference resolver and Monaco secret decoration. Service-only files stay out
+of interpolation and explicit bindings keep their precedence.
+
+The Stack selects the Git repository, verified Host project or Web Editor
+Platform. Core authorizes the source on save and tests the selected files
+before saving a credential association.
+The [SOPS connector](../../src/infrastructure/adapters/src/connectors/secret_providers/sops.rs)
+receives ciphertext, the key and a cancellation token. It holds a lease on the
+verified executable and returns the documents in input order or a redacted error.
+
+Testing or attaching a credential requires Credential Execute and Use, Stack
+Write, Resource Bindings, private file access and source access. Importing
+a new age key also requires Credential Write. The [Stack adapter](../../src/infrastructure/adapters/src/persistence/postgres/stacks/sops.rs)
+locks the credential and checks the source, material revision and the caller's
+current grants when saving a new association or changing its inputs. This
+includes Git Platform moves even when the repository and approved services
+stay the same. Script runs cannot connect or test an identity or manage the
+SOPS executable. Executing a saved association
+uses existing Stack permissions. Historical rollback opens the current
+credential material for the selected release and can fail if a key was retired.
+
+Linked resources use the current Stack release and respect resource visibility.
+Deletion waits for active operations and fails for an attached identity.
+Historical releases alone do not retain a credential.
 
 ## Resolving a workload reference
 
@@ -59,7 +135,7 @@ lookup, and Infisical can accept a valid login when the configured project
 is wrong. **Test access** exercises the specific
 reference. Neither check saves a value or guarantees a later deployment.
 Infisical shares a login within a batch. Doppler verifies the returned project
-and config on every filtered chunk. See the [provider readers](../../src/infrastructure/adapters/src/connectors/secret_providers/reader.rs)
+and config on every filtered chunk. See the [provider readers](../../src/infrastructure/adapters/src/connectors/secret_providers/)
 and [credential guide](../content/docs/resources/credentials.md).
 
 ## Rotation, delivery and recovery

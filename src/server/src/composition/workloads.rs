@@ -169,6 +169,7 @@ pub(super) fn build(
             ),
             cancellation.clone(),
         )
+        .with_sops(Arc::new(runtime.secret_values.clone()))
         .with_source_materializer(Arc::new(GitStackSourceMaterializer::new(Arc::clone(
             git_execution,
         ))))

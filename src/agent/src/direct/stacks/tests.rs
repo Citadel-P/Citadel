@@ -148,6 +148,68 @@ async fn host_hint_reports_discovery_without_listing_paths() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "requires Docker Compose for a private Host render"]
+async fn sops_direct_validates_the_captured_revision_and_returns_only_services() {
+    use citadel_stacks::host::{HostRequest, HostSelection, HostSnapshot};
+    let mut fixture = Fixture::new("healthy").await;
+    let platform = uuid::Uuid::now_v7();
+    fixture.runtime.host_platform = Some(platform);
+    std::fs::write(
+        fixture.root.join("compose.yaml"),
+        "services: {api: {image: nginx, environment: {TOKEN: '${TOKEN:?required}'}}}",
+    )
+    .unwrap();
+    std::fs::write(fixture.root.join(".env"), "sops_version=3.13.3").unwrap();
+    let run = async |operation: HostRequest| {
+        fixture
+            .runtime
+            .host_files(Request::new(HostFilesRequest {
+                platform_id: platform.to_string(),
+                operation_json: serde_json::to_vec(&operation).unwrap(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .result
+            .unwrap()
+    };
+    let HostResult::SnapshotJson(bytes) = run(HostRequest::Read {
+        restricted: false,
+        host: HostSelection {
+            directory: fixture.root.display().to_string(),
+            compose_paths: vec!["compose.yaml".into()],
+            ..Default::default()
+        },
+        project: "fixture".into(),
+        approved: None,
+        preview_path: None,
+    })
+    .await
+    else {
+        panic!("expected a snapshot")
+    };
+    let disk: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(disk.encrypted_paths, [".env"]);
+    let validate = || HostRequest::ValidateSops {
+        restricted: false,
+        host: disk.selection.clone(),
+        project: disk.project.clone(),
+        revision: disk.revision.clone(),
+        inputs: vec![(".env".into(), "TOKEN=synthetic-direct".into())],
+    };
+    let HostResult::SnapshotJson(bytes) = run(validate()).await else {
+        panic!("expected a private validation")
+    };
+    assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-direct"));
+    let result: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(result.services, ["api"]);
+    assert!(result.files.is_empty());
+    std::fs::write(fixture.root.join(".env"), "sops_version=changed").unwrap();
+    assert!(matches!(run(validate()).await, HostResult::Error(_)));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 #[ignore = "uses native host paths, a mock Docker endpoint and the installed Docker Compose CLI"]
 async fn conditional_host_check_only_returns_files_on_change() {
     use citadel_stacks::host::{HostRequest, HostSelection, HostSnapshot};

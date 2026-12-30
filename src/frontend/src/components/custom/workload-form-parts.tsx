@@ -74,15 +74,18 @@ export function workloadConfigTab(
   ));
 }
 
-export function bindingsTab(
+export function bindingsTab<T extends { id: string } = { id: string }>(
   scope: ComponentProps<typeof ResourceBindingsTab>['scope'],
-): ResourceTabElement<{ id: string }> {
+  Content?: ResourceTabElement<T>['Content'],
+): ResourceTabElement<T> {
   return {
     label: 'Bindings',
     Icon: Waypoints,
     disabled: (resource) => !hasCapability(resource, 'canViewResourceBindings'),
-    Content: ({ resource }) => (
-      <ResourceBindingsTab scope={scope} resourceId={resource.id} disabled={!hasCapability(resource, 'canWrite')} />
-    ),
+    Content:
+      Content ??
+      (({ resource }) => (
+        <ResourceBindingsTab scope={scope} resourceId={resource.id} disabled={!hasCapability(resource, 'canWrite')} />
+      )),
   };
 }

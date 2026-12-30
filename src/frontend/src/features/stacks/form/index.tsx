@@ -20,6 +20,7 @@ import { ResourceCopyKind } from '@/api/generated/api.types';
 import { requestErrorMessage } from '@/lib/request-error';
 import { RequiredFormComponents, ResourceFormDataHookResult } from '@/pages/types';
 import { StackForm } from './form';
+import { StackBindingsTab, SopsRequired } from './sops-bindings';
 import { isFullCommitSha } from './git-source-fields';
 import { StackActions, StopManagingStack } from './actions';
 import { useStackGroup } from './hooks/useStackGroup';
@@ -178,7 +179,7 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
           return <StackReleasesTab stack={resource} />;
         },
       },
-      bindingsTab(ResourceBindingScope.Stack),
+      bindingsTab(ResourceBindingScope.Stack, StackBindingsTab),
       activitiesTab('Stack'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
@@ -192,6 +193,7 @@ const StackSubHeader = ({ latestActivity, stack }: { stack: StackView; latestAct
   return (
     <>
       <StackLatestActivity latestActivity={latestActivity} stack={stack} />
+      {stack.needsSopsCredential && <SopsRequired stack={stack} />}
       <WorkloadBindingNotice resource={stack} />
       <HostStatus stack={stack} />
       <StackUpdateNotice stack={stack} />

@@ -16,6 +16,7 @@ pub struct InstanceService {
         std::collections::BTreeMap<crate::SchedulePurpose, chrono::DateTime<chrono::Utc>>,
     >,
     job_history: Option<Arc<dyn crate::JobHistoryRepository>>,
+    tools: Option<Arc<dyn crate::tools::CoreTools>>,
     restart: Option<Arc<crate::InstanceRestartService>>,
     clock: Arc<dyn Clock>,
     installation_policy: InstallationPolicy,
@@ -300,6 +301,7 @@ impl InstanceService {
             automation: tokio::sync::watch::channel(None).0,
             schedule_deadlines: Default::default(),
             job_history: None,
+            tools: None,
             restart: None,
             clock,
             installation_policy: Default::default(),
@@ -311,6 +313,18 @@ impl InstanceService {
     pub fn with_installation_policy(mut self, policy: InstallationPolicy) -> Self {
         self.installation_policy = policy;
         self
+    }
+
+    #[must_use]
+    pub fn with_tools(mut self, tools: Arc<dyn crate::tools::CoreTools>) -> Self {
+        self.tools = Some(tools);
+        self
+    }
+
+    pub fn tools(&self) -> Result<&dyn crate::tools::CoreTools, InstanceError> {
+        self.tools.as_deref().ok_or_else(|| {
+            InstanceError::Conflict("Tool management is unavailable on this Core.".into())
+        })
     }
 
     pub fn with_restart(mut self, restart: Arc<crate::InstanceRestartService>) -> Self {

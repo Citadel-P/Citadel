@@ -32,12 +32,22 @@ import {
 import { CitadelIcons } from '@/lib/icons';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SopsInstallControl, useSopsAvailability } from '@/features/instance/tools';
 import { ResourceTagSelector } from '@/features/tags/components';
 import { useMutate } from '@/lib/hooks';
 import { ownsErrorFeedback } from '@/lib/action-feedback';
 import { notifyRequestError } from '@/lib/request-error';
 import { useWorkloadDraft } from '@/lib/use-workload-draft';
-import { fixedHost, methodIcons, methodLabels, methods, usageLabel, usageOptions, type Usage } from '../methods';
+import {
+  fixedHost,
+  methodIcons,
+  methodLabels,
+  methods,
+  usageLabel,
+  usageOption,
+  usageOptions,
+  type Usage,
+} from '../methods';
 import { invalidateCredentials } from '../queries';
 import { Authentication, LinkedResources } from './details';
 import { HttpConfirmation, LoginFields } from './login';
@@ -79,6 +89,8 @@ function credentialDraft(value: FormValues): FormValues {
     if (typeof value[key] === 'string') draft[key] = value[key];
   }
   if (Array.isArray(value.tagIds)) draft.tagIds = value.tagIds.filter((id) => typeof id === 'string');
+  // An age identity has no destination or provider settings to restore.
+  if (value.method === Method.SopsAge) return { ...draft, usage: 'SecretProvider', method: Method.SopsAge };
   if (typeof value.usage === 'string' && Object.hasOwn(methods, value.usage)) draft.usage = value.usage;
   if (value.method && methods[draft.usage ?? 'Git'].includes(value.method)) {
     draft.method = value.method;
@@ -102,18 +114,28 @@ function ReplaceCredential({ resource }: { resource: AuthorizedCredentialView })
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button type="button" size="sm" variant="outline">
-          <RefreshCw aria-hidden />
-          Replace credential material
-        </Button>
-      </DialogTrigger>
+      {resource.method === Method.SopsAge ? (
+        <SopsInstallControl onReady={() => setOpen(true)}>Replace credential material</SopsInstallControl>
+      ) : (
+        <DialogTrigger asChild>
+          <Button type="button" size="sm" variant="outline">
+            <RefreshCw aria-hidden />
+            Replace credential material
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent>
         <DialogHeader>
           <DialogTitle icon={CitadelIcons.Credential}>Replace credential material</DialogTitle>
           <DialogDescription>
-            {resource.name} · {methodLabels[resource.method]} ·{' '}
-            {[resource.destination, resource.project, resource.environment, resource.config]
+            {[
+              resource.name,
+              methodLabels[resource.method],
+              resource.destination,
+              resource.project,
+              resource.environment,
+              resource.config,
+            ]
               .filter(Boolean)
               .join(' · ')}
           </DialogDescription>
@@ -133,7 +155,7 @@ export function CredentialForm(props: Props) {
     mode === 'replace',
   );
   const original = useMemo<Fields>(() => {
-    const usage = props.usage ?? usageOptions.find((o) => o.value === base.resource?.usage)?.value ?? 'Git';
+    const usage = props.usage ?? usageOption(base.resource?.usage)?.value ?? 'Git';
     const method = base.resource?.method ?? props.method ?? methods[usage][0];
     return {
       usage,
@@ -153,10 +175,24 @@ export function CredentialForm(props: Props) {
   }, [base.resource, props.usage, props.method, props.destination]);
   const current = { ...original, ...update };
   const { usage, method, destination } = current;
+  const showSops = mode === 'add' && !props.inline && usage === 'SecretProvider';
+  const sops = mode === 'add' && method === Method.SopsAge;
+  const availability = useSopsAvailability(showSops || sops);
+  const tool = availability.isError ? undefined : availability.data?.data;
+  // Login material lives only in the input. Discard its completion flag when
+  // the field unmounts, even if the same method becomes available again.
+  if (current.loginReady && (disabled || (sops && !tool?.ready))) setUpdate({ ...update, loginReady: false });
+  const sopsHint = availability.isError
+    ? 'Could not check SOPS availability.'
+    : !tool
+      ? 'Checking SOPS availability…'
+      : tool.canManage
+        ? 'Install SOPS in Administration → Instance → Tools.'
+        : 'Ask an administrator to install SOPS.';
   const vault = method === Method.VaultKvV2;
   const infisical = method === Method.Infisical;
   const doppler = method === Method.Doppler;
-  const provider = usage === 'SecretProvider';
+  const provider = vault || infisical || doppler;
   const scopeReady = vault
     ? !!current.mountPath.trim()
     : infisical
@@ -186,7 +222,9 @@ export function CredentialForm(props: Props) {
     vault && mode === 'replace' && (destination !== resource.destination || current.mountPath !== resource.mountPath);
   const optional = redirect && destination === resource?.destination;
   const http = destination.trim().startsWith('http:');
-  const choices = methods[usage].filter((item) => !props.destination?.startsWith('http') || item !== Method.SshKey);
+  const choices = showSops
+    ? [...methods.SecretProvider, ...methods.Sops]
+    : methods[usage].filter((item) => !props.destination?.startsWith('http') || item !== Method.SshKey);
   const usernameRef = useRef<HTMLInputElement>(null);
   const secretRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [pending, setPending] = useState(false);
@@ -229,7 +267,7 @@ export function CredentialForm(props: Props) {
                 name,
                 description,
                 method,
-                destination,
+                destination: method === Method.SopsAge ? '' : destination,
                 project: infisical || doppler ? project : undefined,
                 environment: infisical ? environment : undefined,
                 config: doppler ? config : undefined,
@@ -286,7 +324,13 @@ export function CredentialForm(props: Props) {
       className="w-full"
       value={method}
       disabled={blocked}
-      options={choices.map((value) => ({ value, label: methodLabels[value], icon: methodIcons[value] }))}
+      options={choices.map((value) => ({
+        value,
+        label: methodLabels[value],
+        icon: methodIcons[value],
+        disabled: value === Method.SopsAge && !tool?.ready,
+        description: value === Method.SopsAge ? (tool?.ready ? 'Decrypt environment files.' : sopsHint) : undefined,
+      }))}
       onValueChange={(next) => {
         if (next === method) return;
         const keepOrigin = usage === 'Git' && next !== Method.SshKey && method !== Method.SshKey;
@@ -401,12 +445,12 @@ export function CredentialForm(props: Props) {
         method={method}
         usernameRef={usernameRef}
         secretRef={secretRef}
-        onReady={(loginReady) => {
+        onReady={(loginReady, uploaded) => {
           revision.current++;
           if (mode === 'replace') {
             setPartialLogin(!loginReady && Boolean(usernameRef.current?.value || secretRef.current?.value));
           }
-          if (loginReady !== current.loginReady) set({ loginReady });
+          if (uploaded || loginReady !== current.loginReady) set({ loginReady });
         }}
       />
       {!props.inline && testButton}
@@ -414,13 +458,28 @@ export function CredentialForm(props: Props) {
   );
   const canSubmit =
     mode === 'edit' ||
-    (scopeReady && (!redirect || current.redirect) && (current.loginReady || optional) && (!http || current.confirmed));
+    ((!sops || tool?.ready) &&
+      scopeReady &&
+      (!redirect || current.redirect) &&
+      (current.loginReady || optional) &&
+      (!http || current.confirmed));
+
+  if (props.inline && sops && !tool?.ready)
+    return availability.isLoading ? (
+      <span role="status">Checking SOPS…</span>
+    ) : (
+      <SopsInstallControl>Check SOPS availability</SopsInstallControl>
+    );
 
   if (mode === 'replace' || props.inline) {
     const Icon = methodIcons[method];
     const descriptionError = props.inline && validateCredentialDescription(current.description);
     const submitDisabled =
-      blocked || !canSubmit || !validName(current.name) || !destination.trim() || !!descriptionError;
+      blocked ||
+      !canSubmit ||
+      !validName(current.name) ||
+      (method !== Method.SopsAge && !destination.trim()) ||
+      !!descriptionError;
     const set = (patch: Partial<Fields>) => setUpdate((prev) => ({ ...prev, ...patch }));
     return (
       <form
@@ -474,7 +533,15 @@ export function CredentialForm(props: Props) {
                     required
                     value={current.name}
                     onChange={(event) => set({ name: event.target.value })}
-                    placeholder={provider ? 'payments-prod' : usage === 'Git' ? 'git-reader' : 'image-pull'}
+                    placeholder={
+                      usage === 'Sops'
+                        ? 'stack-age'
+                        : provider
+                          ? 'payments-prod'
+                          : usage === 'Git'
+                            ? 'git-reader'
+                            : 'image-pull'
+                    }
                   />
                   <p id="inline-credential-name-hint" className="text-xs leading-5 text-muted-foreground">
                     {nameHint}
@@ -486,7 +553,7 @@ export function CredentialForm(props: Props) {
                     {methodSelect(set)}
                   </div>
                 )}
-                {!props.destination ? (
+                {!props.destination && method !== Method.SopsAge ? (
                   <div className="grid gap-2">
                     <Label htmlFor="inline-credential-destination">Destination</Label>
                     {destinationInput(set)}
@@ -638,7 +705,7 @@ export function CredentialForm(props: Props) {
       defineGroupField<FormValues>({
         id: 'access',
         navigation: { icon: Shield },
-        label: 'Destination and access',
+        label: sops ? 'Access' : 'Destination and access',
         items: [
           defineRowField({
             id: 'scope',
@@ -680,7 +747,7 @@ export function CredentialForm(props: Props) {
               }),
             ],
           }),
-          destinationField,
+          ...(sops ? [] : [destinationField]),
           ...(vault
             ? [
                 defineField<FormValues>({
@@ -704,11 +771,19 @@ export function CredentialForm(props: Props) {
         key: 'loginReady',
         id: 'login',
         navigation: { icon: LogIn },
-        label: 'Login',
+        label: sops ? 'Age key' : 'Login',
         required: true,
         persistDraft: false,
-        description: 'Citadel encrypts the login. You can replace it later, but you can’t view it again.',
-        render: (_, set) => (disabled ? null : loginFields(set)),
+        description: !sops
+          ? 'Citadel encrypts the login. You can replace it later, but you can’t view it again.'
+          : tool?.ready
+            ? 'Citadel encrypts the key. Select and test it where you use encrypted files.'
+            : undefined,
+        render: (_, set) => {
+          if (disabled) return null;
+          if (sops && !tool?.ready) return <p role="status">{sopsHint}</p>;
+          return loginFields(set);
+        },
       }),
     );
   } else {

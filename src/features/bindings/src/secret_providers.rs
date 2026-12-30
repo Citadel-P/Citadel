@@ -2,10 +2,10 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::BindingError;
-
-use crate::ExternalReference;
-use citadel_credentials::{Material, Scope};
+use crate::{BindingError, ExternalReference};
+use citadel_credentials::{Material, Method, Scope};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 pub enum TestSecretProviderInput {
     Stored(Uuid),
@@ -20,11 +20,14 @@ pub enum TestSecretProviderInput {
 /// Maximum resolved external bytes per execution, including repeated definitions.
 pub const MAX_PROVIDER_BYTES: usize = 16 * 1024 * 1024;
 
+/// One reader per scalar provider. The caller validates and opens a single
+/// credential per batch. Results must follow input order, including empty values.
 pub trait ProviderReader: Send + Sync {
     fn probe<'a>(
         &'a self,
         scope: &'a Scope,
         material: &'a Material,
+        supplied: bool,
     ) -> BoxFuture<'a, Result<SecretTestResult, crate::SecretValueError>>;
     fn read<'a>(
         &'a self,
@@ -32,6 +35,29 @@ pub trait ProviderReader: Send + Sync {
         material: &'a Material,
         keys: &'a [ExternalReference],
     ) -> BoxFuture<'a, Result<Values, crate::SecretValueError>>;
+}
+
+/// Decrypt an authorized batch in input order. Consumers select the documents,
+/// check permissions and pin the credential revision. Providers receive only
+/// the key and ciphertext, never a resource, host path or database handle.
+pub trait FileDecryptor: Send + Sync {
+    fn decrypt<'a>(
+        &'a self,
+        key: &'a str,
+        documents: Vec<&'a [u8]>,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<Vec<Vec<u8>>, FileDecryptionError>>;
+}
+
+/// Do not propagate process output or document contents to the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FileDecryptionError {
+    #[error("File decryption is unavailable.")]
+    Unavailable,
+    #[error("File decryption was cancelled.")]
+    Cancelled,
+    #[error("File authentication or decryption failed.")]
+    Invalid,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -115,26 +141,40 @@ impl VaultReference {
     }
 }
 
-pub struct VaultRead<'a> {
-    pub address: &'a str,
-    pub mount: &'a str,
-    pub path: &'a str,
-    pub version: Option<i32>,
-    pub token: &'a str,
-    pub fields: &'a [String],
-}
 pub type Values = Vec<zeroize::Zeroizing<String>>;
-pub trait VaultKvV2: Send + Sync {
-    fn probe<'a>(
-        &'a self,
-        address: &'a str,
-        token: &'a str,
-        supplied: bool,
-    ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>>;
-    fn read<'a>(
-        &'a self,
-        request: VaultRead<'a>,
-    ) -> BoxFuture<'a, Result<Values, crate::SecretValueError>>;
+
+/// Explicit composition keeps transports out of persistence. A credential for
+/// another purpose cannot fall back to a reader.
+#[derive(Clone)]
+pub struct ProviderReaders {
+    pub vault: Arc<dyn ProviderReader>,
+    pub infisical: Arc<dyn ProviderReader>,
+    pub doppler: Arc<dyn ProviderReader>,
+    pub sops: Arc<dyn FileDecryptor>,
+}
+
+impl ProviderReaders {
+    pub fn file_decryptor(&self, method: Method) -> Option<&dyn FileDecryptor> {
+        match method {
+            Method::SopsAge => Some(self.sops.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub fn get(&self, method: Method) -> Option<&dyn ProviderReader> {
+        match method {
+            Method::VaultKvV2 => Some(self.vault.as_ref()),
+            Method::Infisical => Some(self.infisical.as_ref()),
+            Method::Doppler => Some(self.doppler.as_ref()),
+            Method::SopsAge
+            | Method::Basic
+            | Method::Token
+            | Method::SshKey
+            | Method::DockerHub
+            | Method::GitHub
+            | Method::Custom => None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -377,6 +377,37 @@ async fn host_files_create_through_edge_preserves_existing_files() {
     );
     created.compact_for_comparison();
     assert_eq!(saved.changed_files(&created), ["compose.yaml"]);
+    let env = file.with_file_name(".env");
+    std::fs::write(&env, "sops_version=3.13.3").unwrap();
+    let HostResult::SnapshotJson(bytes) = run(HostRequest::Read {
+        host: created.selection.clone(),
+        restricted: true,
+        project: "edge-test".into(),
+        approved: None,
+        preview_path: None,
+    })
+    .await
+    else {
+        panic!("expected a fresh selection")
+    };
+    let disk: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(disk.encrypted_paths, [".env"]);
+    let HostResult::SnapshotJson(bytes) = run(HostRequest::ValidateSops {
+        restricted: true,
+        host: disk.selection,
+        project: disk.project,
+        revision: disk.revision,
+        inputs: vec![(".env".into(), "TOKEN=synthetic-edge".into())],
+    })
+    .await
+    else {
+        panic!("expected private validation")
+    };
+    assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-edge"));
+    let rendered: HostSnapshot = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(rendered.services, ["web"]);
+    assert!(rendered.files.is_empty());
+    assert_eq!(std::fs::read_to_string(env).unwrap(), "sops_version=3.13.3");
     std::fs::write(&file, "# external edit").unwrap();
     assert!(matches!(run(create()).await, HostResult::Error(_)));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# external edit");

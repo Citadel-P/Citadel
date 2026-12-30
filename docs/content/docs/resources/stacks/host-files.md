@@ -9,6 +9,8 @@ using SSH and Docker Compose. Linking a project leaves the files, containers,
 networks and volumes in place. Host files is available in Community. Optional
 Stack capabilities keep their usual license requirements.
 
+For encrypted dotenv files, see [Using SOPS with Stacks](/resources/stacks/sops).
+
 ## Create or link a project
 
 New rootful Linux installations and generated Platform Agent commands include

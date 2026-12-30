@@ -221,6 +221,7 @@ impl StackService {
         let source_materializer = self.source_materializer.clone();
         let store = Arc::clone(&self.store);
         let bindings = Arc::clone(&self.bindings);
+        let sops = self.sops.clone();
         let build_images = self.build_images.clone();
         let notifier = Arc::clone(&self.notifier);
         let alerts = self.alerts.clone();
@@ -238,6 +239,7 @@ impl StackService {
                     source_materializer,
                     store,
                     bindings,
+                    sops,
                     build_images,
                     notifier,
                     alerts,
@@ -397,6 +399,7 @@ pub(super) async fn execute_apply(
     source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
     store: Arc<dyn StackRepository>,
     bindings: Arc<dyn StackBindingResolverPort>,
+    sops: Option<Arc<dyn crate::sops::SopsResolver>>,
     build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
     notifier: Arc<dyn StackChangeNotifier>,
     alerts: Option<Arc<dyn AlertEventSink>>,
@@ -486,59 +489,16 @@ pub(super) async fn execute_apply(
             return fail_before_runtime(&claim, &e.to_string()).await;
         }
     }
-    let mut source = match &claim.spec {
-        StackSpec::WebEditor { compose_file, .. } => crate::StackApplySource {
-            host: None,
-            config_volumes: Default::default(),
-            private_environment: false,
-            generated_env_path: None,
-            files: vec![StackSourceFile {
-                relative_path: "compose.yml".to_owned(),
-                content: compose_file.as_bytes().to_vec(),
-            }],
-            compose_paths: vec!["compose.yml".to_owned()],
-            env_file_paths: Vec::new(),
-            working_directory: ".".to_owned(),
-            labels_override_path: None,
-            resolved_commit_sha: None,
-        },
-        StackSpec::Host { .. } | StackSpec::Git { .. } => {
-            let Some(materializer) = source_materializer else {
-                return fail_before_runtime(&claim, "Stack source materialization is unavailable.")
-                    .await;
-            };
-            // Pin only the materialization request. Keep the user's branch-following
-            // specification intact when the release is persisted.
-            let mut source_claim = claim.clone();
-            if let Some(commit) = &source_commit
-                && let StackSpec::Git { commit_sha, .. } = &mut source_claim.spec
-            {
-                *commit_sha = Some(commit.clone());
-            }
-            let source = match materializer.materialize(&source_claim, &cancellation).await {
-                Ok(source) => source,
-                Err(error) => {
-                    return fail_before_runtime(&claim, &error.to_string()).await;
-                }
-            };
-            if let StackSpec::Git {
-                commit_sha: Some(pin),
-                ..
-            } = &source_claim.spec
-                && !pin.is_empty()
-                && !source
-                    .resolved_commit_sha
-                    .as_deref()
-                    .is_some_and(|sha| sha.eq_ignore_ascii_case(pin))
-            {
-                return fail_before_runtime(
-                    &claim,
-                    "The Git source did not resolve to the requested commit.",
-                )
-                .await;
-            }
-            source
-        }
+    let mut source = match super::source::materialize(
+        source_materializer.as_deref(),
+        &claim.spec,
+        super::source::Selection::Apply(ActorId::new(claim.actor_id), source_commit.as_deref()),
+        &cancellation,
+    )
+    .await
+    {
+        Ok(source) => source,
+        Err(error) => return fail_before_runtime(&claim, &error.to_string()).await,
     };
     if let (Some(job), Some(commit)) = (webhook_job_id, source.resolved_commit_sha.as_deref())
         && let Err(error) = store.record_webhook_revision(job, &claim, commit).await
@@ -600,20 +560,6 @@ pub(super) async fn execute_apply(
             return Err(error);
         }
     };
-    if let StackSpec::Host { services, .. } = &claim.spec {
-        model.services.retain(|s| services.contains(&s.name));
-    }
-    if claim
-        .service_names
-        .iter()
-        .any(|name| !model.services.iter().any(|service| service.name == *name))
-    {
-        return fail_before_runtime(
-            &claim,
-            "A selected Service does not exist in the materialized Stack configuration.",
-        )
-        .await;
-    }
     let release_source = git_source(
         &claim.spec,
         source.resolved_commit_sha.as_deref(),
@@ -653,6 +599,32 @@ pub(super) async fn execute_apply(
                 return fail_before_runtime(&claim, &error.to_string()).await;
             }
         }
+    }
+    let protected = match super::protected::prepare_apply(
+        sops.as_deref(),
+        runtime.as_ref(),
+        &mut claim,
+        &mut source,
+        &cancellation,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => return fail_before_runtime(&claim, &error.to_string()).await,
+    };
+    if let StackSpec::Host { services, .. } = &claim.spec {
+        model.services.retain(|s| services.contains(&s.name));
+    }
+    if claim
+        .service_names
+        .iter()
+        .any(|name| !model.services.iter().any(|service| service.name == *name))
+    {
+        return fail_before_runtime(
+            &claim,
+            "A selected Service does not exist in the materialized Stack configuration.",
+        )
+        .await;
     }
     if !resolved_build_images.is_empty() {
         let override_path = ".citadel/citadel.build-images.yml".to_owned();
@@ -745,6 +717,11 @@ pub(super) async fn execute_apply(
         ))
         .await;
     if let Err(error) = bindings.verify(claim.stack_id, &resolved.evidence).await {
+        return fail_before_runtime(&claim, &error.to_string()).await;
+    }
+    if let (Some((credential, scope, revision)), Some(resolver)) = (protected, sops.as_ref())
+        && let Err(error) = resolver.verify(None, credential, &scope, revision).await
+    {
         return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let progress = StackProgress {

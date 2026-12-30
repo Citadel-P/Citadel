@@ -26,7 +26,7 @@ impl StackService {
         let cancel = self.shutdown.child_token();
         let Some(edits) = files else {
             let capture = self
-                .preview_host_spec(actor, administrator, platform, &input.spec)
+                .preview_host_spec(actor, administrator, platform, None, &input.spec)
                 .await?;
             self.check_unused_project(platform, &capture.project)
                 .await?;
@@ -41,6 +41,13 @@ impl StackService {
             self.store
                 .authorize_host_files(actor, administrator, platform, None)
                 .await?;
+        }
+        if input.spec.common().sops.is_some()
+            || edits.iter().any(|e| crate::sops::encrypted(&e.content))
+        {
+            return Err(validation(
+                "Create encrypted files externally, then load the existing project.",
+            ));
         }
         let inspected = self
             .runtime
@@ -237,6 +244,18 @@ impl StackService {
                     .await?
                     .ok_or(StackError::NotFound)?,
             );
+            if action == "Save"
+                && common.sops.as_ref().is_some_and(|s| {
+                    s.files.iter().any(|f| {
+                        query
+                            .edits
+                            .iter()
+                            .any(|e| e.path == f.path || e.path == f.logical())
+                    })
+                })
+            {
+                return Err(validation("Update SOPS files outside Citadel."));
+            }
             if action == "Save" {
                 if let Some((caller, mut patch)) = query.settings {
                     if caller.actor() != actor || patch.platform_id.is_some_and(|p| p != platform) {
@@ -253,6 +272,11 @@ impl StackService {
                         if next == host && common.project_name.as_ref() == Some(name))
                     {
                         return Err(StackError::ProjectIdentityChanged);
+                    }
+                    if spec.common().sops != common.sops {
+                        return Err(validation(
+                            "Save the Host file edits first, then review and save SOPS access separately.",
+                        ));
                     }
                     settings = Some(HostSettingsUpdate {
                         caller,

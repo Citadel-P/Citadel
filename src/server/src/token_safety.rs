@@ -39,6 +39,8 @@ pub(crate) fn authorize_http(auth: &AuthenticatedBearer, path: &str) -> Result<(
 pub(crate) fn secret_operation(lower_path: &str) -> bool {
     starts_with_segments(lower_path, "/api/v1/resourcebindings/secrets")
         || starts_with_segments(lower_path, "/api/v1/credentials/secret-provider")
+        || starts_with_segments(lower_path, "/api/v1/stacks/sops")
+        || starts_with_segments(lower_path, "/api/v1/instance/tools/sops")
 }
 
 fn starts_with_segments(path: &str, prefix: &str) -> bool {
@@ -150,6 +152,9 @@ mod tests {
                 "/API/V1/INSTALLATION/settings",
                 "/api/v1/resourceBindings/secrets",
                 "/api/v1/CREDENTIALS/secret-provider/test",
+                "/API/v1/stacks/SOPS",
+                "/api/v1/instance/tools/sops/install",
+                "/api/v1/instance/tools/sops",
                 "/api/v1/platforms/id/containers/id/Terminal",
                 "/api/v1/containers/id/exec/start",
                 "/api/v1/containers/id/exec-resize",

@@ -203,12 +203,27 @@ impl PostgresStackRepository {
                 {
                     return Err(StackError::ProjectIdentityChanged);
                 }
+                sops::associate(
+                    &mut tx,
+                    actor,
+                    administrator,
+                    Some((id, current_platform, &spec)),
+                    platform_id,
+                    &restored,
+                    true,
+                )
+                .await?;
                 invalidate_git = spec.git_tracking_changed(&restored);
                 spec = restored;
                 "Rollback"
             } else {
                 "Apply"
             };
+            if spec.needs_sops_credential() {
+                return Err(StackError::Validation(
+                    "Connect a SOPS credential in Bindings before deploying.".into(),
+                ));
+            }
             options
                 .caller
                 .filter(|caller| caller.actor() == actor)
@@ -503,6 +518,7 @@ impl PostgresStackRepository {
                 .map(StackReleaseSource::to_storage_value)
                 .transpose()?;
             let previous: Value = row.try_get("spec").map_err(storage)?;
+            let mut rollback_draft = None;
             let stored_spec = if host_release && !successful {
                 previous
             } else {
@@ -522,11 +538,14 @@ impl PostgresStackRepository {
                         host::advance_initial(&mut tx, claim.stack_id, revision).await?;
                     }
                     value["Applied"] = json!(true);
+                    if claim.operation == "Rollback" {
+                        rollback_draft = Some(host::rollback_draft(&previous, &value)?);
+                    }
                 }
                 value
             };
-            let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=CASE WHEN spec->>'$type'='Host' THEN jsonb_set($6,'{Host}',spec->'Host') ELSE $6 END WHERE id=$1 AND stackid=$2 AND status='Applying'")
-                .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(&source).bind(&stored_spec)
+            let changed=sqlx::query("UPDATE stackreleases SET status=$3,resourcebindings=$4,source=COALESCE($5::json,source),spec=$6 WHERE id=$1 AND stackid=$2 AND status='Applying'")
+                .bind(claim.release_id).bind(claim.stack_id).bind(result.status.as_str()).bind(ResourceBindingSnapshot::list_to_storage_value(bindings)?).bind(&source).bind(rollback_draft.as_ref().unwrap_or(&stored_spec))
                 .execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if changed != 1 {
                 return Err(StackError::Conflict(

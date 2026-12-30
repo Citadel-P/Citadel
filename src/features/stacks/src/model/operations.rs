@@ -113,6 +113,7 @@ pub struct StackOperationClaim {
 pub struct StackApplySource {
     pub host: Option<crate::host::HostSelection>,
     pub config_volumes: std::collections::BTreeMap<String, String>,
+    pub protected_dotenv: bool,
     pub private_environment: bool,
     pub generated_env_path: Option<String>,
     pub files: Vec<StackSourceFile>,
@@ -125,11 +126,19 @@ pub struct StackApplySource {
 
 impl StackApplySource {
     pub fn compose_contents(&self) -> Result<Vec<String>, StackError> {
-        self.compose_paths
+        StackSourceFile::compose_contents(&self.files, &self.compose_paths)
+    }
+}
+
+impl StackSourceFile {
+    pub(crate) fn compose_contents(
+        files: &[Self],
+        paths: &[String],
+    ) -> Result<Vec<String>, StackError> {
+        paths
             .iter()
             .map(|path| {
-                let file = self
-                    .files
+                let file = files
                     .iter()
                     .find(|file| file.relative_path == *path)
                     .ok_or_else(|| validation(&format!("Compose file '{path}' is unavailable.")))?;

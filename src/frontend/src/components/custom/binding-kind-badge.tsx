@@ -9,6 +9,7 @@ export function BindingKindBadge({ kind }: { kind: string }) {
       variant="outline"
       className={cn(
         'border-0 p-1 px-2',
+        kind === 'Encrypted file' && categoryColors.violet.chip,
         kind === ResourceBindingKind.Secret && categoryColors.amber.chip,
         kind === ResourceBindingKind.Variable && categoryColors.emerald.chip,
       )}>

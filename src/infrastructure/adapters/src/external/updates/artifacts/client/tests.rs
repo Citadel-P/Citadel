@@ -192,6 +192,24 @@ fn publication() -> Value {
 }
 
 #[tokio::test]
+async fn release_download_requires_the_pinned_binary_size() {
+    let fixture = Fixture::normal().await;
+    let source = &fixture.source;
+    let request = || {
+        source.client.get(format!(
+            "{}/v1.2.3/release-manifest.json",
+            source.download_root
+        ))
+    };
+    let size = MANIFEST.len();
+    let result = release_bytes(request(), size..=size).await.unwrap();
+    assert_eq!(result, MANIFEST.as_bytes());
+    assert!(release_bytes(request(), size - 1..=size - 1).await.is_err());
+    assert!(release_bytes(request(), size + 1..=size + 1).await.is_err());
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn completed_publication_requires_an_actual_digest_signature_and_private_tool_environment() {
     let fixture = Fixture::normal().await;
     let artifact = fixture

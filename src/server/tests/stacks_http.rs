@@ -12,6 +12,7 @@ use axum::{
 use chrono::Duration;
 use citadel_adapters::{
     persistence::postgres::{
+        bindings::secret_resolver::PostgresSecretValueResolver,
         identity::authentication::store::{PostgresIdentityStore, StaticEntitlementService},
         stacks::PostgresStackRepository,
     },
@@ -220,6 +221,11 @@ impl StackRuntime for CompletingStackRuntime {
             }
             if self.apply_failure.load(Ordering::Relaxed) != 0 {
                 return Err(StackError::RuntimeRejected("private-runtime-error".into()));
+            }
+            if claim.spec.common().sops.is_some() {
+                assert!(source.private_environment && source.protected_dotenv);
+                assert!(source.files.iter().any(|f| f.relative_path == ".env"
+                    && f.content.starts_with(b"DB_PASSWORD=synthetic-A")));
             }
             self.apply_calls.lock().unwrap().push(ApplyCall {
                 platform_type: claim.platform_type.to_string(),
@@ -554,24 +560,24 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     let notifications = Arc::new(preflight::StateNotifications::default());
     let materializer = Arc::new(import_authorization::Source::default());
     let scanner = Arc::new(updates::Scanner::new(pool.clone()));
+    let protector = Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    );
     let stacks = Arc::new(
         StackService::new(
             Arc::new(citadel_server::tasks::stacks::TrackedStackTasks::new(
                 citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
             )),
-            Arc::new(
-                PostgresStackRepository::new(pool.clone()).with_protector(Arc::new(
-                    citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(
-                        &[17; 32],
-                    )
-                    .unwrap(),
-                )),
-            ),
+            Arc::new(PostgresStackRepository::new(pool.clone()).with_protector(protector.clone())),
             runtime.clone(),
             Arc::new(FixtureBindings),
             notifications.clone(),
             CancellationToken::new(),
         )
+        .with_sops(Arc::new(
+            PostgresSecretValueResolver::new(pool.clone(), protector.clone()).unwrap(),
+        ))
         .with_source_materializer(materializer.clone())
         .with_update_scanner(scanner.clone())
         .with_entitlements(Arc::new(drift::Entitlements(true))),
@@ -1332,6 +1338,17 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     ))
     .await;
     let files_id = contracts::private_files(&app, &admin, platform_id).await;
+    if let Some(root) = std::env::var_os("CITADEL_TEST_SOPS_FIXTURE") {
+        Box::pin(contracts::sops_upload(
+            &app,
+            &pool,
+            &admin,
+            platform_id,
+            protector,
+            std::path::Path::new(&root),
+        ))
+        .await;
+    }
     offline_delete::verify(
         &app,
         &pool,

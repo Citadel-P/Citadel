@@ -91,6 +91,8 @@ pub(super) fn resolve_environment(
     let mut remaining = 12 * 1024 * 1024usize;
     // The executor renders the captured Host files with native Compose, including
     // its built-in variables and dotenv grammar. Only overlay resolved bindings.
+    // Git and Web Editor still check project keys after SOPS decryption. A
+    // service-only env_file cannot satisfy Compose interpolation.
     let native = source.host.is_some() && source.private_environment;
     for path in &source.env_file_paths {
         let file = source
@@ -200,6 +202,7 @@ mod environment_tests {
             working_directory: ".".into(),
             resolved_commit_sha: None,
             labels_override_path: None,
+            protected_dotenv: false,
             private_environment: true,
             generated_env_path: None,
             config_volumes: Default::default(),
@@ -215,6 +218,18 @@ mod environment_tests {
         };
         let error = resolve_environment(&model, &bindings, &source).unwrap_err();
         assert!(!error.to_string().contains("sentinel"));
+        let protected = crate::parse_compose(&[
+            "services: {web: {image: caddy, env_file: .env, environment: {VERSION: '${TAG}', MODE: '${MODE:-dev}'}}}".into(),
+        ])
+        .unwrap();
+        let mut decrypted = source.clone();
+        decrypted.protected_dotenv = true;
+        let error = resolve_environment(&protected, &bindings, &decrypted).unwrap_err();
+        assert!(error.to_string().contains("TAG"));
+        decrypted.env_file_paths.push(".env".into());
+        let (environment, redactions) =
+            resolve_environment(&protected, &bindings, &decrypted).unwrap();
+        assert!(environment.is_empty() && redactions.is_empty());
         let file_only = crate::ResolvedStackBindings {
             evidence: Default::default(),
             entries: vec![crate::StackBinding {

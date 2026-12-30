@@ -99,6 +99,18 @@ pub enum ActivityEventInfo {
         #[serde(rename = "MfaPolicy")]
         mfa_policy: String,
     },
+    InstanceToolChanged {
+        #[serde(rename = "Tool")]
+        tool: String,
+        #[serde(rename = "Action")]
+        action: String,
+        #[serde(rename = "PreviousVersion")]
+        previous_version: Option<String>,
+        #[serde(rename = "Version")]
+        version: Option<String>,
+        #[serde(rename = "Outcome")]
+        outcome: String,
+    },
     InstanceRestarted {
         #[serde(rename = "Phase")]
         phase: String,
@@ -1606,6 +1618,7 @@ impl ActivityEventInfo {
             Self::InstanceConfigurationUpdated { .. } => {
                 ActivityEventType::InstanceConfigurationUpdated
             }
+            Self::InstanceToolChanged { .. } => ActivityEventType::InstanceToolChanged,
             Self::InstanceRestarted { .. } => ActivityEventType::InstanceRestarted,
             Self::InstallationSettingsUpdated { .. } => {
                 ActivityEventType::InstallationSettingsUpdated

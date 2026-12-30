@@ -47,7 +47,7 @@ pub(super) async fn authorize_source(
     credentials::check_grant(tx, actor, ResourceType::Binding, Uuid::nil(), 2, 0)
         .await
         .map_err(|_| BindingError::NotFound)?;
-    credentials::authorize(tx, actor, id, 1, SpecificPermission::Use as i32)
+    credentials::authorize_use(tx, actor, id, citadel_primitives::PermissionLevel::Read)
         .await
         .map_err(|_| BindingError::NotFound)?;
     let method: String = sqlx::query_scalar(

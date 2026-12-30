@@ -429,7 +429,30 @@ impl PostgresStackRepository {
         .await
         .map_err(storage)?
         .ok_or(StackError::NotFound)?;
-        let set = StackSpec::from_storage_value(value)?.common().file_set_id;
+        let mut spec = StackSpec::from_storage_value(value)?;
+        if matches!(request, FileRequest::Prepare) {
+            ensure_access(&mut tx, actor, admin, id, policy::WriteStack::REQUIREMENT).await?;
+            ensure_access(
+                &mut tx,
+                actor,
+                admin,
+                id,
+                policy::ReadStackBindings::REQUIREMENT,
+            )
+            .await?;
+            ensure_access(
+                &mut tx,
+                actor,
+                admin,
+                id,
+                policy::RevealPrivateEnvFiles::REQUIREMENT,
+            )
+            .await?;
+            self.hydrate_files(&mut tx, id, &mut spec).await?;
+            tx.commit().await.map_err(storage)?;
+            return Ok(spec.common_mut().files.take().unwrap_or_default());
+        }
+        let set = spec.common().file_set_id;
         let mut files = descriptors(&mut tx, id, set).await?;
         if files.iter().any(|f| f.kind == FileKind::Environment) {
             match ensure_access(

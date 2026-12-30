@@ -47,7 +47,10 @@ pub(super) fn unavailable_input() -> UpdateError {
 
 /// Walk anchored directory descriptors: replacing an ancestor with a symlink
 /// cannot redirect a privileged read between path validation and open.
-pub(super) fn open_secure(path: &Path, directory: bool) -> Result<std::fs::File, UpdateError> {
+pub(in crate::external) fn open_secure(
+    path: &Path,
+    directory: bool,
+) -> Result<std::fs::File, UpdateError> {
     open_secure_with_owner(path, directory, None)
 }
 

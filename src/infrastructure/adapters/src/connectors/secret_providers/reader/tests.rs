@@ -1,4 +1,18 @@
+use super::super::{
+    doppler::{MAX_URL, chunks},
+    generated::{doppler::*, infisical::*},
+    http::{bearer, payload},
+    infisical::check_expiry,
+    wire::Object,
+};
 use super::*;
+use citadel_bindings::{ExternalReference, secret_providers::ProviderReader};
+use citadel_credentials::{Material, Method, Scope};
+use futures_util::stream;
+use reqwest::Url;
+use reqwest::header::AUTHORIZATION;
+use tokio::time::Instant;
+
 use axum::{
     Json, Router,
     extract::{Path, Query},
@@ -106,11 +120,55 @@ fn settings() -> (Scope, Material) {
     )
 }
 
-async fn serve(app: Router) -> (RemoteReader, tokio::task::JoinHandle<()>) {
+#[tokio::test]
+async fn each_reader_rejects_mismatched_methods_before_transport() {
+    let readers = secret_readers().unwrap();
+    assert!(readers.file_decryptor(Method::SopsAge).is_some());
+    let (mut scope, material) = settings();
+    for method in [Method::VaultKvV2, Method::Infisical, Method::Doppler] {
+        assert!(readers.file_decryptor(method).is_none());
+        let reader = readers.get(method).unwrap();
+        scope.method = method;
+        assert!(
+            reader
+                .read(&scope, &material, &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let other = if method == Method::Doppler {
+            infisical("/", "KEY")
+        } else {
+            doppler("KEY")
+        };
+        assert!(reader.read(&scope, &material, &[other]).await.is_err());
+        scope.method = Method::SopsAge;
+        assert!(reader.probe(&scope, &material, true).await.is_err());
+        assert!(reader.read(&scope, &material, &[]).await.is_err());
+    }
+    for method in [Method::SopsAge, Method::Token, Method::DockerHub] {
+        assert!(readers.get(method).is_none());
+    }
+}
+
+#[tokio::test]
+async fn batched_reads_require_every_position_exactly_once() {
+    for indices in [vec![0], vec![0, 0, 1], vec![1, 2]] {
+        let chunks = stream::iter(
+            indices
+                .into_iter()
+                .map(|i| async move { Ok((i, vec![zeroize::Zeroizing::new(String::new())])) }),
+        );
+        assert!(collect(chunks, 2).await.is_err());
+    }
+}
+
+async fn serve(app: Router) -> (DopplerProvider, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut reader = RemoteReader::new().unwrap();
-    reader.fixture =
-        Some(Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap());
+    let reader = DopplerProvider {
+        client: http::client().unwrap(),
+        fixture: Some(Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap()),
+    };
     (
         reader,
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
@@ -188,7 +246,7 @@ async fn filtered_doppler_access_checks_scope_on_every_read() {
         .route("/v3/configs/config/secrets", get(secrets));
     let (reader, server) = serve(app).await;
     let (scope, material) = settings();
-    let probe = reader.probe(&scope, &material).await.unwrap();
+    let probe = reader.probe(&scope, &material, true).await.unwrap();
     assert!(!probe.success && !probe.message.contains("private"));
     let keys = [doppler("PRIMARY_DB_URL"), doppler("EMPTY")];
     reader.read(&scope, &material, &[]).await.unwrap();
@@ -263,6 +321,9 @@ async fn infisical_uses_one_login_per_batch_and_exact_folder_reads() {
     let (mut scope, mut material) = settings();
     scope.method = Method::Infisical;
     scope.destination = format!("{}proxy", reader.fixture.as_ref().unwrap());
+    let reader = InfisicalProvider {
+        client: reader.client,
+    };
     scope.environment = scope.config.take();
     material.username = Some("client".into());
     material.secret = "fixture".into();
@@ -279,7 +340,7 @@ async fn infisical_uses_one_login_per_batch_and_exact_folder_reads() {
     }
     assert_eq!(logins.load(Ordering::SeqCst), 2);
     assert_eq!(reads.load(Ordering::SeqCst), 4);
-    let probe = reader.probe(&scope, &material).await.unwrap();
+    let probe = reader.probe(&scope, &material, true).await.unwrap();
     assert!(probe.success && probe.message.contains("Test access"));
     assert_eq!(logins.load(Ordering::SeqCst), 3);
     assert_eq!(reads.load(Ordering::SeqCst), 4);
@@ -320,7 +381,7 @@ async fn unsafe_responses_are_bounded_and_redacted() {
     let (scope, material) = settings();
     assert!(
         reader
-            .probe(&scope, &material)
+            .probe(&scope, &material, true)
             .await
             .err()
             .unwrap()

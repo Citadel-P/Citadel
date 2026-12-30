@@ -12,7 +12,13 @@ import {
 import { useSetAtom } from 'jotai';
 import type { editor as Monaco } from 'monaco-editor';
 import { FileCode2, FileText, LockKeyhole } from 'lucide-react';
-import type { HostFilesRequest, HostFilesView, LookupResourceInfo, PatchStackInput } from '@/api/generated/api.types';
+import type {
+  HostFilesRequest,
+  HostFilesView,
+  LookupResourceInfo,
+  PatchStackInput,
+  SopsFile,
+} from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
 import {
   FileEditorPane,
@@ -47,6 +53,7 @@ function tabs(files: File[]) {
     else {
       prior.required ||= file.required;
       prior.writable &&= file.writable;
+      prior.encrypted ||= file.encrypted;
       if (protectedRole(file) || (isEnvironment(file) && prior.role !== 'project' && !protectedRole(prior)))
         prior.role = file.role;
     }
@@ -200,6 +207,11 @@ type Props = {
   request: Pick<HostFilesRequest, 'stackId' | 'host' | 'project'>;
   preview?: HostFilesView;
   onInvalidPreview?: (message: string) => void;
+  onReview?: (view?: HostFilesView) => void;
+  sopsPanel?: ReactNode;
+  sopsNames?: ReadonlyMap<string, string[]>;
+  protectedFiles?: SopsFile[];
+  pendingProtection?: boolean;
   firstPath: string;
   updatedAt?: number;
   rowVersion: number;
@@ -217,6 +229,11 @@ export function HostEditor({
   request,
   preview,
   onInvalidPreview,
+  onReview,
+  sopsNames,
+  sopsPanel,
+  protectedFiles,
+  pendingProtection,
   updatedAt,
   rowVersion,
   canView,
@@ -254,7 +271,17 @@ export function HostEditor({
   const draft = path ? drafts.get(path) : undefined;
   const disk = canView && active && !protectedRole(active) ? active.content : undefined;
   const text = canView ? (draft?.content ?? disk) : undefined;
-  const editable = canView && !!stackId && writable && active?.writable && !protectedRole(active);
+  // A file replaced externally stays protected until the association is removed on Save.
+  const isSops = (file: File) =>
+    file.encrypted || protectedFiles?.some((input) => input.path === file.path || input.useAs === file.path);
+  const editable =
+    canView &&
+    !!stackId &&
+    writable &&
+    !pendingProtection &&
+    active?.writable &&
+    !isSops(active) &&
+    !protectedRole(active);
   const changes = snapshot?.changedFiles ?? [];
   const readPath = !canView
     ? undefined
@@ -267,9 +294,9 @@ export function HostEditor({
     if (!active || active.role !== 'compose' || text == null) return;
     const project = files
       .filter((f) => f.present && f.role === 'project')
-      .map((f) => ({ path: f.path, project: true }));
+      .map((f) => ({ path: f.path, project: true, sopsNames: sopsNames?.get(f.path) }));
     return composeVariables(text, project, [], lookup);
-  }, [active, text, files, lookup]);
+  }, [active, text, files, lookup, sopsNames]);
   useEffect(() => {
     if (!variables || !editor?.getModel()) return;
     return highlightBindings(editor, variables.highlights, true);
@@ -279,6 +306,7 @@ export function HostEditor({
     if (!canShowCachedResource(e)) {
       setDrafts(new Map());
       setSnapshot(undefined);
+      onReview?.();
       setOutcome('');
       setDenied(true);
       onInvalidPreview?.(requestErrorMessage(e));
@@ -306,6 +334,7 @@ export function HostEditor({
         }
         setError('');
         setSnapshot(data);
+        onReview?.(data);
         // A file can become protected when the Compose definition changes.
         const current = tabs(data.files);
         // Reauthorize the selected file on download, including local drafts.
@@ -319,7 +348,7 @@ export function HostEditor({
         // A partial save or invalid Compose file can temporarily omit inputs.
         // Keep their drafts hidden and blocked until the same revisions return.
         setDrafts((previous) => {
-          const protectedPaths = current.filter((f) => protectedRole(f) && previous.has(f.path));
+          const protectedPaths = current.filter((f) => (protectedRole(f) || isSops(f)) && previous.has(f.path));
           if (!protectedPaths.length) return previous;
           const next = new Map(previous);
           for (const file of protectedPaths) next.delete(file.path);
@@ -365,6 +394,7 @@ export function HostEditor({
       // A save returns fresh metadata without file bodies. Retire the old
       // editable text immediately, even if the follow-up private read fails.
       setSnapshot(data);
+      onReview?.(data);
       const remaining = new Map(drafts);
       for (const path of data.saved) remaining.delete(path);
       setDrafts(remaining);
@@ -408,7 +438,7 @@ export function HostEditor({
   for (const [key, draft] of drafts) {
     const file = files.find((f) => f.path === key);
     if (!file) missing.push(key);
-    else if (!file.writable || file.revision !== draft.revision) stale.push(key);
+    else if (!file.writable || isSops(file) || file.revision !== draft.revision) stale.push(key);
   }
   const blocked = !writable || busy || !!error || !!stale.length || !!missing.length;
   useImperativeHandle(controller.ref, () => ({ save, reset, failed }));
@@ -441,6 +471,7 @@ export function HostEditor({
         </p>
       )}
       {!canView && <p>Private file access is required to open these files.</p>}
+      {!active && sopsPanel}
       {active && (
         <div className="overflow-hidden rounded-md border">
           <WorkloadFileTabs
@@ -462,6 +493,7 @@ export function HostEditor({
               setSelected(files[index].path);
             }}
           />
+          {sopsPanel}
           <FileEditorToolbar
             expanded={expanded}
             toggle={text != null ? () => setExpanded(!expanded) : undefined}
@@ -480,13 +512,17 @@ export function HostEditor({
                 : 'Optional file absent'
               : protectedRole(active)
                 ? 'Contents unavailable for data mounts and secrets'
-                : !stackId
-                  ? 'Read-only until linked'
-                  : !editable
-                    ? ['configs', 'label_file'].includes(active.role)
-                      ? 'Read-only configuration'
-                      : 'Read-only · Editing requires Host file permission and a writable project directory.'
-                    : null}
+                : isSops(active)
+                  ? 'SOPS · Read-only'
+                  : pendingProtection
+                    ? 'Save or reset SOPS changes before editing host files.'
+                    : !stackId
+                      ? 'Read-only until linked'
+                      : !editable
+                        ? ['configs', 'label_file'].includes(active.role)
+                          ? 'Read-only configuration'
+                          : 'Read-only · Editing requires Host file permission and a writable project directory.'
+                        : null}
           </FileEditorToolbar>
           {text != null && !protectedRole(active) ? (
             <FileEditorPane
@@ -505,6 +541,9 @@ export function HostEditor({
                 keepCurrentModel={false}
                 options={fileOptions}
                 language={fileLanguage(active)}
+                completionMode={variables ? 'variable' : undefined}
+                completionItems={variables && sopsNames ? [...sopsNames.values()].flat() : undefined}
+                completionItemDetail="Verified project variable"
                 value={text}
                 readOnly={!editable || saving}
                 onValueChange={edit}

@@ -68,7 +68,12 @@ pub(super) async fn save(
         || common.project_name.as_ref() != Some(&input.project)
         || input.problem.is_some()
         || *applied
-        || services != &input.services
+        // A protected capture can be saved before a key is attached. Its
+        // file identity stays fixed while Compose resolves the release services.
+        || (services != &input.services
+            && (input.encrypted_paths.is_empty()
+                || services.is_empty()
+                || common.sops.as_ref().is_none_or(|s| s.approval.is_none())))
         || source_problem.is_some()
         || !changed_files.is_empty()
     {
@@ -96,7 +101,8 @@ pub(super) async fn save(
         if prior.target != input.target
             || prior.project != input.project
             || prior.selection != input.selection
-            || prior.services != input.services
+            || prior.encrypted_paths != input.encrypted_paths
+            || (prior.services != input.services && prior.services != *services)
             || !input.changed_files(&prior).is_empty()
         {
             return Err(unavailable());
@@ -352,6 +358,26 @@ pub(super) async fn record(
         AND (h.problem,h.changedfiles) IS DISTINCT FROM ($3,$4)")
         .bind(id).bind(version).bind(problem).bind(changed).execute(pool).await.map_err(storage)?;
     Ok(update.rows_affected() == 1)
+}
+
+// The applied snapshot belongs to the selected release. The editable row
+// keeps monitoring the live selection with its own credential and approval.
+pub(super) fn rollback_draft(current: &Value, applied: &Value) -> Result<Value, StackError> {
+    let mut draft = applied.clone();
+    let fields = draft.as_object_mut().ok_or_else(unavailable)?;
+    fields.insert(
+        "Host".into(),
+        current.get("Host").ok_or_else(unavailable)?.clone(),
+    );
+    if let Some(binding) = current.get("Sops") {
+        fields.insert("Sops".into(), binding.clone());
+        // A previous unprotected release may have used deployment hooks.
+        fields.remove("PreDeploy");
+        fields.remove("PostDeploy");
+    } else {
+        fields.remove("Sops");
+    }
+    Ok(draft)
 }
 
 // A settings edit never accepts release metadata from the client.
@@ -629,4 +655,34 @@ pub(super) async fn release_files(
     };
     let files = citadel_stacks::host::release_files(base, release, query.path.as_deref())?;
     files::audit_comparison(tx, actor, id, files).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollback_keeps_the_live_source_and_its_binding_together() {
+        let current = json!({
+            "Host":{"SopsFiles":[{"Path":"new.env","UseAs":".env"}]},
+            "Sops":{"CredentialId":Uuid::now_v7(),"Approval":"new","Files":[{"Path":"new.env","UseAs":".env"}]}
+        });
+        let historical = json!({
+            "Host":{"SopsFiles":[{"Path":"old.env","UseAs":".env"}]},
+            "Sops":{"CredentialId":Uuid::now_v7(),"Approval":"old","Files":[{"Path":"old.env","UseAs":".env"}]},
+            "Revision":"old","Services":["web"]
+        });
+        let plain = json!({"Host":{}, "PreDeploy":{"Commands":["run"]}});
+        for release in [&historical, &plain] {
+            let draft = rollback_draft(&current, release).unwrap();
+            assert_eq!(draft["Host"], current["Host"]);
+            assert_eq!(draft["Sops"], current["Sops"]);
+            assert!(draft.get("PreDeploy").is_none());
+            assert_eq!(draft["Revision"], release["Revision"]);
+            assert_eq!(draft["Services"], release["Services"]);
+        }
+        let draft = rollback_draft(&plain, &historical).unwrap();
+        assert!(draft.get("Sops").is_none());
+        assert_eq!(draft["Host"], plain["Host"]);
+    }
 }

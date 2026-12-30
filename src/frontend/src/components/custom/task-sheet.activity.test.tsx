@@ -970,6 +970,27 @@ describe('Failed stack activity context', () => {
     expect(screen.queryByTestId('monaco-editor')).not.toBeInTheDocument();
   });
 
+  it('does not present a blocked SOPS removal as a version change', () => {
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Instance',
+      eventType: 'InstanceToolChanged',
+      status: 'Failure',
+      info: {
+        $type: 'InstanceToolChanged',
+        action: 'Remove',
+        tool: 'SOPS',
+        previousVersion: '3.13.3',
+        version: null,
+        outcome: 'A Stack is using SOPS.',
+      },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Previous version · 3.13.3')).toBeVisible();
+    expect(screen.getByText('A Stack is using SOPS.')).toBeVisible();
+    expect(screen.queryByText(/3.13.3 →/)).not.toBeInTheDocument();
+  });
+
   it.each([
     ['Requested', null, 'Core restart requested. Waiting for startup to complete.'],
     ['Completed', '2026-11-11T17:18:11.94325+00:00', 'Core restarted successfully.'],

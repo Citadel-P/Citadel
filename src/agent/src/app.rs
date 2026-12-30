@@ -184,6 +184,7 @@ pub async fn run() -> Result<(), AgentError> {
         )
         .with_ansi(false)
         .try_init()?;
+    citadel_docker::stacks::cleanup_private_runs();
     let config = AgentConfig::from_environment()?;
     let agent = Agent::bind(config).await?;
     let cancellation = CancellationToken::new();

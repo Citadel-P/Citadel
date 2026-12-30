@@ -179,6 +179,22 @@ fn checkable_images<'a>(
     compose_files: &[String],
 ) -> Result<impl Iterator<Item = (String, String)> + 'a, StackError> {
     let model = parse_compose(compose_files)?;
+    let active = match spec {
+        StackSpec::Host {
+            snapshot: Some(disk),
+            services,
+            ..
+        } => {
+            // Protected files are captured before Compose can merge overrides
+            // and evaluate profiles. The release has the verified membership.
+            Some(if disk.encrypted_paths.is_empty() {
+                &disk.services
+            } else {
+                services
+            })
+        }
+        _ => None,
+    };
     let build_services = spec
         .common()
         .build_image_bindings
@@ -189,8 +205,7 @@ fn checkable_images<'a>(
         let declared = service.image?;
         if declared.contains('@')
             || build_services.contains(&service.name.to_ascii_lowercase())
-            || matches!(spec, StackSpec::Host { snapshot: Some(applied), .. }
-                if !applied.services.contains(&service.name))
+            || active.is_some_and(|services| !services.contains(&service.name))
         {
             return None;
         }
@@ -521,6 +536,18 @@ mod tests {
         let checks = stack_checks_for_compose(&spec, &files).unwrap();
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].service_name, "web");
+        let StackSpec::Host {
+            snapshot: Some(disk),
+            services,
+            ..
+        } = &mut spec
+        else {
+            panic!()
+        };
+        disk.encrypted_paths.push(".env".into());
+        disk.services.push("debug".into());
+        services.push("web".into());
+        assert_eq!(stack_checks_for_compose(&spec, &files).unwrap(), checks);
     }
 
     #[test]
@@ -888,10 +915,12 @@ mod tests {
         };
         crate::Stack {
             last_applied_git_commit: None,
+            git_drift_spec: None,
             files_pending: false,
             import_reference: None,
             has_applied: true,
             has_pending_desired_changes: false,
+            needs_sops_credential: false,
             binding_status: None,
             catalog_git: None,
             published_ports: Default::default(),

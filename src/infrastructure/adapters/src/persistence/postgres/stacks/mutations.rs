@@ -286,6 +286,16 @@ impl PostgresStackRepository {
                 administrator,
                 old_platform == new_platform,
             )?;
+            sops::associate(
+                &mut tx,
+                actor,
+                administrator,
+                Some((id, old_platform, &old_spec)),
+                new_platform,
+                &next,
+                false,
+            )
+            .await?;
             self.save_files(
                 &mut tx,
                 actor,
@@ -390,7 +400,7 @@ impl PostgresStackRepository {
                     &mut tx,
                     id,
                     Some((&old_spec).into()),
-                    (&*spec).into(),
+                    spec.into(),
                     files::InputComparison::Save,
                 )
                 .await?;
@@ -705,6 +715,16 @@ impl PostgresStackRepository {
             let now = Utc::now();
             let drift_policy = StackDriftPolicy::default();
             let selected = &input.spec;
+            sops::associate(
+                &mut tx,
+                actor,
+                administrator,
+                None,
+                input.platform_id,
+                selected,
+                false,
+            )
+            .await?;
             if matches!(selected, StackSpec::Host { .. }) {
                 if !administrator {
                     ensure_host_files(&mut tx, actor, input.platform_id, None).await?;
@@ -1036,6 +1056,16 @@ pub(crate) async fn create_in_transaction(
     input: &CreateStack,
 ) -> Result<(), StackError> {
     validate_creation(tx, actor, administrator, input).await?;
+    sops::associate(
+        tx,
+        actor,
+        administrator,
+        None,
+        input.platform_id,
+        &input.spec,
+        false,
+    )
+    .await?;
     let release_id = Uuid::now_v7();
     let now = Utc::now();
     let selected = &input.spec;

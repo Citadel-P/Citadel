@@ -108,6 +108,7 @@ function HostChangesAction({ stack, paths }: { stack: StackView; paths: string[]
 function hostApplyHint(stack: StackView, dirty: boolean) {
   if (
     dirty ||
+    stack.needsSopsCredential ||
     isProcessing(stack) ||
     stack.status === StackReleaseStatus.Applying ||
     !hasCapabilities(stack, ['canRead', 'canApply']) ||
@@ -233,13 +234,15 @@ export function HostAction({ stack, action }: { stack: StackView; action: 'Read'
   const title = deploy ? (first ? 'Deploy' : 'Redeploy') : 'Review containers';
   const reason = !permitted
     ? 'Requires Stack Execute and Apply.'
-    : dirty
-      ? 'Save or reset your file edits first.'
-      : isProcessing(stack) || stack.status === StackReleaseStatus.Applying
-        ? 'Wait for the current operation to finish.'
-        : deploy && stack.spec?.$type === 'Host' && stack.spec.needsContainerReview
-          ? 'Review the Compose containers before deploying.'
-          : undefined;
+    : deploy && stack.needsSopsCredential
+      ? 'Connect a SOPS credential in Bindings first.'
+      : dirty
+        ? 'Save or reset your file edits first.'
+        : isProcessing(stack) || stack.status === StackReleaseStatus.Applying
+          ? 'Wait for the current operation to finish.'
+          : deploy && stack.spec?.$type === 'Host' && stack.spec.needsContainerReview
+            ? 'Review the Compose containers before deploying.'
+            : undefined;
   const pendingHint = deploy ? hostApplyHint(stack, dirty) : undefined;
   const emphasized = pendingHint || (deploy && (!first || stack.imported) && !reason && hasStackUpdateAvailable(stack));
   function description() {

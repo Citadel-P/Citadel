@@ -11,6 +11,38 @@ including who made them and the previous and new values. Unsaved edits and saves
 without changes are not logged. Update checks and schedules are managed in
 **Administration → Updates**; personal account settings remain in **Profile**.
 
+## Core tools
+
+**Administration → Instance → Tools** shows dependencies on the responding Core.
+Bundled tools, including Restic, ship with the Citadel image. For native installations
+and configured overrides, Citadel checks local versions and caches them for five
+minutes. Opening Tools never downloads software.
+
+SOPS decrypts protected Stack environment files. An administrator installs it once
+per Core. On Linux amd64 or arm64, select **Install** in the SOPS row. You can
+also select **Set up SOPS** when adding an encrypted environment file in a Stack’s **Bindings** tab. Other users
+can choose **Check again** after an administrator installs SOPS.
+
+- Select **Install** to have Core download the approved release from GitHub.
+- If Core cannot reach GitHub, expand **Install from local file**. Use
+  **Official release** to download the exact Linux binary shown in the dialog
+  and choose it under **Offline binary**. Allow the
+  upload through any reverse proxy. An explicitly configured
+  `CITADEL_HTTP_BODY_LIMIT_BYTES` also applies to the upload.
+
+Core checks the file size, SHA-256 and executable version before activation.
+Keep `$CITADEL_DATA_ROOT/tools` private to Core on a persistent, writable volume
+that allows execution. Use mode `0700` for the tools directory. Core also rejects
+symlinks and group or other write access on the data directory. A read-only or
+`noexec` mount can prevent installation.
+Agents do not need SOPS installed.
+
+Use **Update** when a newer approved version is available, or **Reinstall** if the
+binary is damaged. **Remove** is blocked while a Stack depends on SOPS or an
+operation is using it. Removal keeps credentials, encrypted files and history.
+A historical rollback or a restore on another Core may require reinstalling SOPS.
+Review tool changes under **Administration → Instance → Activities**.
+
 ## Control plane security
 
 In **Config**, select **Control plane security** below **Database connections**.

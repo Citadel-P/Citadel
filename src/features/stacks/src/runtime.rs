@@ -117,25 +117,29 @@ pub trait StackRuntime: Send + Sync {
     ) -> BoxFuture<'a, Result<StackImportClaim, StackError>>;
 }
 
-pub trait StackSourceMaterializerPort: Send + Sync {
-    /// Read just the Compose inputs of an immutable release for drift evaluation.
-    fn compose_contents<'a>(
-        &'a self,
-        claim: &'a StackOperationClaim,
-        cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
-        Box::pin(async move {
-            self.materialize(claim, cancellation)
-                .await?
-                .compose_contents()
-        })
-    }
+/// A preview or pinned release reads the local cache. Only an unpinned
+/// deployment or import may enqueue a branch synchronization.
+pub enum GitRevision<'a> {
+    Cached(&'a str),
+    Synchronize {
+        actor: citadel_primitives::ActorId,
+        branch: &'a str,
+    },
+}
 
+pub struct GitStackSnapshot {
+    pub resolved_commit_sha: String,
+    pub files: Vec<StackSourceFile>,
+}
+
+pub trait StackSourceMaterializerPort: Send + Sync {
     fn materialize<'a>(
         &'a self,
-        claim: &'a StackOperationClaim,
+        repository: Uuid,
+        revision: GitRevision<'a>,
+        paths: Option<&'a [String]>,
         cancellation: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<crate::StackApplySource, StackError>>;
+    ) -> BoxFuture<'a, Result<GitStackSnapshot, StackError>>;
 
     /// Resolve an unpinned branch head without a Stack claim; `None` when unsupported.
     fn branch_head<'a>(

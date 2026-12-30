@@ -144,6 +144,13 @@ export function VariableReferences({
 
 function ReferenceSource({ row }: { row: SourceRow }) {
   if (row.binding) return <BindingSourceLabel binding={row.binding} />;
+  if (row.sops)
+    return (
+      <>
+        <BindingKindBadge kind="Secret" />
+        <span className="break-all text-muted-foreground">SOPS · {row.source}</span>
+      </>
+    );
   if (row.status === 'missing')
     return (
       <StateBadge value={row.source} tone="warning" indicator={<TriangleAlert />} className="min-h-5 font-normal" />

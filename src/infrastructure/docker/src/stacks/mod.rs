@@ -5,6 +5,8 @@ mod environment;
 pub mod host;
 mod source_access;
 pub use engine_access::{exposes_socket, swarm_volume_mount};
+mod private_run;
+pub use private_run::{PrivateRun, cleanup_private_runs};
 mod protections;
 mod rollout;
 
@@ -64,7 +66,15 @@ impl LocalStackApply {
         cancellation: &CancellationToken,
         progress: Option<&citadel_stacks::StackProgress>,
     ) -> Result<StackRuntimeResult, StackError> {
-        let root = temporary_run_root(Uuid::now_v7());
+        let run = source
+            .protected_dotenv
+            .then(PrivateRun::new)
+            .transpose()
+            .map_err(runtime_io)?;
+        let root = run.as_ref().map_or_else(
+            || temporary_run_root(Uuid::now_v7()),
+            |run| run.source_directory(),
+        );
         std::fs::create_dir_all(&root).map_err(runtime_io)?;
         let _cleanup = TransientDirectory(root.clone());
         set_private_directory(&root).await?;
@@ -137,7 +147,15 @@ impl LocalStackApply {
             return Err(StackError::Forbidden);
         }
         source_access::input_paths(&files, &working_directory, root).await?;
-        let (mut contents, mut entries) = if host.is_some() {
+        if source.protected_dotenv
+            && (!source.private_environment
+                || self.pre_deploy.is_some()
+                || self.post_deploy.is_some())
+        {
+            return Err(StackError::Forbidden);
+        }
+        let ordered = host.is_some() || (source.protected_dotenv && !swarm);
+        let (mut contents, mut entries) = if ordered {
             (String::new(), vec![])
         } else {
             environment::repository_inputs(&files, swarm).await?
@@ -185,7 +203,12 @@ impl LocalStackApply {
             file.flush().await.map_err(runtime_io)?;
         }
         contents.push_str(&bindings);
-        let private = tempfile::tempdir().map_err(runtime_io)?;
+        let private = if source.protected_dotenv {
+            tempfile::tempdir_in(root)
+        } else {
+            tempfile::tempdir()
+        }
+        .map_err(runtime_io)?;
         let mut process_env = docker_environment(self.client.endpoint(), &[])?;
         process_env.push(format!("HOME={}", private.path().display()));
         process_env.push(format!("DOCKER_CONFIG={}", private.path().display()));
@@ -263,11 +286,7 @@ impl LocalStackApply {
             tokio::fs::write(&generated_env, contents)
                 .await
                 .map_err(runtime_io)?;
-            let mut env_paths = if host.is_some() {
-                files.clone()
-            } else {
-                Vec::new()
-            };
+            let mut env_paths = if ordered { files.clone() } else { Vec::new() };
             env_paths.push(generated_env);
             let compose_args = |paths: &[PathBuf],
                                 labels: Option<&Path>,
@@ -320,7 +339,9 @@ impl LocalStackApply {
                 .await?;
                 compose_paths.extend(overlay);
             }
-            config_files::prepare(&mut prepared, self, source, root, cancellation).await?;
+            if !source.protected_dotenv {
+                config_files::prepare(&mut prepared, self, source, root, cancellation).await?;
+            }
             let compose_config = |labels: Option<&Path>| {
                 let mut args = compose_args(
                     &compose_paths,
@@ -427,6 +448,9 @@ impl LocalStackApply {
                     report_assessment(findings, &self.admission, &mut messages, progress).await
                 {
                     return Ok(rejected);
+                }
+                if source.protected_dotenv {
+                    config_files::prepare(&mut prepared, self, source, root, cancellation).await?;
                 }
                 let docker_config = prepare_login().await?;
                 let mut restore = compose_args(
@@ -540,6 +564,9 @@ impl LocalStackApply {
                     messages,
                 })
             } else {
+                if source.protected_dotenv {
+                    config_files::prepare(&mut prepared, self, source, root, cancellation).await?;
+                }
                 let docker_config = prepare_login().await?;
                 if self.destroy_before_deploy && self.service_names.is_empty() {
                     // Remove the project containers while retaining networks whose

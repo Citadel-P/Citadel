@@ -34,6 +34,25 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
         vec![]
     };
     let (mut host, project, known) = match request {
+        HostRequest::ValidateSops {
+            host,
+            project,
+            revision,
+            inputs,
+            ..
+        } if project == "sops-host" => {
+            assert_eq!(revision, "protected");
+            assert_eq!(inputs.len(), 1);
+            assert_eq!(inputs[0].0, ".env");
+            assert!(inputs[0].1.starts_with("DB_PASSWORD=synthetic-A"));
+            // Compose excludes the worker after merging the profile override.
+            return Ok(HostSnapshot {
+                target: host.target,
+                revision,
+                services: vec!["web".into()],
+                ..Default::default()
+            });
+        }
         HostRequest::Hint { project, .. } if project.is_empty() => {
             return Ok(HostSnapshot {
                 discovery_configured: Some(true),
@@ -104,6 +123,28 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
     };
     let target = "fixture:1:2".to_string();
     host.target = target.clone();
+    if project == "sops-host" {
+        let root = std::path::PathBuf::from(std::env::var_os("CITADEL_TEST_SOPS_FIXTURE").unwrap());
+        let file = |path: &str, role: &str, text: String| HostFile {
+            path: path.into(),
+            role: role.into(),
+            revision: path.into(),
+            content: Some(text),
+            required: true,
+            writable: false,
+        };
+        return Ok(HostSnapshot {
+            selection: host, project, target, revision: "protected".into(),
+            encrypted_paths: vec![".env".into()],
+            services: vec!["web".into(),"worker".into()],
+            files: vec![
+                file("compose.yaml", "compose", "services:\n  web: { image: nginx, environment: ['PASSWORD=${DB_PASSWORD}'] }\n  worker: { image: busybox }".into()),
+                file("override.yaml", "compose", "services:\n  worker: { profiles: [maintenance] }".into()),
+                file(".env", "project", std::fs::read_to_string(root.join("A.env")).unwrap()),
+            ],
+            ..Default::default()
+        });
+    }
     let source = format!("services:\n  web:\n    image: nginx:v{sequence}\n# secret-marker");
     let revision = citadel_stacks::compose_digest(std::slice::from_ref(&source));
     if known.as_ref() == Some(&revision) {
@@ -209,6 +250,25 @@ pub(super) async fn verify(
     assert!(!created.to_string().contains("secret-marker"));
     let id = created["id"].as_str().unwrap();
     assert_eq!(created["spec"]["needsContainerReview"], false);
+    // Connecting a credential on an existing link must check the same snapshot
+    // as Test access, even if the directory and all file paths are unchanged.
+    runtime.host_disk.store(1, Ordering::Relaxed);
+    let stale = request(
+        app,
+        Method::PATCH,
+        &format!("/api/v1/stacks/{id}"),
+        Some(admin.clone()),
+        Some(json!({
+            "rowVersion": created["rowVersion"],
+            "spec": {
+                "$type": "Host", "revision": review["revision"],
+                "sops": {"credentialId": Uuid::now_v7(), "files": [{"path": ".env"}]}
+            }
+        })),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    runtime.host_disk.store(0, Ordering::Relaxed);
     let replacement = Uuid::now_v7();
     sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,stack,state,updated,controlstate)
         VALUES($1,1,'replacement','image','web',$2,'[]','host-fixture','Running',1,'Idle')")

@@ -337,6 +337,7 @@ impl Group {
                     (Some("AlertRule"), "Alert")
                         | (Some("Updates"), "ApplicationInfo" | "InstallationSettings")
                         | (Some("Instance" | "User"), "InstallationSettings")
+                        | (Some("Instance"), "InstanceTools")
                 );
             return event.payload["dockerResourceType"] != "containerStats"
                 && resource_matches

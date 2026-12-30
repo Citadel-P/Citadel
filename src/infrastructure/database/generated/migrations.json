@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 7,
+  "schemaVersion": 8,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "2d2701f3499171ddbb73c5cc9cadb0934dc9a4c33ace015cc05f0b8bf00bf352"
+    "sha256": "809089e118ea1c833c5d1682e5d2cef4bbed67637ea2441e614b0c4dc40830b0"
   },
   "migrations": [
     {
@@ -58,6 +58,14 @@
       "name": "image_update_details",
       "file": "0007_image_update_details.sql",
       "sha256": "68dfd35f27b4bf8af5d712681650b0faec407701cf82254782f0cbe2e5f73df7",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0008",
+      "name": "sops_credentials",
+      "file": "0008_sops_credentials.sql",
+      "sha256": "6f7ad84b35c64c5dd9b4835e6454d8212031656d17e7c9166cbcff163f35e672",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

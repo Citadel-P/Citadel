@@ -45,6 +45,7 @@ pub enum CredentialMethod {
     VaultKvV2,
     Infisical,
     Doppler,
+    SopsAge,
 }
 macro_rules! methods{
     ($($m:ident),*)=>{
@@ -57,7 +58,7 @@ macro_rules! methods{
     }
 }
 methods!(
-    Basic, Token, SshKey, DockerHub, GitHub, Custom, VaultKvV2, Infisical, Doppler
+    Basic, Token, SshKey, DockerHub, GitHub, Custom, VaultKvV2, Infisical, Doppler, SopsAge
 );
 
 #[derive(Deserialize, utoipa::ToSchema)]

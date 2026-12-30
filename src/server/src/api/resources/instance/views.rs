@@ -108,3 +108,51 @@ impl From<citadel_instance::DatabaseTransport> for DatabaseTransportView {
         }
     }
 }
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreToolView {
+    pub name: String,
+    pub version: Option<String>,
+    pub bundled: bool,
+}
+
+impl From<citadel_instance::tools::ToolVersion> for CoreToolView {
+    fn from(value: citadel_instance::tools::ToolVersion) -> Self {
+        Self {
+            name: value.name,
+            version: value.version,
+            bundled: value.bundled,
+        }
+    }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SopsAvailabilityView {
+    pub ready: bool,
+    pub can_manage: bool,
+    pub revision: String,
+    pub state: Option<&'static str>,
+    pub approved_version: Option<&'static str>,
+    pub version: Option<String>,
+    pub architecture: Option<&'static str>,
+    pub size: Option<usize>,
+    pub message: Option<&'static str>,
+}
+
+impl SopsAvailabilityView {
+    pub fn new(status: citadel_instance::tools::SopsStatus, admin: bool) -> Self {
+        Self {
+            ready: status.version.is_some(),
+            can_manage: admin,
+            revision: status.revision,
+            state: admin.then_some(status.state),
+            approved_version: admin.then_some(status.approved_version),
+            version: status.version.filter(|_| admin),
+            architecture: admin.then_some(status.architecture),
+            size: admin.then_some(status.size),
+            message: status.message.filter(|_| admin),
+        }
+    }
+}

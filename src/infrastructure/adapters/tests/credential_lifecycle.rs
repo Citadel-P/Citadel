@@ -32,6 +32,17 @@ impl CredentialProtector for CountingProtector {
     }
 }
 
+impl citadel_bindings::SecretProtector for CountingProtector {
+    fn protect(&self, value: &[u8]) -> Result<String, citadel_bindings::BindingError> {
+        CredentialProtector::protect(self, value)
+            .map_err(|_| citadel_bindings::BindingError::Credential)
+    }
+    fn unprotect(&self, value: &str) -> Result<Zeroizing<Vec<u8>>, citadel_bindings::BindingError> {
+        CredentialProtector::unprotect(self, value)
+            .map_err(|_| citadel_bindings::BindingError::Credential)
+    }
+}
+
 async fn actor(pool: &PgPool, role: &str) -> ActorId {
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
@@ -959,4 +970,202 @@ async fn provider_usage_groups_visible_consumers_and_never_treats_a_grant_as_a_w
     .await
     .unwrap();
     assert!(store.usage(reader, false, login).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable CITADEL_CREDENTIALS_DATABASE_URL"]
+async fn scoped_age_credential_tracks_active_stack_and_rechecks_rotation_and_access() {
+    use citadel_adapters::persistence::postgres::bindings::secret_resolver::PostgresSecretValueResolver;
+    use citadel_bindings::secret_providers::{FileDecryptionError, FileDecryptor};
+    use citadel_primitives::SpecificPermission;
+    use citadel_stacks::sops::{SopsResolver, SopsSource};
+    use futures_util::future::BoxFuture;
+    use tokio_util::sync::CancellationToken;
+
+    let url = std::env::var("CITADEL_CREDENTIALS_DATABASE_URL").unwrap();
+    assert!(
+        url::Url::parse(&url)
+            .unwrap()
+            .path()
+            .starts_with("/citadel_credentials_")
+    );
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPool::connect(&url).await.unwrap();
+    let admin = actor(&pool, "Admin").await;
+    let restricted = actor(&pool, "").await;
+    let protector = Arc::new(CountingProtector {
+        inner: AesGcmSecretProtector::new(&[8; 32]).unwrap(),
+        reads: AtomicUsize::new(0),
+    });
+    let service = CredentialService::new(
+        Arc::new(PostgresCredentialRepository::new(pool.clone())),
+        protector.clone(),
+    );
+    let mut providers = citadel_adapters::connectors::secret_readers().unwrap();
+    providers.sops = Arc::new(Fixture);
+    let resolver =
+        PostgresSecretValueResolver::with_readers(pool.clone(), protector.clone(), providers);
+    fn identity(seed: u8) -> String {
+        bech32::encode::<bech32::Bech32>(
+            bech32::Hrp::parse("AGE-SECRET-KEY-").unwrap(),
+            &[seed; 32],
+        )
+        .unwrap()
+        .to_ascii_uppercase()
+    }
+    // Exercise the same interface as production without returning the private key to the caller.
+    struct Fixture;
+    impl FileDecryptor for Fixture {
+        fn decrypt<'a>(
+            &'a self,
+            key: &'a str,
+            documents: Vec<&'a [u8]>,
+            _: &'a CancellationToken,
+        ) -> BoxFuture<'a, Result<Vec<Vec<u8>>, FileDecryptionError>> {
+            Box::pin(async move {
+                assert_eq!(documents.len(), 1);
+                assert!(key == identity(documents[0][0]));
+                Ok(vec![b"RESULT=ok".to_vec()])
+            })
+        }
+    }
+    let platform = Uuid::now_v7();
+    let destination = SopsSource::WebEditor(platform);
+    let request = || CreateCredential {
+        name: "age-scope".into(),
+        description: None,
+        tag_ids: vec![],
+        scope: Scope {
+            project: None,
+            environment: None,
+            config: None,
+            mount_path: None,
+            method: Method::SopsAge,
+            destination: String::new(),
+        },
+        material: token(&identity(7)),
+    };
+    let cred = service.create(admin, true, request()).await.unwrap();
+    let id = cred.id;
+    let cancel = CancellationToken::new();
+    let open = async |actor, source: &SopsSource, seed: u8| {
+        resolver
+            .open(actor, id, source, vec![&[seed]], &cancel)
+            .await
+    };
+    assert!(cred.scope.destination.is_empty());
+    assert!(open(Some(admin), &destination, 7).await.is_err());
+    sqlx::query(r#"INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,volumecount,platformdescriptor,status) VALUES($1,'sops-credential','age-test','Local',1,0,1024,0,0,'{"$type":"Docker"}','Online')"#).bind(platform).execute(&pool).await.unwrap();
+    assert!(service.begin_test(admin, &cred, platform).await.is_err());
+    assert!(service.resolve_git(id, "team/repo").await.is_err());
+    assert!(
+        open(Some(admin), &SopsSource::Git(platform), 7)
+            .await
+            .is_err()
+    );
+    let caller = Some(restricted);
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,5,2,$3)")
+        .bind(restricted.value()).bind(id).bind(SpecificPermission::Use as i32).execute(&pool).await.unwrap();
+    assert!(open(caller, &destination, 7).await.is_err());
+    assert_eq!(protector.reads.load(Ordering::Relaxed), 0);
+    sqlx::query("UPDATE resourceaccesses SET permissionlevel=4 WHERE actorid=$1 AND resourceid=$2")
+        .bind(restricted.value())
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Credential Execute + Use alone does not grant access to the Stack source.
+    assert!(open(caller, &destination, 7).await.is_err());
+    assert_eq!(protector.reads.load(Ordering::Relaxed), 0);
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,0,1,0)")
+        .bind(restricted.value()).bind(platform).execute(&pool).await.unwrap();
+    let (files, revision) = open(caller, &destination, 7).await.unwrap();
+    assert_eq!(files, [b"RESULT=ok".to_vec()]);
+    let second = Uuid::now_v7();
+    sqlx::query(r#"INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,volumecount,platformdescriptor,status) VALUES($1,'sops-second','second-host','Local',1,0,1024,0,0,'{"$type":"Docker"}','Online')"#).bind(second).execute(&pool).await.unwrap();
+    let other = SopsSource::WebEditor(second);
+    assert!(open(caller, &other, 7).await.is_err());
+    assert_eq!(open(Some(admin), &other, 7).await.unwrap().1, revision);
+    resolver
+        .verify(caller, id, &destination, revision)
+        .await
+        .unwrap();
+    let stack = Uuid::now_v7();
+    let release = Uuid::now_v7();
+    sqlx::query("INSERT INTO stacks(id,name,createdbyactorid,stacksource,driftpolicy,stackupdatestate) VALUES($1,'age-test',$2,'WebEditor','{}','{}')")
+        .bind(stack).bind(admin.value()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO stackreleases(id,createdbyactorid,platformid,spec,stackid,status,version) VALUES($1,$2,$3,$4,$5,'Healthy','1')")
+        .bind(release).bind(admin.value()).bind(platform).bind(serde_json::json!({"Sops":{"CredentialId":id}})).bind(stack).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE stacks SET currentstackreleaseid=$2 WHERE id=$1")
+        .bind(stack)
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        service
+            .usage(restricted, false, id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let usage = service.usage(admin, true, id).await.unwrap();
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].id, stack);
+    assert!(!usage[0].supports_read_check);
+    assert!(matches!(
+        service.delete(restricted, &[id]).await,
+        Err(CredentialError::Conflict(_))
+    ));
+    service
+        .replace(admin, true, id, cred.row_version, token(&identity(8)))
+        .await
+        .unwrap();
+    assert!(
+        resolver
+            .verify(caller, id, &destination, revision)
+            .await
+            .is_err()
+    );
+    let (_, new_revision) = open(None, &destination, 8).await.unwrap();
+    assert!(new_revision > revision);
+    resolver
+        .verify(caller, id, &destination, new_revision)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
+        .bind(restricted.value())
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        resolver
+            .verify(caller, id, &destination, new_revision)
+            .await
+            .is_err()
+    );
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,resourceid,resourcetype,permissionlevel,specificpermissions) VALUES(gen_random_uuid(),$1,$2,0,1,0)")
+        .bind(restricted.value()).bind(platform).execute(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE resourceaccesses SET specificpermissions=0 WHERE actorid=$1 AND resourceid=$2",
+    )
+    .bind(restricted.value())
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        resolver
+            .verify(caller, id, &destination, new_revision)
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE stacks SET currentstackreleaseid=NULL WHERE id=$1")
+        .bind(stack)
+        .execute(&pool)
+        .await
+        .unwrap();
+    service.delete(admin, &[id]).await.unwrap();
+    assert!(open(None, &destination, 8).await.is_err());
 }

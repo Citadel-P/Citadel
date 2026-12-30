@@ -44,6 +44,7 @@ export const createResourceCapabilities = (
 });
 
 export const createStack = (overrides: Partial<StackView> = {}): StackView => ({
+  needsSopsCredential: false,
   probeHealth: createWorkloadHealth(),
   capabilities: null,
   hasCopiedStorage: false,

@@ -32,14 +32,31 @@ chmod 0755 /usr/local/bin/shoutrrr
 # curl is used only to install Shoutrrr; keep the runtime image lean.
 apk del --no-cache .fetch-deps
 
-git --version
-docker --version
-docker compose version
-docker buildx version
-deno --version
-shoutrrr --version
-for tool in pg_dump pg_restore psql createdb; do
-  "$tool" --version | grep -E "^$tool \(PostgreSQL\) 19\.[0-9]+$"
-done
-restic version
-cosign version
+# Record the image's actual dependency versions. The Tools page can then read
+# local metadata without launching Docker or contacting a registry.
+mkdir -p /usr/local/share/citadel
+record_version() {
+  name=$1
+  shift
+  raw=$("$@" 2>&1)
+  case "$name" in
+    pg_dump|pg_restore|psql|createdb)
+      printf '%s\n' "$raw" | grep -Eq "^$name \(PostgreSQL\) 19\.[0-9]+$"
+      ;;
+  esac
+  printf '%s=%s\n' "$name" "$(printf '%s' "$raw" | tr '\n' ' ')"
+}
+{
+  record_version 'Docker CLI' docker --version
+  record_version Compose docker compose version
+  record_version Buildx docker buildx version
+  record_version Git git --version
+  record_version OpenSSH ssh -V
+  record_version Restic restic version
+  record_version Deno deno --version
+  record_version Cosign cosign version
+  record_version Shoutrrr shoutrrr --version
+  for tool in pg_dump pg_restore psql createdb; do
+    record_version "$tool" "$tool" --version
+  done
+} > /usr/local/share/citadel/tool-versions

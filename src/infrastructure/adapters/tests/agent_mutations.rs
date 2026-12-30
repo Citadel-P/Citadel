@@ -631,6 +631,7 @@ async fn agent_network_volume_and_deployment_mutations_are_signed_and_transport_
             &StackApplySource {
                 host: None,
                 config_volumes: Default::default(),
+                protected_dotenv: false,
                 private_environment: false,
                 generated_env_path: None,
                 files: vec![StackSourceFile {

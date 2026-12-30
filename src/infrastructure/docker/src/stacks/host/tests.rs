@@ -710,3 +710,53 @@ async fn create_checks_compose_before_publishing_new_and_empty_projects() {
         assert!(write(edits()).await.is_err());
     }
 }
+
+#[test]
+fn host_capture_resolves_nested_env_file_merges_in_compose_order() {
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::write(
+        dir.join("compose.yaml"),
+        "x-input: &input {env_file: api.env}\nx-base: &base {<<: *input}\nservices:\n  api: {image: test, <<: [*base, {env_file: fallback.env}]}",
+    )
+    .unwrap();
+    fs::write(dir.join("api.env"), "sops_version=3.13.3\n").unwrap();
+    let disk = capture(&project, &host, "fixture", None).unwrap();
+    assert_eq!(disk.encrypted_paths, ["api.env"]);
+    assert!(disk.problem.is_none());
+}
+
+#[test]
+fn sops_discovery_suggests_missing_input_and_keeps_mapped_source_read_only() {
+    let (_tmp, project, mut host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::write(
+        dir.join("compose.yaml"),
+        "services: {api: {image: test, env_file: [./api.env, ./api.env]}}",
+    )
+    .unwrap();
+    let missing = capture(&project, &host, "fixture", None).unwrap();
+    assert!(
+        missing
+            .files
+            .iter()
+            .any(|f| f.path == "api.env" && f.required && f.revision.is_empty())
+    );
+    fs::write(dir.join("api.enc.env"), "sops_version=3.13.3\n").unwrap();
+    host.sops_files.push(citadel_stacks::sops::SopsFile {
+        path: "api.enc.env".into(),
+        use_as: Some("api.env".into()),
+    });
+    let disk = capture(&project, &host, "fixture", None).unwrap();
+    assert!(disk.problem.is_none());
+    assert_eq!(disk.services, ["api"]);
+    assert_eq!(disk.encrypted_paths, ["api.enc.env"]);
+    assert!(
+        disk.files
+            .iter()
+            .all(|f| !f.writable || f.path != "api.enc.env")
+    );
+    assert!(!dir.join("api.env").exists());
+    fs::write(dir.join("api.env"), "").unwrap();
+    assert!(capture(&project, &host, "fixture", None).is_err());
+}

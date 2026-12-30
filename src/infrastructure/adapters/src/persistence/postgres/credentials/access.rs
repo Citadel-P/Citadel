@@ -3,7 +3,7 @@ use super::super::{
 };
 use citadel_activities::{ActivityEvent, ActivityEventInfo};
 use citadel_credentials::{CredentialError as Error, Scope};
-use citadel_primitives::{ActorId, ResourceType};
+use citadel_primitives::{ActorId, PermissionLevel, ResourceType, SpecificPermission};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -17,6 +17,15 @@ pub(crate) async fn authorize(
     check_grant(tx, actor, ResourceType::Credential, id, level, specific).await
 }
 
+pub(crate) async fn authorize_use(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+    level: PermissionLevel,
+) -> Result<(), Error> {
+    authorize(tx, actor, id, level as i32, SpecificPermission::Use as i32).await
+}
+
 // The HTTP grant may have changed during a provider probe. Check the target
 // again inside the same permission fence and transaction as the reference.
 pub(crate) async fn authorize_attachment(
@@ -25,15 +34,7 @@ pub(crate) async fn authorize_attachment(
     target: ResourceType,
     id: Uuid,
 ) -> Result<(), Error> {
-    check_grant(
-        tx,
-        actor,
-        target,
-        id,
-        citadel_primitives::PermissionLevel::Write as i32,
-        0,
-    )
-    .await
+    check_grant(tx, actor, target, id, PermissionLevel::Write as i32, 0).await
 }
 
 pub(crate) async fn check_grant(
@@ -56,6 +57,7 @@ pub(crate) async fn check_grant(
     }
     Ok(())
 }
+
 pub(crate) async fn scope(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,

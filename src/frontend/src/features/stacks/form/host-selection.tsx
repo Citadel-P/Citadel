@@ -13,7 +13,6 @@ import {
 } from '@/api/generated/api.types';
 import {
   defineField,
-  defineGroupField,
   FieldInput,
   formEditorClass,
   ItemSelector,
@@ -22,6 +21,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StackFiles } from '@/components/custom/workload-files';
+import { hostFromPath } from '@/lib/compose-files';
 import { useDraftUnloadWarning } from '@/lib/form-drafts';
 import { useMutate } from '@/lib/hooks';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
@@ -29,21 +29,9 @@ import { requestErrorMessage } from '@/lib/request-error';
 import { dirtyHostStack } from './host-state';
 import type { StackInput } from './form';
 import { HostEditor, useHostEditor } from './host-editor';
+import type { useSopsReview } from './hooks/useSopsReview';
+import { SopsPanel } from './sops';
 import starter from './standalone-starter.yaml?raw';
-
-export function hostFromPath(path: string, prior?: HostSelection): HostSelection {
-  const slash = path.lastIndexOf('/');
-  const within = prior?.directory && prior.composePaths[0]?.includes('/') && path.startsWith(prior.directory + '/');
-  const directory = within ? prior.directory : slash < 0 ? '' : path.slice(0, slash) || '/';
-  return {
-    directory,
-    composePaths: [path.slice(within ? directory.length + 1 : slash + 1), ...(prior?.composePaths.slice(1) ?? [])],
-    envMode: prior?.envMode ?? HostEnvMode.Default,
-    envFilePaths: prior?.envFilePaths ?? [],
-    profiles: prior?.profiles ?? [],
-    workingDirectory: prior?.workingDirectory,
-  };
-}
 
 function absolute(host: HostSelection) {
   return (host.directory === '/' ? '/' : host.directory ? host.directory + '/' : '') + (host.composePaths[0] ?? '');
@@ -76,6 +64,8 @@ type Props = {
   canView: boolean;
   platformId?: string;
   saved?: HostSelection;
+  protectedFiles?: HostSelection['sopsFiles'];
+  pendingProtection?: boolean;
   host: HostSelection;
   review?: HostReview;
   project?: string | null;
@@ -95,6 +85,8 @@ export function useHostSelection({
   canView,
   platformId,
   saved,
+  protectedFiles,
+  pendingProtection,
   host,
   review,
   project,
@@ -108,6 +100,7 @@ export function useHostSelection({
 }: Props) {
   const scope = JSON.stringify([access, stackId, platformId, host, project, importing]);
   const [view, setReview] = useState<HostFilesView>();
+  const [linkedView, setLinkedView] = useState<HostFilesView>();
   const [selection, setSelection] = useState(scope);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -120,6 +113,7 @@ export function useHostSelection({
   if (selection !== scope) {
     setSelection(scope);
     setReview(undefined);
+    setLinkedView(undefined);
     setError('');
     setBusy(false);
   }
@@ -251,10 +245,18 @@ export function useHostSelection({
   }, [discovery, hintAttempt]);
 
   function change(set: FieldChange<StackInput>, patch: Partial<HostSelection>) {
-    set((prev) => ({ spec: { ...prev.spec, $type: 'Host', host: { ...host, ...patch } } as StackSpec }));
+    const retarget = patch.directory != null && patch.directory !== host.directory;
+    set((prev) => ({
+      spec: {
+        ...prev.spec,
+        $type: 'Host',
+        ...(retarget && (stackId || prev.spec?.sops) && { sops: null }),
+        host: { ...host, ...patch, sopsFiles: undefined },
+      } as StackSpec,
+    }));
   }
   const canLoad = !!platformId && path.startsWith('/') && !busy && !locked;
-  const files = defineGroupField<StackInput>({
+  const files = (sops: ReturnType<typeof useSopsReview>) => ({
     id: 'host-files',
     label: 'Files',
     title: 'Files',
@@ -447,6 +449,7 @@ export function useHostSelection({
                 </AlertMessage>
               </div>
             )}
+            {platformId && !draft && !existing && !linked && !view && <SopsPanel model={sops.panel} set={set} />}
             {platformId && (linked || view) && !existing && (
               <HostEditor
                 controller={editor}
@@ -455,6 +458,21 @@ export function useHostSelection({
                 request={linked ? { stackId } : { host, project: project || undefined }}
                 firstPath={host.composePaths[0]}
                 preview={view}
+                protectedFiles={protectedFiles}
+                pendingProtection={pendingProtection}
+                sopsPanel={<SopsPanel model={sops.panel} set={set} />}
+                sopsNames={sops.names}
+                onReview={
+                  linked
+                    ? (snapshot) =>
+                        setLinkedView(
+                          snapshot && {
+                            ...snapshot,
+                            files: snapshot.files.map(({ content: _content, original: _original, ...file }) => file),
+                          },
+                        )
+                    : undefined
+                }
                 onInvalidPreview={
                   linked
                     ? undefined
@@ -561,6 +579,10 @@ export function useHostSelection({
     settings,
     ready,
     needsImport,
+    snapshot: linked ? linkedView : view,
+    reselect: () => {
+      picked.current = pickKey(host);
+    },
     revision: view?.revision,
     project: draft ? name : view?.project,
     dirty: draftDirty,

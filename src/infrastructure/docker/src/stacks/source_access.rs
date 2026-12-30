@@ -190,7 +190,7 @@ pub(super) async fn check_project(
         budget -= input.len();
         let mut yaml: Value =
             serde_yaml_ng::from_slice(&input).map_err(|_| invalid("Compose YAML"))?;
-        yaml.apply_merge()
+        citadel_stacks::resolve_compose_merges(&mut yaml)
             .map_err(|_| invalid("Compose YAML merge"))?;
         if host && yaml.get("include").is_some() {
             return Err(invalid("include"));
@@ -339,6 +339,21 @@ pub(super) async fn check_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn inherited_env_file_takes_precedence_over_later_defaults() {
+        let project = tempfile::tempdir().unwrap();
+        let main = project.path().join("compose.yml");
+        std::fs::write(
+            &main,
+            "x-input: &input {env_file: api.env}\nx-base: &base {<<: *input}\nservices:\n  api: {image: test, <<: [*base, {env_file: fallback.env}]}",
+        )
+        .unwrap();
+        std::fs::write(project.path().join("api.env"), "MODE=test").unwrap();
+        check(&[main], project.path(), project.path())
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn include_environment_uses_the_including_directory_and_first_override_path() {
         let temp = tempfile::tempdir().unwrap();

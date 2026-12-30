@@ -208,7 +208,8 @@ pub(super) async fn pending_git_action(
     version: i64,
     inputs: GitCheckInputs,
 ) -> Result<Option<citadel_stacks::StackUpdateAction>, StackError> {
-    let row = sqlx::query("SELECT s.name,s.stackupdatestate,r.id,CASE WHEN s.importreference IS NOT NULL THEN 'Notify' ELSE r.spec->>'UpdateBehavior' END AS behavior,
+    let row = sqlx::query("SELECT s.name,s.stackupdatestate,r.id,CASE WHEN s.importreference IS NOT NULL OR
+        (r.spec ? 'Sops' AND r.spec #>> '{Sops,CredentialId}' IS NULL) THEN 'Notify' ELSE r.spec->>'UpdateBehavior' END AS behavior,
         ref.branch,ref.lastsyncedat,r.source->>'GitRepositoryName' AS repository_name
         FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
         JOIN platforms p ON p.id=r.platformid AND p.status='Online'

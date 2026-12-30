@@ -262,6 +262,9 @@ schema_model! {
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     #[schema(as = StackSpecCommon)]
     pub struct StackSpecCommonSchema {
+        #[serde(default, skip_serializing_if="Option::is_none")]
+        #[schema(value_type=Option<SopsConfigSchema>)]
+        pub sops: Option<citadel_stacks::sops::SopsConfig>,
         #[serde(default,skip_serializing_if="Option::is_none")]
         pub file_set_id: Option<uuid::Uuid>,
         #[serde(default,skip_serializing_if="Option::is_none")]
@@ -513,6 +516,7 @@ schema_model!(citadel_stacks::host::HostSelection =>
 #[schema(as=HostSelection)]
 #[serde(rename_all="camelCase")]
 pub struct HostSelectionSchema {
+#[schema(value_type=Vec<SopsFileSchema>, required=false)] pub sops_files:Vec<citadel_stacks::sops::SopsFile>,
 pub directory:String,
 #[schema(required=false)] pub target:String,
 pub compose_paths:Vec<String>,
@@ -520,3 +524,62 @@ pub working_directory:Option<String>,
 #[schema(value_type=HostEnvModeSchema)] pub env_mode:citadel_stacks::host::HostEnvMode,
 pub env_file_paths:Vec<String>,pub profiles:Vec<String>
 });
+
+schema_model! {
+    citadel_stacks::sops::SopsFile =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all="camelCase")]
+    #[schema(as = SopsFile)]
+    pub struct SopsFileSchema {
+        pub path:String,
+        pub use_as:Option<String>,
+    }
+}
+
+schema_model! {
+    citadel_stacks::sops::SopsConfig =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all="camelCase")]
+    #[schema(as = SopsConfig)]
+    pub struct SopsConfigSchema {
+        pub credential_id:Option<Uuid>,
+        #[schema(value_type=Vec<SopsFileSchema>)]
+        pub files:Vec<citadel_stacks::sops::SopsFile>,
+        pub approval:Option<String>,
+        pub material_revision:Option<i64>,
+    }
+}
+
+schema_model! {
+    citadel_stacks::sops::SopsInput =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all="camelCase")]
+    #[schema(as = StackSopsInput)]
+    pub struct StackSopsInputSchema {
+        pub path:String,
+        pub role:String,
+        pub services:Vec<String>,
+        /// Full key list from a successful explicit access test.
+        pub names:Vec<String>,
+        /// Project keys referenced by Compose under the saved approval. Discovery never decrypts values.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub referenced_names:Option<Vec<String>>,
+        pub required:bool,
+        pub missing:bool,
+        pub encrypted:bool,
+    }
+}
+
+schema_model! {
+    citadel_stacks::sops::SopsReview =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[serde(rename_all="camelCase")]
+    #[schema(as = StackSopsReview)]
+    pub struct StackSopsReviewSchema {
+        pub revision:String,
+        #[schema(value_type=Vec<StackSopsInputSchema>)]
+        pub files:Vec<citadel_stacks::sops::SopsInput>,
+        pub approval:Option<String>,
+        pub needs_review:bool,
+    }
+}

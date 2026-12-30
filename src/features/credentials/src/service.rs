@@ -242,8 +242,7 @@ impl CredentialService {
         credential: &Credential,
         target_id: Uuid,
     ) -> Result<CredentialTest> {
-        if credential.scope.method == Method::Custom || credential.scope.method.is_secret_provider()
-        {
+        if credential.scope.method == Method::Custom || credential.scope.method.is_private() {
             return Err(CredentialError::Validation(
                 "No supported read check for this target.".into(),
             ));

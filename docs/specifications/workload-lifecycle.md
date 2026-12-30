@@ -307,3 +307,65 @@ until that Apply, then use the applied services and inputs. Recheck the target, 
 automatic execution. A successful rollback uses the selected release and
 leaves newer disk edits pending. See the [operator guide](../content/docs/resources/stacks/host-files.md)
 and [HTTP regression](../../src/server/tests/stacks_http/host.rs).
+
+## Protected Stack inputs
+
+[Encrypted environment files](../content/docs/resources/stacks/sops.md) use the
+same Stack sources, operation claims, deployment gates and recovery as ordinary
+dotenv files. An optional SOPS selection on the spec records physical and logical
+paths. An unbound selection has no credential, approval or material revision.
+The Stack stores mappings once in `sops.files`. Core derives Host request
+aliases from that selection. Ordinary attachments and protected files share
+Compose merge handling and resolve service `env_file` paths relative to the
+first Compose file unless the Host selection sets a working directory.
+Host capture, Stack review and Docker input checks resolve nested YAML merges
+from the inside out. Earlier mappings in a merge list take precedence.
+Core validates the input structure before saving and projects
+`needsSopsCredential` on detail and catalog rows. Apply and drift repair are
+blocked while unbound. Automatic update checks can notify but cannot deploy,
+and Git webhooks cannot queue an apply. Imports of existing workloads require
+verified inputs during adoption. Binding a [reusable credential](secret-bindings.md#reusable-age-identities-for-sops)
+records its material revision and a digest of approved uses. The digest covers recipients, input order, roles,
+direct service consumers and project variable destinations. Ciphertext revisions
+continue to drive ordinary source tracking. Credentials and plaintext are
+excluded from the digest.
+
+An unavailable SOPS review still allows unrelated settings changes on an
+existing Stack. Source and mapping edits require a fresh review.
+Core checks structure before invoking the pinned CLI. Discovery and bulk review
+never open identities. Test access checks the reviewed Host snapshot or the
+selected Git and Web Editor inputs, including private attachments, mappings
+and file order. A Git commit alone cannot identify private uploads. Unrelated
+repository files are ignored. Git review reads a cached revision. Unpinned
+imports and deployments use repository synchronization. Changing only watch
+paths invalidates update observations without reopening a credential. Drift
+checks use the repository, Compose paths and commit from the last successful
+full deployment. A saved draft or failed rollout cannot replace that baseline.
+Each encrypted attachment must be selected for
+project interpolation or a service `env_file`. Compose `$$` escapes and literal
+numbers and booleans do not count as project variable references.
+Explicit tests return names only. Connecting a credential
+verifies the selected files before persistence. Host imports check runtime
+membership against the services Compose resolves during private validation.
+Host Apply repeats that validation on the reviewed revision before checking
+service targets. The encrypted capture may predate credential setup. The
+release records the active services after Compose merges overrides and
+profiles, and supplies membership for drift and image checks. Host rollback
+uses the frozen membership, inputs and release credential while preserving
+the live directory selection, file mappings and binding together.
+Host file writes and changes to SOPS access require separate saves so approvals
+always refer to the captured files. Apply checks the approved uses
+against the operation snapshot before unsealing the credential, then fences its
+observed material revision before dispatch. Rollback can use a rotated credential
+if it still opens the original document. Ordinary revisions retain source bytes,
+including ciphertext for managed uploads and Host snapshots. The operation copy
+uses private staging with the original ordered project file boundaries on
+Standalone and the existing namespaced interpolation path on Swarm.
+Git and Web Editor check required interpolation variables after decryption.
+A service-only file cannot supply project variables. Review recognizes the
+configured generated Bindings file as a staged service input and rejects
+collisions with both physical and logical SOPS paths.
+
+Regression tests cover document format and limits, file collisions, service
+scope, consumer changes, Host discovery and native SOPS execution. The isolated
+runtime checks use the fixtures documented in [test/README.md](../../test/README.md).

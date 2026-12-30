@@ -19,6 +19,7 @@ mod read_models;
 mod repository;
 mod restart;
 mod service;
+pub mod tools;
 mod validation;
 
 pub use commands::{PatchInstallationSettings, PatchInstanceConfiguration};

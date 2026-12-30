@@ -55,6 +55,7 @@ const isStandaloneStack = (resources: StackView | StackView[]) =>
   everyStack(resources, (resource) => resource.platformType !== PlatformType.DockerSwarm);
 
 const canCheckDrift = (resource: StackView) =>
+  !resource.needsSopsCredential &&
   resource.hasApplied &&
   resource.platformType !== PlatformType.DockerSwarm &&
   (resource.status === StackReleaseStatus.Healthy || resource.status === StackReleaseStatus.Degraded);
@@ -66,6 +67,7 @@ export const isFirstStackDeploy = (stack: StackView) =>
   (stack.hasApplied === false && stack.status !== StackReleaseStatus.Applying);
 
 export function firstStackDeployHint(stack: StackView) {
+  if (stack.needsSopsCredential) return;
   if (
     stack.imported &&
     !stack.hasPendingDesiredChanges &&
@@ -84,7 +86,7 @@ export const deployAction: ToggleAction<StackView, any> = {
     title: 'Deploy',
     icon: Rocket,
     pendingHint: firstStackDeployHint,
-    emphasized: (resource) => resource.imported && hasStackUpdateAvailable(resource),
+    emphasized: (resource) => !resource.needsSopsCredential && resource.imported && hasStackUpdateAvailable(resource),
     confirm: true,
     resourceType: 'Stack',
     requiredCapabilities: ['canRead', 'canApply'],
@@ -94,7 +96,12 @@ export const deployAction: ToggleAction<StackView, any> = {
 
       return {
         canExecute:
-          !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
+          !!selected &&
+          !selected.needsSopsCredential &&
+          selected.status !== StackReleaseStatus.Applying &&
+          !isProcessing(selected) &&
+          !multiSelect,
+        disabledReason: selected?.needsSopsCredential ? 'Connect a SOPS credential in Bindings first.' : undefined,
         run: () =>
           openSheet({
             kind: 'stack',
@@ -116,7 +123,12 @@ export const deployAction: ToggleAction<StackView, any> = {
       return {
         isPending: selected?.status === StackReleaseStatus.Applying,
         canExecute:
-          !!selected && selected.status !== StackReleaseStatus.Applying && !isProcessing(selected) && !multiSelect,
+          !!selected &&
+          !selected.needsSopsCredential &&
+          selected.status !== StackReleaseStatus.Applying &&
+          !isProcessing(selected) &&
+          !multiSelect,
+        disabledReason: selected?.needsSopsCredential ? 'Connect a SOPS credential in Bindings first.' : undefined,
         run: () =>
           openSheet({
             kind: 'stack',
@@ -186,11 +198,13 @@ export const syncAction: ActionConfig<StackView, any> = {
 
     return {
       canExecute,
-      disabledReason: selected?.imported
-        ? 'Deploy this stack before repairing drift.'
-        : !licensed
-          ? 'An active Operational Guardrails license is required.'
-          : undefined,
+      disabledReason: selected?.needsSopsCredential
+        ? 'Connect a SOPS credential in Bindings first.'
+        : selected?.imported
+          ? 'Deploy this stack before repairing drift.'
+          : !licensed
+            ? 'An active Operational Guardrails license is required.'
+            : undefined,
       isPending: isPending || isFetching,
       run: async () => {
         if (!canExecute) return;
@@ -363,6 +377,7 @@ export const hasActionableStackDrift = (
   report: StackDriftReport | null | undefined,
 ): boolean =>
   !!stack &&
+  !stack.needsSopsCredential &&
   !!report &&
   report.hasDrift &&
   !report.hasStructuralDrift &&
