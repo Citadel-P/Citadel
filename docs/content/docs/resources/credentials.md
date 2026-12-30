@@ -31,6 +31,9 @@ The **Add Credential** page saves a draft in this browser for your account and C
 
 ## Import an age credential for SOPS
 
+The [SOPS walkthrough](/guides/sops) shows how to generate a test identity,
+encrypt a dotenv file and use it in a Stack.
+
 1. Select **Add Credential**, enter a name and set **Resource type** to **Secret Provider**. Choose **SOPS (age)** under **Method**. If the method is disabled, an administrator can [install SOPS](/operations/instance-settings#core-tools) in **Administration → Instance → Tools**.
 2. Paste your private age identities or select **Upload keys.txt**, then save. A credential can contain up to 32 native age identities, including classic and post-quantum keys. Comments and blank lines are allowed. The file limit is 64 KiB.
 3. On the saved [Stack](/resources/stacks/sops), open **Bindings → Add Binding → Encrypted environment file (SOPS)**. Choose the credential and wait for **Verified**. Check the files and services, then select **Add binding**.

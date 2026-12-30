@@ -792,6 +792,7 @@ async fn create(
         files
             .into_iter()
             .map(|file| citadel_stacks::host::HostEdit {
+                kind: None,
                 path: file.path,
                 content: file.content,
                 revision: String::new(),
@@ -1693,6 +1694,7 @@ async fn host_stack_files(
             .unwrap_or_default()
             .into_iter()
             .map(|e| citadel_stacks::host::HostEdit {
+                kind: e.kind,
                 path: e.path,
                 content: e.content,
                 revision: e.revision,
@@ -1747,6 +1749,7 @@ async fn host_stack_files(
                 _ => "Review your Stack settings and permissions before retrying.".to_owned(),
             }),
             new_project: d.new_project,
+            can_add_files: d.can_add_files && input.stack_id.is_some(),
             compose_path: (input.action == "Inspect" && !d.new_project)
                 .then(|| {
                     d.selection

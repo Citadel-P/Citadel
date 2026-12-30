@@ -788,7 +788,7 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
             .any(|item| item["progressMessage"] == "Container web Started")
     );
     let items = progress.as_array().unwrap();
-    let resolved = items.iter().position(|item| item["progressMessage"] == "Resolved 1 variable APP_MODE=prod and 1 secret API_KEY for compose interpolation.").expect("resolution summary");
+    let resolved = items.iter().position(|item| item["progressMessage"] == "Resolved 1 variable APP_MODE=prod and 1 secret API_KEY for Compose interpolation.").expect("resolution summary");
     let submitted = items
         .iter()
         .position(|item| item["progressMessage"] == "Submitting Stack deployment to Docker...")

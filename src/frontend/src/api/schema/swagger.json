@@ -12503,6 +12503,13 @@
           "content": {
             "type": "string"
           },
+          "kind": {
+            "description": "For new files, send Environment or Config with an empty revision.\nOmit for replacements, which require the current file revision.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "path": {
             "type": "string"
           },
@@ -12639,6 +12646,10 @@
       },
       "HostFilesView": {
         "properties": {
+          "canAddFiles": {
+            "description": "The linked project has a writable directory on the executor.",
+            "type": "boolean"
+          },
           "changedFiles": {
             "items": {
               "type": "string"

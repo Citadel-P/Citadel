@@ -206,6 +206,18 @@ If writes are incomplete or the settings transaction cannot be staged,
 record the file outcome as a warning without applying settings. Never replay
 file writes to retry settings. Saving does not advance the deployed reference.
 
+For linked projects, publish new environment and configuration files without
+replacement under existing project directories. Persist only confirmed
+additions' paths and roles on the Host source in the activity transaction.
+Check the Platform and selection before associating them. Record a warning
+if the files reached disk but could not be linked. Keep these files visible
+to authorized editors without changing deployment inputs until Compose
+uses them. Apply the same mount and path checks on metadata and text reads.
+Reject additions that would replace a required parent directory with a file.
+Preserve revision checks for replacements and exclude mounted
+config text from deployment comparisons. Test missing optional files,
+concurrent saves, confined paths, mixed settings saves and activity privacy.
+
 A new Host project goes through the same Stack create operation. Check
 project ownership and Docker inventory before publishing files. Validate
 the staged inputs with Compose, publish without replacement and capture

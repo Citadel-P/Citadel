@@ -293,7 +293,7 @@ it('reuses the structural revision for a credential change and tests only the ne
 it('saves detected Git inputs without using an identity or requiring SOPS to be installed', async () => {
   tool.ready = false;
   renderCitadel(<Form initial={git} bindLater />);
-  expect(await screen.findByText('SOPS · Encrypted')).toBeVisible();
+  expect(await screen.findByText('Encrypted environment file detected')).toBeVisible();
   expect(button('Save')).toBeEnabled();
   expect(JSON.parse(screen.getByTestId('pending').textContent!)).toMatchObject({
     files: [{ path: file.path }],
@@ -303,7 +303,7 @@ it('saves detected Git inputs without using an identity or requiring SOPS to be 
   expect(review.mock.calls.every(([request]) => !request.data.test)).toBe(true);
 });
 
-it('loads encrypted Host files for creation and only stages newly discovered files on request for an existing Stack', async () => {
+it('stages encrypted Host files on creation and links to Bindings for the first input already on disk', async () => {
   const initial: StackSpec = { $type: 'Host', host: selection, revision: 'disk' };
   const host = {
     target: 'identity',
@@ -311,17 +311,17 @@ it('loads encrypted Host files for creation and only stages newly discovered fil
     revision: 'disk',
     files: [{ ...file, present: true }],
   } as unknown as HostFilesView;
-  const { user, rerender } = renderCitadel(<Form initial={initial} host={host} bindLater />);
+  const { rerender } = renderCitadel(<Form initial={initial} host={host} bindLater />);
   await waitFor(() => expect(button('Save')).toBeEnabled());
   expect(JSON.parse(screen.getByTestId('pending').textContent!)).toMatchObject({
     files: [{ path: file.path }],
     credentialId: null,
   });
   rerender(<Form initial={initial} host={host} bindLater stackId="stack" />);
-  await waitFor(() => expect(button('Include new files')).toBeEnabled());
+  expect(await screen.findByRole('link', { name: 'Configure binding' })).toHaveAttribute('href', '/#bindings');
+  expect(screen.queryByText('Include new files')).toBeNull();
   expect(screen.getByTestId('pending')).toBeEmptyDOMElement();
-  await user.click(button('Include new files'));
-  expect(changes().spec.sops).toMatchObject({ files: [{ path: file.path }], credentialId: null });
+  expect(changes()).toEqual({});
   expect(review.mock.calls.every(([request]) => !request.data.test)).toBe(true);
 });
 
@@ -330,7 +330,7 @@ it('keeps connected SOPS details in Bindings while inspecting Files without usin
   renderCitadel(<Form initial={web} stackId="stack" bindLater />);
   await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(button('Save')).toBeEnabled());
-  expect(screen.queryByText('SOPS · Encrypted')).toBeNull();
+  expect(screen.queryByText('Encrypted environment file detected')).toBeNull();
   expect(screen.queryByRole('link', { name: 'Manage binding' })).toBeNull();
   expect(screen.queryByText(file.path)).toBeNull();
   expect(screen.queryByText(/Project interpolation/)).toBeNull();
@@ -466,6 +466,19 @@ it('does not suggest SOPS for optional inputs on a plain Host Stack', () => {
   renderCitadel(<Form initial={initial} host={host} stackId="existing" bindLater />);
   expect(screen.queryByText(/SOPS/)).toBeNull();
   expect(button('Save')).toBeEnabled();
+  expect(review).not.toHaveBeenCalled();
+});
+
+it('does not request SOPS access for uploaded files until Compose references them', () => {
+  const initial: StackSpec = { $type: 'Host', host: selection, revision: 'disk' };
+  const host = {
+    target: 'verified',
+    project: 'demo',
+    revision: 'disk',
+    files: [{ ...file, role: 'extra_env', present: true }],
+  } as unknown as HostFilesView;
+  renderCitadel(<Form initial={initial} host={host} stackId="existing" bindLater />);
+  expect(screen.queryByText(/SOPS/)).toBeNull();
   expect(review).not.toHaveBeenCalled();
 });
 

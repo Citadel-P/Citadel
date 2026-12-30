@@ -166,7 +166,7 @@ function useSourceReview(props: SopsInputs, canInspect: boolean, directory?: str
 }
 
 // Discovery never opens a credential. Bindings and Config use the same file selection.
-function useSopsFiles(props: SopsInputs) {
+function useSopsFiles(props: SopsInputs, known: Set<string>) {
   const {
     stackId,
     platformId,
@@ -194,7 +194,6 @@ function useSopsFiles(props: SopsInputs) {
     () => (files ?? []).filter((f) => isEncryptedEnvironment(f)).map((f) => prefix + f.path),
     [files, prefix],
   );
-  const known = host?.files.filter((f) => f.encrypted).map((f) => f.path) ?? [];
   // A successful deployment already checked these exact Git inputs. Discovery
   // is still needed for new sources, unconfirmed revisions and file changes.
   const inspectGit = commit !== appliedGitCommit || sourceEdited || !!config || !!files;
@@ -209,7 +208,7 @@ function useSopsFiles(props: SopsInputs) {
     !!(
       (git && inspectGit && git.branch && git.gitRepoId && commit && git.composePaths?.length) ||
       (spec.$type === 'WebEditor' && (config || uploads.length)) ||
-      (host && !host.problem && (config || known.length))
+      (host && !host.problem && (config || known.size))
     );
   const source = useSourceReview(props, canInspect, directory);
   const { current } = source;
@@ -345,12 +344,30 @@ function useSopsVerification(props: SopsInputs, review: ReturnType<typeof useSop
   };
 }
 
-export function useSopsReview(props: SopsInputs) {
+export function useSopsReview(inputs: SopsInputs) {
+  // A linked Host can gain encrypted inputs without a Stack settings patch.
+  // Offer only the files Compose uses, once per path, until the first binding
+  // is saved. Never expand an existing selection or reuse its approval.
+  const paths = new Set(
+    inputs.host?.files
+      .filter((f) => f.present && f.encrypted && (f.role === 'project' || f.role === 'env_file'))
+      .map((f) => f.path),
+  );
+  const props =
+    inputs.spec.$type === 'Host' &&
+    inputs.stackId &&
+    !inputs.spec.sops &&
+    paths.size &&
+    !inputs.sourceEdited &&
+    !inputs.editingHost &&
+    inputs.mode !== 'import'
+      ? { ...inputs, spec: { ...inputs.spec, sops: pendingSops([...paths].map((path) => ({ path }))) } }
+      : inputs;
   const { stackId, spec, files, permitted, moving = false, editingHost, sourceEdited } = props;
   const config = spec.sops;
   const bindLater = props.mode === 'files';
   const inFiles = bindLater || props.mode === 'import';
-  const review = useSopsFiles(props);
+  const review = useSopsFiles(props, paths);
   const { canReview, hooks, current, prefix, uploads, selected, newFiles, rows, unused } = review;
   const verification = useSopsVerification(props, review);
   const { credential, pending, testing, setup, needsReview, verified, canTest, rotated, material } = verification;

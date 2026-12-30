@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import type { StackSpec } from '@/api/generated/api.types';
 import { FieldInput, type FieldChange } from '@/components/custom/form-builder';
 import { FormFieldAccessibilityContext } from '@/components/custom/form-field-accessibility';
+import { AlertMessage } from '@/components/custom/alert-message';
 import { StateBadge } from '@/components/custom/state-badge';
 import { Button } from '@/components/ui/button';
 import { CredentialPicker } from '@/features/credentials/picker';
@@ -88,6 +89,33 @@ function SopsSetup({ model, include }: { model: Panel; include: (credential?: st
   } = model;
   const { ready, target, generation } = model.review;
   const { credential, pending, setup, tool, revisionChanged, canTest, check, verified, material } = verification;
+  if (bindLater && !pendingFiles) {
+    if (!permitted) return null;
+    return (
+      <AlertMessage
+        type="info"
+        title={
+          model.review.selected.length === 1
+            ? 'Encrypted environment file detected'
+            : 'Encrypted environment files detected'
+        }
+        defaultExpanded
+        className="my-0">
+        {stackId && !model.unbound ? (
+          <Link to="#bindings" className="table-link inline-flex items-center gap-1">
+            Configure binding
+            <ArrowUpRight className="size-3.5" />
+          </Link>
+        ) : previouslyProtected ? (
+          'Saving changes requires a new SOPS binding before deployment.'
+        ) : stackId ? (
+          'Connect an age credential in Bindings after saving.'
+        ) : (
+          'Connect an age credential in Bindings after creating the Stack.'
+        )}
+      </AlertMessage>
+    );
+  }
   const summary = mode === 'test';
   const picker = !bindLater && permitted && target && tool?.ready && (
     <CredentialPicker
@@ -108,23 +136,8 @@ function SopsSetup({ model, include }: { model: Panel; include: (credential?: st
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="inline-flex items-center gap-1.5 font-medium">
-        <LockKeyhole className="size-4" /> {bindLater ? 'SOPS · Encrypted' : 'SOPS'}
+        <LockKeyhole className="size-4" /> SOPS
       </span>
-      {permitted &&
-        bindLater &&
-        !pendingFiles &&
-        (model.unbound || !stackId ? (
-          <span className="text-muted-foreground">
-            {previouslyProtected
-              ? 'Saving changes requires a new SOPS binding before deployment.'
-              : 'Connect an age credential in Bindings after saving.'}
-          </span>
-        ) : (
-          <Link to="#bindings" className="table-link inline-flex items-center gap-1">
-            Configure binding
-            <ArrowUpRight className="size-3.5" />
-          </Link>
-        ))}
       {permitted &&
         !bindLater &&
         (moving ? (
@@ -193,12 +206,7 @@ export function SopsPanel({ model, set }: { model: Panel; set: FieldChange<Stack
   };
   return (
     <FormFieldAccessibilityContext.Provider value={undefined}>
-      <div
-        className={
-          inFiles
-            ? 'grid min-w-0 gap-2 border-b bg-muted/20 px-3 py-2 text-sm empty:hidden'
-            : 'grid min-w-0 gap-3 text-sm'
-        }>
+      <div className={inFiles ? 'grid min-w-0 gap-2 text-sm empty:hidden' : 'grid min-w-0 gap-3 text-sm'}>
         {!!selected.length && showSetup && <SopsSetup model={model} include={(id) => change(selected, id)} />}
         {!!selected.length && (
           <>

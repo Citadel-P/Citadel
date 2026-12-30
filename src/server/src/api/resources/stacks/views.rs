@@ -610,6 +610,9 @@ pub struct HostFilesView {
     pub settings_error: Option<String>,
     /// Inspect found a missing or empty project in an authorized writable directory.
     pub new_project: bool,
+    /// The linked project has a writable directory on the executor.
+    #[schema(required = false)]
+    pub can_add_files: bool,
     pub compose_path: Option<String>,
     pub project: String,
     pub projects: Vec<String>,

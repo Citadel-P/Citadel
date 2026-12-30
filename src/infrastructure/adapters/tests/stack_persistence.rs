@@ -3979,7 +3979,8 @@ async fn stack_applied_file_sources_survive_service_only_apply_and_detect_replac
 async fn host_apply_rollback_membership_and_offline_detach() {
     use citadel_stacks::{
         StackApplyOptions,
-        host::{HostFile, HostSelection, HostSnapshot},
+        files::FileKind,
+        host::{HostEdit, HostFile, HostSelection, HostSnapshot},
     };
     let (pool, store, actor, other) = concurrency_fixture().await;
     let platform = other.platform_id.unwrap();
@@ -4300,6 +4301,67 @@ async fn host_apply_rollback_membership_and_offline_detach() {
     assert!(matches!(&desired.spec,Some(StackSpec::Host{host,..}) if host.profiles==["preview"]));
     assert!(desired.has_pending_desired_changes);
     select(vec![]).await;
+    // The editor registry follows the linked project, never a release. Simulate
+    // two independent writes and an interrupted batch against the same version.
+    let add = async |stack: &citadel_stacks::Stack, path: &str, kind: FileKind, uncertain: bool| {
+        let edit = HostEdit {
+            path: path.into(),
+            kind: Some(kind),
+            revision: String::new(),
+            content: "private editor text".into(),
+        };
+        let mut disk = capture("A");
+        disk.save_originals.push(HostFile {
+            path: path.into(),
+            role: edit.editor_role().unwrap().into(),
+            required: false,
+            writable: true,
+            revision: String::new(),
+            content: None,
+        });
+        if uncertain {
+            disk.uncertain.push(path.into());
+        } else {
+            disk.saved.push(path.into());
+        }
+        store
+            .record_host_save(actor, stack, &disk, &[], &[edit], None)
+            .await
+    };
+    assert!(matches!(
+        add(&desired, "stale.env", FileKind::Environment, false)
+            .await
+            .unwrap(),
+        (_, Some(citadel_stacks::StackError::Conflict(_)))
+    ));
+    assert!(sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM activityevents WHERE resourceid=$1 AND eventtype='StackUpdated'
+            AND status='Warning' AND info::jsonb#>>'{NewStack,StackRelease,HostFileSave,LinkFailed}'='true'
+            AND info::text NOT LIKE '%stale.env%')"
+    ).bind(id).fetch_one(&pool).await.unwrap());
+    let linked = store.get_authorized(actor, true, id).await.unwrap();
+    let (env, config) = tokio::join!(
+        add(&linked, "api.env", FileKind::Environment, false),
+        add(&linked, "app.conf", FileKind::Config, false)
+    );
+    for saved in [env, config] {
+        let (version, warning) = saved.unwrap();
+        assert_eq!(version, linked.row_version);
+        assert!(warning.is_none());
+    }
+    add(&linked, "uncertain.env", FileKind::Environment, true)
+        .await
+        .unwrap();
+    let mut live = capture("A");
+    live.editor_files = [
+        ("api.env".to_owned(), "extra_env".to_owned()),
+        ("app.conf".to_owned(), "extra_config".to_owned()),
+    ]
+    .into();
+    assert_eq!(
+        store.host_reference(id, false).await.unwrap().unwrap(),
+        live
+    );
     let pending: citadel_stacks::StackUpdateState = serde_json::from_value(json!({
         "$type":"WebEditor", "recreateStackOnNewImageState":{"autoUpdateStates":[{
             "serviceName":"web","imageName":"web:latest","lastCheckedAt":chrono::Utc::now(),
@@ -4411,7 +4473,7 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         Err(citadel_stacks::StackError::Validation(_))
     ));
     let mut automatic = scheduled().await.unwrap();
-    assert!(matches!(&automatic.spec,StackSpec::Host{snapshot:Some(s),..} if *s==capture("A")));
+    assert!(matches!(&automatic.spec,StackSpec::Host{snapshot:Some(s),..} if *s==live));
     let status = StackRuntimeResult {
         status: StackReleaseStatus::Healthy,
         messages: vec![],
@@ -4430,6 +4492,7 @@ async fn host_apply_rollback_membership_and_offline_detach() {
         .complete_apply(actor, &automatic, &status, &[], None, None)
         .await
         .unwrap();
+    assert_eq!(store.host_reference(id, true).await.unwrap().unwrap(), live);
     let version = store
         .get_authorized(actor, true, id)
         .await

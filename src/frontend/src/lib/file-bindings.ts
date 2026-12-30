@@ -82,7 +82,7 @@ export function fileReferences(text: string, environment: boolean) {
 }
 
 export const bindingEditorClass =
-  'm-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
+  'm-0 md:mx-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
 
 export type BindingHighlight = {
   lineNumber: number;

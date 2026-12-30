@@ -15,9 +15,12 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
             .iter()
             .map(|edit| HostFile {
                 path: edit.path.clone(),
-                role: "compose".into(),
+                role: edit.editor_role().unwrap_or("compose").into(),
                 revision: edit.revision.clone(),
-                content: Some("# previous-secret-marker".into()),
+                content: edit
+                    .kind
+                    .is_none()
+                    .then(|| "# previous-secret-marker".into()),
                 required: true,
                 writable: true,
             })
@@ -32,6 +35,24 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
         saved.pop().into_iter().collect()
     } else {
         vec![]
+    };
+    let extras = match &request {
+        HostRequest::Read {
+            approved: Some(approved),
+            ..
+        } => approved
+            .iter()
+            .filter(|(_, r)| matches!(r.as_str(), "extra_env" | "extra_config"))
+            .map(|(path, role)| HostFile {
+                path: path.clone(),
+                role: role.clone(),
+                required: false,
+                writable: true,
+                revision: "saved".into(),
+                content: Some("private extra".into()),
+            })
+            .collect::<Vec<_>>(),
+        _ => vec![],
     };
     let (mut host, project, known) = match request {
         HostRequest::ValidateSops {
@@ -156,6 +177,7 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
     }
     Ok(HostSnapshot {
         selection: host,
+        can_add_files: true,
         saved,
         uncertain,
         save_originals,
@@ -171,7 +193,10 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
             content: Some(source),
             required: true,
             writable: false,
-        }],
+        }]
+        .into_iter()
+        .chain(extras)
+        .collect(),
         ..Default::default()
     })
 }
@@ -742,6 +767,11 @@ async fn delegated_creation(
     let editor = linked_editor().await;
     let save = json!({"action":"Save","stackId":id,"rowVersion":created["rowVersion"],"edits":[{"path":"compose.yaml","revision":"file-0","content":"services: {web: {image: nginx}}"}]});
     call(&editor, &path, save.clone(), StatusCode::FORBIDDEN).await;
+    let mut add = json!({"action":"Save","stackId":id,"rowVersion":created["rowVersion"],"edits":[
+        {"path":"dev.env","kind":"Environment","revision":"","content":"MODE=private"},
+        {"path":"app.json","kind":"Config","revision":"","content":"{}"}
+    ]});
+    call(&editor, &path, add.clone(), StatusCode::FORBIDDEN).await;
     let editor = linked_editor().await;
     grant(&editor).await;
     call(&editor, &path, inspect, StatusCode::FORBIDDEN).await;
@@ -895,6 +925,43 @@ async fn delegated_creation(
             .await
             .unwrap();
     assert_eq!(persisted, (version, "combined settings".into()));
+    add["rowVersion"] = json!(version);
+    let mut invalid = add.clone();
+    invalid["edits"][0]["path"] = json!("../outside.env");
+    call(&editor, &path, invalid, StatusCode::BAD_REQUEST).await;
+    let outcome = call(&editor, &path, add, StatusCode::OK).await;
+    assert_eq!(outcome["saved"], json!(["dev.env", "app.json"]));
+    let events = updates().await;
+    assert_eq!(events.len(), 6);
+    let (event, status, info) = &events[5];
+    assert_eq!(status, "Success");
+    assert!(!info.to_string().contains("MODE=private"));
+    assert!(!info.to_string().contains("dev.env"));
+    let diff = call(
+        &editor,
+        &url,
+        json!({"platformId":platform, "stackSource":"Host","activityId":event,"path":"app.json"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(diff[0]["role"], "environment");
+    assert!(diff[0]["content"].is_null());
+    assert_eq!(diff[1]["role"], "config");
+    assert_eq!(diff[1]["content"], "{}");
+    assert!(diff[1]["original"].is_null());
+    let reload = call(
+        &editor,
+        &path,
+        json!({"action":"Read","stackId":id,"path":"dev.env"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(reload["canAddFiles"], true);
+    assert_eq!(reload["files"][1]["path"], "app.json");
+    assert!(reload["files"][1]["content"].is_null());
+    assert_eq!(reload["files"][2]["path"], "dev.env");
+    assert_eq!(reload["files"][2]["content"], "private extra");
+    assert_eq!(reload["changedFiles"], json!([]));
     call(
         &editor,
         &path,

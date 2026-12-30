@@ -11,6 +11,7 @@ pub(super) async fn prepare_apply(
     claim: &mut StackOperationClaim,
     source: &mut StackApplySource,
     cancel: &CancellationToken,
+    sender: &mpsc::Sender<StackProgressItem>,
 ) -> Result<Option<(Uuid, SopsSource, i64)>, StackError> {
     let spec = &claim.spec;
     let Some(config) = spec.common().sops.as_ref() else {
@@ -54,6 +55,14 @@ pub(super) async fn prepare_apply(
         )
         .await?;
     }
+    // Count each verified input once, even when several services share it.
+    // The deployment stream must not reveal the names inside private files.
+    let _ = sender
+        .send(StackProgressItem::system(resolution_message::sops_summary(
+            plan.selected.len(),
+            plan.selected.iter().map(|file| file.keys.len()).sum(),
+        )))
+        .await;
     // Historical releases use the current authorized material. Verify that same
     // observed revision at dispatch, even if a newer identity can open old data.
     Ok(Some(verified))

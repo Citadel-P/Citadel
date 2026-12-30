@@ -27,6 +27,7 @@ const requiredFiles = [
   'out/guides/infisical/index.html',
   'out/guides/doppler/index.html',
   'out/guides/vault/index.html',
+  'out/guides/sops/index.html',
   'out/overview/licensing/index.html',
   'out/overview/community-commitment/index.html',
   'out/operations/control-plane-recovery/index.html',
@@ -162,6 +163,9 @@ for (const route of canonicalRoutes) {
   }
   if (route === '/guides/vault') {
     checkScreenshots('vault', ['login', 'binding', 'version']);
+  }
+  if (route === '/guides/sops') {
+    checkScreenshots('sops', ['install', 'login', 'upload', 'binding', 'compose']);
   }
   if (route === '/operations/upgrade-and-rollback') {
     checkScreenshots('upgrade', ['available', 'core', 'progress', 'recovery', 'agents', 'schedule']);

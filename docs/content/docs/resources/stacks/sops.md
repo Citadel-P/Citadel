@@ -8,13 +8,22 @@ multiple protected files and one [age credential](/resources/credentials#import-
 The credential can contain several native age identities. You can keep
 ordinary dotenv files and Stack Bindings alongside encrypted files.
 
+For a step-by-step example, [deploy a SOPS file with the Web Editor](/guides/sops)
+and verify a rotation in a running container.
+
 ## Select the source
 
 - **Host files** on a Linux Standalone Platform — load the project as usual.
   Leave **Project environment** on **Default .env** for an encrypted `.env`,
   or choose **Selected files** and list the project files in order. A read-only
   project is sufficient. In bulk import, select **Set up SOPS** for a project
-  that needs setup and continue in Add Stack.
+  that needs setup and continue in Add Stack. On a writable linked Stack,
+  use **Files → Add file → Upload files** to add a new encrypted dotenv file.
+  Reference it in the project environment or a service's `env_file` and save.
+  If this is the first encrypted input, go straight to **Bindings**. Citadel
+  checks the files on disk when you choose **Encrypted environment file (SOPS)**.
+  You don't need to upload the file again or save the Stack a second time.
+  To replace an existing encrypted file, update it on the host.
 - **Git** — select the repository, branch and Compose paths. List the project
   files in **Compose Env Files**, relative to the repository root.
   Include protected paths in any custom watch rules.
@@ -39,9 +48,11 @@ and enter its path.
 
 ## Connect and verify
 
-1. Check that **Files** shows **SOPS · Encrypted**. Create or save the Stack.
-   Citadel checks file paths and usage without opening a key. The Stack shows
-   **SOPS credential required**. Deployment and drift repair wait for a binding.
+1. Check the setup message in **Files**. Encrypted file tabs have a
+   **SOPS** badge. Create or save the Stack.
+   Citadel checks file paths and usage without opening a key. A saved SOPS
+   selection without a binding shows **SOPS credential required**. Deployment
+   and drift repair wait for a binding.
 2. Open **Bindings → Add Binding → Encrypted environment file (SOPS)**.
    Review the file names and which services use them.
 3. Choose an age credential, or select **Import age key** in the credential
@@ -52,6 +63,12 @@ and enter its path.
    names and destinations. Decrypted values stay hidden.
 5. Deploy the Stack when ready. Each encrypted file supplies all of its
    variables, so you only need one binding for the Stack.
+
+Deployment logs show how many files SOPS decrypted and how many entries
+they contain. A file shared by multiple services counts once. The Compose
+interpolation summary counts direct bindings separately. Its project file
+count includes any SOPS files used for interpolation. A service-only
+`env_file` contributes to the SOPS count alone.
 
 If the Stack has no saved encrypted files, select **Go to Config** to add
 one. If the Stack already has a binding, the same menu opens it for editing
@@ -86,7 +103,8 @@ hover over it to see the other files.
 
 In the Web Editor and Host Compose editors, approved project references such
 as `${DB_PASSWORD:?required}` use the same highlighting as other secrets.
-**Variable references** shows the SOPS file that supplies each key. Opening
+Expand **Variable references** to see which SOPS file supplies each verified
+key. **Checked on deploy** means Citadel hasn't confirmed the source yet. Opening
 Config doesn't decrypt the file. While you edit Host YAML, highlighting
 uses the last approved references for that disk revision, including names
 in nested defaults such as `${MODE:-${DEFAULT_MODE}}`. Keys used only by a service's `env_file`

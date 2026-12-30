@@ -42,14 +42,15 @@ it('uses only verified project keys from SOPS and ignores encrypted metadata and
   };
   const text = '${TAG} ${PUBLIC} ${sops_mac} ${SERVICE}';
   expect(composeVariables(text, [project], []).sources.every((s) => s.status === 'deferred')).toBe(true);
-  const { sources, highlights } = composeVariables(
+  const { sources, highlights, items } = composeVariables(
     text,
     [
       { ...project, sopsNames: ['TAG', 'PUBLIC'] },
       { path: 'api.env', project: false, sopsNames: ['SERVICE'] },
     ],
-    [],
+    ['BINDING', 'OTHER'],
   );
+  expect(items).toEqual(['BINDING', 'OTHER', 'TAG', 'PUBLIC']);
   expect(sources.map((s) => s.status)).toEqual(['resolved', 'resolved', 'missing', 'missing']);
   expect(highlights).toHaveLength(2);
   expect(highlights.every((h) => h.sops)).toBe(true);

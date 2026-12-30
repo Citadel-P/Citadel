@@ -4559,6 +4559,11 @@ export interface HistoryPlatformStatSnapshot {
 
 export interface HostFileEdit {
   content: string;
+  /**
+   * For new files, send Environment or Config with an empty revision.
+   * Omit for replacements, which require the current file revision.
+   */
+  kind?: string | null;
   path: string;
   revision: string;
 }
@@ -4591,6 +4596,8 @@ export interface HostFilesRequest {
 }
 
 export interface HostFilesView {
+  /** The linked project has a writable directory on the executor. */
+  canAddFiles?: boolean;
   changedFiles: string[];
   composePath?: string | null;
   containers: string[];

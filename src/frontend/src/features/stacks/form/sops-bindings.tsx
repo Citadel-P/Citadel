@@ -85,11 +85,6 @@ export function StackBindingsTab({ resource: stack }: { resource: StackView }) {
   // Fence the dialog to one actor and revision without resetting ordinary binding drafts.
   const key = [actor, stack.id, stack.rowVersion].join('/');
   const mode = dialog?.key === key ? dialog.mode : undefined;
-  const setupHint = !spec
-    ? 'Open Config to check this Stack’s encrypted environment files.'
-    : mode === 'add' && !config?.files.length
-      ? `${setupInstructions[spec.$type]} Save the Stack, then return to Bindings to connect an age credential.`
-      : undefined;
   const open = (mode: Mode) => setDialog({ key, mode });
   const close = () => setDialog(undefined);
   const encryptedFile: EncryptedFileBinding | undefined = credentialId
@@ -154,25 +149,37 @@ export function StackBindingsTab({ resource: stack }: { resource: StackView }) {
           <DialogContent>
             <DialogHeader>
               <DialogTitle icon={FileLock2}>{dialogs[mode].title}</DialogTitle>
-              <DialogDescription>{setupHint ?? dialogs[mode].description}</DialogDescription>
             </DialogHeader>
-            {!spec || setupHint ? (
-              <DialogFooter>
-                <Button type="button" size="sm" variant="outline" onClick={close}>
-                  Cancel
-                </Button>
-                <Button asChild size="sm">
-                  <Link to="#config" onClick={close}>
-                    Go to Config
-                  </Link>
-                </Button>
-              </DialogFooter>
+            {!spec || (mode === 'add' && spec.$type !== 'Host' && !config?.files.length) ? (
+              <SetupInstructions source={spec?.$type} onClose={close} />
             ) : (
               <SavedBinding key={key} stack={stack} spec={spec} platformId={platformId} mode={mode} onClose={close} />
             )}
           </DialogContent>
         </Dialog>
       )}
+    </>
+  );
+}
+
+function SetupInstructions({ source, onClose }: { source?: StackSpec['$type']; onClose: () => void }) {
+  return (
+    <>
+      <DialogDescription>
+        {source
+          ? `${setupInstructions[source]} Save the Stack, then return to Bindings to connect an age credential.`
+          : 'Open Config to check this Stack’s encrypted environment files.'}
+      </DialogDescription>
+      <DialogFooter>
+        <Button type="button" size="sm" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button asChild size="sm">
+          <Link to="#config" onClick={onClose}>
+            Go to Config
+          </Link>
+        </Button>
+      </DialogFooter>
     </>
   );
 }
@@ -293,17 +300,20 @@ function BindingEditor({
   };
   if (error)
     return (
-      <div role="alert" className="flex items-center gap-2 text-destructive">
+      <DialogDescription role="alert" className="flex items-center gap-2 text-destructive">
         {error}
         <Button type="button" variant="outline" size="sm" onClick={() => retry((n) => n + 1)}>
           Retry
         </Button>
-      </div>
+      </DialogDescription>
     );
-  if (spec.$type === 'Host' && !host) return <span role="status">Checking host files…</span>;
+  if (spec.$type === 'Host' && !host) return <DialogDescription role="status">Checking host files…</DialogDescription>;
+  if (mode === 'add' && !sops.panel.review.selected.length)
+    return <SetupInstructions source={spec.$type} onClose={onClose} />;
   const testOnly = mode === 'test' && !changed;
   return (
     <>
+      <DialogDescription>{dialogs[mode].description}</DialogDescription>
       {removing ? (
         <ul className="grid gap-1 font-mono text-xs break-all">
           {spec.sops?.files.map(({ path }) => (

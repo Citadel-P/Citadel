@@ -3,7 +3,10 @@
 use super::*;
 use citadel_stacks::host::HostSnapshot;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
+
+type EditorFiles = sqlx::types::Json<BTreeMap<String, String>>;
 
 fn unavailable() -> StackError {
     StackError::Conflict(
@@ -219,11 +222,14 @@ pub(super) async fn reference(
     applied_only: bool,
 ) -> Result<Option<HostSnapshot>, StackError> {
     let mut tx = repo.pool.begin().await.map_err(storage)?;
-    let revision:Option<String>=sqlx::query_scalar("SELECT COALESCE(s.lastappliedspec->>'Revision',CASE WHEN NOT $2 THEN h.initialrevision END)
+    let (revision, files): (Option<String>, EditorFiles) = sqlx::query_as(
+        "SELECT COALESCE(s.lastappliedspec->>'Revision',CASE WHEN NOT $2 THEN h.initialrevision END), h.editorfiles
         FROM stacks s JOIN stackhostsources h ON h.stackid=s.id WHERE s.id=$1 FOR SHARE OF s")
         .bind(id).bind(applied_only).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
     let result = if let Some(revision) = revision {
-        Some(read(&mut tx, repo.protector.as_deref(), id, &revision).await?)
+        let mut reference = read(&mut tx, repo.protector.as_deref(), id, &revision).await?;
+        reference.editor_files = files.0;
+        Some(reference)
     } else {
         None
     };
@@ -251,14 +257,14 @@ pub(super) async fn record_save(
     changed: &[String],
     edits: &[citadel_stacks::host::HostEdit],
     settings: Option<&citadel_stacks::host::HostSettingsUpdate>,
-) -> Result<Option<StackError>, StackError> {
+) -> Result<(i64, Option<StackError>), StackError> {
     let platform = stack.platform_id.ok_or(StackError::NotFound)?;
     let saved = disk.saved.len();
     let uncertain = disk.uncertain.len();
     let complete = saved == edits.len()
         && uncertain == 0
         && edits.iter().all(|edit| disk.saved.contains(&edit.path));
-    let mut settings_error = None;
+    let mut warning = None;
     let mut version = stack.row_version;
     let staged = if let Some(settings) = settings {
         if complete {
@@ -280,12 +286,12 @@ pub(super) async fn record_save(
                 Err(error) => {
                     // The uncommitted settings transaction rolled back. The
                     // executor already wrote the files, so retain that result.
-                    settings_error = Some(error);
+                    warning = Some(error);
                     None
                 }
             }
         } else {
-            settings_error = Some(StackError::Conflict(
+            warning = Some(StackError::Conflict(
                 "Check the host file results before retrying.".into(),
             ));
             None
@@ -317,6 +323,42 @@ pub(super) async fn record_save(
         }
     };
     update.changes = citadel_stacks::host::saved_files(disk, edits);
+    // Only confirmed creations grant access. A file may be saved before its
+    // Compose reference, or survive a failed settings edit in the same request.
+    let additions: BTreeMap<_, _> = edits
+        .iter()
+        .filter(|edit| {
+            edit.revision.is_empty() && update.changes.iter().any(|file| file.path == edit.path)
+        })
+        .filter_map(|edit| Some((&edit.path, edit.editor_role()?)))
+        .collect();
+    let mut tracked = true;
+    if !additions.is_empty() {
+        let spec = stack
+            .spec
+            .as_ref()
+            .ok_or_else(unavailable)?
+            .to_storage_value()?;
+        // Merge on the locked row so concurrent saves keep each other's paths.
+        // An unrelated settings edit can win; never attach to a changed selection.
+        let result = sqlx::query(
+            "WITH current AS (
+                SELECT s.id FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid
+                WHERE s.id=$1 AND r.platformid=$2 AND r.spec->'Host'=$3 FOR SHARE OF s
+             )
+             UPDATE stackhostsources h SET editorfiles=$4::jsonb || h.editorfiles
+             FROM current WHERE h.stackid=current.id
+               AND (SELECT count(*) FROM jsonb_object_keys(h.editorfiles || $4)) <= 64",
+        )
+        .bind(stack.id)
+        .bind(platform)
+        .bind(&spec["Host"])
+        .bind(sqlx::types::Json(additions))
+        .execute(&mut *update.tx)
+        .await
+        .map_err(storage)?;
+        tracked = result.rows_affected() == 1;
+    }
     let release = update
         .new_stack
         .stack_release
@@ -326,8 +368,14 @@ pub(super) async fn record_save(
         "HasDiff": !update.changes.is_empty(), "Saved": saved, "Uncertain": uncertain,
         "Unsaved": edits.len().saturating_sub(saved + uncertain)
     });
-    if settings_error.is_some() {
+    if warning.is_some() {
         release["HostFileSave"]["SettingsFailed"] = json!(true);
+    }
+    if !tracked {
+        release["HostFileSave"]["LinkFailed"] = json!(true);
+        warning = Some(StackError::Conflict(
+            "The new files could not be linked. Check the project and its file limit before retrying.".into(),
+        ));
     }
     record(
         &mut *update.tx,
@@ -337,13 +385,13 @@ pub(super) async fn record_save(
         changed,
     )
     .await?;
-    let status = if complete && settings_error.is_none() {
+    let status = if complete && warning.is_none() {
         ActivityStatus::Success
     } else {
         ActivityStatus::Warning
     };
     update.commit(repo, actor, status).await?;
-    Ok(settings_error)
+    Ok((version, warning))
 }
 
 pub(super) async fn record(
@@ -569,8 +617,8 @@ pub(super) async fn prepare(
     let id: Uuid = row.try_get("id").map_err(storage)?;
     let platform: Uuid = row.try_get("platformid").map_err(storage)?;
     let baseline: Option<Value> = row.try_get("lastappliedspec").map_err(storage)?;
-    let (initial,clean,unowned):(String,bool,bool)=sqlx::query_as(
-        "SELECT h.initialrevision,h.problem IS NULL AND cardinality(h.changedfiles)=0,
+    let (initial,files,clean,unowned):(String,EditorFiles,bool,bool)=sqlx::query_as(
+        "SELECT h.initialrevision,h.editorfiles,h.problem IS NULL AND cardinality(h.changedfiles)=0,
             EXISTS(SELECT FROM containers c WHERE c.platformid=$2 AND c.stack=h.project
               AND (c.stackid IS DISTINCT FROM h.stackid OR c.deploymentid IS NOT NULL OR c.issystem
               OR c.isswarmtask OR c.controlstate='Processing' OR c.projectionstalesince IS NOT NULL))
@@ -606,12 +654,15 @@ pub(super) async fn prepare(
             .map_or(initial, str::to_owned);
     }
     *applied = false;
-    let selected = read(tx, key, id, revision).await?;
+    let mut selected = read(tx, key, id, revision).await?;
     if selected.target != host.target
         || Some(&selected.project) != common.project_name.as_ref()
         || ((rollback || automatic) && selected.selection != *host)
     {
         return Err(unavailable());
+    }
+    if !rollback {
+        selected.editor_files = files.0;
     }
     *snapshot = Some(selected);
     Ok(())

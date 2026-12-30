@@ -360,6 +360,10 @@ pub struct HostFilesRequest {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostFileEdit {
+    /// For new files, send Environment or Config with an empty revision.
+    /// Omit for replacements, which require the current file revision.
+    #[schema(value_type=Option<String>)]
+    pub kind: Option<citadel_stacks::files::FileKind>,
     pub path: String,
     pub revision: String,
     pub content: String,

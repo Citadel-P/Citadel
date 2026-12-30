@@ -85,6 +85,8 @@ pub trait StackRepository: Send + Sync {
     ) -> BoxFuture<'_, Result<Vec<Uuid>, StackError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// Return the committed Stack version and any warning after the file writes.
+    /// A link warning can occur even when the settings update succeeded.
     fn record_host_save<'a>(
         &'a self,
         _actor: ActorId,
@@ -93,7 +95,7 @@ pub trait StackRepository: Send + Sync {
         _changed: &'a [String],
         _edits: &'a [crate::host::HostEdit],
         _settings: Option<&'a crate::host::HostSettingsUpdate>,
-    ) -> BoxFuture<'a, Result<Option<StackError>, StackError>> {
+    ) -> BoxFuture<'a, Result<(i64, Option<StackError>), StackError>> {
         Box::pin(async { Err(StackError::NotFound) })
     }
     fn record_host_check(

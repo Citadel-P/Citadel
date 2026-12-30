@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import type { HostFileEdit } from './file-draft';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import type { HostFilesRequest, LookupResourceInfo, StackCapabilities, StackView } from '@/api/generated/api.types';
@@ -22,11 +24,17 @@ const monacoEditor = vi.hoisted(() => ({
 vi.mock('@/lib/monaco', () => ({
   MonacoEditor: ({
     value,
+    modelPath,
+    completionItems,
+    diagnostics,
     readOnly,
     onValueChange,
     onEditor,
   }: {
     value: string;
+    modelPath: string;
+    completionItems?: string[];
+    diagnostics?: { message: string }[];
     readOnly: boolean;
     onValueChange: (v: string) => void;
     onEditor: (editor: typeof monacoEditor) => void;
@@ -36,6 +44,9 @@ vi.mock('@/lib/monaco', () => ({
         if (node) onEditor(monacoEditor);
       }}
       aria-label="File text"
+      data-model-path={modelPath}
+      data-completions={completionItems?.join(',')}
+      data-diagnostics={diagnostics?.map((d) => d.message).join(',')}
       value={value}
       readOnly={readOnly}
       onChange={(e) => onValueChange(e.target.value)}
@@ -84,6 +95,7 @@ function host() {
     status: 200,
     saveStatus: 200,
     newInput: false,
+    canAddFiles: false,
     saved: ['compose.yaml'],
     uncertain: [] as string[],
     changes: [] as string[],
@@ -98,9 +110,10 @@ function host() {
       const status = body.action === 'Save' ? state.saveStatus : state.status;
       if (status !== 200) return HttpResponse.json({ status, detail: 'File changed' }, { status });
       return HttpResponse.json({
+        canAddFiles: state.canAddFiles,
         files: files.map(({ content, ...f }) => ({
           ...f,
-          ...(body.path === f.path ? { content, original: 'private original' } : {}),
+          ...(f.present && body.path === f.path ? { content, original: 'private original' } : {}),
         })),
         project: 'photos',
         services: ['web'],
@@ -129,6 +142,7 @@ function EditorForm({
   pendingProtection?: boolean;
 }) {
   const controller = useHostEditor();
+  const [drafts, setDrafts] = useState(new Map<string, HostFileEdit>());
   return (
     <>
       <FormShell
@@ -139,10 +153,13 @@ function EditorForm({
         setUpdate={() => {}}
         pendingChanges={controller.pendingChanges}
         saveDisabled={controller.saveDisabled}
-        onSave={() => controller.save()}
+        onSave={async () => {
+          await controller.save();
+          setDrafts(new Map());
+        }}
         onReset={() => {
-          if (!window.confirm('Discard changes?')) return false;
           controller.reset();
+          setDrafts(new Map());
         }}
         renderPreview={(settings) => (
           <HostDraftPreview controller={controller} platformId="p" stackId="s" settings={settings} />
@@ -156,6 +173,8 @@ function EditorForm({
                 render: () => (
                   <HostEditor
                     controller={controller}
+                    drafts={drafts}
+                    onDraftsChange={setDrafts}
                     firstPath="compose.yaml"
                     request={{ stackId: 's' }}
                     platformId="p"
@@ -195,6 +214,200 @@ it('splits absolute paths, keeping nested overrides in explicit project director
   ).toMatchObject({ directory: '/opt/stacks/photos', composePaths: ['config/base.yaml', 'prod.yaml'] });
 });
 
+it('shows the active filename once and keeps editor actions available across tabs', async () => {
+  host();
+  const { user } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  expect(screen.getByText('compose.yaml')).toBeVisible();
+  const model = () => screen.getByLabelText('File text').getAttribute('data-model-path');
+  expect(model()).toMatch(/^file:\/\/\/citadel-[^/]+\/compose\.yaml$/);
+  expect(button('Download file')).toBeEnabled();
+  await user.click(button('Expand editor'));
+  await user.click(button('Collapse editor'));
+  await user.click(button('app.conf'));
+  await screen.findByDisplayValue('app config');
+  expect(screen.getByText('app.conf')).toBeVisible();
+  expect(model()).toMatch(/\/input$/);
+  await user.hover(screen.getByText('Read-only'));
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('This configuration file is read-only on the host.');
+  expect(button('Download file')).toBeEnabled();
+});
+
+function upload(name: string, text: string) {
+  const file = new File([text], name);
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer });
+  return file;
+}
+
+function writableHost() {
+  const result = host();
+  result.state.canAddFiles = true;
+  result.files.splice(2, 1);
+  Object.assign(result.files[1], { revision: '', present: false, required: false, writable: false });
+  return result;
+}
+
+it('explains why files cannot be added to a read-only project', async () => {
+  host();
+  const { user, container } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  const add = button('Add file menu');
+  expect(add).toBeDisabled();
+  await user.hover(add.parentElement!);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('writable project directory');
+  expect(container.querySelector('input[type=file]')).toBeNull();
+});
+
+it('creates an absent .env and a configuration file through shared preview and save', async () => {
+  const { state, calls } = writableHost();
+  const { user, queryClient } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  await user.click(button('.env'));
+  await user.click(await screen.findByRole('button', { name: 'Create file' }));
+  expect(editor()).toHaveValue('');
+  edit('TAG=private-draft');
+  await waitFor(() => expect(button('Add file menu')).toBeEnabled());
+  await user.click(button('Add file menu'));
+  await user.click(screen.getByRole('menuitem', { name: /Configuration file/ }));
+  const field = screen.getByLabelText('Relative file path');
+  fireEvent.change(field, { target: { value: 'app.conf' } });
+  await user.click(button('Create file'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unique path');
+  fireEvent.change(field, { target: { value: 'config/site.conf' } });
+  await user.click(button('Create file'));
+  edit('port=8080');
+  await user.click(button('Preview Changes'));
+  expect(await screen.findByTestId('changes')).toHaveAccessibleName('Added file');
+  expect(screen.getByTestId('changes')).toHaveTextContent('→ port=8080');
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '.env' }));
+  expect(screen.getByTestId('changes')).toHaveTextContent('→ TAG=private-draft');
+  await user.keyboard('{Escape}');
+  expect(calls.some((call) => call.action === 'Save')).toBe(false);
+  state.saved = ['.env', 'config/site.conf'];
+  await user.click(button('Save Changes'));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === 'Save')).toEqual([
+      {
+        action: 'Save',
+        stackId: 's',
+        rowVersion: 3,
+        edits: [
+          { path: '.env', kind: 'Environment', content: 'TAG=private-draft', revision: '' },
+          { path: 'config/site.conf', kind: 'Config', content: 'port=8080', revision: '' },
+        ],
+      },
+    ]),
+  );
+  expect(
+    JSON.stringify([
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.state.data),
+      queryClient.getMutationCache().getAll(),
+      localStorage,
+      sessionStorage,
+    ]),
+  ).not.toContain('private-draft');
+});
+
+it('targets a protected upload at the optional .env path and allows reset without writing', async () => {
+  const { calls } = writableHost();
+  const { user, container } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  await user.click(button('.env'));
+  await user.click(await screen.findByRole('button', { name: 'Upload file' }));
+  const encrypted = 'TOKEN=ENC[AES256_GCM,data:... ]';
+  await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, upload('other.enc.env', encrypted));
+  expect(await screen.findByDisplayValue(encrypted)).toHaveAttribute('readonly');
+  expect(within(button('.env')).getByText('SOPS')).toBeVisible();
+  expect(screen.queryByText('other.enc.env')).toBeNull();
+  await waitFor(() => expect(button('Save Changes')).toBeEnabled());
+  await user.click(button('Reset'));
+  expect(await screen.findByText('Optional file absent')).toBeVisible();
+  expect(calls.every((call) => call.action === 'Read')).toBe(true);
+});
+
+it('uploads multiple files, blocks a conflicting creation and preserves new drafts', async () => {
+  const { files, calls } = writableHost();
+  const { user, container, rerender } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  await user.click(button('Add file menu'));
+  await user.click(screen.getByRole('menuitem', { name: 'Upload files' }));
+  await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, [
+    upload('app.env', 'A=value'),
+    upload('new.conf', 'port=80'),
+  ]);
+  expect(await screen.findByDisplayValue('A=value')).not.toHaveAttribute('readonly');
+  await user.click(button('new.conf'));
+  expect(editor()).toHaveValue('port=80');
+  files.push({ ...files[0], role: 'extra_config', path: 'new.conf', content: 'on disk' });
+  rerender(page(1));
+  expect(await screen.findByText(/Changed on disk.*new.conf/)).toBeVisible();
+  expect(editor()).toHaveValue('port=80');
+  expect(button('Save Changes')).toBeDisabled();
+  await user.click(button('Discard new file'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('new.conf');
+  await user.keyboard('{Escape}');
+  expect(editor()).toHaveValue('port=80');
+  await user.click(button('Discard new file'));
+  await user.click(button('Discard file'));
+  expect(editor()).toHaveValue('A=value');
+  await waitFor(() => expect(button('Save Changes')).toBeEnabled());
+  expect(calls.every((call) => call.action === 'Read')).toBe(true);
+});
+
+it('uses the pending Compose references for uploads with ambiguous filenames', async () => {
+  const { calls, state } = writableHost();
+  const { user, container } = renderCitadel(page());
+  await screen.findByDisplayValue(documents[0].content);
+  edit(
+    'services: { web: { image: nginx, env_file: settings, configs: [app] } }\nconfigs: { app: { file: app.env.template } }',
+  );
+  await user.click(button('Add file menu'));
+  await user.click(screen.getByRole('menuitem', { name: 'Upload files' }));
+  await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, [
+    upload('settings', 'MODE=demo'),
+    upload('app.env.template', 'port=80'),
+  ]);
+  await screen.findByDisplayValue('MODE=demo');
+  state.saved = ['settings', 'app.env.template', 'compose.yaml'];
+  await waitFor(() => expect(button('Save Changes')).toBeEnabled());
+  await user.click(button('Save Changes'));
+  await waitFor(() =>
+    expect(calls.find((c) => c.action === 'Save')?.edits).toEqual([
+      expect.objectContaining({ path: 'compose.yaml' }),
+      expect.objectContaining({ path: 'settings', kind: 'Environment' }),
+      expect.objectContaining({ path: 'app.env.template', kind: 'Config' }),
+    ]),
+  );
+});
+
+it.each(['configs', 'extra_config', 'extra_env'])(
+  'saves a writable %s with the selected revision after switching tabs',
+  async (role) => {
+    const { files, state, calls } = writableHost();
+    const config = files.find((f) => f.role === 'configs')!;
+    config.role = role;
+    config.writable = true;
+    const { user } = renderCitadel(page());
+    await screen.findByDisplayValue(documents[0].content);
+    await user.click(button(config.path));
+    await screen.findByDisplayValue(config.content);
+    edit('updated');
+    config.revision = 'present';
+    await user.click(button('compose.yaml'));
+    await screen.findByDisplayValue(documents[0].content);
+    state.saved = [config.path];
+    await user.click(button('Save Changes'));
+    await waitFor(() =>
+      expect(calls.find((c) => c.action === 'Save')?.edits).toEqual([
+        { path: config.path, revision: 'initial', content: 'updated' },
+      ]),
+    );
+  },
+);
+
 it('keeps a protected dotenv read-only when another role and the host directory allow writes', async () => {
   const { files } = host();
   const ciphertext = 'KEY=ENC[...]\nsops_mac=ENC[...]';
@@ -203,7 +416,8 @@ it('keeps a protected dotenv read-only when another role and the host directory 
   const { user } = renderCitadel(page());
   await screen.findByDisplayValue(documents[0].content);
   await user.click(button('.env'));
-  await screen.findByText('SOPS · Read-only');
+  expect(within(button('.env')).getByText('SOPS')).toBeVisible();
+  expect(screen.getByText('Read-only')).toBeVisible();
   expect(editor()).toHaveValue(ciphertext);
   expect(editor()).toHaveAttribute('readonly');
   edit('KEY=changed');
@@ -229,6 +443,18 @@ it('waits for SOPS settings to be saved or reset before accepting host file edit
   expect(editor()).not.toHaveAttribute('readonly');
 });
 
+it('passes shared variable diagnostics to Monaco only for Compose files', async () => {
+  const { files } = host();
+  files[0].content = 'services: { web: { image: "app:${invalid name}" } }';
+  const { user } = renderCitadel(page());
+  await screen.findByDisplayValue(files[0].content);
+  expect(editor()).toHaveAttribute('data-diagnostics', 'Unsupported Compose variable expression.');
+  await user.click(button('.env'));
+  await screen.findByDisplayValue(documents[1].content);
+  expect(editor()).not.toHaveAttribute('data-diagnostics');
+  expect(editor()).not.toHaveAttribute('data-completions');
+});
+
 it('highlights the bound name inside a Compose default and clears it when the binding disappears', async () => {
   const { files, calls } = host();
   const line = '  APP_MODE: ${APP_MODE:-development}';
@@ -238,6 +464,7 @@ it('highlights the bound name inside a Compose default and clears it when the bi
   const { rerender } = renderCitadel(page());
   await screen.findByDisplayValue(line.trim());
   rerender(page(0, [{ id: 'v', name: binding.name, binding }]));
+  expect(editor()).toHaveAttribute('data-completions', 'APP_MODE');
   const startColumn = line.lastIndexOf(binding.name) + 1;
   expect(monacoEditor.createDecorationsCollection).toHaveBeenCalledWith([
     {
@@ -256,7 +483,7 @@ it('highlights a SOPS reference without opening the encrypted Host file', async 
   const { files, calls } = host();
   const line = '  DB: ${DB_PASS:?required}';
   files[0].content = line;
-  const { rerender } = renderCitadel(<EditorForm version={0} sopsNames={new Map([['.env', ['DB_PASS']]])} />);
+  const { user, rerender } = renderCitadel(<EditorForm version={0} sopsNames={new Map([['.env', ['DB_PASS']]])} />);
   await screen.findByDisplayValue(line.trim());
   const startColumn = line.indexOf('DB_PASS') + 1;
   expect(monacoEditor.createDecorationsCollection).toHaveBeenCalledWith([
@@ -265,7 +492,11 @@ it('highlights a SOPS reference without opening the encrypted Host file', async 
       options: { inlineClassName: 'file-secret', hoverMessage: { value: expect.stringContaining('SOPS secret') } },
     },
   ]);
-  expect(screen.getByText('SOPS · .env')).toBeVisible();
+  const summary = screen.getByText('Variable references');
+  await user.click(summary);
+  const references = within(summary.closest('details')!);
+  expect(references.getByText('SOPS')).toBeVisible();
+  expect(references.getByText('.env')).toBeVisible();
   const collection = monacoEditor.createDecorationsCollection.mock.results.at(-1)!.value;
   rerender(page());
   expect(collection.clear).toHaveBeenCalled();
@@ -324,13 +555,9 @@ it('refreshes clean files, saves only dirty inputs with their own revisions and 
   await user.click(button('Preview Changes'));
   expect(await screen.findByTestId('changes')).toHaveTextContent(/changed again.*draft/);
   await user.keyboard('{Escape}');
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  await user.click(button('Reset'));
-  expect(button('Deploy')).toBeDisabled();
   await user.click(button('Reset'));
   expect(await screen.findByDisplayValue(files[0].content)).toBeInTheDocument();
   expect(button('Deploy')).toBeEnabled();
-  confirm.mockRestore();
 });
 
 it('does not reopen the old file for editing when the read after a save fails', async () => {
@@ -578,7 +805,7 @@ it.each([
   },
 );
 
-it('keeps unsaved Host drafts and the deployment guard active when a tab change is cancelled', async () => {
+it('guards deployment while editing and allows tab navigation without a separate Host dialog', async () => {
   host();
   const tabs = [
     { label: 'Config', Content: () => page() },
@@ -597,12 +824,9 @@ it('keeps unsaved Host drafts and the deployment guard active when a tab change 
   ]);
   await screen.findByDisplayValue(documents[0].content);
   edit('services: {} # unsaved');
-  await user.click(screen.getByRole('tab', { name: 'Services' }));
-  await user.click(await screen.findByRole('button', { name: 'Keep editing' }));
-  expect(editor()).toHaveValue('services: {} # unsaved');
   expect(button('Deploy')).toBeDisabled();
   await user.click(screen.getByRole('tab', { name: 'Services' }));
-  await user.click(await screen.findByRole('button', { name: 'Discard' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(await screen.findByText('Services panel')).toBeInTheDocument();
 });
 

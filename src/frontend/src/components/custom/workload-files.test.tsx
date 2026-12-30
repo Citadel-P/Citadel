@@ -97,9 +97,10 @@ it('shows missing Compose inputs, keeps file controls contextual and leaves revi
   expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
 });
 
-it('attributes SOPS secrets in Web Editor even when the private file has never been opened', () => {
+it('attributes SOPS secrets in Web Editor even when the private file has never been opened', async () => {
   const project = { ...env, path: 'demo.enc.env' };
-  const compose = 'services:\n  web:\n    environment:\n      MODE: ${APP_MODE:-development}';
+  const compose =
+    'services:\n  web:\n    environment:\n      MODE: ${APP_MODE:-development}\n      MESSAGE: ${APP_MESSAGE}';
   const form = (names?: Map<string, string[]>) => (
     <StackFiles
       git={false}
@@ -115,11 +116,18 @@ it('attributes SOPS secrets in Web Editor even when the private file has never b
       <MonacoEditor value={compose} language="yaml" onValueChange={vi.fn()} />
     </StackFiles>
   );
-  const { rerender } = renderCitadel(form());
+  const { user, rerender } = renderCitadel(form());
+  expect(within(button(project.path)).getByText('SOPS')).toBeVisible();
+  const summary = screen.getByText('Variable references');
+  expect(summary).toHaveTextContent('2');
   expect(screen.getByText('Checked on deploy')).toBeVisible();
-  rerender(form(new Map([[project.path, ['APP_MODE']]])));
-  expect(screen.getByText('Secret')).toHaveClass(categoryColors.amber.chip);
-  expect(screen.getByText('SOPS · demo.enc.env')).toBeVisible();
+  expect(screen.getByText('APP_MODE')).not.toBeVisible();
+  rerender(form(new Map([[project.path, ['APP_MODE', 'APP_MESSAGE']]])));
+  await user.click(summary);
+  const references = within(summary.closest('details')!);
+  expect(references.getAllByText('SOPS')).toHaveLength(2);
+  expect(references.getAllByText('SOPS')[0]).toHaveClass(categoryColors.amber.chip);
+  expect(references.getAllByText(project.path)[0]).toBeVisible();
   expect(screen.queryByText('Checked on deploy')).toBeNull();
   expect(screen.getByLabelText('yaml')).toHaveValue(compose);
 });
@@ -146,6 +154,7 @@ it('shares reference counts, sources and line navigation without offering manual
   expect(screen.queryByText('Stack')).toBeNull();
   expect(screen.getByText('Variable')).toHaveClass(categoryColors.emerald.chip);
   expect(screen.getByText('Secret')).toHaveClass(categoryColors.amber.chip);
+  await user.click(screen.getByText('Variable references'));
   expect(screen.getByText('3 references')).toBeVisible();
   expect(screen.getAllByText('.env')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: /Link variable|Link secret|Link all|Unlink/ })).toBeNull();
@@ -555,7 +564,7 @@ it('keeps an encrypted upload scoped to its service when Compose already referen
   });
   const file = textFile('api.enc.env', encryptedText);
   await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file);
-  expect(await screen.findByText('SOPS · Read-only')).toBeVisible();
+  expect(await screen.findByText('Read-only')).toBeVisible();
   expect(screen.getByRole('switch', { name: 'Compose interpolation' })).not.toBeChecked();
   expect(screen.getByText(/Used by api/)).toBeVisible();
 });
@@ -592,7 +601,7 @@ it('opens an uploaded SOPS file read-only and replaces ciphertext without renami
   expect(screen.queryByText('secrets.enc')).toBeNull();
   rerender(<WebEditor />);
   await upload('secrets.enc', original);
-  expect(await screen.findByText('SOPS · Read-only')).toBeVisible();
+  expect(await screen.findByText('Read-only')).toBeVisible();
   const editor = screen.getByLabelText('key_value');
   expect(screen.getByRole('switch', { name: 'Compose interpolation' })).toBeChecked();
   expect(editor).toHaveAttribute('readonly');

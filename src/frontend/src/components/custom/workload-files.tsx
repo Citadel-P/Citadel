@@ -14,7 +14,6 @@ import {
   ArrowUp,
   Boxes,
   Info,
-  ChevronDown,
   FileCode2,
   FileText,
   Loader2,
@@ -38,7 +37,15 @@ import { useApiClientContext } from '@/api/api-client-context';
 import { invokeResource } from '@/api/dispatch';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { downloadText, languageFor, WorkloadFileTabs, FileEditorToolbar, FileEditorPane } from './workload-file-editor';
+import {
+  fileEditorModelPath,
+  composeEditorProps,
+  downloadText,
+  languageFor,
+  WorkloadFileTabs,
+  FileEditorToolbar,
+  FileEditorPane,
+} from './workload-file-editor';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { editor as Monaco } from 'monaco-editor';
@@ -50,7 +57,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { fileLocationError, WorkloadFileDialog } from './workload-file-dialog';
+import { fileLocationError, WorkloadFileDialog, WorkloadFileMenu } from './workload-file-dialog';
 import {
   composeDestination,
   composeVariables,
@@ -155,6 +162,26 @@ export function FileDraftDiff({
   );
 }
 
+export function FileDraftNotice({ status: fileDraftStatus }: { status: Props['fileDraftStatus'] }) {
+  if (!fileDraftStatus || fileDraftStatus === 'missing') return null;
+  return (
+    <p
+      className={cn(
+        'flex items-center gap-2 text-xs',
+        fileDraftStatus === 'failed' ? 'text-status-warning-foreground' : 'text-muted-foreground',
+      )}>
+      <LockKeyhole className="size-3.5 shrink-0" />
+      {fileDraftStatus === 'failed'
+        ? 'Private edits are only in memory. Save or download the files before leaving.'
+        : fileDraftStatus === 'restoring'
+          ? 'Restoring private edits…'
+          : fileDraftStatus === 'saving'
+            ? 'Saving private edits in this tab…'
+            : 'Private edits are encrypted in this tab. Save before closing it or signing out.'}
+    </p>
+  );
+}
+
 export function StackFiles({
   managed = false,
   host = false,
@@ -250,11 +277,7 @@ export function StackFiles({
     [],
   );
   const references = useMemo(() => fileReferences(compose ?? '', saved), [compose, saved]);
-  const {
-    sources,
-    diagnostics,
-    highlights: composeHighlights,
-  } = useMemo(
+  const composeReview = useMemo(
     () =>
       composeVariables(
         compose ?? '',
@@ -309,13 +332,13 @@ export function StackFiles({
     ),
   ];
   const language = !file ? 'yaml' : environment ? 'key_value' : languageFor(file.path);
-  const modelId = file ? fileIds[active] : 'compose.yaml';
+  const modelId = fileEditorModelPath(scope, file ? fileIds[active] : undefined);
   const editorProps = {
     onEditor: setEditor,
     minHeight: file ? 176 : 340,
     fillHeight: expanded,
     className: bindingEditorClass,
-    modelPath: 'file:///citadel-' + encodeURIComponent(scope) + '/' + modelId,
+    modelPath: modelId,
     onModel: (model: { dispose: () => void }) => {
       models.set(modelId, model);
     },
@@ -350,9 +373,9 @@ export function StackFiles({
               binding: row.proposed,
             })),
           )
-      : composeHighlights;
+      : composeReview.highlights;
     return highlightBindings(editor, references, !file);
-  }, [editor, file, review, composeHighlights]);
+  }, [editor, file, review, composeReview.highlights]);
   const patch = (changes: Partial<Draft>) => {
     select(active);
     change(files.map((item, i) => (i === active ? { ...item, ...changes } : item)));
@@ -461,37 +484,7 @@ export function StackFiles({
         {canWrite && (
           <div className="flex flex-wrap gap-2">
             {!git && canWriteEnv ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" aria-label="Add file menu">
-                    <Plus /> Add file <ChevronDown />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => setDialog('Environment')}>
-                    <LockKeyhole />
-                    <div>
-                      Environment file
-                      <p className="text-xs text-muted-foreground">
-                        {host ? 'Compose or service environment' : 'Private variables and credentials'}
-                      </p>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setDialog('Config')}>
-                    <FileText />
-                    <div>
-                      Configuration file
-                      <p className="text-xs text-muted-foreground">
-                        {host ? 'Configuration referenced by Compose' : 'Text visible to Stack readers'}
-                      </p>
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={pickFiles}>
-                    <Upload /> Upload files
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <WorkloadFileMenu host={host} onCreate={setDialog} onUpload={pickFiles} />
             ) : (
               <Button
                 type="button"
@@ -521,7 +514,7 @@ export function StackFiles({
                   existing: files.length,
                   replacing: !!replace,
                   managed,
-                  host,
+                  newHostProject: host,
                   git,
                   references,
                   reference,
@@ -544,26 +537,11 @@ export function StackFiles({
           </div>
         )}
       </div>
-      {fileDraftStatus && fileDraftStatus !== 'missing' && (
-        <p
-          className={cn(
-            'flex items-center gap-2 text-xs',
-            fileDraftStatus === 'failed' ? 'text-status-warning-foreground' : 'text-muted-foreground',
-          )}>
-          <LockKeyhole className="size-3.5 shrink-0" />
-          {fileDraftStatus === 'failed'
-            ? 'Private edits are only in memory. Save or download the files before leaving.'
-            : fileDraftStatus === 'restoring'
-              ? 'Restoring private edits…'
-              : fileDraftStatus === 'saving'
-                ? 'Saving private edits in this tab…'
-                : 'Private edits are encrypted in this tab. Save before closing it or signing out.'}
-        </p>
-      )}
+      <FileDraftNotice status={fileDraftStatus} />
       {dialog && canWrite && (dialog !== 'rename' || (file && editable)) && (
         <WorkloadFileDialog
           managed={managed}
-          host={host}
+          host={host ? 'new' : undefined}
           environment={dialog === 'rename' ? environment : dialog === 'Environment'}
           initial={dialog === 'rename' ? file : undefined}
           others={dialog === 'rename' ? files.filter((_, i) => i !== active) : files}
@@ -575,7 +553,6 @@ export function StackFiles({
           }}
         />
       )}
-      {!children && !files.length && sops?.panel}
       {missing.map((r, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2 break-all text-sm text-muted-foreground">
           {r.dynamic ? 'Checked at deploy time' : 'Service ' + r.service + ' needs'} {r.path}
@@ -630,6 +607,8 @@ export function StackFiles({
                 icon: Icon,
                 selected,
                 dirty,
+                encrypted:
+                  item && isEncryptedEnvironment(item, item.content ?? opened[item.revision ?? '']?.content, sops),
                 disabled: locked,
                 hint: locked ? privateFileHint : undefined,
                 status:
@@ -643,7 +622,6 @@ export function StackFiles({
               };
             })}
           />
-          {sops?.panel}
           <FileEditorToolbar
             environment={environment}
             expanded={expanded}
@@ -720,7 +698,7 @@ export function StackFiles({
                   }>
                   {environment ? (
                     <>
-                      <LockKeyhole /> {encrypted ? 'SOPS · Read-only' : 'Private'}
+                      <LockKeyhole /> {encrypted ? 'Read-only' : 'Private'}
                     </>
                   ) : (
                     <>
@@ -875,7 +853,7 @@ export function StackFiles({
               expanded={expanded}
               editor={editor}
               references={{
-                rows: file ? review.rows : sources,
+                rows: file ? review.rows : composeReview.sources,
                 links,
                 editable: editable && !host && !encrypted,
                 change: (bindings) => patch({ bindings }),
@@ -899,13 +877,14 @@ export function StackFiles({
                 children &&
                 cloneElement(children, {
                   ...editorProps,
-                  diagnostics: [...diagnostics, ...(children.props.diagnostics ?? [])],
+                  ...composeEditorProps(composeReview, children.props.diagnostics),
                 })
               )}
             </FileEditorPane>
           )}
         </div>
       )}
+      {sops?.panel}
     </div>
   );
 }

@@ -90,8 +90,13 @@ For open Stack pages, Core can send a conditional read (`Check`) with
 the last observed revision. The executor recaptures approved inputs and
 returns only the target and revision for an unchanged, readable project.
 Changed inputs follow the full read path. Apply, save and background
-validation always use full reads. A Save response includes `saveOriginals`
-with the revision-checked original text of confirmed replacements only.
+validation always use full reads. A `Save` edit with an empty revision and
+an explicit `Environment` or `Config` kind requests exclusive creation in
+an existing directory on a writable mapping. Replacements require a
+matching file revision and omit the kind. The executor checks both the
+current and proposed Compose inputs. A Save response includes `saveOriginals`
+with the revision-checked text of confirmed replacements and an absent
+original for each confirmed creation.
 When originals are present, send only content digests for the post-write
 comparison. Core compares those with the digests of the reference files
 and pairs each original with the submitted edit for the activity.

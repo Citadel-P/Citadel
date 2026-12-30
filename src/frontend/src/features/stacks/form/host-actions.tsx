@@ -1,18 +1,10 @@
 import { useState, useLayoutEffect, useEffectEvent } from 'react';
 import { toast } from 'sonner';
 import { useAtomValue } from 'jotai';
-import { useBlocker } from 'react-router';
 import { FileDiff, ListChecks, Rocket } from 'lucide-react';
 import { PlatformStatus, StackReleaseStatus, type StackView, type HostFilesView } from '@/api/generated/api.types';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { WorkloadFileTabs } from '@/components/custom/workload-file-editor';
@@ -28,33 +20,6 @@ import { HostFileDiff } from './host-editor';
 import type { StackSnapshot } from './hooks/useStackGroup';
 import { firstStackDeployHint, isFirstStackDeploy, isProcessing } from '../actions';
 import { hasStackUpdateAvailable } from '../update-status';
-
-function DraftGuard() {
-  const blocker = useBlocker(true);
-  if (blocker.state !== 'blocked') return null;
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) blocker.reset();
-      }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Leave the file editor?</DialogTitle>
-          <DialogDescription>Unsaved file changes will be lost.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={blocker.reset}>
-            Keep editing
-          </Button>
-          <Button type="button" variant="destructive" onClick={blocker.proceed}>
-            Discard
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 const newInputProblem = 'New input requires administrator review.';
 
@@ -132,7 +97,6 @@ export function HostStatus({ stack }: { stack: StackView }) {
     !isProcessing(stack);
   return (
     <>
-      {dirty && <DraftGuard />}
       {showReview && (
         <AlertMessage
           type="warning"

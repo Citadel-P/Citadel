@@ -562,14 +562,14 @@ export async function upgrade({ page, routes, id, capturedAt, expect, captureThe
   await page.setViewportSize(size);
 }
 
-const providerSlug = (method) => method === "VaultKvV2" ? "vault" : method.toLowerCase();
+const providerSlug = (method) => ({ VaultKvV2: "vault", SopsAge: "sops" })[method] ?? method.toLowerCase();
 
 async function providerLogin({ page, routes, expect, captureThemes, fixture, capturedAt }, settings) {
   const size = page.viewportSize();
   const { method } = settings;
   const capabilities = { canRead: true, canWrite: true, canExecute: true };
   const credential = fixture("AuthorizedCredentialView", {
-    ...settings, usage: "SecretProvider",
+    usage: "SecretProvider", ...settings,
     createdAt: new Date(capturedAt).toISOString(), updatedAt: new Date(capturedAt).toISOString(),
     configured: true, canUse: true, canReplace: true, materialRevision: 1, rowVersion: 1, capabilities,
   });
@@ -584,8 +584,14 @@ async function providerLogin({ page, routes, expect, captureThemes, fixture, cap
     await page.getByRole("combobox", { name: "Resource type" }).click();
     await page.getByRole("option", { name: /Secret Provider/ }).click();
     await page.getByRole("combobox", { name: "Method" }).click();
-    await page.getByRole("option", { name: method === "VaultKvV2" ? /Vault \/ OpenBao/ : method }).click();
+    const option = { VaultKvV2: /Vault \/ OpenBao/, SopsAge: "SOPS (age)" }[method] ?? method;
+    await page.getByRole("option", { name: option }).click();
     await expect(page.getByRole("listbox")).toHaveCount(0);
+    if (method === "SopsAge") {
+      await expect(page.getByText("Upload keys.txt")).toBeVisible();
+      await capture("sops-login", page.locator("#access"), page.locator("#login"));
+      return;
+    }
     if (method === "VaultKvV2") {
       await page.getByLabel("Destination", { exact: true }).fill(credential.destination);
       await expect(page.getByLabel("Mount path")).toHaveValue(credential.mountPath);
@@ -697,11 +703,11 @@ export async function infisical(context) {
   await page.setViewportSize(size);
 }
 
-async function providerStack(context, credential, stackId) {
+async function providerStack(context, credential, stackId, files = []) {
   const { routes, id } = context;
   const guide = await readFile(new URL(`../content/docs/guides/${providerSlug(credential.method)}.md`, import.meta.url), "utf8");
   const [, compose] = guide.match(/^```yaml\n([\s\S]*?)\n```$/m);
-  const stack = project(context, stackId, compose, []);
+  const stack = project(context, stackId, compose, files);
   stack.name = credential.name;
   stack.status = "Created";
   stack.capabilities.canApply = true;
@@ -732,6 +738,74 @@ export async function doppler(context) {
     await expect(editor.locator(".view-lines")).toContainText("${DB_PASSWORD}");
     await capture("doppler-compose", editor);
   });
+  await page.setViewportSize(size);
+}
+
+export async function sops(context) {
+  const { page, routes, id, expect, captureThemes } = context;
+  const size = page.viewportSize();
+  const tool = routes["/instance/tools/sops"] = {
+    canManage: true, ready: false, state: "Not installed", approvedVersion: "3.13.3", architecture: "amd64",
+  };
+  routes["/instance/tools"] = [];
+  await captureThemes("instance/tools", async (capture) => {
+    await page.getByRole("button", { name: /Install v/ }).click();
+    await capture("sops-install", page.getByRole("dialog", { name: "Install SOPS" }));
+  });
+  Object.assign(tool, { ready: true, state: "Installed", version: tool.approvedVersion, revision: "tool" });
+  const credential = await providerLogin(context, {
+    id: id(270), name: "sops-test", usage: "Sops", method: "SopsAge", destination: "",
+  });
+  const stackId = id(271);
+  const file = {
+    path: "demo.enc.env", project: true, kind: "Environment", revision: id(272),
+    content: "APP_MODE=ENC[example]\nAPP_MESSAGE=ENC[example]\nsops_mac=ENC[example]",
+  };
+  const path = await providerStack(context, credential, stackId, [file]);
+  const stack = routes[`/stacks/${stackId}`];
+  stack.spec.sops = { files: [{ path: file.path }], credentialId: null };
+  stack.needsSopsCredential = true;
+  const names = ["APP_MODE", "APP_MESSAGE"];
+  const review = "**/api/v1/stacks/sops";
+  routes["/profile"].authentication.isSharedAccount = false;
+  await page.route(review, route => {
+    const { test, spec } = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      files: [{
+        path: file.path, role: "project", services: ["web"], encrypted: true, missing: false,
+        names: test ? names : [], referencedNames: spec.sops?.approval ? names : [],
+      }],
+      revision: "inputs", needsReview: !spec.sops?.approval, approval: test ? "verified" : null,
+    } });
+  });
+  await page.setViewportSize({ ...size, width: 1000 });
+  const editor = page.locator("#manual_stack_source");
+  await captureThemes(path + "#config", async (capture) => {
+    await editor.getByRole("button", { name: file.path }).click();
+    const toggle = editor.getByRole("switch", { name: "Compose interpolation" });
+    await expect(toggle).toBeChecked();
+    await capture("sops-upload", editor, editor.getByRole("button", { name: "Replace encrypted file" }).locator(".."));
+  });
+  await page.goto("about:blank");
+  await captureThemes(path + "#bindings", async (capture) => {
+    await page.getByRole("button", { name: "Add Binding" }).first().click();
+    await page.getByRole("menuitem", { name: "Encrypted environment file (SOPS)" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add encrypted environment file" });
+    await dialog.getByRole("combobox", { name: "Credential" }).click();
+    await page.getByRole("option", { name: /sops-test/ }).click();
+    await expect(dialog.getByText("Verified · 2 keys")).toBeVisible();
+    await capture("sops-binding", dialog);
+  });
+  await page.goto("about:blank");
+  stack.needsSopsCredential = false;
+  Object.assign(stack.spec.sops, { credentialId: credential.id, approval: "verified", materialRevision: 1 });
+  await captureThemes(path + "#config", async (capture) => {
+    await expect(editor.locator(".file-secret").first()).toBeVisible();
+    await editor.getByText("Variable references").click();
+    await expect(editor.locator("details").getByText("SOPS")).toHaveCount(2);
+    await capture("sops-compose", editor);
+  });
+  await page.unroute(review);
   await page.setViewportSize(size);
 }
 

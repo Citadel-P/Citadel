@@ -26,6 +26,7 @@ type SourceRow = Omit<ComposeVariable, 'binding'> & {
 export function VariableReferences({
   rows,
   links = [],
+  defaultExpanded = false,
   editable,
   change,
   goTo,
@@ -34,6 +35,7 @@ export function VariableReferences({
   rows: (BindingRow | SourceRow)[];
   missingHint?: string;
   links?: FileBinding[];
+  defaultExpanded?: boolean;
   editable?: boolean;
   change?: (links: FileBinding[]) => void;
   goTo: (line: number) => void;
@@ -44,9 +46,14 @@ export function VariableReferences({
   const needsReview = bindings.filter((row) => row.stale || row.blocked || (row.proposed && !row.linked)).length;
   const missing = rows.filter((row) => 'status' in row && row.status === 'missing').length;
   const defaults = rows.filter((row) => 'status' in row && row.status === 'default').length;
+  const first = rows[0];
+  const sharedCheck =
+    'status' in first &&
+    first.status === 'deferred' &&
+    rows.every((row) => 'status' in row && row.status === 'deferred' && row.source === first.source);
   const allLinked = bindings.length > 0 && bindings.every((row) => row.linked);
   return (
-    <details open={!!missing || !!needsReview || rows.length <= 4} className="group/bindings border-t text-xs">
+    <details open={defaultExpanded || !!missing || !!needsReview} className="group/bindings border-t text-xs">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 font-medium">
         <ChevronDown className="size-3.5 -rotate-90 text-muted-foreground transition-transform group-open/bindings:rotate-0 motion-reduce:transition-none" />
         Variable references
@@ -56,6 +63,11 @@ export function VariableReferences({
         {defaults > 0 && (
           <span className="font-normal text-muted-foreground">
             {defaults} using {defaults === 1 ? 'a default' : 'defaults'}
+          </span>
+        )}
+        {sharedCheck && (
+          <span className="ml-auto">
+            <ReferenceSource row={first} />
           </span>
         )}
         {missing || needsReview ? (
@@ -94,7 +106,7 @@ export function VariableReferences({
                 {'status' in row ? (
                   <>
                     {row.hint && <span className="text-muted-foreground">{row.hint}</span>}
-                    <ReferenceSource row={row} />
+                    {!sharedCheck && <ReferenceSource row={row} />}
                   </>
                 ) : (
                   <>
@@ -147,8 +159,8 @@ function ReferenceSource({ row }: { row: SourceRow }) {
   if (row.sops)
     return (
       <>
-        <BindingKindBadge kind="Secret" />
-        <span className="break-all text-muted-foreground">SOPS · {row.source}</span>
+        <BindingKindBadge kind="Secret" label="SOPS" />
+        <span className="break-all text-muted-foreground">{row.source}</span>
       </>
     );
   if (row.status === 'missing')

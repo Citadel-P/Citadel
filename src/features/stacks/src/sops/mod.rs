@@ -5,6 +5,7 @@ mod plan;
 mod selection;
 
 pub use document::encrypted;
+pub(crate) use document::validate_upload;
 pub(crate) use plan::{Plan, map_files};
 pub use selection::{
     OpenedDocuments, SopsConfig, SopsFile, SopsInput, SopsResolver, SopsReview, SopsSource,

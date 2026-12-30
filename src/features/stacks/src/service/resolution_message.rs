@@ -10,7 +10,6 @@ pub(super) fn compose_resolution_message(
     model: &ComposeModel,
     resolved: &ResolvedStackBindings,
     source_env_file_count: usize,
-    host_files: bool,
     redactions: &[String],
 ) -> String {
     // Use the same effective, case-insensitive lookup as environment resolution.
@@ -79,28 +78,35 @@ pub(super) fn compose_resolution_message(
             count(entries.len(), singular)
         ));
     }
-    let mut message = if groups.is_empty() {
-        "No Citadel variables or secrets were referenced by the compose files.".to_owned()
-    } else {
-        format!(
-            "Resolved {} for compose interpolation.",
-            groups.join(" and ")
-        )
-    };
+    if groups.is_empty() {
+        return if source_env_file_count == 0 {
+            "No direct bindings were referenced for Compose interpolation.".to_owned()
+        } else {
+            format!(
+                "Included {} for Compose interpolation.",
+                count(source_env_file_count, "project env file")
+            )
+        };
+    }
+    let mut message = format!(
+        "Resolved {} for Compose interpolation.",
+        groups.join(" and ")
+    );
     if source_env_file_count > 0 {
         message.push_str(&format!(
             " Included {}.",
-            count(
-                source_env_file_count,
-                if host_files {
-                    "host env file"
-                } else {
-                    "repo env file"
-                }
-            )
+            count(source_env_file_count, "project env file")
         ));
     }
     message
+}
+
+pub(super) fn sops_summary(files: usize, entries: usize) -> String {
+    format!(
+        "Decrypted {} containing {entries} {}.",
+        count(files, "SOPS file"),
+        if entries == 1 { "entry" } else { "entries" }
+    )
 }
 
 fn count(value: usize, singular: &str) -> String {
@@ -144,13 +150,12 @@ mod tests {
                 entries: bindings,
             },
             env_files,
-            false,
             &redactions,
         )
     }
 
     #[test]
-    fn matches_dotnet_compose_interpolation_summary() {
+    fn summarizes_bindings_and_project_files() {
         assert_eq!(
             message(
                 vec![
@@ -160,7 +165,27 @@ mod tests {
                 &["APP_MODE", "API_KEY"],
                 1
             ),
-            "Resolved 1 variable APP_MODE=prod and 1 secret API_KEY for compose interpolation. Included 1 repo env file."
+            "Resolved 1 variable APP_MODE=prod and 1 secret API_KEY for Compose interpolation. Included 1 project env file."
+        );
+    }
+
+    #[test]
+    fn separates_direct_secrets_from_sops_file_entries() {
+        assert_eq!(
+            sops_summary(1, 2),
+            "Decrypted 1 SOPS file containing 2 entries."
+        );
+        assert_eq!(
+            sops_summary(2, 3),
+            "Decrypted 2 SOPS files containing 3 entries."
+        );
+        assert_eq!(
+            message(
+                vec![binding("APP_INFISCAL", "hidden", true)],
+                &["APP_INFISCAL", "APP_MODE", "APP_MESSAGE"],
+                1
+            ),
+            "Resolved 1 secret APP_INFISCAL for Compose interpolation. Included 1 project env file."
         );
     }
 
@@ -177,7 +202,7 @@ mod tests {
                 &["PORT", "MODE", "OPTIONAL"],
                 2
             ),
-            "Resolved 2 variables MODE=prod, PORT=8090 for compose interpolation. Included 2 repo env files."
+            "Resolved 2 variables MODE=prod, PORT=8090 for Compose interpolation. Included 2 project env files."
         );
         assert_eq!(
             message(
@@ -188,19 +213,19 @@ mod tests {
                 &["A", "B"],
                 0
             ),
-            "Resolved 2 secrets A, B for compose interpolation."
+            "Resolved 2 secrets A, B for Compose interpolation."
         );
     }
 
     #[test]
-    fn empty_resolution_and_repository_files_are_explicit() {
+    fn empty_resolution_and_project_files_are_explicit() {
         assert_eq!(
             message(vec![], &[], 0),
-            "No Citadel variables or secrets were referenced by the compose files."
+            "No direct bindings were referenced for Compose interpolation."
         );
         assert_eq!(
             message(vec![binding("UNUSED", "x", false)], &["OPTIONAL"], 1),
-            "No Citadel variables or secrets were referenced by the compose files. Included 1 repo env file."
+            "Included 1 project env file for Compose interpolation."
         );
     }
 

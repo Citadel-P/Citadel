@@ -1,6 +1,8 @@
-import type { SupportedLanguage } from '@/lib/monaco';
+import type { composeVariables } from '@/lib/compose-files';
+import type { MonacoDiagnostic, SupportedLanguage } from '@/lib/monaco';
 import { useEffect, useRef, type ReactNode, type ComponentProps } from 'react';
 import type { editor as Monaco } from 'monaco-editor';
+import { BindingKindBadge } from './binding-kind-badge';
 import { VariableReferences } from './file-binding-review';
 import { Download, Maximize2, Minimize2, type LucideIcon } from 'lucide-react';
 import { ActiveIndicator } from '@/components/ui/active-indicator';
@@ -27,6 +29,21 @@ export function languageFor(path: string): SupportedLanguage {
   return Object.hasOwn(languages, extension) ? languages[extension] : 'plaintext';
 }
 
+// Monaco selects the Compose schema by URI. Scope models to one editor and
+// use opaque IDs for attachments so host paths never become model identifiers.
+export function fileEditorModelPath(scope: string, id = 'compose.yaml') {
+  return `file:///citadel-${encodeURIComponent(scope)}/${id}`;
+}
+
+export function composeEditorProps(review: ReturnType<typeof composeVariables>, extra?: MonacoDiagnostic[]) {
+  return {
+    diagnostics: extra?.length ? [...review.diagnostics, ...extra] : review.diagnostics,
+    completionItems: review.items,
+    completionItemDetail: 'Citadel variable or secret',
+    completionMode: 'variable' as const,
+  };
+}
+
 type FileTab = {
   name: string;
   icon: LucideIcon;
@@ -35,10 +52,19 @@ type FileTab = {
   disabled?: boolean;
   hint?: string;
   dirty?: boolean;
+  encrypted?: boolean;
   status?: ReactNode;
 };
 
-export function WorkloadFileTabs({ tabs, onSelect }: { tabs: FileTab[]; onSelect: (index: number) => void }) {
+export function WorkloadFileTabs({
+  tabs,
+  onSelect,
+  className,
+}: {
+  tabs: FileTab[];
+  onSelect: (index: number) => void;
+  className?: string;
+}) {
   const active = tabs.findIndex((tab) => tab.selected);
   const tabList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -55,9 +81,9 @@ export function WorkloadFileTabs({ tabs, onSelect }: { tabs: FileTab[]; onSelect
       ref={tabList}
       role="group"
       aria-label="Project files"
-      className="relative flex overflow-x-auto border-b bg-muted/20 px-1">
+      className={cn('relative flex overflow-x-auto border-b bg-muted/20 px-1', className)}>
       <ActiveIndicator variant="underline" activeSelector='[data-active="true"]' />
-      {tabs.map(({ name, icon: Icon, selected, dirty, label, disabled, hint, status }, i) => (
+      {tabs.map(({ name, icon: Icon, selected, dirty, encrypted, label, disabled, hint, status }, i) => (
         <Button
           key={i}
           type="button"
@@ -67,7 +93,7 @@ export function WorkloadFileTabs({ tabs, onSelect }: { tabs: FileTab[]; onSelect
           aria-pressed={selected}
           aria-label={label ?? name}
           disabled={disabled}
-          aria-description={hint}
+          aria-description={encrypted ? ['SOPS encrypted', hint].filter(Boolean).join(' · ') : hint}
           title={hint ? `${name} — ${hint}` : name}
           onClick={() => onSelect(i)}
           className={cn(
@@ -77,6 +103,7 @@ export function WorkloadFileTabs({ tabs, onSelect }: { tabs: FileTab[]; onSelect
           )}>
           <Icon className="size-3.5" />
           <span className="truncate">{name}</span>
+          {encrypted && <BindingKindBadge kind="Encrypted file" label="SOPS" />}
           {status || (dirty && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Unsaved changes" />)}
         </Button>
       ))}
@@ -85,6 +112,7 @@ export function WorkloadFileTabs({ tabs, onSelect }: { tabs: FileTab[]; onSelect
 }
 
 export function FileEditorToolbar({
+  className,
   environment,
   expanded,
   toggle,
@@ -92,6 +120,7 @@ export function FileEditorToolbar({
   children,
   actions,
 }: {
+  className?: string;
   environment?: boolean;
   expanded: boolean;
   toggle?: () => void;
@@ -100,7 +129,7 @@ export function FileEditorToolbar({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
+    <div className={cn('flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs', className)}>
       {children}
       <div
         className={cn(

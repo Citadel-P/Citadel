@@ -327,6 +327,7 @@ async fn host_files_create_through_edge_preserves_existing_files() {
         target: inspected.target.clone(),
         project: "edge-test".into(),
         edits: vec![HostEdit {
+            kind: None,
             path: "compose.yaml".into(),
             content: yaml.into(),
             revision: String::new(),
@@ -346,6 +347,7 @@ async fn host_files_create_through_edge_preserves_existing_files() {
     assert!(list.projects.contains(&file.display().to_string()));
     assert!(list.files.is_empty());
     let edit = HostEdit {
+        kind: None,
         path: "compose.yaml".into(),
         revision: created
             .files
@@ -356,28 +358,52 @@ async fn host_files_create_through_edge_preserves_existing_files() {
             .clone(),
         content: format!("# saved\n{yaml}"),
     };
-    let HostResult::SnapshotJson(saved) = run(HostRequest::Save {
+    let additions = [
+        HostEdit {
+            path: ".env".into(),
+            kind: Some(citadel_stacks::files::FileKind::Environment),
+            revision: String::new(),
+            content: "MODE=demo".into(),
+        },
+        HostEdit {
+            path: "app.json".into(),
+            kind: Some(citadel_stacks::files::FileKind::Config),
+            revision: String::new(),
+            content: "{}".into(),
+        },
+    ];
+    let save = |edits| HostRequest::Save {
         host: created.selection.clone(),
         target: created.target.clone(),
         restricted: true,
         approved: created.approved(),
         project: "edge-test".into(),
-        edits: vec![edit.clone()],
-    })
-    .await
-    else {
+        edits,
+    };
+    let edits = vec![edit, additions[0].clone(), additions[1].clone()];
+    let HostResult::SnapshotJson(saved) = run(save(edits.clone())).await else {
         panic!("expected a saved project")
     };
     let saved: HostSnapshot = serde_json::from_slice(&saved).unwrap();
-    let diff = citadel_stacks::host::saved_files(&saved, &[edit]);
+    let diff = citadel_stacks::host::saved_files(&saved, &edits);
+    assert_eq!(diff.len(), 3);
     assert_eq!(diff[0].original.as_deref(), Some(yaml));
     assert_eq!(
         diff[0].content.as_ref().unwrap(),
         &std::fs::read_to_string(&file).unwrap()
     );
-    created.compact_for_comparison();
-    assert_eq!(saved.changed_files(&created), ["compose.yaml"]);
     let env = file.with_file_name(".env");
+    assert_eq!(std::fs::read_to_string(&env).unwrap(), "MODE=demo");
+    assert_eq!(
+        std::fs::read_to_string(file.with_file_name("app.json")).unwrap(),
+        "{}"
+    );
+    assert!(matches!(
+        run(save(additions.to_vec())).await,
+        HostResult::Error(_)
+    ));
+    created.compact_for_comparison();
+    assert_eq!(saved.changed_files(&created), [".env", "compose.yaml"]);
     std::fs::write(&env, "sops_version=3.13.3").unwrap();
     let HostResult::SnapshotJson(bytes) = run(HostRequest::Read {
         host: created.selection.clone(),
@@ -408,6 +434,31 @@ async fn host_files_create_through_edge_preserves_existing_files() {
     assert_eq!(rendered.services, ["web"]);
     assert!(rendered.files.is_empty());
     assert_eq!(std::fs::read_to_string(env).unwrap(), "sops_version=3.13.3");
+    // The metadata-only read used for missing tabs must enforce the same
+    // path checks as a read of the Compose file, even without attachments.
+    std::fs::write(
+        &file,
+        "services: {web: {image: nginx, volumes: ['${DATA}:/data']}}",
+    )
+    .unwrap();
+    for preview_path in [None, Some("compose.yaml".into())] {
+        let HostResult::SnapshotJson(bytes) = run(HostRequest::Read {
+            host: created.selection.clone(),
+            restricted: true,
+            project: "edge-test".into(),
+            approved: Some(created.approved()),
+            preview_path,
+        })
+        .await
+        else {
+            panic!("expected a linked project")
+        };
+        assert!(
+            !serde_json::from_slice::<HostSnapshot>(&bytes)
+                .unwrap()
+                .can_add_files
+        );
+    }
     std::fs::write(&file, "# external edit").unwrap();
     assert!(matches!(run(create()).await, HostResult::Error(_)));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# external edit");

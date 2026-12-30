@@ -27,7 +27,7 @@ const credentials = {
   ],
   capabilities: {},
 };
-const live = { version: 12, loading: false, saving: false };
+const live = { version: 12, loading: false, saving: false, hostChanged: false };
 const reader = { active: false, reveal: false, admin: true, host: false, createHost: false, shared: false };
 const savePrivate = vi.hoisted(() => vi.fn());
 const sopsReview = vi.hoisted(() => vi.fn());
@@ -153,6 +153,7 @@ vi.mock('@/lib/hooks', async (importOriginal) => ({
               $type: 'Host',
               projectName: 'photos',
               revision: 'previous',
+              changedFiles: live.hostChanged ? ['compose.yaml'] : [],
               envFilePath: null,
               host: {
                 directory: '/opt/apps/photos',
@@ -386,7 +387,9 @@ it('creates a Web Editor Stack with encrypted files before a credential is bound
   expect(create).toBeDisabled();
   await waitFor(() => expect(create).toBeEnabled());
   expect(screen.queryByRole('combobox', { name: 'Credential' })).toBeNull();
-  expect(screen.getByText('SOPS · Encrypted')).toBeVisible();
+  expect(screen.getByText('Encrypted environment file detected')).toBeVisible();
+  expect(screen.getByText('Connect an age credential in Bindings after creating the Stack.')).toBeVisible();
+  expect(within(screen.getByRole('button', { name: file.name })).getByText('SOPS')).toBeVisible();
   expect(sopsReview.mock.calls.filter(([r]) => r.data.test)).toHaveLength(0);
   savePrivate.mockClear().mockResolvedValueOnce({ data: {} });
   await user.click(create);
@@ -508,7 +511,7 @@ it('keeps one repository browser on Add Stack and scopes discovery to each Git p
 it('allows a platform move for an undeployed Git Stack with a saved unbound SOPS file', async () => {
   const { user } = mountEdit('git-unbound');
   const platform = screen.getByRole('combobox', { name: 'Platform' });
-  expect(screen.getByText('SOPS · Encrypted')).toBeVisible();
+  expect(screen.getByText('Encrypted environment file detected')).toBeVisible();
   await user.click(platform);
   await user.click(screen.getByRole('option', { name: /Local Docker/ }));
   expect(platform).toHaveTextContent('Local Docker');
@@ -1186,6 +1189,11 @@ it('opens a detached project with its name and files, leaving import and unrelat
   expect(await screen.findByDisplayValue(directory + '/compose.yaml')).toBeVisible();
   expect(screen.getByDisplayValue('photos')).toBeVisible();
   expect(await screen.findByDisplayValue('services: {}')).toHaveAttribute('readonly');
+  expect(screen.getByText('Read-only')).toBeVisible();
+  await user.hover(screen.getByRole('button', { name: '1 service · 1 container' }));
+  const detail = await screen.findByRole('tooltip');
+  expect(detail).toHaveTextContent('Services · web');
+  expect(detail).toHaveTextContent('Containers · web · running');
   expect(savePrivate.mock.calls.map(([r]) => r.data.action)).toEqual(['Preview', 'Read']);
   expect(savePrivate).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -1552,6 +1560,22 @@ it('derives Host previews from the current SOPS mappings, including removal', as
   await waitFor(() => expect(previews).toEqual([undefined, [mapping], undefined]));
 });
 
+it('clears a reverted new Host edit before selecting another directory', async () => {
+  const { path, load, user } = await delegatedHost(true);
+  savePrivate.mockResolvedValueOnce({ data: { newProject: true } });
+  fireEvent.change(path, { target: { value: '/opt/apps/first' } });
+  await user.click(load);
+  const editor = screen.getByRole('textbox', { name: 'Compose editor' });
+  fireEvent.change(editor, { target: { value: 'services: {} # temporary edit' } });
+  await screen.findByText(/Private edits are encrypted/);
+  fireEvent.change(editor, { target: { value: standaloneStarter } });
+  expect(path).toBeEnabled();
+  expect(sessionStorage.length).toBe(0);
+  expect(JSON.stringify(localStorage)).not.toContain('hostDraftId');
+  fireEvent.change(path, { target: { value: '/opt/apps/second' } });
+  expect(screen.queryByRole('textbox', { name: 'Compose editor' })).toBeNull();
+});
+
 it('discards Host edits only on confirmed directory changes and preserves shared settings', async () => {
   const { path, load, user } = await delegatedHost(true);
   savePrivate
@@ -1565,27 +1589,24 @@ it('discards Host edits only on confirmed directory changes and preserves shared
   fireEvent.change(screen.getByRole('textbox', { name: 'Compose editor' }), {
     target: { value: 'services: {} # first-private' },
   });
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  try {
-    const change = screen.getByRole('button', { name: 'Change directory' });
-    await user.click(change);
-    expect(screen.getByDisplayValue('services: {} # first-private')).toBeVisible();
-    expect(path).toBeDisabled();
-    await user.click(change);
-    expect(screen.queryByDisplayValue('services: {} # first-private')).toBeNull();
-    expect(path).toBeEnabled();
-    fireEvent.change(path, { target: { value: '/opt/apps/second' } });
-    await user.click(screen.getByRole('button', { name: 'Load' }));
-    expect(screen.getByDisplayValue('second')).toBeVisible();
-    expect(screen.getByDisplayValue('generated.env')).toBeVisible();
-    expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
-  } finally {
-    confirm.mockRestore();
-  }
+  const change = screen.getByRole('button', { name: 'Change directory' });
+  await user.click(change);
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByDisplayValue('services: {} # first-private')).toBeVisible();
+  expect(path).toBeDisabled();
+  await user.click(change);
+  await user.click(screen.getByRole('button', { name: 'Discard files' }));
+  expect(screen.queryByDisplayValue('services: {} # first-private')).toBeNull();
+  expect(path).toBeEnabled();
+  fireEvent.change(path, { target: { value: '/opt/apps/second' } });
+  await user.click(screen.getByRole('button', { name: 'Load' }));
+  expect(screen.getByDisplayValue('second')).toBeVisible();
+  expect(screen.getByDisplayValue('generated.env')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Compose editor' })).toHaveValue(standaloneStarter);
 });
 
-it('keeps new Host project bytes in memory and submits them only on private creation', async () => {
-  const { path, load, user } = await delegatedHost(true);
+it('keeps new Host project bytes encrypted and submits them only on private creation', async () => {
+  const { path, load, user, unmount } = await delegatedHost(true);
   const directory = '/opt/apps/photos';
   const compose = 'name: photo-gallery\nservices:\n  web: { image: nginx } # private-comment';
   const env = 'MODE=private-env';
@@ -1596,7 +1617,6 @@ it('keeps new Host project bytes in memory and submits them only on private crea
   const notice = screen.getByText('Unsaved host files').closest('[role="status"]');
   expect(notice).toBeVisible();
   expect(notice).toHaveTextContent('Choose Create Stack to write these files to the Docker host.');
-  expect(notice).toHaveTextContent('Reloading this page discards your edits.');
   const editor = () => screen.getByRole('textbox', { name: 'Compose editor' });
   expect(editor()).toHaveValue(standaloneStarter);
   fireEvent.change(editor(), { target: { value: compose } });
@@ -1607,9 +1627,16 @@ it('keeps new Host project bytes in memory and submits them only on private crea
   fireEvent.change(editor(), { target: { value: env } });
   expect(savePrivate).toHaveBeenCalledTimes(1);
   expect(savePrivate.mock.calls[0][0].data).toEqual({ action: 'Inspect', path: directory });
+  await screen.findByText(/Private edits are encrypted/);
   expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/private-comment|private-env/);
+  unmount();
+  const restored = renderCitadel(<StackForm mode="add" />, { route: '/stacks/add', auth: { accessToken: token } });
+  await screen.findByText(/Restored your settings/);
+  expect(await screen.findByRole('textbox', { name: 'Compose editor' })).toHaveValue(compose);
+  await restored.user.click(screen.getByRole('button', { name: '.env' }));
+  expect(editor()).toHaveValue(env);
   savePrivate.mockResolvedValueOnce({ data: {} });
-  await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  await restored.user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
   expect(createStack).not.toHaveBeenCalled();
   expect(savePrivate).toHaveBeenLastCalledWith({
     data: expect.objectContaining({
@@ -1671,6 +1698,123 @@ it('creates an unused Host Stack through Create Stack with the reviewed selectio
   expect(JSON.stringify(createStack.mock.calls)).not.toContain('inline-private');
 });
 
+it('restores encrypted Host edits alongside Stack settings and resets both without a prompt or write', async () => {
+  reader.reveal = true;
+  const content = 'services: {} # on disk';
+  savePrivate.mockResolvedValue({
+    data: {
+      files: [{ path: 'compose.yaml', role: 'compose', content, writable: true, present: true, revision: 'file' }],
+      saved: [],
+      uncertain: [],
+    },
+  });
+  try {
+    const first = mountEdit('host');
+    fireEvent.change(await screen.findByDisplayValue(content), { target: { value: 'services: {} # draft-private' } });
+    fireEvent.change(screen.getByPlaceholderText('Default generated path'), { target: { value: 'generated.env' } });
+    await screen.findByText(/Private edits are encrypted/);
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/draft-private|# on disk/);
+    first.unmount();
+    const { user } = mountEdit('host');
+    expect(await screen.findByText(/Restored your settings/)).toBeVisible();
+    expect(await screen.findByDisplayValue('services: {} # draft-private')).toBeVisible();
+    expect(screen.getByDisplayValue('generated.env')).toBeVisible();
+    await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/Restored your settings/)).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+    expect(await screen.findByDisplayValue(content)).toBeVisible();
+    expect(screen.queryByDisplayValue('generated.env')).toBeNull();
+    expect(savePrivate.mock.calls.some(([v]) => v.data.action === 'Save')).toBe(false);
+  } finally {
+    reader.reveal = false;
+    savePrivate.mockReset();
+  }
+});
+
+it.each(['changed revision', 'missing storage', 'new login'])(
+  'blocks a restored Host draft after %s',
+  async (scenario) => {
+    reader.reveal = true;
+    const file = {
+      path: 'compose.yaml',
+      role: 'compose',
+      content: 'services: {} # disk',
+      writable: true,
+      present: true,
+      revision: 'one',
+    };
+    savePrivate.mockResolvedValue({ data: { files: [file] } });
+    try {
+      const first = mountEdit('host');
+      const edit = 'services: {} # private host edit';
+      fireEvent.change(await screen.findByDisplayValue(file.content), { target: { value: edit } });
+      await screen.findByText(/Private edits are encrypted/);
+      first.unmount();
+      if (scenario === 'missing storage') sessionStorage.clear();
+      if (scenario === 'changed revision') {
+        file.revision = 'two';
+        live.hostChanged = true;
+      }
+      mountEdit('host', scenario === 'new login' ? sessionToken('b') : token);
+      if (scenario === 'changed revision') {
+        expect(await screen.findByText(/Changed on disk or no longer writable/)).toBeVisible();
+        expect(screen.getByDisplayValue(edit)).toBeVisible();
+      } else {
+        expect(await screen.findByText('Host file edits unavailable')).toBeVisible();
+        expect(screen.queryByDisplayValue(edit)).toBeNull();
+      }
+      for (const save of screen.getAllByRole('button', { name: 'Save' })) expect(save).toBeDisabled();
+    } finally {
+      live.hostChanged = false;
+      reader.reveal = false;
+      savePrivate.mockReset();
+    }
+  },
+);
+
+it('restores only unconfirmed Host edits after a partial save', async () => {
+  reader.reveal = true;
+  const files = [
+    { path: 'compose.yaml', role: 'compose', content: 'services: {}', writable: true, present: true, revision: 'one' },
+    { path: '.env', role: 'project', content: 'APP=original', writable: true, present: true, revision: 'two' },
+  ];
+  savePrivate.mockImplementation(async ({ data }) => {
+    if (data.action === 'Save') {
+      const file = files.find((item) => item.path === data.edits[0].path)!;
+      file.content = data.edits[0].content;
+      file.revision = 'saved';
+    }
+    return { data: { files, saved: data.action === 'Save' ? [data.edits[0].path] : [], uncertain: [] } };
+  });
+  try {
+    const first = mountEdit('host');
+    fireEvent.change(await screen.findByDisplayValue(files[0].content), { target: { value: 'services: {} # saved' } });
+    await first.user.click(screen.getByRole('button', { name: '.env' }));
+    fireEvent.change(await screen.findByDisplayValue(files[1].content), { target: { value: 'APP=pending' } });
+    const save = () => screen.getAllByRole('button', { name: 'Save' })[0];
+    await waitFor(() => expect(save()).toBeEnabled());
+    await first.user.click(save());
+    await screen.findByText(/Unsaved .env/);
+    await screen.findByText(/Private edits are encrypted/);
+    first.unmount();
+    const next = mountEdit('host');
+    await screen.findByText(/Private edits are encrypted/);
+    await next.user.click(await screen.findByRole('button', { name: '.env' }));
+    expect(await screen.findByDisplayValue('APP=pending')).toBeVisible();
+    await waitFor(() => expect(save()).toBeEnabled());
+    await next.user.click(save());
+    await waitFor(() =>
+      expect(savePrivate.mock.calls.filter(([v]) => v.data.action === 'Save')[1]?.[0].data.edits).toEqual([
+        { path: '.env', revision: 'two', content: 'APP=pending' },
+      ]),
+    );
+  } finally {
+    reader.reveal = false;
+    savePrivate.mockReset();
+  }
+});
+
 it.each(['untouched', 'reverted', 'changed', 'settings-failure'])(
   'saves private Host drafts with FormBuilder (settings %s)',
   async (settings) => {
@@ -1727,6 +1871,8 @@ it.each(['untouched', 'reverted', 'changed', 'settings-failure'])(
       await waitFor(() => expect(button('Save')).toBeDisabled());
       expect(actions.filter((a) => a === 'Save')).toHaveLength(1);
       expect(screen.getByDisplayValue(draft)).toBeVisible();
+      expect(sessionStorage.length).toBe(0);
+      expect(JSON.stringify(localStorage)).not.toContain('hostDraftId');
     } finally {
       reader.reveal = false;
       savePrivate.mockReset();

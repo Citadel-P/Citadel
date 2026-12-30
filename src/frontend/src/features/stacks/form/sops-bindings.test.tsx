@@ -96,7 +96,6 @@ beforeEach(() => {
 
 it.each([
   ['Unavailable', 'Open Config to check'],
-  ['Host', 'Project environment'],
   ['Git', 'Compose Env Files'],
   ['WebEditor', 'Upload a SOPS-encrypted dotenv file'],
 ])('guides %s users to Config without reading files or testing a credential', async (source, hint) => {
@@ -125,6 +124,84 @@ it.each([
   expect(review).not.toHaveBeenCalled();
   expect(readHost).not.toHaveBeenCalled();
   expect(patch).not.toHaveBeenCalled();
+});
+
+it('checks Host metadata on Add and guides users to Config for unused attachments', async () => {
+  const resource = stack('Host');
+  resource.spec!.sops = null;
+  server.use(
+    http.post('*/api/v1/platforms/p/host-stack-files', async ({ request }) => {
+      readHost(await request.json());
+      return HttpResponse.json({
+        files: [
+          { ...file, path: '.env', role: 'project', present: false, encrypted: false },
+          { ...file, role: 'extra_env', present: true },
+        ],
+        revision: 'disk',
+        project: 'api',
+        target: 'host-id',
+      });
+    }),
+  );
+  const { user } = renderCitadel(<StackBindingsTab resource={resource} />, options);
+  await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
+  expect(readHost).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
+  expect(await screen.findByRole('link', { name: 'Go to Config' })).toHaveAttribute('href', '/#config');
+  expect(screen.getByRole('dialog')).toHaveTextContent('Project environment');
+  expect(readHost).toHaveBeenCalledWith({ action: 'Read', stackId: 'test' });
+  expect(review).not.toHaveBeenCalled();
+  expect(patch).not.toHaveBeenCalled();
+});
+
+it('binds a newly encrypted Host .env directly from disk without a second Config save', async () => {
+  const resource = stack('Host');
+  resource.spec!.sops = null;
+  const env = { ...file, path: '.env', role: 'project', present: true };
+  server.use(
+    http.post('*/api/v1/platforms/p/host-stack-files', () =>
+      HttpResponse.json({
+        files: [env, { ...env, role: 'env_file' }, { ...file, role: 'extra_env', present: true }],
+        revision: 'disk',
+        project: 'api',
+        target: 'host-id',
+      }),
+    ),
+    http.post('*/api/v1/stacks/sops', async ({ request }) => {
+      const input = (await request.json()) as StackSopsReviewRequest;
+      review(input);
+      return HttpResponse.json({
+        files: [{ ...env, role: 'both' }],
+        revision: 'inputs',
+        needsReview: true,
+        approval: input.test ? 'approved' : null,
+      });
+    }),
+  );
+  const { user } = renderCitadel(<StackBindingsTab resource={resource} />, options);
+  await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
+  await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
+  expect(await screen.findByText('.env')).toBeVisible();
+  expect(screen.queryByText('api.enc.env')).toBeNull();
+  await waitFor(() => expect(review).toHaveBeenCalledWith(expect.objectContaining({ test: false })));
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(patch).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole('combobox', { name: 'Credential' }));
+  await user.click(await screen.findByRole('option', { name: /new-key/ }));
+  const submit = screen.getByRole('button', { name: 'Add binding' });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ test: true, revision: 'inputs' }));
+  await user.click(submit);
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith({
+      rowVersion: 4,
+      spec: {
+        $type: 'Host',
+        revision: 'disk',
+        sops: { files: [{ path: '.env' }], credentialId: 'new', approval: 'approved', materialRevision: 1 },
+      },
+    }),
+  );
 });
 
 it('opens the existing SOPS binding for editing from Add Binding without automatically testing it', async () => {
@@ -318,20 +395,37 @@ it.each([
   },
 );
 
-it('requires review in Config before including newly discovered files in a credential change', async () => {
-  server.use(
-    http.post('*/api/v1/stacks/sops', () =>
-      HttpResponse.json({ files: [file, { ...file, path: 'added.env' }], revision: 'new', needsReview: true }),
-    ),
-  );
-  const { user } = renderCitadel(<StackBindingsTab resource={stack('Git')} />, options);
-  await user.click(await screen.findByRole('button', { name: 'Open menu' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
-  expect(await screen.findByRole('link', { name: 'Review new files in Config' })).toHaveAttribute('href', '/#config');
-  expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-  expect(screen.queryByText('Test access')).toBeNull();
-  expect(patch).not.toHaveBeenCalled();
-});
+it.each(['Git', 'Host'])(
+  'requires review in Config before including new %s inputs in an existing binding',
+  async (source) => {
+    const files = [file, { ...file, path: 'added.env' }];
+    server.use(
+      http.post('*/api/v1/platforms/p/host-stack-files', () =>
+        HttpResponse.json({
+          files: files.map((f) => ({ ...f, present: true })),
+          revision: 'disk',
+          project: 'api',
+          target: 'host-id',
+        }),
+      ),
+      http.post('*/api/v1/stacks/sops', async ({ request }) => {
+        const input = (await request.json()) as StackSopsReviewRequest;
+        review(input);
+        return HttpResponse.json({ files, revision: 'new', needsReview: true });
+      }),
+    );
+    const { user } = renderCitadel(<StackBindingsTab resource={stack(source)} />, options);
+    await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    expect(await screen.findByRole('link', { name: 'Review new files in Config' })).toHaveAttribute('href', '/#config');
+    await waitFor(() => expect(review).toHaveBeenCalled());
+    expect(review.mock.calls.every(([input]) => !input.test)).toBe(true);
+    expect(review.mock.lastCall![0].spec.sops).toEqual(sops);
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(screen.queryByText('Test access')).toBeNull();
+    expect(patch).not.toHaveBeenCalled();
+  },
+);
 
 it('does not disclose mappings or load Host files without private file access', async () => {
   const resource = stack('Host');

@@ -428,6 +428,17 @@ pub(super) async fn sops_upload(
     ));
     assert_eq!(changes.load(Ordering::SeqCst), 1);
     let result = post("/api/v1/stacks/apply", json!({"id":id})).await;
+    let progress = result.as_array().unwrap();
+    assert!(
+        progress
+            .iter()
+            .any(|item| item["progressMessage"] == "Decrypted 1 SOPS file containing 1 entry.")
+    );
+    assert!(
+        progress.iter().any(|item| item["progressMessage"]
+            == "Included 1 project env file for Compose interpolation.")
+    );
+    assert!(!result.to_string().contains("DB_PASSWORD"));
     assert_eq!(
         result.as_array().unwrap().last().unwrap()["stackStatus"],
         "Healthy"

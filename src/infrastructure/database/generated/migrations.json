@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 8,
+  "schemaVersion": 9,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "809089e118ea1c833c5d1682e5d2cef4bbed67637ea2441e614b0c4dc40830b0"
+    "sha256": "f4699ceb49a69429a28c0298adb74671baa1cdf5d5ce921fdd45254d7e56efbb"
   },
   "migrations": [
     {
@@ -66,6 +66,14 @@
       "name": "sops_credentials",
       "file": "0008_sops_credentials.sql",
       "sha256": "6f7ad84b35c64c5dd9b4835e6454d8212031656d17e7c9166cbcff163f35e672",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0009",
+      "name": "host_editor_files",
+      "file": "0009_host_editor_files.sql",
+      "sha256": "6669c648b29c7c796a3c075fc887ea8516ca2d7d8d9870ed3764d593653b79c5",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

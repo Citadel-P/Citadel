@@ -15,10 +15,8 @@ import {
   useStackGitRevision,
   GitPathDiscovery,
 } from './git-source-fields';
-import { useAtomValue } from 'jotai';
-import { dirtyHostStack } from './host-state';
 import { HostDraftPreview } from './host-editor';
-import { hostFromPath } from '@/lib/compose-files';
+import { hostFromPath, savedStackSpec } from '@/lib/compose-files';
 import { type HostReview, useHostSelection } from './host-selection';
 import { canRevealStackFiles, useStackFileAccess } from './hooks/useStackFileAccess';
 import { sopsDraft, useSopsReview } from './hooks/useSopsReview';
@@ -29,7 +27,7 @@ import { StackBuildImageBindingsField, validateStackBuildImageBindings } from '.
 import { resourceDetails } from '@/components/custom/resource-details';
 import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { fileForSave } from '@/lib/file-bindings';
-import { StackFiles } from '@/components/custom/workload-files';
+import { StackFiles, FileDraftNotice } from '@/components/custom/workload-files';
 import type { StackFileView } from '@/api/generated/api.types';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
@@ -129,6 +127,7 @@ const stack_source = {
 // stay in the editor until the private save request.
 export type StackInput = (Omit<CreateStackInput, 'newHostFiles'> | PatchStackInput) & {
   files?: StackFileView[];
+  hostDraftId?: string;
   rowVersion?: number | null;
 };
 
@@ -313,20 +312,21 @@ export const StackForm = ({
   const fileScope = JSON.stringify([formDraftKey, scopedDraftKey, canWriteFiles, canReadEnv, canWriteEnv, canReveal]);
   const {
     files: draftFiles,
+    host: hostDraft,
+    editHost,
     edit: editFiles,
     clear: clearFiles,
     status: fileDraftStatus,
     draftStorage,
     scopeChanged,
     accessGeneration,
-  } = useFileDraft(scopedDraftKey, fileScope, update.files);
+  } = useFileDraft(scopedDraftKey, fileScope, update.files, update.hostDraftId);
   if (scopeChanged) {
     setUpdate({});
     setFileEpoch((n) => n + 1);
   }
   // Keep the configuration and its attachments together while the next file set loads.
-  const dirtyEditor = useAtomValue(dirtyHostStack);
-  const dirty = Object.keys(update).length > 0 || (!!id && dirtyEditor === id);
+  const dirty = Object.keys(update).length > 0;
   const { original: baseline, stale } = useWorkloadDraft(
     id ? fileScope : undefined,
     { rowVersion: latest.rowVersion, config: latest, attachments: attachedFiles?.data },
@@ -375,10 +375,11 @@ export const StackForm = ({
     ],
   );
   const formOriginal = useMemo(() => {
-    // Registry observations belong to the update notice, never to the editable configuration.
+    // Registry and host observations must not invalidate an unsaved draft.
     const { stackUpdateState: _updates, ...settings } = normalizeDisabledWebhook(original);
     return {
       ...settings,
+      ...(settings.spec?.$type === 'Host' && { spec: savedStackSpec(settings.spec), filesPending: undefined }),
       ...(importedPlatformId && { platformId: importedPlatformId }),
       ...(savedFiles.length && { files: savedFiles.map(draftFile) }),
     };
@@ -484,7 +485,21 @@ export const StackForm = ({
       sopsFiles: aliases,
     };
   }, [update.spec, savedHost, aliases]);
+  const hostAccess = id ? hostWrite && canWriteEnv && canReveal : hostAllowed;
+  const hadHostAccess = useRef(false);
+  useEffect(() => {
+    if (hadHostAccess.current && !hostAccess && hostDraft && scopedDraftKey) {
+      draftStorage?.removeItem(scopedDraftKey);
+      clearFiles();
+      setUpdate(({ hostDraftId: _id, ...settings }) => settings);
+    }
+    hadHostAccess.current = hostAccess;
+  }, [hostAccess, hostDraft, scopedDraftKey, draftStorage, clearFiles]);
+  const hostDraftMissing = !!update.hostDraftId && fileDraftStatus === 'missing';
   const host = useHostSelection({
+    draft: hostAccess ? hostDraft : undefined,
+    editHost,
+    restoring: !!update.hostDraftId && fileDraftStatus === 'restoring',
     stackId: id,
     admin,
     platformId: isHost ? (currentPlatformId ?? undefined) : undefined,
@@ -1344,13 +1359,6 @@ export const StackForm = ({
                               diagnostics={
                                 isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []
                               }
-                              completionItems={
-                                sops.names
-                                  ? [...new Set([...effectiveConfigurationNames, ...[...sops.names.values()].flat()])]
-                                  : effectiveConfigurationNames
-                              }
-                              completionItemDetail="Citadel variable or secret"
-                              completionMode="variable"
                               onValueChange={(v) => {
                                 if (disabled) return;
                                 composeEdited.current = true;
@@ -1819,6 +1827,12 @@ export const StackForm = ({
           a saved version if available, re-enter its contents, or remove it.
         </AlertMessage>
       )}
+      {isHost && <FileDraftNotice status={fileDraftStatus} />}
+      {hostDraftMissing && (
+        <AlertMessage type="warning" title="Host file edits unavailable">
+          Return to the original browser tab or discard this draft before continuing.
+        </AlertMessage>
+      )}
       <FormShell
         showValidationLink={mode === 'edit'}
         pendingChanges={!!update.files || host.editor.pendingChanges}
@@ -1855,9 +1869,14 @@ export const StackForm = ({
         preparePreview={
           !isHost && id
             ? previewSettings
-            : (value) => (value.files ? { ...value, files: value.files.map(withoutDraftId) } : value)
+            : ({ hostDraftId: _id, ...value }) =>
+                value.files ? { ...value, files: value.files.map(withoutDraftId) } : value
         }
         normalizeUpdate={(patch) => {
+          if ('hostDraftId' in patch && !patch.hostDraftId) {
+            const { hostDraftId: _id, ...rest } = patch;
+            return rest;
+          }
           if (!('files' in patch)) return patch;
           // Restored drafts can contain a redundant file list and its version guard.
           if (patch.files && ((fileSetId && !attachments) || !sameWorkloadFiles(patch.files, savedFiles))) return patch;
@@ -1865,10 +1884,7 @@ export const StackForm = ({
           return rest;
         }}
         onReset={() => {
-          if (host.editor.pendingChanges) {
-            if (!window.confirm('Discard all unsaved host file and Stack settings changes?')) return false;
-            host.editor.reset();
-          }
+          if (host.editor.pendingChanges) host.editor.reset();
           composeEdited.current = false;
           suggestedHostName.current = undefined;
           host.resetDraft();
@@ -1877,7 +1893,7 @@ export const StackForm = ({
           setFormUpdate({});
         }}
         onSave={async (value) => {
-          const { files: _files, ...payload } = value;
+          const { files: _files, hostDraftId: _host, ...payload } = value;
           await handleSave(payload);
           clearFiles();
           setFileEpoch((n) => n + 1);
@@ -1886,6 +1902,8 @@ export const StackForm = ({
         disabled={disabled}
         saveDisabled={
           sops.blocked ||
+          (!!update.hostDraftId &&
+            (!hostAccess || !hostDraft || (id ? !host.editor.pendingChanges : !host.newHostFiles))) ||
           (pendingHostProtection && host.editor.pendingChanges) ||
           host.editor.saveDisabled ||
           (isHost && (!host.ready || (!id && !hostAllowed))) ||

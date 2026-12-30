@@ -40,8 +40,12 @@ probes, backup secret selectors and scripts cannot use these identities.
 The Stack file editor records a single SOPS selection. A Stack can save its
 encrypted inputs before choosing an identity. **Bindings → Add Binding →
 Encrypted environment file (SOPS)** connects one credential to all selected files.
-Authorized users can always select the menu item. Without saved encrypted
-files, it explains how to add them for the current source and links to Config.
+Authorized users can always select the menu item. For a linked Host Stack,
+the dialog reads the current file metadata on demand. With no saved selection,
+it offers encrypted project and service environment inputs once per path,
+including a newly added default `.env`. It excludes unused attachments and
+never expands an existing approval. With no eligible inputs, it explains
+how to add them for the current source and links to Config.
 With a connected credential, it opens the existing editor without testing the key.
 The Bindings table counts this association once under **Local** and **All**,
 regardless of file count. The **Encrypted file** row supports **Edit**,
@@ -79,6 +83,10 @@ before saving a credential association.
 The [SOPS connector](../../src/infrastructure/adapters/src/connectors/secret_providers/sops.rs)
 receives ciphertext, the key and a cancellation token. It holds a lease on the
 verified executable and returns the documents in input order or a redacted error.
+After successful verification, Stack deployment progress reports the number
+of decrypted SOPS files and their total entry count. Count each selected
+file once across project and service uses. Keep its paths, key names and
+values out of this summary. Count direct bindings independently.
 
 Testing or attaching a credential requires Credential Execute and Use, Stack
 Write, Resource Bindings, private file access and source access. Importing

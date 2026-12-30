@@ -606,6 +606,7 @@ pub(super) async fn execute_apply(
         &mut claim,
         &mut source,
         &cancellation,
+        &sender,
     )
     .await
     {
@@ -649,7 +650,6 @@ pub(super) async fn execute_apply(
                 &model,
                 &resolved,
                 source.env_file_paths.len(),
-                source.host.is_some(),
                 &redactions,
             ),
         ))

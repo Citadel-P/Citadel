@@ -8,4 +8,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0006", name: "adoption_monitoring", file: "0006_adoption_monitoring.sql", sql: include_str!("0006_adoption_monitoring.sql"), transactional: true },
     EmbeddedMigration { id: "0007", name: "image_update_details", file: "0007_image_update_details.sql", sql: include_str!("0007_image_update_details.sql"), transactional: true },
     EmbeddedMigration { id: "0008", name: "sops_credentials", file: "0008_sops_credentials.sql", sql: include_str!("0008_sops_credentials.sql"), transactional: true },
+    EmbeddedMigration { id: "0009", name: "host_editor_files", file: "0009_host_editor_files.sql", sql: include_str!("0009_host_editor_files.sql"), transactional: true },
 ];

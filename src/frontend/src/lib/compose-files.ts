@@ -6,6 +6,7 @@ import {
   type LookupResourceInfo,
   type SopsFile,
   type StackFileView,
+  type StackSpecView,
 } from '@/api/generated/api.types';
 import type { MonacoDiagnostic } from './monaco';
 import type { BindingHighlight } from './file-bindings';
@@ -17,6 +18,19 @@ type Document = {
   configs?: Record<string, { file?: string }>;
   services?: Record<string, { env_file?: Entry | Entry[]; configs?: Entry[]; volumes?: Entry[] }>;
 };
+
+export function savedStackSpec(spec: StackSpecView) {
+  if (spec?.$type !== 'Host') return spec;
+  // These observations describe the live host, not the saved configuration.
+  const {
+    applied: _applied,
+    changedFiles: _files,
+    sourceProblem: _problem,
+    needsContainerReview: _review,
+    ...settings
+  } = spec;
+  return settings;
+}
 
 export function hostFromPath(path: string, prior?: HostSelection): HostSelection {
   const slash = path.lastIndexOf('/');
@@ -100,14 +114,14 @@ export async function readWorkloadUploads(
     existing: number;
     replacing: boolean;
     managed: boolean;
-    host: boolean;
+    newHostProject?: boolean;
     git: boolean;
-    references: Reference[];
-    reference: Reference | null;
+    references: Pick<Reference, 'path' | 'kind'>[];
+    reference: Pick<Reference, 'path' | 'kind'> | null;
     sops?: EncryptedFileInputs;
   },
 ): Promise<StackFileView[] | string> {
-  const { fileLimit, existing, replacing, managed, host, git, references, reference, sops } = options;
+  const { fileLimit, existing, replacing, managed, newHostProject, git, references, reference, sops } = options;
   if (
     picked.length + existing > fileLimit + Number(replacing) ||
     picked.some((f) => f.size > 500 * 1024) ||
@@ -128,7 +142,8 @@ export async function readWorkloadUploads(
   for (const [index, content] of contents.entries()) {
     const encrypted = isSopsDotenv(content);
     if (encrypted) {
-      if (managed || host || reference?.kind === 'Config')
+      if (reference?.kind === 'Config') return 'Upload encrypted dotenv files as environment files.';
+      if (managed || newHostProject)
         return 'Upload encrypted dotenv files in a Web Editor or Git Stack, or load an existing Host project.';
       if (sops?.restricted) return 'You need permission to manage private Stack files to upload a SOPS file.';
       if (sops?.moving) return 'Save the platform change before uploading a SOPS file.';
@@ -249,5 +264,7 @@ export function composeVariables(
       }
     }
   });
-  return { sources: [...variables.values()], diagnostics, highlights };
+  const items = new Set(bindings);
+  for (const file of selected) if (file.sops) file.names?.forEach((name) => items.add(name));
+  return { sources: [...variables.values()], diagnostics, highlights, items: [...items] };
 }

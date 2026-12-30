@@ -12,6 +12,11 @@ pub fn encrypted(text: &str) -> bool {
                 .is_some_and(|(_, v)| v.trim_start().starts_with("ENC[AES256_GCM,"))
     })
 }
+/// Check the upload before writing it to a host. Never open a credential here.
+pub(crate) fn validate_upload(text: &str) -> Result<(), StackError> {
+    inspect(text.as_bytes()).map(|_| ())
+}
+
 fn invalid() -> StackError {
     validation(
         "Invalid SOPS dotenv input. Use a file encrypted with native age recipients and full integrity protection.",

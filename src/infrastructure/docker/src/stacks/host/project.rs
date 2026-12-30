@@ -18,7 +18,7 @@ pub async fn execute(
     }
     let mut preview = None;
     let mut previous = None;
-    let (host, name, approved, save, restricted) = match request {
+    let (host, name, mut approved, save, restricted) = match request {
         HostRequest::ValidateSops {
             restricted,
             host,
@@ -189,7 +189,8 @@ pub async fn execute(
         if target != project.target || edits.is_empty() || edits.len() > 64 {
             return Err(denied());
         }
-        save_batch(&mut data, edits, |edit| {
+        let approvals = approved.as_mut().ok_or_else(denied)?;
+        save_batch(&project, &mut data, approvals, edits, |edit| {
             if cancel.is_cancelled() {
                 return Err(StackError::Cancelled);
             }
@@ -222,21 +223,23 @@ pub async fn execute(
             _ => "Cannot verify host paths or render the project with Docker Compose.".into(),
         })
     }
+    // A linked editor may request just the metadata (e.g. the missing .env
+    // tab). Apply the same mount checks as when opening a file.
+    if preview.is_some() || !data.saved.is_empty() || (previous.is_none() && approved.is_some()) {
+        super::editor::view(
+            &project,
+            &mut data,
+            approved.as_deref().unwrap_or_default(),
+            preview.as_deref(),
+        )?;
+    }
     if !data.save_originals.is_empty() {
         data.compact_for_comparison();
-    }
-    if let Some(path) = preview
-        && let Some(file) = data
-            .files
-            .iter_mut()
-            .find(|f| f.path == path && f.role == "configs" && !f.revision.is_empty())
-    {
-        file.content = project.entry(&path, "config_preview", true)?.content;
     }
     Ok(data)
 }
 
-fn relative(base: &str, value: &str) -> Result<String, StackError> {
+pub(super) fn relative(base: &str, value: &str) -> Result<String, StackError> {
     if value.starts_with('/') || value.contains('$') {
         return Err(denied());
     }
@@ -254,7 +257,10 @@ fn relative(base: &str, value: &str) -> Result<String, StackError> {
         .map(str::to_owned)
         .ok_or_else(denied)
 }
-fn declarations(yaml: &Value, base: &str) -> Result<Vec<(String, String, bool)>, StackError> {
+pub(super) fn declarations(
+    yaml: &Value,
+    base: &str,
+) -> Result<Vec<(String, String, bool)>, StackError> {
     let mut files = vec![];
     if yaml.get("include").is_some() {
         return Err(denied());
@@ -309,6 +315,12 @@ fn declarations(yaml: &Value, base: &str) -> Result<Vec<(String, String, bool)>,
         }
     }
     Ok(files)
+}
+
+pub(super) fn parse_document(text: &str) -> Option<Value> {
+    let mut doc = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text).ok()?;
+    citadel_stacks::resolve_compose_merges(&mut doc).ok()?;
+    serde_json::to_value(doc).ok()
 }
 
 pub(super) fn capture(
@@ -406,12 +418,7 @@ pub(super) fn capture(
         if let Some(text) = file.content.as_deref() {
             budget = budget.checked_sub(text.len()).ok_or_else(denied)?;
             if role == "compose" {
-                let parsed = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text)
-                    .ok()
-                    .and_then(|mut doc| {
-                        citadel_stacks::resolve_compose_merges(&mut doc).ok()?;
-                        serde_json::to_value(doc).ok()
-                    });
+                let parsed = parse_document(text);
                 match parsed {
                     Some(doc) => {
                         for (name, service) in doc["services"].as_object().into_iter().flatten() {
@@ -485,20 +492,15 @@ pub(super) fn capture(
 // Decide the whole write set before replacing the first file. Each replacement
 // checks identity again. Only the caller can reconcile an interrupted batch.
 pub(super) fn save_batch(
+    project: &Project,
     data: &mut HostSnapshot,
+    approved: &mut Vec<(String, String)>,
     edits: Vec<HostEdit>,
     mut replace: impl FnMut(&HostEdit) -> Result<(), StackError>,
 ) -> Result<(), StackError> {
+    super::editor::prepare(project, data, approved, &edits)?;
     let mut dirty = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
     for edit in edits {
-        if citadel_stacks::sops::encrypted(&edit.content)
-            || !seen.insert(edit.path.clone())
-            || edit.content.len() > 2097152
-            || edit.content.contains('\0')
-        {
-            return Err(denied());
-        }
         let file = data
             .files
             .iter()
@@ -512,6 +514,8 @@ pub(super) fn save_batch(
         }
     }
 
+    // Publish dependencies before a Compose edit that may start using them.
+    dirty.sort_by_key(|edit| edit.kind.is_none());
     for edit in dirty {
         if replace(&edit).is_err() {
             if data.saved.is_empty() {
@@ -521,6 +525,18 @@ pub(super) fn save_batch(
             }
             data.uncertain.push(edit.path);
             break;
+        }
+        // Permit same-batch Compose references only after exclusive creation.
+        if let Some(extra) = edit.editor_role()
+            && !data.editor_files.contains_key(&edit.path)
+        {
+            let role = if extra == "extra_env" {
+                "env_file"
+            } else {
+                "configs"
+            };
+            approved.push((edit.path.clone(), role.to_owned()));
+            approved.push((edit.path.clone(), extra.to_owned()));
         }
         // These are the exact bytes whose revision was checked before replacement.
         if let Some(file) = data.files.iter().find(|f| f.path == edit.path) {

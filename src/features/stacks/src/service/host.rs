@@ -310,17 +310,18 @@ impl StackService {
                 approved: if admin && action == "Preview" || query.stack.is_none() {
                     None
                 } else {
-                    prior.as_ref().map(HostSnapshot::approved)
+                    prior.as_ref().map(HostSnapshot::editor_approved)
                 },
             },
             "Save" => {
                 let baseline = prior.as_ref().ok_or(StackError::Forbidden)?;
+                baseline.validate_edits(&query.edits)?;
                 HostRequest::Save {
                     restricted: !admin,
                     host: selection.ok_or(StackError::Forbidden)?,
                     project,
                     target: baseline.target.clone(),
-                    approved: baseline.approved(),
+                    approved: baseline.editor_approved(),
                     edits: query.edits.clone(),
                 }
             }
@@ -338,7 +339,7 @@ impl StackService {
             // Do not lose the audit record if permissions or settings changed
             // while the executor was saving. Reauthorize before returning data.
             if let Some(stack) = saving {
-                reply.settings_error = self
+                let (committed_version, warning) = self
                     .store
                     .record_host_save(
                         actor,
@@ -349,9 +350,8 @@ impl StackService {
                         settings.as_ref(),
                     )
                     .await?;
-                if settings.is_some() && reply.settings_error.is_none() {
-                    version = Some(stack.row_version + 1);
-                }
+                version = Some(committed_version);
+                reply.settings_error = warning;
                 disk.save_originals.clear();
                 self.notifier.changed(id, "hostFiles");
             }
@@ -399,7 +399,13 @@ impl StackService {
                 || query.path.as_deref() != Some(&f.path)
                 || !matches!(
                     f.role.as_str(),
-                    "project" | "env_file" | "compose" | "configs" | "label_file"
+                    "project"
+                        | "env_file"
+                        | "compose"
+                        | "configs"
+                        | "label_file"
+                        | "extra_env"
+                        | "extra_config"
                 )
             {
                 f.content = None
