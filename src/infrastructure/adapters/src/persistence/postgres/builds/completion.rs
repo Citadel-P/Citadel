@@ -207,9 +207,10 @@ async fn update_deployment(
     *resolved_image_reference = Some(reference.into());
     *resolved_digest = digest.map(str::to_owned);
     *resolved_build_run_id = Some(run);
-    // Publish the new image to the saved definition. First Apply after
-    // adoption remains manual even with a preconfigured build trigger.
-    let redeploy = *redeploy_on_build && row.try_get::<bool, _>("can_redeploy").map_err(storage)?;
+    // Keep tracking the build while waiting for adoption or an age credential.
+    let redeploy = *redeploy_on_build
+        && row.try_get::<bool, _>("can_redeploy").map_err(storage)?
+        && !spec.needs_sops_credential();
     sqlx::query("UPDATE deployments SET spec=$2,rowversion=rowversion+1 WHERE id=$1")
         .bind(id)
         .bind(spec.to_storage_value().map_err(storage)?)

@@ -1,5 +1,15 @@
-use crate::{StackError, environment::valid_key, validation};
+//! Validate flat SOPS dotenv documents before credential access and after decryption.
+use crate::environment::valid_name;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Only counts belong in the deployment progress stream.
+pub fn summary(files: usize, entries: usize) -> String {
+    format!(
+        "Decrypted {files} SOPS {} containing {entries} {}.",
+        if files == 1 { "file" } else { "files" },
+        if entries == 1 { "entry" } else { "entries" }
+    )
+}
 
 pub fn encrypted(text: &str) -> bool {
     text.lines().any(|line| {
@@ -12,25 +22,23 @@ pub fn encrypted(text: &str) -> bool {
                 .is_some_and(|(_, v)| v.trim_start().starts_with("ENC[AES256_GCM,"))
     })
 }
-/// Check the upload before writing it to a host. Never open a credential here.
-pub(crate) fn validate_upload(text: &str) -> Result<(), StackError> {
+/// Check the upload before storing it. Never open a credential here.
+pub fn validate_upload(text: &str) -> Result<(), &'static str> {
     inspect(text.as_bytes()).map(|_| ())
 }
 
-fn invalid() -> StackError {
-    validation(
-        "Invalid SOPS dotenv input. Use a file encrypted with native age recipients and full integrity protection.",
-    )
+fn invalid() -> &'static str {
+    "Invalid SOPS dotenv input. Use a file encrypted with native age recipients and full integrity protection."
 }
 
-pub(super) struct Document {
+pub struct Document {
     pub keys: BTreeSet<String>,
     pub recipients: BTreeSet<String>,
 }
 
 // Validate the actual flat dotenv grammar before SOPS expands any indexed
 // metadata. Unsupported key sources and key groups never reach the CLI.
-pub(super) fn inspect(input: &[u8]) -> Result<Document, StackError> {
+pub fn inspect(input: &[u8]) -> Result<Document, &'static str> {
     if input.len() > 512 * 1024 || input.contains(&0) {
         return Err(invalid());
     }
@@ -44,7 +52,7 @@ pub(super) fn inspect(input: &[u8]) -> Result<Document, StackError> {
     {
         let (key, value) = line.split_once('=').ok_or_else(invalid)?;
         let Some(field) = key.strip_prefix("sops_") else {
-            if !valid_key(key) || !keys.insert(key.to_owned()) || keys.len() > 4096 {
+            if !valid_name(key) || !keys.insert(key.to_owned()) || keys.len() > 4096 {
                 return Err(invalid());
             }
             continue;
@@ -109,16 +117,19 @@ pub(super) fn inspect(input: &[u8]) -> Result<Document, StackError> {
     Ok(Document { keys, recipients })
 }
 
-pub(crate) fn check_plain(bytes: &[u8], keys: &BTreeSet<String>) -> Result<(), StackError> {
+// SOPS writes an LF after each value. Preserve literal CRs in the value.
+fn entries(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n')
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
+pub fn check_plain<'a>(bytes: &'a [u8], keys: &BTreeSet<String>) -> Result<&'a str, &'static str> {
     let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
     if text.contains('\0') || encrypted(text) {
         return Err(invalid());
     }
     let mut names = BTreeSet::new();
-    for l in text
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+    for l in entries(text) {
         let (key, _) = l.split_once('=').ok_or_else(invalid)?;
         if !names.insert(key.to_owned()) {
             return Err(invalid());
@@ -127,12 +138,37 @@ pub(crate) fn check_plain(bytes: &[u8], keys: &BTreeSet<String>) -> Result<(), S
     if &names != keys {
         return Err(invalid());
     }
-    Ok(())
+    Ok(text)
+}
+
+/// Convert verified SOPS dotenv output to Docker environment entries. SOPS
+/// escapes newlines only. Quotes, dollars and additional '=' are literal.
+pub fn environment(bytes: &[u8], keys: &BTreeSet<String>) -> Result<Vec<String>, &'static str> {
+    let text = check_plain(bytes, keys)?;
+    Ok(entries(text)
+        .map(|line| line.replace("\\n", "\n"))
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_preserves_literal_values_and_checks_names_before_delivery() {
+        let keys = BTreeSet::from(["TOKEN".into(), "EMPTY".into()]);
+        let values = environment(b"# skip\nTOKEN=\"${RAW}=one\\ntwo\"\r\nEMPTY=\n", &keys).unwrap();
+        assert_eq!(values, ["TOKEN=\"${RAW}=one\ntwo\"\r", "EMPTY="]);
+        for invalid in [
+            "TOKEN=x\nEMPTY=x\nEXTRA=x",
+            "TOKEN=x\nTOKEN=y",
+            "TOKEN=x\nEMPTY=\0",
+            "TOKEN=x\nEMPTY=ENC[AES256_GCM,...]",
+        ] {
+            assert!(environment(invalid.as_bytes(), &keys).is_err());
+        }
+    }
+
     #[test]
     fn rejects_ambiguous_documents_and_non_age_metadata_before_execution() {
         let text = "TOKEN=ENC[AES256_GCM,...]\nPLAIN_unencrypted=test\nsops_age__list_0__map_recipient=age1fixture\nsops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nsops_version=3.13.3\nsops_mac=ENC[AES256_GCM,...]\n";

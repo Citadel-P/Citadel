@@ -16,13 +16,13 @@ export const CredentialComponents: RegularResourceComponents<AuthorizedCredentia
   Icon: CitadelIcons.Credential,
   Content: CredentialsTable,
   header: {
-    subtitle: 'Manage reusable logins and Stack decryption keys.',
+    subtitle: 'Manage reusable logins and age decryption keys.',
     showTagFilter: true,
     Filters: CredentialFilters,
     activeFilterParams: ['usage', 'method'],
   },
   emptyState: {
-    description: 'Add a login for Git, a registry or a secret provider, or an age key for Stack files.',
+    description: 'Add a login for Git, a registry or a secret provider, or an age key for encrypted environment files.',
   },
   DropdownActions: CredentialDropdownActions,
   GroupActions: resourceGroupActions('Credential', CredentialGroupActions),

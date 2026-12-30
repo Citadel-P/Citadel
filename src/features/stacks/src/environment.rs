@@ -21,13 +21,7 @@ pub fn has_cli_settings(text: &str) -> bool {
     })
 }
 
-pub fn valid_key(key: &str) -> bool {
-    let mut chars = key.bytes();
-    chars
-        .next()
-        .is_some_and(|c| c == b'_' || c.is_ascii_alphabetic())
-        && chars.all(|c| c == b'_' || c.is_ascii_alphanumeric())
-}
+pub use citadel_primitives::environment::valid_name as valid_key;
 
 pub fn invalid() -> StackError {
     StackError::Validation(

@@ -634,7 +634,15 @@ async fn ensure_orphaned_owner<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     inspection: &Value,
 ) -> Result<(), DeploymentError> {
-    let labels = field(field(inspection, "Config"), "Labels")
+    let labels = field(field(inspection, "Config"), "Labels");
+    // The container has resolved values but no recoverable file or credential
+    // reference. Never turn those values into a plaintext adoption draft.
+    if labels[citadel_primitives::SOPS_ENV_LABEL] == "true" {
+        return Err(DeploymentError::Conflict(
+            "This container uses SOPS. Create a Deployment with the original encrypted file instead.".into(),
+        ));
+    }
+    let labels = labels
         .as_object()
         .map(|labels| {
             labels
@@ -683,4 +691,24 @@ fn same_repository(context: &Context, references: &[String]) -> bool {
             .iter()
             .filter_map(|s| repository(s))
             .any(|repo| originals.contains(&repo))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sops_containers_never_become_plaintext_adoption_drafts() {
+        let pool = PgPool::connect_lazy("postgres://unused@127.0.0.1:1/unused").unwrap();
+        let labels = serde_json::json!({(citadel_primitives::SOPS_ENV_LABEL):"true"});
+        for inspection in [
+            serde_json::json!({"Config":{"Labels":labels}}),
+            serde_json::json!({"config":{"labels":labels}}),
+        ] {
+            assert!(matches!(
+                ensure_orphaned_owner(&pool, &inspection).await,
+                Err(DeploymentError::Conflict(message)) if message.contains("SOPS")
+            ));
+        }
+    }
 }

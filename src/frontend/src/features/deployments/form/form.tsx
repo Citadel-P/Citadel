@@ -1,3 +1,6 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { invalidateCredentials } from '@/features/credentials/queries';
+import { useDeploymentSopsActor } from './sops-bindings';
 import { CitadelIcons } from '@/lib/icons';
 import { Braces, Files, KeyRound, PackagePlus } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -92,17 +95,35 @@ const image_source = {
 
 export type DeploymentInput = CreateDeploymentInput | PatchDeploymentInput;
 
+function withoutSops(value: Partial<DeploymentInput>): Partial<DeploymentInput> {
+  if (!value.spec || !('sops' in value.spec)) return value;
+  const { sops: _sops, ...spec } = value.spec;
+  const { spec: _spec, ...other } = value;
+  return Object.keys(spec).length ? { ...other, spec } : other;
+}
+
+function previewDeployment(value: DeploymentInput) {
+  const file = value.spec?.sops;
+  if (!file?.content) return value;
+  return {
+    ...value,
+    spec: { ...value.spec, sops: { path: file.path, status: 'Connect an age credential after saving' } },
+  };
+}
+
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_ADOPTION_ISSUES: AdoptionIssue[] = [];
 export const DeploymentForm = ({
   mode,
   metadataChanged,
   bindingNotice,
+  canViewResourceBindings,
   disabled: readOnly,
 }: {
   mode: 'add' | 'edit';
   metadataChanged?: boolean;
   bindingNotice?: boolean;
+  canViewResourceBindings?: boolean;
   disabled?: boolean;
 }) => {
   const id = useParams().id;
@@ -125,9 +146,10 @@ export const DeploymentForm = ({
   const automatedOperationsEnabled = hasLicenseCapability(LicenseCapability.AutomatedOperations);
   const operationalGuardrailsEnabled = hasLicenseCapability(LicenseCapability.OperationalGuardrails);
 
-  const { mutateAsync: createDeployment } = useMutate('createDeployment');
+  const queryClient = useQueryClient();
+  const { mutateAsync: createDeployment, savePrivate: createPrivate } = useMutate('createDeployment');
   const { mutateAsync: adoptContainer } = useMutate('adoptContainer');
-  const { mutateAsync: updateDeployment } = useMutate('updateDeployment');
+  const { mutateAsync: updateDeployment, savePrivate: updatePrivate } = useMutate('updateDeployment');
   const { data: deploymentCfg } = useRead('getDeploymentConfig', { deploymentId: id });
   const { data: buildProjectsData, isFetching: buildProjectsLoading } = useRead('listBuildProjects');
   const { data: duplicateDraftData, isFetching: isDuplicateDraftLoading } = useRead(
@@ -244,6 +266,10 @@ export const DeploymentForm = ({
   const protectionResourceId = mode === 'edit' && currentPlatformId === original.platformId ? id : undefined;
   const { policy } = useWorkloadProtections(currentPlatformId, 'Deployment', protectionResourceId);
   const currentSpec = { ...original.spec, ...update.spec };
+  const sopsActor = useDeploymentSopsActor(
+    !disabled && !adoptFrom && !duplicateFrom && (mode === 'add' || !!canViewResourceBindings),
+    mode === 'add',
+  );
   const currentImage = update.spec?.image ?? original.spec?.image;
   const provider = currentImage?.$type;
   const updateRestriction =
@@ -379,12 +405,19 @@ export const DeploymentForm = ({
       }
 
       const data = payload as CreateDeploymentInput;
-      return createDeployment({ data });
+      return data.spec.sops?.content ? createPrivate({ data }) : createDeployment({ data });
     },
     onUpdate: async (payload) => {
       if (!id) throw new Error('A resource ID is required to update this resource.');
-      const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: payload.spec };
-      return updateDeployment({ deploymentId: id, data });
+      // A replacement must never inherit the previous file's credential or revision
+      // from FormBuilder's deep merge. Omit the binding on unrelated settings edits.
+      const sops = update.spec?.sops;
+      const data = { platformId: payload.platformId, rowVersion: original.rowVersion, spec: { ...payload.spec, sops } };
+      const save = sops?.content ? updatePrivate : updateDeployment;
+      const result = await save({ deploymentId: id, data });
+      const previous = original.spec?.sops?.credentialId;
+      if (sops !== undefined && previous) void invalidateCredentials(queryClient, [previous]);
+      return result;
     },
     onRefresh: () => reconcile(),
   });
@@ -776,6 +809,15 @@ export const DeploymentForm = ({
                 lookup={resourceBindingLookupData?.data}
                 disabled={disabled}
                 canLoad={!adoptFrom && !duplicateFrom}
+                sops={canViewResourceBindings || sopsActor ? currentSpec.sops : undefined}
+                savedPreview={
+                  sopsActor && id && currentSpec.sops?.revision
+                    ? { actor: sopsActor, deploymentId: id, revision: currentSpec.sops.revision }
+                    : undefined
+                }
+                onEncrypted={
+                  sopsActor ? (sops) => set((previous) => ({ spec: { ...previous.spec!, sops } })) : undefined
+                }
                 onChange={(environmentVariables) =>
                   set((previous) => ({ spec: { ...previous.spec!, environmentVariables } }))
                 }
@@ -840,6 +882,9 @@ export const DeploymentForm = ({
       currentSpec.networks?.length,
       currentSpec.volumes?.length,
       currentSpec.environmentVariables?.length,
+      currentSpec.sops,
+      sopsActor,
+      canViewResourceBindings,
       currentSpec.configFiles?.length,
       currentSpec.updateBehavior,
       availableImageSources,
@@ -931,7 +976,12 @@ export const DeploymentForm = ({
         original={original}
         update={update}
         setUpdate={setUpdate}
-        normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
+        prepareDraft={withoutSops}
+        preparePreview={previewDeployment}
+        normalizeUpdate={(patch) => {
+          const next = omitUnchangedConfigFiles(patch, original.spec?.configFiles);
+          return next.spec?.sops === null && !original.spec?.sops ? withoutSops(next) : next;
+        }}
         onReset={() => setUpdate({})}
         onSave={async (value) => {
           await handleSave(

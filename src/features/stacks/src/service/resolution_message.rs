@@ -101,14 +101,6 @@ pub(super) fn compose_resolution_message(
     message
 }
 
-pub(super) fn sops_summary(files: usize, entries: usize) -> String {
-    format!(
-        "Decrypted {} containing {entries} {}.",
-        count(files, "SOPS file"),
-        if entries == 1 { "entry" } else { "entries" }
-    )
-}
-
 fn count(value: usize, singular: &str) -> String {
     format!("{value} {singular}{}", if value == 1 { "" } else { "s" })
 }
@@ -172,11 +164,11 @@ mod tests {
     #[test]
     fn separates_direct_secrets_from_sops_file_entries() {
         assert_eq!(
-            sops_summary(1, 2),
+            citadel_primitives::sops::summary(1, 2),
             "Decrypted 1 SOPS file containing 2 entries."
         );
         assert_eq!(
-            sops_summary(2, 3),
+            citadel_primitives::sops::summary(2, 3),
             "Decrypted 2 SOPS files containing 3 entries."
         );
         assert_eq!(

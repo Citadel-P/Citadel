@@ -37,6 +37,7 @@ impl DeploymentService {
             .config_files
             .as_ref()
             .is_some_and(|files| !files.is_empty())
+            || input.spec.sops.is_some()
             || !input.spec.environment_import.is_empty()
         {
             return Err(DeploymentError::Validation(

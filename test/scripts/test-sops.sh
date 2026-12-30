@@ -35,6 +35,9 @@ printf "API_TOKEN='synthetic-service'\nMODE=from-file\n" | encrypt_fixture >"$ro
 SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib sops -- --include-ignored --test-threads=1
 if [[ -n ${CITADEL_TEST_SOPS_DATABASE_URL:-} ]]; then
   SQLX_OFFLINE=true CITADEL_WORKLOAD_DATABASE_URL="$CITADEL_TEST_SOPS_DATABASE_URL" \
+    cargo test --locked -p citadel-server --test deployments_http \
+    deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle -- --ignored --exact
+  SQLX_OFFLINE=true CITADEL_WORKLOAD_DATABASE_URL="$CITADEL_TEST_SOPS_DATABASE_URL" \
     cargo test --locked -p citadel-server --test stacks_http \
     stack_endpoints_enforce_auth_and_persist_apply_release_and_delete -- --ignored --exact
 fi

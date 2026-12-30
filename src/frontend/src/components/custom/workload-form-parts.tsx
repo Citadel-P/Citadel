@@ -67,10 +67,15 @@ export function workloadConfigTab(
     disabled: boolean;
     metadataChanged?: boolean;
     bindingNotice?: boolean;
+    canViewResourceBindings?: boolean;
   }>,
 ) {
   return configTab<DeploymentView | StackView>(({ resource, ...props }) => (
-    <Form {...props} bindingNotice={!!resource.bindingStatus} />
+    <Form
+      {...props}
+      bindingNotice={!!resource.bindingStatus || !!resource.needsSopsCredential}
+      canViewResourceBindings={resource.capabilities?.canViewResourceBindings}
+    />
   ));
 }
 

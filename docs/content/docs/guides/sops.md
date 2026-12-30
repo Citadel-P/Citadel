@@ -7,6 +7,8 @@ Give an Nginx service two environment variables from one SOPS-encrypted
 file. You’ll upload the file in **Config**, then connect its age key in
 **Bindings**. The same binding works for a file with dozens of variables.
 
+For a single container, use the same encrypted file and age credential with a [Deployment](/resources/deployments#encrypted-environment-file-sops). Every key goes directly into that container’s environment.
+
 Already have an encrypted file? Start at [Install SOPS on Core](#2-install-sops-on-core).
 For an existing project, see [Git and Host files](#git-and-host-files).
 

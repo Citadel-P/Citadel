@@ -22,6 +22,7 @@ fn external_spec() -> DeploymentSpec {
         networks: None,
         command: None,
         config_files: None,
+        sops: None,
         environment_import: Vec::new(),
         environment_variables: None,
     }
@@ -148,4 +149,30 @@ fn duplicate_disables_build_redeployment_and_removes_provenance() {
             ..
         }
     ));
+}
+
+#[test]
+fn encrypted_file_is_storage_only_and_never_duplicated() {
+    let mut spec = external_spec();
+    let mut file: crate::DeploymentSops = serde_json::from_value(serde_json::json!({
+        "path": "prod.env", "content": "test-upload"
+    }))
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&file)
+            .unwrap()
+            .contains("test-upload")
+    );
+    file.content = None;
+    file.sealed = "sealed-test-file".into();
+    file.revision = uuid::Uuid::now_v7().to_string();
+    spec.sops = Some(file);
+    let public = serde_json::to_string(&spec).unwrap();
+    assert!(!public.contains("sealed-test-file"));
+    assert!(public.contains("prod.env"));
+    let stored = spec.to_storage_value().unwrap();
+    assert!(stored.to_string().contains("sealed-test-file"));
+    assert_eq!(DeploymentSpec::from_storage_value(stored).unwrap(), spec);
+    assert!(spec.validate_duplicate().is_err());
+    assert!(spec.for_duplicate().sops.is_none());
 }

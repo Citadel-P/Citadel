@@ -298,6 +298,9 @@ it('highlights the first Deploy even without an applied configuration to compare
   const { rerender } = renderCitadel(<Actions resource={resource} />);
   const deploy = () => screen.getByRole('button', { name: 'Deploy' });
   expect(deploy()).toHaveClass('motion-safe:animate-pending-action');
+  rerender(<Actions resource={{ ...resource, needsSopsCredential: true }} />);
+  expect(deploy()).toBeDisabled();
+  expect(deploy()).not.toHaveClass('motion-safe:animate-pending-action');
   rerender(<Actions resource={{ ...resource, controlState: ResourceControlState.Processing }} />);
   expect(deploy()).toBeDisabled();
   expect(deploy()).not.toHaveClass('motion-safe:animate-pending-action');
@@ -552,12 +555,13 @@ describe('deployment activity header', () => {
 
 it('shows binding changes across tabs and clears the reminder with the next applied snapshot', () => {
   const Actions = DeploymentFormComponents.EditForm!.Header.ActionButtons;
-  const page = (bindingStatus?: string) => {
+  const page = (bindingStatus?: string, needsSopsCredential = false) => {
     const resource = {
       ...deployment(DeploymentStatus.Healthy),
       name: 'web',
       latestActivityView: null,
       bindingStatus,
+      needsSopsCredential,
       hasPendingDesiredChanges: !!bindingStatus,
     };
     return (
@@ -572,6 +576,12 @@ it('shows binding changes across tabs and clears the reminder with the next appl
   expect(button()).toHaveClass('motion-safe:animate-pending-action');
   expect(screen.getByText('Redeployment required')).toBeVisible();
   expect(screen.getByText(/Referenced variables or secrets have changed/)).toBeVisible();
+  rerender(page('Changed', true));
+  expect(button()).toBeDisabled();
+  expect(screen.getByText('SOPS credential required')).toBeVisible();
+  expect(screen.queryByText('Redeployment required')).toBeNull();
+  rerender(page('Missing', true));
+  expect(screen.getByText('Review bindings')).toBeVisible();
   rerender(page('Missing'));
   expect(screen.getByText('Review bindings')).toBeVisible();
   expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
@@ -579,4 +589,95 @@ it('shows binding changes across tabs and clears the reminder with the next appl
   rerender(page());
   expect(screen.queryByText('Review bindings')).not.toBeInTheDocument();
   expect(button()).not.toHaveClass('motion-safe:animate-pending-action');
+});
+
+it('stages encrypted dotenv replacements separately and never drafts or reuses the saved binding', async () => {
+  mockLocalDeployment();
+  const patch = vi.fn();
+  const config = {
+    id: 'web',
+    name: 'web',
+    platformId: 'host',
+    rowVersion: 4,
+    spec: {
+      image: { $type: 'Local', imageId: 'nginx' },
+      networks: ['bridge'],
+      environmentVariables: ['PORT=8080'],
+      sops: { path: 'old.env', revision: 'r1', credentialId: 'age', materialRevision: 7 },
+    },
+  };
+  const preview = vi.fn();
+  server.use(
+    http.get('*/api/v1/deployments/web/sops/r1', () => {
+      preview();
+      return HttpResponse.json({ revision: 'r1', content: 'MODE=ENC[AES256_GCM,saved-ciphertext]' });
+    }),
+    http.get('*/api/v1/profile', () => HttpResponse.json({ id: 'person', authentication: { isSharedAccount: false } })),
+    http.get('*/api/v1/deployments/web/_cfg', () => HttpResponse.json(config)),
+    http.patch('*/api/v1/deployments/web', async ({ request }) => {
+      patch(await request.json());
+      return HttpResponse.json(config);
+    }),
+  );
+  const { user, queryClient } = renderCitadelRoutes(
+    [{ path: '/deployments/edit/:id', element: <DeploymentForm mode="edit" canViewResourceBindings /> }],
+    {
+      route: '/deployments/edit/web',
+      auth: { accessToken: `header.${btoa(JSON.stringify({ sub: 'sops-test' }))}.signature` },
+    },
+  );
+  const tab = await screen.findByRole('button', { name: 'old.env' });
+  expect(preview).not.toHaveBeenCalled();
+  await user.click(tab);
+  await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+  expect(screen.getByText('Connected. All keys are added at deployment.')).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Remove encrypted file' })).toBeVisible();
+  const content = 'MODE=ENC[AES256_GCM,data:mock-ciphertext]\nsops_version=3.10';
+  const file = new File([content], 'demo.enc.env');
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(content).buffer });
+  await user.upload(screen.getByLabelText('Upload encrypted replacement'), file);
+  expect(await screen.findByRole('button', { name: 'demo.enc.env', pressed: true })).toBeVisible();
+  expect(screen.getByText(/Read-only preview/)).toBeVisible();
+  expect(JSON.stringify(localStorage)).not.toMatch(/saved-ciphertext|mock-ciphertext|demo.enc.env/);
+  await user.click(screen.getByRole('button', { name: 'Environment' }));
+  expect(document.body).not.toHaveTextContent('mock-ciphertext');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  await waitFor(() => expect(patch).toHaveBeenCalledOnce());
+  expect(patch.mock.calls[0][0].spec.sops).toEqual({ path: file.name, content });
+  expect(patch.mock.calls[0][0].spec.environmentVariables).toEqual(['PORT=8080']);
+  expect(
+    queryClient
+      .getMutationCache()
+      .getAll()
+      .map((entry) => entry.state.variables),
+  ).toEqual([]);
+});
+
+it.each([true, false])('uses global Deployment binding access on create (%s)', async (allowed) => {
+  mockLocalDeployment();
+  server.use(
+    http.get('*/api/v1/profile', () =>
+      HttpResponse.json({
+        id: 'person',
+        authentication: { isSharedAccount: false },
+        authorization: { canCreateDeploymentBindings: allowed },
+      }),
+    ),
+  );
+  const { user, queryClient } = renderCitadel(<DeploymentForm mode="add" />, { route: '/deployments/add' });
+  await waitFor(() => expect(queryClient.getQueryData(['getCurrentProfile', {}])).toBeDefined());
+  const file = new File([], 'demo.enc.env');
+  Object.defineProperty(file, 'arrayBuffer', {
+    value: async () => new TextEncoder().encode('sops_version=3.10').buffer,
+  });
+  await user.upload(screen.getByLabelText('Upload environment file'), file);
+  if (!allowed) {
+    expect(await screen.findByText(/can’t load SOPS files/)).toBeVisible();
+    expect(screen.queryByText(file.name)).toBeNull();
+    return;
+  }
+  expect(await screen.findByRole('button', { name: file.name, pressed: true })).toBeVisible();
+  expect(screen.getByText('SOPS')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Remove encrypted file' }));
+  expect(screen.queryByText(file.name)).toBeNull();
 });

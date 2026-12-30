@@ -30,6 +30,9 @@ impl PostgresDeploymentRepository {
             AND filter_link.resourceid = d.id
             AND filter_tag.normalizedname=lower(requested.name)))"#;
             const ORDER: &str = "d.createdat DESC, d.name, d.id";
+            // Lists need binding metadata, never the sealed upload.
+            const LIST_SPEC: &str =
+                r#"jsonb_set(d.spec, '{Sops,Sealed}', '""'::jsonb, false) AS spec"#;
             // Bound authorized keys before projecting activity, tags and runtime observations.
             let query = if filter.limit.is_some() {
                 format!(
@@ -40,11 +43,13 @@ impl PostgresDeploymentRepository {
                     {FILTER} ORDER BY {ORDER} LIMIT $8
                 )
                 SELECT item.* FROM page CROSS JOIN LATERAL (
-                    {PROJECTION} WHERE d.id=page.id LIMIT 1
+                    SELECT {LIST_SPEC}, {PROJECTION} WHERE d.id=page.id LIMIT 1
                 ) item ORDER BY item.createdat DESC,item.name,item.id"#
                 )
             } else {
-                format!("{AUTHORIZED_CTES}{PROJECTION} {FILTER} ORDER BY {ORDER} LIMIT $8")
+                format!(
+                    "{AUTHORIZED_CTES} SELECT {LIST_SPEC}, {PROJECTION} {FILTER} ORDER BY {ORDER} LIMIT $8"
+                )
             };
             sqlx::query(AssertSqlSafe(query.as_str()))
                 .bind(actor_id.value())
@@ -114,7 +119,7 @@ impl PostgresDeploymentRepository {
                 .resource;
             let name =
                 available_duplicate_name(&self.pool, &source.name, source.platform_id).await?;
-            let warnings = has_likely_host_bind(source.spec.volumes.as_deref())
+            let mut warnings: Vec<_> = has_likely_host_bind(source.spec.volumes.as_deref())
                 .then(|| DuplicateWarning {
                     code: "HOST_BIND_MOUNT".to_owned(),
                     message: "This deployment contains host paths that may not exist on another platform.".to_owned(),
@@ -122,6 +127,13 @@ impl PostgresDeploymentRepository {
                 })
                 .into_iter()
                 .collect();
+            if source.spec.sops.is_some() {
+                warnings.push(DuplicateWarning {
+                    code: "SOPS_FILE_OMITTED".into(),
+                    message: "After creating the copy, upload the encrypted environment file and connect its age credential.".into(),
+                    field_path: Some("spec.sops".into()),
+                });
+            }
             Ok(DeploymentDuplicateDraft {
                 draft: DeploymentDraft {
                     name,
@@ -144,8 +156,8 @@ pub(super) const AUTHORIZED_CTES: &str =
     super::super::authorization::workload_grants!(Deployment, 1);
 
 pub(super) const PROJECTION: &str = r#"
-SELECT d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactorid,
-       d.status, d.controlstate, d.rowversion, d.spec, d.adoptedcontainerid,
+d.id, d.name, d.description, d.platformid, d.createdat, d.createdbyactorid,
+       d.status, d.controlstate, d.rowversion, d.adoptedcontainerid,
        workload_binding_status('Deployment',d.id,d.lastappliedbindings) AS binding_status,
        (COALESCE(d.spec->'ConfigFiles','[]'::jsonb) IS DISTINCT FROM d.lastappliedconfigfiles) AS files_pending,
        -- A failed first Start can leave a linked container without an applied definition.
@@ -234,7 +246,7 @@ SELECT item.*, ARRAY(
     ORDER BY file.position
 ) AS revisions
 FROM (
-    {PROJECTION}
+    SELECT d.spec, {PROJECTION}
     WHERE d.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) = ANY($4))
     LIMIT 1
 ) item"#

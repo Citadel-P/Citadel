@@ -1,5 +1,5 @@
 use super::*;
-use citadel_primitives::AuthorizedResource;
+use citadel_primitives::{AuthorizedResource, PermissionPolicy};
 impl DeploymentService {
     pub async fn list(
         &self,
@@ -27,9 +27,16 @@ impl DeploymentService {
         administrator: bool,
         id: Uuid,
     ) -> Result<DeploymentConfig, DeploymentError> {
-        self.get(actor_id, administrator, id)
-            .await
-            .map(|value| DeploymentConfig::from(&value.resource))
+        self.get(actor_id, administrator, id).await.map(|value| {
+            let mut config = DeploymentConfig::from(&value.resource);
+            if !value
+                .effective_permission
+                .allows(crate::permissions::ReadDeploymentBindings::REQUIREMENT)
+            {
+                config.spec.sops = None;
+            }
+            config
+        })
     }
 
     pub async fn duplicate_draft(

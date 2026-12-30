@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ExternalLink, Globe, Plus } from 'lucide-react';
+import { ExternalLink, Globe, LoaderCircle, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -49,6 +49,7 @@ type Props = {
   value?: Authentication | null;
   disabled?: boolean;
   summary?: boolean;
+  checkingAvailability?: boolean;
   onRevisionChange?: (revision: number | undefined) => void;
   onChange: (value: Authentication) => void;
 };
@@ -62,11 +63,17 @@ export function CredentialPicker({
   onChange,
   onRevisionChange,
   summary,
+  checkingAvailability,
 }: Props) {
   const client = useQueryClient();
   const [importTarget, setImportTarget] = useState<string>();
   const { data, credentials, isError, isLoading, isFetching, refetch } = useCredentialsGroup([], true);
   const sops = usage === 'Sops';
+  const loadingMessage = checkingAvailability
+    ? 'Checking SOPS…'
+    : sops && (isLoading || (isError && isFetching))
+      ? 'Loading credentials…'
+      : undefined;
   const destination = sops ? target : usage === 'Git' ? gitDestination(target) : target.trim().toLowerCase();
   const method = sops
     ? Method.SopsAge
@@ -80,7 +87,8 @@ export function CredentialPicker({
     item.usage === usage &&
     (!method || item.method === method) &&
     (sops
-      ? !!destination && (!item.destination || item.destination === destination)
+      ? !!destination &&
+        (!item.destination || (!destination.startsWith('deployment:') && item.destination === destination))
       : !destination || item.destination === destination);
   const items = (credentials ?? []).filter(compatible);
   // An unchanged association is safe to keep even when the actor cannot select it again.
@@ -113,6 +121,13 @@ export function CredentialPicker({
   const unavailable = value?.kind === 'Credential' && !selected && !!data;
   const relativePath = usage === 'Git' && !destination && target ? '/' + target : '';
 
+  if (summary && loadingMessage)
+    return (
+      <span role="status" className="inline-flex items-center gap-1.5 text-muted-foreground">
+        <LoaderCircle aria-hidden className="size-3.5 motion-safe:animate-spin" />
+        {loadingMessage}
+      </span>
+    );
   if (summary)
     return (
       <span className="truncate">
@@ -125,9 +140,11 @@ export function CredentialPicker({
         <ResourceSelectorField
           aria-label="Credential"
           className="min-w-0 sm:flex-1"
+          matchTriggerWidth={sops}
           items={isError ? [] : items}
           selected={isError ? undefined : selected}
           placeholder={placeholder}
+          loadingMessage={loadingMessage}
           disabled={disabled || (isError && !allowAnonymous)}
           searchPlaceholder="Search compatible credentials"
           emptyMessage={isLoading ? 'Loading credentials…' : 'No matching credentials.'}
@@ -270,7 +287,7 @@ function CreateCredentialDialog({
             {sops ? 'Import age credential' : 'Create credential'}
           </DialogTitle>
           <DialogDescription>
-            Canceling the {sops ? 'Stack' : usage === 'Git' ? 'Git repository' : 'registry'} form won’t delete this
+            Canceling the {sops ? 'binding' : usage === 'Git' ? 'Git repository' : 'registry'} form won’t delete this
             credential.
           </DialogDescription>
         </DialogHeader>

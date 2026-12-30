@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use citadel_bindings::sops::SopsResolver;
 use citadel_bindings::{ResourceBindingScope, SecretProtector, SecretValueError};
 use citadel_deployments::{
     DeploymentBindingResolverPort, DeploymentBindingSnapshot, DeploymentError,
@@ -30,6 +31,10 @@ impl PostgresDeploymentBindingResolver {
 }
 
 impl DeploymentBindingResolverPort for PostgresDeploymentBindingResolver {
+    fn sops(&self) -> Result<&dyn SopsResolver, DeploymentError> {
+        Ok(&self.secrets)
+    }
+
     fn verify<'a>(
         &'a self,
         target: Uuid,

@@ -1,8 +1,6 @@
 use crate::{StackError, StackSpec, host::valid_selector, validation};
-use citadel_primitives::ActorId;
-use futures_util::future::BoxFuture;
+use citadel_bindings::sops::SopsSource;
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,14 +53,6 @@ impl SopsConfig {
             validation("Connect a SOPS credential in Bindings before using protected files.")
         })
     }
-}
-
-/// The resource whose access must be checked before using a file credential.
-#[derive(Debug, PartialEq, Eq)]
-pub enum SopsSource {
-    Git(Uuid),
-    WebEditor(Uuid),
-    Host { platform: Uuid, target: String },
 }
 
 impl StackSpec {
@@ -150,27 +140,4 @@ pub struct SopsReview {
     pub files: Vec<SopsInput>,
     pub approval: Option<String>,
     pub needs_review: bool,
-}
-
-/// Documents in input order and the credential revision used to open them.
-pub type OpenedDocuments = (Vec<Vec<u8>>, i64);
-
-/// A named source at one credential revision. An absent actor is only
-/// permitted for an existing, persisted association during execution.
-pub trait SopsResolver: Send + Sync {
-    fn open<'a>(
-        &'a self,
-        actor: Option<ActorId>,
-        credential: Uuid,
-        source: &'a SopsSource,
-        documents: Vec<&'a [u8]>,
-        cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<OpenedDocuments, StackError>>;
-    fn verify<'a>(
-        &'a self,
-        actor: Option<ActorId>,
-        credential: Uuid,
-        source: &'a SopsSource,
-        revision: i64,
-    ) -> BoxFuture<'a, Result<(), StackError>>;
 }

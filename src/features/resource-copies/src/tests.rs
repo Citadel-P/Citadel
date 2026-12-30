@@ -161,6 +161,27 @@ fn every_distinct_volume_requires_a_snapshot_and_receives_a_distinct_target() {
 }
 
 #[test]
+fn copy_warns_when_an_encrypted_environment_is_omitted() {
+    let mut source = deployment(json!(["data:/data"]));
+    let CopySpec::Deployment(spec) = &mut source.spec else {
+        unreachable!()
+    };
+    spec.sops = Some(
+        serde_json::from_value(json!({"path":"app.env","credentialId":Uuid::now_v7()})).unwrap(),
+    );
+    let snapshot = snapshot("data", None);
+    let request = request_fn(&source, &snapshot);
+    let plan = planning::plan(Uuid::now_v7(), source, request, vec![snapshot]).unwrap();
+    assert!(matches!(plan.spec, CopySpec::Deployment(spec) if spec.sops.is_none()));
+    assert!(
+        plan.preview
+            .warnings
+            .iter()
+            .any(|text| text.contains("age credential"))
+    );
+}
+
+#[test]
 fn deployment_copy_maps_repeated_mounts_to_one_independent_volume_and_preserves_flags() {
     let source = deployment(json!(["data:/data:ro", "data:/shared:rw"]));
     let snapshot = snapshot("data", None);

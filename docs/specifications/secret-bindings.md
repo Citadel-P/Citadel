@@ -37,6 +37,42 @@ clears the previous identity before the upload is read. An unavailable tool or
 failed file read leaves Save disabled until a new key is supplied. Scalar Bindings, network
 probes, backup secret selectors and scripts cannot use these identities.
 
+The Stack and Deployment binding dialogs check SOPS availability and load
+credentials in parallel. The picker shows progress and stays disabled until
+both checks succeed. Opening the picker alone never tests a credential.
+
+A standalone Deployment accepts one encrypted dotenv through **Load .env**.
+The editor opens the local upload in a separate read-only tab. Replacing
+it accepts only SOPS input and leaves ordinary environment entries intact.
+Browser drafts exclude the upload. Selecting the saved tab requests only the
+current file revision. The editor keeps the preview outside the query cache
+and drops it when the tab closes or the actor or revision changes.
+The [Deployment service](../../src/features/deployments/src/service/sops.rs)
+and Stacks use the same [file binding resolver](../../src/features/bindings/src/sops.rs),
+[document checks](../../src/features/primitives/src/sops.rs) and
+[PostgreSQL grant checks](../../src/infrastructure/adapters/src/persistence/postgres/bindings/sops.rs).
+Decryption and the subsequent access check share a cancellable 30-second
+deadline. The resolver checks the number of returned documents. A Stack
+validates every document before replacing any encrypted input in memory.
+A Deployment checks the credential revision again before
+container removal and before sending the replacement to Docker.
+The spec stores a sealed upload with a server-generated revision.
+Deployment views and activity snapshots omit both file content and storage envelope.
+The private preview endpoint requires a personal account with Deployment
+Write, Resource Bindings and Platform Read. It returns the original encrypted
+upload with `Cache-Control: no-store` and rejects stale revisions. Preview
+opens only the storage envelope and never invokes SOPS or reads the age key.
+Deployment activities show the connection state and opaque change markers
+for the file and binding. The filename and credential ID stay out of activity.
+Deployment resolution and credential recheck failures use the existing
+configuration resolution alert. Runtime diagnostics mask overlapping values
+against the original message before reporting or recording a failure.
+Write with Resource Bindings and Platform Read permits upload and removal.
+Testing and connecting require Credential Execute and Use. Test access returns
+names and a material revision. Connection rechecks access against the saved
+file and fences the revision inside the write transaction. Changing the file
+clears the association. Disconnecting requires no tool or credential access.
+
 The Stack file editor records a single SOPS selection. A Stack can save its
 encrypted inputs before choosing an identity. **Bindings → Add Binding →
 Encrypted environment file (SOPS)** connects one credential to all selected files.
@@ -101,7 +137,7 @@ SOPS executable. Executing a saved association
 uses existing Stack permissions. Historical rollback opens the current
 credential material for the selected release and can fail if a key was retired.
 
-Linked resources use the current Stack release and respect resource visibility.
+Linked resources use the saved Deployment spec or current Stack release and respect resource visibility.
 Deletion waits for active operations and fails for an attached identity.
 Historical releases alone do not retain a credential.
 
@@ -133,6 +169,11 @@ and the existing runtime have [separate outcomes](durable-operations.md).
 Explicitly restoring inheritance changes the winner on the next apply.
 
 ## Provider scope and testing
+
+**Add secret** starts with **Source**. For new bindings, the editor suggests
+the provider key or saved secret name when it is a valid binding name.
+Editing or clearing **Binding name** stops suggestions for that dialog.
+Changing the source preserves existing binding names and inherited overrides.
 
 | Method | Credential fixes | Reference selects |
 | --- | --- | --- |

@@ -1,9 +1,10 @@
-use super::{SopsConfig, SopsFile, SopsInput, SopsReview, document, encrypted};
+use super::{SopsConfig, SopsFile, SopsInput, SopsReview, encrypted};
 use crate::{
     StackApplySource, StackError, StackSpec,
     files::{compose_base, compose_document, env_files, resolve_file},
     validation,
 };
+use citadel_primitives::sops as document;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -302,15 +303,10 @@ impl Plan {
     }
 
     pub fn check_plain(&self, bytes: &[u8], keys: &Names) -> Result<(), StackError> {
-        document::check_plain(bytes, keys)?;
+        let text = document::check_plain(bytes, keys).map_err(validation)?;
         // A service file must not indirectly consume a protected project
         // variable outside the explicitly reviewed Compose destinations.
-        if !referenced(
-            std::str::from_utf8(bytes).map_err(|_| unsafe_input())?,
-            &self.project_keys,
-        )
-        .is_empty()
-        {
+        if !referenced(text, &self.project_keys).is_empty() {
             return Err(unsafe_input());
         }
         Ok(())
@@ -357,7 +353,7 @@ impl Plan {
                 _ => "env_file",
             };
             if let (Some(i), true, Some(_)) = (file, enc, item) {
-                let info = document::inspect(&source.files[i].content)?;
+                let info = document::inspect(&source.files[i].content).map_err(validation)?;
                 if usage.project {
                     if info
                         .keys

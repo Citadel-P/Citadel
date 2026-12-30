@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CircleHelp, Maximize2, Minimize2 } from 'lucide-react';
+import { Braces, CircleHelp, Loader2, LockKeyhole, X } from 'lucide-react';
 import type { editor as Monaco } from 'monaco-editor';
+import { useApiClientContext } from '@/api/api-client-context';
+import { invokeResource } from '@/api/dispatch';
 import type { LookupResourceInfo } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { bindingEditorClass, highlightBindings, type BindingHighlight } from '@/lib/file-bindings';
-import { MonacoToArrayEditor } from '@/lib/monaco';
+import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
+import { requestErrorMessage } from '@/lib/request-error';
 import { createEnvironmentParser } from '@/lib/utils';
+import { FileEditorToolbar, WorkloadFileTabs } from './workload-file-editor';
 import { LoadEnvironmentFile } from './load-environment-file';
 import { VariableReferences } from './file-binding-review';
 
@@ -20,6 +24,9 @@ type Props = {
   resource: 'deployment' | 'Service';
   disabled?: boolean;
   canLoad: boolean;
+  sops?: { path: string; content?: string | null; credentialId?: string | null } | null;
+  savedPreview?: { actor: string; deploymentId: string; revision: string };
+  onEncrypted?: (file: { path: string; content: string } | null) => void;
   onChange: (lines: string[]) => void;
 };
 
@@ -36,9 +43,15 @@ export function WorkloadEnvironment({
   resource,
   disabled = false,
   canLoad,
+  sops,
+  savedPreview,
+  onEncrypted,
   onChange,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
+  const [showEncrypted, setShowEncrypted] = useState(!!sops?.content);
+  const file = showEncrypted ? sops : null;
+  const preview = file?.content ? undefined : savedPreview;
   const sources = useMemo(() => {
     const known = new Map<string, Source>(names.map((name) => [name, undefined]));
     for (const { name, binding } of lookup ?? []) if (binding) known.set(name, binding);
@@ -58,79 +71,200 @@ export function WorkloadEnvironment({
     originals.set(assignment, line);
     return assignment;
   });
-  const expandLabel = expanded ? 'Collapse editor' : 'Expand editor';
+  const canUpload = canLoad && !disabled && (!file || !!onEncrypted);
+  const minHeight = expanded ? 500 : 150;
   return (
     <div role="group" aria-label="Environment editor" className="min-w-0 overflow-hidden rounded-md border">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/15 px-3 py-2">
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          Literal values are visible in configuration and may appear in browser drafts. Use Bindings for secrets.
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label="Environment syntax">
-                <CircleHelp className="text-muted-foreground" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent className="space-y-1">
-              <p>
-                <code>APP_ENV=production</code> sets a literal value.
-              </p>
-              <p>
-                <code>{'APP_NAME=${APP_NAME}'}</code> uses the exact binding name.
-              </p>
-              <p>
-                <code>{'$${NAME}'}</code> passes the placeholder literally.
-              </p>
-              <p>
-                <code>APP_NAME</code> is shorthand that ignores case when matching the binding.
-              </p>
-              <p>
-                <code>{'DB_PASSWORD=${POSTGRES_PASSWORD}'}</code> uses a binding under a different name.
-              </p>
-            </TooltipContent>
-          </Tooltip>
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {canLoad && !disabled && <LoadEnvironmentFile value={value} onLoad={onChange} />}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={expandLabel}
-            title={expandLabel}
-            onClick={() => setExpanded(!expanded)}>
-            {expanded ? <Minimize2 /> : <Maximize2 />}
-          </Button>
-        </div>
-      </div>
-      <div className="border-t">
-        <MonacoToArrayEditor
-          value={displayed}
-          preserveLines
-          language="key_value"
-          className={bindingEditorClass}
-          options={editorOptions}
-          minHeight={expanded ? 500 : 150}
-          readOnly={disabled}
-          completionMode="environment"
-          completionItems={items}
-          completionItemDetail="Citadel variable or secret"
-          validateItem={(line) => parse(line).error}
-          onChange={(edited = []) => {
-            if (disabled) return;
-            onChange(edited.map((line) => originals.get(line) ?? line));
-          }}
-          renderFooter={(text, editor) => (
-            <EnvironmentReferences
-              text={text}
-              editor={editor}
-              sources={sources}
-              parse={parse}
-              lookupReady={lookupReady}
-            />
-          )}
+      {sops && (
+        <WorkloadFileTabs
+          tabs={[
+            { name: 'Environment', icon: Braces, selected: !file },
+            { name: sops.path, icon: LockKeyhole, selected: !!file, encrypted: true, dirty: !!sops.content },
+          ]}
+          onSelect={(index) => setShowEncrypted(index === 1)}
         />
+      )}
+      <FileEditorToolbar
+        className="bg-muted/15"
+        expanded={expanded}
+        environment={canUpload}
+        toggle={!file || file.content || savedPreview ? () => setExpanded(!expanded) : undefined}>
+        {file ? (
+          <span className="text-muted-foreground">
+            {file.content
+              ? 'Read-only preview. Save, then connect an age credential in Bindings.'
+              : file.credentialId
+                ? 'Connected. All keys are added at deployment.'
+                : 'Connect an age credential in Bindings.'}
+          </span>
+        ) : (
+          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+            Literal values are visible in configuration and may appear in browser drafts. Use Bindings for secrets.
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label="Environment syntax">
+                  <CircleHelp className="text-muted-foreground" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent className="space-y-1">
+                <p>
+                  <code>APP_ENV=production</code> sets a literal value.
+                </p>
+                <p>
+                  <code>{'APP_NAME=${APP_NAME}'}</code> uses the exact binding name.
+                </p>
+                <p>
+                  <code>{'$${NAME}'}</code> passes the placeholder literally.
+                </p>
+                <p>
+                  <code>APP_NAME</code> is shorthand that ignores case when matching the binding.
+                </p>
+                <p>
+                  <code>{'DB_PASSWORD=${POSTGRES_PASSWORD}'}</code> uses a binding under a different name.
+                </p>
+                {onEncrypted && (
+                  <p>
+                    Load .env also accepts one SOPS-encrypted file. Its keys are added directly to the container
+                    environment.
+                  </p>
+                )}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        )}
+        {canUpload && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <LoadEnvironmentFile
+              key={file ? 'encrypted' : 'environment'}
+              value={value}
+              onLoad={onChange}
+              encryptedOnly={!!file}
+              onEncrypted={
+                onEncrypted &&
+                ((upload) => {
+                  onEncrypted(upload);
+                  setShowEncrypted(true);
+                })
+              }
+            />
+            {file && onEncrypted && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label="Remove encrypted file"
+                onClick={() => {
+                  onEncrypted(null);
+                  setShowEncrypted(false);
+                }}>
+                <X /> Remove
+              </Button>
+            )}
+          </div>
+        )}
+      </FileEditorToolbar>
+      <div className="border-t">
+        {file ? (
+          file.content || savedPreview ? (
+            <EncryptedPreview
+              key={preview ? [preview.actor, preview.deploymentId, preview.revision].join(':') : 'upload'}
+              upload={file.content}
+              saved={preview}
+              minHeight={minHeight}
+            />
+          ) : (
+            <p className="px-3 py-4 text-xs text-muted-foreground">
+              Saved file contents are private. Preview requires permission to manage this Deployment’s bindings.
+            </p>
+          )
+        ) : (
+          <MonacoToArrayEditor
+            value={displayed}
+            preserveLines
+            language="key_value"
+            className={bindingEditorClass}
+            options={editorOptions}
+            minHeight={minHeight}
+            readOnly={disabled}
+            completionMode="environment"
+            completionItems={items}
+            completionItemDetail="Citadel variable or secret"
+            validateItem={(line) => parse(line).error}
+            onChange={(edited = []) => {
+              if (disabled) return;
+              onChange(edited.map((line) => originals.get(line) ?? line));
+            }}
+            renderFooter={(text, editor) => (
+              <EnvironmentReferences
+                text={text}
+                editor={editor}
+                sources={sources}
+                parse={parse}
+                lookupReady={lookupReady}
+              />
+            )}
+          />
+        )}
       </div>
     </div>
+  );
+}
+
+function EncryptedPreview({
+  upload,
+  saved,
+  minHeight,
+}: {
+  upload?: string | null;
+  saved?: Props['savedPreview'];
+  minHeight: number;
+}) {
+  const { apiClient } = useApiClientContext();
+  const [content, setContent] = useState<string>();
+  const [error, setError] = useState<string>();
+  const { deploymentId, revision } = saved ?? {};
+  // Keep the private read in this tab only, outside form drafts and the query cache.
+  useEffect(() => {
+    if (!deploymentId || !revision || error) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    invokeResource(apiClient, 'getDeploymentSopsFile', { deploymentId, revision }, { signal })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        if (data?.revision === revision && data.content) setContent(data.content);
+        else setError('Could not load the encrypted file.');
+      })
+      .catch((reason) => {
+        if (!signal.aborted) setError(requestErrorMessage(reason));
+      });
+    return () => controller.abort();
+  }, [apiClient, deploymentId, revision, error]);
+
+  if (error)
+    return (
+      <div role="alert" className="flex items-center gap-2 px-3 py-2 text-xs text-destructive">
+        {error}
+        <Button type="button" variant="outline" size="sm" onClick={() => setError(undefined)}>
+          Retry
+        </Button>
+      </div>
+    );
+  const value = upload ?? content;
+  if (value == null)
+    return (
+      <div role="status" className="flex items-center gap-2 px-3 py-4 text-xs text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" /> Loading encrypted file…
+      </div>
+    );
+  return (
+    <MonacoEditor
+      value={value}
+      readOnly
+      language="key_value"
+      options={{ ariaLabel: 'Encrypted environment file', links: false }}
+      className={bindingEditorClass}
+      minHeight={minHeight}
+    />
   );
 }
 

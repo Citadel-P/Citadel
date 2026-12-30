@@ -5,6 +5,7 @@ pub mod config_file;
 pub mod environment;
 pub mod file_binding;
 pub mod postgres;
+pub mod sops;
 pub use actor::ActorId;
 pub mod permissions;
 pub use permissions::{PermissionLevel, ResourceType, SpecificPermission};
@@ -13,7 +14,7 @@ pub use authorization::{
     EffectivePermission, PermissionPolicy, PermissionRequirement, SpecificPermissions,
 };
 pub mod redaction;
-pub use redaction::is_sensitive_environment_name;
+pub use redaction::{SOPS_ENV_LABEL, is_sensitive_environment_name};
 
 pub mod patch;
 pub use patch::{FieldUpdate, PatchField, merge_json};

@@ -43,6 +43,8 @@ use uuid::Uuid;
 mod alert_sink;
 #[path = "deployments_http/authorization.rs"]
 mod authorization;
+#[path = "deployments_http/sops.rs"]
+mod sops;
 #[path = "deployments_http/updates.rs"]
 mod updates;
 
@@ -176,6 +178,10 @@ impl DeploymentRuntime for RecordingRuntime {
         command: &'a RuntimeDeploymentCommand,
         _cancellation: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<RuntimeDeploymentResult, DeploymentError>> {
+        if command.name.starts_with("sops-test-") {
+            assert!(command.spec.sops.is_none());
+            assert_eq!(command.environment_variables, ["DB_PASSWORD=synthetic-A"]);
+        }
         self.applied.store(true, Ordering::Release);
         let image = command.image_id.clone();
         async move {
@@ -227,6 +233,10 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
     let digests = Arc::new(updates::Digests::default());
     let entitlements = Arc::new(updates::Entitlements::new());
     let alerts = Arc::new(alert_sink::RecordedAlerts::default());
+    let protector = Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    );
     let service = Arc::new(
         DeploymentService::new(
             Arc::new(
@@ -242,7 +252,7 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
                 digests: digests.clone(),
             }),
             entitlements.clone(),
-            Arc::new(citadel_deployments::EmptyDeploymentBindingResolver),
+            Arc::new(citadel_adapters::persistence::postgres::deployments::bindings::PostgresDeploymentBindingResolver::new(pool.clone(), protector.clone()).unwrap()),
             CancellationToken::new(),
         )
         .with_alerts(alerts.clone()),
@@ -1106,6 +1116,9 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
             );
         }
     }
+    fail_runtime.store(false, Ordering::Release);
+    sops::preview(&app, &pool, &admin, &reader, platform_id).await;
+    sops::verify(&app, &pool, &admin, platform_id, protector).await;
     sqlx::query("DELETE FROM deployments WHERE platformid=$1")
         .bind(platform_id)
         .execute(&pool)

@@ -75,3 +75,16 @@ pub enum DeploymentError {
     #[error("Deployment operation was cancelled.")]
     Cancelled,
 }
+
+impl DeploymentError {
+    pub fn from_sops(error: citadel_bindings::sops::SopsError) -> Self {
+        use citadel_bindings::sops::SopsError;
+        match error {
+            SopsError::Forbidden => Self::Forbidden,
+            SopsError::Conflict(message) => Self::Conflict(message),
+            SopsError::Validation(message) => Self::Validation(message),
+            SopsError::Storage(message) => Self::Storage(message),
+            SopsError::Cancelled => Self::Cancelled,
+        }
+    }
+}

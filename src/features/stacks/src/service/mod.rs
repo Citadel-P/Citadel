@@ -92,7 +92,7 @@ pub struct StackService {
     pub(crate) store: Arc<dyn StackRepository>,
     runtime: Arc<dyn StackRuntime>,
     pub(crate) source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
-    sops: Option<Arc<dyn crate::sops::SopsResolver>>,
+    sops: Option<Arc<dyn citadel_bindings::sops::SopsResolver>>,
     bindings: Arc<dyn StackBindingResolverPort>,
     build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
     notifier: Arc<dyn StackChangeNotifier>,
@@ -134,7 +134,7 @@ impl StackService {
     }
 
     #[must_use]
-    pub fn with_sops(mut self, resolver: Arc<dyn crate::sops::SopsResolver>) -> Self {
+    pub fn with_sops(mut self, resolver: Arc<dyn citadel_bindings::sops::SopsResolver>) -> Self {
         self.sops = Some(resolver);
         self
     }

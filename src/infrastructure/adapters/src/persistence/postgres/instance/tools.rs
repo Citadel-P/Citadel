@@ -48,27 +48,23 @@ async fn check_dependencies(
     tx: &mut Transaction<'_, Postgres>,
     remove: bool,
 ) -> Result<(), InstanceError> {
-    // Stack mutations hold the shared half of this lock until commit.
+    // Workload mutations hold the shared half of this lock until commit.
     if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock(23807303)")
         .fetch_one(&mut **tx)
         .await
         .map_err(storage)?
     {
         return Err(InstanceError::Conflict(
-            "A Stack is using SOPS. Try again when it finishes.".into(),
+            "A workload is using SOPS. Try again when it finishes.".into(),
         ));
     }
-    let referenced="SELECT EXISTS(SELECT 1 FROM stacks s JOIN stackreleases r ON r.stackid=s.id
-          WHERE r.spec->'Sops'->>'CredentialId' IS NOT NULL
-            AND (s.currentstackreleaseid=r.id OR r.status='Applying' OR s.controlstate='Processing'))";
     if remove
-        && sqlx::query_scalar::<_, bool>(referenced)
-            .fetch_one(&mut **tx)
+        && super::super::credentials::sops_in_use(tx, None)
             .await
             .map_err(storage)?
     {
         return Err(InstanceError::Conflict(
-            "Disconnect SOPS from all Stacks and wait for active operations before removing it."
+            "Disconnect SOPS from all Stacks and Deployments and wait for active operations before removing it."
                 .into(),
         ));
     }

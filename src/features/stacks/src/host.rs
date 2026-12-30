@@ -349,7 +349,8 @@ impl HostSnapshot {
                         "Upload SOPS ciphertext as a new environment file.",
                     ));
                 }
-                crate::sops::validate_upload(&edit.content)?;
+                citadel_primitives::sops::validate_upload(&edit.content)
+                    .map_err(crate::validation)?;
             }
         }
         if count > 64 {

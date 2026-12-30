@@ -83,6 +83,8 @@ export function AddBinding({
   );
 }
 
+const bindingNamePattern = /^[_a-z][_a-z0-9]{0,127}$/i;
+
 type EditorProps = {
   target?: { scope: ResourceBindingScope; resourceId: string };
   draft: Draft;
@@ -109,7 +111,7 @@ export function BindingEditor({
   const override = entry?.isInherited;
   const edit = override ? undefined : entry;
   const variable = kind === ResourceBindingKind.Variable;
-  const [name, setName] = useState(entry?.name ?? '');
+  const [enteredName, setEnteredName] = useState(entry?.name);
   const [value, setValue] = useState(edit?.value ?? '');
   const [choice, setChoice] = useState<'local' | 'existing' | ExternalDraft>();
   const [existing, setExisting] = useState(edit?.secretId ?? draft.selected);
@@ -152,7 +154,11 @@ export function BindingEditor({
   const source = external ? reference.credentialId : active;
   const selected = options.find((o) => o.id === source);
   const saved = secrets.find((s) => s.id === existing);
+  // Follow the source only until the user edits the name, including clearing it.
+  const suggestedName = external ? reference.externalKey.trim() : source === 'existing' ? (saved?.name ?? '') : '';
+  const name = enteredName ?? (bindingNamePattern.test(suggestedName) ? suggestedName : '');
   const key = name.trim().toLowerCase();
+  const validName = bindingNamePattern.test(key);
   const same = entries.find((e) => e.name.toLowerCase() === key && e.id !== edit?.id);
   const incoming = same?.isInherited ? same : undefined;
   const current = entries.find((e) => e.id === entry?.id);
@@ -242,7 +248,7 @@ export function BindingEditor({
                 : 'Global bindings are inherited unless a workload overrides them.'
               : override
                 ? 'This local binding will replace the inherited ' + entry?.kind.toLowerCase() + ' for this workload.'
-                : `This binding applies only to this ${target?.scope === 'SwarmService' ? 'Swarm Service' : (target?.scope ?? 'workload')}. Citadel reads the value during deployment.`}
+                : `Available only to this ${target?.scope === 'SwarmService' ? 'Swarm Service' : (target?.scope ?? 'workload')}. Resolved at deployment time.`}
           </DialogDescription>
         </DialogHeader>
         {conflict && (
@@ -251,37 +257,13 @@ export function BindingEditor({
           </p>
         )}
         <fieldset disabled={blocked} className="grid min-w-0 gap-4">
-          <Label className="grid gap-2">
-            Name
-            <Input
-              placeholder="DATABASE_URL"
-              maxLength={128}
-              value={name}
-              readOnly={override}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </Label>
-          {key && !/^[_a-z][_a-z0-9]{0,127}$/i.test(key) && (
-            <p role="alert" className="text-sm text-destructive">
-              Use letters, digits and underscores. Start with a letter or underscore.
-            </p>
-          )}
-          {same && !incoming && (
-            <p role="alert" className="text-sm text-destructive">
-              This name is already in use.
-            </p>
-          )}
-          {variable ? (
-            <Label className="grid gap-2">
-              Value
-              <Input placeholder="Value" value={value} onChange={(e) => setValue(e.target.value)} />
-            </Label>
-          ) : (
+          {!variable && (
             <>
               <div className="grid gap-2">
                 <Label>Source</Label>
                 <ResourceSelectorField
                   aria-label="Source"
+                  matchTriggerWidth
                   items={options}
                   getIcon={(item) => ('icon' in item ? item.icon : undefined)}
                   selected={selected}
@@ -290,22 +272,12 @@ export function BindingEditor({
                   onSelect={(item) => item && select(item.id)}
                 />
               </div>
-              {source === 'local' ? (
-                <Label className="grid gap-2">
-                  Secret value
-                  <Input
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder={encrypted ? 'Saved secret — enter a replacement' : undefined}
-                    ref={secret}
-                    onChange={(e) => setHasValue(!!e.target.value)}
-                  />
-                </Label>
-              ) : source === 'existing' ? (
+              {source === 'existing' && (
                 <div className="grid gap-2">
                   <Label>Saved secret</Label>
                   <ResourceSelectorField
                     aria-label="Saved secret"
+                    matchTriggerWidth
                     items={savedSecretOptions(secrets)}
                     getIcon={(item) => bindingSourceIcon(item.source)}
                     selected={saved?.id}
@@ -317,7 +289,8 @@ export function BindingEditor({
                     }}
                   />
                 </div>
-              ) : (
+              )}
+              {external && (
                 <>
                   {shared && !choice && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -339,6 +312,43 @@ export function BindingEditor({
               )}
             </>
           )}
+          <Label className="grid gap-2">
+            {variable ? 'Name' : 'Binding name'}
+            <Input
+              placeholder="DATABASE_URL"
+              maxLength={128}
+              value={name}
+              readOnly={override}
+              onChange={(e) => setEnteredName(e.target.value)}
+            />
+          </Label>
+          {key && !validName && (
+            <p role="alert" className="text-sm text-destructive">
+              Use letters, digits and underscores. Start with a letter or underscore.
+            </p>
+          )}
+          {same && !incoming && (
+            <p role="alert" className="text-sm text-destructive">
+              This name is already in use.
+            </p>
+          )}
+          {variable ? (
+            <Label className="grid gap-2">
+              Value
+              <Input placeholder="Value" value={value} onChange={(e) => setValue(e.target.value)} />
+            </Label>
+          ) : source === 'local' ? (
+            <Label className="grid gap-2">
+              Secret value
+              <Input
+                type="password"
+                autoComplete="new-password"
+                placeholder={encrypted ? 'Saved secret — enter a replacement' : undefined}
+                ref={secret}
+                onChange={(e) => setHasValue(!!e.target.value)}
+              />
+            </Label>
+          ) : null}
           {confirmation && (
             <Label className="flex items-center gap-2">
               <Checkbox
@@ -371,11 +381,7 @@ export function BindingEditor({
           <Button
             type="button"
             disabled={
-              blocked ||
-              !/^[_a-z][_a-z0-9]{0,127}$/i.test(key) ||
-              !ready ||
-              (!!same && !incoming) ||
-              (!!confirmation && confirmation !== confirmed)
+              blocked || !validName || !ready || (!!same && !incoming) || (!!confirmation && confirmation !== confirmed)
             }
             onClick={save}>
             {variable || edit ? 'Save' : 'Add secret'}

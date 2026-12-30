@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use citadel_bindings::sops::UploadedEnvironment as DeploymentSops;
 pub use citadel_primitives::UpdateBehavior;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,12 +237,20 @@ pub struct DeploymentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_variables: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sops: Option<DeploymentSops>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_files: Option<Vec<citadel_primitives::config_file::ConfigFile>>,
     #[serde(default, skip_serializing)]
     pub environment_import: Vec<citadel_primitives::environment::EnvironmentImport>,
 }
 
 impl DeploymentSpec {
+    pub fn needs_sops_credential(&self) -> bool {
+        self.sops
+            .as_ref()
+            .is_some_and(|file| file.credential_id.is_none())
+    }
+
     pub fn parse_volume(value: &str) -> Result<(Option<&str>, &str, bool), DeploymentError> {
         let parts = value.split(':').collect::<Vec<_>>();
         if parts.is_empty() || parts.len() > 3 || parts.iter().any(|part| part.is_empty()) {
@@ -350,6 +359,7 @@ impl DeploymentSpec {
     pub fn for_duplicate(self) -> Self {
         let mut copy = self.for_create();
         copy.config_files = None;
+        copy.sops = None;
         copy.environment_import.clear();
         copy.update_behavior = UpdateBehavior::Disabled;
         if let DeploymentImageInfo::Build {
@@ -362,6 +372,11 @@ impl DeploymentSpec {
     }
 
     pub fn validate_duplicate(&self) -> Result<(), DeploymentError> {
+        if self.sops.is_some() {
+            return Err(DeploymentError::Validation(
+                "Attach encrypted environment files after duplicating the Deployment.".into(),
+            ));
+        }
         if self.update_behavior != UpdateBehavior::Disabled
             || matches!(
                 self.image,
@@ -400,7 +415,19 @@ fn json_error(error: serde_json::Error) -> DeploymentError {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct StoredSops {
+    path: String,
+    revision: String,
+    credential_id: Option<Uuid>,
+    material_revision: Option<i64>,
+    sealed: String,
+}
+
+#[derive(Serialize, Deserialize)]
 struct StoredDeploymentSpec {
+    #[serde(default, rename = "Sops", skip_serializing_if = "Option::is_none")]
+    sops: Option<StoredSops>,
     #[serde(
         default,
         rename = "ConfigFiles",
@@ -536,6 +563,13 @@ impl From<&DeploymentSpec> for StoredDeploymentSpec {
             volumes: value.volumes.clone(),
             networks: value.networks.clone(),
             command: value.command.clone(),
+            sops: value.sops.as_ref().map(|file| StoredSops {
+                path: file.path.clone(),
+                revision: file.revision.clone(),
+                credential_id: file.credential_id,
+                material_revision: file.material_revision,
+                sealed: file.sealed.clone(),
+            }),
             environment_variables: value.environment_variables.clone(),
             config_files: citadel_primitives::config_file::metadata(&value.config_files),
         }
@@ -607,6 +641,14 @@ impl From<StoredDeploymentSpec> for DeploymentSpec {
             volumes: value.volumes,
             networks: value.networks,
             command: value.command,
+            sops: value.sops.map(|file| DeploymentSops {
+                path: file.path,
+                revision: file.revision,
+                credential_id: file.credential_id,
+                material_revision: file.material_revision,
+                sealed: file.sealed,
+                content: None,
+            }),
             environment_variables: value.environment_variables,
             config_files: value.config_files,
             environment_import: Vec::new(),

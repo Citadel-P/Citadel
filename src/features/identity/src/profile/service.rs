@@ -358,6 +358,13 @@ impl ProfileService {
             authorization: CurrentProfileAuthorizationDetails {
                 writable_resource_types: authorization.writable_resource_types(),
                 is_administrator: principal.is_administrator(),
+                can_create_deployment_bindings: !is_shared_account
+                    && (principal.is_administrator()
+                        || authorization.permits(
+                            ResourceType::Deployment,
+                            citadel_primitives::PermissionLevel::Write,
+                            Some(citadel_primitives::SpecificPermission::ResourceBindings),
+                        )),
                 can_create_host_stack: !is_shared_account
                     && (principal.is_administrator() || authorization.can_create_host_stack()),
                 alert_rules: combined_capabilities(

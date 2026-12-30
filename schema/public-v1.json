@@ -7745,6 +7745,44 @@
         },
         "type": "object"
       },
+      "DeploymentSops": {
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "credentialId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "materialRevision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "DeploymentSpec": {
         "properties": {
           "command": {
@@ -7838,6 +7876,16 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/DeploymentSecuritySpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sops": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentSops"
               },
               {
                 "type": "null"
@@ -8054,6 +8102,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "needsSopsCredential": {
+            "type": "boolean"
           },
           "platformId": {
             "format": "uuid",

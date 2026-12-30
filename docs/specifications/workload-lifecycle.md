@@ -13,6 +13,14 @@ running now. Those three states can diverge without a data inconsistency.
 | [Swarm Stack](../content/docs/resources/stacks/swarm.md) | A group of Services in a Stack namespace. Swarm manages Task placement and convergence. |
 | [Managed Swarm Service](../../src/features/swarm-services/src/service/apply.rs) | A Service managed independently of a Stack. Operate on the Service through its manager. Tasks may move or disappear. |
 
+For a [Deployment with SOPS](secret-bindings.md#reusable-age-identities-for-sops),
+a pending file blocks Apply and automatic redeploy. Before replacing a container,
+Core decrypts the file, checks for collisions with configured environment names
+and verifies the credential revision. Only the Docker environment receives the
+literal assignments. The `com.citadel.sops-env` label tells Core and Agents to
+hide environment values and probe output on inspection. An orphaned container
+with this label cannot reconstruct the encrypted file through adoption.
+
 A Task container cannot be adopted as a standalone Deployment. For an
 existing Compose project or Docker Stack, import the whole project or
 namespace. [Adoption](../content/docs/guides/adopting-existing-workloads.md)

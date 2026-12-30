@@ -25,10 +25,11 @@ pub use runtime::{
 pub use model::{
     APPLY_VERSION_LABEL, ApplyClaim, ContainerRestartPolicy, DeletionClaim, Deployment,
     DeploymentAdmissionMessage, DeploymentApplyError, DeploymentBindingSnapshot, DeploymentError,
-    DeploymentImageInfo, DeploymentProgress, DeploymentSecuritySpec, DeploymentSpec,
-    ImagePullProgress, LifeCycleSpec, PreparedDeploymentImage, ResolvedDeploymentBinding,
-    ResolvedDeploymentBindings, ResolvedDeploymentBuild, ResourceSpec, RuntimeContainerState,
-    RuntimeDeploymentCommand, RuntimeDeploymentResult, StopSignal, UpdateBehavior,
+    DeploymentImageInfo, DeploymentProgress, DeploymentSecuritySpec, DeploymentSops,
+    DeploymentSpec, ImagePullProgress, LifeCycleSpec, PreparedDeploymentImage,
+    ResolvedDeploymentBinding, ResolvedDeploymentBindings, ResolvedDeploymentBuild, ResourceSpec,
+    RuntimeContainerState, RuntimeDeploymentCommand, RuntimeDeploymentResult, StopSignal,
+    UpdateBehavior,
 };
 pub use service::{
     DeploymentChangeNotifier, DeploymentService, DeploymentUpdateCheck,

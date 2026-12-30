@@ -78,10 +78,10 @@ credential header to check the destination, project ID and environment.
 
 | Field | Value |
 | --- | --- |
-| Name | `MY_SECRET` |
 | Source | **Infisical · infisical-test** |
 | Folder | `/` |
 | Secret key | `CITADEL_TEST_SECRET` (case-sensitive) |
+| Binding name | Change the suggestion to `MY_SECRET` |
 
 ![Deployment binding mapping MY_SECRET to CITADEL_TEST_SECRET in the Infisical root folder](../../../public/screenshots/infisical-binding.png)
 ![Deployment binding mapping MY_SECRET to CITADEL_TEST_SECRET in the Infisical root folder](../../../public/screenshots/infisical-binding-dark.png)

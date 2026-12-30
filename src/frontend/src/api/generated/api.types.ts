@@ -3393,6 +3393,7 @@ export interface CurrentProfileAuthenticationView {
 export interface CurrentProfileAuthorizationView {
   alertRules: ResourceCapabilitiesView;
   bindings: ResourceCapabilitiesView;
+  canCreateDeploymentBindings?: boolean;
   /** Global Stack permissions only. Check the selected Platform's file capability separately. */
   canCreateHostStack: boolean;
   isAdministrator: boolean;
@@ -3847,6 +3848,28 @@ export interface DeploymentSecuritySpec {
   privateCgroupNamespace?: boolean;
 }
 
+export interface DeploymentSops {
+  content?: string | null;
+  /** @format uuid */
+  credentialId?: string | null;
+  /** @format int64 */
+  materialRevision?: number | null;
+  path: string;
+  revision?: string | null;
+}
+
+export interface DeploymentSopsFile {
+  content: string;
+  /** @format uuid */
+  revision: string;
+}
+
+export interface DeploymentSopsReview {
+  /** @format int64 */
+  materialRevision: number;
+  names: string[];
+}
+
 export interface DeploymentSpec {
   command?: string[] | null;
   configFiles?: ConfigFile[] | null;
@@ -3859,6 +3882,7 @@ export interface DeploymentSpec {
   ports?: string[] | null;
   resourceSpec?: ResourceSpec | null;
   securitySpec?: DeploymentSecuritySpec | null;
+  sops?: DeploymentSops | null;
   /** @default "Disabled" */
   updateBehavior?: UpdateBehavior;
   volumes?: string[] | null;
@@ -3901,6 +3925,7 @@ export interface DeploymentView {
   imageName?: string | null;
   latestActivityView?: LatestActivityView | null;
   name: string;
+  needsSopsCredential?: boolean;
   /** @format uuid */
   platformId: string;
   platformName?: string | null;
@@ -8156,6 +8181,13 @@ export interface Restores {
 
 export interface ReviewAgentsInput {
   targets: string[];
+}
+
+export interface ReviewDeploymentSopsInput {
+  /** @format uuid */
+  credentialId: string;
+  /** @format int64 */
+  rowVersion: number;
 }
 
 export interface ReviewUpdateInput {
@@ -15379,6 +15411,70 @@ export class Api<
     ) =>
       this.request<DeploymentDuplicateDraftView, ProblemDetails>({
         path: `/api/v1/deployments/${deploymentId}/duplicate-draft`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Deployments
+     * @name ReviewDeploymentSops
+     * @summary Test an age credential against the saved encrypted environment file
+     * @request POST:/api/v1/deployments/{deploymentId}/sops
+     * @secure
+     * @response `200` `DeploymentSopsReview` Verified environment names
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewDeploymentSops: (
+      deploymentId: string,
+      data: ReviewDeploymentSopsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<DeploymentSopsReview, ProblemDetails>({
+        path: `/api/v1/deployments/${deploymentId}/sops`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Deployments
+     * @name GetDeploymentSopsFile
+     * @summary Preview the current encrypted environment file
+     * @request GET:/api/v1/deployments/{deploymentId}/sops/{revision}
+     * @secure
+     * @response `200` `DeploymentSopsFile` Original SOPS ciphertext
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getDeploymentSopsFile: (
+      deploymentId: string,
+      revision: string,
+      params: RequestParams = {},
+    ) =>
+      this.request<DeploymentSopsFile, ProblemDetails>({
+        path: `/api/v1/deployments/${deploymentId}/sops/${revision}`,
         method: "GET",
         secure: true,
         format: "json",
