@@ -700,16 +700,8 @@ pub(super) async fn execute_apply(
         content: labels_override.into_bytes(),
     });
     source.labels_override_path = Some(labels_override_path);
-    if source.files.len() + usize::from(source.generated_env_path.is_some()) > 512
-        || source.files.iter().map(|f| f.content.len()).sum::<usize>()
-            + environment.iter().map(String::len).sum::<usize>()
-            > 12 * 1024 * 1024
-    {
-        return fail_before_runtime(
-            &claim,
-            "The combined Stack inputs exceed the file or byte limit.",
-        )
-        .await;
+    if let Err(error) = source.validate_input_size(&environment) {
+        return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let _ = sender
         .send(StackProgressItem::system(

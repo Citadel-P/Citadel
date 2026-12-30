@@ -344,11 +344,19 @@ excluded from the digest.
 
 An unavailable SOPS review still allows unrelated settings changes on an
 existing Stack. Source and mapping edits require a fresh review.
+SOPS discovery, Test access and Host import previews share four review slots
+separate from the four Stack operation slots. Cancelling a review releases
+its slot. Shutdown cancels queued reviews.
 Core checks structure before invoking the pinned CLI. Discovery and bulk review
 never open identities. Test access checks the reviewed Host snapshot or the
 selected Git and Web Editor inputs, including private attachments, mappings
 and file order. A Git commit alone cannot identify private uploads. Unrelated
-repository files are ignored. Git review reads a cached revision. Unpinned
+repository files are ignored. Git discovery reads the selected Compose and
+project environment files from the cache, then any additional service
+`env_file` inputs at the same resolved commit. It uses the full snapshot
+when staged paths or aliases need collision checks or the selected paths
+cannot establish the working directory. Test access, binding verification,
+import and deployment retain full snapshot validation. Unpinned
 imports and deployments use repository synchronization. Changing only watch
 paths invalidates update observations without reopening a credential. Drift
 checks use the repository, Compose paths and commit from the last successful

@@ -221,15 +221,21 @@ impl StackService {
                 return Err(StackError::Forbidden);
             }
         }
-        let check_sops = before.common().sops != spec.common().sops
-            || (spec.common().sops.is_some() && (moving || before.sops_inputs_changed(&spec)))
+        let prior = before.common().sops.as_ref();
+        let next = spec.common().sops.as_ref();
+        // Disconnecting keeps the encrypted inputs pending. The transaction still
+        // authorizes the change and checks the version, even if the source is offline.
+        let disconnect = matches!((prior, next), (Some(old), Some(new))
+            if old.credential_id.is_some() && new.credential_id.is_none() && old.files == new.files);
+        let check_sops = (prior != next && !disconnect)
+            || (next.is_some() && (moving || before.sops_inputs_changed(&spec)))
             || spec
                 .common()
                 .files
                 .iter()
                 .flatten()
                 .any(|f| f.content.as_deref().is_some_and(crate::sops::encrypted));
-        if check_sops
+        if (disconnect || check_sops)
             && (input.row_version.is_none() || matches!(caller, crate::StackCaller::Action { .. }))
         {
             return Err(StackError::Forbidden);

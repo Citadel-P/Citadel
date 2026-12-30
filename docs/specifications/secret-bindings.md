@@ -50,8 +50,10 @@ With a connected credential, it opens the existing editor without testing the ke
 The Bindings table counts this association once under **Local** and **All**,
 regardless of file count. The **Encrypted file** row supports **Edit**,
 **Test access** and **Remove binding**. Bulk selection excludes this row.
-Removal clears the credential and approval through the Stack patch and
-preserves file mappings. Deployment waits for a new binding.
+Removal clears the credential, material revision and approval through the
+versioned Stack patch. With the saved source and file mappings unchanged,
+the transaction checks permissions and the Stack version without contacting
+the Host or Git repository. Deployment waits for a new binding.
 Existing Docker project imports select the credential during import to
 verify ownership against the resolved Compose services.
 

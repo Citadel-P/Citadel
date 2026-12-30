@@ -1,4 +1,4 @@
-import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useState } from 'react';
 import type { HostFilesView, StackFileView, StackSpec, StackSpecView } from '@/api/generated/api.types';
 import { areValuesEqual } from '@/components/custom/form-builder';
 import type { ResourceResponse } from '@/api/types';
@@ -11,6 +11,7 @@ import { requestErrorMessage } from '@/lib/request-error';
 type Config = NonNullable<StackSpec['sops']>;
 type Mapping = Config['files'][number];
 type Review = ResourceResponse<'reviewStackSops'>['data'];
+type ReviewResult = { data: Review; error?: never } | { error: string; data?: never };
 type SopsInputs = {
   platformId?: string | null;
   stackId?: string;
@@ -121,9 +122,9 @@ function useSourceReview(props: SopsInputs, canInspect: boolean, directory?: str
   const generation = changed ? previous.generation + 1 : previous.generation;
   if (changed) setPrevious({ source, compose, draft, generation });
   const { savePrivate } = useMutate('reviewStackSops', { meta: { suppressErrorToast: true } });
-  const [review, setReview] = useState<{ generation: number; data?: Review; error?: string }>();
-  const current = review?.generation === generation ? review : undefined;
-  const inspect = (signal: AbortSignal, test: boolean) =>
+  const [review, setReview] = useState<{ generation: number; result: ReviewResult }>();
+  const current = review?.generation === generation ? review.result : undefined;
+  const inspect = (signal: AbortSignal, test: boolean): Promise<ReviewResult> =>
     savePrivate({
       data: {
         platformId: platformId!,
@@ -143,14 +144,13 @@ function useSourceReview(props: SopsInputs, canInspect: boolean, directory?: str
         revision: test ? current?.data?.revision : undefined,
       },
       params: { signal },
-    });
+    }).then(
+      ({ data }) => ({ data }),
+      (error) => ({ error: requestErrorMessage(error) }),
+    );
   const discover = useEffectEvent(async (signal: AbortSignal) => {
-    try {
-      const { data } = await inspect(signal, false);
-      if (!signal.aborted) setReview({ generation, data });
-    } catch (e) {
-      if (!signal.aborted) setReview({ generation, error: requestErrorMessage(e) });
-    }
+    const result = await inspect(signal, false);
+    if (!signal.aborted) setReview({ generation, result });
   });
   useLayoutEffect(() => {
     if (!canInspect) return;
@@ -215,8 +215,10 @@ function useSopsFiles(props: SopsInputs, known: Set<string>) {
   const canReview = canInspect && !editingHost;
   const rows = current?.data?.files ?? [];
   const detected = new Set([...known, ...uploads, ...rows.filter((f) => f.encrypted).map((f) => f.path)]);
-  const selected: Mapping[] = [...(config?.files ?? [])];
-  for (const path of detected) if (!selected.some((f) => f.path === path)) selected.push({ path });
+  const saved = config?.files ?? [];
+  const mappedPaths = new Set(saved.map((file) => file.path));
+  const added = [...detected].filter((path) => !mappedPaths.has(path));
+  const selected: Mapping[] = [...saved, ...added.map((path) => ({ path }))];
   // Compose probes an optional .env even for plain projects. Only offer
   // optional mappings when the Stack already uses encrypted inputs.
   const missingPaths = new Set<string>();
@@ -233,7 +235,7 @@ function useSopsFiles(props: SopsInputs, known: Set<string>) {
     if (item.useAs) missingPaths.delete(item.useAs);
   }
   const missing = [...missingPaths];
-  const newFiles = selected.length > (config?.files.length ?? 0);
+  const newFiles = added.length > 0;
   const unused = uploads.filter((path) => current?.data && !rows.some((row) => row.path === path));
   return { ...source, canReview, directory, prefix, uploads, rows, detected, selected, newFiles, missing, unused };
 }
@@ -247,7 +249,7 @@ function useSopsVerification(props: SopsInputs, review: ReturnType<typeof useSop
   const availability = useSopsAvailability(!bindLater && permitted && !!target && !!selected.length);
   const tool = availability.isError ? undefined : availability.data?.data;
   const [material, setMaterial] = useState<number>();
-  const [test, setTest] = useState<{ key: string; data?: Review; error?: string }>();
+  const [test, setTest] = useState<{ key: string; result?: ReviewResult }>();
   // Keep the result local until Save. Never copy approval or discovered names
   // into a FormBuilder draft or let a stale request authorize a different key.
   const testKey = JSON.stringify([
@@ -260,11 +262,9 @@ function useSopsVerification(props: SopsInputs, review: ReturnType<typeof useSop
     config?.materialRevision,
   ]);
   if (test && test.key !== testKey) setTest(undefined);
-  const controller = useRef<AbortController>(undefined);
-  useLayoutEffect(() => () => controller.current?.abort(), [testKey]);
-  const tested = test?.key === testKey ? test : undefined;
+  const tested = test?.key === testKey ? test.result : undefined;
   const verified = tested?.data;
-  const testing = !!tested && !verified && !tested.error;
+  const testing = test?.key === testKey && !tested;
   const rotated =
     !editingHost && material != null && config?.materialRevision != null && material !== config.materialRevision;
   const needsReview =
@@ -284,40 +284,29 @@ function useSopsVerification(props: SopsInputs, review: ReturnType<typeof useSop
     selection.tool === tool?.revision;
   if (selection && !pending) setSelection(undefined);
   const canTest = eligible && !!material && !!current?.data;
-  const check = async () => {
-    controller.current?.abort();
-    const request = new AbortController();
-    controller.current = request;
-    setTest({ key: testKey });
-    try {
-      const { data } = await inspect(request.signal, true);
-      if (!request.signal.aborted) setTest({ key: testKey, data });
-    } catch (e) {
-      if (!request.signal.aborted) setTest({ key: testKey, error: requestErrorMessage(e) });
-    }
-  };
-  // A picker selection or the row's Test access action authorizes one test.
-  // Restoring a draft, opening Bindings or refreshing metadata never opens the key.
-  const verifySelection = useEffectEvent(() => {
+  const check = () => setTest({ key: testKey });
+  // Only selection and explicit Test actions can start verification. Keep the
+  // same request alive from the queued selection through its running state.
+  const requested = canTest && (pending || !!onTestStart || testing);
+  const verify = useEffectEvent(async (signal: AbortSignal) => {
     onTestStart?.();
     setSelection(undefined);
-    void check();
+    if (!testing) check();
+    const result = await inspect(signal, true);
+    if (!signal.aborted) setTest({ key: testKey, result });
   });
-  const requested = !!onTestStart;
   useLayoutEffect(() => {
-    if ((!pending && !requested) || !canTest) return;
+    if (!requested) return;
+    const controller = new AbortController();
     // Allow a superseding render or unmount to cancel before using the credential.
-    let active = true;
     queueMicrotask(() => {
-      if (active) verifySelection();
+      if (!controller.signal.aborted) void verify(controller.signal);
     });
-    return () => {
-      active = false;
-    };
-  }, [pending, requested, canTest, testKey]);
+    return () => controller.abort();
+  }, [requested, testKey]);
   function select(id: string) {
     if (!setup && credential === id) {
-      if (canTest) void check();
+      if (canTest) check();
       return false;
     }
     setMaterial(undefined);
@@ -375,44 +364,31 @@ export function useSopsReview(inputs: SopsInputs) {
   // by a saved approval even when the explicit test ran in the Bindings tab.
   const projectReview =
     verified ?? (bindLater && stackId && config?.approval && !current?.data?.needsReview ? current?.data : undefined);
-  const names =
-    projectReview &&
-    new Map(
-      projectReview.files.flatMap((file) => {
-        const keys = verified ? file.names : file.referencedNames;
-        return file.encrypted && projectInput(file.role) && keys ? [[file.path, keys] as const] : [];
-      }),
-    );
+  const names = projectReview && new Map<string, string[]>();
+  for (const file of projectReview?.files ?? []) {
+    const keys = verified ? file.names : file.referencedNames;
+    if (file.encrypted && projectInput(file.role) && keys) names?.set(file.path, keys);
+  }
   // Files may be stored without authority to decrypt them. Never carry the
   // previous approval over to a different file list or set of consumers.
   const pendingFiles = !!stackId && newFiles && !files && !sourceEdited;
-  const unbound =
-    bindLater &&
-    selected.length &&
-    permitted &&
-    !moving &&
-    !editingHost &&
-    !pendingFiles &&
-    (!stackId ||
-      newFiles ||
-      (credential && !config?.approval) ||
-      (credential && current?.data?.needsReview && (!!files || sourceEdited)))
-      ? pendingSops(selected)
-      : undefined;
+  const canStage = bindLater && selected.length > 0 && permitted && !moving && !editingHost && !pendingFiles;
+  const inputsChanged = !!files || !!sourceEdited;
+  const clearCredential = credential && (!config?.approval || (inputsChanged && current?.data?.needsReview));
+  const unbound = canStage && (!stackId || newFiles || clearCredential) ? pendingSops(selected) : undefined;
   const withEncryptedFiles = useCallback((spec: StackSpec) => (unbound ? { ...spec, sops: unbound } : spec), [unbound]);
   // Structural discovery also supplies editor hints. Only gate a save on
   // that read when it would change the inputs or their credential.
-  const reviewingInputs = !bindLater || !stackId || sourceEdited || !!files;
-  const blocked =
-    !!unused.length ||
-    (!!selected.length && (hooks || (reviewingInputs && canReview && !current?.data))) ||
-    (bindLater
-      ? (spec.$type === 'Git' && reviewingInputs && canReview && !current) || (!!unbound && !canReview)
-      : pending ||
-        testing ||
-        setup ||
-        !!needsReview ||
-        (!!selected.length && !config?.approval && (!canTest || !!verification.error)));
+  const reviewingInputs = canReview && (!bindLater || !stackId || inputsChanged);
+  const blockedBySource = !!unused.length || (!!selected.length && (hooks || (reviewingInputs && !current?.data)));
+  const blocked = bindLater
+    ? blockedBySource || (spec.$type === 'Git' && reviewingInputs && !current) || (!!unbound && !canReview)
+    : blockedBySource ||
+      pending ||
+      testing ||
+      setup ||
+      !!needsReview ||
+      (!!selected.length && !config?.approval && (!canTest || !!verification.error));
   return {
     panel: {
       mode: props.mode,

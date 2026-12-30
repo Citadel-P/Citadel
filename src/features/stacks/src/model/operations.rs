@@ -125,6 +125,18 @@ pub struct StackApplySource {
 }
 
 impl StackApplySource {
+    pub(crate) fn validate_input_size(&self, environment: &[String]) -> Result<(), StackError> {
+        let files = self.files.len() + usize::from(self.generated_env_path.is_some());
+        let bytes = self.files.iter().map(|f| f.content.len()).sum::<usize>()
+            + environment.iter().map(String::len).sum::<usize>();
+        if files > 512 || bytes > 12 * 1024 * 1024 {
+            return Err(validation(
+                "The combined Stack inputs exceed the file or byte limit.",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn compose_contents(&self) -> Result<Vec<String>, StackError> {
         StackSourceFile::compose_contents(&self.files, &self.compose_paths)
     }

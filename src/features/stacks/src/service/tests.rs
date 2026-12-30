@@ -750,6 +750,126 @@ async fn drift_pass_reuses_only_successful_identical_desired_inputs() {
 }
 
 #[tokio::test]
+async fn git_sops_discovery_reads_only_declared_files_at_one_commit() {
+    use super::source::{Selection, materialize};
+    use crate::sops::Plan;
+
+    struct Reader {
+        second_commit: &'static str,
+    }
+
+    impl StackSourceMaterializerPort for Reader {
+        fn materialize<'a>(
+            &'a self,
+            _: Uuid,
+            revision: GitRevision<'a>,
+            paths: Option<&'a [String]>,
+            _: &'a CancellationToken,
+        ) -> BoxFuture<'a, Result<GitStackSnapshot, StackError>> {
+            let commit = match (revision, paths) {
+                (GitRevision::Cached("main"), Some(request)) => {
+                    assert_eq!(request, ["app/compose.yml", "override.yml", "app/.env"]);
+                    "first"
+                }
+                (GitRevision::Cached("first"), Some(request)) => {
+                    assert_eq!(request, ["app/service.env", "optional.env"]);
+                    self.second_commit
+                }
+                (GitRevision::Cached("main"), None) => "first",
+                _ => panic!("unexpected Git source request"),
+            };
+            Box::pin(async move {
+                let files = [
+                    ("other/large.bin", "unrelated"),
+                    (
+                        "app/compose.yml",
+                        "services: {web: {env_file: [./service.env, .env]}}",
+                    ),
+                    (
+                        "override.yml",
+                        "x: &base {env_file: [service.env, {path: ../optional.env, required: false}]}\n\
+                         services: {worker: {<<: *base}}",
+                    ),
+                    ("app/.env", "MODE=demo"),
+                    ("app/service.env", "KEY=ENC[test]\nsops_mac=ENC[test]"),
+                ];
+                Ok(GitStackSnapshot {
+                    resolved_commit_sha: commit.into(),
+                    files: files
+                        .into_iter()
+                        .filter(|(path, _)| {
+                            paths.is_none_or(|paths| paths.iter().any(|p| p == path))
+                        })
+                        .map(|(path, text)| StackSourceFile {
+                            relative_path: path.into(),
+                            content: text.as_bytes().to_vec(),
+                        })
+                        .collect(),
+                })
+            })
+        }
+    }
+
+    let mut spec: StackSpec = serde_json::from_value(serde_json::json!({
+        "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main",
+        "composePaths": ["app/compose.yml", "override.yml"], "composeEnvFilesFromRepo": ["app/.env"],
+    }))
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let reader = Reader {
+        second_commit: "first",
+    };
+    let discover = materialize(Some(&reader), &spec, Selection::Discovery, &cancel)
+        .await
+        .unwrap();
+    let full = materialize(Some(&reader), &spec, Selection::Review, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(discover.files.len(), 4);
+    assert_eq!(full.files.len(), 5);
+    let review = Plan::read(&discover, &spec, false).unwrap().review;
+    assert_eq!(
+        review.revision,
+        Plan::read(&full, &spec, false).unwrap().review.revision
+    );
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|f| f.path == "app/service.env" && f.encrypted && f.services == ["web", "worker"])
+    );
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|f| f.path == "optional.env" && f.missing && !f.required)
+    );
+
+    let changed = Reader {
+        second_commit: "second",
+    };
+    assert!(matches!(
+        materialize(Some(&changed), &spec, Selection::Discovery, &cancel).await,
+        Err(StackError::Conflict(_))
+    ));
+
+    // A generated path must still be checked against unrelated repository files.
+    spec.common_mut().env_file_path = Some("other".into());
+    if let StackSpec::Git {
+        working_directory, ..
+    } = &mut spec
+    {
+        *working_directory = Some(".".into());
+    }
+    let source = materialize(Some(&reader), &spec, Selection::Discovery, &cancel)
+        .await
+        .unwrap();
+    assert!(
+        matches!(Plan::read(&source, &spec, false), Err(StackError::Validation(message)) if message.contains("generated Bindings file"))
+    );
+}
+
+#[tokio::test]
 async fn git_review_reads_the_cache_and_import_checks_mapped_files_after_synchronization() {
     use super::source::{Selection, materialize};
     struct Reader;
@@ -806,6 +926,10 @@ async fn git_review_reads_the_cache_and_import_checks_mapped_files_after_synchro
         }))
         .unwrap(),
     );
+    // Aliases need a full snapshot to check the destination for conflicts.
+    materialize(Some(&Reader), &spec, Selection::Discovery, &token)
+        .await
+        .unwrap();
     let source = materialize(Some(&Reader), &spec, import(), &token)
         .await
         .unwrap();

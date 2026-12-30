@@ -1,3 +1,4 @@
+use super::source::Selection;
 use super::*;
 use crate::{
     host::HostRequest,
@@ -215,11 +216,7 @@ impl StackService {
         test: bool,
         revision: Option<&str>,
     ) -> Result<SopsReview, StackError> {
-        let _permit = self
-            .operations
-            .acquire()
-            .await
-            .map_err(|_| StackError::Cancelled)?;
+        let _permit = self.reserve_review_capacity().await?;
         spec.derive_host_mappings();
         let mut saved_approval = None;
         if let Some((id, version)) = existing {
@@ -240,10 +237,19 @@ impl StackService {
             }
             self.review_files(actor, admin, id, &mut spec).await?;
         }
-        // Structural discovery can run before a credential or registry is chosen.
-        if let Some(config) = spec.common().sops.as_ref() {
-            crate::sops::SopsFile::validate(&config.files)?;
-        }
+        let selection = if test {
+            if revision.is_none() {
+                return Err(validation("Review the selected files first."));
+            }
+            spec.validate_sops()?;
+            Selection::Review
+        } else {
+            // Discovery can run before a credential is chosen.
+            if let Some(config) = spec.common().sops.as_ref() {
+                crate::sops::SopsFile::validate(&config.files)?;
+            }
+            Selection::Discovery
+        };
         if let StackSpec::Host { host, revision, .. } = &spec {
             host.validate()?;
             if revision.is_empty() {
@@ -254,18 +260,10 @@ impl StackService {
                 .await?;
             spec.pin_host(capture)?;
         }
-        if test {
-            if revision.is_none() {
-                return Err(validation("Review the selected files first."));
-            }
-            spec.validate_sops()?;
-        }
         if matches!(spec, StackSpec::Git { .. }) {
-            let config = spec.common_mut().sops.take();
-            spec.validate()?;
-            spec.common_mut().sops = config;
+            spec.validate_inputs()?;
         }
-        let mut source = self.materialize_review_source(&spec).await?;
+        let mut source = self.materialize_source(&spec, selection).await?;
         let mut plan = setup_plan(&spec, &mut source, test)?;
         if revision.is_some_and(|r| r != plan.review.revision) {
             return Err(StackError::Conflict(
@@ -346,7 +344,7 @@ impl StackService {
         let source = match import {
             Some(source) => source,
             None => {
-                review = self.materialize_review_source(spec).await?;
+                review = self.materialize_source(spec, Selection::Review).await?;
                 &mut review
             }
         };

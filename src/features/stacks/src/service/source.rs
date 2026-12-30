@@ -3,20 +3,22 @@ use super::*;
 use std::collections::HashSet;
 
 pub(super) enum Selection<'a> {
+    Discovery,
     Review,
     Import(ActorId, StackImportKind),
     Apply(ActorId, Option<&'a str>),
 }
 
 impl StackService {
-    pub(super) async fn materialize_review_source(
+    pub(super) async fn materialize_source(
         &self,
         spec: &StackSpec,
+        selection: Selection<'_>,
     ) -> Result<StackApplySource, StackError> {
         materialize(
             self.source_materializer.as_deref(),
             spec,
-            Selection::Review,
+            selection,
             &self.shutdown.child_token(),
         )
         .await
@@ -28,13 +30,8 @@ impl StackService {
         spec: &StackSpec,
         kind: StackImportKind,
     ) -> Result<StackApplySource, StackError> {
-        materialize(
-            self.source_materializer.as_deref(),
-            spec,
-            Selection::Import(actor, kind),
-            &self.shutdown.child_token(),
-        )
-        .await
+        self.materialize_source(spec, Selection::Import(actor, kind))
+            .await
     }
 }
 
@@ -66,6 +63,7 @@ pub(super) async fn materialize(
             working_directory,
             compose_env_files_from_repo,
             additional_env_file_from_repo,
+            common,
             ..
         } => {
             let reader = reader
@@ -79,7 +77,7 @@ pub(super) async fn materialize(
             .filter(|pin| !pin.trim().is_empty());
             let revision = match (pin, &selection) {
                 (Some(pin), _) => GitRevision::Cached(pin),
-                (_, Selection::Review) => GitRevision::Cached(branch),
+                (_, Selection::Discovery | Selection::Review) => GitRevision::Cached(branch),
                 (_, Selection::Import(actor, _) | Selection::Apply(actor, _)) => {
                     GitRevision::Synchronize {
                         actor: *actor,
@@ -87,8 +85,32 @@ pub(super) async fn materialize(
                     }
                 }
             };
+            let env_paths = if compose_env_files_from_repo.is_empty() {
+                additional_env_file_from_repo
+            } else {
+                compose_env_files_from_repo
+            };
+            let directory = working_directory.as_deref().unwrap_or_else(|| {
+                compose_paths
+                    .first()
+                    .and_then(|path| path.rsplit_once('/'))
+                    .map_or(".", |(parent, _)| parent)
+            });
+            let prefix = format!("{}/", directory.trim_end_matches('/'));
+            // Staged paths require tree-wide collision checks. Also keep the
+            // full snapshot if the Compose paths can't prove the directory exists.
+            let targeted = matches!(selection, Selection::Discovery)
+                && common.files.as_ref().is_none_or(Vec::is_empty)
+                && common.env_file_path.as_deref().is_none_or(str::is_empty)
+                && common
+                    .sops
+                    .iter()
+                    .flat_map(|c| &c.files)
+                    .all(|f| f.logical() == f.path)
+                && (directory == "." || compose_paths.iter().any(|p| p.starts_with(&prefix)));
+            let requested = targeted.then(|| [compose_paths.as_slice(), env_paths].concat());
             let snapshot = reader
-                .materialize(*git_repo_id, revision, None, cancel)
+                .materialize(*git_repo_id, revision, requested.as_deref(), cancel)
                 .await?;
             let commit = snapshot.resolved_commit_sha;
             if pin.is_some_and(|pin| !commit.eq_ignore_ascii_case(pin)) {
@@ -108,15 +130,9 @@ pub(super) async fn materialize(
                     )));
                 }
             }
-            let env_paths = if compose_env_files_from_repo.is_empty() {
-                additional_env_file_from_repo
-            } else {
-                compose_env_files_from_repo
-            };
-            if !matches!(selection, Selection::Review) {
+            if matches!(selection, Selection::Apply(..) | Selection::Import(..)) {
                 for path in env_paths {
-                    let physical = spec
-                        .common()
+                    let physical = common
                         .sops
                         .as_ref()
                         .and_then(|c| c.files.iter().find(|f| f.logical() == path))
@@ -128,27 +144,51 @@ pub(super) async fn materialize(
                     }
                 }
             }
-            let directory = working_directory.as_deref().unwrap_or_else(|| {
-                compose_paths
-                    .first()
-                    .and_then(|path| path.rsplit_once('/'))
-                    .map_or(".", |(parent, _)| parent)
-            });
-            if directory != "." {
-                let prefix = format!("{}/", directory.trim_end_matches('/'));
-                if !paths.iter().any(|path| path.starts_with(&prefix)) {
-                    return Err(validation(&format!(
-                        "Git Stack working directory '{directory}' does not exist at commit {commit}."
-                    )));
-                }
+            if directory != "." && !paths.iter().any(|path| path.starts_with(&prefix)) {
+                return Err(validation(&format!(
+                    "Git Stack working directory '{directory}' does not exist at commit {commit}."
+                )));
             }
             let mut source = project(snapshot.files, compose_paths.clone());
             source.env_file_paths = env_paths.clone();
             source.working_directory = directory.to_owned();
+            if targeted {
+                load_service_files(reader, *git_repo_id, &commit, &mut source, cancel).await?;
+            }
             source.resolved_commit_sha = Some(commit);
             Ok(source)
         }
     }
+}
+
+// Service env_file references are only known after parsing the Compose files.
+// The second read must use the exact same commit, even for a moving branch.
+async fn load_service_files(
+    reader: &dyn StackSourceMaterializerPort,
+    repository: Uuid,
+    commit: &str,
+    source: &mut StackApplySource,
+    cancel: &CancellationToken,
+) -> Result<(), StackError> {
+    let paths = crate::sops::Plan::service_paths(source)?;
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let extra = reader
+        .materialize(
+            repository,
+            GitRevision::Cached(commit),
+            Some(&paths),
+            cancel,
+        )
+        .await?;
+    if extra.resolved_commit_sha != commit {
+        return Err(StackError::Conflict(
+            "The Git source changed during discovery.".into(),
+        ));
+    }
+    source.files.extend(extra.files);
+    source.validate_input_size(&[])
 }
 
 fn project(files: Vec<StackSourceFile>, compose_paths: Vec<String>) -> StackApplySource {

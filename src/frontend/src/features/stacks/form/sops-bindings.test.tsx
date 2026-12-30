@@ -463,8 +463,14 @@ it('counts several encrypted files as one local binding and keeps them out of sc
 });
 
 it.each(['WebEditor', 'Git', 'Host'])(
-  'disconnects %s without testing the key or deleting encrypted files',
+  'disconnects %s without accessing the source, testing the key or deleting encrypted files',
   async (source) => {
+    const unavailable = vi.fn(() => HttpResponse.error());
+    server.use(
+      http.get('*/api/v1/gitRepositories/repo/refs', unavailable),
+      http.post('*/api/v1/platforms/p/host-stack-files', unavailable),
+      http.get('*/api/v1/instance/tools/sops', unavailable),
+    );
     const resource = stack(source);
     const { user, rerender } = renderCitadel(<StackBindingsTab resource={resource} />, options);
     await user.click(await screen.findByRole('button', { name: 'Open menu' }));
@@ -477,10 +483,11 @@ it.each(['WebEditor', 'Git', 'Host'])(
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith({
         rowVersion: 4,
-        spec: { $type: source, sops: pending, ...(source === 'Host' && { revision: 'disk' }) },
+        spec: { $type: source, sops: pending },
       }),
     );
     expect(review).not.toHaveBeenCalled();
+    expect(unavailable).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     rerender(
       <StackBindingsTab

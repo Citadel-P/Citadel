@@ -279,6 +279,16 @@ fn check_mount(path: &str, protected: &[SopsFile], base: &str) -> Result<(), Sta
 }
 
 impl Plan {
+    /// Additional Git blobs needed after reading Compose and project inputs.
+    pub(crate) fn service_paths(source: &StackApplySource) -> Result<Vec<String>, StackError> {
+        let (uses, _) = declared(source, None, false)?;
+        Ok(uses
+            .into_iter()
+            .filter(|(path, usage)| !usage.project && !source.compose_paths.contains(path))
+            .map(|(path, _)| path)
+            .collect())
+    }
+
     // Discovery may attribute existing Compose references, but only to the
     // selection already approved on this Stack. It never issues an approval.
     pub(crate) fn into_discovery(mut self, saved_approval: Option<String>) -> SopsReview {

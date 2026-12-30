@@ -1338,17 +1338,16 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     ))
     .await;
     let files_id = contracts::private_files(&app, &admin, platform_id).await;
-    if let Some(root) = std::env::var_os("CITADEL_TEST_SOPS_FIXTURE") {
-        Box::pin(contracts::sops_upload(
-            &app,
-            &pool,
-            &admin,
-            platform_id,
-            protector,
-            std::path::Path::new(&root),
-        ))
-        .await;
-    }
+    Box::pin(contracts::sops_upload(
+        &app,
+        &pool,
+        &admin,
+        platform_id,
+        protector,
+        &runtime,
+        &materializer,
+    ))
+    .await;
     offline_delete::verify(
         &app,
         &pool,

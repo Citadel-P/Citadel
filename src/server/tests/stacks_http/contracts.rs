@@ -211,7 +211,8 @@ pub(super) async fn sops_upload(
     admin: &ActorPrincipal,
     platform: Uuid,
     protector: Arc<dyn citadel_credentials::CredentialProtector>,
-    root: &std::path::Path,
+    runtime: &CompletingStackRuntime,
+    git: &import_authorization::Source,
 ) {
     use citadel_credentials::{CreateCredential, CredentialService, Material, Scope};
     use citadel_instance::{
@@ -219,6 +220,10 @@ pub(super) async fn sops_upload(
         tools::{CoreTools, SopsChange},
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some(root) = std::env::var_os("CITADEL_TEST_SOPS_FIXTURE").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
     assert_eq!(
         std::path::PathBuf::from(std::env::var_os("CITADEL_DATA_ROOT").unwrap()),
         root.join("data")
@@ -281,7 +286,7 @@ pub(super) async fn sops_upload(
             app,
             Method::POST,
             "/api/v1/stacks/sops",
-            Some(writer),
+            Some(writer.clone()),
             Some(json!({"platformId":platform,"spec":spec}))
         )
         .await
@@ -303,6 +308,37 @@ pub(super) async fn sops_upload(
             data["detail"]
         );
         data
+    };
+    let assert_blocked = async |id: Uuid| {
+        let refused = request(
+            app,
+            Method::POST,
+            "/api/v1/stacks/apply",
+            Some(admin.clone()),
+            Some(json!({"id":id})),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(refused)
+                .await
+                .to_string()
+                .contains("SOPS credential")
+        );
+    };
+    let delete = async |id: Uuid| {
+        assert_eq!(
+            request(
+                app,
+                Method::DELETE,
+                "/api/v1/stacks",
+                Some(admin.clone()),
+                Some(json!([id]))
+            )
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
     };
     let review = post(
         "/api/v1/stacks/sops",
@@ -362,21 +398,7 @@ pub(super) async fn sops_upload(
         .unwrap();
     assert!(row["spec"].is_null());
     assert_eq!(row["needsSopsCredential"], true);
-    let refused = request(
-        app,
-        Method::POST,
-        "/api/v1/stacks/apply",
-        Some(admin.clone()),
-        Some(json!({"id":id})),
-    )
-    .await;
-    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
-    assert!(
-        response_json(refused)
-            .await
-            .to_string()
-            .contains("SOPS credential")
-    );
+    assert_blocked(id).await;
 
     // Review saved attachments without resubmitting their contents.
     let mut saved = created["spec"].clone();
@@ -448,18 +470,77 @@ pub(super) async fn sops_upload(
             AND NOT EXISTS(SELECT 1 FROM stackreleases WHERE stackid=$1 AND spec::text LIKE '%synthetic-A%')",
     ).bind(id).fetch_one(pool).await.unwrap();
     assert!(clean);
+    delete(id).await;
+    // The Git fixture supplies exactly one snapshot. All subsequent reads fail.
+    let repo = Uuid::now_v7();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url,controlstate) VALUES($1,$2,'main',$3,'Healthy','Manual','https://example.test/sops.git','Idle')")
+        .bind(repo).bind(admin.actor_id.value()).bind(repo.to_string()).execute(pool).await.unwrap();
+    *git.snapshot.lock().unwrap() = Some(citadel_stacks::GitStackSnapshot {
+        resolved_commit_sha: "a".repeat(40),
+        files: vec![
+            citadel_stacks::StackSourceFile {
+                relative_path: "compose.yml".into(),
+                content: spec["composeFile"].as_str().unwrap().as_bytes().to_vec(),
+            },
+            citadel_stacks::StackSourceFile {
+                relative_path: ".env".into(),
+                content: std::fs::read(root.join("A.env")).unwrap(),
+            },
+        ],
+    });
+    let created = post(
+        "/api/v1/stacks",
+        json!({
+            "name":"sops-git","platformId":platform,"stackSource":"Git",
+            "spec":{"$type":"Git","gitRepoId":repo,"branch":"main","composePaths":["compose.yml"],
+                "composeEnvFilesFromRepo":[".env"],"sops":spec["sops"]}
+        }),
+    )
+    .await;
+    let id = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
+    let path = format!("/api/v1/stacks/{id}");
+    let pending = json!({"credentialId":null,"files":[{"path":".env"}],"approval":null,"materialRevision":null});
+    let disconnect =
+        json!({"rowVersion":created["rowVersion"],"spec":{"$type":"Git","sops":pending}});
+    let patch = async |actor: &ActorPrincipal, body: Value| {
+        request(app, Method::PATCH, &path, Some(actor.clone()), Some(body)).await
+    };
     assert_eq!(
-        request(
-            app,
-            Method::DELETE,
-            "/api/v1/stacks",
-            Some(admin.clone()),
-            Some(json!([id]))
-        )
-        .await
-        .status(),
-        StatusCode::NO_CONTENT
+        patch(&writer, disconnect.clone()).await.status(),
+        StatusCode::FORBIDDEN
     );
+    assert_eq!(
+        patch(admin, json!({"spec":disconnect["spec"]}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let mut stale = disconnect.clone();
+    stale["rowVersion"] = json!(created["rowVersion"].as_i64().unwrap() + 1);
+    assert_eq!(patch(admin, stale).await.status(), StatusCode::CONFLICT);
+    let mut remapped = disconnect.clone();
+    remapped["spec"]["sops"]["files"][0]["useAs"] = json!("other.env");
+    let mut moved = disconnect.clone();
+    moved["spec"]["branch"] = json!("other");
+    for changed in [remapped, moved] {
+        assert_eq!(patch(admin, changed).await.status(), StatusCode::NOT_FOUND);
+    }
+    let response = patch(admin, disconnect).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let unbound = response_json(response).await;
+    assert_eq!(unbound["needsSopsCredential"], true);
+    assert_eq!(unbound["spec"]["sops"]["files"], pending["files"]);
+    for field in ["credentialId", "approval", "materialRevision"] {
+        assert!(unbound["spec"]["sops"][field].is_null());
+    }
+    assert_blocked(id).await;
+    delete(id).await;
+    sqlx::query("DELETE FROM gitrepositories WHERE id=$1")
+        .bind(repo)
+        .execute(pool)
+        .await
+        .unwrap();
+
     // The initial capture only sees YAML. Binding later must not change its
     // revision or let disabled services appear in the applied release.
     let revision = citadel_stacks::compose_digest(&["fixture:1:2".into(), "protected".into()]);
@@ -470,23 +551,27 @@ pub(super) async fn sops_upload(
             "sops":{"files":[{"path":".env"}]}}
     })).await;
     let host = Uuid::parse_str(created["id"].as_str().unwrap()).unwrap();
-    let bind = async |credential: Option<Uuid>| {
+    let bind = async |spec: Value| {
         let version: i64 = sqlx::query_scalar("SELECT rowversion FROM stacks WHERE id=$1")
             .bind(host)
             .fetch_one(pool)
             .await
             .unwrap();
-        let response = request(app, Method::PATCH, &format!("/api/v1/stacks/{host}"),
-            Some(admin.clone()), Some(json!({
-                "rowVersion":version,"spec":{"$type":"Host","revision":revision,
-                "sops":{"credentialId":credential,"files":[{"path":".env"}],"approval":null,"materialRevision":null}}
-            }))).await;
+        let response = request(
+            app,
+            Method::PATCH,
+            &format!("/api/v1/stacks/{host}"),
+            Some(admin.clone()),
+            Some(json!({"rowVersion":version,"spec":spec})),
+        )
+        .await;
         let status = response.status();
         let data = response_json(response).await;
         assert_eq!(status, StatusCode::OK, "{:?}", data["detail"]);
-        assert_eq!(data["needsSopsCredential"], credential.is_none());
+        data
     };
-    bind(Some(credential.id)).await;
+    let bound = bind(json!({"$type":"Host","revision":revision,"sops":spec["sops"]})).await;
+    assert_eq!(bound["needsSopsCredential"], false);
     let deploy = async || {
         let result = post(
             "/api/v1/stacks/apply",
@@ -509,7 +594,10 @@ pub(super) async fn sops_upload(
     };
     let first = deploy().await;
     assert_ne!(deploy().await, first);
-    bind(None).await;
+    runtime.host_disk.store(u8::MAX, Ordering::Relaxed);
+    let unbound = bind(json!({"$type":"Host","sops":pending})).await;
+    runtime.host_disk.store(0, Ordering::Relaxed);
+    assert_eq!(unbound["needsSopsCredential"], true);
     let rolled = post(
         "/api/v1/stacks/rollback",
         json!({"stackId":host,"releaseId":first}),
@@ -529,18 +617,7 @@ pub(super) async fn sops_upload(
     .unwrap();
     assert_eq!(live, None);
     assert_eq!(applied, credential.id.to_string());
-    assert_eq!(
-        request(
-            app,
-            Method::DELETE,
-            "/api/v1/stacks",
-            Some(admin.clone()),
-            Some(json!([host]))
-        )
-        .await
-        .status(),
-        StatusCode::NO_CONTENT
-    );
+    delete(host).await;
     credentials
         .delete(admin.actor_id, &[credential.id])
         .await

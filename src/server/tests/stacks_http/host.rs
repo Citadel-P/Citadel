@@ -145,6 +145,9 @@ pub(super) fn read(sequence: u8, request: HostRequest) -> Result<HostSnapshot, S
     let target = "fixture:1:2".to_string();
     host.target = target.clone();
     if project == "sops-host" {
+        if sequence == u8::MAX {
+            return Err(StackError::Runtime("fixture platform offline".into()));
+        }
         let root = std::path::PathBuf::from(std::env::var_os("CITADEL_TEST_SOPS_FIXTURE").unwrap());
         let file = |path: &str, role: &str, text: String| HostFile {
             path: path.into(),

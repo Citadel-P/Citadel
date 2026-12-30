@@ -95,7 +95,8 @@ hover over it to see the other files.
   wait for the test to finish. Review the destinations and select **Save changes**.
 - **Remove binding** disconnects the credential. Citadel keeps the encrypted
   files, their destinations and the saved credential. Running containers stay
-  unchanged. Reconnect a credential before deploying again.
+  unchanged. You can remove the binding even when the host or Git repository
+  is offline. Reconnect a credential before deploying again.
 - Change paths, service references and interpolation in **Config**. Review
   changes to recipients and destinations. If the Stack needs a new binding
   after saving, connect the credential again in **Bindings**. For changes

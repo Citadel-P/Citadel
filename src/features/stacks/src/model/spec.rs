@@ -382,22 +382,24 @@ impl StackSpec {
                 )),
             }
         }
-        inputs(self) != inputs(next) || self.common().sops != next.common().sops
+        inputs(self) != inputs(next)
     }
 
     /// Watch paths invalidate Git observations without changing the files used by Compose.
     #[must_use]
     pub fn git_tracking_changed(&self, next: &Self) -> bool {
         self.git_inputs_changed(next)
+            || self.common().sops != next.common().sops
             || matches!((self, next), (Self::Git { watch_paths: old, .. }, Self::Git { watch_paths: new, .. }) if old != new)
     }
 
-    /// Recheck both the selected files and the authority to use their credential.
+    /// Source inputs only. The credential and its file mappings are checked separately.
     #[must_use]
     pub fn sops_inputs_changed(&self, next: &Self) -> bool {
         self.git_inputs_changed(next)
             || self.compose_file() != next.compose_file()
             || self.common().env_file_path != next.common().env_file_path
+            || self.common().file_set_id != next.common().file_set_id
             || next.common().files.is_some()
             || matches!((self, next), (Self::Host { host: old, .. }, Self::Host { host: new, .. }) if old != new)
     }
@@ -484,6 +486,11 @@ impl StackSpec {
 
     pub fn validate(&self) -> Result<(), StackError> {
         self.validate_sops()?;
+        self.validate_inputs()
+    }
+
+    // Git discovery also needs these checks before a binding is complete.
+    pub(crate) fn validate_inputs(&self) -> Result<(), StackError> {
         if let Some(files) = &self.common().files {
             crate::files::validate(files, self)?;
         }
@@ -1092,7 +1099,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn watch_only_changes_invalidate_git_without_reopening_sops() {
+    fn watch_and_credential_changes_invalidate_git_without_changing_source_inputs() {
         let saved: StackSpec = serde_json::from_value(serde_json::json!({
             "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main",
             "composePaths": ["compose.yml"],
@@ -1114,6 +1121,17 @@ mod tests {
         let mut changed = saved.clone();
         changed.common_mut().env_file_path = Some("generated.env".into());
         assert!(saved.sops_inputs_changed(&changed));
+        let mut disconnected = saved.clone();
+        disconnected
+            .common_mut()
+            .sops
+            .as_mut()
+            .unwrap()
+            .credential_id = None;
+        assert!(saved.git_tracking_changed(&disconnected));
+        assert!(!saved.sops_inputs_changed(&disconnected));
+        disconnected.common_mut().file_set_id = Some(Uuid::now_v7());
+        assert!(saved.sops_inputs_changed(&disconnected));
     }
 
     #[test]

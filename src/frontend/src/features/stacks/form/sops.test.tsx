@@ -248,6 +248,25 @@ it('keeps approved project references during local Host edits only for the same 
   expect(project).toBeEmptyDOMElement();
 });
 
+it('drops an in-flight discovery when the Git source changes and never tests the credential', async () => {
+  const page = (branch: string) => <Form initial={{ ...git, sops: config, branch }} stackId="stack" bindLater />;
+  const response = (name: string) => ({
+    data: { files: [{ ...file, referencedNames: [name] }], revision: name, needsReview: false },
+  });
+  let finish!: (value: unknown) => void;
+  review.mockReturnValueOnce(new Promise((resolve) => (finish = resolve))).mockResolvedValueOnce(response('NEW'));
+  const { rerender } = renderCitadel(page('main'));
+  await waitFor(() => expect(review).toHaveBeenCalledOnce());
+  const signal = review.mock.calls[0][0].params.signal as AbortSignal;
+  rerender(page('release'));
+  expect(signal.aborted).toBe(true);
+  const project = screen.getByTestId('project');
+  await waitFor(() => expect(project).toHaveTextContent(/^NEW$/));
+  await act(async () => finish(response('OLD')));
+  expect(project).toHaveTextContent(/^NEW$/);
+  expect(review.mock.calls.map(([request]) => request.data.test)).toEqual([false, false]);
+});
+
 it('skips unchanged deployed Git inputs and inspects a different revision', async () => {
   const page = (appliedGitCommit: string) => (
     <Form initial={git} stackId="stack" appliedGitCommit={appliedGitCommit} bindLater />

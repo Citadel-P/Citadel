@@ -122,11 +122,7 @@ impl StackService {
         platform: Uuid,
         host: HostSelection,
     ) -> Result<HostImportReview, StackError> {
-        let _permit = self
-            .operations
-            .acquire()
-            .await
-            .map_err(|_| StackError::Cancelled)?;
+        let _permit = self.reserve_review_capacity().await?;
         let disk = self
             .read_import_project(actor, admin, platform, host)
             .await?;

@@ -207,7 +207,7 @@ function SavedBinding(props: BindingProps) {
     { stackId: stack.id },
     { enabled: false },
   );
-  const hostRevision = spec.$type === 'Host' ? (data?.hostFilesUpdatedAt ?? dataUpdatedAt) : 0;
+  const hostRevision = mode !== 'remove' && spec.$type === 'Host' ? (data?.hostFilesUpdatedAt ?? dataUpdatedAt) : 0;
   return (
     <BindingEditor
       key={hostRevision}
@@ -228,6 +228,8 @@ function BindingEditor({
   commit,
 }: BindingProps & { commit?: string; onTestStart?: () => void }) {
   const removing = mode === 'remove';
+  // Disconnect only the stored binding. It must work even when the host is offline.
+  const needsHost = !removing && spec.$type === 'Host';
   const [draft, setDraft] = useState<Partial<StackInput>>({});
   const [host, setHost] = useState<HostFilesView>();
   const [error, setError] = useState('');
@@ -239,7 +241,7 @@ function BindingEditor({
     read.savePrivate({ platformId, data: { action: 'Read', stackId }, params: { signal } }),
   );
   useLayoutEffect(() => {
-    if (spec.$type !== 'Host') return;
+    if (!needsHost) return;
     const controller = new AbortController();
     const { signal } = controller;
     void loadHost(signal).then(
@@ -253,7 +255,7 @@ function BindingEditor({
       },
     );
     return () => controller.abort();
-  }, [spec.$type, attempt]);
+  }, [needsHost, attempt]);
 
   const client = useQueryClient();
   const reconcile = useWorkloadReconciliation('Stack', stackId);
@@ -307,7 +309,7 @@ function BindingEditor({
         </Button>
       </DialogDescription>
     );
-  if (spec.$type === 'Host' && !host) return <DialogDescription role="status">Checking host files…</DialogDescription>;
+  if (needsHost && !host) return <DialogDescription role="status">Checking host files…</DialogDescription>;
   if (mode === 'add' && !sops.panel.review.selected.length)
     return <SetupInstructions source={spec.$type} onClose={onClose} />;
   const testOnly = mode === 'test' && !changed;
