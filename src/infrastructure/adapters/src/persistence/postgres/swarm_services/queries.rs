@@ -4,9 +4,19 @@ use citadel_primitives::AuthorizedResource;
 pub(super) const AUTHORIZED_CTES: &str =
     super::super::authorization::workload_grants!(SwarmService, 20);
 
-pub(super) const PROJECTION: &str = concat!(
+// Only a detail read needs the sealed upload. For adoption detection we
+// only need to know whether Docker has acknowledged a full Apply.
+const CATALOG_SPEC: &str = r#"jsonb_set(s.spec, '{Sops,Sealed}', '""'::jsonb, false) AS spec"#;
+const PROJECTION: &str = concat!(
     r#"
-SELECT s.*,
+       s.id, s.platformid, s.name, s.description, s.dockername, s.dockerserviceid,
+       s.desiredspechash, s.lastapplieddesiredspechash, s.adopteddesiredspechash,
+       s.lastappliedruntimehash, CASE WHEN s.lastappliedspec IS NOT NULL THEN true END AS lastappliedspec,
+       s.operationid, s.operationkind, s.operationstate, s.preparedat, s.attemptedat, s.completedat,
+       s.resultcode, s.resultmessage, s.warnings, s.synchronizationstate, s.controlstate,
+       s.autoupdatestate_currentdigest, s.autoupdatestate_remotedigest, s.autoupdatestate_status,
+       s.autoupdatestate_lasterror, s.autoupdatestate_imagedetails,
+       s.rowversion, s.createdat, s.createdbyactorid, s.updatedat,
        service_monitor_digest(s) AS monitor_digest,
        projection.image AS service_image,
        registry.registryhost, registry.configuration->>'nameSpace' AS registry_namespace,
@@ -108,6 +118,10 @@ impl PostgresSwarmServiceRepository {
             .resource;
             let name =
                 available_service_name(&self.pool, source.platform_id, &source.name, true).await?;
+            let mut warnings = Vec::new();
+            if source.spec.sops.is_some() {
+                warnings.push("After creating the copy, upload the encrypted environment file and connect its age credential.".into());
+            }
             let spec = source.spec.for_duplicate();
             Ok(citadel_swarm_services::SwarmServiceDuplicateDraft {
                 name,
@@ -116,7 +130,7 @@ impl PostgresSwarmServiceRepository {
                 description: source.description,
                 spec,
                 tag_ids: source.tags.into_iter().map(|t| t.id).collect(),
-                warnings: Vec::new(),
+                warnings,
             })
         })
     }
@@ -154,11 +168,13 @@ impl PostgresSwarmServiceRepository {
                     {FILTER} ORDER BY {ORDER} LIMIT $7
                 )
                 SELECT item.* FROM page CROSS JOIN LATERAL (
-                    {PROJECTION} WHERE s.id=page.id LIMIT 1
+                    SELECT {CATALOG_SPEC}, {PROJECTION} WHERE s.id=page.id LIMIT 1
                 ) item ORDER BY item.createdat DESC,item.name,item.id"#
                 )
             } else {
-                format!("{AUTHORIZED_CTES}{PROJECTION} {FILTER} ORDER BY {ORDER} LIMIT $7")
+                format!(
+                    "{AUTHORIZED_CTES} SELECT {CATALOG_SPEC}, {PROJECTION} {FILTER} ORDER BY {ORDER} LIMIT $7"
+                )
             };
             sqlx::query(AssertSqlSafe(query.as_str()))
                 .bind(actor_id.value())
@@ -208,7 +224,7 @@ pub(super) async fn get_authorized(
     id: Uuid,
 ) -> Result<AuthorizedResource<citadel_swarm_services::SwarmService>, SwarmServiceError> {
     let query = format!(
-        "{AUTHORIZED_CTES}{PROJECTION} WHERE s.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) >= 1) LIMIT 1 FOR SHARE OF s"
+        "{AUTHORIZED_CTES} SELECT s.spec, {PROJECTION} WHERE s.id=$3 AND ($2 OR GREATEST(COALESCE(g.level_mask,0),COALESCE(r.level_mask,0)) >= 1) LIMIT 1 FOR SHARE OF s"
     );
     let mut conn = pool.begin().await.map_err(storage)?;
     let mut result = sqlx::query(AssertSqlSafe(query.as_str()))

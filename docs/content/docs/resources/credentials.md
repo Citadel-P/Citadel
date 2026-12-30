@@ -36,13 +36,13 @@ encrypt a dotenv file and use it in a Stack.
 
 1. Select **Add Credential**, enter a name and set **Resource type** to **Secret Provider**. Choose **SOPS (age)** under **Method**. If the method is disabled, an administrator can [install SOPS](/operations/instance-settings#core-tools) in **Administration → Instance → Tools**.
 2. Paste your private age identities or select **Upload keys.txt**, then save. A credential can contain up to 32 native age identities, including classic and post-quantum keys. Comments and blank lines are allowed. The file limit is 64 KiB.
-3. On the saved [Stack](/resources/stacks/sops) or [Deployment](/resources/deployments#encrypted-environment-file-sops), open **Bindings → Add Binding → Encrypted environment file (SOPS)**. Choose the credential and wait for **Verified**. Review the selected file and its destinations, then select **Add binding**.
+3. On the saved [Stack](/resources/stacks/sops), [Deployment](/resources/deployments#encrypted-environment-file-sops) or [Swarm Service](/resources/swarm-services#encrypted-environment-file-sops), open **Bindings → Add Binding → Encrypted environment file (SOPS)**. Choose the credential and wait for **Verified**. Review the selected file and its destinations, then select **Add binding**.
 
 You can save the key before creating a workload. Each workload connects to it separately. Replacing a shared key affects every workload that uses it. For separate access boundaries, use separate keys and limit who can use each credential.
 
 You can also start in **Bindings** by selecting **Import age key** in the SOPS credential menu. Cancelling the binding dialog leaves the saved credential in **Configuration → Credentials**. Browser drafts remember the method. You must re-enter the keys after a reload. Citadel never displays saved identities.
 
-SOPS decrypts entire environment files. For individual secrets in **Bindings**, choose Vault, Infisical or Doppler. Swarm Services do not support this file binding.
+SOPS decrypts entire environment files. For individual secrets in **Bindings**, choose Vault, Infisical or Doppler.
 
 Import requires global Credential Write. Connecting or testing requires Credential Execute and Use, plus Write and Resource Bindings on the workload. For a Deployment you also need Platform Read. For a Stack you need Reveal private env files and access to the selected source. Host files also require Manage Host Stack files. Anyone with permission to deploy the workload can use its saved binding during deployment.
 
@@ -97,7 +97,7 @@ Open a credential and select its name or description in the header to edit it. S
 
 **Config → Linked resources** counts each visible resource once. A Stack that uses two secrets appears in one row with both Citadel secret names. The copy button copies only the definition's name. Secret values remain hidden.
 
-- Select a Stack, Deployment or Swarm Service to open its **Bindings** tab. Stacks and Deployments show the SOPS credential in the **Encrypted file** row under **Local** and **All**. Direct bindings appear as soon as you save them. Inherited global secrets reflect the last successful apply.
+- Select a Stack, Deployment or Swarm Service to open its **Bindings** tab. All three show the SOPS credential in the **Encrypted file** row under **Local** and **All**. Direct bindings appear as soon as you save them. Inherited global secrets reflect the last successful apply.
 - **Global bindings** opens the shared catalog and counts as one entry, including saved global secrets awaiting their first use.
 - Select a Git repository, container registry, Build project or backup repository to open it. Build and backup links require Write access and exclude archived resources.
 

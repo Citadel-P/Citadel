@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { invalidateCredentials } from '@/features/credentials/queries';
-import { useDeploymentSopsActor } from './sops-bindings';
+import { useUploadedEnvironmentActor } from '@/features/bindings/uploaded-environment';
 import { CitadelIcons } from '@/lib/icons';
 import { Braces, Files, KeyRound, PackagePlus } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -10,7 +10,7 @@ import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { fileForSave } from '@/lib/file-bindings';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { WorkloadEnvironment } from '@/components/custom/workload-environment';
-import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
+import { normalizeWorkloadUpdate, previewWorkload, useWorkloadDraft, withoutSops } from '@/lib/use-workload-draft';
 import { useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import type { DeploymentImageInfo } from '@/api/generated/api.types';
@@ -94,22 +94,6 @@ const image_source = {
 };
 
 export type DeploymentInput = CreateDeploymentInput | PatchDeploymentInput;
-
-function withoutSops(value: Partial<DeploymentInput>): Partial<DeploymentInput> {
-  if (!value.spec || !('sops' in value.spec)) return value;
-  const { sops: _sops, ...spec } = value.spec;
-  const { spec: _spec, ...other } = value;
-  return Object.keys(spec).length ? { ...other, spec } : other;
-}
-
-function previewDeployment(value: DeploymentInput) {
-  const file = value.spec?.sops;
-  if (!file?.content) return value;
-  return {
-    ...value,
-    spec: { ...value.spec, sops: { path: file.path, status: 'Connect an age credential after saving' } },
-  };
-}
 
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_ADOPTION_ISSUES: AdoptionIssue[] = [];
@@ -266,9 +250,9 @@ export const DeploymentForm = ({
   const protectionResourceId = mode === 'edit' && currentPlatformId === original.platformId ? id : undefined;
   const { policy } = useWorkloadProtections(currentPlatformId, 'Deployment', protectionResourceId);
   const currentSpec = { ...original.spec, ...update.spec };
-  const sopsActor = useDeploymentSopsActor(
+  const sopsActor = useUploadedEnvironmentActor(
     !disabled && !adoptFrom && !duplicateFrom && (mode === 'add' || !!canViewResourceBindings),
-    mode === 'add',
+    mode === 'add' ? 'Deployment' : undefined,
   );
   const currentImage = update.spec?.image ?? original.spec?.image;
   const provider = currentImage?.$type;
@@ -812,7 +796,7 @@ export const DeploymentForm = ({
                 sops={canViewResourceBindings || sopsActor ? currentSpec.sops : undefined}
                 savedPreview={
                   sopsActor && id && currentSpec.sops?.revision
-                    ? { actor: sopsActor, deploymentId: id, revision: currentSpec.sops.revision }
+                    ? { actor: sopsActor, id, revision: currentSpec.sops.revision }
                     : undefined
                 }
                 onEncrypted={
@@ -977,11 +961,8 @@ export const DeploymentForm = ({
         update={update}
         setUpdate={setUpdate}
         prepareDraft={withoutSops}
-        preparePreview={previewDeployment}
-        normalizeUpdate={(patch) => {
-          const next = omitUnchangedConfigFiles(patch, original.spec?.configFiles);
-          return next.spec?.sops === null && !original.spec?.sops ? withoutSops(next) : next;
-        }}
+        preparePreview={previewWorkload}
+        normalizeUpdate={(patch) => normalizeWorkloadUpdate(patch, original)}
         onReset={() => setUpdate({})}
         onSave={async (value) => {
           await handleSave(

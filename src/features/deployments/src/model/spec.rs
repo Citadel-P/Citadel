@@ -415,19 +415,9 @@ fn json_error(error: serde_json::Error) -> DeploymentError {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct StoredSops {
-    path: String,
-    revision: String,
-    credential_id: Option<Uuid>,
-    material_revision: Option<i64>,
-    sealed: String,
-}
-
-#[derive(Serialize, Deserialize)]
 struct StoredDeploymentSpec {
     #[serde(default, rename = "Sops", skip_serializing_if = "Option::is_none")]
-    sops: Option<StoredSops>,
+    sops: Option<citadel_bindings::sops::StoredSops>,
     #[serde(
         default,
         rename = "ConfigFiles",
@@ -563,13 +553,7 @@ impl From<&DeploymentSpec> for StoredDeploymentSpec {
             volumes: value.volumes.clone(),
             networks: value.networks.clone(),
             command: value.command.clone(),
-            sops: value.sops.as_ref().map(|file| StoredSops {
-                path: file.path.clone(),
-                revision: file.revision.clone(),
-                credential_id: file.credential_id,
-                material_revision: file.material_revision,
-                sealed: file.sealed.clone(),
-            }),
+            sops: value.sops.as_ref().map(Into::into),
             environment_variables: value.environment_variables.clone(),
             config_files: citadel_primitives::config_file::metadata(&value.config_files),
         }
@@ -641,14 +625,7 @@ impl From<StoredDeploymentSpec> for DeploymentSpec {
             volumes: value.volumes,
             networks: value.networks,
             command: value.command,
-            sops: value.sops.map(|file| DeploymentSops {
-                path: file.path,
-                revision: file.revision,
-                credential_id: file.credential_id,
-                material_revision: file.material_revision,
-                sealed: file.sealed,
-                content: None,
-            }),
+            sops: value.sops.map(Into::into),
             environment_variables: value.environment_variables,
             config_files: value.config_files,
             environment_import: Vec::new(),

@@ -2,7 +2,7 @@
 //! project interpolation or mapping between services.
 use super::*;
 use crate::{DeploymentSops, permissions::WriteDeploymentBindings};
-use citadel_bindings::sops::{SopsSource, check_revision};
+use citadel_bindings::sops::{SopsSource, UploadReview};
 use citadel_primitives::PermissionPolicy;
 
 impl DeploymentService {
@@ -30,25 +30,11 @@ impl DeploymentService {
         id: Uuid,
         revision: Uuid,
     ) -> Result<(Uuid, String), DeploymentError> {
-        let current = self.writable_sops_source(actor, administrator, id).await?;
-        let file = current
-            .spec
-            .sops
-            .filter(|file| file.revision == revision.to_string())
-            .ok_or_else(|| {
-                DeploymentError::Conflict("The encrypted file changed. Reload and retry.".into())
-            })?;
-        let bytes = self
-            .bindings
-            .sops()?
-            .unseal(&file.sealed)
-            .map_err(DeploymentError::from_sops)?;
-        citadel_primitives::sops::inspect(&bytes)
-            .map_err(|message| DeploymentError::Validation(message.into()))?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| {
-            DeploymentError::Validation("Invalid encrypted environment file.".into())
-        })?;
-        Ok((current.platform_id, text.to_owned()))
+        let resource = self.writable_sops_source(actor, administrator, id).await?;
+        let text =
+            DeploymentSops::preview(resource.spec.sops.as_ref(), revision, self.bindings.sops()?)
+                .map_err(DeploymentError::from_sops)?;
+        Ok((resource.platform_id, text))
     }
 
     pub async fn review_sops(
@@ -65,47 +51,18 @@ impl DeploymentService {
                 "The Deployment changed. Reload and retry.".into(),
             ));
         }
-        let mut file = resource.spec.sops.ok_or_else(|| {
-            DeploymentError::Validation("Save an encrypted environment file first.".into())
-        })?;
-        file.credential_id = Some(credential);
-        self.test_file(
-            actor,
-            resource.platform_id,
-            &file,
+        DeploymentSops::test_access(
+            resource.spec.sops,
+            credential,
             resource
                 .spec
                 .environment_variables
                 .as_deref()
                 .unwrap_or_default(),
+            self.upload_review(actor, resource.platform_id)?,
         )
         .await
-    }
-
-    async fn test_file(
-        &self,
-        actor: ActorId,
-        platform: Uuid,
-        file: &DeploymentSops,
-        configured: &[String],
-    ) -> Result<(Vec<String>, i64), DeploymentError> {
-        let _permit = tokio::select! {
-            () = self.shutdown.cancelled() => return Err(DeploymentError::Cancelled),
-            p = self.review_slots.acquire() => p.map_err(|_| DeploymentError::Cancelled)?,
-        };
-        let cancel = self.shutdown.child_token();
-        let _guard = cancel.clone().drop_guard();
-        let environment = file
-            .resolve(
-                self.bindings.sops()?,
-                Some(actor),
-                SopsSource::Deployment(platform),
-                configured,
-                &cancel,
-            )
-            .await
-            .map_err(DeploymentError::from_sops)?;
-        Ok((environment.names(), environment.evidence.revision))
+        .map_err(DeploymentError::from_sops)
     }
 
     pub(super) async fn prepare_sops(
@@ -118,20 +75,26 @@ impl DeploymentService {
         let Some(file) = &mut spec.sops else {
             return Ok(());
         };
-        if let Some(expected) = file
-            .prepare(saved, self.bindings.sops()?)
-            .map_err(DeploymentError::from_sops)?
-        {
-            let (_, revision) = self
-                .test_file(
-                    actor,
-                    platform,
-                    file,
-                    spec.environment_variables.as_deref().unwrap_or_default(),
-                )
-                .await?;
-            check_revision(Some(expected), revision).map_err(DeploymentError::from_sops)?;
-        }
-        Ok(())
+        file.prepare(
+            saved,
+            spec.environment_variables.as_deref().unwrap_or_default(),
+            self.upload_review(actor, platform)?,
+        )
+        .await
+        .map_err(DeploymentError::from_sops)
+    }
+
+    fn upload_review(
+        &self,
+        actor: ActorId,
+        platform: Uuid,
+    ) -> Result<UploadReview<'_>, DeploymentError> {
+        Ok(UploadReview {
+            resolver: self.bindings.sops()?,
+            actor,
+            source: SopsSource::Deployment(platform),
+            slots: &self.review_slots,
+            shutdown: &self.shutdown,
+        })
     }
 }

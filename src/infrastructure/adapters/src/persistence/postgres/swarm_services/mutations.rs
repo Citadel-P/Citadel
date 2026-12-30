@@ -1,4 +1,6 @@
+use super::super::bindings::sops::{activity_spec, associate_upload};
 use super::*;
+use citadel_bindings::sops::SopsSource;
 use citadel_primitives::AuthorizedResource;
 impl PostgresSwarmServiceRepository {
     pub(super) fn update_check_candidates_impl(
@@ -138,14 +140,28 @@ impl PostgresSwarmServiceRepository {
                 .map_err(storage)?
                 .ok_or(SwarmServiceError::NotFound)?;
             let platform_id = old_row.try_get("platformid").map_err(storage)?;
+            ensure_idle(&old_row)?;
+            if old_row.try_get::<i64, _>("rowversion").map_err(storage)? != input.row_version {
+                return Err(SwarmServiceError::Conflict(
+                    "The Service was changed by another operation.".into(),
+                ));
+            }
+            let previous =
+                SwarmServiceSpec::from_storage_value(old_row.try_get("spec").map_err(storage)?)?;
+            associate_upload(
+                &mut tx,
+                actor_id,
+                administrator,
+                SopsSource::SwarmService(platform_id),
+                Some((id, previous.sops.as_ref())),
+                input.spec.sops.as_ref(),
+            )
+            .await
+            .map_err(SwarmServiceError::from_sops)?;
             let old_snapshot = activity_snapshot(&old_row)?;
             let mut input = input.clone();
             if input.spec.config_files.is_none() {
-                input.spec.config_files =
-                    citadel_swarm_services::SwarmServiceSpec::from_storage_value(
-                        old_row.try_get("spec").map_err(storage)?,
-                    )?
-                    .config_files;
+                input.spec.config_files = previous.config_files;
             }
             save_configs(&mut tx, id, &mut input.spec).await?;
             let synthetic = CreateSwarmService {
@@ -177,7 +193,7 @@ impl PostgresSwarmServiceRepository {
                 ));
             }
             let new_snapshot = SwarmServiceActivitySnapshot {
-                spec: input.spec.to_storage_value()?,
+                spec: activity_spec(input.spec.to_storage_value()?),
                 ..old_snapshot.clone()
             };
             let activity_name = old_snapshot.name.clone();
@@ -449,6 +465,16 @@ pub(crate) async fn create_in_transaction(
     ensure_platform(tx, actor_id, administrator, input.platform_id, false).await?;
     validate_references(tx, actor_id, administrator, input).await?;
     validate_tags(tx, &input.tag_ids).await?;
+    associate_upload(
+        tx,
+        actor_id,
+        administrator,
+        SopsSource::SwarmService(input.platform_id),
+        None,
+        input.spec.sops.as_ref(),
+    )
+    .await
+    .map_err(SwarmServiceError::from_sops)?;
     let duplicate = if let Some(source) = &input.duplicate_source {
         ensure_access(
             tx,
@@ -531,7 +557,7 @@ pub(crate) async fn create_in_transaction(
                 description: input.description.clone(),
                 docker_name: docker_name.clone(),
                 docker_service_id: None,
-                spec: input.spec.to_storage_value()?,
+                spec: activity_spec(input.spec.to_storage_value()?),
             },
             duplicate,
         ),

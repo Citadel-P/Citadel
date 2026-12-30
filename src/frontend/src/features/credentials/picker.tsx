@@ -82,13 +82,14 @@ export function CredentialPicker({
       : destination.startsWith('ssh:')
         ? Method.SshKey
         : undefined;
+  // Destination-bound age credentials only apply to their original Stack source.
+  const scopedSops = sops && /^(git|web|host):/.test(destination);
   const compatible = (item: NonNullable<typeof credentials>[number]) =>
     item.canUse &&
     item.usage === usage &&
     (!method || item.method === method) &&
     (sops
-      ? !!destination &&
-        (!item.destination || (!destination.startsWith('deployment:') && item.destination === destination))
+      ? !!destination && (!item.destination || (scopedSops && item.destination === destination))
       : !destination || item.destination === destination);
   const items = (credentials ?? []).filter(compatible);
   // An unchanged association is safe to keep even when the actor cannot select it again.

@@ -1,4 +1,4 @@
-import { DeploymentBindingsTab, DeploymentSopsRequired } from './sops-bindings';
+import { UploadedEnvironmentBindingsTab, UploadedEnvironmentRequired } from '@/features/bindings/uploaded-environment';
 import {
   WorkloadStatus,
   WorkloadDiagnostics,
@@ -103,7 +103,7 @@ export const DeploymentFormComponents: RequiredFormComponents<DeploymentView> = 
           );
         },
       },
-      bindingsTab(ResourceBindingScope.Deployment, DeploymentBindingsTab),
+      bindingsTab(ResourceBindingScope.Deployment, UploadedEnvironmentBindingsTab),
       activitiesTab('Deployment'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
@@ -122,7 +122,7 @@ const DeploymentSubHeader = ({
 }) => {
   return (
     <>
-      {deployment.needsSopsCredential && <DeploymentSopsRequired resource={deployment} />}
+      {deployment.needsSopsCredential && <UploadedEnvironmentRequired resource={deployment} />}
       <DeploymentHealthNotice deployment={deployment} latestActivity={latestActivity} />
       <DeploymentLatestActivity latestActivity={latestActivity} deployment={deployment} />
       <WorkloadBindingNotice resource={deployment} />

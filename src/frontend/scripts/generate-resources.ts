@@ -124,6 +124,7 @@ function isScriptEndpointAllowed(pathStr: string, tag: string) {
     !lower.startsWith('/api/v1/credentials/secret-provider') &&
     !lower.startsWith('/api/v1/stacks/sops') &&
     !lower.startsWith('/api/v1/deployments/{deploymentid}/sops') &&
+    !lower.startsWith('/api/v1/swarmservices/{id}/sops') &&
     !lower.startsWith('/api/v1/instance/tools/sops') &&
     !lower.includes('/terminal') &&
     !lower.includes('/exec')

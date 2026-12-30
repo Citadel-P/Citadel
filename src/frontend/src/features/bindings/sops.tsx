@@ -6,7 +6,8 @@ import { toast } from 'sonner';
 import { Link } from 'react-router';
 import { StateBadge } from '@/components/custom/state-badge';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { ResourceBindingScope, type DeploymentView, type StackView } from '@/api/generated/api.types';
+import type { Workload } from '@/components/custom/workload-form-parts';
+import { ResourceBindingScope } from '@/api/generated/api.types';
 import { DropdownActions } from '@/components/custom/dropdown-with-dialog';
 import { ResourceBindingsTab } from '@/components/custom/resource-bindings-tab';
 import type { EncryptedFileBinding } from '@/components/custom/resource-bindings-table';
@@ -78,8 +79,8 @@ export function SopsBindingsTab({
   target,
   children,
 }: {
-  resource: StackView | DeploymentView;
-  scope: ResourceBindingScope.Stack | ResourceBindingScope.Deployment;
+  resource: Workload;
+  scope: ResourceBindingScope.Stack | ResourceBindingScope.Deployment | ResourceBindingScope.SwarmService;
   actor?: string;
   paths: string[];
   target?: string | null;

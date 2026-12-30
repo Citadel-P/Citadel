@@ -36,6 +36,7 @@ impl SwarmServiceService {
             .as_ref()
             .is_some_and(|files| !files.is_empty())
             || !input.spec.environment_import.is_empty()
+            || input.spec.sops.is_some()
         {
             return Err(SwarmServiceError::Validation(
                 "Add configuration files or import environment files after adoption.".into(),

@@ -33,6 +33,10 @@ impl PostgresSwarmServiceBindingResolver {
 }
 
 impl SwarmServiceBindingResolverPort for PostgresSwarmServiceBindingResolver {
+    fn sops(&self) -> Result<&dyn citadel_bindings::sops::SopsResolver, SwarmServiceError> {
+        Ok(&self.secrets)
+    }
+
     fn verify<'a>(
         &'a self,
         target: Uuid,

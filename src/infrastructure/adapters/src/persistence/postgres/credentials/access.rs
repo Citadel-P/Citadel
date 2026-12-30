@@ -127,7 +127,7 @@ pub(crate) async fn usage_event(
 }
 
 // Removing the tool and deleting one identity must agree on which workloads
-// still need SOPS. A Deployment keeps its active configuration on the row.
+// still need SOPS. Deployments and Services keep active settings on the row.
 pub(crate) async fn sops_in_use(
     tx: &mut Transaction<'_, Postgres>,
     credential: Option<Uuid>,
@@ -136,6 +136,8 @@ pub(crate) async fn sops_in_use(
         "SELECT EXISTS (
             SELECT 1 FROM (
                 SELECT spec #>> '{Sops,CredentialId}' AS credential FROM deployments
+                UNION ALL
+                SELECT spec #>> '{Sops,CredentialId}' FROM swarmservices
                 UNION ALL
                 SELECT r.spec #>> '{Sops,CredentialId}' FROM stacks s JOIN stackreleases r ON r.stackid=s.id
                 WHERE r.id=s.currentstackreleaseid OR r.status='Applying' OR s.controlstate='Processing'

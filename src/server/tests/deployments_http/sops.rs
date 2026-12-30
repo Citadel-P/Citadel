@@ -1,5 +1,6 @@
 use super::*;
-use citadel_credentials::{CreateCredential, CredentialService, Material, Scope};
+#[path = "../support/sops.rs"]
+mod fixture;
 
 // Preview requires neither an installed SOPS binary nor a connected credential.
 pub(super) async fn preview(
@@ -79,42 +80,8 @@ pub(super) async fn verify(
     else {
         return;
     };
-    assert_eq!(
-        std::path::PathBuf::from(std::env::var_os("CITADEL_DATA_ROOT").unwrap()),
-        root.join("data")
-    );
-    let credentials = CredentialService::new(
-        Arc::new(
-            citadel_adapters::persistence::postgres::credentials::PostgresCredentialRepository::new(
-                pool.clone(),
-            ),
-        ),
-        protector,
-    );
-    let credential = credentials
-        .create(
-            admin.actor_id,
-            true,
-            CreateCredential {
-                name: format!("age-{platform}"),
-                description: None,
-                tag_ids: vec![],
-                scope: Scope {
-                    project: None,
-                    environment: None,
-                    config: None,
-                    mount_path: None,
-                    method: citadel_credentials::Method::SopsAge,
-                    destination: String::new(),
-                },
-                material: Material {
-                    username: None,
-                    secret: std::fs::read_to_string(root.join("sample.key")).unwrap(),
-                },
-            },
-        )
-        .await
-        .unwrap();
+    let (credentials, credential) =
+        fixture::age_credential(pool, admin, platform, protector, &root).await;
     let send = async |method, path: &str, body| {
         let response = request(app, method, path, Some(admin.clone()), Some(body)).await;
         let status = response.status();

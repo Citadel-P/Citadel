@@ -103,6 +103,9 @@ pub struct ManagedSwarmServiceView {
     /// Verified Docker Service digest. For an adoption, this comes from live inventory.
     #[schema(required = true)]
     pub applied_image_digest: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub needs_sops_credential: bool,
     pub has_pending_desired_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
@@ -137,8 +140,12 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
     fn try_from(
         value: AuthorizedResource<citadel_swarm_services::SwarmService>,
     ) -> Result<Self, Self::Error> {
-        let permission = value.effective_permission;
-        let value = value.resource;
+        let capabilities = super::capabilities::capabilities(value.effective_permission);
+        let mut value = value.resource;
+        let needs_sops_credential = value.spec.needs_sops_credential();
+        if !capabilities.can_view_resource_bindings {
+            value.spec.sops = None;
+        }
         Ok(Self {
             published_ports: (!value.published_ports.bindings.is_empty())
                 .then_some(value.published_ports),
@@ -158,6 +165,7 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
             auto_update_state: value.auto_update_state,
             is_adopted: value.is_adopted,
             applied_image_digest: value.applied_image_digest,
+            needs_sops_credential,
             has_pending_desired_changes: value.has_pending_desired_changes,
             binding_status: value.binding_status,
             has_runtime_drift: value.has_runtime_drift,
@@ -173,9 +181,7 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
             current_operation: value.current_operation.map(TryInto::try_into).transpose()?,
             tags: value.tags.into_iter().map(|item| item.into()).collect(),
             tasks: value.tasks,
-            capabilities: Some(
-                crate::api::resources::swarm_services::capabilities::capabilities(permission),
-            ),
+            capabilities: Some(capabilities),
         })
     }
 }

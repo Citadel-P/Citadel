@@ -13,6 +13,7 @@ pub enum SopsSource {
     Git(Uuid),
     WebEditor(Uuid),
     Deployment(Uuid),
+    SwarmService(Uuid),
     Host { platform: Uuid, target: String },
 }
 
@@ -128,7 +129,7 @@ pub fn check_revision(expected: Option<i64>, current: i64) -> Result<(), SopsErr
 
 /// A saved encrypted dotenv file. Neither the upload nor its sealed storage
 /// envelope belongs in a public response, a runtime spec or an activity.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UploadedEnvironment {
     pub path: String,
@@ -140,6 +141,41 @@ pub struct UploadedEnvironment {
     pub content: Option<String>,
     #[serde(skip)]
     pub sealed: String,
+}
+
+/// Private persistence representation shared by Deployments and managed Swarm Services.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct StoredSops {
+    path: String,
+    revision: String,
+    credential_id: Option<Uuid>,
+    material_revision: Option<i64>,
+    sealed: String,
+}
+
+impl From<&UploadedEnvironment> for StoredSops {
+    fn from(file: &UploadedEnvironment) -> Self {
+        Self {
+            path: file.path.clone(),
+            revision: file.revision.clone(),
+            credential_id: file.credential_id,
+            material_revision: file.material_revision,
+            sealed: file.sealed.clone(),
+        }
+    }
+}
+impl From<StoredSops> for UploadedEnvironment {
+    fn from(file: StoredSops) -> Self {
+        Self {
+            path: file.path,
+            revision: file.revision,
+            credential_id: file.credential_id,
+            material_revision: file.material_revision,
+            sealed: file.sealed,
+            content: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for UploadedEnvironment {
@@ -154,14 +190,77 @@ fn invalid(message: &str) -> SopsError {
     SopsError::Validation(message.into())
 }
 
+/// Inputs for a user-initiated test or binding change. The workload owns
+/// authorization, the review limit and the shutdown signal.
+pub struct UploadReview<'a> {
+    pub resolver: &'a dyn SopsResolver,
+    pub actor: ActorId,
+    pub source: SopsSource,
+    pub slots: &'a tokio::sync::Semaphore,
+    pub shutdown: &'a CancellationToken,
+}
+
 impl UploadedEnvironment {
-    /// Return the credential revision to re-test when the association changes.
-    /// Disconnecting keeps the ciphertext and never opens a credential.
-    pub fn prepare(
+    /// Read the original SOPS document without opening the age credential.
+    pub fn preview(
+        saved: Option<&Self>,
+        revision: Uuid,
+        resolver: &dyn SopsResolver,
+    ) -> Result<String, SopsError> {
+        let file = saved
+            .filter(|file| file.revision == revision.to_string())
+            .ok_or_else(|| {
+                SopsError::Conflict("The encrypted file changed. Reload and retry.".into())
+            })?;
+        let bytes = resolver.unseal(&file.sealed)?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| invalid("Invalid encrypted environment file."))?;
+        citadel_primitives::sops::validate_upload(text).map_err(invalid)?;
+        Ok(text.to_owned())
+    }
+
+    /// Test the candidate credential on a temporary copy of the saved file.
+    pub async fn test_access(
+        saved: Option<Self>,
+        credential: Uuid,
+        configured: &[String],
+        review: UploadReview<'_>,
+    ) -> Result<(Vec<String>, i64), SopsError> {
+        let mut file = saved.ok_or_else(|| invalid("Save an encrypted environment file first."))?;
+        file.credential_id = Some(credential);
+        let environment = file.review(configured, review).await?;
+        Ok((environment.names(), environment.evidence.revision))
+    }
+
+    async fn review(
+        &self,
+        configured: &[String],
+        review: UploadReview<'_>,
+    ) -> Result<ResolvedEnvironment, SopsError> {
+        let _permit = tokio::select! {
+            () = review.shutdown.cancelled() => return Err(SopsError::Cancelled),
+            p = review.slots.acquire() => p.map_err(|_| SopsError::Cancelled)?,
+        };
+        let cancel = review.shutdown.child_token();
+        let _guard = cancel.clone().drop_guard();
+        self.resolve(
+            review.resolver,
+            Some(review.actor),
+            review.source,
+            configured,
+            &cancel,
+        )
+        .await
+    }
+
+    /// Only changed associations need a fresh test. A disconnect keeps the
+    /// ciphertext and never opens a credential.
+    pub async fn prepare(
         &mut self,
         saved: Option<&Self>,
-        resolver: &dyn SopsResolver,
-    ) -> Result<Option<i64>, SopsError> {
+        configured: &[String],
+        review: UploadReview<'_>,
+    ) -> Result<(), SopsError> {
         if let Some(content) = self.content.take() {
             let content = Zeroizing::new(content);
             if self.path.trim().is_empty()
@@ -174,12 +273,12 @@ impl UploadedEnvironment {
                 return Err(invalid("Use a file name without directories."));
             }
             citadel_primitives::sops::validate_upload(&content).map_err(invalid)?;
-            self.sealed = resolver.seal(&content)?;
+            self.sealed = review.resolver.seal(&content)?;
             self.revision = Uuid::now_v7().to_string();
             // A replacement is always pending, including when a draft echoed the old approval.
             self.credential_id = None;
             self.material_revision = None;
-            return Ok(None);
+            return Ok(());
         }
         let old = saved.ok_or_else(|| invalid("Upload a SOPS-encrypted dotenv file."))?;
         if self.path != old.path || self.revision != old.revision {
@@ -190,15 +289,16 @@ impl UploadedEnvironment {
         self.sealed.clone_from(&old.sealed);
         if self.credential_id.is_none() {
             self.material_revision = None;
-            return Ok(None);
+            return Ok(());
         }
         if self == old {
-            return Ok(None);
+            return Ok(());
         }
         let expected = self
             .material_revision
             .ok_or_else(|| invalid("Test access before connecting an age credential."))?;
-        Ok(Some(expected))
+        let environment = self.review(configured, review).await?;
+        check_revision(Some(expected), environment.evidence.revision)
     }
 
     pub async fn resolve(

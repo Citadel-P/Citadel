@@ -51,7 +51,7 @@ describe('Recorded activity configuration', () => {
   it.each(['Deployment', 'SwarmService'])('compares only changed sections of a %s Apply', (resource) => {
     const env = resource === 'Deployment' ? 'environmentVariables' : 'environment';
     const previousSpec = { image: 'v1', [env]: ['APP=old'], ports: ['80'], mounts: ['data:/data'] };
-    const spec = { ...previousSpec, [env]: ['APP=new'], ports: [] };
+    const spec = { ...previousSpec, [env]: ['APP=new'], sops: { connected: true, revision: 'r2' }, ports: [] };
     if (resource === 'Deployment') {
       open(resource, 'DeploymentApplied', { deployment: { spec }, result: { previousSpec, containerIds: ['web'] } });
     } else {
@@ -65,8 +65,10 @@ describe('Recorded activity configuration', () => {
     expect(editor).toHaveAttribute('aria-readonly', 'true');
     expect(editor).toHaveTextContent('image: v1');
     expect(editor).not.toHaveTextContent('APP=');
+    expect(editor).not.toHaveTextContent('sops:');
     select('Environment');
     expect(screen.getByLabelText('Applied configuration')).toHaveTextContent('APP=new');
+    expect(screen.getByLabelText('Applied configuration')).toHaveTextContent('connected: true');
     fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
     expect(screen.queryByText('Changed')).toBeNull();
     expect(screen.queryByLabelText('Applied configuration')).toBeNull();
@@ -76,6 +78,7 @@ describe('Recorded activity configuration', () => {
     expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
     expect(screen.getByTestId('changes')).toHaveTextContent('APP=old');
     expect(screen.getByTestId('changes')).toHaveTextContent('APP=new');
+    expect(screen.getByTestId('changes')).toHaveTextContent(JSON.stringify(spec.sops));
     select('Networking');
     expect(screen.getByTestId('changes')).toHaveTextContent('80');
   });

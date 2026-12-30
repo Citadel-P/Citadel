@@ -15,7 +15,7 @@ export async function reviewSops<T>(request: Promise<{ data: T }>): Promise<Revi
   }
 }
 
-// Stacks review a source selection first. Deployments already have one saved file.
+// Stacks review a source selection first. Deployments and Swarm Services use one saved file.
 export function useSopsTest<T>({
   enabled,
   credential,

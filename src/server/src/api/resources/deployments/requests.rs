@@ -169,10 +169,3 @@ pub struct AdoptContainerInput {
     #[serde(default)]
     pub inherited_revisions: std::collections::BTreeMap<String, String>,
 }
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReviewDeploymentSopsInput {
-    pub row_version: i64,
-    pub credential_id: Uuid,
-}

@@ -252,41 +252,47 @@ it('opens SOPS uploads read-only and keeps ordinary edits separate across replac
   expect(screen.getByRole('textbox')).toHaveValue('PORT=8080');
 });
 
-it('loads only the selected saved revision, supports retry and clears the preview when access changes', async () => {
-  const ciphertext = 'TOKEN=ENC[AES256_GCM,example]\nsops_version=3.10';
-  const read = vi.fn();
-  server.use(
-    http.get('*/api/v1/deployments/web/sops/:revision', ({ params }) => {
-      read(params.revision);
-      if (read.mock.calls.length === 1) return HttpResponse.json({ detail: 'Preview unavailable' }, { status: 409 });
-      return HttpResponse.json({ revision: params.revision, content: ciphertext + params.revision });
-    }),
-  );
-  const editor = (revision?: string) => (
-    <WorkloadEnvironment
-      names={[]}
-      resource="deployment"
-      canLoad
-      sops={{ path: 'saved.env' }}
-      savedPreview={revision ? { actor: 'person', deploymentId: 'web', revision } : undefined}
-      onChange={vi.fn()}
-    />
-  );
-  const { user, rerender, queryClient } = renderCitadel(editor('r1'));
-  expect(read).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: 'saved.env' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Preview unavailable');
-  await user.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByRole('textbox')).toHaveValue(ciphertext + 'r1');
-  expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
-  expect(queryClient.getQueriesData({ queryKey: ['getDeploymentSopsFile'] })).toEqual([]);
-  rerender(editor('r2'));
-  expect(screen.queryByRole('textbox')).toBeNull();
-  expect(await screen.findByRole('textbox')).toHaveValue(ciphertext + 'r2');
-  rerender(editor());
-  expect(screen.queryByRole('textbox')).toBeNull();
-  expect(read.mock.calls).toEqual([['r1'], ['r1'], ['r2']]);
-});
+it.each([
+  ['deployment', 'deployments', 'getDeploymentSopsFile'],
+  ['Service', 'swarmServices', 'getSwarmServiceSopsFile'],
+] as const)(
+  'loads only the selected %s revision, supports retry and clears the preview when access changes',
+  async (resource, endpoint, operation) => {
+    const ciphertext = 'TOKEN=ENC[AES256_GCM,example]\nsops_version=3.10';
+    const read = vi.fn();
+    server.use(
+      http.get('*/api/v1/' + endpoint + '/web/sops/:revision', ({ params }) => {
+        read(params.revision);
+        if (read.mock.calls.length === 1) return HttpResponse.json({ detail: 'Preview unavailable' }, { status: 409 });
+        return HttpResponse.json({ revision: params.revision, content: ciphertext + params.revision });
+      }),
+    );
+    const editor = (revision?: string) => (
+      <WorkloadEnvironment
+        names={[]}
+        resource={resource}
+        canLoad
+        sops={{ path: 'saved.env' }}
+        savedPreview={revision ? { actor: 'person', id: 'web', revision } : undefined}
+        onChange={vi.fn()}
+      />
+    );
+    const { user, rerender, queryClient } = renderCitadel(editor('r1'));
+    expect(read).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'saved.env' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Preview unavailable');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('textbox')).toHaveValue(ciphertext + 'r1');
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
+    expect(queryClient.getQueriesData({ queryKey: [operation] })).toEqual([]);
+    rerender(editor('r2'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(await screen.findByRole('textbox')).toHaveValue(ciphertext + 'r2');
+    rerender(editor());
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(read.mock.calls).toEqual([['r1'], ['r1'], ['r2']]);
+  },
+);
 
 it('aborts a pending private read when switching back to ordinary variables', async () => {
   const { user, apiClient } = renderCitadel(
@@ -296,7 +302,7 @@ it('aborts a pending private read when switching back to ordinary variables', as
       canLoad
       value={['PORT=8080']}
       sops={{ path: 'saved.env' }}
-      savedPreview={{ actor: 'person', deploymentId: 'web', revision: 'r1' }}
+      savedPreview={{ actor: 'person', id: 'web', revision: 'r1' }}
       onChange={vi.fn()}
     />,
   );

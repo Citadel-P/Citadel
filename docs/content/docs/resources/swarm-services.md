@@ -26,6 +26,20 @@ In **Config → Configuration Files**, select existing Docker Configs or choose 
 
 In a Citadel-managed configuration file, enter `${NAME}`, expand **Variable references** and select **Link variable**. Configuration files support [variable links](/guides/variables-and-secrets#environment-and-configuration-files) only. A full Apply reads current values and creates a new Docker Config if the text changes. Existing external Docker Configs remain unchanged.
 
+### Encrypted environment file (SOPS)
+
+For a Service managed independently of a Stack, you can load one age-encrypted dotenv file up to 512 KiB. Follow the [SOPS guide](/guides/sops) to create a sample file.
+
+1. In **Config → Environment**, choose **Load .env** and select the encrypted file. Save the Service.
+2. Open **Bindings → Add Binding → Encrypted environment file (SOPS)**. Select an [age credential](/resources/credentials#import-an-age-credential-for-sops), check the verified key count and select **Add binding**.
+3. **Apply** the Service. Every task receives every key as a literal environment variable. Leave those names out of the regular Environment tab. Duplicate names block Apply. The file cannot supply configuration file templates.
+
+The encrypted tab shows the original upload, including any unencrypted fields. Preview, replacement and removal require a personal account with Service Write, Resource Bindings and Platform Read. Keep a copy of the file. Browser drafts and duplicated Services omit it.
+
+After replacing a file, reconnect the credential. After rotating the key, test access and save the binding again. Disconnecting leaves the file in place and blocks full Apply until you reconnect or remove it. **Scale** and **Force Update** continue to use the live Service definition.
+
+Docker stores these values in the Service environment. Anyone with sufficient access to the manager or the task process can read them. For applications that read secrets from files, consider Docker Swarm Secrets.
+
 ## Health
 
 The **Health** icon in the table and beside **Backup** shows the current tasks'

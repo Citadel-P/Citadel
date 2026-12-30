@@ -54,6 +54,11 @@
     JOIN deployments d ON w.kind='Deployment' AND d.id=w.id
     JOIN visible c ON c.usage='Sops' AND c.id::text=d.spec #>> '{Sops,CredentialId}'
     UNION ALL
+    SELECT c.id, w.id, w.name, w.kind, false, false, ARRAY[]::text[]
+    FROM workloads w
+    JOIN swarmservices s ON w.kind='SwarmService' AND s.id=w.id
+    JOIN visible c ON c.usage='Sops' AND c.id::text=s.spec #>> '{Sops,CredentialId}'
+    UNION ALL
     SELECT credentialid, id, name, kind, false, false,
            array_agg(DISTINCT secret_name ORDER BY secret_name)
     FROM linked_secrets GROUP BY credentialid, kind, id, name

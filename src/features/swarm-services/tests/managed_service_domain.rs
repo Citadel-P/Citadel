@@ -19,6 +19,7 @@ fn spec() -> SwarmServiceSpec {
         command: Vec::new(),
         arguments: Vec::new(),
         config_files: None,
+        sops: None,
         environment_import: Vec::new(),
         environment: vec!["B=2".to_owned(), "A=1".to_owned()],
         labels: BTreeMap::from([("Mixed.Key".to_owned(), "web".to_owned())]),
@@ -147,4 +148,42 @@ fn webhook_configuration_rejects_incompatible_authentication_before_persistence(
     assert!(service.validate().is_err());
     service.webhook.as_mut().unwrap().provider = citadel_primitives::WebhookProvider::Generic;
     service.validate().unwrap();
+}
+
+#[test]
+fn encrypted_environment_is_private_and_versioned_and_never_duplicated() {
+    let mut service = spec().for_duplicate();
+    let credential = Uuid::now_v7();
+    service.sops = Some(citadel_swarm_services::SwarmServiceSops {
+        path: "demo.enc.env".into(),
+        revision: Uuid::now_v7().to_string(),
+        credential_id: Some(credential),
+        material_revision: Some(7),
+        sealed: "private-envelope".into(),
+        content: None,
+    });
+    let stored = service.to_storage_value().unwrap();
+    assert_eq!(stored["Sops"]["CredentialId"], credential.to_string());
+    assert_eq!(stored["Sops"]["MaterialRevision"], 7);
+    assert_eq!(stored["Sops"]["Sealed"], "private-envelope");
+    assert_eq!(
+        SwarmServiceSpec::from_storage_value(stored).unwrap(),
+        service
+    );
+    assert!(
+        !serde_json::to_string(&service)
+            .unwrap()
+            .contains("private-envelope")
+    );
+    assert!(!format!("{service:?}").contains("private-envelope"));
+    assert!(service.validate_duplicate().is_err());
+    assert!(service.clone().for_duplicate().sops.is_none());
+    assert!(!service.needs_sops_credential());
+    let hash = service.desired_hash();
+    service.sops.as_mut().unwrap().sealed = "resealed".into();
+    assert_eq!(hash, service.desired_hash());
+    service.sops.as_mut().unwrap().material_revision = Some(8);
+    assert_ne!(hash, service.desired_hash());
+    service.sops.as_mut().unwrap().credential_id = None;
+    assert!(service.needs_sops_credential());
 }

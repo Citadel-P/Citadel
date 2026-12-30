@@ -1,6 +1,6 @@
+use super::super::bindings::sops::activity_spec;
 use super::*;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use sha2::{Digest, Sha256};
+
 pub(super) async fn insert_deployment_activity(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
@@ -85,22 +85,4 @@ pub(super) fn snapshot(
         description,
         spec: activity_spec(spec),
     }
-}
-
-fn activity_spec(mut spec: Value) -> Value {
-    // Activity readers may lack Resource Bindings. Show changes without
-    // publishing the file name or linking a credential across deployments.
-    if let Some(file) = spec.get_mut("Sops") {
-        let revision = file["Revision"].as_str().unwrap_or_default();
-        let binding = file["CredentialId"].as_str().map(|id| {
-            let material = file["MaterialRevision"].as_i64().unwrap_or_default();
-            URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{revision}:{id}:{material}")))
-        });
-        *file = serde_json::json!({
-            "Revision": revision,
-            "Connected": binding.is_some(),
-            "BindingRevision": binding,
-        });
-    }
-    spec
 }

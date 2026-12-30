@@ -145,6 +145,12 @@ For Start, Restart and Resume, Core forwards the expiry of a required exception
 with the affected container ID. The Local executor and the Agent recheck expiry
 after acquiring an execution permit, immediately before sending the Docker command.
 
+For a managed Swarm Service with SOPS, Core resolves the environment before
+dispatch. The existing managed Service request carries the resolved entries
+and the `com.citadel.sops-env` label. The Agent copies that marker to the task
+container so inspection on any node suppresses environment values and probe
+output. The upload and age identity stay on Core.
+
 For managed Swarm Services, the manager first prepares the create or update.
 Core records the admission findings and expected target against the operation.
 Only then does it request execution. The Agent rechecks the prepared target

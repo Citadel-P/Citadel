@@ -99,15 +99,16 @@ impl PostgresDeploymentRepository {
                 ));
             }
             let previous = DeploymentSpec::from_storage_value(old_spec.clone())?;
-            associate_sops(
+            super::super::bindings::sops::associate_upload(
                 &mut tx,
                 actor_id,
                 administrator,
-                Some((id, &previous)),
-                platform_id,
-                spec,
+                citadel_bindings::sops::SopsSource::Deployment(platform_id),
+                Some((id, previous.sops.as_ref())),
+                spec.sops.as_ref(),
             )
-            .await?;
+            .await
+            .map_err(DeploymentError::from_sops)?;
             let image_changed = previous.image != spec.image;
             let reset_tracking = adopted && image_changed;
             if adopted
@@ -427,15 +428,16 @@ pub(crate) async fn create_in_transaction(
     ensure_platform(tx, actor_id, administrator, input.platform_id).await?;
     validate_image_references(tx, input.platform_id, &input.spec.image).await?;
     validate_tags(tx, &input.tag_ids).await?;
-    associate_sops(
+    super::super::bindings::sops::associate_upload(
         tx,
         actor_id,
         administrator,
+        citadel_bindings::sops::SopsSource::Deployment(input.platform_id),
         None,
-        input.platform_id,
-        &input.spec,
+        input.spec.sops.as_ref(),
     )
-    .await?;
+    .await
+    .map_err(DeploymentError::from_sops)?;
 
     let duplicate = if let Some(source) = &input.duplicate_source {
         ensure_access(

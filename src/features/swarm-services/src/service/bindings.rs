@@ -28,12 +28,100 @@ pub(super) fn referenced_binding_names(
         .map_err(SwarmServiceError::Validation)
 }
 
-pub(super) fn redact(mut message: String, values: &[String]) -> String {
-    for value in values.iter().filter(|value| !value.is_empty()) {
-        message = message.replace(value, "********");
+pub(super) use citadel_primitives::redaction::redact_message as redact;
+
+pub(super) async fn resolve_environment(
+    bindings: &dyn SwarmServiceBindingResolverPort,
+    claim: &mut ServiceOperationClaim,
+    cancel: &CancellationToken,
+) -> Result<(zeroize::Zeroizing<Vec<String>>, String), SwarmServiceError> {
+    let referenced = referenced_binding_names(&claim.spec.environment)?;
+    let links = citadel_primitives::config_file::links(&claim.spec.config_files)
+        .map_err(SwarmServiceError::Validation)?;
+    let resolved = bindings
+        .resolve(claim.id, &referenced, &links, Some(claim.row_version))
+        .await?;
+    if !links.is_empty() {
+        let variables = resolved
+            .entries
+            .iter()
+            .filter(|e| !e.secret)
+            .map(|e| (e.name.to_ascii_lowercase(), e.value.as_str()))
+            .collect();
+        citadel_primitives::config_file::render(claim.id, &mut claim.spec.config_files, &variables)
+            .map_err(SwarmServiceError::Validation)?;
     }
-    message
+    let selected = resolved
+        .entries
+        .iter()
+        .filter(|entry| {
+            referenced
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&entry.name))
+        })
+        .collect::<Vec<_>>();
+    let mut environment = zeroize::Zeroizing::new(
+        citadel_primitives::environment::render(
+            &claim.spec.environment,
+            selected
+                .iter()
+                .map(|entry| (entry.name.as_str(), entry.value.as_str())),
+        )
+        .map_err(SwarmServiceError::Validation)?,
+    );
+    let mut redaction_values = zeroize::Zeroizing::new(
+        selected
+            .iter()
+            .filter(|entry| entry.secret)
+            .map(|entry| entry.value.to_string())
+            .collect::<Vec<_>>(),
+    );
+    let mut message = String::new();
+    if !selected.is_empty() {
+        let secrets = redaction_values.len();
+        let variables = selected.len() - secrets;
+        message = format!("Injected {variables} Citadel variable(s) and {secrets} secret(s).");
+    }
+
+    // Resolve only the dispatch copy. Encrypted dotenv values are literal and
+    // must not be interpreted by the ordinary binding renderer.
+    let encrypted = if let Some(file) = claim.spec.sops.take() {
+        Some(
+            file.resolve(
+                bindings.sops()?,
+                None,
+                citadel_bindings::sops::SopsSource::SwarmService(claim.platform_id),
+                &environment,
+                cancel,
+            )
+            .await
+            .map_err(SwarmServiceError::from_sops)?,
+        )
+    } else {
+        None
+    };
+    bindings.verify(claim.id, &resolved.evidence).await?;
+    if let Some(file) = encrypted {
+        file.evidence
+            .verify(bindings.sops()?)
+            .await
+            .map_err(SwarmServiceError::from_sops)?;
+        if !message.is_empty() {
+            message.push(' ');
+        }
+        message.push_str(&file.summary());
+        file.inject(&mut environment, &mut redaction_values);
+        claim
+            .spec
+            .labels
+            .insert(citadel_primitives::SOPS_ENV_LABEL.into(), "true".into());
+    } else if message.is_empty() {
+        message = "No Citadel variables or secrets were referenced by this Service.".to_owned();
+    }
+    claim.spec.environment = std::mem::take(&mut *environment);
+    Ok((redaction_values, message))
 }
+
 pub(super) fn validation(message: &str) -> SwarmServiceError {
     SwarmServiceError::Validation(message.to_owned())
 }

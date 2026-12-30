@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { ResourceBindingScope, type DeploymentView } from '@/api/generated/api.types';
+import {
+  ResourceBindingScope,
+  type DeploymentView,
+  type ManagedSwarmServiceView,
+  type WorkloadSops,
+} from '@/api/generated/api.types';
 import {
   SopsBindingEditor,
   SopsBindingsTab,
@@ -7,36 +12,46 @@ import {
   SopsCredentialRequired,
   SopsSetupInstructions,
   type SopsDialog,
-} from '@/features/bindings/sops';
-import { useSopsTest } from '@/features/bindings/useSopsTest';
+} from './sops';
+import { useSopsTest } from './useSopsTest';
 import { useMutate, useRead } from '@/lib/hooks';
 import { hasCapability } from '@/lib/resource-capabilities';
+import { prepareSwarmServiceSpecForWrite } from '@/lib/use-workload-draft';
 
-export function useDeploymentSopsActor(writable: boolean, creating = false) {
+type Workload = DeploymentView | ManagedSwarmServiceView;
+
+export function useUploadedEnvironmentActor(writable: boolean, creating?: 'Deployment' | 'SwarmService') {
   const { data } = useRead('getCurrentProfile', undefined, { enabled: writable });
   const actor = data?.data;
   if (!writable || actor?.authentication?.isSharedAccount !== false) return;
-  if (creating && !actor.authorization?.canCreateDeploymentBindings && !actor.authorization?.isAdministrator) return;
+  if (creating && !actor.authorization?.isAdministrator) {
+    const allowed =
+      creating === 'SwarmService'
+        ? actor.authorization?.canCreateSwarmServiceBindings
+        : actor.authorization?.canCreateDeploymentBindings;
+    if (!allowed) return;
+  }
   return actor.id;
 }
 
-function canManageSops(resource: DeploymentView) {
+function canManageSops(resource: Workload) {
   return !!resource.capabilities?.canViewResourceBindings && hasCapability(resource, 'canWrite');
 }
 
-export function DeploymentSopsRequired({ resource }: { resource: DeploymentView }) {
-  const actor = useDeploymentSopsActor(canManageSops(resource));
+export function UploadedEnvironmentRequired({ resource }: { resource: Workload }) {
+  const actor = useUploadedEnvironmentActor(canManageSops(resource));
   return <SopsCredentialRequired allowed={!!actor} />;
 }
 
-export function DeploymentBindingsTab({ resource }: { resource: DeploymentView }) {
-  const actor = useDeploymentSopsActor(canManageSops(resource));
+export function UploadedEnvironmentBindingsTab({ resource }: { resource: Workload }) {
+  const actor = useUploadedEnvironmentActor(canManageSops(resource));
   const file = resource.spec?.sops;
-  const target = 'deployment:' + resource.platformId;
+  const service = 'dockerServiceId' in resource;
+  const target = (service ? 'swarmService:' : 'deployment:') + resource.platformId;
   return (
     <SopsBindingsTab
       resource={resource}
-      scope={ResourceBindingScope.Deployment}
+      scope={service ? ResourceBindingScope.SwarmService : ResourceBindingScope.Deployment}
       actor={actor}
       paths={actor && file ? [file.path] : []}
       target={target}>
@@ -45,8 +60,8 @@ export function DeploymentBindingsTab({ resource }: { resource: DeploymentView }
           <BindingEditor resource={resource} file={file} target={target} dialog={dialog} />
         ) : (
           <SopsSetupInstructions onClose={dialog.onClose}>
-            In Config → Environment, use Load .env to upload a SOPS-encrypted dotenv file. Save the Deployment, then
-            return to Bindings to connect an age credential.
+            In Config → Environment, use Load .env to upload a SOPS-encrypted dotenv file. Save the{' '}
+            {service ? 'Service' : 'Deployment'}, then return to Bindings to connect an age credential.
           </SopsSetupInstructions>
         )
       }
@@ -60,17 +75,20 @@ function BindingEditor({
   target,
   dialog,
 }: {
-  resource: DeploymentView;
-  file: NonNullable<DeploymentView['spec']['sops']>;
+  resource: Workload;
+  file: WorkloadSops;
   target: string;
   dialog: SopsDialog;
 }) {
-  const { id: deploymentId, rowVersion } = resource;
+  const { id, rowVersion } = resource;
+  const service = 'dockerServiceId' in resource;
   const { mode, onClose, onSaved, onTestStart } = dialog;
   const removing = mode === 'remove';
   const [credential, setCredential] = useState(file.credentialId ?? undefined);
-  const review = useMutate('reviewDeploymentSops', { meta: { suppressErrorToast: true } });
-  const update = useMutate('updateDeployment', {
+  const review = useMutate(service ? 'reviewSwarmServiceSops' : 'reviewDeploymentSops', {
+    meta: { suppressErrorToast: true },
+  });
+  const update = useMutate(service ? 'updateSwarmService' : 'updateDeployment', {
     onSuccess: (_, { data }) => onSaved(data.spec?.sops?.credentialId),
   });
   const verification = useSopsTest({
@@ -78,7 +96,11 @@ function BindingEditor({
     credential,
     onTestStart,
     inspect: (signal, credentialId) =>
-      review.savePrivate({ deploymentId, data: { rowVersion, credentialId }, params: { signal } }),
+      review.savePrivate({
+        ...(service ? { id } : { deploymentId: id }),
+        data: { rowVersion, credentialId },
+        params: { signal },
+      }),
   });
   const { material } = verification;
   const verified = verification.verified?.materialRevision === material ? verification.verified : undefined;
@@ -92,7 +114,19 @@ function BindingEditor({
       credentialId: removing ? null : credential,
       materialRevision: removing ? null : verified?.materialRevision,
     };
-    update.mutate({ deploymentId, data: { rowVersion, spec: { sops } } }, { onSuccess: onClose });
+    update.mutate(
+      service
+        ? {
+            id,
+            data: {
+              rowVersion,
+              // Omission preserves the saved revisions without reprocessing unrelated file bindings.
+              spec: prepareSwarmServiceSpecForWrite({ ...resource.spec, configFiles: undefined, sops }),
+            },
+          }
+        : { deploymentId: id, data: { rowVersion, spec: { sops } } },
+      { onSuccess: onClose },
+    );
   };
   return (
     <SopsBindingEditor

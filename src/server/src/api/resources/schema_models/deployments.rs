@@ -184,19 +184,6 @@ schema_model! {
     }
 }
 
-#[derive(serde::Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[schema(as = DeploymentSops)]
-pub struct DeploymentSopsSchema {
-    pub path: String,
-    #[schema(write_only, required = false)]
-    pub content: Option<String>,
-    #[schema(required = false)]
-    pub revision: Option<String>,
-    pub credential_id: Option<Uuid>,
-    pub material_revision: Option<i64>,
-}
-
 schema_model! {
     citadel_deployments::DeploymentSpec =>
     #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -231,7 +218,7 @@ schema_model! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub environment_variables: Option<Vec<String>>,
         #[serde(default,skip_serializing_if="Option::is_none")]
-        #[schema(value_type = Option<DeploymentSopsSchema>)]
+        #[schema(value_type = Option<crate::api::resources::bindings::spec::WorkloadSopsSchema>)]
         pub sops: Option<citadel_deployments::DeploymentSops>,
         #[serde(default,skip_serializing_if="Option::is_none")]
         #[schema(value_type = Option<Vec<crate::api::resources::schema_models::primitives::ConfigFileSchema>>)]

@@ -107,6 +107,8 @@ pub struct CurrentProfileAuthorizationView {
     pub can_create_host_stack: bool,
     #[schema(required = false)]
     pub can_create_deployment_bindings: bool,
+    #[schema(required = false)]
+    pub can_create_swarm_service_bindings: bool,
     pub alert_rules: ResourceCapabilitiesView,
     pub bindings: ResourceCapabilitiesView,
     pub tags: ResourceCapabilitiesView,
@@ -121,6 +123,7 @@ impl From<CurrentProfileAuthorizationView>
             is_administrator: value.is_administrator,
             can_create_host_stack: value.can_create_host_stack,
             can_create_deployment_bindings: value.can_create_deployment_bindings,
+            can_create_swarm_service_bindings: value.can_create_swarm_service_bindings,
             alert_rules: value.alert_rules.into(),
             bindings: value.bindings.into(),
             tags: value.tags.into(),
@@ -137,6 +140,7 @@ impl From<citadel_identity::CurrentProfileAuthorizationDetails>
             is_administrator: value.is_administrator,
             can_create_host_stack: value.can_create_host_stack,
             can_create_deployment_bindings: value.can_create_deployment_bindings,
+            can_create_swarm_service_bindings: value.can_create_swarm_service_bindings,
             alert_rules: value.alert_rules.into(),
             bindings: value.bindings.into(),
             tags: value.tags.into(),

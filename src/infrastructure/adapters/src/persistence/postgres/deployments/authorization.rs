@@ -1,66 +1,5 @@
 use super::*;
-use crate::persistence::postgres::authorization::EFFECTIVE_RESOURCE_PERMISSION;
-use crate::persistence::postgres::bindings::sops;
-
-/// Recheck the file grant and credential revision after any external access
-/// test, inside the same transaction that changes the saved association.
-pub(super) async fn associate_sops(
-    tx: &mut Transaction<'_, Postgres>,
-    actor: ActorId,
-    administrator: bool,
-    previous: Option<(Uuid, &DeploymentSpec)>,
-    platform: Uuid,
-    next: &DeploymentSpec,
-) -> Result<(), DeploymentError> {
-    let old = previous.and_then(|(_, spec)| spec.sops.as_ref());
-    let new = next.sops.as_ref();
-    if old == new {
-        return Ok(());
-    }
-
-    sops::authorize_edit(tx, actor, administrator, platform)
-        .await
-        .map_err(DeploymentError::from_sops)?;
-    if !administrator
-        && !effective_permission(
-            tx,
-            actor,
-            DEPLOYMENT_RESOURCE_TYPE,
-            previous.map(|(id, _)| id),
-        )
-        .await?
-        .allows(citadel_deployments::permissions::WriteDeploymentBindings::REQUIREMENT)
-    {
-        return Err(DeploymentError::Forbidden);
-    }
-    if let Some(file) = new {
-        if file.sealed.is_empty() || file.revision.is_empty() {
-            return Err(DeploymentError::Validation(
-                "Upload an encrypted environment file.".into(),
-            ));
-        }
-        if let Some(id) = file.credential_id {
-            sops::authorize_binding(
-                tx,
-                actor,
-                &citadel_bindings::sops::SopsSource::Deployment(platform),
-                id,
-                file.material_revision,
-                false,
-            )
-            .await
-            .map_err(DeploymentError::from_sops)?;
-        }
-    }
-    super::super::credentials::usage_event(
-        tx,
-        actor,
-        old.and_then(|file| file.credential_id),
-        new.and_then(|file| file.credential_id),
-    )
-    .await
-    .map_err(storage)
-}
+use crate::persistence::postgres::authorization::effective_workload_permission;
 
 pub(super) async fn ensure_registry_read(
     tx: &mut Transaction<'_, Postgres>,
@@ -172,14 +111,9 @@ pub(super) async fn effective_permission(
     resource_type: i32,
     resource_id: Option<Uuid>,
 ) -> Result<EffectivePermission, DeploymentError> {
-    let (level, specifics) = sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
-        .bind(actor_id.value())
-        .bind(resource_type)
-        .bind(resource_id)
-        .fetch_one(&mut **tx)
+    effective_workload_permission(tx, actor_id, resource_type, resource_id)
         .await
-        .map_err(storage)?;
-    decode_permission(false, level, specifics)
+        .map_err(DeploymentError::Storage)
 }
 
 pub(super) async fn has_resource_access(

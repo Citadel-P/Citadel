@@ -280,3 +280,10 @@ pub(crate) struct ReplaceInternalSecretInput {
     #[schema(write_only)]
     pub(crate) value: String,
 }
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviewWorkloadSopsInput {
+    pub row_version: i64,
+    pub credential_id: Uuid,
+}

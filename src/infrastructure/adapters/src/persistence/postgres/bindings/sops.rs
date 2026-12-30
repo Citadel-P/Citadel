@@ -2,15 +2,22 @@
 //! identical for workload file bindings. Never hold a transaction across I/O.
 use super::secret_resolver::PostgresSecretValueResolver;
 use crate::persistence::postgres::{
-    credentials, identity::authorization_cache::AuthorizationCache,
+    authorization::effective_workload_permission, credentials,
+    identity::authorization_cache::AuthorizationCache,
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use citadel_bindings::secret_providers::FileDecryptionError;
 use citadel_bindings::sops::{
-    OpenedDocuments, SopsError as Error, SopsResolver, SopsSource, check_revision,
+    OpenedDocuments, SopsError as Error, SopsResolver, SopsSource, UploadedEnvironment,
+    check_revision,
 };
 use citadel_credentials::{Method, Scope};
-use citadel_primitives::{ActorId, PermissionLevel, ResourceType, SpecificPermission};
+use citadel_primitives::{
+    ActorId, PermissionLevel, PermissionPolicy, ResourceType, SpecificPermission,
+};
 use futures_util::future::BoxFuture;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -149,6 +156,7 @@ async fn authorize_source(
             "SELECT id FROM gitrepositories WHERE id=$1 FOR KEY SHARE",
         ),
         SopsSource::Deployment(id)
+        | SopsSource::SwarmService(id)
         | SopsSource::WebEditor(id)
         | SopsSource::Host { platform: id, .. } => (
             ResourceType::Platform,
@@ -192,7 +200,7 @@ fn accepts_source(saved: &Scope, source: &SopsSource) -> bool {
         || saved.destination
             == match source {
                 SopsSource::Git(id) => format!("git:{id}"),
-                SopsSource::Deployment(_) => return false,
+                SopsSource::Deployment(_) | SopsSource::SwarmService(_) => return false,
                 SopsSource::WebEditor(id) => format!("web:{id}"),
                 SopsSource::Host { platform, target } => format!("host:{platform}:{target}"),
             }
@@ -244,6 +252,84 @@ pub(in crate::persistence::postgres) async fn authorize_binding(
     Ok(())
 }
 
+/// Recheck the file grant and credential revision after any external access
+/// test, inside the transaction that changes the saved association.
+pub(in crate::persistence::postgres) async fn associate_upload(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    administrator: bool,
+    source: SopsSource,
+    previous: Option<(Uuid, Option<&UploadedEnvironment>)>,
+    new: Option<&UploadedEnvironment>,
+) -> Result<(), Error> {
+    let old = previous.and_then(|(_, file)| file);
+    if old == new {
+        return Ok(());
+    }
+
+    let (platform, grant) = match source {
+        SopsSource::Deployment(id) => (
+            id,
+            citadel_deployments::permissions::WriteDeploymentBindings::REQUIREMENT,
+        ),
+        SopsSource::SwarmService(id) => (
+            id,
+            citadel_swarm_services::permissions::WriteSwarmServiceBindings::REQUIREMENT,
+        ),
+        _ => return Err(Error::Forbidden),
+    };
+    authorize_edit(tx, actor, administrator, platform).await?;
+    if !administrator
+        && !effective_workload_permission(
+            tx,
+            actor,
+            grant.resource_type as i32,
+            previous.map(|(id, _)| id),
+        )
+        .await
+        .map_err(Error::Storage)?
+        .allows(grant)
+    {
+        return Err(Error::Forbidden);
+    }
+    if let Some(file) = new {
+        if file.sealed.is_empty() || file.revision.is_empty() {
+            return Err(Error::Validation(
+                "Upload an encrypted environment file.".into(),
+            ));
+        }
+        if let Some(id) = file.credential_id {
+            authorize_binding(tx, actor, &source, id, file.material_revision, false).await?;
+        }
+    }
+    credentials::usage_event(
+        tx,
+        actor,
+        old.and_then(|file| file.credential_id),
+        new.and_then(|file| file.credential_id),
+    )
+    .await
+    .map_err(|_| Error::Storage("Could not record SOPS credential usage.".into()))
+}
+
+pub(in crate::persistence::postgres) fn activity_spec(mut spec: Value) -> Value {
+    // Activity readers may lack Resource Bindings. Show changes without
+    // publishing the file name or linking a credential across workloads.
+    if let Some(file) = spec.get_mut("Sops") {
+        let revision = file["Revision"].as_str().unwrap_or_default();
+        let binding = file["CredentialId"].as_str().map(|id| {
+            let material = file["MaterialRevision"].as_i64().unwrap_or_default();
+            URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{revision}:{id}:{material}")))
+        });
+        *file = serde_json::json!({
+            "Revision": revision,
+            "Connected": binding.is_some(),
+            "BindingRevision": binding,
+        });
+    }
+    spec
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +350,7 @@ mod tests {
         assert!(accepts_source(&saved, &git));
         assert!(accepts_source(&saved, &web));
         assert!(accepts_source(&saved, &SopsSource::Deployment(platform)));
+        assert!(accepts_source(&saved, &SopsSource::SwarmService(platform)));
         assert!(!accepts_source(
             &saved,
             &SopsSource::Host {
@@ -290,6 +377,7 @@ mod tests {
         assert!(accepts_source(&saved, &web));
         assert!(!accepts_source(&saved, &git));
         assert!(!accepts_source(&saved, &SopsSource::Deployment(platform)));
+        assert!(!accepts_source(&saved, &SopsSource::SwarmService(platform)));
         saved.method = Method::Doppler;
         assert!(!accepts_source(&saved, &web));
     }

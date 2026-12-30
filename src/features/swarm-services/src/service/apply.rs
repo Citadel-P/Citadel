@@ -1,5 +1,6 @@
 use super::*;
 use crate::ServiceOperationFailure;
+use zeroize::Zeroize;
 
 impl SwarmServiceService {
     pub(super) async fn report_operation_observation(
@@ -154,7 +155,9 @@ impl SwarmServiceService {
             ))
             .await;
         let mut runtime_claim = claim.clone();
-        let mut redaction_values = Vec::new();
+        let cancellation = self.shutdown.child_token();
+        let _guard = cancellation.clone().drop_guard();
+        let mut redaction_values = zeroize::Zeroizing::new(Vec::new());
         if kind == ServiceOperationKind::Apply {
             let _ = sender
                 .send(SwarmServiceProgressItem::info(
@@ -167,10 +170,10 @@ impl SwarmServiceService {
             let resolution = tokio::select! {
                 biased;
                 () = self.shutdown.cancelled() => Err(SwarmServiceError::Cancelled),
-                result = tokio::time::timeout(self.operation_timeout, self.resolve_environment(&mut runtime_claim)) =>
+                result = tokio::time::timeout(self.operation_timeout, resolve_environment(self.bindings.as_ref(), &mut runtime_claim, &cancellation)) =>
                     result.unwrap_or_else(|_| Err(SwarmServiceError::Validation("Binding resolution timed out.".into()))),
             };
-            let (runtime_environment, secrets, binding_message, evidence) = match resolution {
+            let (secrets, binding_message) = match resolution {
                 Ok(value) => value,
                 Err(error) => {
                     let message = error.to_string();
@@ -204,29 +207,12 @@ impl SwarmServiceService {
                     binding_message,
                 ))
                 .await;
-            if let Err(error) = self.bindings.verify(claim.id, &evidence).await {
-                let message = error.to_string();
-                self.store
-                    .fail_operation(
-                        actor_id,
-                        &claim,
-                        &message,
-                        ServiceOperationFailure::Rejected,
-                    )
-                    .await?;
-                let _ = sender
-                    .send(SwarmServiceProgressItem::failed(
-                        id,
-                        Some(claim.operation_id),
-                        message,
-                    ))
-                    .await;
-                return Err(error);
-            }
-            runtime_claim.spec.environment = runtime_environment;
             redaction_values = secrets;
+        } else {
+            runtime_claim.spec.sops = None;
         }
         if let Err(error) = self.store.mark_attempted(&claim).await {
+            runtime_claim.spec.environment.zeroize();
             let _ = sender
                 .send(SwarmServiceProgressItem::failed(
                     id,
@@ -236,7 +222,6 @@ impl SwarmServiceService {
                 .await;
             return Err(error);
         }
-        let cancellation = self.shutdown.child_token();
         let future = match (kind, replicas) {
             (ServiceOperationKind::Apply, _) => self.runtime.apply(&runtime_claim, &cancellation),
             (ServiceOperationKind::Scale, Some(replicas)) => {
@@ -247,8 +232,18 @@ impl SwarmServiceService {
             }
             _ => unreachable!(),
         };
-        let result = tokio::time::timeout(self.operation_timeout, future).await;
-        if let Ok(Ok(observation)) = &result {
+        let mut result = tokio::time::timeout(self.operation_timeout, future).await;
+        runtime_claim.spec.environment.zeroize();
+        if let Ok(Ok(observation)) = &mut result {
+            for message in observation
+                .warnings
+                .iter_mut()
+                .chain(&mut observation.policy_violations)
+                .chain(&mut observation.admission_notices)
+                .chain(&mut observation.rollout_error)
+            {
+                *message = redact(std::mem::take(message), &redaction_values);
+            }
             for warning in &observation.warnings {
                 let mut item = SwarmServiceProgressItem::info(
                     id,

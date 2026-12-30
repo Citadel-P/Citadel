@@ -30,19 +30,6 @@ pub struct DeploymentCapabilities {
 
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct DeploymentSopsReview {
-    pub names: Vec<String>,
-    pub material_revision: i64,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct DeploymentSopsFile {
-    pub revision: Uuid,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct DeploymentView {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[schema(required = false)]

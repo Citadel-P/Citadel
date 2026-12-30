@@ -64,7 +64,7 @@ async fn check_dependencies(
             .map_err(storage)?
     {
         return Err(InstanceError::Conflict(
-            "Disconnect SOPS from all Stacks and Deployments and wait for active operations before removing it."
+            "Disconnect SOPS from all workloads and wait for active operations before removing it."
                 .into(),
         ));
     }

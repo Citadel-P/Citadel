@@ -45,7 +45,7 @@ export function ActivityConfigurationView({
 
 const groups = {
   workload: {
-    Environment: ['environment', 'environmentVariables', 'environmentImport'],
+    Environment: ['environment', 'environmentVariables', 'environmentImport', 'sops'],
     Storage: ['volumes', 'mounts'],
     Networking: ['ports', 'networks', 'networkIds'],
     'Config files': ['configFiles', 'configs', 'secrets'],

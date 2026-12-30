@@ -3,7 +3,7 @@ import { Braces, CircleHelp, Loader2, LockKeyhole, X } from 'lucide-react';
 import type { editor as Monaco } from 'monaco-editor';
 import { useApiClientContext } from '@/api/api-client-context';
 import { invokeResource } from '@/api/dispatch';
-import type { LookupResourceInfo } from '@/api/generated/api.types';
+import type { LookupResourceInfo, WorkloadSops } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { bindingEditorClass, highlightBindings, type BindingHighlight } from '@/lib/file-bindings';
@@ -24,8 +24,8 @@ type Props = {
   resource: 'deployment' | 'Service';
   disabled?: boolean;
   canLoad: boolean;
-  sops?: { path: string; content?: string | null; credentialId?: string | null } | null;
-  savedPreview?: { actor: string; deploymentId: string; revision: string };
+  sops?: WorkloadSops | null;
+  savedPreview?: { actor: string; id: string; revision: string };
   onEncrypted?: (file: { path: string; content: string } | null) => void;
   onChange: (lines: string[]) => void;
 };
@@ -167,14 +167,15 @@ export function WorkloadEnvironment({
         {file ? (
           file.content || savedPreview ? (
             <EncryptedPreview
-              key={preview ? [preview.actor, preview.deploymentId, preview.revision].join(':') : 'upload'}
+              resource={resource}
+              key={preview ? [resource, preview.actor, preview.id, preview.revision].join(':') : 'upload'}
               upload={file.content}
               saved={preview}
               minHeight={minHeight}
             />
           ) : (
             <p className="px-3 py-4 text-xs text-muted-foreground">
-              Saved file contents are private. Preview requires permission to manage this Deployment’s bindings.
+              Saved file contents are private. Preview requires permission to manage this workload’s bindings.
             </p>
           )
         ) : (
@@ -211,10 +212,12 @@ export function WorkloadEnvironment({
 }
 
 function EncryptedPreview({
+  resource,
   upload,
   saved,
   minHeight,
 }: {
+  resource: Props['resource'];
   upload?: string | null;
   saved?: Props['savedPreview'];
   minHeight: number;
@@ -222,13 +225,17 @@ function EncryptedPreview({
   const { apiClient } = useApiClientContext();
   const [content, setContent] = useState<string>();
   const [error, setError] = useState<string>();
-  const { deploymentId, revision } = saved ?? {};
+  const { id, revision } = saved ?? {};
   // Keep the private read in this tab only, outside form drafts and the query cache.
   useEffect(() => {
-    if (!deploymentId || !revision || error) return;
+    if (!id || !revision || error) return;
     const controller = new AbortController();
     const { signal } = controller;
-    invokeResource(apiClient, 'getDeploymentSopsFile', { deploymentId, revision }, { signal })
+    const read =
+      resource === 'Service'
+        ? invokeResource(apiClient, 'getSwarmServiceSopsFile', { id, revision }, { signal })
+        : invokeResource(apiClient, 'getDeploymentSopsFile', { deploymentId: id, revision }, { signal });
+    read
       .then(({ data }) => {
         if (signal.aborted) return;
         if (data?.revision === revision && data.content) setContent(data.content);
@@ -238,7 +245,7 @@ function EncryptedPreview({
         if (!signal.aborted) setError(requestErrorMessage(reason));
       });
     return () => controller.abort();
-  }, [apiClient, deploymentId, revision, error]);
+  }, [apiClient, resource, id, revision, error]);
 
   if (error)
     return (

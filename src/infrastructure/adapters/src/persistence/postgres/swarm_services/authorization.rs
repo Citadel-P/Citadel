@@ -1,5 +1,5 @@
 use super::*;
-use crate::persistence::postgres::authorization::EFFECTIVE_RESOURCE_PERMISSION;
+use crate::persistence::postgres::authorization::effective_workload_permission;
 
 pub(super) async fn ensure_platform(
     tx: &mut Transaction<'_, Postgres>,
@@ -64,13 +64,9 @@ pub(super) async fn has_access(
     id: Uuid,
     requirement: PermissionRequirement,
 ) -> Result<bool, SwarmServiceError> {
-    let (actual_level, actual_specific) =
-        sqlx::query_as::<_, (i32, i32)>(EFFECTIVE_RESOURCE_PERMISSION)
-            .bind(actor.value())
-            .bind(requirement.resource_type as i32)
-            .bind(id)
-            .fetch_one(&mut **tx)
+    let permission =
+        effective_workload_permission(tx, actor, requirement.resource_type as i32, Some(id))
             .await
-            .map_err(storage)?;
-    Ok(decode_permission(false, actual_level, actual_specific)?.allows(requirement))
+            .map_err(SwarmServiceError::Storage)?;
+    Ok(permission.allows(requirement))
 }

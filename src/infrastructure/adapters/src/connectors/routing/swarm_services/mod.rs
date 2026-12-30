@@ -813,7 +813,13 @@ fn docker_spec(
         "Configs":spec.configs.iter().map(|value|json!({"ConfigID":value.config_id,"ConfigName":value.config_name,"File":{"Name":value.target_name,"UID":"0","GID":"0","Mode":292}})).collect::<Vec<_>>()});
     let resources=spec.resources.as_ref().map(|value|json!({"Limits":{"NanoCPUs":value.limit_nano_cpus,"MemoryBytes":value.limit_memory_bytes},"Reservations":{"NanoCPUs":value.reservation_nano_cpus,"MemoryBytes":value.reservation_memory_bytes}}));
     let restart=spec.restart_policy.as_ref().map(|value|json!({"Condition":match value.condition{citadel_swarm_services::RestartCondition::None=>"none",citadel_swarm_services::RestartCondition::OnFailure=>"on-failure",citadel_swarm_services::RestartCondition::Any=>"any"},"Delay":value.delay_nanoseconds,"MaxAttempts":value.maximum_attempts,"Window":value.window_nanoseconds}));
-    let task = json!({"ContainerSpec":container,"ForceUpdate":current_force+force_increment,"Networks":spec.network_ids.iter().map(|id|json!({"Target":id})).collect::<Vec<_>>(),"Resources":resources,"Placement":(!spec.placement_constraints.is_empty()).then(||json!({"Constraints":spec.placement_constraints})),"RestartPolicy":restart});
+    let mut task = json!({"ContainerSpec":container,"ForceUpdate":current_force+force_increment,"Networks":spec.network_ids.iter().map(|id|json!({"Target":id})).collect::<Vec<_>>(),"Resources":resources,"Placement":(!spec.placement_constraints.is_empty()).then(||json!({"Constraints":spec.placement_constraints})),"RestartPolicy":restart});
+    // As on the Agent, only the protection marker belongs to Citadel here.
+    if let Some(labels) = current.and_then(|s| s.pointer("/TaskTemplate/ContainerSpec/Labels"))
+        && labels.is_object()
+    {
+        task["ContainerSpec"]["Labels"] = labels.clone();
+    }
     let mode = match spec.scheduling_mode {
         SchedulingMode::Global => json!({"Global":{}}),
         SchedulingMode::Replicated => json!({"Replicated":{"Replicas":spec.replicas}}),
@@ -830,7 +836,7 @@ fn docker_spec(
     if let Some(value) = current.and_then(|value| value.get("RollbackConfig")) {
         result.insert("RollbackConfig".to_owned(), value.clone());
     }
-    Value::Object(result)
+    citadel_docker::swarm::service_update::sync_task_protection(Value::Object(result))
 }
 
 fn proto_spec(
@@ -961,6 +967,7 @@ fn observed_result(
         service
             .update_status
             .get("Message")
+            .filter(|_| !citadel_docker::swarm::inspection::protected_service(&service.spec))
             .and_then(Value::as_str)
             .unwrap_or("Docker paused the Service rollout.")
             .to_owned()
@@ -1012,7 +1019,11 @@ fn observed_agent_result(
         "paused" | "rollback_paused" | "rollback_completed"
     )
     .then(|| {
-        if service.update_message.is_empty() {
+        if service.update_message.is_empty()
+            || service
+                .labels
+                .contains_key(citadel_primitives::SOPS_ENV_LABEL)
+        {
             "Docker paused the Service rollout.".to_owned()
         } else {
             service.update_message
@@ -1139,9 +1150,37 @@ mod tests {
     }
 
     #[test]
+    fn local_apply_only_changes_the_task_protection_label() {
+        use citadel_primitives::SOPS_ENV_LABEL;
+        let mut current = json!({"TaskTemplate":{"ContainerSpec":{"Labels":{"keep":"yes"}}}});
+        for protected in [true, false] {
+            let mut spec = minimal_spec();
+            if protected {
+                spec.labels.insert(SOPS_ENV_LABEL.into(), "true".into());
+            }
+            current = docker_spec(
+                &spec,
+                "fixture",
+                Uuid::now_v7(),
+                Uuid::now_v7(),
+                "app",
+                0,
+                Some(&current),
+            );
+            let labels = &current["TaskTemplate"]["ContainerSpec"]["Labels"];
+            assert_eq!(labels["keep"], "yes");
+            assert_eq!(labels.get(SOPS_ENV_LABEL).is_some(), protected);
+        }
+    }
+
+    #[test]
     fn docker_spec_uses_valid_file_defaults_and_restart_condition() {
         let mut spec = minimal_spec();
         spec.read_only_root = true;
+        spec.labels.insert(
+            citadel_primitives::SOPS_ENV_LABEL.to_owned(),
+            "true".to_owned(),
+        );
         spec.secrets.push(SwarmServiceSecretReference {
             secret_id: "secret-id".to_owned(),
             secret_name: "secret".to_owned(),
@@ -1169,6 +1208,10 @@ mod tests {
             None,
         );
 
+        assert_eq!(
+            payload["TaskTemplate"]["ContainerSpec"]["Labels"][citadel_primitives::SOPS_ENV_LABEL],
+            "true"
+        );
         assert_eq!(
             payload.pointer("/TaskTemplate/ContainerSpec/ReadOnly"),
             Some(&json!(true))
@@ -1200,6 +1243,7 @@ mod tests {
             command: Vec::new(),
             arguments: Vec::new(),
             config_files: None,
+            sops: None,
             environment_import: Vec::new(),
             environment: Vec::new(),
             labels: BTreeMap::new(),

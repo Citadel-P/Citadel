@@ -1,6 +1,11 @@
 //! Swarm services HTTP routes, authorization and local request handling.
+use super::workload_sops;
 use crate::api::mutation_notifications::affects_tag_usage;
 use crate::api::resource_access::collection_capabilities;
+use crate::api::resources::bindings::{
+    requests::ReviewWorkloadSopsInput,
+    views::{WorkloadSopsFile, WorkloadSopsReview},
+};
 use crate::{
     api::{
         error::{ApiError, HttpResult, api_result, no_store},
@@ -64,6 +69,8 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<SwarmSer
         .normalized_routes(utoipa_axum::routes!(scale))
         .normalized_routes(utoipa_axum::routes!(force_update))
         .normalized_routes(utoipa_axum::routes!(check_updates))
+        .normalized_routes(utoipa_axum::routes!(get_swarm_service_sops_file))
+        .normalized_routes(utoipa_axum::routes!(review_swarm_service_sops))
 }
 
 fn progress_response(
@@ -368,6 +375,7 @@ async fn update_metadata(
 )]
 async fn create(
     State(state): State<SwarmServicesHttpState>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     principal: Option<Extension<ActorPrincipal>>,
     headers: HeaderMap,
     input: Result<Json<CreateSwarmServiceInput>, JsonRejection>,
@@ -381,6 +389,9 @@ async fn create(
         &headers,
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.spec.sops.is_some() {
+        workload_sops::require_personal(&state.identity, &principal, script.is_some(), &headers)?;
+    }
     let value = api_result(
         state
             .services
@@ -419,6 +430,7 @@ async fn create(
 )]
 async fn update(
     State(state): State<SwarmServicesHttpState>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
@@ -428,14 +440,19 @@ async fn update(
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     authorize::<policy::WriteSwarmService>(&state, &principal, id, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let replace_sops = input.spec.sops.is_some();
+    if replace_sops {
+        workload_sops::require_personal(&state.identity, &principal, script.is_some(), &headers)?;
+    }
     let value = api_result(
         state
             .services
-            .update(
+            .update_with_sops(
                 principal.actor_id,
                 principal.is_administrator(),
                 id,
                 input.into(),
+                replace_sops,
             )
             .await
             .map_err(service_error),
@@ -821,4 +838,110 @@ async fn get(
     )
     .await;
     Ok(no_store(Json(view).into_response()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/swarmServices/{id}/sops/{revision}",
+    operation_id = "getSwarmServiceSopsFile",
+    tag = "SwarmServices",
+    summary = "Preview the current encrypted environment file",
+    responses(
+        (status = 200, description = "Original SOPS ciphertext", body = WorkloadSopsFile, content_type = "application/json"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    params(("id" = uuid::Uuid, Path), ("revision" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn get_swarm_service_sops_file(
+    State(state): State<SwarmServicesHttpState>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+    headers: HeaderMap,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let Path((id, revision)) = api_result(path.map_err(invalid_path), &headers)?;
+    workload_sops::require_personal(&state.identity, &principal, script.is_some(), &headers)?;
+    let file = api_result(
+        state
+            .services
+            .preview_sops(
+                principal.actor_id,
+                principal.is_administrator(),
+                id,
+                revision,
+            )
+            .await
+            .map_err(service_error),
+        &headers,
+    )?;
+    workload_sops::preview::<policy::WriteSwarmServiceBindings>(
+        &state.identity,
+        &principal,
+        id,
+        revision,
+        file,
+        &headers,
+    )
+    .await
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/swarmServices/{id}/sops",
+    operation_id = "reviewSwarmServiceSops",
+    tag = "SwarmServices",
+    summary = "Test an age credential against the saved encrypted environment file",
+    request_body = ReviewWorkloadSopsInput,
+    responses(
+        (status = 200, description = "Verified environment names", body = WorkloadSopsReview, content_type = "application/json"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    params(("id" = uuid::Uuid, Path)),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn review_swarm_service_sops(
+    State(state): State<SwarmServicesHttpState>,
+    script: Option<Extension<crate::token_safety::ScriptRun>>,
+    principal: Option<Extension<ActorPrincipal>>,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    input: Result<Json<ReviewWorkloadSopsInput>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
+    workload_sops::require_personal(&state.identity, &principal, script.is_some(), &headers)?;
+    api_result(
+        state
+            .identity
+            .require_resource::<policy::WriteSwarmServiceBindings>(&principal, id)
+            .await,
+        &headers,
+    )?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    let result = api_result(
+        state
+            .services
+            .review_sops(
+                principal.actor_id,
+                principal.is_administrator(),
+                id,
+                input.row_version,
+                input.credential_id,
+            )
+            .await
+            .map_err(service_error),
+        &headers,
+    )?;
+    workload_sops::review::<policy::WriteSwarmServiceBindings>(
+        &state.identity,
+        &principal,
+        id,
+        result,
+        &headers,
+    )
+    .await
 }

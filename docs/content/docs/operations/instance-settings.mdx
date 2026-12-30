@@ -18,9 +18,9 @@ Bundled tools, including Restic, ship with the Citadel image. For native install
 and configured overrides, Citadel checks local versions and caches them for five
 minutes. Opening Tools never downloads software.
 
-SOPS decrypts environment files for Stacks and Deployments. An administrator installs it once
+SOPS decrypts environment files for Stacks, Deployments and Swarm Services. An administrator installs it once
 per Core. On Linux amd64 or arm64, select **Install** in the SOPS row. You can
-also select **Set up SOPS** when adding an encrypted environment file in a Stack’s **Bindings** tab. Other users
+also select **Set up SOPS** when adding an encrypted environment file in the **Bindings** tab. Other users
 can choose **Check again** after an administrator installs SOPS.
 
 - Select **Install** to have Core download the approved release from GitHub.
@@ -38,7 +38,7 @@ symlinks and group or other write access on the data directory. A read-only or
 Agents do not need SOPS installed.
 
 Use **Update** when a newer approved version is available, or **Reinstall** if the
-binary is damaged. **Remove** is blocked while a Stack or Deployment depends on SOPS or an
+binary is damaged. **Remove** is blocked while a Stack, Deployment or Swarm Service depends on SOPS or an
 operation is using it. Removal keeps credentials, encrypted files and history.
 A historical rollback or a restore on another Core may require reinstalling SOPS.
 Review tool changes under **Administration → Instance → Activities**.

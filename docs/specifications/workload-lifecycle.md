@@ -21,6 +21,16 @@ literal assignments. The `com.citadel.sops-env` label tells Core and Agents to
 hide environment values and probe output on inspection. An orphaned container
 with this label cannot reconstruct the encrypted file through adoption.
 
+For an independent Swarm Service, full Apply performs the same file and
+credential checks before dispatch and marks both the Service and its task
+containers. Core stores the sealed upload in the desired spec. The live Docker
+Service spec contains the resolved environment. Scale and Force Update keep
+that live task template, including the protection marker, even if an unbound
+file is pending. Core and Agents hide raw Docker mutation errors and warnings
+for protected templates, retaining the HTTP status and warning indication.
+An omitted `spec.sops` preserves the upload on update.
+Explicit `null` removes it with binding write permission.
+
 A Task container cannot be adopted as a standalone Deployment. For an
 existing Compose project or Docker Stack, import the whole project or
 namespace. [Adoption](../content/docs/guides/adopting-existing-workloads.md)

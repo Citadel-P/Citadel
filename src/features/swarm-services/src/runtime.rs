@@ -48,6 +48,10 @@ pub struct ResolvedSwarmServiceBindings {
 }
 
 pub trait SwarmServiceBindingResolverPort: Send + Sync {
+    fn sops(&self) -> Result<&dyn citadel_bindings::sops::SopsResolver, SwarmServiceError> {
+        Err(SwarmServiceError::Forbidden)
+    }
+
     fn verify<'a>(
         &'a self,
         _target: Uuid,

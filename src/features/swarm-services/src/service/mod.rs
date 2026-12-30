@@ -42,6 +42,7 @@ pub struct SwarmServiceService {
     shutdown: CancellationToken,
     operation_timeout: Duration,
     slots: Arc<Semaphore>,
+    review_slots: Arc<Semaphore>,
     alerts: Option<Arc<dyn AlertEventSink>>,
     image_digests: Option<Arc<dyn ServiceImageDigestPort>>,
     entitlements: Option<Arc<dyn ServiceAutomationEntitlements>>,
@@ -65,6 +66,7 @@ impl SwarmServiceService {
             shutdown,
             operation_timeout: Duration::from_secs(10 * 60),
             slots: Arc::new(Semaphore::new(4)),
+            review_slots: Arc::new(Semaphore::new(4)),
             alerts: None,
             image_digests: None,
             entitlements: None,
@@ -100,6 +102,7 @@ impl SwarmServiceService {
 
 use crate::*;
 mod bindings;
+mod sops;
 use bindings::validation;
 use bindings::*;
 

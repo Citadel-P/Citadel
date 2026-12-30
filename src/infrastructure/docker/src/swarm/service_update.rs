@@ -1,6 +1,49 @@
 //! Scale and Force Update operate on the inspected Service. Rebuilding the
 //! task from desired settings would publish unrelated pending edits.
+use crate::client::DockerError;
 use serde_json::{Value, json};
+
+// Scale and Force Update send the live environment without resolving the file
+// again. Only the Docker client sees that template on both Core and Agent.
+pub(crate) fn mutation_result(
+    spec: &Value,
+    mut result: Result<Value, DockerError>,
+) -> Result<Value, DockerError> {
+    if super::inspection::protected_service(spec) {
+        match &mut result {
+            Ok(response)
+                if response["Warnings"]
+                    .as_array()
+                    .is_some_and(|w| !w.is_empty()) =>
+            {
+                response["Warnings"] = json!([
+                    "Docker returned warnings. Details are hidden for this protected Service."
+                ]);
+            }
+            Err(DockerError::Api { message, .. }) => {
+                *message =
+                    "Docker returned an error. Details are hidden for this protected Service."
+                        .into();
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
+/// Service labels are not inherited by task containers. Mirror the protection
+/// marker on full applies only. Scale and force update retain the live task.
+pub fn sync_task_protection(mut spec: Value) -> Value {
+    use citadel_primitives::SOPS_ENV_LABEL;
+    let protected = spec["Labels"][SOPS_ENV_LABEL] == "true";
+    let container = &mut spec["TaskTemplate"]["ContainerSpec"];
+    if protected {
+        container["Labels"][SOPS_ENV_LABEL] = json!("true");
+    } else if let Some(labels) = container.get_mut("Labels").and_then(Value::as_object_mut) {
+        labels.remove(SOPS_ENV_LABEL);
+    }
+    spec
+}
 
 pub fn update_live(
     mut spec: Value,
@@ -41,6 +84,38 @@ pub fn update_live(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_operations_keep_docker_status_and_hide_protected_diagnostics() {
+        let live = json!({
+            "Labels":{"com.citadel.service-id":"app"},
+            "Mode":{"Replicated":{"Replicas":1}},
+            "TaskTemplate":{"ContainerSpec":{
+                "Labels":{(citadel_primitives::SOPS_ENV_LABEL):"true"},
+                "Env":["TOKEN=private"]
+            }}
+        });
+        let response = json!({"ID":"app","Warnings":["TOKEN=private"]});
+        for replicas in [None, Some(2)] {
+            let spec = update_live(live.clone(), "app", "op", replicas).unwrap();
+            let result = mutation_result(&spec, Ok(response.clone())).unwrap();
+            assert_eq!(result["ID"], "app");
+            assert!(!result["Warnings"].as_array().unwrap().is_empty());
+            assert!(!result.to_string().contains("private"));
+            let status = reqwest::StatusCode::CONFLICT;
+            let error = DockerError::Api {
+                status,
+                message: "TOKEN=private".into(),
+            };
+            let error = mutation_result(&spec, Err(error)).unwrap_err();
+            assert!(!error.to_string().contains("private"));
+            assert!(matches!(error, DockerError::Api { status: actual, .. } if actual == status));
+        }
+        assert_eq!(
+            mutation_result(&json!({}), Ok(response.clone())).unwrap(),
+            response
+        );
+    }
     #[test]
     fn scale_and_force_keep_the_live_task_and_both_config_references() {
         let live = json!({

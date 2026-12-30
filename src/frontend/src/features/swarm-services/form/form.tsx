@@ -3,11 +3,19 @@ import { Braces, CalendarClock, Files, PackagePlus } from 'lucide-react';
 import { advancedSection, validateNonNegativeRequired } from './advanced';
 export { getSwarmResourceProfile, getSwarmResourcesForProfile } from './advanced';
 import { resourceDetails } from '@/components/custom/resource-details';
-import { fileForSave } from '@/lib/file-bindings';
+import { useQueryClient } from '@tanstack/react-query';
+import { invalidateCredentials } from '@/features/credentials/queries';
+import { useUploadedEnvironmentActor } from '@/features/bindings/uploaded-environment';
 import { ManagedFiles } from '@/components/custom/workload-files';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
 import { WorkloadEnvironment } from '@/components/custom/workload-environment';
-import { omitUnchangedConfigFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
+import {
+  normalizeWorkloadUpdate,
+  previewWorkload,
+  useWorkloadDraft,
+  withoutSops,
+  prepareSwarmServiceSpecForWrite,
+} from '@/lib/use-workload-draft';
 import { useConfigurationCopyReview } from '@/components/custom/use-configuration-copy-review';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
@@ -172,6 +180,7 @@ export const SwarmServiceForm = ({
   const adoptionDraftLoadedRef = useRef<string | null>(null);
   const adoptionConfirmationResolver = useRef<((confirmed: boolean) => void) | null>(null);
   const [adoptionConfirmationOpen, setAdoptionConfirmationOpen] = useState(false);
+  const queryClient = useQueryClient();
   const create = useMutate('createSwarmService');
   const adopt = useMutate('adoptSwarmService');
   const updateService = useMutate('updateSwarmService');
@@ -299,6 +308,11 @@ export const SwarmServiceForm = ({
 
   const currentSpec = { ...original.spec, ...(update.spec ?? {}) } as SwarmServiceSpec;
   const { healthCheck, restartPolicy, updatePolicy } = currentSpec;
+  const canViewResourceBindings = resource?.capabilities?.canViewResourceBindings;
+  const sopsActor = useUploadedEnvironmentActor(
+    !disabled && !adoptFrom && !duplicateFrom && (mode === 'add' || !!canViewResourceBindings),
+    mode === 'add' ? 'SwarmService' : undefined,
+  );
   const currentPlatformId = String(update.platformId ?? original.platformId ?? '');
   const inventoryArgs = useMemo(() => ({ platformId: currentPlatformId }), [currentPlatformId]);
   const networksQuery = useRead('listSwarmNetworks', inventoryArgs, { enabled: !!currentPlatformId });
@@ -348,13 +362,20 @@ export const SwarmServiceForm = ({
         });
       }
       const data = toCreateInput(payload);
-      return create.mutateAsync({ data });
+      return data.spec.sops?.content ? create.savePrivate({ data }) : create.mutateAsync({ data });
     },
-    onUpdate: (payload) =>
-      updateService.mutateAsync({
-        id: id!,
-        data: { spec: prepareSwarmServiceSpecForWrite(payload.spec), rowVersion: original.rowVersion! },
-      }),
+    onUpdate: async (payload) => {
+      const sops = update.spec?.sops;
+      const data = {
+        spec: prepareSwarmServiceSpecForWrite({ ...payload.spec, sops }),
+        rowVersion: original.rowVersion!,
+      };
+      const save = sops?.content ? updateService.savePrivate : updateService.mutateAsync;
+      const result = await save({ id: id!, data });
+      const previous = original.spec?.sops?.credentialId;
+      if (sops !== undefined && previous) void invalidateCredentials(queryClient, [previous]);
+      return result;
+    },
   });
 
   const schema = useMemo(
@@ -641,6 +662,15 @@ export const SwarmServiceForm = ({
                 lookup={resourceBindingLookupData?.data}
                 disabled={disabled}
                 canLoad={!adoptFrom && !duplicateFrom}
+                sops={canViewResourceBindings || sopsActor ? currentSpec.sops : undefined}
+                savedPreview={
+                  sopsActor && id && currentSpec.sops?.revision
+                    ? { actor: sopsActor, id, revision: currentSpec.sops.revision }
+                    : undefined
+                }
+                onEncrypted={
+                  sopsActor ? (sops) => set((previous) => ({ spec: { ...previous.spec!, sops } })) : undefined
+                }
                 onChange={(environment) => set((previous) => ({ spec: { ...previous.spec!, environment } }))}
               />
             ),
@@ -750,6 +780,9 @@ export const SwarmServiceForm = ({
       currentSpec.schedulingMode,
       currentSpec.networkIds?.length,
       currentSpec.environment?.length,
+      currentSpec.sops,
+      canViewResourceBindings,
+      sopsActor,
       currentSpec.configFiles?.length,
       currentSpec.configs?.length,
       currentSpec.updateBehavior,
@@ -816,7 +849,9 @@ export const SwarmServiceForm = ({
         original={original}
         update={update}
         setUpdate={setUpdate}
-        normalizeUpdate={(patch) => omitUnchangedConfigFiles(patch, original.spec?.configFiles)}
+        prepareDraft={withoutSops}
+        preparePreview={previewWorkload}
+        normalizeUpdate={(patch) => normalizeWorkloadUpdate(patch, original)}
         onReset={() => setUpdate({})}
         onSave={save}
         pending={isPending}
@@ -881,16 +916,6 @@ const toAdoptInput = (value: FormValue, previewFingerprint: string): AdoptSwarmS
   previewFingerprint,
   tagIds: value.tagIds,
 });
-
-export const prepareSwarmServiceSpecForWrite = (spec: SwarmServiceSpec): SwarmServiceSpec => {
-  const { $type, ...image } = spec.image;
-  const imageType = $type ?? ('buildProjectId' in image ? 'Build' : 'External');
-  return {
-    ...spec,
-    ...(spec.configFiles && { configFiles: spec.configFiles.map(fileForSave) }),
-    image: { $type: imageType, ...image } as SwarmServiceSpec['image'],
-  };
-};
 
 type SwarmServiceImageInfoSwarmBuildImage = Extract<SwarmServiceImageInfo, { $type: 'Build' }>;
 type SwarmServiceImageInfoSwarmExternalImage = Extract<SwarmServiceImageInfo, { $type: 'External' }>;

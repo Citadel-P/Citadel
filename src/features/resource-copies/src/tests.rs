@@ -277,6 +277,12 @@ fn unsupported_storage_and_compose_indirection_are_blocked_without_partial_rewri
 #[test]
 fn pinned_single_replica_service_preserves_node_placement_and_rejects_global_data() {
     let mut source=source(CopySpec::SwarmService(Box::new(serde_json::from_value(json!({"image":{"$type":"External","registryId":Uuid::now_v7(),"imageTag":"alpine"},"schedulingMode":"Replicated","replicas":1,"mounts":[{"kind":"Volume","source":"data","target":"/data","readOnly":false}],"placementConstraints":["node.id == abc"]})).unwrap())));
+    if let CopySpec::SwarmService(spec) = &mut source.spec {
+        spec.sops = Some(
+            serde_json::from_value(json!({"path":"app.env","credentialId":Uuid::now_v7()}))
+                .unwrap(),
+        );
+    }
     let snapshot = snapshot("data", Some("abc"));
     let plan = planning::plan(
         Uuid::now_v7(),
@@ -293,6 +299,13 @@ fn pinned_single_replica_service_preserves_node_placement_and_rejects_global_dat
     let CopySpec::SwarmService(spec) = plan.spec else {
         panic!()
     };
+    assert!(spec.sops.is_none());
+    assert!(
+        plan.preview
+            .warnings
+            .iter()
+            .any(|text| text.contains("age credential"))
+    );
     assert_eq!(spec.placement_constraints, vec!["node.id == abc"]);
     if let CopySpec::SwarmService(spec) = &mut source.spec {
         spec.scheduling_mode = citadel_swarm_services::SchedulingMode::Global;

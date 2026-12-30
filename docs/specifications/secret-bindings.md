@@ -37,18 +37,18 @@ clears the previous identity before the upload is read. An unavailable tool or
 failed file read leaves Save disabled until a new key is supplied. Scalar Bindings, network
 probes, backup secret selectors and scripts cannot use these identities.
 
-The Stack and Deployment binding dialogs check SOPS availability and load
+The Stack, Deployment and Swarm Service binding dialogs check SOPS availability and load
 credentials in parallel. The picker shows progress and stays disabled until
 both checks succeed. Opening the picker alone never tests a credential.
 
-A standalone Deployment accepts one encrypted dotenv through **Load .env**.
+A Deployment or independent Swarm Service accepts one encrypted dotenv through **Load .env**.
 The editor opens the local upload in a separate read-only tab. Replacing
 it accepts only SOPS input and leaves ordinary environment entries intact.
 Browser drafts exclude the upload. Selecting the saved tab requests only the
 current file revision. The editor keeps the preview outside the query cache
 and drops it when the tab closes or the actor or revision changes.
-The [Deployment service](../../src/features/deployments/src/service/sops.rs)
-and Stacks use the same [file binding resolver](../../src/features/bindings/src/sops.rs),
+[Deployments](../../src/features/deployments/src/service/sops.rs),
+[Swarm Services](../../src/features/swarm-services/src/service/sops.rs) and Stacks use the same [file binding resolver](../../src/features/bindings/src/sops.rs),
 [document checks](../../src/features/primitives/src/sops.rs) and
 [PostgreSQL grant checks](../../src/infrastructure/adapters/src/persistence/postgres/bindings/sops.rs).
 Decryption and the subsequent access check share a cancellable 30-second
@@ -57,12 +57,12 @@ validates every document before replacing any encrypted input in memory.
 A Deployment checks the credential revision again before
 container removal and before sending the replacement to Docker.
 The spec stores a sealed upload with a server-generated revision.
-Deployment views and activity snapshots omit both file content and storage envelope.
-The private preview endpoint requires a personal account with Deployment
+Deployment and Swarm Service views and activity snapshots omit both file content and storage envelope.
+The private preview endpoint requires a personal account with workload
 Write, Resource Bindings and Platform Read. It returns the original encrypted
 upload with `Cache-Control: no-store` and rejects stale revisions. Preview
 opens only the storage envelope and never invokes SOPS or reads the age key.
-Deployment activities show the connection state and opaque change markers
+Deployment and Service activities show the connection state and opaque change markers
 for the file and binding. The filename and credential ID stay out of activity.
 Deployment resolution and credential recheck failures use the existing
 configuration resolution alert. Runtime diagnostics mask overlapping values
@@ -137,7 +137,7 @@ SOPS executable. Executing a saved association
 uses existing Stack permissions. Historical rollback opens the current
 credential material for the selected release and can fail if a key was retired.
 
-Linked resources use the saved Deployment spec or current Stack release and respect resource visibility.
+Linked resources use the saved Deployment or Swarm Service spec or current Stack release and respect resource visibility.
 Deletion waits for active operations and fails for an attached identity.
 Historical releases alone do not retain a credential.
 

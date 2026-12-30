@@ -73,6 +73,12 @@ pub(crate) fn service_network_ids(spec: &Value, endpoint: &Value) -> Vec<String>
     ids
 }
 
+pub fn protected_service(spec: &Value) -> bool {
+    use citadel_primitives::SOPS_ENV_LABEL;
+    spec["Labels"][SOPS_ENV_LABEL] == "true"
+        || spec["TaskTemplate"]["ContainerSpec"]["Labels"][SOPS_ENV_LABEL] == "true"
+}
+
 pub fn inspect_service_message(
     native: SwarmService,
     tasks: &[SwarmTask],
@@ -103,9 +109,10 @@ pub fn inspect_service_message(
     let restart = &task["RestartPolicy"];
     let update = &spec["UpdateConfig"];
     let force_update = task["ForceUpdate"].as_i64().unwrap_or_default();
-    let definition = container
-        .is_object()
-        .then(|| SwarmServiceMutationSpecMessage {
+    let protected = protected_service(spec);
+    // Adoption must never convert secret environment values into literal settings.
+    let definition =
+        (container.is_object() && !protected).then(|| SwarmServiceMutationSpecMessage {
             image: text(container, "Image"),
             scheduling_mode: mode.into(),
             replicas: if mode == "Global" {
@@ -221,7 +228,11 @@ pub fn inspect_service_message(
             .as_str()
             .unwrap_or("None")
             .into(),
-        update_message: text(&native.update_status, "Message"),
+        update_message: if protected {
+            String::new()
+        } else {
+            text(&native.update_status, "Message")
+        },
         ports: ports
             .iter()
             .map(|p| {
@@ -259,6 +270,37 @@ pub fn inspect_service_message(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn protected_service_masks_inspection_and_keeps_unrelated_task_labels() {
+        use crate::swarm::service_update::sync_task_protection;
+        use citadel_primitives::SOPS_ENV_LABEL;
+        let mut spec = sync_task_protection(json!({
+            "Name":"app","Labels":{(SOPS_ENV_LABEL):"true"},
+            "TaskTemplate":{"ContainerSpec":{"Image":"app","Labels":{"keep":"yes"},"Env":["TOKEN=private"]}}
+        }));
+        assert_eq!(
+            spec["TaskTemplate"]["ContainerSpec"]["Labels"][SOPS_ENV_LABEL],
+            "true"
+        );
+        for service_label in [true, false] {
+            if !service_label {
+                spec["Labels"] = json!({});
+            }
+            let service = serde_json::from_value(json!({
+                "ID":"app","Version":{"Index":1},"Spec":spec,"UpdateStatus":{"Message":"private"}
+            }))
+            .unwrap();
+            let result = inspect_service_message(service, &[]).unwrap();
+            assert!(result.definition.is_none());
+            assert!(result.update_message.is_empty());
+        }
+        let removed = sync_task_protection(spec);
+        assert_eq!(
+            removed["TaskTemplate"]["ContainerSpec"]["Labels"],
+            json!({"keep":"yes"})
+        );
+    }
+
     #[test]
     fn inspection_preserves_definition_and_counts_only_current_tasks() {
         let service: SwarmService = serde_json::from_value(json!({

@@ -91,26 +91,7 @@ impl PostgresSwarmServiceRepository {
                     ActivityStatus::Success,
                 )
                 .await?;
-                crate::persistence::postgres::bindings::lifecycle::remove_workload(
-                    &mut tx,
-                    actor_id,
-                    citadel_bindings::ResourceBindingScope::SwarmService,
-                    claim.id,
-                )
-                .await
-                .map_err(storage)?;
-                sqlx::query("DELETE FROM swarmservices WHERE id=$1 AND controlstate='Processing'")
-                    .bind(claim.id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(storage)?;
-                crate::persistence::postgres::tags::links::remove_for_deleted_resource(
-                    &mut tx,
-                    citadel_tags::TaggableResourceType::SwarmService,
-                    claim.id,
-                )
-                .await
-                .map_err(storage)?;
+                remove_service(&mut tx, actor_id, claim.id, claim.operation_id).await?;
             }
             tx.commit().await.map_err(storage)?;
             Ok(())
@@ -148,4 +129,40 @@ impl PostgresSwarmServiceRepository {
                 ))).collect()
         })
     }
+}
+
+/// Normal completion and recovery hold the same Service row lock.
+pub(crate) async fn remove_service(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: ActorId,
+    id: Uuid,
+    operation: Uuid,
+) -> Result<(), SwarmServiceError> {
+    super::super::bindings::lifecycle::remove_workload(
+        tx,
+        actor,
+        citadel_bindings::ResourceBindingScope::SwarmService,
+        id,
+    )
+    .await
+    .map_err(storage)?;
+    let credential: Option<Uuid> = sqlx::query_scalar(
+        "DELETE FROM swarmservices WHERE id=$1 AND operationid=$2 AND operationkind='Delete'
+         RETURNING (spec #>> '{Sops,CredentialId}')::uuid",
+    )
+    .bind(id)
+    .bind(operation)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(storage)?;
+    super::super::credentials::usage_event(tx, actor, credential, None)
+        .await
+        .map_err(storage)?;
+    super::super::tags::links::remove_for_deleted_resource(
+        tx,
+        citadel_tags::TaggableResourceType::SwarmService,
+        id,
+    )
+    .await
+    .map_err(storage)
 }

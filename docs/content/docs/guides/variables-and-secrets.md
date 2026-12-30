@@ -195,7 +195,7 @@ Opening Bindings does not contact the provider. Citadel resolves the value durin
 
 ## SOPS environment files
 
-For a Stack or [Deployment](/resources/deployments#encrypted-environment-file-sops) with a SOPS-encrypted dotenv file, connect one age credential
+For a Stack, [Deployment](/resources/deployments#encrypted-environment-file-sops) or [Swarm Service](/resources/swarm-services#encrypted-environment-file-sops) with a SOPS-encrypted dotenv file, connect one age credential
 under **Bindings → Add Binding → Encrypted environment file (SOPS)**.
 One binding covers all selected encrypted files. Follow the
 [SOPS guide](/guides/sops) to try it with two variables.

@@ -42,7 +42,7 @@ impl PostgresCredentialRepository {
                     .map_err(storage)?
             {
                 return Err(Error::Conflict(
-                    "Disconnect this credential from its Stacks and Deployments before deleting it.".into(),
+                    "Disconnect this credential from all workloads before deleting it.".into(),
                 ));
             }
             sqlx::query("DELETE FROM credentials WHERE id=$1")

@@ -35,6 +35,8 @@ struct TaskSpec {
 #[serde(rename_all = "PascalCase")]
 struct ContainerSpec {
     image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    labels: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +84,8 @@ impl DockerClient {
                     desired_state: t.desired_state.map(|s| s.to_string()).unwrap_or_default(),
                     spec: serde_json::to_value(t.spec)?,
                     status: serde_json::to_value(t.status)?,
-                })
+                }
+                .redact_protected())
             })
             .collect()
     }
@@ -121,6 +124,27 @@ impl DockerClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_swarm_task_hides_diagnostics_for_list_and_inspect() {
+        let input = serde_json::json!({
+            "Spec":{"ContainerSpec":{"Image":"app","Env":["KEY=private"],
+                "Labels":{(citadel_primitives::SOPS_ENV_LABEL):"true"}}},
+            "Status":{"State":"failed","Message":"private","Err":"private"}
+        });
+        let task: Task = serde_json::from_value(input.clone()).unwrap();
+        let listed = SwarmTask {
+            spec: serde_json::to_value(task.spec).unwrap(),
+            status: serde_json::to_value(task.status).unwrap(),
+            ..Default::default()
+        }
+        .redact_protected();
+        let raw: citadel_docker_api::models::Task = serde_json::from_value(input).unwrap();
+        for task in [listed, SwarmTask::try_from(raw).unwrap()] {
+            assert_eq!(task.status["State"], "failed");
+            assert!(!serde_json::to_string(&task).unwrap().contains("private"));
+        }
+    }
 
     #[test]
     fn inventory_retains_image_and_config_metadata_with_large_unused_fields() {

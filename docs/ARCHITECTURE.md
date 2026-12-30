@@ -346,9 +346,9 @@ and selects the connector from `ProviderReaders`. For
 [SOPS](specifications/secret-bindings.md#reusable-age-identities-for-sops),
 [Bindings](../src/features/bindings/src/sops.rs) owns the shared file resolver
 contract and the checks after decryption. Stacks approve Compose inputs and
-their destinations. Deployments use a sealed dotenv upload and pin the tested
+their destinations. Deployments and Swarm Services use a sealed dotenv upload and pin the tested
 credential revision. The PostgreSQL adapter checks grants and releases locks
-before provider I/O. Both workloads recheck the observed revision before
+before provider I/O. All three workloads recheck the observed revision before
 dispatch. The `FileDecryptor` receives only
 ciphertext, key material and cancellation. The SOPS connector owns the
 executable and its private input pipe.

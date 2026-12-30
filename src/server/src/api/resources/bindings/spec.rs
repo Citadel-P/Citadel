@@ -103,3 +103,16 @@ impl From<citadel_bindings::SecretProviderType> for SecretProviderType {
         }
     }
 }
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[schema(as = WorkloadSops)]
+pub struct WorkloadSopsSchema {
+    pub path: String,
+    #[schema(write_only, required = false)]
+    pub content: Option<String>,
+    #[schema(required = false)]
+    pub revision: Option<String>,
+    pub credential_id: Option<uuid::Uuid>,
+    pub material_revision: Option<i64>,
+}

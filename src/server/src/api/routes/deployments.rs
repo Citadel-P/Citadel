@@ -1,6 +1,11 @@
 //! Deployments HTTP routes, authorization and local request handling.
+use super::workload_sops;
 use crate::api::mutation_notifications::affects_tag_usage;
 use crate::api::resource_access::collection_capabilities;
+use crate::api::resources::bindings::{
+    requests::ReviewWorkloadSopsInput,
+    views::{WorkloadSopsFile, WorkloadSopsReview},
+};
 use crate::{
     api::{
         error::{ApiError, HttpResult, api_result, no_store},
@@ -26,7 +31,9 @@ use axum::{
 
 use citadel_deployments::{
     DeploymentError, DeploymentFilter, DeploymentService,
-    permissions::{ApplyDeployment, CreateDeployment, ReadDeployment, WriteDeployment},
+    permissions::{
+        ApplyDeployment, CreateDeployment, ReadDeployment, WriteDeployment, WriteDeploymentBindings,
+    },
 };
 
 use citadel_identity::{ActorPrincipal, IdentityService};
@@ -896,7 +903,7 @@ mod tests {
     tag = "Deployments",
     summary = "Preview the current encrypted environment file",
     responses(
-        (status = 200, description = "Original SOPS ciphertext", body = DeploymentSopsFile, content_type = "application/json"),
+        (status = 200, description = "Original SOPS ciphertext", body = WorkloadSopsFile, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
     ),
     params(("deploymentId" = uuid::Uuid, Path), ("revision" = uuid::Uuid, Path)),
@@ -912,13 +919,8 @@ async fn get_deployment_sops_file(
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Path((id, revision)) = api_result(path.map_err(invalid_path), &headers)?;
-    if !principal.is_human()
-        || script.is_some()
-        || state.identity.is_shared_user(principal.subject_id)
-    {
-        return api_result(Err(ApiError::Forbidden), &headers);
-    }
-    let (platform, content) = api_result(
+    workload_sops::require_personal(&state.identity, &principal, script.is_some(), &headers)?;
+    let file = api_result(
         state
             .deployments
             .preview_sops(
@@ -931,31 +933,15 @@ async fn get_deployment_sops_file(
             .map_err(deployment_error),
         &headers,
     )?;
-    api_result(
-        state
-            .identity
-            .authorize_resource(
-                &principal,
-                ResourceType::Platform,
-                platform,
-                citadel_primitives::PermissionLevel::Read,
-                None,
-            )
-            .await,
+    workload_sops::preview::<WriteDeploymentBindings>(
+        &state.identity,
+        &principal,
+        id,
+        revision,
+        file,
         &headers,
-    )?;
-    api_result(
-        state
-            .identity
-            .require_resource::<citadel_deployments::permissions::WriteDeploymentBindings>(
-                &principal, id,
-            )
-            .await,
-        &headers,
-    )?;
-    Ok(no_store(
-        Json(DeploymentSopsFile { revision, content }).into_response(),
-    ))
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -964,9 +950,9 @@ async fn get_deployment_sops_file(
     operation_id = "reviewDeploymentSops",
     tag = "Deployments",
     summary = "Test an age credential against the saved encrypted environment file",
-    request_body = ReviewDeploymentSopsInput,
+    request_body = ReviewWorkloadSopsInput,
     responses(
-        (status = 200, description = "Verified environment names", body = DeploymentSopsReview, content_type = "application/json"),
+        (status = 200, description = "Verified environment names", body = WorkloadSopsReview, content_type = "application/json"),
         crate::openapi::errors::ResourceMutationErrors
     ),
     params(("deploymentId" = uuid::Uuid, Path)),
@@ -979,23 +965,22 @@ async fn review_deployment_sops(
     principal: Option<Extension<ActorPrincipal>>,
     path: Result<Path<Uuid>, PathRejection>,
     headers: HeaderMap,
-    input: Result<Json<ReviewDeploymentSopsInput>, JsonRejection>,
+    input: Result<Json<ReviewWorkloadSopsInput>, JsonRejection>,
 ) -> HttpResult {
     let principal = api_result(require_actor(principal), &headers)?;
     let Path(id) = api_result(path.map_err(invalid_path), &headers)?;
     if script.is_some() || state.identity.is_shared_user(principal.subject_id) {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
-    let authorize = || {
+    api_result(
         state
             .identity
-            .require_resource::<citadel_deployments::permissions::WriteDeploymentBindings>(
-                &principal, id,
-            )
-    };
-    api_result(authorize().await, &headers)?;
+            .require_resource::<WriteDeploymentBindings>(&principal, id)
+            .await,
+        &headers,
+    )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
-    let (names, material_revision) = api_result(
+    let result = api_result(
         state
             .deployments
             .review_sops(
@@ -1009,12 +994,12 @@ async fn review_deployment_sops(
             .map_err(deployment_error),
         &headers,
     )?;
-    api_result(authorize().await, &headers)?;
-    Ok(no_store(
-        Json(DeploymentSopsReview {
-            names,
-            material_revision,
-        })
-        .into_response(),
-    ))
+    workload_sops::review::<WriteDeploymentBindings>(
+        &state.identity,
+        &principal,
+        id,
+        result,
+        &headers,
+    )
+    .await
 }

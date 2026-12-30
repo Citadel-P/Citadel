@@ -8076,6 +8076,9 @@
             "description": "Global Stack permissions only. Check the selected Platform's file capability separately.",
             "type": "boolean"
           },
+          "canCreateSwarmServiceBindings": {
+            "type": "boolean"
+          },
           "isAdministrator": {
             "type": "boolean"
           },
@@ -9641,79 +9644,6 @@
         },
         "type": "object"
       },
-      "DeploymentSops": {
-        "properties": {
-          "content": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "writeOnly": true
-          },
-          "credentialId": {
-            "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "materialRevision": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "path": {
-            "type": "string"
-          },
-          "revision": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "type": "object"
-      },
-      "DeploymentSopsFile": {
-        "properties": {
-          "content": {
-            "type": "string"
-          },
-          "revision": {
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "revision",
-          "content"
-        ],
-        "type": "object"
-      },
-      "DeploymentSopsReview": {
-        "properties": {
-          "materialRevision": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "names": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "names",
-          "materialRevision"
-        ],
-        "type": "object"
-      },
       "DeploymentSpec": {
         "properties": {
           "command": {
@@ -9816,7 +9746,7 @@
           "sops": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/DeploymentSops"
+                "$ref": "#/components/schemas/WorkloadSops"
               },
               {
                 "type": "null"
@@ -16043,6 +15973,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "needsSopsCredential": {
+            "type": "boolean"
           },
           "platformId": {
             "format": "uuid",
@@ -26176,7 +26109,22 @@
         ],
         "type": "object"
       },
-      "ReviewDeploymentSopsInput": {
+      "ReviewUpdateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "ReviewWorkloadSopsInput": {
         "additionalProperties": false,
         "properties": {
           "credentialId": {
@@ -26191,21 +26139,6 @@
         "required": [
           "rowVersion",
           "credentialId"
-        ],
-        "type": "object"
-      },
-      "ReviewUpdateInput": {
-        "additionalProperties": false,
-        "properties": {
-          "database": {
-            "type": "boolean"
-          },
-          "version": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "version"
         ],
         "type": "object"
       },
@@ -32730,6 +32663,16 @@
             },
             "type": "array"
           },
+          "sops": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkloadSops"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stopGracePeriodNanoseconds": {
             "format": "int64",
             "type": [
@@ -32897,6 +32840,16 @@
               "$ref": "#/components/schemas/SwarmServiceSecretReference"
             },
             "type": "array"
+          },
+          "sops": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkloadSops"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stopGracePeriodNanoseconds": {
             "format": "int64",
@@ -35749,6 +35702,79 @@
         "required": [
           "bindings",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "WorkloadSops": {
+        "properties": {
+          "content": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true
+          },
+          "credentialId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "materialRevision": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "WorkloadSopsFile": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "content"
+        ],
+        "type": "object"
+      },
+      "WorkloadSopsReview": {
+        "properties": {
+          "materialRevision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "names",
+          "materialRevision"
         ],
         "type": "object"
       },
@@ -53901,7 +53927,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReviewDeploymentSopsInput"
+                "$ref": "#/components/schemas/ReviewWorkloadSopsInput"
               }
             }
           },
@@ -53912,7 +53938,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeploymentSopsReview"
+                  "$ref": "#/components/schemas/WorkloadSopsReview"
                 }
               }
             },
@@ -54041,7 +54067,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeploymentSopsFile"
+                  "$ref": "#/components/schemas/WorkloadSopsFile"
                 }
               }
             },
@@ -87926,6 +87952,265 @@
         ],
         "x-citadel-principal": "actor",
         "x-citadel-public": true,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/swarmServices/{id}/sops": {
+      "post": {
+        "operationId": "reviewSwarmServiceSops",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewWorkloadSopsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadSopsReview"
+                }
+              }
+            },
+            "description": "Verified environment names"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Test an age credential against the saved encrypted environment file",
+        "tags": [
+          "SwarmServices"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/swarmServices/{id}/sops/{revision}": {
+      "get": {
+        "operationId": "getSwarmServiceSopsFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadSopsFile"
+                }
+              }
+            },
+            "description": "Original SOPS ciphertext"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Preview the current encrypted environment file",
+        "tags": [
+          "SwarmServices"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
         "x-citadel-setup-exempt": false
       }
     },

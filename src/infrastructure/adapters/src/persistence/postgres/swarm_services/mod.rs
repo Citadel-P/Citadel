@@ -37,6 +37,7 @@ mod mutations;
 use mutations::*;
 
 mod delete;
+pub(crate) use delete::remove_service;
 
 mod apply;
 

@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import type { DeploymentView } from '@/api/generated/api.types';
+import { type DeploymentView, WebhookAuthScheme, WebhookProvider } from '@/api/generated/api.types';
+import { createManagedSwarmService } from '@/test/factories/resources';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
-import { DeploymentBindingsTab } from './sops-bindings';
+import { UploadedEnvironmentBindingsTab } from './uploaded-environment';
 
 const file = { path: 'demo.enc.env', revision: 'r1' };
 const options = { groups: { realtimeTransport: 'Disabled' as const } };
@@ -32,12 +33,12 @@ beforeEach(() => {
     http.get('*/api/v1/instance/tools/sops', () => HttpResponse.json({ ready: true, revision: 'tool' })),
     http.get('*/api/v1/credentials', () =>
       HttpResponse.json({
-        credentials: ['age', 'legacy'].map((id) => ({
+        credentials: ['age', 'legacy', 'scoped'].map((id) => ({
           id,
           name: id + '-key',
           usage: 'Sops',
           method: 'SopsAge',
-          destination: id === 'age' ? '' : 'web:p',
+          destination: id === 'age' ? '' : id === 'legacy' ? 'web:p' : 'swarmService:p',
           canUse: true,
           materialRevision: 42,
           tags: [],
@@ -73,7 +74,7 @@ it('shows a busy picker immediately and loads credentials alongside the SOPS che
       return HttpResponse.json({ credentials: [], capabilities: { canWrite: true } });
     }),
   );
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={deployment()} />, options);
+  const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={deployment()} />, options);
   await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
   await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
   const picker = screen.getByRole('combobox', { name: 'Credential', busy: true });
@@ -98,34 +99,86 @@ it('shows a busy picker immediately and loads credentials alongside the SOPS che
   }
 });
 
-it('tests the saved file on selection and submits the reviewed key and revisions only', async () => {
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={deployment()} />, options);
-  await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
-  await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
-  const submit = screen.getByRole('button', { name: 'Add binding' });
-  expect(submit).toBeDisabled();
-  await user.click(await screen.findByRole('combobox', { name: 'Credential' }));
-  const key = await screen.findByRole('option', { name: /age-key/ });
-  expect(screen.queryByText('legacy-key')).toBeNull();
-  expect(review).not.toHaveBeenCalled();
-  await user.click(key);
-  await waitFor(() => expect(submit).toBeEnabled());
-  expect(review).toHaveBeenCalledExactlyOnceWith({ rowVersion: 4, credentialId: 'age' });
-  expect(screen.getByText('Verified · 2 keys')).toBeVisible();
-  expect(patch).not.toHaveBeenCalled();
-  await user.click(submit);
-  await waitFor(() =>
-    expect(patch).toHaveBeenCalledExactlyOnceWith({
+it.each(['Deployment', 'SwarmService'])(
+  'tests the saved %s file on selection and preserves the remaining settings',
+  async (scope) => {
+    const service = createManagedSwarmService({
+      id: 'web',
+      platformId: 'p',
       rowVersion: 4,
-      spec: { sops: { ...file, credentialId: 'age', materialRevision: 42 } },
-    }),
-  );
-});
+      capabilities: {
+        canRead: true,
+        canWrite: true,
+        canViewResourceBindings: true,
+        canExecute: false,
+        canApply: false,
+        canViewLogs: false,
+        canInspect: false,
+      },
+      spec: {
+        image: { $type: 'External', registryId: 'reg', imageTag: 'nginx' },
+        replicas: 3,
+        environment: ['PORT=8080'],
+        webhook: {
+          enabled: true,
+          hasSecret: true,
+          authScheme: WebhookAuthScheme.GitHubHmacSha256,
+          provider: WebhookProvider.GitHub,
+        },
+        configFiles: [{ path: 'app.conf', target: '/app.conf', content: 'v1' }],
+        sops: file,
+      },
+    });
+    if (scope === 'SwarmService') {
+      server.use(
+        http.get('*/api/v1/resourceBindings/SwarmService/web', () =>
+          HttpResponse.json({ entries: [], effectiveEntries: [] }),
+        ),
+        http.post('*/api/v1/swarmServices/web/sops', async ({ request }) => {
+          review(await request.json());
+          return HttpResponse.json({ names: ['APP_MODE', 'APP_MESSAGE'], materialRevision: 42 });
+        }),
+        http.patch('*/api/v1/swarmServices/web', async ({ request }) => {
+          patch(await request.json());
+          return HttpResponse.json(service);
+        }),
+      );
+    }
+    const resource = scope === 'SwarmService' ? service : deployment();
+    const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={resource} />, options);
+    await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
+    await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
+    const submit = screen.getByRole('button', { name: 'Add binding' });
+    expect(submit).toBeDisabled();
+    await user.click(await screen.findByRole('combobox', { name: 'Credential' }));
+    const key = await screen.findByRole('option', { name: /age-key/ });
+    expect(screen.queryByText('legacy-key')).toBeNull();
+    expect(screen.queryByText('scoped-key')).toBeNull();
+    expect(review).not.toHaveBeenCalled();
+    await user.click(key);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(review).toHaveBeenCalledExactlyOnceWith({ rowVersion: 4, credentialId: 'age' });
+    expect(screen.getByText('Verified · 2 keys')).toBeVisible();
+    expect(patch).not.toHaveBeenCalled();
+    await user.click(submit);
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledExactlyOnceWith({
+        rowVersion: 4,
+        spec: {
+          ...resource.spec,
+          configFiles: undefined,
+          sops: { ...file, credentialId: 'age', materialRevision: 42 },
+        },
+      }),
+    );
+    expect(patch.mock.calls[0][0].spec).not.toHaveProperty('configFiles');
+  },
+);
 
 it('disconnects without reading the SOPS tool or testing the file again', async () => {
   const unavailable = vi.fn(() => HttpResponse.error());
   server.use(http.get('*/api/v1/instance/tools/sops', unavailable));
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={deployment(true)} />, options);
+  const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={deployment(true)} />, options);
   await user.click(await screen.findByRole('button', { name: 'Open menu' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Remove binding' }));
   const dialog = await screen.findByRole('dialog', { name: 'Remove SOPS binding?' });
@@ -142,12 +195,12 @@ it('disconnects without reading the SOPS tool or testing the file again', async 
 
 it('closes a pending review when the Deployment revision changes', async () => {
   const resource = deployment(true);
-  const { user, rerender } = renderCitadel(<DeploymentBindingsTab resource={resource} />, options);
+  const { user, rerender } = renderCitadel(<UploadedEnvironmentBindingsTab resource={resource} />, options);
   await user.click(await screen.findByRole('button', { name: 'Open menu' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Test access' }));
   expect(await screen.findByText('Verified · 2 keys')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
-  rerender(<DeploymentBindingsTab resource={{ ...resource, rowVersion: 5 }} />);
+  rerender(<UploadedEnvironmentBindingsTab resource={{ ...resource, rowVersion: 5 }} />);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(review).toHaveBeenCalledOnce();
   expect(patch).not.toHaveBeenCalled();
@@ -157,7 +210,7 @@ it('keeps SOPS unavailable to shared accounts even when they can write ordinary 
   server.use(
     http.get('*/api/v1/profile', () => HttpResponse.json({ id: 'shared', authentication: { isSharedAccount: true } })),
   );
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={deployment(true)} />, options);
+  const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={deployment(true)} />, options);
   expect(await screen.findByText('Restricted file')).toBeVisible();
   await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
   expect(await screen.findByRole('menuitem', { name: /Variable/ })).toBeVisible();
@@ -169,7 +222,7 @@ it('keeps SOPS unavailable to shared accounts even when they can write ordinary 
 it('requires a new successful test when a credential rotates', async () => {
   const resource = deployment(true);
   resource.spec.sops!.materialRevision = 41;
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={resource} />, options);
+  const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={resource} />, options);
   await user.click(await screen.findByRole('button', { name: 'Open menu' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Test access' }));
   const save = await screen.findByRole('button', { name: 'Save changes' });
@@ -187,7 +240,7 @@ it('requires a new successful test when a credential rotates', async () => {
 
 it('offers the shared Tools setup instead of allowing an unverified key', async () => {
   server.use(http.get('*/api/v1/instance/tools/sops', () => HttpResponse.json({ ready: false, canManage: true })));
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={deployment()} />, options);
+  const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={deployment()} />, options);
   await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
   await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
   expect(await screen.findByRole('button', { name: 'Set up SOPS' })).toBeVisible();
@@ -202,7 +255,7 @@ it('rejects a stale test result and allows a fresh test before saving', async ()
       once: true,
     }),
   );
-  const { user } = renderCitadel(<DeploymentBindingsTab resource={deployment()} />, options);
+  const { user } = renderCitadel(<UploadedEnvironmentBindingsTab resource={deployment()} />, options);
   await user.click((await screen.findAllByRole('button', { name: 'Add Binding' }))[0]);
   await user.click(await screen.findByRole('menuitem', { name: 'Encrypted environment file (SOPS)' }));
   await user.click(await screen.findByRole('combobox', { name: 'Credential' }));

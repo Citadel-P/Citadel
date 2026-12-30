@@ -1,6 +1,12 @@
 import { renderHook } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { omitUnchangedConfigFiles, useWorkloadDraft } from './use-workload-draft';
+import {
+  normalizeWorkloadUpdate,
+  omitUnchangedConfigFiles,
+  previewWorkload,
+  useWorkloadDraft,
+  withoutSops,
+} from './use-workload-draft';
 
 it('keeps the original snapshot until the draft is discarded or saved', () => {
   const { result, rerender } = renderHook(
@@ -30,4 +36,15 @@ it('removes only reverted configuration files from a workload patch', () => {
   };
   expect(omitUnchangedConfigFiles(patch, [file])).toEqual({ name: 'proxy', spec: { replicas: 2 } });
   expect(omitUnchangedConfigFiles(patch, [{ ...file, target: '/app.json' }])).toEqual(patch);
+});
+
+it('keeps SOPS uploads out of drafts and previews and distinguishes removals from reverted uploads', () => {
+  const update = { spec: { sops: { path: 'prod.env', content: 'encrypted' }, environment: ['PORT=80'] } };
+  expect(withoutSops(update)).toEqual({ spec: { environment: ['PORT=80'] } });
+  expect(previewWorkload(update)).toEqual({
+    spec: { sops: { path: 'prod.env', status: 'Connect an age credential after saving' }, environment: ['PORT=80'] },
+  });
+  const remove = { spec: { sops: null } };
+  expect(normalizeWorkloadUpdate(remove, {})).toEqual({});
+  expect(normalizeWorkloadUpdate(remove, update)).toEqual(remove);
 });

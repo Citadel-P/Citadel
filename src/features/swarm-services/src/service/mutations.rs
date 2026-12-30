@@ -1,5 +1,5 @@
 use super::*;
-use citadel_primitives::AuthorizedResource;
+use citadel_primitives::{AuthorizedResource, PermissionPolicy};
 impl SwarmServiceService {
     pub async fn create(
         &self,
@@ -26,6 +26,8 @@ impl SwarmServiceService {
             input.spec.validate_duplicate()?;
         }
         input.spec.validate()?;
+        self.prepare_sops(actor_id, input.platform_id, &mut input.spec, None)
+            .await?;
         let created = self.store.create(actor_id, administrator, &input).await?;
         self.notifier.changed(created.id, "created");
         Ok(created)
@@ -36,12 +38,42 @@ impl SwarmServiceService {
         actor_id: ActorId,
         administrator: bool,
         id: Uuid,
+        input: UpdateSwarmService,
+    ) -> Result<AuthorizedResource<crate::SwarmService>, SwarmServiceError> {
+        let replace_sops = input.spec.sops.is_some();
+        self.update_with_sops(actor_id, administrator, id, input, replace_sops)
+            .await
+    }
+
+    pub async fn update_with_sops(
+        &self,
+        actor_id: ActorId,
+        administrator: bool,
+        id: Uuid,
         mut input: UpdateSwarmService,
+        replace_sops: bool,
     ) -> Result<AuthorizedResource<crate::SwarmService>, SwarmServiceError> {
         let current = self
             .store
             .get_authorized(actor_id, administrator, id)
             .await?;
+        if replace_sops
+            && !current
+                .effective_permission
+                .allows(crate::permissions::WriteSwarmServiceBindings::REQUIREMENT)
+        {
+            return Err(SwarmServiceError::Forbidden);
+        }
+        if input.row_version != current.row_version {
+            return Err(SwarmServiceError::Conflict(
+                "The Service changed. Reload and retry.".into(),
+            ));
+        }
+        // A writer without private binding access can still save ordinary settings.
+        // Only an explicit null from an authorized actor disconnects and removes the file.
+        if !replace_sops {
+            input.spec.sops.clone_from(&current.spec.sops);
+        }
         // Full specification updates never require reading back the saved credential.
         // Removing the webhook (null) clears it; an empty supplied secret is deliberate.
         if let Some(webhook) = &mut input.spec.webhook
@@ -69,6 +101,15 @@ impl SwarmServiceService {
             return Err(validation(
                 "Service scheduling mode cannot change after the first successful Apply.",
             ));
+        }
+        if replace_sops {
+            self.prepare_sops(
+                actor_id,
+                current.platform_id,
+                &mut input.spec,
+                current.spec.sops.as_ref(),
+            )
+            .await?;
         }
         let updated = self
             .store
@@ -138,69 +179,5 @@ impl SwarmServiceService {
             ServiceOperationKind::ForceUpdate,
             None,
         )
-    }
-
-    pub(super) async fn resolve_environment(
-        &self,
-        claim: &mut ServiceOperationClaim,
-    ) -> Result<
-        (
-            Vec<String>,
-            Vec<String>,
-            String,
-            citadel_primitives::environment::BindingEvidence,
-        ),
-        SwarmServiceError,
-    > {
-        let referenced = referenced_binding_names(&claim.spec.environment)?;
-        let links = citadel_primitives::config_file::links(&claim.spec.config_files)
-            .map_err(SwarmServiceError::Validation)?;
-        let resolved = self
-            .bindings
-            .resolve(claim.id, &referenced, &links, Some(claim.row_version))
-            .await?;
-        if !links.is_empty() {
-            let variables = resolved
-                .entries
-                .iter()
-                .filter(|e| !e.secret)
-                .map(|e| (e.name.to_ascii_lowercase(), e.value.as_str()))
-                .collect();
-            citadel_primitives::config_file::render(
-                claim.id,
-                &mut claim.spec.config_files,
-                &variables,
-            )
-            .map_err(SwarmServiceError::Validation)?;
-        }
-        let selected = resolved
-            .entries
-            .iter()
-            .filter(|entry| {
-                referenced
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(&entry.name))
-            })
-            .collect::<Vec<_>>();
-        let environment = citadel_primitives::environment::render(
-            &claim.spec.environment,
-            selected
-                .iter()
-                .map(|entry| (entry.name.as_str(), entry.value.as_str())),
-        )
-        .map_err(SwarmServiceError::Validation)?;
-        let redaction_values = selected
-            .iter()
-            .filter(|entry| entry.secret)
-            .map(|entry| entry.value.to_string())
-            .collect::<Vec<_>>();
-        let variables = selected.iter().filter(|entry| !entry.secret).count();
-        let secrets = selected.iter().filter(|entry| entry.secret).count();
-        let message = if variables == 0 && secrets == 0 {
-            "No Citadel variables or secrets were referenced by this Service.".to_owned()
-        } else {
-            format!("Injected {variables} Citadel variable(s) and {secrets} secret(s).")
-        };
-        Ok((environment, redaction_values, message, resolved.evidence))
     }
 }

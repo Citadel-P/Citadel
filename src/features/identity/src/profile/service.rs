@@ -328,6 +328,15 @@ impl ProfileService {
         let authorization = self.identity.authorization_snapshot(principal).await?;
         let is_oidc = record.oidc_provider_id.is_some();
         let is_shared_account = self.identity.is_shared_user(record.id);
+        let can_create_bindings = |resource_type| {
+            !is_shared_account
+                && (principal.is_administrator()
+                    || authorization.permits(
+                        resource_type,
+                        citadel_primitives::PermissionLevel::Write,
+                        Some(citadel_primitives::SpecificPermission::ResourceBindings),
+                    ))
+        };
         Ok(CurrentProfileDetails {
             id: record.id,
             display_name: record.display_name,
@@ -358,13 +367,8 @@ impl ProfileService {
             authorization: CurrentProfileAuthorizationDetails {
                 writable_resource_types: authorization.writable_resource_types(),
                 is_administrator: principal.is_administrator(),
-                can_create_deployment_bindings: !is_shared_account
-                    && (principal.is_administrator()
-                        || authorization.permits(
-                            ResourceType::Deployment,
-                            citadel_primitives::PermissionLevel::Write,
-                            Some(citadel_primitives::SpecificPermission::ResourceBindings),
-                        )),
+                can_create_deployment_bindings: can_create_bindings(ResourceType::Deployment),
+                can_create_swarm_service_bindings: can_create_bindings(ResourceType::SwarmService),
                 can_create_host_stack: !is_shared_account
                     && (principal.is_administrator() || authorization.can_create_host_stack()),
                 alert_rules: combined_capabilities(
