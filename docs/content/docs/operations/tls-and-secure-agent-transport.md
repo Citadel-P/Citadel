@@ -116,7 +116,7 @@ flowchart LR
     Proxy -->|HTTP/2| GRPC[Core Edge · 8001]
 ```
 
-To verify whether the public connection negotiated a [hybrid key exchange](#hybrid-tls-key-exchange),
+To verify whether the public connection negotiated a [hybrid key exchange](#check-hybrid-tls-at-the-proxy),
 check the proxy. Core sees only the upstream connection. [Direct Agents](#secure-a-regular-agent) use a separate
 connection initiated by Core.
 
@@ -572,9 +572,10 @@ This combines classical and post-quantum key exchange. A peer can still
 negotiate a classical group such as `X25519`. The TLS preference itself
 requires no additional setting, certificate change or Agent re-enrollment.
 
-This preference also applies to outbound HTTPS clients that use the process
-default. It leaves HTTP connections, PostgreSQL transport, certificate
-verification and Agent signatures unchanged.
+Outbound HTTPS clients that use the process default share this preference.
+Core's SQLx client also prefers hybrid key exchange when
+[PostgreSQL TLS is enabled](/reference/environment-variables#verify-an-external-postgresql-server).
+This preference does not enable TLS, change certificate verification or affect Agent signatures.
 
 Check **Instance → Config → Control plane security → Technical details** for
 the current API connection and **Platform → Security** for an authenticated
@@ -586,6 +587,43 @@ A terminating proxy negotiates each hop independently. Check the proxy for
 the public connection. Default signed Direct requests do not report the
 negotiated group. For an active connection-bound Direct session, **Agent
 Setup** shows the negotiated group. This mode requires `X25519MLKEM768`.
+
+### Check hybrid TLS at the proxy
+
+The first TLS endpoint, including a CDN, can read the request. Each new TLS
+connection has its own certificate and key exchange. In `ReverseProxy` mode
+the examples use cleartext HTTP and h2c to Core. Restrict those listeners to
+loopback or an isolated proxy network. Across an untrusted network, use
+[Direct Core TLS](#direct-core-tls) with TCP passthrough. If the proxy must
+terminate TLS and open a new TLS connection to Core, verify Core's certificate
+chain and hostname, preserve HTTP/2 for Edge gRPC and omit forwarded headers
+on the Direct listener. [Connection-bound Direct sessions](#connection-bound-direct-sessions)
+require passthrough if you place a proxy in front of the Agent.
+
+Enable TLS 1.3 and keep a classical fallback for clients that need it.
+Check the TLS library in the running proxy image, which can differ from the host.
+
+| Proxy | Recommended settings |
+| --- | --- |
+| [Nginx](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve) | With OpenSSL 3.5 or later, keep `ssl_ecdh_curve auto` unless you need a custom list. If you restrict groups, include `X25519MLKEM768:X25519:prime256v1`. Validate with `nginx -t` before reloading. Log `$ssl_curve` to see the negotiated group. |
+| [Caddy](https://caddyserver.com/docs/caddyfile/directives/tls) | Use a current build and keep the default curves. Check for a custom `curves` list that excludes `x25519mlkem768`. |
+| [Traefik](https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-options/) | Leave `curvePreferences` unset on current builds to use Go's defaults. If you restrict the list, include `X25519MLKEM768` alongside your classical groups. |
+
+Test each public hostname, including a separate Edge hostname, with an
+[OpenSSL 3.5+ client](https://docs.openssl.org/3.5/man1/openssl-s_client/).
+For a private CA, add `-CAfile /path/to/ca.pem`.
+
+```bash
+host=citadel.example.com
+openssl s_client -connect "$host:443" -servername "$host" \
+  -verify_hostname "$host" -verify_return_error -tls1_3 \
+  -groups X25519MLKEM768 -alpn h2 -brief </dev/null
+```
+
+A successful verified handshake with only that group offered confirms hybrid
+support for this probe. Repeat without `-groups X25519MLKEM768` to see the
+normal selection for this client. Check the proxy logs for actual browser or
+Agent sessions. TLS 1.3 alone does not establish which group was selected.
 
 ## Certificate renewal
 

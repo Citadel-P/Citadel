@@ -152,6 +152,9 @@ Always include both Compose files in later update commands.
 
 ## 4. Check the connection
 
+[Check hybrid TLS at the proxy](/operations/tls-and-secure-agent-transport#check-hybrid-tls-at-the-proxy)
+to verify the public key exchange. Core sees only the private upstream connection.
+
 1. Open `https://citadel.example.com` and confirm the browser accepts its certificate.
 2. Sign in and open a container's **Logs** or **Stats** to check live updates.
 3. If using Edge Agents, create or open an Edge Platform and use its generated

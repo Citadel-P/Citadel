@@ -154,6 +154,24 @@ certificate chain and the server name. Core's browser HTTPS settings are
 independent of PostgreSQL.
 See [PostgreSQL certificate verification](https://www.postgresql.org/docs/19/libpq-ssl.html).
 
+#### Hybrid key exchange for PostgreSQL
+
+When TLS is enabled, Core's SQLx client prefers `X25519MLKEM768` on TLS 1.3
+and accepts classical groups for compatibility. PostgreSQL 19 defaults to
+classical groups. On a server with a compatible TLS library, such as OpenSSL
+3.5, you can include the hybrid group in
+[PostgreSQL's ssl_groups](https://www.postgresql.org/docs/19/runtime-config-connection.html#GUC-SSL-GROUPS)
+while retaining the default groups.
+
+```ini
+ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
+```
+
+Keep `sslmode=verify-full`. Check the database endpoint and any pooler
+separately. A TLS version or cipher in `pg_stat_ssl` does not identify the
+negotiated group. Test backups and recovery too. The PostgreSQL tools use
+libpq and negotiate independently of SQLx.
+
 ## Jobs and diagnostics
 
 | Setting | Default | Purpose |

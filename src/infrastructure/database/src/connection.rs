@@ -23,10 +23,8 @@ pub fn connection_options(database_url: &str) -> Result<PgConnectOptions, sqlx::
     }
     // SQLx's verify-ca verifier needs a process default even before Core
     // starts its HTTP listener (including standalone migrations and restores).
-    if matches!(options.get_ssl_mode(), PgSslMode::VerifyCa)
-        && rustls::crypto::CryptoProvider::get_default().is_none()
-    {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+    if matches!(options.get_ssl_mode(), PgSslMode::VerifyCa) {
+        citadel_tls::ensure_provider().map_err(sqlx::Error::config)?;
     }
     Ok(options)
 }
@@ -150,7 +148,11 @@ mod tests {
             mode("?sslmode=verify-ca&sslrootcert=/ca"),
             PgSslMode::VerifyCa
         ));
-        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        let provider = rustls::crypto::CryptoProvider::get_default().unwrap();
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
         let ipv6 = connection_options("postgres://u:p@[::1]/db?sslmode=verify-full").unwrap();
         assert_eq!(ipv6.get_host(), "::1");
     }

@@ -200,6 +200,9 @@ Open `https://citadel.example.com`, sign in, and check a container's **Logs** or
 **Stats**. For an Edge Platform, use its generated Agent command with
 `CITADEL_CORE_URL=https://citadel.example.com` and confirm it comes online.
 
+[Check hybrid TLS at the proxy](/operations/tls-and-secure-agent-transport#check-hybrid-tls-at-the-proxy)
+to verify the public key exchange. Core sees only the private upstream connection.
+
 For upstream errors, check Core health and `/var/log/nginx/error.log`. If only
 Edge enrollment fails, check the service route and HTTP/2 support.
 
