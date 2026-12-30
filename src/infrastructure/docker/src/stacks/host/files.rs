@@ -272,6 +272,15 @@ impl Project {
         })
     }
     pub fn entry(&self, path: &str, role: &str, required: bool) -> Result<HostFile, StackError> {
+        self.bounded_entry(path, role, required, usize::MAX)
+    }
+    pub(super) fn bounded_entry(
+        &self,
+        path: &str,
+        role: &str,
+        required: bool,
+        remaining: usize,
+    ) -> Result<HostFile, StackError> {
         let mut file = HostFile {
             path: path.into(),
             role: role.into(),
@@ -293,42 +302,69 @@ impl Project {
         if !meta.is_file() || meta.nlink() != 1 {
             return Err(denied());
         }
-        if matches!(role, "bind" | "secrets" | "configs") {
+        file.writable = self.writable
+            && meta.len() <= 2 * 1024 * 1024
+            && matches!(
+                role,
+                "compose" | "project" | "env_file" | "configs" | "editor"
+            )
+            && meta.mode() & 0o7200 == 0o200
+            && meta.uid() == rustix::process::geteuid().as_raw()
+            && meta.gid() == rustix::process::getegid().as_raw();
+        if matches!(role, "bind" | "secrets" | "configs") || meta.len() > remaining as u64 {
             file.revision = "present".into();
             return Ok(file);
         }
         let (content, revision) = read(&handle)?;
-        file.writable = self.writable
-            && matches!(role, "compose" | "project" | "env_file")
-            && meta.mode() & 0o7200 == 0o200
-            && meta.uid() == rustix::process::geteuid().as_raw()
-            && meta.gid() == rustix::process::getegid().as_raw();
         file.content = Some(content);
         file.revision = revision;
         Ok(file)
     }
-    pub fn replace(&self, edit: &HostEdit) -> Result<(), StackError> {
-        use rustix::fs::{AtFlags, RenameFlags, renameat_with, unlinkat};
-        let (parent, name) = edit
-            .path
-            .rsplit_once('/')
-            .unwrap_or(("", edit.path.as_str()));
+    fn write_parent<'a>(&self, path: &'a str) -> Result<(File, &'a str), StackError> {
+        if !self.writable || !valid_selector(path) {
+            return Err(denied());
+        }
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let dir = if parent.is_empty() {
             self.dir.try_clone()
         } else {
             beneath(&self.dir, parent, OFlags::DIRECTORY | OFlags::RDONLY)
         }
-        .map_err(|_| denied())?;
-        let original = beneath(&dir, name, OFlags::PATH).map_err(|_| stale())?;
-        let meta = original.metadata().map_err(|_| denied())?;
-        if !self.writable
-            || meta.mode() & 0o7200 != 0o200
-            || meta.uid() != rustix::process::geteuid().as_raw()
-            || meta.gid() != rustix::process::getegid().as_raw()
-            || read(&original)?.1 != edit.revision
-        {
-            return Err(stale());
+        .map_err(|_| {
+            StackError::Validation("Choose an existing directory inside this Host project.".into())
+        })?;
+        if !writable(&dir) {
+            return Err(denied());
         }
+        Ok((dir, name))
+    }
+    pub(super) fn check_new(&self, path: &str) -> Result<(), StackError> {
+        let (dir, name) = self.write_parent(path)?;
+        match beneath(&dir, name, OFlags::PATH) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(stale()),
+        }
+    }
+    pub fn replace(&self, edit: &HostEdit) -> Result<(), StackError> {
+        use rustix::fs::{AtFlags, RenameFlags, renameat_with, unlinkat};
+        let (dir, name) = self.write_parent(&edit.path)?;
+        if edit.kind.is_some() != edit.revision.is_empty() {
+            return Err(denied());
+        }
+        let original = if edit.kind.is_some() {
+            None
+        } else {
+            let handle = beneath(&dir, name, OFlags::PATH).map_err(|_| stale())?;
+            let meta = handle.metadata().map_err(|_| denied())?;
+            if meta.mode() & 0o7200 != 0o200
+                || meta.uid() != rustix::process::geteuid().as_raw()
+                || meta.gid() != rustix::process::getegid().as_raw()
+                || read(&handle)?.1 != edit.revision
+            {
+                return Err(stale());
+            }
+            Some(meta)
+        };
         let slot = format!(".citadel-{}", uuid::Uuid::now_v7());
         let mut temp = File::from(
             rustix::fs::openat(
@@ -342,13 +378,24 @@ impl Project {
         let mut stage = || -> Result<(), StackError> {
             temp.write_all(edit.content.as_bytes())
                 .map_err(|_| denied())?;
-            rustix::fs::fchmod(&temp, Mode::from_bits_truncate(meta.mode() & 0o777))
-                .map_err(|_| denied())?;
-            let new = temp.metadata().map_err(|_| denied())?;
-            if (new.uid(), new.gid(), new.mode()) != (meta.uid(), meta.gid(), meta.mode()) {
-                return Err(denied());
+            if let Some(meta) = &original {
+                rustix::fs::fchmod(&temp, Mode::from_bits_truncate(meta.mode() & 0o777))
+                    .map_err(|_| denied())?;
+                let new = temp.metadata().map_err(|_| denied())?;
+                if (new.uid(), new.gid(), new.mode()) != (meta.uid(), meta.gid(), meta.mode()) {
+                    return Err(denied());
+                }
             }
             temp.sync_all().map_err(|_| denied())?;
+            if identity(&open_confined(&dir, &slot, OFlags::PATH).map_err(|_| stale())?)?
+                != identity(&temp)?
+            {
+                return Err(stale());
+            }
+            if original.is_none() {
+                return renameat_with(&dir, slot.as_str(), &dir, name, RenameFlags::NOREPLACE)
+                    .map_err(|_| stale());
+            }
             if read(&beneath(&dir, name, OFlags::PATH).map_err(|_| stale())?)?.1 != edit.revision {
                 return Err(stale());
             }
@@ -356,8 +403,15 @@ impl Project {
                 .map_err(|_| denied())
         };
         if let Err(e) = stage() {
-            let _ = unlinkat(&dir, slot.as_str(), AtFlags::empty());
+            if open_confined(&dir, &slot, OFlags::PATH)
+                .is_ok_and(|f| identity(&f).ok() == identity(&temp).ok())
+            {
+                let _ = unlinkat(&dir, slot.as_str(), AtFlags::empty());
+            }
             return Err(e);
+        }
+        if original.is_none() {
+            return dir.sync_all().map_err(|_| stale());
         }
         // The displaced file is recoverable even if a concurrent rename won the race.
         let displaced = open_confined(&dir, &slot, OFlags::PATH)

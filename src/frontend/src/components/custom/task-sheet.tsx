@@ -669,6 +669,24 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
       title="Configuration changes"
     />
   ),
+  InstanceToolChanged: (info, activity) => (
+    <div className="space-y-1 text-sm">
+      <p className="font-medium">
+        {info.action} {info.tool}
+      </p>
+      {activity.status === 'Success' ? (
+        <p className="text-muted-foreground">
+          {info.previousVersion ?? '—'} → {info.version ?? '—'}
+        </p>
+      ) : (
+        <>
+          {info.previousVersion && <p>Previous version · {info.previousVersion}</p>}
+          {info.version && <p>Requested version · {info.version}</p>}
+        </>
+      )}
+      <p>{info.outcome}</p>
+    </div>
+  ),
   InstanceRestarted: (info) => <InstanceRestartDetails info={info} />,
   UpdateChecksChanged: (info) => (
     <MonacoDiff
@@ -865,6 +883,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     const counts = typeof files?.saved === 'number' && (
       <div className="flex flex-col gap-4 text-sm text-muted-foreground">
         <KeyValueBlock label="Host files saved" value={String(files.saved)} />
+        {files.linkFailed && <KeyValueBlock label="New files" value="Saved on the host but not linked to this Stack" />}
         {files.settingsFailed && <KeyValueBlock label="Stack settings" value="Not saved" />}
         {files.unsaved > 0 && <KeyValueBlock label="Unsaved" value={String(files.unsaved)} />}
         {files.uncertain > 0 && <KeyValueBlock label="Unconfirmed" value={String(files.uncertain)} />}
@@ -880,7 +899,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
       <p className="text-sm text-muted-foreground">Attachments were updated without changing their text.</p>
     );
     if (files?.hasDiff || release?.hasFileChanges) {
-      const partial = files?.unsaved > 0 || files?.uncertain > 0 || files?.settingsFailed;
+      const partial = files?.unsaved > 0 || files?.uncertain > 0 || files?.settingsFailed || files?.linkFailed;
       return (
         <div className="flex min-w-0 flex-col gap-4">
           {partial && counts}

@@ -144,12 +144,14 @@ RETURNING *, 0::integer AS usage_count
 
     fn is_secret_provider(&self, credential: Uuid) -> BoxFuture<'_, Result<bool, TagError>> {
         Box::pin(async move {
-            sqlx::query_scalar("SELECT usage='SecretProvider' FROM credentials WHERE id=$1")
-                .bind(credential)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(storage)?
-                .ok_or(TagError::NotFound)
+            sqlx::query_scalar(
+                "SELECT usage IN ('SecretProvider','Sops') FROM credentials WHERE id=$1",
+            )
+            .bind(credential)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?
+            .ok_or(TagError::NotFound)
         })
     }
 

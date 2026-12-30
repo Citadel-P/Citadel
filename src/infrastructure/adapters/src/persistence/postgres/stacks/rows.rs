@@ -42,6 +42,12 @@ pub(super) fn map_stack(
     Ok(AuthorizedResource {
         resource: citadel_stacks::Stack {
             last_applied_git_commit: row.try_get("lastappliedgitcommitsha").map_err(storage)?,
+            git_drift_spec: row
+                .try_get::<Option<Value>, _>("git_drift_spec")
+                .map_err(storage)?
+                .map(StackSpec::from_storage_value)
+                .transpose()?
+                .map(Box::new),
             files_pending,
             binding_status: binding_status.clone(),
             has_applied: row.try_get("has_applied").map_err(storage)?,
@@ -51,6 +57,7 @@ pub(super) fn map_stack(
                 )
                 .map_err(storage)?
                 .map(|value| value.0),
+            needs_sops_credential: row.try_get("needs_sops_credential").map_err(storage)?,
             has_pending_desired_changes: binding_status.is_some()
                 || files_pending
                 || project_changed

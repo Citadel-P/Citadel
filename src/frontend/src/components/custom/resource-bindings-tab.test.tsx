@@ -377,6 +377,7 @@ it('offers only usable connections and submits a KV reference without probing it
           { id: 'dop', name: 'payments', method: 'Doppler', canUse: true, project: 'finance', config: 'dev' },
           { id: 'kv2', name: 'restricted', method: 'VaultKvV2', canUse: false },
           { id: 'git', name: 'repository', method: 'Token', canUse: true },
+          { id: 'sops', name: 'stack-key', usage: 'Sops', method: 'SopsAge', canUse: true },
         ],
         capabilities: { canWrite: false },
       }),
@@ -401,7 +402,7 @@ it('offers only usable connections and submits a KV reference without probing it
     const option = await screen.findByRole('option', { name });
     expect(option.querySelector('svg[aria-hidden].size-4, img[aria-hidden].size-4')).toBeVisible();
   }
-  expect(screen.queryByText(/restricted|repository|Connect secret provider/)).toBeNull();
+  expect(screen.queryByText(/restricted|repository|stack-key|Connect secret provider/)).toBeNull();
   await user.click(await screen.findByText('Infisical · payments'));
   expect(screen.getByPlaceholderText('/')).toHaveValue('/');
   expect(screen.getByText('finance · prod')).toBeVisible();

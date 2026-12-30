@@ -419,6 +419,55 @@ async fn create_webhook_stack(
 
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn sops_reviews_are_bounded_without_blocking_deployments() {
+    let (pool, repository, runtime, service, actor, git) = webhook_worker_fixture().await;
+    let stack = create_webhook_stack(&pool, &repository, actor, git, "Docker").await;
+    let reader = Arc::new(super::updates::GitSource::default());
+    let editor = service.clone().with_source_materializer(reader.clone());
+    let spec = serde_json::from_value::<citadel_stacks::StackSpec>(json!({
+        "$type": "Git", "gitRepoId": git, "branch": "main", "commitSha": "c".repeat(40),
+        "composePaths": ["compose.yml"],
+        "sops": {"credentialId": Uuid::now_v7(), "files": [{"path": ".env"}]}
+    }))
+    .unwrap();
+    // Pause discovery and Test access at the same point, before any key opens.
+    let mut reviews = Vec::new();
+    for test in [false, true, false, true, false] {
+        reader.pause_after_selection.store(true, Ordering::SeqCst);
+        let mut review = Box::pin(editor.review_sops(
+            (actor, true),
+            stack.platform_id.unwrap(),
+            None,
+            spec.clone(),
+            test,
+            test.then_some("inputs"),
+        ));
+        assert!(futures_util::poll!(&mut review).is_pending());
+        reviews.push(review);
+    }
+    assert_eq!(reader.materialized.lock().unwrap().len(), 4);
+    let mut events = service
+        .apply(
+            actor,
+            true,
+            citadel_stacks::ApplyStack {
+                id: stack.id,
+                recreate: None,
+            },
+        )
+        .await
+        .unwrap();
+    while events.recv().await.is_some() {}
+    assert_eq!(runtime.apply_calls.lock().unwrap().len(), 1);
+
+    // Dropping a cancelled editor request frees the next queued review.
+    drop(reviews.remove(0));
+    assert!(futures_util::poll!(reviews.last_mut().unwrap()).is_pending());
+    assert_eq!(reader.materialized.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn editing_after_a_failed_git_rollout_never_promotes_the_failed_commit() {
     let (pool, repository, _, service, actor, git) = webhook_worker_fixture().await;
     let branch = Arc::new(super::updates::GitSource::default());

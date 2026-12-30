@@ -11,7 +11,7 @@ import { Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { StateIndicator } from '@/components/custom/state-indicator';
-import { methodIcons, methodLabels, usageLabel, usageOptions } from './methods';
+import { methodIcons, methodLabels, usageLabel, usageOption } from './methods';
 
 const columns = (
   actions: Record<string, DropdownActionComponent<AuthorizedCredentialView>>,
@@ -39,7 +39,7 @@ const columns = (
     accessorFn: (item) => usageLabel(item.usage),
     header: ({ column }) => <SortableCell cellName="Resource type" column={column} />,
     cell: ({ row, getValue }) => {
-      const Icon = usageOptions.find(({ value }) => value === row.original.usage)?.icon;
+      const Icon = usageOption(row.original.usage)?.icon;
       return (
         <span className="inline-flex items-center gap-2">
           {Icon && <Icon aria-hidden className="size-4 text-muted-foreground" />}
@@ -69,7 +69,7 @@ const columns = (
       <span className="font-mono text-xs">
         {[row.original.destination, row.original.project, row.original.environment, row.original.config]
           .filter(Boolean)
-          .join(' · ')}
+          .join(' · ') || '—'}
         {row.original.mountPath && ' · ' + row.original.mountPath}
       </span>
     ),

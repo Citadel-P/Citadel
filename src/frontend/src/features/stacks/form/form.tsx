@@ -12,19 +12,22 @@ import {
   validateDiscoveredPathList,
   validateGitDiscoveredPathItem,
   GitBranchField,
+  useStackGitRevision,
   GitPathDiscovery,
 } from './git-source-fields';
-import { useAtomValue } from 'jotai';
-import { dirtyHostStack } from './host-state';
 import { HostDraftPreview } from './host-editor';
-import { hostFromPath, type HostReview, useHostSelection } from './host-selection';
+import { hostFromPath, savedStackSpec } from '@/lib/compose-files';
+import { type HostReview, useHostSelection } from './host-selection';
+import { canRevealStackFiles, useStackFileAccess } from './hooks/useStackFileAccess';
+import { sopsDraft, useSopsReview } from './hooks/useSopsReview';
+import { SopsPanel } from './sops';
 import { deploymentFields } from './deployment-fields';
 import { getDeployedStackCommit } from '../update-status';
 import { StackBuildImageBindingsField, validateStackBuildImageBindings } from './build-image-bindings';
 import { resourceDetails } from '@/components/custom/resource-details';
 import { sameWorkloadFiles, useWorkloadDraft } from '@/lib/use-workload-draft';
 import { fileForSave } from '@/lib/file-bindings';
-import { StackFiles } from '@/components/custom/workload-files';
+import { StackFiles, FileDraftNotice } from '@/components/custom/workload-files';
 import type { StackFileView } from '@/api/generated/api.types';
 import standaloneStarter from './standalone-starter.yaml?raw';
 import swarmStarter from './swarm-starter.yaml?raw';
@@ -42,7 +45,6 @@ import {
   StackUpdateBehavior,
   StackSource,
   StackDriftMode,
-  GitRepositoryRefView,
   GitComposeProjectCandidate,
   AuthorizedProject,
   LicenseCapability,
@@ -125,11 +127,11 @@ const stack_source = {
 // stay in the editor until the private save request.
 export type StackInput = (Omit<CreateStackInput, 'newHostFiles'> | PatchStackInput) & {
   files?: StackFileView[];
+  hostDraftId?: string;
   rowVersion?: number | null;
 };
 
 const EMPTY_STACK_CONFIG = {} as StackConfigView;
-const EMPTY_GIT_REFS: GitRepositoryRefView[] = [];
 const EMPTY_COMPOSE_PROJECTS: GitComposeProjectCandidate[] = [];
 const EMPTY_RESOURCE_BINDING_LOOKUP: { name: string }[] = [];
 const EMPTY_BUILD_PROJECTS: AuthorizedProject[] = [];
@@ -306,24 +308,25 @@ export const StackForm = ({
   const canWriteFiles = !readOnly && !duplicateFrom && !isComposeImport;
   const canWriteEnv = canWriteFiles && (!id || !!stackView?.capabilities?.canWriteFiles);
   const canReadEnv = !id || !!stackView?.capabilities?.canViewResourceBindings;
-  const canReveal = canReadEnv && !!stackView?.capabilities?.canRevealPrivateEnvFiles;
+  const canReveal = canRevealStackFiles(stackView);
   const fileScope = JSON.stringify([formDraftKey, scopedDraftKey, canWriteFiles, canReadEnv, canWriteEnv, canReveal]);
   const {
     files: draftFiles,
+    host: hostDraft,
+    editHost,
     edit: editFiles,
     clear: clearFiles,
     status: fileDraftStatus,
     draftStorage,
     scopeChanged,
     accessGeneration,
-  } = useFileDraft(scopedDraftKey, fileScope, update.files);
+  } = useFileDraft(scopedDraftKey, fileScope, update.files, update.hostDraftId);
   if (scopeChanged) {
     setUpdate({});
     setFileEpoch((n) => n + 1);
   }
   // Keep the configuration and its attachments together while the next file set loads.
-  const dirtyEditor = useAtomValue(dirtyHostStack);
-  const dirty = Object.keys(update).length > 0 || (!!id && dirtyEditor === id);
+  const dirty = Object.keys(update).length > 0;
   const { original: baseline, stale } = useWorkloadDraft(
     id ? fileScope : undefined,
     { rowVersion: latest.rowVersion, config: latest, attachments: attachedFiles?.data },
@@ -347,14 +350,6 @@ export const StackForm = ({
     fileVersion !== version ||
     (!!id && dirty && (stale || fileSetId !== latestSetId || (stackView?.rowVersion ?? 0) > version));
   const incomplete = files.filter((file) => !file.revision && file.content == null);
-  const changeFiles = useCallback(
-    (set: FieldChange<StackInput>) => (next: StackFileView[]) => {
-      // Compare before masking. Different private edits can have the same browser draft.
-      const changed = !sameWorkloadFiles(next, savedFiles);
-      set({ files: editFiles(changed ? next : undefined), ...(id && { rowVersion: fileVersion }) });
-    },
-    [editFiles, fileVersion, id, savedFiles],
-  );
   const fileProps = useMemo(
     () => ({
       stackId: id,
@@ -380,10 +375,11 @@ export const StackForm = ({
     ],
   );
   const formOriginal = useMemo(() => {
-    // Registry observations belong to the update notice, never to the editable configuration.
+    // Registry and host observations must not invalidate an unsaved draft.
     const { stackUpdateState: _updates, ...settings } = normalizeDisabledWebhook(original);
     return {
       ...settings,
+      ...(settings.spec?.$type === 'Host' && { spec: savedStackSpec(settings.spec), filesPending: undefined }),
       ...(importedPlatformId && { platformId: importedPlatformId }),
       ...(savedFiles.length && { files: savedFiles.map(draftFile) }),
     };
@@ -424,16 +420,18 @@ export const StackForm = ({
   const currentPlatformType =
     stackPlatforms.find((platform) => platform.id === currentPlatformId)?.type ?? lockedPlatformType;
   const isSwarmStack = currentPlatformType === PlatformType.DockerSwarm;
-  const { data: profile } = useRead('getCurrentProfile', undefined, { enabled: mode === 'add' || isHost });
-  const admin = profile?.data?.authorization?.isAdministrator === true;
-  const personalAccount = profile?.data?.authentication?.isSharedAccount === false;
-  const { data: linkedPlatform } = useRead(
-    'getPlatfom',
-    { id: currentPlatformId ?? '' },
-    {
-      enabled: !!id && isHost && !!currentPlatformId && personalAccount && !admin && canWriteEnv && canReveal,
-    },
-  );
+  const {
+    admin,
+    personalAccount,
+    canCreateHost,
+    hostWrite,
+    canManageSops: fileAccess,
+  } = useStackFileAccess({
+    platformId: currentPlatformId,
+    isHost,
+    existing: !!id,
+    writable: id ? canWriteFiles && canReveal : !readOnly,
+  });
   const hostPlatforms = useMemo(
     () => selectablePlatforms.filter((platform) => canSelectHostPlatform(platform, admin)),
     [admin, selectablePlatforms],
@@ -443,9 +441,7 @@ export const StackForm = ({
     : admin || hostPlatforms.length > 0;
   // Only an administrator may retarget an existing link. File edits use
   // the platform grant and the linked Stack's own file permissions.
-  const hostAllowed =
-    !isSwarmStack &&
-    (id ? personalAccount && admin : !!profile?.data?.authorization?.canCreateHostStack && hasHostPlatform);
+  const hostAllowed = !isSwarmStack && (id ? personalAccount && admin : canCreateHost && hasHostPlatform);
   // Keep the suggested display name separate from the Compose project override.
   // The fresh preview can update the suggestion until the operator edits it.
   const suggestedHostName = useRef<string>(undefined);
@@ -474,12 +470,36 @@ export const StackForm = ({
       },
     });
   }, [hostReview, hostAllowed, personalAccount, hostPlatforms]);
-  const hostWrite =
-    personalAccount && (admin || (!!id && !!linkedPlatform?.data?.capabilities?.canManageHostStackFiles));
   const savedHost = original.spec?.$type === 'Host' ? original.spec.host : undefined;
-  const selectedHost: HostSelection =
-    (update.spec?.$type === 'Host' && update.spec.host) || savedHost || hostFromPath('');
+  const { sourceEdited, mappingChanged, aliases } = useMemo(
+    () => sopsDraft(original.spec, update.spec),
+    [original.spec, update.spec],
+  );
+  const pendingProtection = !!id && mappingChanged;
+  const pendingHostProtection = isHost && pendingProtection;
+  const selectedHost = useMemo<HostSelection>(() => {
+    const draft = (update.spec?.$type === 'Host' && update.spec.host) || savedHost || hostFromPath('');
+    return {
+      ...draft,
+      target: savedHost?.target || draft.target,
+      sopsFiles: aliases,
+    };
+  }, [update.spec, savedHost, aliases]);
+  const hostAccess = id ? hostWrite && canWriteEnv && canReveal : hostAllowed;
+  const hadHostAccess = useRef(false);
+  useEffect(() => {
+    if (hadHostAccess.current && !hostAccess && hostDraft && scopedDraftKey) {
+      draftStorage?.removeItem(scopedDraftKey);
+      clearFiles();
+      setUpdate(({ hostDraftId: _id, ...settings }) => settings);
+    }
+    hadHostAccess.current = hostAccess;
+  }, [hostAccess, hostDraft, scopedDraftKey, draftStorage, clearFiles]);
+  const hostDraftMissing = !!update.hostDraftId && fileDraftStatus === 'missing';
   const host = useHostSelection({
+    draft: hostAccess ? hostDraft : undefined,
+    editHost,
+    restoring: !!update.hostDraftId && fileDraftStatus === 'restoring',
     stackId: id,
     admin,
     platformId: isHost ? (currentPlatformId ?? undefined) : undefined,
@@ -487,6 +507,8 @@ export const StackForm = ({
     host: selectedHost,
     review: navigationType === 'PUSH' ? hostReview : undefined,
     saved: savedHost,
+    protectedFiles: original.spec?.sops?.files,
+    pendingProtection: pendingHostProtection,
     project: importProject || update.spec?.projectName || original.spec?.projectName,
     selectable: !!isHost && !!hostAllowed && !disabled,
     writable: hostWrite && canWriteEnv && canReveal && !disabled && !conflict,
@@ -522,8 +544,23 @@ export const StackForm = ({
             projectName: host.project,
             revision: host.revision ?? '',
           }
-        : spec,
-    [host.project, host.revision, host.newSelection, isHost, selectedHost],
+        : isHost && savedHost && spec.$type === 'Host' && (pendingHostProtection || spec.sops)
+          ? {
+              ...spec,
+              host: selectedHost,
+              revision: pendingHostProtection ? (host.snapshot?.revision ?? '') : spec.revision,
+            }
+          : spec,
+    [
+      host.project,
+      host.revision,
+      host.newSelection,
+      host.snapshot?.revision,
+      isHost,
+      savedHost,
+      selectedHost,
+      pendingHostProtection,
+    ],
   );
   const composeEdited = useRef(false);
   const starter = isSwarmStack ? swarmStarter : standaloneStarter;
@@ -556,34 +593,27 @@ export const StackForm = ({
       ).map((binding) => binding.serviceName),
     [formOriginal.spec, formUpdate.spec],
   );
-  const currentGitRepoId = (update as any)?.spec?.gitRepoId ?? (original.spec as any)?.gitRepoId ?? null;
-  const currentGitBranch = (update as any)?.spec?.branch ?? (original.spec as any)?.branch ?? null;
+  const savedGit = original.spec?.$type === 'Git' ? original.spec : undefined;
+  const currentGitRepoId = update.spec?.gitRepoId ?? savedGit?.gitRepoId;
+  const currentGitBranch = update.spec?.branch ?? savedGit?.branch;
   // An explicit null clears the saved rollback pin.
-  const currentPinnedCommit =
-    update.spec && 'commitSha' in update.spec
-      ? update.spec.commitSha
-      : original.spec?.$type === 'Git'
-        ? original.spec.commitSha
-        : null;
+  const currentPinnedCommit = update.spec && 'commitSha' in update.spec ? update.spec.commitSha : savedGit?.commitSha;
   const { data: gitRepositoryData, isFetching: isGitRepositoryLoading } = useRead(
     'getGitRepository',
     { id: currentGitRepoId ?? '' },
     { enabled: currentStackSource === StackSource.Git && !!currentGitRepoId },
   );
   const currentGitRepository = gitRepositoryData?.data;
-  const { data: gitRefsData } = useRead(
-    'getGitRepositoryRefs',
-    { id: currentGitRepoId ?? '' },
-    { enabled: currentStackSource === StackSource.Git && !!currentGitRepoId },
+  const { refs: gitRefs, commit: synchronizedCommit } = useStackGitRevision(
+    currentGitRepoId,
+    currentGitBranch,
+    currentPinnedCommit,
+    currentStackSource === StackSource.Git,
   );
-  const gitRefs = gitRefsData?.data.refs ?? EMPTY_GIT_REFS;
-  const selectedBranchRef = gitRefs.find((ref) => ref.branch === currentGitBranch);
   const deployedCommit =
     currentGitRepository && stackView?.source?.gitRepositoryId === currentGitRepository.id
       ? getDeployedStackCommit(stackView)
       : undefined;
-  const selectedCommit = currentPinnedCommit || selectedBranchRef?.resolvedCommitSha;
-  const synchronizedCommit = validateCommitSha(selectedCommit) ? undefined : selectedCommit;
   const [composePathsEditor, setComposePathsEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const [envPathsEditor, setEnvPathsEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const canDiscoverGitPaths = currentStackSource === StackSource.Git && !!currentGitRepoId && !!currentGitBranch;
@@ -694,6 +724,38 @@ export const StackForm = ({
     if (metadataChanged && scopedDraftKey) localStorage.removeItem(scopedDraftKey);
   }, [metadataChanged, scopedDraftKey]);
 
+  const hostFields = isHost ? host : undefined;
+  const savedEnvPaths: string[] = savedGit?.composeEnvFilesFromRepo?.length
+    ? savedGit.composeEnvFilesFromRepo
+    : (savedGit?.additionalEnvFileFromRepo ?? []);
+  const canManageSops = fileAccess && (!!id || !isHost || hostAllowed);
+  const sops = useSopsReview({
+    platformId: currentPlatformId,
+    stackId: id,
+    mode: importing ? 'import' : 'files',
+    sourceEdited,
+    rowVersion: version,
+    spec: reviewedSpec({ ...original.spec, ...formUpdate.spec, $type: currentStackSource } as StackSpec),
+    commit: synchronizedCommit,
+    files: draftFiles,
+    host: hostFields?.snapshot,
+    reselect: host.reselect,
+    appliedGitCommit:
+      stackView?.hasApplied &&
+      !stackView.hasPendingDesiredChanges &&
+      stackView.source?.branch === currentGitBranch &&
+      savedEnvPaths.every((path) => discoveredEnvFilePaths.includes(normalizeGitPath(path)))
+        ? deployedCommit
+        : undefined,
+    editingHost: isHost && host.editor.pendingChanges,
+    canMap: !isHost || !id || admin,
+    previouslyProtected: !!original.spec?.sops?.approval,
+    moving: !!id && original.platformId !== currentPlatformId,
+    access: accessGeneration,
+    permitted: canManageSops,
+    disabled: !!disabled || conflict || !!fileError || fileDraftStatus === 'restoring',
+  });
+  const { withEncryptedFiles } = sops;
   const { save: handleSave, isPending } = useSaveResource<StackInput, any>({
     mode,
     basePath: 'stacks',
@@ -702,7 +764,7 @@ export const StackForm = ({
       const createPayload = payload as CreateStackInput;
       const normalizedPayload = {
         ...createPayload,
-        spec: normalizeStackSpec(reviewedSpec(createPayload.spec), createPayload.stackSource),
+        spec: normalizeStackSpec(withEncryptedFiles(reviewedSpec(createPayload.spec)), createPayload.stackSource),
       };
 
       if (importing) {
@@ -744,10 +806,17 @@ export const StackForm = ({
       if (!id) throw new Error('A Stack ID is required to update this Stack.');
       if (conflict) throw new Error('The Stack changed. Reset the form before saving.');
       const data = toPatchStackInput(update, original);
+      if (sops.unbound && (update.files || data.spec)) {
+        data.spec = withEncryptedFiles(data.spec ?? ({ $type: currentStackSource } as StackSpec));
+        if (data.spec.$type === 'Host' && host.snapshot) data.spec.revision = host.snapshot.revision;
+      }
       if (data.spec && isHost) data.spec = reviewedSpec(data.spec);
       if (isHost && host.editor.pendingChanges) {
         // A reverted field can still be present in the patch. Match the settings preview.
-        const settings = Object.keys(data).length && !areValuesEqual(payload, formOriginal) ? data : undefined;
+        const settings =
+          Object.keys(data).length && !areValuesEqual(payload, formOriginal)
+            ? { ...data, rowVersion: original.rowVersion }
+            : undefined;
         return host.editor.save(settings);
       }
       if (update.files)
@@ -821,7 +890,7 @@ export const StackForm = ({
           name: payload.name ?? original.name ?? '',
           platformId: payload.platformId ?? original.platformId ?? '',
           stackSource: payload.stackSource ?? original.stackSource,
-          spec: normalizeStackSpec(payload.spec, payload.stackSource ?? original.stackSource),
+          spec: normalizeStackSpec(withEncryptedFiles(payload.spec), payload.stackSource ?? original.stackSource),
           driftPolicy: payload.driftPolicy,
         },
       });
@@ -837,6 +906,7 @@ export const StackForm = ({
     },
     [
       confirmComposeImport,
+      withEncryptedFiles,
       importing,
       lockedPlatformType,
       original.name,
@@ -848,7 +918,21 @@ export const StackForm = ({
     ],
   );
 
-  const hostFields = isHost ? host : undefined;
+  const platformLockedBySops =
+    (original.spec?.$type === 'WebEditor' && !!original.spec.sops) ||
+    (!!id && !sops.attachments.moving && (pendingProtection || sops.hasEncryptedUploads));
+  const changeFiles = useCallback(
+    (set: FieldChange<StackInput>) => (next: StackFileView[]) => {
+      // Compare before masking. Different private edits can have the same browser draft.
+      const changed = !sameWorkloadFiles(next, savedFiles);
+      set({
+        files: editFiles(changed ? next : undefined),
+        ...(id && { rowVersion: fileVersion }),
+        ...sops.removedFiles(files, next),
+      });
+    },
+    [editFiles, fileVersion, id, savedFiles, files, sops],
+  );
   const schema = useMemo(
     () => ({
       general: defineSection<StackInput>({
@@ -861,11 +945,19 @@ export const StackForm = ({
                   navigation: { icon: CitadelIcons.Platform },
                   label: 'Platform',
                   required: true,
-                  disabled: isComposeImport || hostFields?.dirty,
+                  disabled:
+                    isComposeImport ||
+                    hostFields?.dirty ||
+                    platformLockedBySops ||
+                    (!!original.spec?.sops && !canManageSops),
                   inlineDescription: true,
-                  description: lockedPlatformType
-                    ? `Select another ${lockedPlatformType === PlatformType.DockerSwarm ? 'Docker Swarm' : 'Docker Standalone'} platform.`
-                    : 'The platform type (Standalone or Swarm) is fixed after creation.',
+                  description: platformLockedBySops
+                    ? original.spec?.$type === 'WebEditor' && original.spec.sops
+                      ? 'Remove SOPS attachments before changing the platform.'
+                      : 'Save or reset SOPS changes before changing the platform.'
+                    : lockedPlatformType
+                      ? `Select another ${lockedPlatformType === PlatformType.DockerSwarm ? 'Docker Swarm' : 'Docker Standalone'} platform.`
+                      : 'The platform type (Standalone or Swarm) is fixed after creation.',
                   render: (value, set) => (
                     <ResourceSelectorField<PlatformView>
                       sourceType={LookupResourceType.Stack}
@@ -894,9 +986,11 @@ export const StackForm = ({
                           return {
                             platformId: platform?.id,
                             ...(swarm && { driftPolicy: getDriftModePreset(StackDriftMode.Disabled) }),
-                            ...((swarm || replaceStarter) && {
+                            ...((swarm || replaceStarter || spec?.sops || original.spec?.sops) && {
                               spec: {
                                 ...spec,
+                                ...((spec?.sops || original.spec?.sops) &&
+                                  currentStackSource !== 'Git' && { sops: null }),
                                 ...(replaceStarter && { composeFile: swarm ? swarmStarter : standaloneStarter }),
                                 ...(swarm && { destroyBeforeDeploy: false, preDeploy: null, postDeploy: null }),
                               } as StackSpec,
@@ -986,11 +1080,13 @@ export const StackForm = ({
                                       ...(prev.spec as any),
                                       $type: 'Git',
                                       gitRepoId: v?.id ?? '',
+                                      ...((prev.spec?.sops || original.spec?.sops) && { sops: null }),
                                       branch: undefined,
                                     } as any,
                                   }))
                                 }
                                 placeholder="Select Git Repository"
+                                disabled={!!original.spec?.sops && !canManageSops}
                                 className="max-w-none flex-1"
                               />
                               <GitRepositoryBrowseAction
@@ -1141,7 +1237,7 @@ export const StackForm = ({
                             validateGitPathList(v, { requireFile: true }) ??
                             validateDiscoveredPathList(
                               v,
-                              discoveredEnvFilePaths,
+                              [...discoveredEnvFilePaths, ...sops.projectPaths],
                               gitComposeDiscoveryReady,
                               'env files',
                             ),
@@ -1159,7 +1255,7 @@ export const StackForm = ({
                               completionItemDetail="Discovered env file"
                               validateItem={validateGitDiscoveredPathItem({
                                 requireFile: true,
-                                discoveredPaths: discoveredEnvFilePaths,
+                                discoveredPaths: [...discoveredEnvFilePaths, ...sops.projectPaths],
                                 discoveryReady: gitComposeDiscoveryReady,
                                 label: 'env files',
                               })}
@@ -1222,9 +1318,10 @@ export const StackForm = ({
                       <StackFiles
                         key={fileEpoch}
                         git
+                        sops={{ ...sops.attachments, panel: <SopsPanel model={sops.panel} set={set} /> }}
                         {...fileProps}
                         change={changeFiles(set)}
-                        directory={(update.spec as any)?.workingDirectory ?? (original.spec as any)?.workingDirectory}
+                        directory={sops.directory}
                       />
                     </div>
                   ),
@@ -1247,6 +1344,7 @@ export const StackForm = ({
                         render: (value, set) => (
                           <StackFiles
                             key={fileEpoch}
+                            sops={{ ...sops.attachments, panel: <SopsPanel model={sops.panel} set={set} /> }}
                             compose={value}
                             savedCompose={original.spec?.$type === 'WebEditor' ? original.spec.composeFile : undefined}
                             bindings={effectiveConfigurationNames}
@@ -1261,9 +1359,6 @@ export const StackForm = ({
                               diagnostics={
                                 isSwarmStack ? getSwarmComposeDiagnostics(value ?? '', boundBuildServices) : []
                               }
-                              completionItems={effectiveConfigurationNames}
-                              completionItemDetail="Citadel variable or secret"
-                              completionMode="variable"
                               onValueChange={(v) => {
                                 if (disabled) return;
                                 composeEdited.current = true;
@@ -1284,7 +1379,7 @@ export const StackForm = ({
                 ]
               : []),
 
-          ...(hostFields ? [hostFields.files] : []),
+          ...(hostFields ? [defineGroupField<StackInput>(hostFields.files(sops))] : []),
           ...(currentStackSource
             ? [
                 defineField<StackInput, 'spec.registryId'>({
@@ -1559,6 +1654,9 @@ export const StackForm = ({
       id,
       currentStackSource,
       hostFields,
+      platformLockedBySops,
+      sops,
+      canManageSops,
       hostPlatforms,
       hostAllowed,
       isHost,
@@ -1596,7 +1694,6 @@ export const StackForm = ({
       changeFiles,
       update.files,
       fileEpoch,
-      update.spec,
       boundBuildServices,
       isComposeImport,
       isSwarmStack,
@@ -1617,7 +1714,7 @@ export const StackForm = ({
       )}
       {duplicateFrom && (
         <AlertMessage type="info" title={isDuplicateDraftLoading ? 'Loading duplicate draft' : 'Duplicate draft'}>
-          No stack has been created yet. Review the copied configuration, then save it to create the stack.
+          Review the copied configuration before saving. Private files and SOPS credentials are excluded.
         </AlertMessage>
       )}
       {duplicateWarnings.map((warning) => (
@@ -1730,6 +1827,12 @@ export const StackForm = ({
           a saved version if available, re-enter its contents, or remove it.
         </AlertMessage>
       )}
+      {isHost && <FileDraftNotice status={fileDraftStatus} />}
+      {hostDraftMissing && (
+        <AlertMessage type="warning" title="Host file edits unavailable">
+          Return to the original browser tab or discard this draft before continuing.
+        </AlertMessage>
+      )}
       <FormShell
         showValidationLink={mode === 'edit'}
         pendingChanges={!!update.files || host.editor.pendingChanges}
@@ -1766,9 +1869,14 @@ export const StackForm = ({
         preparePreview={
           !isHost && id
             ? previewSettings
-            : (value) => (value.files ? { ...value, files: value.files.map(withoutDraftId) } : value)
+            : ({ hostDraftId: _id, ...value }) =>
+                value.files ? { ...value, files: value.files.map(withoutDraftId) } : value
         }
         normalizeUpdate={(patch) => {
+          if ('hostDraftId' in patch && !patch.hostDraftId) {
+            const { hostDraftId: _id, ...rest } = patch;
+            return rest;
+          }
           if (!('files' in patch)) return patch;
           // Restored drafts can contain a redundant file list and its version guard.
           if (patch.files && ((fileSetId && !attachments) || !sameWorkloadFiles(patch.files, savedFiles))) return patch;
@@ -1776,10 +1884,7 @@ export const StackForm = ({
           return rest;
         }}
         onReset={() => {
-          if (host.editor.pendingChanges) {
-            if (!window.confirm('Discard all unsaved host file and Stack settings changes?')) return false;
-            host.editor.reset();
-          }
+          if (host.editor.pendingChanges) host.editor.reset();
           composeEdited.current = false;
           suggestedHostName.current = undefined;
           host.resetDraft();
@@ -1788,7 +1893,7 @@ export const StackForm = ({
           setFormUpdate({});
         }}
         onSave={async (value) => {
-          const { files: _files, ...payload } = value;
+          const { files: _files, hostDraftId: _host, ...payload } = value;
           await handleSave(payload);
           clearFiles();
           setFileEpoch((n) => n + 1);
@@ -1796,6 +1901,10 @@ export const StackForm = ({
         pending={isPending || isSwarmPreflightPending || isImportValidationPending}
         disabled={disabled}
         saveDisabled={
+          sops.blocked ||
+          (!!update.hostDraftId &&
+            (!hostAccess || !hostDraft || (id ? !host.editor.pendingChanges : !host.newHostFiles))) ||
+          (pendingHostProtection && host.editor.pendingChanges) ||
           host.editor.saveDisabled ||
           (isHost && (!host.ready || (!id && !hostAllowed))) ||
           incomplete.length > 0 ||

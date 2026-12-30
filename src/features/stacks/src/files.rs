@@ -45,6 +45,8 @@ pub fn select_file(
 #[derive(Clone, Copy, Debug)]
 pub enum FileRequest {
     Metadata,
+    /// Internal preparation. Contents never leave Core through the file API.
+    Prepare,
     Reveal(Uuid),
     Download(Uuid),
 }
@@ -74,7 +76,7 @@ impl std::fmt::Debug for StackFile {
             .finish_non_exhaustive()
     }
 }
-fn overlaps(a: &str, b: &str) -> bool {
+pub(crate) fn overlaps(a: &str, b: &str) -> bool {
     a == b
         || a.strip_prefix(b).is_some_and(|s| s.starts_with('/'))
         || b.strip_prefix(a).is_some_and(|s| s.starts_with('/'))
@@ -122,6 +124,16 @@ pub fn validate(files: &[StackFile], spec: &StackSpec) -> Result<(), StackError>
                     "Use UTF-8 text up to 500 KiB per file and 4 MiB in total.",
                 ));
             }
+            if crate::sops::encrypted(text) {
+                if file.kind != FileKind::Environment
+                    || file.bindings.as_ref().is_some_and(|l| !l.is_empty())
+                {
+                    return Err(validation(
+                        "SOPS inputs must be environment files without file bindings.",
+                    ));
+                }
+                continue;
+            }
             if let Some(links) = file.bindings.as_ref().filter(|l| !l.is_empty()) {
                 match file.kind {
                     FileKind::Environment => {
@@ -144,7 +156,7 @@ pub fn validate(files: &[StackFile], spec: &StackSpec) -> Result<(), StackError>
     Ok(())
 }
 
-fn resolve_file(project: &str, relative: &str) -> Option<String> {
+pub(crate) fn resolve_file(project: &str, relative: &str) -> Option<String> {
     if relative.starts_with('/') || relative.contains(['$', '\\']) {
         return None;
     }
@@ -159,6 +171,61 @@ fn resolve_file(project: &str, relative: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+/// Keep project-relative paths and YAML merge semantics identical during
+/// file discovery, credential review and deployment.
+pub(crate) fn compose_base(source: &StackApplySource) -> &str {
+    if let Some(host) = &source.host {
+        return host.base();
+    }
+    source
+        .compose_paths
+        .first()
+        .and_then(|path| path.rsplit_once('/'))
+        .map_or("", |(base, _)| base)
+}
+
+pub(crate) fn compose_document(
+    source: &StackApplySource,
+    path: &str,
+) -> Result<(usize, serde_yaml_ng::Value), StackError> {
+    let index = source
+        .files
+        .iter()
+        .position(|f| f.relative_path == path)
+        .ok_or_else(|| validation("Missing Compose document."))?;
+    let mut doc = serde_yaml_ng::from_slice(&source.files[index].content)
+        .map_err(|_| validation("Invalid Compose document."))?;
+    crate::compose::resolve_compose_merges(&mut doc)?;
+    Ok((index, doc))
+}
+
+pub(crate) struct EnvFile<'a> {
+    pub path: &'a str,
+    pub resolved: String,
+    pub required: bool,
+    pub standard: bool,
+}
+
+/// An unresolved path is allowed for discovery, but cannot authorize a binding.
+pub(crate) fn env_files<'a>(
+    env: &'a serde_yaml_ng::Value,
+    base: &'a str,
+) -> impl Iterator<Item = Option<EnvFile<'a>>> {
+    env.as_sequence()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(env))
+        .iter()
+        .map(move |entry| {
+            let path = entry.get("path").unwrap_or(entry).as_str()?;
+            Some(EnvFile {
+                path,
+                resolved: resolve_file(base, path)?,
+                required: entry.get("required").and_then(|v| v.as_bool()) != Some(false),
+                standard: entry.get("format").is_none_or(|v| v == "default"),
+            })
+        })
 }
 
 // A plain relative bind can be a data directory. Only require files that
@@ -186,8 +253,7 @@ pub fn validate_removed_configs(
     }
     let mut doc: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(text).map_err(|_| validation("Invalid Compose document."))?;
-    doc.apply_merge()
-        .map_err(|_| validation("Invalid Compose merge."))?;
+    crate::compose::resolve_compose_merges(&mut doc)?;
     for (name, service) in doc["services"].as_mapping().into_iter().flatten() {
         for mount in service["volumes"].as_sequence().into_iter().flatten() {
             let source = if let Some(short) = mount.as_str() {
@@ -267,6 +333,52 @@ pub fn attach(source: &mut StackApplySource, spec: &StackSpec) -> Result<(), Sta
     Ok(())
 }
 
+/// Bindings are written by the executor relative to the working directory.
+/// Check the same destination during SOPS review and operation preparation.
+pub(crate) fn generated_env_path(
+    source: &StackApplySource,
+    spec: &StackSpec,
+) -> Result<Option<String>, StackError> {
+    let Some(relative) = spec
+        .common()
+        .env_file_path
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let conflict = || validation("The generated Bindings file conflicts with a project path.");
+    let path = resolve_file(&source.working_directory, relative).ok_or_else(conflict)?;
+    if path.is_empty()
+        || relative.split('/').any(|p| p == "..")
+        || path.split('/').any(|p| matches!(p, ".citadel" | ".git"))
+        || source
+            .files
+            .iter()
+            .any(|f| overlaps(&path, &f.relative_path))
+        || spec
+            .common()
+            .sops
+            .iter()
+            .flat_map(|c| &c.files)
+            .any(|f| overlaps(&path, &f.path) || overlaps(&path, f.logical()))
+    {
+        return Err(conflict());
+    }
+    Ok(Some(path))
+}
+
+pub(crate) fn stage_inputs(
+    source: &mut StackApplySource,
+    spec: &StackSpec,
+) -> Result<(), StackError> {
+    attach(source, spec)?;
+    if let Some(config) = &spec.common().sops {
+        crate::sops::map_files(source, &config.files)?;
+    }
+    Ok(())
+}
+
 /// Resolve exact project files in the operation copy only. Never reinterpret
 /// host mounts or rewrite the stored Compose document.
 pub fn prepare(
@@ -284,22 +396,19 @@ pub(crate) fn prepare_inputs(
     source.generated_env_path = claim.spec.common().env_file_path.clone();
     let files = claim.spec.common().files.as_deref().unwrap_or_default();
     if files.is_empty()
+        && claim.spec.common().sops.is_none()
         && !matches!(claim.spec, StackSpec::Git { .. })
         && source.generated_env_path.is_none()
     {
         return Ok(());
     }
-    attach(source, &claim.spec)?;
+    stage_inputs(source, &claim.spec)?;
     let swarm = claim.platform_type == citadel_platforms::PlatformKind::DockerSwarm;
     use serde_yaml_ng::Value;
     use sha2::{Digest, Sha256};
     use std::collections::{BTreeMap, BTreeSet};
-    let project = source
-        .compose_paths
-        .first()
-        .and_then(|s| s.rsplit_once('/'))
-        .map_or("", |(base, _)| base);
-    let resolve = |relative: &str| resolve_file(project, relative);
+    let project = compose_base(source).to_owned();
+    let resolve = |relative: &str| resolve_file(&project, relative);
     let run_path = |s: &str| match source
         .working_directory
         .trim_end_matches('/')
@@ -313,26 +422,7 @@ pub(crate) fn prepare_inputs(
         .filter(|f| f.kind == FileKind::Environment)
         .map(|f| run_path(&f.path))
         .collect::<BTreeSet<_>>();
-    if let Some(path) = source
-        .generated_env_path
-        .as_deref()
-        .filter(|s| !s.is_empty())
-    {
-        let path = run_path(path.trim_start_matches("./"));
-        if source
-            .files
-            .iter()
-            .any(|f| overlaps(&path, &f.relative_path))
-            || path
-                .split('/')
-                .any(|p| matches!(p, ".citadel" | ".git" | ".."))
-        {
-            return Err(validation(
-                "The generated Bindings file conflicts with a project path.",
-            ));
-        }
-        private_paths.insert(path);
-    }
+    private_paths.extend(generated_env_path(source, &claim.spec)?);
     if let StackSpec::Host { snapshot, .. } = &claim.spec {
         // Host configs stay on the daemon. Only the generated bindings file
         // belongs to this staging area, and it cannot fill an absent input.
@@ -350,7 +440,18 @@ pub(crate) fn prepare_inputs(
         source.private_environment = true;
         return Ok(());
     }
-    source.private_environment = !private_paths.is_empty();
+    if let Some(config) = &claim.spec.common().sops {
+        for f in &config.files {
+            if source.compose_paths.contains(&f.path)
+                || source.compose_paths.iter().any(|p| p == f.logical())
+            {
+                return Err(validation("Protected files cannot replace Compose inputs."));
+            }
+            private_paths.insert(f.path.clone());
+            private_paths.insert(f.logical().to_owned());
+        }
+    }
+    source.private_environment |= !private_paths.is_empty();
     let linked = files
         .iter()
         .filter(|file| {
@@ -397,6 +498,9 @@ pub(crate) fn prepare_inputs(
                     s.is_empty() || private_paths.iter().any(|file| overlaps(file, &s))
                 }))
     };
+    // Only inspect selected project inputs and declared service files. A
+    // monorepo may contain unrelated encrypted files from other projects.
+    let mut dotenv_paths: BTreeSet<_> = source.env_file_paths.iter().cloned().collect();
     let available = source
         .files
         .iter()
@@ -410,15 +514,7 @@ pub(crate) fn prepare_inputs(
     let mut other_sources = BTreeSet::new();
     let mut consumers = BTreeSet::new();
     for path in &source.compose_paths {
-        let index = source
-            .files
-            .iter()
-            .position(|f| f.relative_path == *path)
-            .ok_or_else(|| validation("Missing Compose document."))?;
-        let mut doc: Value = serde_yaml_ng::from_slice(&source.files[index].content)
-            .map_err(|_| validation("Invalid Compose document."))?;
-        doc.apply_merge()
-            .map_err(|_| validation("Invalid Compose merge."))?;
+        let (index, doc) = compose_document(source, path)?;
         if let Some(entries) = doc.get("configs") {
             for (key, def) in entries
                 .as_mapping()
@@ -588,39 +684,35 @@ pub(crate) fn prepare_inputs(
                             "Use untagged env_file entries with file bindings.",
                         ));
                     }
-                    for entry in env
-                        .as_sequence()
-                        .map(Vec::as_slice)
-                        .unwrap_or_else(|| std::slice::from_ref(env))
-                    {
-                        if !linked.is_empty() {
-                            let path=entry.get("path").unwrap_or(entry).as_str().and_then(resolve)
-                                .ok_or_else(||validation("Use static project-relative env_file paths with file bindings."))?;
-                            if let Some(file) = linked.get(&path) {
-                                if file.kind != FileKind::Environment
-                                    || entry.get("format").is_some_and(|v| v != "default")
-                                {
-                                    return Err(validation(
-                                        "File bindings require standard environment files. Remove raw mode or the link.",
-                                    ));
-                                }
-                                if selected {
-                                    consumed.insert(file.path.clone());
-                                }
+                    for entry in env_files(env, &project) {
+                        let Some(input) = entry else {
+                            if !linked.is_empty() {
+                                return Err(validation(
+                                    "Use static project-relative env_file paths with file bindings.",
+                                ));
+                            }
+                            continue;
+                        };
+                        if let Some(file) = linked.get(&input.resolved) {
+                            if file.kind != FileKind::Environment || !input.standard {
+                                return Err(validation(
+                                    "File bindings require standard environment files. Remove raw mode or the link.",
+                                ));
+                            }
+                            if selected {
+                                consumed.insert(file.path.clone());
                             }
                         }
-                        if entry["required"] == Value::Bool(false) {
-                            continue;
-                        }
-                        if let Some(path) = entry.get("path").unwrap_or(entry).as_str()
-                            && let Some(src) = resolve(path)
-                            && !available.contains(&src)
+                        if input.required
+                            && !available.contains(&input.resolved)
                             && !claim.spec.has_host_commands()
                         {
                             return Err(validation(&format!(
-                                "Service {name} needs {path}. Attach the file or correct env_file."
+                                "Service {name} needs {}. Attach the file or correct env_file.",
+                                input.path
                             )));
                         }
+                        dotenv_paths.insert(input.resolved);
                     }
                 }
                 if let Some(mounts) = service.get_mut("volumes").and_then(Value::as_sequence_mut) {
@@ -728,6 +820,16 @@ pub(crate) fn prepare_inputs(
                 .into_bytes();
         }
     }
+    if claim.spec.common().sops.is_none()
+        && source.files.iter().any(|f| {
+            dotenv_paths.contains(&f.relative_path)
+                && std::str::from_utf8(&f.content).is_ok_and(crate::sops::encrypted)
+        })
+    {
+        return Err(validation(
+            "Connect a SOPS credential before deploying protected files.",
+        ));
+    }
     Ok(())
 }
 
@@ -745,6 +847,7 @@ mod tests {
         let compose = "services:\n  web:\n    image: caddy:${TAG}\n    env_file: [.env, ./env/web.env]\n    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro']\n";
         let source = StackApplySource {
             host: None,
+            protected_dotenv: false,
             private_environment: false,
             generated_env_path: None,
             config_volumes: Default::default(),
@@ -804,6 +907,24 @@ mod tests {
         )
     }
     #[test]
+    fn newly_encrypted_service_inputs_require_setup_even_when_optional() {
+        let (mut source, mut claim) = fixture();
+        claim.spec = serde_json::from_value(serde_json::json!({
+            "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main", "composePaths": ["compose.yml"]
+        })).unwrap();
+        source.files[0].content =
+            b"services: {api: {image: test, env_file: [{path: optional.env, required: false}]}}"
+                .to_vec();
+        source.files.push(StackSourceFile {
+            relative_path: "unrelated.env".into(),
+            content: b"sops_version=3.13.3".to_vec(),
+        });
+        assert!(prepare(&mut source.clone(), &claim).is_ok());
+        source.files[1].relative_path = "optional.env".into();
+        assert!(prepare(&mut source, &claim).is_err());
+    }
+
+    #[test]
     fn generated_host_bindings_cannot_replace_an_optional_file_or_rewrite_live_configs() {
         let (mut source, mut claim) = fixture();
         claim.spec = serde_json::from_value(serde_json::json!({
@@ -857,6 +978,11 @@ mod tests {
         assert!(used.is_empty());
         claim.service_names.clear();
         prepare_inputs(&mut source.clone(), &claim, &mut used).unwrap();
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), ["env/web.env"]);
+        let mut nested = source.clone();
+        nested.files[0].content = b"x-env: &env {env_file: [{path: ./env/web.env}]}\nx-base: &base {<<: *env, image: web}\nservices: {web: {<<: *base}}".to_vec();
+        let mut used = std::collections::BTreeSet::new();
+        prepare_inputs(&mut nested, &claim, &mut used).unwrap();
         assert_eq!(used.into_iter().collect::<Vec<_>>(), ["env/web.env"]);
         let mut raw = source.clone();
         raw.files[0].content =

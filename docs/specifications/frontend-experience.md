@@ -138,13 +138,31 @@ Keep Compose, environment and watch paths grouped by purpose in **Preview Config
 
 ## Host Stack editor
 
+Show the project name and service and container counts in the Host preview.
+Expose the details on hover and keyboard focus. Show the filename once in
+the file tabs. Keep download, expand and the read-only indicator beside
+the tabs. Explain read-only access on hover and focus. Keep errors inline.
+
+Mark encrypted environment file tabs with **SOPS** and show any setup
+guidance below the editor. Collapse variable references by default unless
+values are missing or links need review. Show a shared deferred check once
+in the summary. Attribute keys to SOPS only from verified references.
+
 Show load failures and file conflicts as inline errors. An empty discovery
 result is informational. Allow a directory check to be retried after a
 failure or a configuration change without reloading the form. Retrying
 must not read any project files. Load a directory or an explicit Compose path.
-Use the shared Stack file editor for a new writable directory and keep
-draft file text in memory until creation. Show an expanded info banner
-above the editor explaining when files are written and what reloading discards.
+Use the shared Stack file editor for a new writable directory. Show an
+expanded info banner above the editor explaining when files are written.
+
+For linked Host projects, reuse the Web Editor **Add file** menu, path
+dialog and upload validation when the executor allows additions. Offer
+creation and upload directly on a missing optional environment file tab.
+Keep new files in the same draft, preview, reset and save flow
+as edits. Preserve the selected destination on a targeted upload. For bulk
+uploads, use known file roles and pending Compose references before guessing
+from filenames. A metadata-only tab must retain the draft's original revision
+for the save. Show conflicts inline and retain unconfirmed edits for review.
 
 On Add Stack, a preview with existing unmanaged containers changes the
 primary action from **Create Stack** to **Import Stack**. Explain the change
@@ -161,7 +179,13 @@ Git repository files remain in the Git comparison.
 
 Use the Stack FormBuilder actions for Host file drafts and settings.
 **Preview** compares edited files against disk alongside the masked settings
-diff. **Reset** discards both after confirmation when files are dirty.
+diff. **Reset** immediately discards both. **Discard new file** and
+**Change directory** confirm before discarding files and keep Stack settings.
+Use the shared encrypted tab draft for new and linked Host files. Store only
+a reference alongside sanitized form settings in local storage. Restore
+through FormBuilder with the usual banner and no separate navigation dialog.
+Bind the draft to its project and retain each original file revision. Block
+saving incomplete or stale drafts. Retire confirmed edits after a partial save.
 **Save Changes** sends edited files and changed settings together. Show
 file comparisons and the configuration diff in one **Stack Updated** activity
 for Host, Web Editor and Git. Retain unsaved drafts on failure. Retry only
@@ -170,7 +194,7 @@ previous file text before reloading. A failed refresh must never reopen that
 old revision for editing. Hide drafts for temporarily unlisted inputs and
 block saving until the inputs return or the user resets. A denied comparison
 clears the private editor just like a denied download. Keep **Deploy**
-separate. Load text on demand. Keep it out of persisted form drafts and shared
+separate. Load text on demand. Keep it out of plaintext storage and shared
 query caches. Refresh clean tabs and preserve dirty ones on external edits.
 Keep unsaved text through routine token renewal, scoped to the same login,
 actor, Stack and permissions. Clear private state on access loss or a new
@@ -195,8 +219,10 @@ resource data to fill missing history. Load protected Stack files through
 the same permission-checked single-file reader as **Stack Updated**.
 
 For **Stack Updated**, open the first visible file change in the Monaco
-comparison used by Releases. Load one file at a time. Show **Configuration**
-when the same save changed Stack settings. Omit internal file set IDs and
+comparison used by Releases. Load one file at a time. Count visible file
+changes once beside the tabs and omit per-tab **Changed** badges.
+Show **Configuration** when the same save changed Stack settings and
+exclude this tab from the file count. Omit internal file set IDs and
 comparison flags. Keep settings available if file access fails. Show counts
 for older Host saves and when Host file access is denied. Keep partial-save
 warnings visible above the diff.
@@ -205,6 +231,10 @@ Gate selection and file saves on administrator access or the delegated
 [Host file permissions](../decisions/0016-host-file-access.md). Linked file
 text also requires Stack Write, binding access and private file visibility.
 Respect the executor's per-file write flag and Stack binding write permission.
+Use the Web Editor's Compose schema, variable diagnostics and suggestions
+for Host Compose files, including overrides. Select the schema by file role
+with a scoped Monaco URI that omits the host path. Keep environment and
+configuration attachments outside the Compose schema.
 Highlight resolved Citadel bindings in Host Compose files using the Web Editor
 rules. In expressions such as `${APP_MODE:-development}`, highlight only the
 bound name. Refresh highlights when bindings change without rereading files.

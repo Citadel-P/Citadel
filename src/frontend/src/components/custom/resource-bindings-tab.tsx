@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { Globe } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -24,12 +24,14 @@ import { useMutate, useRead } from '@/lib/hooks';
 import { editInPlaceAction, removeEachAction } from './resource-actions';
 import { ActionBar } from './action-bar';
 import { createActionsBuilder } from './actions-builder';
-import { ResourceBindingsDataTable } from './resource-bindings-table';
+import { ResourceBindingsDataTable, type EncryptedFileBinding } from './resource-bindings-table';
 
 type Target = {
   scope: ResourceBindingScope.Stack | ResourceBindingScope.Deployment | ResourceBindingScope.SwarmService;
   resourceId: string;
   disabled?: boolean;
+  additionalBindingItem?: ReactNode;
+  encryptedFile?: EncryptedFileBinding;
 };
 export function ResourceBindingsTab(props: Target) {
   return <WorkloadBindings key={props.scope + props.resourceId} {...props} />;
@@ -37,7 +39,7 @@ export function ResourceBindingsTab(props: Target) {
 const empty: ResourceBindingView[] = [];
 const scopeFilters = ['All', 'Local', 'Inherited'] as const;
 
-function WorkloadBindings({ scope, resourceId, disabled }: Target) {
+function WorkloadBindings({ scope, resourceId, disabled, additionalBindingItem, encryptedFile }: Target) {
   const args = useMemo(() => ({ scope, resourceId }), [scope, resourceId]);
   const { data, isLoading, error, refetch } = useRead('getResourceBindings', args);
   const definitions = useRead('listSecretDefinitions', { query: args });
@@ -62,6 +64,10 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
         },
       })),
     [rows, disabled],
+  );
+  const tableItems = useMemo(
+    () => (encryptedFile && filter !== 'Inherited' ? [...items, encryptedFile] : items),
+    [items, encryptedFile, filter],
   );
   const create = useMutate('createResourceBinding');
   const update = useMutate('updateResourceBinding');
@@ -142,6 +148,11 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
         Retry loading bindings
       </Button>
     );
+  const addBinding = !disabled && (
+    <AddBinding primary onAdd={setDraft}>
+      {additionalBindingItem}
+    </AddBinding>
+  );
   return (
     <div className="min-w-0 [&_[data-slot=table-container]]:rounded-t-none [&_[data-slot=table-container]]:border-t-0">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-lg border bg-sidebar p-3">
@@ -152,7 +163,10 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
             value,
             label: (
               <>
-                {value} <span className="text-muted-foreground tabular-nums">{byScope[value].length}</span>
+                {value}{' '}
+                <span className="text-muted-foreground tabular-nums">
+                  {byScope[value].length + Number(!!encryptedFile && value !== 'Inherited')}
+                </span>
               </>
             ),
           }))}
@@ -169,7 +183,7 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
                 </Link>
               </Button>
             )}
-            {!disabled && <AddBinding primary onAdd={setDraft} />}
+            {addBinding}
           </div>
         )}
       </div>
@@ -178,7 +192,7 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
           workload={workload}
           readOnly={!!disabled}
           canTest={!disabled && definitions.data?.data.capabilities.canWrite}
-          items={items}
+          items={tableItems}
           secrets={definitions.data?.data.secrets ?? []}
           isLoading={isLoading}
           emptyState={{
@@ -194,7 +208,7 @@ function WorkloadBindings({ scope, resourceId, disabled }: Target) {
                   View inherited
                 </Button>
               ) : (
-                filter !== 'Inherited' && !disabled && <AddBinding primary onAdd={setDraft} />
+                filter !== 'Inherited' && addBinding
               ),
           }}
         />

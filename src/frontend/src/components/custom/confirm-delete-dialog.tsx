@@ -11,47 +11,67 @@ import {
 import { pluralize } from '@/lib/utils';
 import { LoaderCircle } from 'lucide-react';
 
-export interface ConfirmDeleteDialogProps {
-  type: ResourceType;
+interface ConfirmDialogProps {
   open: boolean;
-  title?: string;
-  description?: React.ReactNode;
-  confirmLabel?: string;
-  count: number;
-  isPending: boolean;
+  title: string;
+  description: React.ReactNode;
+  confirmLabel: string;
+  isPending?: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
   children?: React.ReactNode;
 }
 
+export interface ConfirmDeleteDialogProps extends Omit<ConfirmDialogProps, 'title' | 'description' | 'confirmLabel'> {
+  type: ResourceType;
+  title?: string;
+  description?: React.ReactNode;
+  confirmLabel?: string;
+  count: number;
+  isPending: boolean;
+}
+
 export const ConfirmDeleteDialog = ({
-  open,
-  title = 'Confirm Deletion',
-  description,
-  confirmLabel = 'Delete',
+  type,
   count,
-  type: resourceName,
-  isPending,
+  title = 'Confirm Deletion',
+  confirmLabel = 'Delete',
+  description,
+  ...props
+}: ConfirmDeleteDialogProps) => (
+  <ConfirmDialog
+    {...props}
+    title={title}
+    confirmLabel={confirmLabel}
+    description={
+      description ||
+      (count === 1 ? (
+        <>Are you sure you want to delete this {type.toLowerCase()}? This action cannot be undone.</>
+      ) : (
+        <>
+          You&apos;re about to delete <span className="font-medium text-foreground">{count}</span>{' '}
+          {pluralize(type).toLocaleLowerCase()}. This action is permanent. Do you want to continue?
+        </>
+      ))
+    }
+  />
+);
+
+export const ConfirmDialog = ({
+  open,
+  title,
+  description,
+  confirmLabel,
+  isPending = false,
   onOpenChange,
   onConfirm,
   children,
-}: ConfirmDeleteDialogProps) => (
+}: ConfirmDialogProps) => (
   <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="sm:max-w-150">
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>
-          {description ? (
-            description
-          ) : count === 1 ? (
-            <>Are you sure you want to delete this {resourceName.toLowerCase()}? This action cannot be undone.</>
-          ) : (
-            <>
-              You&apos;re about to delete <span className="font-medium text-foreground">{count}</span>{' '}
-              {pluralize(resourceName).toLocaleLowerCase()}. This action is permanent. Do you want to continue?
-            </>
-          )}
-        </DialogDescription>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
 
       {children && <div className="grid gap-4">{children}</div>}

@@ -14,6 +14,8 @@ Use Git stacks instead when the Compose files should be reviewed, versioned, and
 To import a Docker Compose project that is already running without applying it
 again during onboarding, see [Adopt existing workloads](/guides/adopting-existing-workloads).
 
+For encrypted dotenv files, see [Using SOPS with Stacks](/resources/stacks/sops).
+
 ## Deploy a Compose file
 
 1. Open **Stacks** and select **Add Stack**.

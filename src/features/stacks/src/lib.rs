@@ -7,6 +7,7 @@ pub mod files;
 pub mod host;
 mod model;
 mod service;
+pub mod sops;
 mod updates;
 mod webhooks;
 
@@ -54,7 +55,7 @@ pub use compose::{
     ComposeModel, ComposeService, SwarmStackCompatibilityIssue, SwarmStackCompatibilityReport,
     SwarmStackCompatibilitySeverity, analyze_swarm_compatibility, compose_digest,
     create_ownership_labels_override, inject_ownership_labels, is_reserved_compose_label,
-    parse_compose,
+    parse_compose, resolve_compose_merges,
 };
 
 pub use service::{
@@ -68,8 +69,8 @@ pub use repository::{
 };
 
 pub use runtime::{
-    StackBindingResolverPort, StackBuildImageResolverPort, StackRuntime,
-    StackSourceMaterializerPort,
+    GitRevision, GitStackSnapshot, StackBindingResolverPort, StackBuildImageResolverPort,
+    StackRuntime, StackSourceMaterializerPort,
 };
 
 pub use updates::{

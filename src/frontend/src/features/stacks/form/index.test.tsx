@@ -31,7 +31,13 @@ import { StackGroupActions } from '../actions';
 const { useReadMock, useServicesGroupMock, useStackInfoGroupMock } = vi.hoisted(() => ({
   useReadMock: vi.fn(
     (): {
-      data?: { data: StackDriftReport | StackReleasesView | { policy: { mode: PlatformPolicyMode } } };
+      data?: {
+        data:
+          | StackDriftReport
+          | StackReleasesView
+          | { policy: { mode: PlatformPolicyMode } }
+          | { id: string; authentication: { isSharedAccount: boolean }; authorization: { isAdministrator: boolean } };
+      };
       error: unknown;
     } => ({
       data: undefined,
@@ -435,6 +441,46 @@ describe('Stack subheader', () => {
       rerender(<Actions resource={resource(true, 'head')} />);
       expect(button()).not.toHaveClass(pulse);
       expect(button()).toHaveAttribute('data-variant', 'outline');
+    },
+  );
+
+  it.each([StackSource.Host, StackSource.Git, StackSource.WebEditor])(
+    'directs an unbound %s Stack to Bindings and disables Deploy',
+    (stackSource) => {
+      useReadMock.mockReturnValue({
+        data: {
+          data: { id: 'person', authentication: { isSharedAccount: false }, authorization: { isAdministrator: true } },
+        },
+        error: undefined,
+      });
+      const Actions = StackFormComponents.EditForm!.Header.ActionButtons;
+      const SubHeader = StackFormComponents.EditForm!.SubHeader!;
+      const resource = {
+        ...stack(PlatformType.Docker),
+        stackSource,
+        platformId: 'p',
+        hasApplied: false,
+        status: StackReleaseStatus.Created,
+        needsSopsCredential: true,
+        capabilities: {
+          canRead: true,
+          canApply: true,
+          canWrite: true,
+          canViewResourceBindings: true,
+          canRevealPrivateEnvFiles: true,
+        },
+      } as StackView;
+      renderCitadel(
+        <>
+          <Actions resource={resource} />
+          <SubHeader resource={resource} />
+        </>,
+      );
+      const deploy = screen.getByRole('button', { name: 'Deploy' });
+      expect(deploy).toBeDisabled();
+      expect(deploy).not.toHaveClass('motion-safe:animate-pending-action');
+      expect(screen.getByText('SOPS credential required')).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Configure binding' })).toHaveAttribute('href', '/#bindings');
     },
   );
 

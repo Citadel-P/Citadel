@@ -55,6 +55,7 @@ export function StackFileComparison({ title, comparing, activityView, loadFile, 
       </>
     );
   const active = files.find((f) => f.original != null || f.content != null);
+  const updating = activityView === 'update';
   const changesOnly = activityView && comparing;
   const visible = changesOnly ? files.filter((file) => file.changed) : files;
   function select(next: string | null) {
@@ -77,27 +78,26 @@ export function StackFileComparison({ title, comparing, activityView, loadFile, 
   return (
     <div className={activityView === 'deployment' ? 'flex min-w-0 flex-col gap-2' : 'min-w-0'}>
       {files.length > 0 && (
-        <WorkloadFileTabs
-          tabs={[
-            ...visible.map((f) => ({
-              name: f.path,
-              icon: f.role === 'compose' ? FileCode2 : f.role === 'config' ? FileText : LockKeyhole,
-              selected: f.path === (active?.path ?? path),
-              ...changeStatus(activityView !== 'deployment' && f.changed),
-            })),
-            ...(children
-              ? [
-                  {
-                    name: 'Configuration',
-                    icon: Settings,
-                    selected: path === null,
-                    ...changeStatus(activityView === 'update'),
-                  },
-                ]
-              : []),
-          ]}
-          onSelect={(index) => select(visible[index]?.path ?? null)}
-        />
+        <div className={updating ? 'flex min-w-0 items-center gap-3 border-b bg-muted/20' : 'contents'}>
+          <WorkloadFileTabs
+            className={updating ? 'min-w-0 flex-1 border-b-0 bg-transparent' : undefined}
+            tabs={[
+              ...visible.map((f) => ({
+                name: f.path,
+                icon: f.role === 'compose' ? FileCode2 : f.role === 'config' ? FileText : LockKeyhole,
+                selected: f.path === (active?.path ?? path),
+                ...changeStatus(!activityView && f.changed),
+              })),
+              ...(children ? [{ name: 'Configuration', icon: Settings, selected: path === null }] : []),
+            ]}
+            onSelect={(index) => select(visible[index]?.path ?? null)}
+          />
+          {updating && (
+            <span className="shrink-0 pr-3 text-xs text-muted-foreground">
+              {visible.length === 1 ? '1 file changed' : `${visible.length} files changed`}
+            </span>
+          )}
+        </div>
       )}
       {error && <p role="alert">Could not open release files. {error}</p>}
       {path === null || error ? (

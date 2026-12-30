@@ -1,3 +1,4 @@
+use super::adoption::import_model;
 use super::apply::build_image_override;
 use super::*;
 
@@ -83,10 +84,12 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
     let id = Uuid::now_v7();
     crate::Stack {
         last_applied_git_commit: None,
+        git_drift_spec: None,
         files_pending: false,
         import_reference: None,
         has_applied: true,
         has_pending_desired_changes: false,
+        needs_sops_credential: false,
         binding_status: None,
         catalog_git: None,
         published_ports: Default::default(),
@@ -126,6 +129,23 @@ fn stack(status: StackReleaseStatus, policy: StackDriftPolicy) -> crate::Stack {
         tags: Vec::new(),
         latest_activity: None,
     }
+}
+
+#[test]
+fn an_unbound_stack_keeps_drift_detection_but_pauses_repair() {
+    let mut stack = stack(
+        StackReleaseStatus::Healthy,
+        StackDriftPolicy {
+            mode: crate::StackDriftMode::AutoFix,
+            auto_start_stopped_containers: true,
+            ..Default::default()
+        },
+    );
+    stack.needs_sops_credential = true;
+    assert!(stack.can_observe_drift());
+    let context = crate::StackDriftContext::from(stack);
+    assert_eq!(context.drift_policy.mode, crate::StackDriftMode::DetectOnly);
+    assert!(!context.drift_policy.auto_start_stopped_containers);
 }
 
 #[test]
@@ -423,6 +443,29 @@ fn stale_state_recovery_only_accepts_stable_container_aggregates() {
 }
 
 #[test]
+fn import_membership_uses_the_services_from_the_verified_host_snapshot() {
+    let files = vec!["services: {api: {image: test}, worker: {image: test}}".to_owned()];
+    let mut spec: StackSpec = serde_json::from_value(serde_json::json!({
+        "$type": "Host", "projectName": "demo", "revision": "draft",
+        "host": {"directory": "/demo", "composePaths": ["compose.yaml"]}
+    }))
+    .unwrap();
+    let mut disk = crate::host::HostSnapshot {
+        project: "demo".into(),
+        target: "fixture:1:2".into(),
+        services: vec!["api".into(), "worker".into()],
+        ..Default::default()
+    };
+    spec.pin_host(disk.clone()).unwrap();
+    assert_eq!(import_model(&files, &spec).unwrap().services.len(), 2);
+    disk.services = vec!["api".into()];
+    spec.pin_host(disk).unwrap();
+    let active = import_model(&files, &spec).unwrap();
+    assert_eq!(active.services.len(), 1);
+    assert_eq!(active.services[0].name, "api");
+}
+
+#[test]
 fn import_fingerprint_changes_with_authoritative_runtime_state() {
     let platform_id = Uuid::now_v7();
     let base = StackImportClaim {
@@ -467,34 +510,42 @@ fn build_image_override_quotes_service_names_and_uses_resolved_images() {
     );
 }
 
-#[test]
-fn git_drift_is_pinned_to_the_deployed_commit_and_requires_a_baseline() {
+#[tokio::test]
+async fn git_drift_requires_a_deployed_commit_even_with_an_unapplied_pin() {
     let mut stack = stack(StackReleaseStatus::Healthy, StackDriftPolicy::default());
     stack.stack_source = StackSource::Git;
     stack.spec = Some(serde_json::from_value(serde_json::json!({"$type":"Git", "gitRepoId":Uuid::now_v7(), "branch":"main", "commitSha":"unapplied", "composePaths":["compose.yml","override.yml"]})).unwrap());
     assert!(matches!(
-        drift_source_claim(&stack.clone().into(), stack.audit.created_by_actor_id),
+        drift_inputs::git_compose(None, &stack.into(), &CancellationToken::new()).await,
         Err(StackError::Conflict(_))
     ));
+}
+
+#[test]
+fn git_drift_uses_the_last_full_apply_after_an_edit_or_failed_release() {
+    let mut stack = stack(StackReleaseStatus::Healthy, StackDriftPolicy::default());
+    stack.stack_source = StackSource::Git;
+    let git_spec = |project: &str| -> StackSpec {
+        serde_json::from_value(serde_json::json!({
+            "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main",
+            "composePaths": [format!("{project}.yml")], "projectName": project
+        }))
+        .unwrap()
+    };
+    let applied = git_spec("deployed");
+    stack.spec = Some(git_spec("draft"));
+    stack.git_drift_spec = Some(Box::new(applied.clone()));
     stack.source = Some(
-        serde_json::from_value(
-            serde_json::json!({"sourceType":"Git", "resolvedCommitSha":"abc123"}),
-        )
+        serde_json::from_value(serde_json::json!({
+            "sourceType": "Git", "resolvedCommitSha": "failed"
+        }))
         .unwrap(),
     );
-    let claim = drift_source_claim(&stack.clone().into(), stack.audit.created_by_actor_id).unwrap();
-    let StackSpec::Git {
-        commit_sha,
-        compose_paths,
-        ..
-    } = claim.spec
-    else {
-        panic!("Git spec expected")
-    };
-    assert_eq!(commit_sha.as_deref(), Some("abc123"));
-    assert_eq!(compose_paths, ["compose.yml", "override.yml"]);
-    assert_eq!(claim.release_id, stack.current_stack_release_id);
-    assert_eq!(claim.operation, "Drift");
+    stack.last_applied_git_commit = Some("successful".into());
+    let context = crate::StackDriftContext::from(stack);
+    assert_eq!(context.project(), "deployed");
+    assert_eq!(context.deployed_commit.as_deref(), Some("successful"));
+    assert_eq!(context.spec, Some(applied));
 }
 
 #[test]
@@ -637,71 +688,260 @@ async fn drift_pass_reuses_only_successful_identical_desired_inputs() {
     impl crate::StackSourceMaterializerPort for Reader {
         fn materialize<'a>(
             &'a self,
-            _: &'a StackOperationClaim,
+            _: Uuid,
+            revision: GitRevision<'a>,
+            paths: Option<&'a [String]>,
             _: &'a CancellationToken,
-        ) -> BoxFuture<'a, Result<crate::StackApplySource, StackError>> {
-            unreachable!()
-        }
-        fn compose_contents<'a>(
-            &'a self,
-            claim: &'a StackOperationClaim,
-            _: &'a CancellationToken,
-        ) -> BoxFuture<'a, Result<Vec<String>, StackError>> {
+        ) -> BoxFuture<'a, Result<GitStackSnapshot, StackError>> {
             let call = self.0.fetch_add(1, Ordering::SeqCst);
-            assert!(
-                matches!(&claim.spec, StackSpec::Git{commit_sha:Some(sha),..} if sha=="deployed")
-            );
+            assert!(matches!(revision, GitRevision::Cached("deployed")));
+            let paths = paths.expect("drift reads only the selected Compose inputs");
+            assert_eq!(paths[0], if call < 2 { "compose.yml" } else { "extra.yml" });
+            assert_eq!(paths.len(), 2);
             Box::pin(async move {
                 if call == 0 {
                     return Err(StackError::NotFound);
                 }
-                Ok(vec!["services:\n  git:\n    image: nginx\n".into()])
+                Ok(GitStackSnapshot {
+                    resolved_commit_sha: "deployed".into(),
+                    files: paths
+                        .iter()
+                        .map(|path| StackSourceFile {
+                            relative_path: path.clone(),
+                            content: b"services:\n  git:\n    image: nginx\n".to_vec(),
+                        })
+                        .collect(),
+                })
             })
         }
     }
     let reader = Reader(AtomicUsize::new(0));
     let token = CancellationToken::new();
-    let actor = ActorId::new(Uuid::now_v7());
     let mut pass = DriftPass::default();
     let mut stack: crate::StackDriftContext =
         stack(StackReleaseStatus::Healthy, StackDriftPolicy::default()).into();
-    let first = pass.load(None, &token, &stack, actor).await.unwrap();
+    let first = pass.load(None, &token, &stack).await.unwrap();
     stack.row_version += 1;
-    let same = pass.load(None, &token, &stack, actor).await.unwrap();
+    let same = pass.load(None, &token, &stack).await.unwrap();
     assert!(Arc::ptr_eq(&first, &same));
     if let Some(StackSpec::WebEditor { compose_file, .. }) = &mut stack.spec {
         *compose_file = "services:\n  changed:\n    image: nginx\n".into();
     }
     assert!(
-        pass.load(None, &token, &stack, actor)
+        pass.load(None, &token, &stack)
             .await
             .unwrap()
             .contains("changed")
     );
-    stack.spec=Some(serde_json::from_value(serde_json::json!({"$type":"Git","gitRepoId":Uuid::now_v7(),"branch":"main","composePaths":["compose.yml","extra.yml"]})).unwrap());
+    stack.spec=Some(serde_json::from_value(serde_json::json!({"$type":"Git","gitRepoId":Uuid::now_v7(),"branch":"main","commitSha":"unapplied","composePaths":["compose.yml","extra.yml"]})).unwrap());
     stack.deployed_commit = Some("deployed".into());
-    assert!(
-        pass.load(Some(&reader), &token, &stack, actor)
-            .await
-            .is_err()
-    );
-    let names = pass
-        .load(Some(&reader), &token, &stack, actor)
-        .await
-        .unwrap();
+    assert!(pass.load(Some(&reader), &token, &stack).await.is_err());
+    let names = pass.load(Some(&reader), &token, &stack).await.unwrap();
     stack.id = Uuid::now_v7();
     assert!(Arc::ptr_eq(
         &names,
-        &pass
-            .load(Some(&reader), &token, &stack, actor)
-            .await
-            .unwrap()
+        &pass.load(Some(&reader), &token, &stack).await.unwrap()
     ));
     if let Some(StackSpec::Git { compose_paths, .. }) = &mut stack.spec {
         compose_paths.reverse();
     }
-    pass.load(Some(&reader), &token, &stack, actor)
+    pass.load(Some(&reader), &token, &stack).await.unwrap();
+    assert_eq!(reader.0.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn git_sops_discovery_reads_only_declared_files_at_one_commit() {
+    use super::source::{Selection, materialize};
+    use crate::sops::Plan;
+
+    struct Reader {
+        second_commit: &'static str,
+    }
+
+    impl StackSourceMaterializerPort for Reader {
+        fn materialize<'a>(
+            &'a self,
+            _: Uuid,
+            revision: GitRevision<'a>,
+            paths: Option<&'a [String]>,
+            _: &'a CancellationToken,
+        ) -> BoxFuture<'a, Result<GitStackSnapshot, StackError>> {
+            let commit = match (revision, paths) {
+                (GitRevision::Cached("main"), Some(request)) => {
+                    assert_eq!(request, ["app/compose.yml", "override.yml", "app/.env"]);
+                    "first"
+                }
+                (GitRevision::Cached("first"), Some(request)) => {
+                    assert_eq!(request, ["app/service.env", "optional.env"]);
+                    self.second_commit
+                }
+                (GitRevision::Cached("main"), None) => "first",
+                _ => panic!("unexpected Git source request"),
+            };
+            Box::pin(async move {
+                let files = [
+                    ("other/large.bin", "unrelated"),
+                    (
+                        "app/compose.yml",
+                        "services: {web: {env_file: [./service.env, .env]}}",
+                    ),
+                    (
+                        "override.yml",
+                        "x: &base {env_file: [service.env, {path: ../optional.env, required: false}]}\n\
+                         services: {worker: {<<: *base}}",
+                    ),
+                    ("app/.env", "MODE=demo"),
+                    ("app/service.env", "KEY=ENC[test]\nsops_mac=ENC[test]"),
+                ];
+                Ok(GitStackSnapshot {
+                    resolved_commit_sha: commit.into(),
+                    files: files
+                        .into_iter()
+                        .filter(|(path, _)| {
+                            paths.is_none_or(|paths| paths.iter().any(|p| p == path))
+                        })
+                        .map(|(path, text)| StackSourceFile {
+                            relative_path: path.into(),
+                            content: text.as_bytes().to_vec(),
+                        })
+                        .collect(),
+                })
+            })
+        }
+    }
+
+    let mut spec: StackSpec = serde_json::from_value(serde_json::json!({
+        "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main",
+        "composePaths": ["app/compose.yml", "override.yml"], "composeEnvFilesFromRepo": ["app/.env"],
+    }))
+    .unwrap();
+    let cancel = CancellationToken::new();
+    let reader = Reader {
+        second_commit: "first",
+    };
+    let discover = materialize(Some(&reader), &spec, Selection::Discovery, &cancel)
         .await
         .unwrap();
-    assert_eq!(reader.0.load(Ordering::SeqCst), 3);
+    let full = materialize(Some(&reader), &spec, Selection::Review, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(discover.files.len(), 4);
+    assert_eq!(full.files.len(), 5);
+    let review = Plan::read(&discover, &spec, false).unwrap().review;
+    assert_eq!(
+        review.revision,
+        Plan::read(&full, &spec, false).unwrap().review.revision
+    );
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|f| f.path == "app/service.env" && f.encrypted && f.services == ["web", "worker"])
+    );
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|f| f.path == "optional.env" && f.missing && !f.required)
+    );
+
+    let changed = Reader {
+        second_commit: "second",
+    };
+    assert!(matches!(
+        materialize(Some(&changed), &spec, Selection::Discovery, &cancel).await,
+        Err(StackError::Conflict(_))
+    ));
+
+    // A generated path must still be checked against unrelated repository files.
+    spec.common_mut().env_file_path = Some("other".into());
+    if let StackSpec::Git {
+        working_directory, ..
+    } = &mut spec
+    {
+        *working_directory = Some(".".into());
+    }
+    let source = materialize(Some(&reader), &spec, Selection::Discovery, &cancel)
+        .await
+        .unwrap();
+    assert!(
+        matches!(Plan::read(&source, &spec, false), Err(StackError::Validation(message)) if message.contains("generated Bindings file"))
+    );
+}
+
+#[tokio::test]
+async fn git_review_reads_the_cache_and_import_checks_mapped_files_after_synchronization() {
+    use super::source::{Selection, materialize};
+    struct Reader;
+    impl StackSourceMaterializerPort for Reader {
+        fn materialize<'a>(
+            &'a self,
+            _: Uuid,
+            revision: GitRevision<'a>,
+            paths: Option<&'a [String]>,
+            _: &'a CancellationToken,
+        ) -> BoxFuture<'a, Result<GitStackSnapshot, StackError>> {
+            assert!(paths.is_none());
+            let sha = match revision {
+                GitRevision::Cached("main") => "cached",
+                GitRevision::Cached("pinned") => "pinned",
+                GitRevision::Synchronize {
+                    actor,
+                    branch: "main",
+                } if actor.value() == Uuid::from_u128(42) => "synced",
+                _ => panic!("unexpected source request"),
+            };
+            Box::pin(async move {
+                Ok(GitStackSnapshot {
+                    resolved_commit_sha: sha.into(),
+                    files: ["app/compose.yml", "app/secret.enc.env"]
+                        .map(|path| StackSourceFile {
+                            relative_path: path.into(),
+                            content: vec![],
+                        })
+                        .to_vec(),
+                })
+            })
+        }
+    }
+    let actor = ActorId::new(Uuid::from_u128(42));
+    let token = CancellationToken::new();
+    let mut spec: StackSpec = serde_json::from_value(serde_json::json!({
+        "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main",
+        "composePaths": ["app/compose.yml"], "composeEnvFilesFromRepo": ["app/.env"],
+    }))
+    .unwrap();
+    let review = materialize(Some(&Reader), &spec, Selection::Review, &token)
+        .await
+        .unwrap();
+    assert_eq!(review.working_directory, "app");
+    assert_eq!(review.resolved_commit_sha.as_deref(), Some("cached"));
+    let import = || Selection::Import(actor, StackImportKind::ComposeProject);
+    assert!(
+        matches!(materialize(Some(&Reader), &spec, import(), &token).await, Err(StackError::Validation(message)) if message.contains("app/.env"))
+    );
+    spec.common_mut().sops = Some(
+        serde_json::from_value(serde_json::json!({
+            "files": [{"path":"app/secret.enc.env","useAs":"app/.env"}]
+        }))
+        .unwrap(),
+    );
+    // Aliases need a full snapshot to check the destination for conflicts.
+    materialize(Some(&Reader), &spec, Selection::Discovery, &token)
+        .await
+        .unwrap();
+    let source = materialize(Some(&Reader), &spec, import(), &token)
+        .await
+        .unwrap();
+    assert_eq!(source.resolved_commit_sha.as_deref(), Some("synced"));
+    assert_eq!(source.env_file_paths, ["app/.env"]);
+    let applied = materialize(
+        Some(&Reader),
+        &spec,
+        Selection::Apply(actor, Some("pinned")),
+        &token,
+    )
+    .await
+    .unwrap();
+    assert_eq!(applied.resolved_commit_sha.as_deref(), Some("pinned"));
 }

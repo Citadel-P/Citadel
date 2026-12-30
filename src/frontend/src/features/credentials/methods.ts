@@ -3,6 +3,7 @@ import { CredentialMethod as Method } from '@/api/generated/api.types';
 import { CitadelIcons, DockerIcon, GitHubIcon, secretProviderIcons } from '@/lib/icons';
 
 export const methods = {
+  Sops: [Method.SopsAge],
   Git: [Method.Token, Method.Basic, Method.SshKey],
   SecretProvider: [Method.VaultKvV2, Method.Infisical, Method.Doppler],
   Registry: [Method.DockerHub, Method.GitHub, Method.Custom],
@@ -26,11 +27,15 @@ export const usageOptions = [
     value: 'SecretProvider',
     label: 'Secret Provider',
     icon: CitadelIcons.Secret,
-    description: 'Read external secrets during execution.',
+    description: 'Read external secrets or decrypt environment files.',
   },
 ] as const;
 
-export const usageLabel = (usage: string) => usageOptions.find((option) => option.value === usage)?.label ?? usage;
+// Group SOPS for display only. Bindings use methods.SecretProvider for individual secret lookups.
+export const usageOption = (usage?: string) =>
+  usageOptions.find((option) => option.value === (usage === 'Sops' ? 'SecretProvider' : usage));
+
+export const usageLabel = (usage: string) => usageOption(usage)?.label ?? usage;
 
 export const methodLabels: Record<Method, string> = {
   Infisical: 'Infisical',
@@ -38,6 +43,7 @@ export const methodLabels: Record<Method, string> = {
   VaultKvV2: 'Vault / OpenBao · KV v2',
   Token: 'Access token',
   Basic: 'Username and password',
+  SopsAge: 'SOPS (age)',
   SshKey: 'SSH private key',
   DockerHub: 'Docker Hub',
   GitHub: 'GitHub Container Registry',
@@ -49,6 +55,7 @@ export const methodIcons = {
   Token: CitadelIcons.Credential,
   Basic: UserRound,
   SshKey: FileKey,
+  SopsAge: FileKey,
   DockerHub: DockerIcon,
   GitHub: GitHubIcon,
   Custom: Globe,

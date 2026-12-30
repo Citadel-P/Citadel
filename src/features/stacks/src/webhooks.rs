@@ -59,7 +59,8 @@ pub fn stack_webhook_fingerprint(spec: &StackSpec) -> Result<String, StackError>
 }
 
 pub fn can_queue_stack_webhook(spec: &StackSpec) -> bool {
-    !spec.has_host_commands()
+    !spec.needs_sops_credential()
+        && !spec.has_host_commands()
         && matches!(spec, StackSpec::Git { commit_sha, update_behavior: StackUpdateBehavior::StackAutoDeploy,
         webhook: Some(webhook), .. } if commit_sha.as_deref().is_none_or(|sha|sha.trim().is_empty()) && webhook.config.enabled)
 }
@@ -100,6 +101,12 @@ pub fn stack_git_change<'a>(
     let mut inputs = compose_paths
         .iter()
         .chain(env_files)
+        .chain(
+            spec.common()
+                .sops
+                .iter()
+                .flat_map(|c| c.files.iter().map(|f| &f.path)),
+        )
         .map(|path| path.replace('\\', "/"))
         .collect::<std::collections::BTreeSet<_>>();
     if removed.any(|path| inputs.contains(path)) {
@@ -190,6 +197,12 @@ pub fn stack_git_path_matches(
     let paths = compose_paths
         .iter()
         .chain(&source.compose_paths)
+        .chain(
+            spec.common()
+                .sops
+                .iter()
+                .flat_map(|c| c.files.iter().map(|f| &f.path)),
+        )
         .chain(compose_env_files_from_repo)
         .chain(additional_env_file_from_repo)
         .chain(
@@ -474,6 +487,50 @@ mod tests {
             spec.common_mut().post_deploy = None;
         }
         assert!(can_queue_stack_webhook(&spec));
+    }
+
+    #[test]
+    fn watches_the_physical_file_of_a_mapped_service_input() {
+        let mut spec = spec();
+        let source = source();
+        let StackSpec::Git { watch_paths, .. } = &mut spec else {
+            unreachable!()
+        };
+        watch_paths.clear();
+        let file = "private/api.enc.env";
+        spec.common_mut().sops = Some(crate::sops::SopsConfig {
+            credential_id: Some(uuid::Uuid::now_v7()),
+            files: vec![crate::sops::SopsFile {
+                path: file.into(),
+                use_as: Some("apps/api/api.env".into()),
+            }],
+            approval: None,
+            material_revision: None,
+        });
+        assert!(can_queue_stack_webhook(&spec));
+        spec.common_mut().sops.as_mut().unwrap().credential_id = None;
+        assert!(!can_queue_stack_webhook(&spec));
+        // Discovery still reports changes while automatic deployment is paused.
+        assert_eq!(
+            stack_git_change(
+                &spec,
+                &source,
+                [file].into_iter(),
+                std::iter::empty(),
+                false
+            ),
+            Some(StackGitChange::Configuration)
+        );
+        assert_eq!(
+            stack_git_change(
+                &spec,
+                &source,
+                [file].into_iter(),
+                [file].into_iter(),
+                false
+            ),
+            Some(StackGitChange::MissingConfiguration)
+        );
     }
 
     #[test]

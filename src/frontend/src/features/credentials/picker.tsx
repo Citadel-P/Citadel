@@ -1,9 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ExternalLink, Globe, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
-import { Authentication, CredentialMethod as Method, RegistryKind } from '@/api/generated/api.types';
+import {
+  Authentication,
+  CredentialMethod as Method,
+  type CredentialView,
+  RegistryKind,
+} from '@/api/generated/api.types';
 import type { ResourceResponse } from '@/api/types';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { ResourceSelectorField } from '@/components/custom/common';
@@ -43,39 +48,77 @@ type Props = {
   existing?: { authenticated: boolean; credentialId?: string | null };
   value?: Authentication | null;
   disabled?: boolean;
+  summary?: boolean;
+  onRevisionChange?: (revision: number | undefined) => void;
   onChange: (value: Authentication) => void;
 };
-export function CredentialPicker({ usage, target, provider, existing, value, disabled, onChange }: Props) {
-  const [open, setOpen] = useState(false);
+export function CredentialPicker({
+  usage,
+  target,
+  provider,
+  existing,
+  value,
+  disabled,
+  onChange,
+  onRevisionChange,
+  summary,
+}: Props) {
   const client = useQueryClient();
+  const [importTarget, setImportTarget] = useState<string>();
   const { data, credentials, isError, isLoading, isFetching, refetch } = useCredentialsGroup([], true);
-  if (containsCredential(target, usage === 'Git' ? 'url' : 'registryHost')) {
+  const sops = usage === 'Sops';
+  const destination = sops ? target : usage === 'Git' ? gitDestination(target) : target.trim().toLowerCase();
+  const method = sops
+    ? Method.SopsAge
+    : provider
+      ? Method[provider]
+      : destination.startsWith('ssh:')
+        ? Method.SshKey
+        : undefined;
+  const compatible = (item: NonNullable<typeof credentials>[number]) =>
+    item.canUse &&
+    item.usage === usage &&
+    (!method || item.method === method) &&
+    (sops
+      ? !!destination && (!item.destination || item.destination === destination)
+      : !destination || item.destination === destination);
+  const items = (credentials ?? []).filter(compatible);
+  // An unchanged association is safe to keep even when the actor cannot select it again.
+  const keeping = !sops && !value && existing?.authenticated;
+  const linked = keeping ? credentials?.find((item) => item.id === existing.credentialId) : undefined;
+  const selected = value?.kind === 'Credential' ? items.find((item) => item.id === value.credentialId) : linked;
+  const revision = isError ? undefined : selected?.materialRevision;
+  useEffect(() => onRevisionChange?.(revision), [onRevisionChange, revision]);
+  if (!sops && containsCredential(target, usage === 'Git' ? 'url' : 'registryHost')) {
     return (
       <div role="alert">
         <AlertMessage type="error" title="Remove the embedded login before choosing authentication." />
       </div>
     );
   }
-  const destination = usage === 'Git' ? gitDestination(target) : target.trim().toLowerCase();
-  const method = provider ? Method[provider] : destination.startsWith('ssh:') ? Method.SshKey : undefined;
-  const compatible = (item: NonNullable<typeof credentials>[number]) =>
-    item.canUse &&
-    item.usage === usage &&
-    (!method || item.method === method) &&
-    (!destination || item.destination === destination);
-  const items = (credentials ?? []).filter(compatible);
-  // An unchanged association is safe to keep even when the actor cannot select it again.
-  const keeping = !value && existing?.authenticated;
-  const linked = keeping ? credentials?.find((item) => item.id === existing.credentialId) : undefined;
-  const selected = value?.kind === 'Credential' ? items.find((item) => item.id === value.credentialId) : linked;
-  const canCreate = !!data?.data.capabilities.canWrite && !disabled && !isError;
+  const canCreate = (!sops || !!destination) && !!data?.data.capabilities.canWrite && !disabled && !isError;
+  if (importTarget && (importTarget !== destination || !canCreate || !sops)) setImportTarget(undefined);
   const allowAnonymous =
-    provider !== RegistryKind.DockerHub && (usage !== 'Git' || (!!destination && !destination.startsWith('ssh:')));
+    !sops &&
+    provider !== RegistryKind.DockerHub &&
+    (usage !== 'Git' || (!!destination && !destination.startsWith('ssh:')));
   const anonymous = value?.kind === 'Anonymous' || (!value && existing?.authenticated === false);
-  const placeholder = anonymous ? 'Anonymous' : keeping ? 'Existing credential' : 'Choose authentication';
+  const placeholder = sops
+    ? 'Choose an age credential'
+    : anonymous
+      ? 'Anonymous'
+      : keeping
+        ? 'Existing credential'
+        : 'Choose authentication';
   const unavailable = value?.kind === 'Credential' && !selected && !!data;
   const relativePath = usage === 'Git' && !destination && target ? '/' + target : '';
 
+  if (summary)
+    return (
+      <span className="truncate">
+        {isLoading ? 'Loading…' : isError ? 'Unavailable' : (selected?.name ?? 'Restricted')}
+      </span>
+    );
   return (
     <div className="grid min-w-0 max-w-lg gap-2">
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
@@ -91,6 +134,9 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
           clearLabel="Use anonymous access"
           clearSelected={anonymous}
           allowClear={allowAnonymous}
+          createAction={
+            sops && canCreate ? { label: 'Import age key', onSelect: () => setImportTarget(destination) } : undefined
+          }
           onSelect={(item) => {
             if (item) onChange({ kind: 'Credential', credentialId: item.id });
             else if (allowAnonymous) onChange({ kind: 'Anonymous' });
@@ -108,45 +154,26 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
             </span>
           )}
         />
-        {canCreate && (
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-              <Button type="button" variant="outline">
-                <Plus aria-hidden />
-                Create credential
-              </Button>
-            </DialogTrigger>
-            <DialogContent scrollBody>
-              <DialogHeader>
-                <DialogTitle icon={CitadelIcons.Credential}>Create credential</DialogTitle>
-                <DialogDescription>
-                  Canceling the {usage === 'Git' ? 'Git repository' : 'registry'} form won’t delete this credential.
-                </DialogDescription>
-              </DialogHeader>
-              <FormFieldAccessibilityContext.Provider value={undefined}>
-                <CredentialForm
-                  mode="add"
-                  inline
-                  disabled={disabled}
-                  usage={usage}
-                  method={method}
-                  destination={destination}
-                  onClose={() => setOpen(false)}
-                  onCreated={(created) => {
-                    setOpen(false);
-                    // The form already refreshed active lists. Use that authorized response.
-                    const result = client.getQueryData<ResourceResponse<'listCredentials'>>(credentialKeys.list());
-                    if (result?.data.credentials.some((item) => item.id === created.id && compatible(item)))
-                      onChange({ kind: 'Credential', credentialId: created.id });
-                    else
-                      toast.info(
-                        'Credential saved separately. Refresh the list and check Use permission before attaching it.',
-                      );
-                  }}
-                />
-              </FormFieldAccessibilityContext.Provider>
-            </DialogContent>
-          </Dialog>
+        {canCreate && (!sops || importTarget === destination) && (
+          <CreateCredentialDialog
+            key={sops ? destination : usage}
+            usage={usage}
+            onImportClose={() => setImportTarget(undefined)}
+            method={method}
+            destination={destination}
+            onCreated={(created) => {
+              // The form already refreshed active lists. Use that authorized response.
+              const result = client.getQueryData<ResourceResponse<'listCredentials'>>(credentialKeys.list());
+              if (result?.data.credentials.some((item) => item.id === created.id && compatible(item)))
+                onChange({ kind: 'Credential', credentialId: created.id });
+              else
+                toast.info(
+                  sops
+                    ? 'Credential saved. Check Credential Execute and Use permissions before connecting it.'
+                    : 'Credential saved separately. Refresh the list and check Use permission before attaching it.',
+                );
+            }}
+          />
         )}
       </div>
       {isError ? (
@@ -168,7 +195,7 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
             This selection is unavailable. Choose a compatible credential.
           </AlertMessage>
         </div>
-      ) : selected ? (
+      ) : sops ? null : selected ? (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
             <span>{methodLabels[selected.method]}</span>
@@ -203,6 +230,68 @@ export function CredentialPicker({ usage, target, provider, existing, value, dis
         </p>
       )}
     </div>
+  );
+}
+
+// Source changes and revoked permissions must discard the dialog, including
+// the result of any age key import that has not finished yet.
+function CreateCredentialDialog({
+  usage,
+  destination,
+  method,
+  onCreated,
+  onImportClose,
+}: {
+  onImportClose: () => void;
+  usage: Props['usage'];
+  destination: string;
+  method?: Method;
+  onCreated: (created: CredentialView) => void;
+}) {
+  const sops = usage === 'Sops';
+  const [open, setOpen] = useState(sops);
+  const changeOpen = (next: boolean) => {
+    if (!next && sops) onImportClose();
+    setOpen(next);
+  };
+  return (
+    <Dialog open={open} onOpenChange={changeOpen}>
+      {!sops && (
+        <DialogTrigger asChild>
+          <Button type="button" variant="outline">
+            <Plus aria-hidden />
+            Create credential
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent scrollBody>
+        <DialogHeader>
+          <DialogTitle icon={CitadelIcons.Credential}>
+            {sops ? 'Import age credential' : 'Create credential'}
+          </DialogTitle>
+          <DialogDescription>
+            Canceling the {sops ? 'Stack' : usage === 'Git' ? 'Git repository' : 'registry'} form won’t delete this
+            credential.
+          </DialogDescription>
+        </DialogHeader>
+        <FormFieldAccessibilityContext.Provider value={undefined}>
+          {open && (
+            <CredentialForm
+              mode="add"
+              inline
+              usage={usage}
+              method={method}
+              destination={sops ? '' : destination}
+              onClose={() => changeOpen(false)}
+              onCreated={(created) => {
+                changeOpen(false);
+                onCreated(created);
+              }}
+            />
+          )}
+        </FormFieldAccessibilityContext.Provider>
+      </DialogContent>
+    </Dialog>
   );
 }
 

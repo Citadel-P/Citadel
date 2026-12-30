@@ -1519,6 +1519,7 @@ impl Fixture {
         StackApplySource {
             host: None,
             config_volumes: Default::default(),
+            protected_dotenv: false,
             private_environment: false,
             generated_env_path: None,
             files: vec![
@@ -1595,6 +1596,7 @@ async fn swarm_material_capture_preserves_mounts_fences_late_results_and_recover
     let source = StackApplySource {
         host: None,
         config_volumes: Default::default(),
+        protected_dotenv: false,
         private_environment: false,
         generated_env_path: None,
         files: vec![

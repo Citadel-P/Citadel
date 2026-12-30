@@ -51,6 +51,9 @@ pub use releases::GithubReleaseSource;
 
 mod artifacts;
 pub use artifacts::GithubReleaseArtifacts;
+pub(super) use artifacts::{release_bytes, release_client};
+#[cfg(target_os = "linux")]
+pub(super) use files::open_secure;
 
 #[cfg(target_os = "linux")]
 mod inspection;

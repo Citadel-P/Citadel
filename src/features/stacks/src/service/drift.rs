@@ -23,7 +23,7 @@ impl StackService {
         actor: ActorId,
         can_auto_fix: bool,
     ) -> Result<(StackDriftReport, bool), StackError> {
-        let report = self.inspect_drift(stack, actor).await?;
+        let report = self.inspect_drift(stack).await?;
         self.finish_drift_observation(stack, actor, can_auto_fix, report)
             .await
     }
@@ -64,7 +64,7 @@ impl StackService {
             ));
         }
         let context = stack.resource.into();
-        let report = self.inspect_drift(&context, actor).await?;
+        let report = self.inspect_drift(&context).await?;
         self.observe_drift(&context, &report).await;
         Ok(report)
     }
@@ -72,7 +72,6 @@ impl StackService {
     async fn inspect_drift(
         &self,
         stack: &crate::StackDriftContext,
-        actor: ActorId,
     ) -> Result<StackDriftReport, StackError> {
         let platform_id = stack.platform_id.ok_or(StackError::NotFound)?;
         let project = stack.project();
@@ -93,13 +92,12 @@ impl StackService {
                 StackReleaseStatus::Stopped | StackReleaseStatus::Paused
             )
         {
-            let claim = drift_source_claim(stack, actor)?;
-            let source = self.source_materializer.as_ref().ok_or_else(|| {
-                StackError::Runtime("Git Stack source reading is unavailable.".into())
-            })?;
-            let files = source
-                .compose_contents(&claim, &self.shutdown.child_token())
-                .await?;
+            let files = drift_inputs::git_compose(
+                self.source_materializer.as_deref(),
+                stack,
+                &self.shutdown,
+            )
+            .await?;
             compare_compose(stack.id, platform_id, &stack.drift_policy, &runtime, &files)
         } else {
             calculate_spec_drift(
@@ -183,6 +181,11 @@ impl StackService {
         let stack = self.store.get_authorized(actor, administrator, id).await?;
         if !self.operational_guardrails_enabled().await? {
             return Err(StackError::LicenseRequired("OperationalGuardrails"));
+        }
+        if stack.needs_sops_credential {
+            return Err(validation(
+                "Connect a SOPS credential before repairing drift.",
+            ));
         }
         if stack.control_state == citadel_primitives::ResourceControlState::Processing
             || matches!(
@@ -673,32 +676,4 @@ pub(super) fn compare_names(
         has_structural_drift: has_structural,
         drifts,
     }
-}
-
-/// Never compare a deployed release against a moving branch or an unapplied pin.
-pub(super) fn drift_source_claim(
-    stack: &crate::StackDriftContext,
-    actor: ActorId,
-) -> Result<StackOperationClaim, StackError> {
-    let mut spec = stack.spec.clone().ok_or(StackError::NotFound)?;
-    let source = stack.deployed_commit.as_ref().filter(|commit| !commit.trim().is_empty())
-        .ok_or_else(|| StackError::Conflict("The deployed Git commit is unavailable. Reapply the Stack to establish its drift baseline.".into()))?;
-    let StackSpec::Git { commit_sha, .. } = &mut spec else {
-        return Err(validation("A Git Stack is required."));
-    };
-    *commit_sha = Some(source.clone());
-    Ok(StackOperationClaim {
-        registry_association: None,
-        stack_id: stack.id,
-        release_id: stack.current_stack_release_id,
-        platform_id: stack.platform_id.ok_or(StackError::NotFound)?,
-        name: stack.name.clone(),
-        project_name: drift_project_name(stack.id, &stack.name, stack.spec.as_ref()),
-        platform_type: stack.platform_type,
-        spec,
-        row_version: stack.row_version,
-        actor_id: actor.value(),
-        operation: "Drift".into(),
-        service_names: Vec::new(),
-    })
 }

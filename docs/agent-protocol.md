@@ -90,8 +90,13 @@ For open Stack pages, Core can send a conditional read (`Check`) with
 the last observed revision. The executor recaptures approved inputs and
 returns only the target and revision for an unchanged, readable project.
 Changed inputs follow the full read path. Apply, save and background
-validation always use full reads. A Save response includes `saveOriginals`
-with the revision-checked original text of confirmed replacements only.
+validation always use full reads. A `Save` edit with an empty revision and
+an explicit `Environment` or `Config` kind requests exclusive creation in
+an existing directory on a writable mapping. Replacements require a
+matching file revision and omit the kind. The executor checks both the
+current and proposed Compose inputs. A Save response includes `saveOriginals`
+with the revision-checked text of confirmed replacements and an absent
+original for each confirmed creation.
 When originals are present, send only content digests for the post-write
 comparison. Core compares those with the digests of the reference files
 and pairs each original with the submitted edit for the activity.
@@ -996,3 +1001,17 @@ one valid `X-Forwarded-For` chain and one `X-Forwarded-Proto: https` header.
 These checks run before Edge authentication. They do not authenticate an Agent
 or encrypt the private upstream. See the [transport guide](content/docs/operations/tls-and-secure-agent-transport.md)
 for deployment details.
+
+### Protected Stack environment files
+
+Core resolves SOPS credentials locally. Direct and Edge use the authenticated
+Host files operation for a revision-checked private Compose validation.
+`ValidateSops` receives the selected Host project and transient inputs and
+returns the target, revision and service names only. The executor reopens
+the confined project, verifies the captured source and stages mapped names
+privately. No age identity or SOPS binary is sent to the Agent.
+
+`StackApplyRequest.protected_dotenv` preserves project input order on Standalone
+and requires private execution without pre/post commands. The executor keeps
+its normal admission checks and private diagnostic filtering. This is a
+same-build Core and Agent contract.

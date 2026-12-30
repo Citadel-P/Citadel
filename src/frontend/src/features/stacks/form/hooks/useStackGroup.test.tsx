@@ -18,7 +18,7 @@ import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { createStack } from '@/test/factories/resources';
 import { StackFormComponents } from '..';
 import { HostStatus } from '../host-actions';
-import { hostFromPath } from '../host-selection';
+import { hostFromPath } from '@/lib/compose-files';
 import { useStackGroup } from './useStackGroup';
 import { useHTTPErrorHandler, useRead } from '@/lib/hooks';
 

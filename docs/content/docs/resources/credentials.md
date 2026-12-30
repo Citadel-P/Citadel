@@ -1,9 +1,9 @@
 ---
 title: "Credentials"
-description: "Create, reuse, test and rotate Git, registry and secret provider logins."
+description: "Create, reuse, test and rotate Git, registry and secret provider logins and SOPS age identities."
 ---
 
-Open **Configuration → Credentials** to manage logins for [Git Repositories](/resources/git-repositories), [Container Registries](/resources/registries) and secret providers. Choose a Git repository for source files or a container registry for images. Each resource can use a saved credential.
+Open **Configuration → Credentials** to manage logins for [Git Repositories](/resources/git-repositories), [Container Registries](/resources/registries) and secret providers, as well as age keys for [SOPS](/resources/stacks/sops).
 
 Search by name, destination, resource type, method or ID. Combine **Tag**, **Resource type** and **Method** filters to narrow the list. On small screens, open **Filters** to see these controls.
 
@@ -28,6 +28,25 @@ For example, if `octocat` created the token for `ghcr.io/acme/api`, enter `octoc
 Prefer HTTPS. Explicit HTTP destinations transmit credentials without encryption. Confirm the warning when creating the credential or replacing its login material. Never put secrets in a URL, name, description or tag.
 
 The **Add Credential** page saves a draft in this browser for your account and Citadel server. After a reload, review the restored name, description, tags, method, destination and provider settings. Re-enter the login details, including any client ID, and confirm any HTTP warning again. Creating the credential or selecting **Discard draft** clears the draft. Inline creation and replacement dialogs do not save drafts.
+
+## Import an age credential for SOPS
+
+The [SOPS walkthrough](/guides/sops) shows how to generate a test identity,
+encrypt a dotenv file and use it in a Stack.
+
+1. Select **Add Credential**, enter a name and set **Resource type** to **Secret Provider**. Choose **SOPS (age)** under **Method**. If the method is disabled, an administrator can [install SOPS](/operations/instance-settings#core-tools) in **Administration → Instance → Tools**.
+2. Paste your private age identities or select **Upload keys.txt**, then save. A credential can contain up to 32 native age identities, including classic and post-quantum keys. Comments and blank lines are allowed. The file limit is 64 KiB.
+3. On the saved [Stack](/resources/stacks/sops), open **Bindings → Add Binding → Encrypted environment file (SOPS)**. Choose the credential and wait for **Verified**. Check the files and services, then select **Add binding**.
+
+You can save the key before creating a Stack. Each Stack connects to it separately. If several Stacks use the same key, replacing it affects all of them. For separate access boundaries, use separate keys and limit who can use each credential.
+
+You can also start in the Stack by selecting **Import age key** in the SOPS credential menu. Cancelling the binding dialog leaves the saved credential in **Configuration → Credentials**. Browser drafts remember the method. You must re-enter the keys after a reload. Citadel never displays saved identities.
+
+SOPS decrypts entire Stack environment files. For individual secrets in **Bindings**, choose Vault, Infisical or Doppler. Standalone Deployments and Swarm Services cannot use a SOPS credential.
+
+Import requires global Credential Write. Connecting or testing requires Credential Execute and Use, Stack Write, Resource Bindings, Reveal private env files and access to the selected source. Host files also require Manage Host Stack files. A user who can deploy a Stack can run it with its approved credential.
+
+Review **Linked resources** before replacing the key material. Keep the keys needed for historical releases if you plan to roll back. Citadel blocks deletion while a Stack still references the credential.
 
 ## Connect Vault or OpenBao
 
@@ -78,7 +97,7 @@ Open a credential and select its name or description in the header to edit it. S
 
 **Config → Linked resources** counts each visible resource once. A Stack that uses two secrets appears in one row with both Citadel secret names. The copy button copies only the definition's name. Secret values remain hidden.
 
-- Select a Stack, Deployment or Swarm Service to open its **Bindings** tab. Direct bindings appear as soon as you save them. Inherited global secrets reflect the last successful apply.
+- Select a Stack, Deployment or Swarm Service to open its **Bindings** tab. Stacks show the SOPS credential in the **Encrypted file** row under **Local** and **All**. Direct bindings appear as soon as you save them. Inherited global secrets reflect the last successful apply.
 - **Global bindings** opens the shared catalog and counts as one entry, including saved global secrets awaiting their first use.
 - Select a Git repository, container registry, Build project or backup repository to open it. Build and backup links require Write access and exclude archived resources.
 

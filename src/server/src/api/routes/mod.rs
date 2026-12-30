@@ -33,3 +33,4 @@ pub mod resource_copies;
 pub mod updates;
 
 pub mod instance;
+mod instance_tools;

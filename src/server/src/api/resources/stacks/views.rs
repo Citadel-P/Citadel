@@ -105,6 +105,7 @@ pub struct StackView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imported_git_commit: Option<String>,
     pub has_pending_desired_changes: bool,
+    pub needs_sops_credential: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binding_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,6 +176,7 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
                 .and_then(|reference| reference.git)
                 .map(|git| git.resolved_commit_sha),
             has_pending_desired_changes: value.has_pending_desired_changes,
+            needs_sops_credential: value.needs_sops_credential,
             binding_status: value.binding_status,
             published_ports: (!value.published_ports.bindings.is_empty())
                 .then_some(value.published_ports),
@@ -588,6 +590,8 @@ impl From<citadel_stacks::files::StackFile> for StackFileView {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostFileView {
+    #[schema(required = false)]
+    pub encrypted: bool,
     pub path: String,
     pub role: String,
     pub required: bool,
@@ -600,11 +604,15 @@ pub struct HostFileView {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostFilesView {
+    pub target: Option<String>,
     /// Present only when files reached disk but the settings update failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings_error: Option<String>,
     /// Inspect found a missing or empty project in an authorized writable directory.
     pub new_project: bool,
+    /// The linked project has a writable directory on the executor.
+    #[schema(required = false)]
+    pub can_add_files: bool,
     pub compose_path: Option<String>,
     pub project: String,
     pub projects: Vec<String>,

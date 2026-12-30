@@ -122,7 +122,7 @@ impl StackRepository for PostgresStackRepository {
         changed: &'a [String],
         edits: &'a [citadel_stacks::host::HostEdit],
         settings: Option<&'a citadel_stacks::host::HostSettingsUpdate>,
-    ) -> BoxFuture<'a, Result<Option<StackError>, StackError>> {
+    ) -> BoxFuture<'a, Result<(i64, Option<StackError>), StackError>> {
         Box::pin(host::record_save(
             self, actor, stack, disk, changed, edits, settings,
         ))

@@ -1,3 +1,5 @@
+import type { GitRepositoryRefView } from '@/api/generated/api.types';
+import { useRead } from '@/lib/hooks';
 import { FieldInput, FieldSelect } from '@/components/custom/form-builder';
 import { useState, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
@@ -54,6 +56,20 @@ export const isFullCommitSha = (value: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64}
 
 export const validateCommitSha = (value?: string | null) =>
   !value || isFullCommitSha(value) ? null : 'Enter a full 40- or 64-character Git commit SHA.';
+
+const EMPTY_REFS: GitRepositoryRefView[] = [];
+
+export function useStackGitRevision(
+  repoId?: string | null,
+  branch?: string | null,
+  pin?: string | null,
+  enabled = true,
+) {
+  const { data } = useRead('getGitRepositoryRefs', { id: repoId ?? '' }, { enabled: enabled && !!repoId });
+  const refs = data?.data.refs ?? EMPTY_REFS;
+  const selected = pin || refs.find((ref) => ref.branch === branch)?.resolvedCommitSha;
+  return { refs, commit: selected && isFullCommitSha(selected) ? selected : undefined };
+}
 
 export const duplicatePathMessage = (path: string) => `${path}: duplicate path.`;
 

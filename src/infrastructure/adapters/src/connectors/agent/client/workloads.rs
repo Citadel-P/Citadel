@@ -80,6 +80,7 @@ pub(crate) fn stack_request(
             .host
             .as_ref()
             .map(|selection| serde_json::to_vec(selection).expect("Host selection serializes")),
+        protected_dotenv: source.protected_dotenv,
         private_environment: source.private_environment || source.host.is_some(),
         source_files: source
             .files

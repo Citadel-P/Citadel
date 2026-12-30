@@ -25,3 +25,11 @@ it('keeps administrator installation settings out of the scripts API', () => {
   expect(scriptResourceKeys).not.toContain('getInstallationSettings');
   expect(scriptResourceKeys).not.toContain('patchInstallationSettings');
 });
+
+it('keeps SOPS setup out of script completion while allowing Stack deployment', () => {
+  for (const key of ['reviewStackSops', 'getSopsAvailability', 'installSops', 'installOfflineSops', 'removeSops']) {
+    expect(resources).toHaveProperty(key);
+    expect(scriptResourceKeys).not.toContain(key);
+  }
+  expect(scriptResourceKeys).toContain('applyStack');
+});

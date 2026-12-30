@@ -1,6 +1,15 @@
 import { parse } from 'yaml';
-import type { FileBinding, LookupResourceInfo } from '@/api/generated/api.types';
+import {
+  HostEnvMode,
+  type HostSelection,
+  type FileBinding,
+  type LookupResourceInfo,
+  type SopsFile,
+  type StackFileView,
+  type StackSpecView,
+} from '@/api/generated/api.types';
 import type { MonacoDiagnostic } from './monaco';
+import type { BindingHighlight } from './file-bindings';
 import { DiagnosticSeverity } from './monaco/diagnostics';
 
 type Reference = { service: string; path: string; kind: 'Environment' | 'Config'; optional: boolean; dynamic: boolean };
@@ -9,6 +18,33 @@ type Document = {
   configs?: Record<string, { file?: string }>;
   services?: Record<string, { env_file?: Entry | Entry[]; configs?: Entry[]; volumes?: Entry[] }>;
 };
+
+export function savedStackSpec(spec: StackSpecView) {
+  if (spec?.$type !== 'Host') return spec;
+  // These observations describe the live host, not the saved configuration.
+  const {
+    applied: _applied,
+    changedFiles: _files,
+    sourceProblem: _problem,
+    needsContainerReview: _review,
+    ...settings
+  } = spec;
+  return settings;
+}
+
+export function hostFromPath(path: string, prior?: HostSelection): HostSelection {
+  const slash = path.lastIndexOf('/');
+  const within = prior?.directory && prior.composePaths[0]?.includes('/') && path.startsWith(prior.directory + '/');
+  const directory = within ? prior.directory : slash < 0 ? '' : path.slice(0, slash) || '/';
+  return {
+    directory,
+    composePaths: [path.slice(within ? directory.length + 1 : slash + 1), ...(prior?.composePaths.slice(1) ?? [])],
+    envMode: prior?.envMode ?? HostEnvMode.Default,
+    envFilePaths: prior?.envFilePaths ?? [],
+    profiles: prior?.profiles ?? [],
+    workingDirectory: prior?.workingDirectory,
+  };
+}
 
 export function fileReferences(text: string, saved: { kind: string; path: string }[] = []): Reference[] {
   const result: Reference[] = [];
@@ -46,12 +82,93 @@ export function fileReferences(text: string, saved: { kind: string; path: string
   return result;
 }
 
+// A hint for upload and editor presentation. Core validates the document.
+export function isSopsDotenv(text?: string | null) {
+  return !!text && /^[ \t\uFEFF]*(?:sops_(?:mac=|age__|version=)|[^=\r\n]*=[ \t]*ENC\[AES256_GCM,)/m.test(text);
+}
+
+export type EncryptedFileInputs = {
+  files: SopsFile[];
+  moving?: boolean;
+  restricted?: boolean;
+  names?: ReadonlyMap<string, string[]>;
+  servicePaths?: string[];
+};
+
+export function composeDestination(path: string, inputs?: EncryptedFileInputs) {
+  return inputs?.files.find((file) => file.path === path)?.useAs || path;
+}
+
+export function isEncryptedEnvironment(file: StackFileView, content = file.content, inputs?: EncryptedFileInputs) {
+  return (
+    file.kind === 'Environment' && (isSopsDotenv(content) || !!inputs?.files.some((item) => item.path === file.path))
+  );
+}
+
+// Validate the whole batch before the editor applies any of it. Never surface
+// input bytes or decoder errors, even when a file is malformed.
+export async function readWorkloadUploads(
+  picked: File[],
+  options: {
+    fileLimit: number;
+    existing: number;
+    replacing: boolean;
+    managed: boolean;
+    newHostProject?: boolean;
+    git: boolean;
+    references: Pick<Reference, 'path' | 'kind'>[];
+    reference: Pick<Reference, 'path' | 'kind'> | null;
+    sops?: EncryptedFileInputs;
+  },
+): Promise<StackFileView[] | string> {
+  const { fileLimit, existing, replacing, managed, newHostProject, git, references, reference, sops } = options;
+  if (
+    picked.length + existing > fileLimit + Number(replacing) ||
+    picked.some((f) => f.size > 500 * 1024) ||
+    picked.reduce((sum, f) => sum + f.size, 0) > 4 * 1024 * 1024
+  ) {
+    return `Select up to ${fileLimit} text files, 500 KiB each and 4 MiB total.`;
+  }
+  let contents: string[];
+  try {
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    contents = await Promise.all(picked.map(async (file) => decoder.decode(await file.arrayBuffer())));
+  } catch {
+    return 'Choose UTF-8 text files only.';
+  }
+  if (contents.some((text) => text.includes('\0'))) return 'Choose UTF-8 text files only.';
+
+  const items: StackFileView[] = [];
+  for (const [index, content] of contents.entries()) {
+    const encrypted = isSopsDotenv(content);
+    if (encrypted) {
+      if (reference?.kind === 'Config') return 'Upload encrypted dotenv files as environment files.';
+      if (managed || newHostProject)
+        return 'Upload encrypted dotenv files in a Web Editor or Git Stack, or load an existing Host project.';
+      if (sops?.restricted) return 'You need permission to manage private Stack files to upload a SOPS file.';
+      if (sops?.moving) return 'Save the platform change before uploading a SOPS file.';
+    } else if (replacing) return 'Choose an encrypted SOPS dotenv file.';
+
+    const path = reference?.path ?? picked[index].name;
+    const destination = composeDestination(path, sops);
+    // Unknown Git usage must not broaden an encrypted file to project scope.
+    const serviceFile = git
+      ? !sops?.servicePaths || sops.servicePaths.includes(path) || sops.servicePaths.includes(destination)
+      : references.some((entry) => entry.kind === 'Environment' && entry.path === destination);
+    const kind =
+      reference?.kind ?? (encrypted || git || serviceFile || /(^|\.)env($|\.)/i.test(path) ? 'Environment' : 'Config');
+    items.push({ path, kind, project: encrypted && !serviceFile, content });
+  }
+  return items;
+}
+
 // Report only names referenced by the document. An unopened private file may
 // supersede earlier values, so never guess its keys or fetch it for a preview.
 export type ComposeVariable = {
   key: string;
   lines: number[];
   binding?: FileBinding;
+  sops?: boolean;
   hint?: string;
   source: string;
   status: 'resolved' | 'missing' | 'default' | 'deferred' | 'conditional';
@@ -59,7 +176,7 @@ export type ComposeVariable = {
 
 export function composeVariables(
   text: string,
-  files: { path: string; project: boolean; content?: string | null }[],
+  files: { path: string; project: boolean; content?: string | null; sopsNames?: string[] }[],
   bindings: string[],
   lookup: LookupResourceInfo[] = [],
 ) {
@@ -77,8 +194,10 @@ export function composeVariables(
     .reverse()
     .map((f) => ({
       path: f.path,
-      names:
-        f.content == null
+      sops: f.sopsNames !== undefined,
+      names: f.sopsNames
+        ? new Set(f.sopsNames)
+        : f.content == null || isSopsDotenv(f.content)
           ? null
           : new Set(
               Array.from(f.content.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/gm), (m) => m[1]),
@@ -86,10 +205,12 @@ export function composeVariables(
     }));
   const variables = new Map<string, ComposeVariable>();
   const diagnostics: MonacoDiagnostic[] = [];
-  const highlights: { lineNumber: number; startColumn: number; endColumn: number; binding?: FileBinding }[] = [];
+  const highlights: BindingHighlight[] = [];
   text.split('\n').forEach((line, index) => {
     if (line.trimStart().startsWith('#')) return;
-    for (const match of line.matchAll(/\$\$|\$\{([^}]+)\}|\$([A-Za-z_]\w*)/g)) {
+    // Leave the next dollar for the next match so nested references such
+    // as ${A:-${TOKEN}} get their own source and highlight.
+    for (const match of line.matchAll(/\$\$|\$\{([^}$]+)(?:\}|(?=\$))|\$([A-Za-z_]\w*)/g)) {
       if (match[0] === '$$') continue;
       const parsed = /^([A-Za-z_]\w*)(?:(:?[-+?]).*)?$/.exec((match[1] ?? match[2]).trim());
       const warn = (message: string) =>
@@ -123,13 +244,14 @@ export function composeVariables(
           startColumn,
           endColumn: startColumn + (operator ? key.length : match[0].length),
           binding,
+          sops: file?.sops,
         });
       }
       if (previous?.status === 'resolved' || previous?.status === 'deferred') continue;
       if (bound) {
         variables.set(key, { key, lines, source: 'Bindings', status: 'resolved', binding });
       } else if (file?.names) {
-        variables.set(key, { key, lines, source: file.path, status: 'resolved', hint });
+        variables.set(key, { key, lines, source: file.path, status: 'resolved', hint, sops: file.sops });
       } else if (file) {
         variables.set(key, { key, lines, source: 'Checked on deploy', status: 'deferred', hint });
       } else if (!operator || operator.endsWith('?')) {
@@ -142,5 +264,7 @@ export function composeVariables(
       }
     }
   });
-  return { sources: [...variables.values()], diagnostics, highlights };
+  const items = new Set(bindings);
+  for (const file of selected) if (file.sops) file.names?.forEach((name) => items.add(name));
+  return { sources: [...variables.values()], diagnostics, highlights, items: [...items] };
 }

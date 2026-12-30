@@ -12,13 +12,20 @@ use std::sync::Arc;
 pub struct PostgresInstanceRepository {
     pub(super) pool: PgPool,
     pub(super) authorization: Arc<AuthorizationCache>,
+    pub(super) on_tool_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 impl PostgresInstanceRepository {
     pub fn new(pool: PgPool) -> Self {
         Self {
             authorization: AuthorizationCache::attach(&pool),
+            on_tool_change: None,
             pool,
         }
+    }
+
+    pub fn with_tool_change_notifier(mut self, notifier: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.on_tool_change = Some(notifier);
+        self
     }
 }
 impl InstanceRepository for PostgresInstanceRepository {

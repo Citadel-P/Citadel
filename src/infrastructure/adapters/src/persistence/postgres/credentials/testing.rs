@@ -1,11 +1,11 @@
 use super::{
     super::identity::authorization_cache::AuthorizationCache,
     PostgresCredentialRepository,
-    access::{authorize, authorize_attachment, event},
+    access::{authorize_attachment, authorize_use, event},
     repository::storage,
 };
 use citadel_credentials::{CredentialError as Error, CredentialTest, Method};
-use citadel_primitives::{ActorId, PermissionLevel, ResourceType, SpecificPermission};
+use citadel_primitives::{ActorId, PermissionLevel, ResourceType};
 use uuid::Uuid;
 
 impl PostgresCredentialRepository {
@@ -21,14 +21,7 @@ impl PostgresCredentialRepository {
     ) -> Result<CredentialTest, Error> {
         let _guard = AuthorizationCache::attach(&self.pool).read_fence().await;
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        authorize(
-            &mut tx,
-            actor,
-            credential_id,
-            PermissionLevel::Read as i32,
-            SpecificPermission::Use as i32,
-        )
-        .await?;
+        authorize_use(&mut tx, actor, credential_id, PermissionLevel::Read).await?;
         let (target, query) = match method {
             Method::Basic | Method::Token | Method::SshKey => (
                 ResourceType::GitRepository,

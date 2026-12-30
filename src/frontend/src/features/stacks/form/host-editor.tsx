@@ -11,35 +11,46 @@ import {
 } from 'react';
 import { useSetAtom } from 'jotai';
 import type { editor as Monaco } from 'monaco-editor';
-import { FileCode2, FileText, LockKeyhole } from 'lucide-react';
-import type { HostFilesRequest, HostFilesView, LookupResourceInfo, PatchStackInput } from '@/api/generated/api.types';
+import { FileCode2, FileText, LockKeyhole, Undo2 } from 'lucide-react';
+import type {
+  HostFilesRequest,
+  HostFilesView,
+  LookupResourceInfo,
+  PatchStackInput,
+  SopsFile,
+} from '@/api/generated/api.types';
+import { Badge } from '@/components/ui/badge';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { StateBadge } from '@/components/custom/state-badge';
 import {
+  composeEditorProps,
+  fileEditorModelPath,
   FileEditorPane,
   FileEditorToolbar,
   WorkloadFileTabs,
   languageFor,
   downloadText,
 } from '@/components/custom/workload-file-editor';
+import { FileDraftDiff } from '@/components/custom/workload-files';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/custom/confirm-delete-dialog';
 import { useWorkloadReconciliation } from '@/hooks/useWorkloadReconciliation';
-import { composeVariables } from '@/lib/compose-files';
+import { composeVariables, isSopsDotenv } from '@/lib/compose-files';
 import { bindingEditorClass, highlightBindings } from '@/lib/file-bindings';
-import { useDraftUnloadWarning } from '@/lib/form-drafts';
+import type { HostFileEdit as Draft } from './file-draft';
 import { useMutate } from '@/lib/hooks';
 import { MonacoEditor, MonacoDiff } from '@/lib/monaco';
 import { canShowCachedResource, requestErrorMessage } from '@/lib/request-error';
 import { DraftPreviewTabs } from './draft-preview';
+import { isEnvironment, useHostFileAdd } from './host-file-add';
 import { dirtyHostStack } from './host-state';
 
 type File = HostFilesView['files'][number];
-type Draft = { revision: string; original: string; content: string };
 
 const fileOptions = { occurrencesHighlight: 'off' } as const;
-const isEnvironment = (file: File) => ['project', 'env_file'].includes(file.role);
 const protectedRole = (file: File) => ['secrets', 'bind'].includes(file.role);
 
-function tabs(files: File[]) {
+function tabs(files: File[], protectedFiles?: SopsFile[], drafts?: Map<string, Draft>) {
   const paths = new Map<string, File>();
   for (const file of files) {
     const prior = paths.get(file.path);
@@ -47,8 +58,31 @@ function tabs(files: File[]) {
     else {
       prior.required ||= file.required;
       prior.writable &&= file.writable;
+      prior.encrypted ||= file.encrypted;
       if (protectedRole(file) || (isEnvironment(file) && prior.role !== 'project' && !protectedRole(prior)))
         prior.role = file.role;
+    }
+  }
+  // Drafts can fill a missing optional input or add a new tab. Prefer any
+  // file that appeared on disk after selection so it blocks creation.
+  for (const [path, draft] of drafts ?? []) {
+    const file = paths.get(path);
+    if (!draft.kind || file?.present) continue;
+    paths.set(path, {
+      path,
+      role: file?.role ?? (draft.kind === 'Environment' ? 'extra_env' : 'extra_config'),
+      present: true,
+      required: !!file?.required,
+      revision: '',
+      writable: true,
+      encrypted: draft.encrypted,
+    });
+  }
+  // An external plaintext replacement doesn't remove the saved protection.
+  for (const input of protectedFiles ?? []) {
+    for (const name of [input.path, input.useAs]) {
+      const file = name && paths.get(name);
+      if (file) file.encrypted = true;
     }
   }
   return [...paths.values()];
@@ -131,8 +165,6 @@ type EditorHandle = {
   failed: (error: unknown) => void;
 };
 
-// Only dirty/blocked transitions rerender FormBuilder. Keystrokes and
-// original bytes stay inside this editor until the preview opens.
 export function useHostEditor() {
   const ref = useRef<EditorHandle>(null);
   const [previewOpen, onPreviewChange] = useState(false);
@@ -179,27 +211,45 @@ export function HostDraftPreview({
   const { drafts: files, path } = controller.preview;
   return (
     <DraftPreviewTabs files={[...files.keys()]} initial={path} settings={settings}>
-      {(selected) => (
-        <HostFileDiff
-          key={JSON.stringify([selected, controller.preview?.updatedAt])}
-          platformId={platformId}
-          stackId={stackId}
-          path={selected}
-          applied={false}
-          draft={files.get(selected)?.content}
-          onAccessLost={(error) => controller.ref.current?.failed(error)}
-        />
-      )}
+      {(selected) => {
+        const draft = files.get(selected);
+        if (draft?.kind)
+          return (
+            <FileDraftDiff
+              key={selected}
+              stackId={stackId}
+              after={{ path: selected, kind: draft.kind, content: draft.content, project: false }}
+            />
+          );
+        return (
+          <HostFileDiff
+            key={JSON.stringify([selected, controller.preview?.updatedAt])}
+            platformId={platformId}
+            stackId={stackId}
+            path={selected}
+            applied={false}
+            draft={draft?.content}
+            onAccessLost={(error) => controller.ref.current?.failed(error)}
+          />
+        );
+      }}
     </DraftPreviewTabs>
   );
 }
 
 type Props = {
   controller: Controller;
+  drafts: Map<string, Draft>;
+  onDraftsChange: (drafts: Map<string, Draft>) => void;
   platformId: string;
   request: Pick<HostFilesRequest, 'stackId' | 'host' | 'project'>;
   preview?: HostFilesView;
   onInvalidPreview?: (message: string) => void;
+  onReview?: (view?: HostFilesView) => void;
+  sopsPanel?: ReactNode;
+  sopsNames?: ReadonlyMap<string, string[]>;
+  protectedFiles?: SopsFile[];
+  pendingProtection?: boolean;
   firstPath: string;
   updatedAt?: number;
   rowVersion: number;
@@ -208,15 +258,21 @@ type Props = {
   lookup?: LookupResourceInfo[];
 };
 
-// Private bytes and drafts live only in this selection's mounted editor.
 // A stack refresh rechecks the visible file, never all environment files.
 export function HostEditor({
   controller,
+  drafts,
+  onDraftsChange: setDrafts,
   platformId,
   firstPath,
   request,
   preview,
   onInvalidPreview,
+  onReview,
+  sopsNames,
+  sopsPanel,
+  protectedFiles,
+  pendingProtection,
   updatedAt,
   rowVersion,
   canView,
@@ -229,7 +285,8 @@ export function HostEditor({
   const reconcile = useWorkloadReconciliation('Stack', stackId ?? undefined);
   const [snapshot, setSnapshot] = useState(preview);
   const [selected, setSelected] = useState('');
-  const [drafts, setDrafts] = useState(new Map<string, Draft>());
+  const [discardPath, setDiscardPath] = useState<string>();
+  if (discardPath && !drafts.get(discardPath)?.kind) setDiscardPath(undefined);
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const [error, setError] = useState('');
@@ -241,35 +298,59 @@ export function HostEditor({
   const download = useRef(false);
   const setDirty = useSetAtom(dirtyHostStack);
   const dirty = drafts.size > 0;
-  useDraftUnloadWarning(dirty);
   useLayoutEffect(() => {
     if (!stackId || !dirty) return;
     setDirty(stackId);
     return () => setDirty(undefined);
   }, [dirty, stackId, setDirty]);
 
-  const files = useMemo(() => tabs(snapshot?.files ?? []), [snapshot]);
+  const files = useMemo(
+    () => (snapshot ? tabs(snapshot.files, protectedFiles, drafts) : []),
+    [snapshot, drafts, protectedFiles],
+  );
   const active = files.find((f) => f.path === selected) ?? files[0];
   const path = active?.path;
   const draft = path ? drafts.get(path) : undefined;
   const disk = canView && active && !protectedRole(active) ? active.content : undefined;
-  const text = canView ? (draft?.content ?? disk) : undefined;
-  const editable = canView && !!stackId && writable && active?.writable && !protectedRole(active);
+  const text = canView ? (active?.encrypted && !draft?.encrypted ? disk : (draft?.content ?? disk)) : undefined;
+  const editable =
+    canView &&
+    !!stackId &&
+    writable &&
+    !pendingProtection &&
+    active?.writable &&
+    (!draft?.kind || (snapshot?.canAddFiles && !active.revision)) &&
+    !active.encrypted &&
+    !protectedRole(active);
+  function readOnlyHint() {
+    if (!active?.present || protectedRole(active) || editable) return;
+    if (draft?.kind && active.revision) return 'This file already exists on the host. Discard the draft to open it.';
+    if (active.encrypted)
+      return draft?.kind
+        ? 'Encrypted files are saved as uploaded.'
+        : 'SOPS files are encrypted. Replace the file on the host.';
+    if (pendingProtection) return;
+    if (!stackId) return 'You can edit writable files after linking the Stack.';
+    if (active.role === 'label_file') return 'Label files are read-only.';
+    if (active.role === 'configs') return 'This configuration file is read-only on the host.';
+    return 'Editing requires Host file permission and a writable project directory.';
+  }
+  const readOnlyReason = readOnlyHint();
   const changes = snapshot?.changedFiles ?? [];
   const readPath = !canView
     ? undefined
     : !active
       ? firstPath
-      : !protectedRole(active) && (active.present || changes.includes(active.path))
+      : !draft?.kind && !protectedRole(active) && (active.present || changes.includes(active.path))
         ? path
         : undefined;
   const variables = useMemo(() => {
     if (!active || active.role !== 'compose' || text == null) return;
     const project = files
       .filter((f) => f.present && f.role === 'project')
-      .map((f) => ({ path: f.path, project: true }));
-    return composeVariables(text, project, [], lookup);
-  }, [active, text, files, lookup]);
+      .map((f) => ({ path: f.path, project: true, sopsNames: sopsNames?.get(f.path) }));
+    return composeVariables(text, project, lookup?.map((item) => item.name) ?? [], lookup);
+  }, [active, text, files, lookup, sopsNames]);
   useEffect(() => {
     if (!variables || !editor?.getModel()) return;
     return highlightBindings(editor, variables.highlights, true);
@@ -277,8 +358,8 @@ export function HostEditor({
 
   function failed(e: unknown) {
     if (!canShowCachedResource(e)) {
-      setDrafts(new Map());
       setSnapshot(undefined);
+      onReview?.();
       setOutcome('');
       setDenied(true);
       onInvalidPreview?.(requestErrorMessage(e));
@@ -306,8 +387,9 @@ export function HostEditor({
         }
         setError('');
         setSnapshot(data);
+        onReview?.(data);
         // A file can become protected when the Compose definition changes.
-        const current = tabs(data.files);
+        const current = tabs(data.files, protectedFiles);
         // Reauthorize the selected file on download, including local drafts.
         if (
           downloading &&
@@ -316,15 +398,6 @@ export function HostEditor({
           current.some((f) => f.path === readPath && f.content != null && !protectedRole(f))
         )
           downloadText(readPath, text);
-        // A partial save or invalid Compose file can temporarily omit inputs.
-        // Keep their drafts hidden and blocked until the same revisions return.
-        setDrafts((previous) => {
-          const protectedPaths = current.filter((f) => protectedRole(f) && previous.has(f.path));
-          if (!protectedPaths.length) return previous;
-          const next = new Map(previous);
-          for (const file of protectedPaths) next.delete(file.path);
-          return next;
-        });
       })
       .catch((e) => {
         if (!signal.aborted) failed(e);
@@ -340,12 +413,28 @@ export function HostEditor({
     return () => controller.abort();
   }, [updatedAt, reload, readPath, saving, denied]);
 
+  // The encrypted draft and the authorized read can finish in either order.
+  // Drop newly protected paths, but retain temporarily unlisted edits for retry.
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    if (denied) return setDrafts(new Map());
+    if (!snapshot) return;
+    const hidden = tabs(snapshot.files, protectedFiles).filter(
+      (f) => (protectedRole(f) || f.encrypted) && drafts.has(f.path),
+    );
+    if (!hidden.length) return;
+    const next = new Map(drafts);
+    for (const file of hidden) next.delete(file.path);
+    setDrafts(next);
+  }, [denied, dirty, snapshot, protectedFiles, drafts, setDrafts]);
+
   function edit(content: string) {
     const original = draft?.original ?? disk;
     if (!active || original == null || !editable || saving) return;
     if (original.includes('\r\n')) content = content.replace(/\r?\n/g, '\r\n');
     const next = new Map(drafts);
-    if (content === original) next.delete(active.path);
+    if (draft?.kind) next.set(active.path, { ...draft, content });
+    else if (content === original) next.delete(active.path);
     else next.set(active.path, { revision: draft?.revision ?? active.revision, original, content });
     setDrafts(next);
     setOutcome('');
@@ -357,7 +446,7 @@ export function HostEditor({
     setLoaded(undefined);
     setOutcome('');
     try {
-      const edits = [...drafts].map(([path, { revision, content }]) => ({ path, revision, content }));
+      const edits = [...drafts].map(([path, { revision, content, kind }]) => ({ path, revision, content, kind }));
       const { data } = await savePrivate({
         platformId,
         data: { action: 'Save', stackId, rowVersion, edits, ...(settings && { settings }) },
@@ -365,9 +454,10 @@ export function HostEditor({
       // A save returns fresh metadata without file bodies. Retire the old
       // editable text immediately, even if the follow-up private read fails.
       setSnapshot(data);
+      onReview?.(data);
       const remaining = new Map(drafts);
       for (const path of data.saved) remaining.delete(path);
-      setDrafts(remaining);
+      if (remaining.size || data.uncertain.length || data.settingsError) setDrafts(remaining);
       const unsaved = [...remaining.keys()].filter((p) => !data.uncertain.includes(p));
       const summary = [
         data.problem,
@@ -383,7 +473,7 @@ export function HostEditor({
         throw Object.assign(new Error(detail), { error: { detail } });
       }
       if (data.settingsError) {
-        const detail = 'Host files saved. Stack settings were not saved. ' + data.settingsError;
+        const detail = 'Host files saved. ' + data.settingsError;
         throw Object.assign(new Error(detail), { error: { detail } });
       }
     } catch (e) {
@@ -397,7 +487,6 @@ export function HostEditor({
   }
 
   function reset() {
-    setDrafts(new Map());
     setOutcome('');
     setDenied(false);
     setReload((n) => n + 1);
@@ -408,9 +497,41 @@ export function HostEditor({
   for (const [key, draft] of drafts) {
     const file = files.find((f) => f.path === key);
     if (!file) missing.push(key);
-    else if (!file.writable || file.revision !== draft.revision) stale.push(key);
+    else if (draft.kind) {
+      if (!snapshot?.canAddFiles || file.revision || protectedRole(file)) stale.push(key);
+    } else {
+      // Some tabs only have metadata until selected. Save rechecks the
+      // original revision of every draft on disk.
+      const metadataOnly = file.revision === 'present';
+      if (!file.writable || file.encrypted || (!metadataOnly && file.revision !== draft.revision)) stale.push(key);
+    }
   }
-  const blocked = !writable || busy || !!error || !!stale.length || !!missing.length;
+  const blocked = !canView || !writable || pendingProtection || busy || !!error || !!stale.length || !!missing.length;
+  const addDisabled =
+    !canView || !writable || !snapshot?.canAddFiles
+      ? 'Adding files requires Host file permission, a writable project directory and verifiable Compose paths.'
+      : pendingProtection
+        ? 'Save or reset SOPS changes before adding host files.'
+        : busy || error
+          ? 'Wait for host files to load before adding files.'
+          : undefined;
+  const add = useHostFileAdd(files, active, addDisabled, drafts, (items) => {
+    const next = new Map(drafts);
+    for (const item of items) {
+      if (next.has(item.path)) continue;
+      const content = item.content ?? '';
+      next.set(item.path, {
+        revision: '',
+        kind: item.kind,
+        original: content,
+        content,
+        encrypted: item.kind === 'Environment' && isSopsDotenv(content),
+      });
+    }
+    setDrafts(next);
+    setSelected(items[0].path);
+    setOutcome('');
+  });
   useImperativeHandle(controller.ref, () => ({ save, reset, failed }));
   const { setState, previewOpen, setPreview } = controller;
   useLayoutEffect(() => {
@@ -441,53 +562,79 @@ export function HostEditor({
         </p>
       )}
       {!canView && <p>Private file access is required to open these files.</p>}
+      {stackId && snapshot && add.menu}
       {active && (
         <div className="overflow-hidden rounded-md border">
-          <WorkloadFileTabs
-            tabs={files.map((f) => ({
-              name: f.path,
-              icon: f.role === 'compose' ? FileCode2 : isEnvironment(f) ? LockKeyhole : FileText,
-              selected: active === f,
-              dirty: drafts.has(f.path),
-              hint: !f.present ? 'Missing' : changes.includes(f.path) ? 'Changed on host' : undefined,
-              status: changes.includes(f.path) && (
-                <StateBadge
-                  tone="warning"
-                  value={drafts.has(f.path) ? 'Changed · Unsaved' : 'Changed'}
-                  className="min-h-5 px-1.5 py-0"
-                />
-              ),
-            }))}
-            onSelect={(index) => {
-              setSelected(files[index].path);
-            }}
-          />
           <FileEditorToolbar
+            className="min-h-0 flex-nowrap gap-0 bg-muted/20 p-0 pr-1"
             expanded={expanded}
             toggle={text != null ? () => setExpanded(!expanded) : undefined}
+            actions={
+              draft?.kind && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  disabled={saving}
+                  title="Discard new file"
+                  aria-label="Discard new file"
+                  onClick={() => setDiscardPath(active.path)}>
+                  <Undo2 />
+                </Button>
+              )
+            }
             download={
-              !busy && text != null
+              !busy && text != null && !draft?.kind
                 ? () => {
                     download.current = true;
                     setReload((v) => v + 1);
                   }
                 : undefined
             }>
-            <span className="font-medium wrap-anywhere">{active.path}</span>
+            <WorkloadFileTabs
+              className="min-w-0 flex-1 border-b-0 bg-transparent"
+              tabs={files.map((f) => ({
+                name: f.path,
+                icon: f.role === 'compose' ? FileCode2 : isEnvironment(f) ? LockKeyhole : FileText,
+                selected: active === f,
+                dirty: drafts.has(f.path),
+                encrypted: f.encrypted,
+                hint: !f.present ? 'Missing' : changes.includes(f.path) ? 'Changed on host' : undefined,
+                status: changes.includes(f.path) && (
+                  <StateBadge
+                    tone="warning"
+                    value={drafts.has(f.path) ? 'Changed · Unsaved' : 'Changed'}
+                    className="min-h-5 px-1.5 py-0"
+                  />
+                ),
+              }))}
+              onSelect={(index) => {
+                setSelected(files[index].path);
+              }}
+            />
+            {readOnlyReason && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge variant="secondary" tabIndex={0} className="mx-1 cursor-help font-normal">
+                    Read-only
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent>{readOnlyReason}</TooltipContent>
+              </Tooltip>
+            )}
+          </FileEditorToolbar>
+          <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 empty:hidden">
             {!active.present
               ? active.required
                 ? 'Missing required file'
                 : 'Optional file absent'
               : protectedRole(active)
                 ? 'Contents unavailable for data mounts and secrets'
-                : !stackId
-                  ? 'Read-only until linked'
-                  : !editable
-                    ? ['configs', 'label_file'].includes(active.role)
-                      ? 'Read-only configuration'
-                      : 'Read-only · Editing requires Host file permission and a writable project directory.'
-                    : null}
-          </FileEditorToolbar>
+                : pendingProtection && !active.encrypted
+                  ? 'Save or reset SOPS changes before editing host files.'
+                  : null}
+            {stackId && add.missingActions}
+          </div>
           {text != null && !protectedRole(active) ? (
             <FileEditorPane
               editor={editor}
@@ -501,10 +648,11 @@ export function HostEditor({
               {/* Monaco owns the live buffer while typing. Dispose private text on tab change or unmount. */}
               <MonacoEditor
                 key={active.path + (draft?.revision ?? active.revision)}
-                modelPath={'file:///citadel-' + encodeURIComponent(scope) + '/input'}
+                modelPath={fileEditorModelPath(scope, active.role === 'compose' ? undefined : 'input')}
                 keepCurrentModel={false}
                 options={fileOptions}
                 language={fileLanguage(active)}
+                {...(variables && composeEditorProps(variables))}
                 value={text}
                 readOnly={!editable || saving}
                 onValueChange={edit}
@@ -519,7 +667,30 @@ export function HostEditor({
           ) : null}
         </div>
       )}
-      {!!missing.length && (
+      {discardPath && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setDiscardPath(undefined)}
+          title="Discard new file?"
+          description={
+            <>
+              Discard <strong className="break-all">{discardPath}</strong> from this draft? Your other changes will be
+              kept.
+            </>
+          }
+          confirmLabel="Discard file"
+          onConfirm={() => {
+            const remaining = new Map(drafts);
+            remaining.delete(discardPath);
+            setDrafts(remaining);
+            setSelected(remaining.keys().next().value ?? '');
+            setOutcome('');
+            setDiscardPath(undefined);
+          }}
+        />
+      )}
+      {sopsPanel}
+      {snapshot && !!missing.length && (
         <p role="alert" className="text-destructive">
           The project no longer lists {missing.join(', ')}. Restore the file references on the host to recover your
           edits, or reset to discard them.

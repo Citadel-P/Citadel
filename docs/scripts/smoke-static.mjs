@@ -27,6 +27,7 @@ const requiredFiles = [
   'out/guides/infisical/index.html',
   'out/guides/doppler/index.html',
   'out/guides/vault/index.html',
+  'out/guides/sops/index.html',
   'out/overview/licensing/index.html',
   'out/overview/community-commitment/index.html',
   'out/operations/control-plane-recovery/index.html',
@@ -163,6 +164,9 @@ for (const route of canonicalRoutes) {
   if (route === '/guides/vault') {
     checkScreenshots('vault', ['login', 'binding', 'version']);
   }
+  if (route === '/guides/sops') {
+    checkScreenshots('sops', ['install', 'login', 'upload', 'binding', 'compose']);
+  }
   if (route === '/operations/upgrade-and-rollback') {
     checkScreenshots('upgrade', ['available', 'core', 'progress', 'recovery', 'agents', 'schedule']);
   }
@@ -175,8 +179,8 @@ for (const [legacy, rule] of Object.entries(redirects)) {
     throw new Error(`${legacy} is missing its static redirect fallback link.`);
   }
 }
-for (const asset of ['logo.svg', 'logo-dark.svg', 'favicon.svg', 'favicon.ico', 'apple-touch-icon.png']) {
-  await access(path.join('out', asset));
+for (const asset of ['logo.svg', 'logo-dark.svg', 'favicon.svg?v=cube', 'favicon.ico', 'apple-touch-icon.png']) {
+  await access(path.join('out', asset.split('?')[0]));
   const attr = asset.startsWith('logo') ? 'src' : 'href';
   for (const html of [pages[0], apiPage]) {
     assert(html.includes(`${attr}="${basePath}/${asset}"`), `Missing documentation asset at ${basePath}/${asset}.`);

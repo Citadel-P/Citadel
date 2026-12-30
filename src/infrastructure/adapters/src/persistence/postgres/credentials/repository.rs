@@ -83,7 +83,7 @@ impl CredentialRepository for PostgresCredentialRepository {
                  FROM visible resource LEFT JOIN (
                     SELECT credentialid, count(*) total,
                         sha256(convert_to(jsonb_agg(jsonb_build_array(kind,id,name,secret_names)
-                            ORDER BY kind,id) FILTER (WHERE cardinality(secret_names)>0)::text,'UTF8')) usage_revision
+                            ORDER BY kind,id) FILTER (WHERE cardinality(secret_names)>0 OR kind='Stack')::text,'UTF8')) usage_revision
                     FROM uses GROUP BY credentialid
                  ) counts ON credentialid=resource.id ORDER BY lower(resource.name),resource.id",
                 tags::TAG_SUMMARIES.replace("$1", "'Credential'")

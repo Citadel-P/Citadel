@@ -1,5 +1,6 @@
 mod host;
 mod host_import;
+mod protected;
 pub use host_import::{HostImport, HostImportProgress, HostImportReview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -91,10 +92,12 @@ pub struct StackService {
     pub(crate) store: Arc<dyn StackRepository>,
     runtime: Arc<dyn StackRuntime>,
     pub(crate) source_materializer: Option<Arc<dyn StackSourceMaterializerPort>>,
+    sops: Option<Arc<dyn crate::sops::SopsResolver>>,
     bindings: Arc<dyn StackBindingResolverPort>,
     build_images: Option<Arc<dyn StackBuildImageResolverPort>>,
     notifier: Arc<dyn StackChangeNotifier>,
     operations: Arc<Semaphore>,
+    source_reviews: Arc<Semaphore>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) entitlements: Option<Arc<dyn crate::StackEntitlements>>,
     timeout: Duration,
@@ -117,15 +120,23 @@ impl StackService {
             store,
             runtime,
             source_materializer: None,
+            sops: None,
             bindings,
             build_images: None,
             notifier,
             operations: Arc::new(Semaphore::new(4)),
+            source_reviews: Arc::new(Semaphore::new(4)),
             shutdown,
             timeout: Duration::from_secs(15 * 60),
             alerts: None,
             entitlements: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_sops(mut self, resolver: Arc<dyn crate::sops::SopsResolver>) -> Self {
+        self.sops = Some(resolver);
+        self
     }
 
     #[must_use]
@@ -179,6 +190,7 @@ mod control;
 mod delete;
 
 mod adoption;
+mod source;
 
 #[cfg(test)]
 mod tests;

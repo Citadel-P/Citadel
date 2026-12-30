@@ -122,11 +122,7 @@ impl StackService {
         platform: Uuid,
         host: HostSelection,
     ) -> Result<HostImportReview, StackError> {
-        let _permit = self
-            .operations
-            .acquire()
-            .await
-            .map_err(|_| StackError::Cancelled)?;
+        let _permit = self.reserve_review_capacity().await?;
         let disk = self
             .read_import_project(actor, admin, platform, host)
             .await?;
@@ -140,6 +136,17 @@ impl StackService {
             preview_fingerprint: None,
         };
         if disk.problem.is_some() || disk.revision.is_empty() {
+            if !disk.encrypted_paths.is_empty()
+                || disk.files.iter().any(|f| {
+                    f.required
+                        && f.revision.is_empty()
+                        && matches!(f.role.as_str(), "project" | "env_file")
+                })
+            {
+                review.status = "Review files";
+                review.detail =
+                    Some("Review the missing or encrypted environment files in Add Stack.".into());
+            }
             return Ok(review);
         }
         let revision = disk.review_revision();
@@ -150,6 +157,7 @@ impl StackService {
             .filter(|s| !s.is_empty())
             .ok_or(StackError::ProjectIdentityChanged)?
             .to_owned();
+        let protected = !disk.encrypted_paths.is_empty();
         let input = prepare(platform, disk)?;
         let managed = self
             .store
@@ -186,6 +194,12 @@ impl StackService {
             }
             Err(error) => return Err(error),
         }
+        if protected {
+            review.status = "Review files";
+            review.detail =
+                Some("SOPS setup required. Connect an age credential in Add Stack.".into());
+            return Ok(review);
+        }
         let StackSpec::Host { host, .. } = &input.spec else {
             return Err(StackError::Forbidden);
         };
@@ -214,7 +228,7 @@ impl StackService {
                 .flat_map(|service| service.states.iter().cloned())
                 .collect();
             let validation = self
-                .validate_prepared_import(&input.name, &input.spec, &claim)
+                .validate_prepared_import(actor, &input.spec, &claim)
                 .await?;
             if let Some(issue) = validation
                 .issues
@@ -248,7 +262,8 @@ impl StackService {
         let disk = self
             .read_import_project(actor, admin, platform, item.host)
             .await?;
-        if disk.problem.is_some()
+        if !disk.encrypted_paths.is_empty()
+            || disk.problem.is_some()
             || disk.project != item.project
             || disk.revision.is_empty()
             || import_revision(

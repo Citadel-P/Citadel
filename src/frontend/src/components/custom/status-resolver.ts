@@ -433,6 +433,7 @@ export type StateBadgeKind =
   | 'security'
   | 'swarmNode'
   | 'swarmTask'
+  | 'tool'
   | 'visibility';
 
 export const normalizeStatusValue = (value: StateBadgeValue) =>
@@ -515,6 +516,13 @@ export const resolveBadgeTone = (value: StateBadgeValue, kind: StateBadgeKind): 
     if (normalized === 'tls') return 'success';
     if (normalized === 'https' || normalized === 'required') return 'info';
     return 'neutral';
+  }
+  if (kind === 'tool') {
+    if (normalized === 'installed') return 'success';
+    if (normalized === 'notinstalled') return 'neutral';
+    if (normalized === 'updateavailable') return 'info';
+    if (normalized === 'damaged' || normalized === 'unavailable') return 'danger';
+    return 'unknown';
   }
   if (kind === 'visibility') {
     if (normalized === 'instanceshared') return 'info';

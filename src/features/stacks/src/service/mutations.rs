@@ -61,7 +61,8 @@ impl StackService {
             ));
         }
         input.spec = input.spec.for_create();
-        caller.authorize_commands(&input.spec)?;
+        input.spec.derive_host_mappings();
+        caller.authorize_new_source(&input.spec)?;
         input.spec.validate()?;
         input.drift_policy = Some(input.drift_policy.unwrap_or_default().normalized());
         if input.duplicate_source.is_some() {
@@ -84,6 +85,24 @@ impl StackService {
             input.spec.link_host(capture)?;
         } else if creating_files {
             return Err(validation("Only Host Stacks can create files on the host."));
+        }
+        if input.spec.common().sops.is_some()
+            || matches!(&input.spec,StackSpec::Host{snapshot:Some(disk),..} if !disk.encrypted_paths.is_empty())
+            || input
+                .spec
+                .common()
+                .files
+                .iter()
+                .flatten()
+                .any(|f| f.content.as_deref().is_some_and(crate::sops::encrypted))
+        {
+            self.prepare_sops_save(
+                (actor, administrator),
+                input.platform_id,
+                &mut input.spec,
+                None,
+            )
+            .await?;
         }
         self.persist_creation(actor, administrator, &input, creating_files)
             .await
@@ -176,50 +195,82 @@ impl StackService {
         {
             return Err(validation("A Stack source type cannot be changed."));
         }
+        spec.derive_host_mappings();
         caller.authorize_commands(&spec)?;
         spec.validate()?;
-        if let (
-            Some(StackSpec::Host { host: prior, .. }),
-            StackSpec::Host {
-                host,
-                revision,
-                common,
-                ..
-            },
-        ) = (&current.spec, &mut spec)
+        let before = current.spec.as_ref().ok_or(StackError::NotFound)?;
+        let moving = input
+            .platform_id
+            .is_some_and(|p| Some(p) != current.platform_id);
+        let mut host_changed = false;
+        if let (StackSpec::Host { host: prior, .. }, StackSpec::Host { host, .. }) =
+            (before, &mut spec)
         {
-            if host.target.is_empty() {
-                host.target.clone_from(&prior.target)
+            if moving {
+                return Err(StackError::ProjectIdentityChanged);
             }
-            if host != prior {
-                if !administrator
+            if host.target.is_empty() {
+                host.target.clone_from(&prior.target);
+            }
+            host_changed = host != prior;
+            if host_changed
+                && (!administrator
                     || host.target != prior.target
-                    || host.directory != prior.directory
-                {
-                    return Err(StackError::Forbidden);
-                }
+                    || host.directory != prior.directory)
+            {
+                return Err(StackError::Forbidden);
+            }
+        }
+        let prior = before.common().sops.as_ref();
+        let next = spec.common().sops.as_ref();
+        // Disconnecting keeps the encrypted inputs pending. The transaction still
+        // authorizes the change and checks the version, even if the source is offline.
+        let disconnect = matches!((prior, next), (Some(old), Some(new))
+            if old.credential_id.is_some() && new.credential_id.is_none() && old.files == new.files);
+        let check_sops = (prior != next && !disconnect)
+            || (next.is_some() && (moving || before.sops_inputs_changed(&spec)))
+            || spec
+                .common()
+                .files
+                .iter()
+                .flatten()
+                .any(|f| f.content.as_deref().is_some_and(crate::sops::encrypted));
+        if (disconnect || check_sops)
+            && (input.row_version.is_none() || matches!(caller, crate::StackCaller::Action { .. }))
+        {
+            return Err(StackError::Forbidden);
+        }
+        if host_changed || check_sops {
+            let target = input
+                .platform_id
+                .or(current.platform_id)
+                .ok_or(StackError::NotFound)?;
+            let mut selected = spec.clone();
+            if matches!(spec, StackSpec::Host { .. }) {
+                // Both the selection and SOPS must use the exact Host revision reviewed in the form.
                 let disk = self
-                    .runtime
-                    .host_files(
-                        current.platform_id.ok_or(StackError::NotFound)?,
-                        crate::host::HostRequest::Read {
-                            restricted: false,
-                            preview_path: None,
-                            host: host.clone(),
-                            project: common.project_name.clone().unwrap_or_default(),
-                            approved: None,
-                        },
-                        &self.shutdown.child_token(),
+                    .preview_host_spec(
+                        caller.actor(),
+                        administrator,
+                        target,
+                        Some(current.id),
+                        &spec,
                     )
                     .await?;
-                if disk.problem.is_some()
-                    || disk.review_revision() != *revision
-                    || disk.target != prior.target
-                {
-                    return Err(StackError::Conflict(
-                        "The host selection changed. Reload and retry.".into(),
-                    ));
-                }
+                selected.pin_host(disk)?;
+            }
+            if check_sops {
+                self.review_files(caller.actor(), administrator, current.id, &mut selected)
+                    .await?;
+                self.prepare_sops_save(
+                    (caller.actor(), administrator),
+                    target,
+                    &mut selected,
+                    None,
+                )
+                .await?;
+                // Settings never advance the last successful Host release.
+                spec.common_mut().sops = selected.common_mut().sops.take();
             }
         }
         Ok(spec)

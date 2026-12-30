@@ -54,6 +54,7 @@ mod activity;
 use activity::*;
 
 pub mod bindings;
+mod sops;
 
 pub mod release_resources;
 

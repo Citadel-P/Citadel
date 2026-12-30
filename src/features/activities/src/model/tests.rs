@@ -569,6 +569,13 @@ fn instance_activities_preserve_target_actor_and_before_after_values() {
             previous_mfa_policy: "Optional".into(),
             mfa_policy: "RequiredForAdministrators".into(),
         },
+        ActivityEventInfo::InstanceToolChanged {
+            tool: "SOPS".into(),
+            action: "Install".into(),
+            previous_version: None,
+            version: Some("3.13.3".into()),
+            outcome: "Installed".into(),
+        },
         ActivityEventInfo::InstanceRestarted {
             phase: "Completed".into(),
             completed_at: Some(Utc::now()),

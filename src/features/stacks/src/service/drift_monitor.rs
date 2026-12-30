@@ -47,12 +47,7 @@ impl StackService {
                     break;
                 }
                 match inputs
-                    .load(
-                        self.source_materializer.as_deref(),
-                        &self.shutdown,
-                        &stack,
-                        actor,
-                    )
+                    .load(self.source_materializer.as_deref(), &self.shutdown, &stack)
                     .await
                 {
                     Ok(names) => prepared.push((stack.project(), stack, names)),

@@ -193,6 +193,13 @@ For a complete example, [use a KV v2 secret in a Stack](/guides/vault), rotate i
 
 Opening Bindings does not contact the provider. Citadel resolves the value during execution. Unavailable references block deployment. Citadel allows up to 90 seconds to resolve a batch of secrets. A shorter operation timeout takes precedence. Rotating a remote value does not automatically redeploy workloads.
 
+## SOPS environment files
+
+For a Stack with a SOPS-encrypted dotenv file, connect one age credential
+under **Bindings → Add Binding → Encrypted environment file (SOPS)**.
+One binding covers all selected encrypted files. Follow the
+[SOPS guide](/guides/sops) to try it with two variables.
+
 ## Infisical and Doppler
 
 To test a secret in a running container and verify rotation, follow [Use Infisical secrets in a Deployment](/guides/infisical) or [Use Doppler secrets in a Stack](/guides/doppler).

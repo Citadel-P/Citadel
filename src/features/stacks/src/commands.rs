@@ -31,6 +31,12 @@ impl StackCaller {
             | Self::Action { actor, .. } => actor,
         }
     }
+    pub(crate) fn authorize_new_source(self, spec: &StackSpec) -> Result<(), StackError> {
+        if spec.common().sops.is_some() && matches!(self, Self::Action { .. }) {
+            return Err(StackError::Forbidden);
+        }
+        self.authorize_commands(spec)
+    }
     pub fn authorize_commands(self, spec: &StackSpec) -> Result<(), StackError> {
         if spec.has_host_commands() && !matches!(self, Self::InteractiveAdministrator(_)) {
             return Err(StackError::Forbidden);

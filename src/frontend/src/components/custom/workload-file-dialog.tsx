@@ -1,3 +1,12 @@
+import { ChevronDown, FileText, LockKeyhole, Plus, Upload } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { CitadelIcons } from '@/lib/icons';
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -36,6 +45,68 @@ export function fileLocationError({ path, target }: Location, others: Location[]
   }
 }
 
+export function WorkloadFileMenu({
+  host,
+  onCreate,
+  onUpload,
+  disabledReason,
+}: {
+  host?: boolean;
+  onCreate: (kind: 'Environment' | 'Config') => void;
+  onUpload: () => void;
+  disabledReason?: string;
+}) {
+  const button = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label="Add file menu"
+      disabled={!!disabledReason}
+      aria-description={disabledReason}>
+      <Plus /> Add file <ChevronDown />
+    </Button>
+  );
+  if (disabledReason)
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex cursor-help">{button}</span>
+        </TooltipTrigger>
+        <TooltipContent>{disabledReason}</TooltipContent>
+      </Tooltip>
+    );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => onCreate('Environment')}>
+          <LockKeyhole />
+          <div>
+            Environment file
+            <p className="text-xs text-muted-foreground">
+              {host ? 'Compose or service environment' : 'Private variables and credentials'}
+            </p>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onCreate('Config')}>
+          <FileText />
+          <div>
+            Configuration file
+            <p className="text-xs text-muted-foreground">
+              {host ? 'Configuration referenced by Compose' : 'Text visible to Stack readers'}
+            </p>
+          </div>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onUpload}>
+          <Upload /> Upload files
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function WorkloadFileDialog({
   initial,
   environment,
@@ -48,7 +119,7 @@ export function WorkloadFileDialog({
   initial?: Location;
   environment: boolean;
   managed: boolean;
-  host?: boolean;
+  host?: 'new' | 'linked';
   others: Location[];
   onSave: (location: Location) => void;
   onClose: () => void;
@@ -81,13 +152,15 @@ export function WorkloadFileDialog({
           <DialogDescription>
             {initial && !managed
               ? 'Update any Compose references to the new path before saving the Stack.'
-              : host
-                ? 'Use a path relative to the project directory. Citadel writes this file to the Docker host when you create the Stack.'
-                : environment
-                  ? 'This file is private. Choose a path relative to the project directory.'
-                  : managed
-                    ? 'The container receives a read-only file. Use Secrets for sensitive values.'
-                    : 'Anyone who can read the Stack can read this file. Use a private environment file for credentials.'}
+              : host === 'linked'
+                ? 'Enter a path relative to the project directory. The parent directory must exist. Save Changes creates the file on the host.'
+                : host
+                  ? 'Use a path relative to the project directory. Citadel writes this file to the Docker host when you create the Stack.'
+                  : environment
+                    ? 'This file is private. Choose a path relative to the project directory.'
+                    : managed
+                      ? 'The container receives a read-only file. Use Secrets for sensitive values.'
+                      : 'Anyone who can read the Stack can read this file. Use a private environment file for credentials.'}
           </DialogDescription>
         </DialogHeader>
         <form

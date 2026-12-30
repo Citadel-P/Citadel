@@ -5,26 +5,14 @@ import { useFormDraftKey } from '@/lib/form-drafts';
 import { useMutate } from '@/lib/hooks';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { hasCapabilities } from '@/lib/resource-capabilities';
+import { savedStackSpec } from '@/lib/compose-files';
 import { serializeData } from '@/lib/serialize-data';
-
-function releaseSettings(spec: StackView['spec']) {
-  if (spec?.$type !== 'Host') return spec;
-  // These observations describe the live host, not the saved configuration.
-  const {
-    applied: _applied,
-    changedFiles: _files,
-    sourceProblem: _problem,
-    needsContainerReview: _review,
-    ...settings
-  } = spec;
-  return settings;
-}
 
 function snapshot({ platformId, spec, resourceBindings, source }: StackReleaseView) {
   return serializeData(
     {
       platformId,
-      spec: releaseSettings(spec),
+      spec: savedStackSpec(spec),
       resourceBindings,
       ...(spec.$type === 'Git' && source?.resolvedCommitSha && { resolvedCommitSha: source.resolvedCommitSha }),
     },

@@ -1450,7 +1450,7 @@ async fn tracked_group_connections_still_reauthenticate_on_the_safety_interval()
 }
 
 #[tokio::test]
-async fn instance_settings_and_release_changes_only_notify_administrator_users() {
+async fn instance_changes_notify_only_the_principals_allowed_to_read_each_snapshot() {
     use citadel_server::realtime_groups::{Group, GroupReadPort, GroupSnapshot};
     struct Reader {
         inner: FakeReader,
@@ -1526,6 +1526,7 @@ async fn instance_settings_and_release_changes_only_notify_administrator_users()
         assert_eq!(receive_json(&mut socket).await["kind"], "subscribed");
         hub.publish_resource_change("ApplicationInfo", Uuid::nil(), "resourceChanged");
         hub.publish_resource_change("InstallationSettings", Uuid::nil(), "resourceChanged");
+        hub.publish_resource_change("InstanceTools", Uuid::nil(), "resourceChanged");
         // A following event acts as a barrier: no timing-based absence assertion.
         hub.publish_resource_change("License", Uuid::nil(), "licenseStateChanged");
         if notified {
@@ -1535,6 +1536,11 @@ async fn instance_settings_and_release_changes_only_notify_administrator_users()
             let settings_event = receive_json(&mut socket).await;
             assert_eq!(settings_event["target"], "InstallationSettingsChanged");
             assert_eq!(settings_event["arguments"], json!([]));
+        }
+        if principal_type == AuthenticatedPrincipalType::User {
+            let tools_event = receive_json(&mut socket).await;
+            assert_eq!(tools_event["target"], "InstanceToolsChanged");
+            assert_eq!(tools_event["arguments"], json!([]));
         }
         assert_eq!(
             receive_json(&mut socket).await["target"],

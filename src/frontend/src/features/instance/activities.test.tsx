@@ -10,6 +10,7 @@ vi.mock('@/hooks/useRealtimeGroup', () => ({ useRealtimeGroup: () => undefined }
 it('scopes history to settings changes by every administrator, independent of global filters', async () => {
   const read = vi.fn();
   server.use(
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('http://localhost/api/v1/activities', ({ request }) => {
       read(new URL(request.url).searchParams);
       return HttpResponse.json({ pagedResult: { items: [], totalCount: 0, page: 1, pageSize: 25 } });
@@ -24,7 +25,7 @@ it('scopes history to settings changes by every administrator, independent of gl
   expect(query.get('EventType')).toBeNull();
   expect(query.get('ResourceId')).toBeNull();
   expect(query.get('Page')).toBe('1');
-  expect(InstanceComponents.Tabs.map((tab) => tab.slug)).toEqual(['config', 'jobs', 'schedules', 'activities']);
+  expect(InstanceComponents.Tabs.map((tab) => tab.slug)).toEqual(['config', 'tools', 'jobs', 'schedules', 'activities']);
   expect(InstanceComponents.showTaskSheet).toBe(true);
 });
 

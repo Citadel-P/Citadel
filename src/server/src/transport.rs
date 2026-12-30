@@ -161,7 +161,28 @@ pub fn secure_router_with_grpc(
         )),
         clients: Arc::new(ClientRateLimits::default()),
     };
-    router = router.layer(RequestBodyLimitLayer::new(transport.body_limit_bytes));
+    // The pinned SOPS binaries exceed the default JSON budget. Respect explicit operator limits.
+    let body_limit = transport.body_limit_bytes;
+    let use_default_limit = body_limit == crate::config::WORKLOAD_BODY_LIMIT_BYTES
+        && std::env::var_os("CITADEL_HTTP_BODY_LIMIT_BYTES").is_none();
+    router = router.layer(tower::layer::layer_fn(
+        move |inner: axum::routing::Route| {
+            tower::service_fn(move |req: Request<Body>| {
+                use tower::ServiceExt;
+                let limit = if use_default_limit
+                    && req.method() == Method::POST
+                    && req.uri().path() == "/api/v1/instance/tools/sops/offline"
+                {
+                    citadel_instance::tools::MAX_SOPS_BYTES
+                } else {
+                    body_limit
+                };
+                RequestBodyLimitLayer::new(limit)
+                    .layer(inner.clone())
+                    .oneshot(req)
+            })
+        },
+    ));
     // gRPC bounds each decoded message, not the aggregate bytes transferred
     // over a long-lived authenticated bidirectional connection.
     if let Some(grpc) = grpc {

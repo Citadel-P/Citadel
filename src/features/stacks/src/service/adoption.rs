@@ -11,8 +11,8 @@ impl StackService {
 
     pub async fn preflight_swarm_source(
         &self,
-        platform_id: Uuid,
-        name: &str,
+        actor: ActorId,
+        _name: &str,
         stack_source: crate::StackSource,
         spec: &StackSpec,
         drift_policy: Option<&crate::StackDriftPolicy>,
@@ -24,13 +24,7 @@ impl StackService {
         }
         spec.validate()?;
         let source = self
-            .materialize_import_source(
-                platform_id,
-                "swarm-preflight",
-                name,
-                spec,
-                crate::StackImportKind::SwarmStack,
-            )
+            .materialize_import_source(actor, spec, crate::StackImportKind::SwarmStack)
             .await?;
         let mut report = analyze_swarm_compatibility(
             &source.compose_contents()?,
@@ -139,22 +133,20 @@ impl StackService {
         platform_id: Uuid,
         project_name: &str,
         name: &str,
-        stack_source: crate::StackSource,
-        spec: &StackSpec,
+        (stack_source, mut normalized): (crate::StackSource, StackSpec),
         import_kind: Option<crate::StackImportKind>,
     ) -> Result<ComposeProjectImportValidation, StackError> {
         let mut name = name.to_owned();
         normalize_name(&mut name)?;
-        if spec.source() != stack_source {
+        if normalized.source() != stack_source {
             return Err(validation(
                 "Stack source and specification type must match.",
             ));
         }
-        let mut normalized = spec.clone();
         set_import_project(&mut normalized, project_name)?;
         if matches!(normalized, StackSpec::Host { .. }) {
             let capture = self
-                .preview_host_spec(actor, administrator, platform_id, &normalized)
+                .preview_host_spec(actor, administrator, platform_id, None, &normalized)
                 .await?;
             normalized.link_host(capture)?;
         }
@@ -173,30 +165,21 @@ impl StackService {
                 "The requested import kind does not match the Platform runtime.",
             ));
         }
-        self.validate_prepared_import(&name, &normalized, &claim)
+        self.validate_prepared_import(actor, &normalized, &claim)
             .await
     }
 
     pub(super) async fn validate_prepared_import(
         &self,
-        name: &str,
+        actor: ActorId,
         spec: &StackSpec,
         claim: &StackImportClaim,
     ) -> Result<ComposeProjectImportValidation, StackError> {
         let source = self
-            .materialize_import_source(
-                claim.platform_id,
-                &claim.project_name,
-                name,
-                spec,
-                claim.import_kind,
-            )
+            .materialize_import_source(actor, spec, claim.import_kind)
             .await?;
         let compose_files = source.compose_contents()?;
-        let mut desired = parse_compose(&compose_files)?;
-        if let StackSpec::Host { services, .. } = spec {
-            desired.services.retain(|s| services.contains(&s.name));
-        }
+        let desired = import_model(&compose_files, spec)?;
         let desired_by_name = desired
             .services
             .iter()
@@ -281,12 +264,12 @@ impl StackService {
         let actor = caller.actor();
         normalize_name(&mut input.name)?;
         normalize_description(&mut input.description)?;
-        caller.authorize_commands(&input.spec)?;
+        caller.authorize_new_source(&input.spec)?;
         set_import_project(&mut input.spec, &input.project_name)?;
         input.spec.validate()?;
         if matches!(input.spec, StackSpec::Host { .. }) {
             let capture = self
-                .preview_host_spec(actor, administrator, input.platform_id, &input.spec)
+                .preview_host_spec(actor, administrator, input.platform_id, None, &input.spec)
                 .await?;
             input.spec.link_host(capture)?;
         }
@@ -307,23 +290,13 @@ impl StackService {
         &self,
         actor: ActorId,
         administrator: bool,
-        input: ImportComposeProject,
+        mut input: ImportComposeProject,
         mut claim: StackImportClaim,
     ) -> Result<AuthorizedResource<crate::Stack>, StackError> {
         let source = self
-            .materialize_import_source(
-                input.platform_id,
-                &input.project_name,
-                &input.name,
-                &input.spec,
-                claim.import_kind,
-            )
+            .materialize_import_source(actor, &input.spec, claim.import_kind)
             .await?;
         let compose_files = source.compose_contents()?;
-        let mut desired = parse_compose(&compose_files)?;
-        if let StackSpec::Host { services, .. } = &input.spec {
-            desired.services.retain(|s| services.contains(&s.name));
-        }
         if claim.import_kind == crate::StackImportKind::SwarmStack
             && let Some(issue) = analyze_swarm_compatibility(
                 &compose_files,
@@ -334,21 +307,6 @@ impl StackService {
             .find(|issue| issue.severity == crate::SwarmStackCompatibilitySeverity::Error)
         {
             return Err(validation(&issue.message));
-        }
-        let desired_names = desired
-            .services
-            .iter()
-            .map(|service| service.name.as_str())
-            .collect::<BTreeSet<_>>();
-        if let Some(service) = claim
-            .services
-            .iter()
-            .find(|service| !desired_names.contains(service.name.as_str()))
-        {
-            return Err(validation(&format!(
-                "Runtime Service '{}' is not defined by the selected source.",
-                service.name
-            )));
         }
         let spec_json = serde_json::to_string(&input.spec)
             .map_err(|error| StackError::Storage(error.to_string()))?;
@@ -365,12 +323,42 @@ impl StackService {
                     .to_owned(),
             ));
         }
-        claim.git_source = super::apply::git_source(
-            &input.spec,
-            source.resolved_commit_sha.as_deref(),
-            None,
-            &compose_files,
-        );
+        if input.spec.common().sops.is_some()
+            || matches!(input.spec, StackSpec::Host { .. } | StackSpec::Git { .. })
+        {
+            let mut selected = source;
+            self.prepare_sops_save(
+                (actor, administrator),
+                input.platform_id,
+                &mut input.spec,
+                Some(&mut selected),
+            )
+            .await?;
+            claim.git_source = super::apply::git_source(
+                &input.spec,
+                selected.resolved_commit_sha.as_deref(),
+                None,
+                &compose_files,
+            );
+        }
+        // A protected Host preview only knows the services declared in YAML.
+        // Match ownership against the profiles resolved by Compose after decryption.
+        let desired = import_model(&compose_files, &input.spec)?;
+        let desired_names = desired
+            .services
+            .iter()
+            .map(|service| service.name.as_str())
+            .collect::<BTreeSet<_>>();
+        if let Some(service) = claim
+            .services
+            .iter()
+            .find(|service| !desired_names.contains(service.name.as_str()))
+        {
+            return Err(validation(&format!(
+                "Runtime Service '{}' is not defined by the selected source.",
+                service.name
+            )));
+        }
         let imported = self
             .store
             .import(actor, administrator, &input, &claim)
@@ -378,74 +366,18 @@ impl StackService {
         self.notifier.changed(imported.id, "imported");
         Ok(imported)
     }
+}
 
-    pub(super) async fn materialize_import_source(
-        &self,
-        platform_id: Uuid,
-        project_name: &str,
-        name: &str,
-        spec: &StackSpec,
-        import_kind: crate::StackImportKind,
-    ) -> Result<crate::StackApplySource, StackError> {
-        match spec {
-            StackSpec::Host { host, snapshot, .. } => {
-                if import_kind != crate::StackImportKind::ComposeProject {
-                    return Err(validation("Host files require Standalone Docker."));
-                }
-                snapshot.as_ref().ok_or(StackError::Forbidden)?.source(host)
-            }
-            StackSpec::WebEditor { compose_file, .. } => Ok(crate::StackApplySource {
-                host: None,
-                config_volumes: Default::default(),
-                private_environment: false,
-                generated_env_path: None,
-                files: vec![StackSourceFile {
-                    relative_path: "compose.yml".to_owned(),
-                    content: compose_file.as_bytes().to_vec(),
-                }],
-                compose_paths: vec!["compose.yml".to_owned()],
-                env_file_paths: Vec::new(),
-                working_directory: ".".to_owned(),
-                labels_override_path: None,
-                resolved_commit_sha: None,
-            }),
-            StackSpec::Git { .. } => {
-                let materializer = self.source_materializer.as_ref().ok_or_else(|| {
-                    validation("Git Stack source materialization is unavailable.")
-                })?;
-                let cancellation = self.shutdown.child_token();
-                materializer
-                    .materialize(
-                        &StackOperationClaim {
-                            registry_association: None,
-                            stack_id: Uuid::nil(),
-                            release_id: Uuid::nil(),
-                            platform_id,
-                            name: name.to_owned(),
-                            project_name: project_name.to_owned(),
-                            platform_type: match import_kind {
-                                crate::StackImportKind::ComposeProject => {
-                                    citadel_platforms::PlatformKind::Docker
-                                }
-                                crate::StackImportKind::SwarmStack => {
-                                    citadel_platforms::PlatformKind::DockerSwarm
-                                }
-                            },
-                            spec: spec.clone(),
-                            row_version: 0,
-                            actor_id: Uuid::nil(),
-                            operation: "ValidateImport".to_owned(),
-                            service_names: Vec::new(),
-                        },
-                        &cancellation,
-                    )
-                    .await
-            }
-        }
+pub(super) fn import_model(files: &[String], spec: &StackSpec) -> Result<ComposeModel, StackError> {
+    let mut desired = parse_compose(files)?;
+    if let StackSpec::Host { services, .. } = spec {
+        desired.services.retain(|s| services.contains(&s.name));
     }
+    Ok(desired)
 }
 
 fn set_import_project(spec: &mut StackSpec, project: &str) -> Result<(), StackError> {
+    spec.derive_host_mappings();
     spec.validate_import_files()?;
     let name = &mut spec.common_mut().project_name;
     if name.as_deref().is_some_and(|name| name != project) {
@@ -462,6 +394,7 @@ impl StackService {
         actor: ActorId,
         administrator: bool,
         platform: Uuid,
+        stack: Option<Uuid>,
         spec: &StackSpec,
     ) -> Result<crate::host::HostSnapshot, StackError> {
         let StackSpec::Host {
@@ -473,9 +406,9 @@ impl StackService {
         else {
             return Err(StackError::Forbidden);
         };
-        if !administrator {
+        if stack.is_some() || !administrator {
             self.store
-                .authorize_host_files(actor, administrator, platform, None)
+                .authorize_host_files(actor, administrator, platform, stack)
                 .await?;
         }
         let disk = self
@@ -492,7 +425,10 @@ impl StackService {
                 &self.shutdown.child_token(),
             )
             .await?;
-        if disk.review_revision() != *revision || disk.problem.is_some() {
+        if disk.review_revision() != *revision
+            || disk.problem.is_some()
+            || (!host.target.is_empty() && host.target != disk.target)
+        {
             return Err(StackError::Conflict(
                 "Host files changed. Load the Compose project again.".into(),
             ));

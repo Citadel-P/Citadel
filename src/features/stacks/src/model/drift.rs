@@ -23,9 +23,10 @@ pub struct StackDriftContext {
 }
 
 impl StackDriftContext {
-    /// An import captures the observed services, not every optional service in the YAML.
-    pub fn for_observation(mut self) -> Self {
-        if self.import_reference.is_some() {
+    /// Continue observing imported services and services awaiting a SOPS
+    /// credential without changing their saved drift policy.
+    pub fn for_observation(mut self, needs_sops_credential: bool) -> Self {
+        if self.import_reference.is_some() || needs_sops_credential {
             self.drift_policy = self.drift_policy.without_repairs();
         }
         self
@@ -55,11 +56,13 @@ impl From<super::Stack> for StackDriftContext {
             platform_type: stack.platform_type,
             platform_status: stack.platform_status,
             platform_id: stack.platform_id,
-            spec: stack.spec,
-            deployed_commit: stack.source.map(|s| s.resolved_commit_sha),
+            // An edit can change the repository, project or Compose paths, and
+            // a failed attempt can replace the current release's source.
+            spec: stack.git_drift_spec.map(|spec| *spec).or(stack.spec),
+            deployed_commit: stack.last_applied_git_commit,
             previous_fingerprint,
         }
-        .for_observation()
+        .for_observation(stack.needs_sops_credential)
     }
 }
 

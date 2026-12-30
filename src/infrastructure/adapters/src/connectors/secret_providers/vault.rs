@@ -1,52 +1,89 @@
-use super::secret_providers::{
-    http::{self, payload},
-    vault::{VaultLookup, VaultReadResponse},
+use super::{
+    generated::vault::{VaultLookup, VaultReadResponse},
+    http::{self, invalid, payload},
 };
-use citadel_bindings::{BindingError, SecretTestResult, SecretValueError};
-#[derive(Clone)]
-pub(crate) struct VaultClient {
-    client: reqwest::Client,
+use citadel_bindings::{
+    ExternalReference, SecretTestResult, SecretValueError,
+    secret_providers::{MAX_PROVIDER_BYTES, ProviderReader, Values, VaultRecord},
+};
+use citadel_credentials::{Material, Method, Scope};
+use futures_util::future::BoxFuture;
+use std::collections::HashMap;
+
+pub(super) struct VaultProvider {
+    pub(super) client: reqwest::Client,
 }
 
-use citadel_bindings::secret_providers::{Values, VaultKvV2, VaultRead};
-use futures_util::future::BoxFuture;
-impl VaultKvV2 for VaultClient {
+impl ProviderReader for VaultProvider {
     fn probe<'a>(
         &'a self,
-        address: &'a str,
-        token: &'a str,
+        scope: &'a Scope,
+        material: &'a Material,
         supplied: bool,
-    ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        Box::pin(self.test_connection(address, token, supplied))
+    ) -> BoxFuture<'a, Result<SecretTestResult, SecretValueError>> {
+        Box::pin(async move {
+            if scope.method != Method::VaultKvV2 {
+                return Err(invalid());
+            }
+            self.test_connection(&scope.destination, &material.secret, supplied)
+                .await
+        })
     }
     fn read<'a>(
         &'a self,
-        request: VaultRead<'a>,
+        scope: &'a Scope,
+        material: &'a Material,
+        keys: &'a [ExternalReference],
     ) -> BoxFuture<'a, Result<Values, SecretValueError>> {
-        Box::pin(self.resolve(request))
+        Box::pin(async move {
+            if scope.method != Method::VaultKvV2 {
+                return Err(invalid());
+            }
+            let mut records: HashMap<VaultRecord<'_>, Vec<(usize, String)>> = HashMap::new();
+            for (i, key) in keys.iter().enumerate() {
+                let ExternalReference::VaultKvV2(reference) = key else {
+                    return Err(invalid());
+                };
+                records
+                    .entry(reference.record())
+                    .or_default()
+                    .push((i, reference.external_key.clone()));
+            }
+            let mut bytes = 0usize;
+            let mut result = vec![None; keys.len()];
+            for (record, group) in records {
+                let (indices, fields): (Vec<_>, Vec<_>) = group.into_iter().unzip();
+                let values = self.read_record(scope, material, record, &fields).await?;
+                if values.len() != indices.len() {
+                    return Err(invalid());
+                }
+                for (idx, value) in indices.into_iter().zip(values) {
+                    bytes = bytes.saturating_add(value.len());
+                    if bytes > MAX_PROVIDER_BYTES {
+                        return Err(invalid());
+                    }
+                    result[idx] = Some(value)
+                }
+            }
+            result.into_iter().map(|v| v.ok_or_else(invalid)).collect()
+        })
     }
 }
-pub fn reader() -> Result<std::sync::Arc<dyn VaultKvV2>, SecretValueError> {
-    Ok(std::sync::Arc::new(VaultClient::new()?))
-}
-impl VaultClient {
-    pub(crate) fn new() -> Result<Self, SecretValueError> {
-        let client = http::client()?;
-        Ok(Self { client })
-    }
-    pub(crate) async fn test_connection(
+
+impl VaultProvider {
+    async fn test_connection(
         &self,
         address: &str,
         token: &str,
         supplied: bool,
-    ) -> Result<SecretTestResult, BindingError> {
-        let _slot = http::permit().await.map_err(|_| BindingError::Credential)?;
+    ) -> Result<SecretTestResult, SecretValueError> {
+        let _slot = http::permit().await?;
         let mut url = provider_url(address)
-            .map_err(|_| BindingError::Validation("Secret provider URL is invalid.".into()))?;
+            .map_err(|_| SecretValueError::Validation("Secret provider URL is invalid.".into()))?;
         let mut health_url = url.clone();
         health_url
             .path_segments_mut()
-            .map_err(|_| BindingError::Validation("Secret provider URL is invalid.".into()))?
+            .map_err(|_| SecretValueError::Validation("Secret provider URL is invalid.".into()))?
             .pop_if_empty()
             .extend(["v1", "sys", "health"]);
         let health = match self.client.get(health_url).send().await {
@@ -65,16 +102,13 @@ impl VaultClient {
             ));
         }
         url.path_segments_mut()
-            .map_err(|_| BindingError::Validation("Secret provider URL is invalid.".into()))?
+            .map_err(|_| SecretValueError::Validation("Secret provider URL is invalid.".into()))?
             .pop_if_empty()
             .extend(["v1", "auth", "token", "lookup-self"]);
         let response = self
             .client
             .get(url)
-            .header(
-                "X-Vault-Token",
-                http::sensitive(token).map_err(|_| BindingError::Credential)?,
-            )
+            .header("X-Vault-Token", http::sensitive(token)?)
             .send()
             .await;
         Ok(match response {
@@ -117,11 +151,17 @@ impl VaultClient {
             Err(_) => SecretTestResult::new(false, "Could not complete the connection test."),
         })
     }
-    pub(crate) async fn resolve(&self, request: VaultRead<'_>) -> Result<Values, SecretValueError> {
+    async fn read_record(
+        &self,
+        scope: &Scope,
+        material: &Material,
+        record: VaultRecord<'_>,
+        fields: &[String],
+    ) -> Result<Values, SecretValueError> {
         let _slot = http::permit().await?;
-        let mut url = provider_url(request.address)?;
-        let mount = safe_segments(request.mount)?;
-        let path = safe_segments(request.path)?;
+        let mut url = provider_url(&scope.destination)?;
+        let mount = safe_segments(scope.mount_path.as_deref().ok_or_else(invalid)?)?;
+        let path = safe_segments(record.path)?;
         {
             let mut segments = url.path_segments_mut().map_err(|_| {
                 SecretValueError::Validation("Secret provider URL is invalid.".into())
@@ -135,26 +175,17 @@ impl VaultClient {
                 segments.push(segment);
             }
         }
-        if let Some(version) = request.version {
+        if let Some(version) = record.version {
             url.query_pairs_mut()
                 .append_pair("version", &version.to_string());
         }
         let response = self
             .client
             .get(url)
-            .header("X-Vault-Token", http::sensitive(request.token)?)
+            .header("X-Vault-Token", http::sensitive(&material.secret)?)
             .send()
             .await
-            .map_err(|e| {
-                SecretValueError::External(
-                    if e.is_timeout() {
-                        "Request timed out."
-                    } else {
-                        "Provider unavailable."
-                    }
-                    .into(),
-                )
-            })?;
+            .map_err(http::transport)?;
         if !response.status().is_success() {
             return Err(SecretValueError::External(
                 match response.status().as_u16() {
@@ -167,8 +198,7 @@ impl VaultClient {
         }
         let record = payload::<VaultReadResponse>(response).await?.data.0;
         let data = record.data.0;
-        request
-            .fields
+        fields
             .iter()
             .map(|field| {
                 data.get(field).map(|value| value.0.clone()).ok_or_else(|| {

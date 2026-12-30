@@ -179,6 +179,7 @@ function EnvironmentReferences({
   }, [editor, highlights]);
   return (
     <VariableReferences
+      defaultExpanded={rows.length <= 4}
       rows={rows}
       missingHint="You can save now. Check capitalization or add missing names in Bindings before deploying."
       goTo={(line) => {

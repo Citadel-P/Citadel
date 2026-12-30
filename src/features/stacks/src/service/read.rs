@@ -1,6 +1,18 @@
 use super::*;
 use citadel_primitives::AuthorizedResource;
 impl StackService {
+    // Editor discovery, credential tests and import previews can run in
+    // bursts. Keep them bounded without reserving deployment slots.
+    pub(super) async fn reserve_review_capacity(
+        &self,
+    ) -> Result<tokio::sync::SemaphorePermit<'_>, StackError> {
+        tokio::select! {
+            biased;
+            () = self.shutdown.cancelled() => Err(StackError::Cancelled),
+            permit = self.source_reviews.acquire() => permit.map_err(|_| StackError::Cancelled),
+        }
+    }
+
     pub async fn list(
         &self,
         actor: ActorId,

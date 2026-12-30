@@ -75,6 +75,7 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<StacksHt
         .normalized_routes(utoipa_axum::routes!(get_config))
         .normalized_routes(utoipa_axum::routes!(files))
         .workload_write(utoipa_axum::routes!(host_stack_files))
+        .workload_write(utoipa_axum::routes!(review_stack_sops))
         .normalized_routes(utoipa_axum::routes!(review_host_import))
         .normalized_routes(utoipa_axum::routes!(import_host_stacks))
         .normalized_routes(utoipa_axum::routes!(duplicate_draft))
@@ -477,6 +478,9 @@ async fn preflight(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_stack_source(&state, &principal, input.platform_id, &input.spec, &headers).await?;
+    if input.spec.common().sops.is_some() {
+        authorize_new_private_stack(&state, &principal, &headers).await?;
+    }
     authorize_import_platform(&state, &principal, input.platform_id, &headers).await?;
     let platform = api_result(
         state
@@ -501,7 +505,7 @@ async fn preflight(
         state
             .stacks
             .preflight_swarm_source(
-                input.platform_id,
+                principal.actor_id,
                 &input.name,
                 input.stack_source,
                 &input.spec,
@@ -622,6 +626,9 @@ async fn validate_import_draft(
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
     authorize_stack_source(&state, &principal, platform_id, &input.spec, &headers).await?;
+    if input.spec.common().sops.is_some() {
+        authorize_new_private_stack(&state, &principal, &headers).await?;
+    }
     let value = api_result(
         state
             .stacks
@@ -630,8 +637,7 @@ async fn validate_import_draft(
                 platform_id,
                 &project_name,
                 &input.name,
-                input.stack_source,
-                &input.spec,
+                (input.stack_source, input.spec),
                 input.import_kind.map(Into::into),
             )
             .await
@@ -676,6 +682,9 @@ async fn import(
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_import_platform(&state, &principal, platform_id, &headers).await?;
     authorize_stack_source(&state, &principal, platform_id, &input.spec, &headers).await?;
+    if input.spec.common().sops.is_some() {
+        authorize_new_private_stack(&state, &principal, &headers).await?;
+    }
     if input.stack_source != input.spec.clone().source() {
         return Err(crate::api::error::HttpError::from_parts(
             ApiError::Validation("Stack source and specification type must match.".to_owned()),
@@ -775,11 +784,15 @@ async fn create(
     )?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize_stack_source(&state, &principal, input.platform_id, &input.spec, &headers).await?;
+    if input.spec.common().sops.is_some() {
+        authorize_new_private_stack(&state, &principal, &headers).await?;
+    }
     let mut input = input;
     let new_files = input.new_host_files.take().map(|files| {
         files
             .into_iter()
             .map(|file| citadel_stacks::host::HostEdit {
+                kind: None,
                 path: file.path,
                 content: file.content,
                 revision: String::new(),
@@ -1681,6 +1694,7 @@ async fn host_stack_files(
             .unwrap_or_default()
             .into_iter()
             .map(|e| citadel_stacks::host::HostEdit {
+                kind: e.kind,
                 path: e.path,
                 content: e.content,
                 revision: e.revision,
@@ -1711,6 +1725,7 @@ async fn host_stack_files(
         .files
         .into_iter()
         .map(|f| HostFileView {
+            encrypted: d.encrypted_paths.contains(&f.path),
             path: f.path.clone(),
             role: f.role,
             required: f.required,
@@ -1727,11 +1742,14 @@ async fn host_stack_files(
         .collect();
     Ok(no_store(
         Json(HostFilesView {
+            target: (!d.target.is_empty() && matches!(input.action.as_str(), "Preview" | "Read"))
+                .then_some(d.target),
             settings_error: data.settings_error.map(|error| match error {
                 StackError::Validation(message) | StackError::Conflict(message) => message,
                 _ => "Review your Stack settings and permissions before retrying.".to_owned(),
             }),
             new_project: d.new_project,
+            can_add_files: d.can_add_files && input.stack_id.is_some(),
             compose_path: (input.action == "Inspect" && !d.new_project)
                 .then(|| {
                     d.selection
@@ -1987,4 +2005,123 @@ async fn import_host_stacks(
     Ok(crate::api::progress::json_response(
         tokio_stream::wrappers::ReceiverStream::new(receiver).map(HostImportStreamItem::from),
     ))
+}
+
+async fn authorize_new_private_stack(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    if state.identity.is_shared_user(principal.subject_id) {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    // As with existing Stack file access, administrators have implicit
+    // private-file capabilities. Shared accounts remain excluded above.
+    if principal.is_administrator() {
+        return Ok(());
+    }
+    api_result(
+        state
+            .identity
+            .require_scope::<policy::ReadStackBindings>(principal)
+            .await,
+        headers,
+    )?;
+    api_result(
+        state
+            .identity
+            .require_scope::<policy::RevealPrivateEnvFiles>(principal)
+            .await,
+        headers,
+    )
+}
+
+async fn authorize_sops_review(
+    state: &StacksHttpState,
+    principal: &ActorPrincipal,
+    platform: Uuid,
+    id: Option<Uuid>,
+    spec: &StackSpec,
+    headers: &HeaderMap,
+) -> HttpResult<()> {
+    if state.identity.is_shared_user(principal.subject_id) {
+        return api_result(Err(ApiError::Forbidden), headers);
+    }
+    if let Some(id) = id {
+        authorize_host_comparison(state, principal, id, platform, headers).await?;
+        if matches!(spec, StackSpec::Host { .. }) {
+            return authorize_host_management(state, principal, platform, false, headers).await;
+        }
+    } else {
+        api_result(
+            state
+                .identity
+                .require_scope::<policy::CreateStack>(principal)
+                .await,
+            headers,
+        )?;
+        authorize_import_platform(state, principal, platform, headers).await?;
+        authorize_new_private_stack(state, principal, headers).await?;
+    }
+    authorize_stack_source(state, principal, platform, spec, headers).await
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/stacks/sops",
+    operation_id = "reviewStackSops",
+    tag = "Stacks",
+    summary = "Review protected Stack inputs or test an age credential",
+    request_body = StackSopsReviewRequest,
+    responses(
+        (status = 200, description = "Selected inputs and verified names only", body = crate::api::resources::schema_models::stacks::StackSopsReviewSchema, content_type = "application/json"),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn review_stack_sops(
+    State(state): State<StacksHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    headers: HeaderMap,
+    input: Result<Json<StackSopsReviewRequest>, JsonRejection>,
+) -> HttpResult {
+    let principal = api_result(require_actor(principal), &headers)?;
+    let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.stack_id.is_some() != input.row_version.is_some() {
+        return api_result(
+            Err(ApiError::Validation(
+                "Include the current Stack version.".into(),
+            )),
+            &headers,
+        );
+    }
+    let authorize = || {
+        authorize_sops_review(
+            &state,
+            &principal,
+            input.platform_id,
+            input.stack_id,
+            &input.spec,
+            &headers,
+        )
+    };
+    authorize().await?;
+    let value = api_result(
+        state
+            .stacks
+            .review_sops(
+                (principal.actor_id, principal.is_administrator()),
+                input.platform_id,
+                input.stack_id.zip(input.row_version),
+                input.spec.clone(),
+                input.test,
+                input.revision.as_deref(),
+            )
+            .await
+            .map_err(stack_error),
+        &headers,
+    )?;
+    authorize().await?;
+    Ok(no_store(Json(value).into_response()))
 }

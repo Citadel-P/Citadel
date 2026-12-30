@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    citadel_docker::stacks::cleanup_private_runs();
     let mut job_lease = startup::acquire_job_lease(&config)
         .await
         .map_err(|error| startup::phase_error("background-job admission", error))?;

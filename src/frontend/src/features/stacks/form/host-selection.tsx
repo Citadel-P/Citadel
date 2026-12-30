@@ -1,49 +1,38 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parse } from 'yaml';
 import { Link } from 'react-router';
-import { CircleAlert, Files, FileText } from 'lucide-react';
+import { CircleAlert, Files, FileText, Package } from 'lucide-react';
 import { useAtomValue } from 'jotai';
 import {
   HostEnvMode,
   type HostSelection,
   type HostFilesView,
   type LookupResourceInfo,
-  type StackFileView,
   type StackSpec,
 } from '@/api/generated/api.types';
 import {
   defineField,
-  defineGroupField,
   FieldInput,
   formEditorClass,
   ItemSelector,
   type FieldChange,
 } from '@/components/custom/form-builder';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/custom/confirm-delete-dialog';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StackFiles } from '@/components/custom/workload-files';
-import { useDraftUnloadWarning } from '@/lib/form-drafts';
+import { hostFromPath } from '@/lib/compose-files';
+import type { HostDraft, useFileDraft } from './file-draft';
 import { useMutate } from '@/lib/hooks';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { requestErrorMessage } from '@/lib/request-error';
 import { dirtyHostStack } from './host-state';
 import type { StackInput } from './form';
 import { HostEditor, useHostEditor } from './host-editor';
+import type { useSopsReview } from './hooks/useSopsReview';
+import { SopsPanel } from './sops';
 import starter from './standalone-starter.yaml?raw';
-
-export function hostFromPath(path: string, prior?: HostSelection): HostSelection {
-  const slash = path.lastIndexOf('/');
-  const within = prior?.directory && prior.composePaths[0]?.includes('/') && path.startsWith(prior.directory + '/');
-  const directory = within ? prior.directory : slash < 0 ? '' : path.slice(0, slash) || '/';
-  return {
-    directory,
-    composePaths: [path.slice(within ? directory.length + 1 : slash + 1), ...(prior?.composePaths.slice(1) ?? [])],
-    envMode: prior?.envMode ?? HostEnvMode.Default,
-    envFilePaths: prior?.envFilePaths ?? [],
-    profiles: prior?.profiles ?? [],
-    workingDirectory: prior?.workingDirectory,
-  };
-}
 
 function absolute(host: HostSelection) {
   return (host.directory === '/' ? '/' : host.directory ? host.directory + '/' : '') + (host.composePaths[0] ?? '');
@@ -66,7 +55,6 @@ function projectName(directory: string, compose?: string) {
     .replace(/^[-_]+/, '');
 }
 
-type NewProject = { target: string; compose: string; files: StackFileView[] };
 export type HostReview = Pick<HostSelection, 'directory' | 'composePaths'> & { platformId: string; project: string };
 
 type Props = {
@@ -76,6 +64,8 @@ type Props = {
   canView: boolean;
   platformId?: string;
   saved?: HostSelection;
+  protectedFiles?: HostSelection['sopsFiles'];
+  pendingProtection?: boolean;
   host: HostSelection;
   review?: HostReview;
   project?: string | null;
@@ -85,6 +75,9 @@ type Props = {
   selectable: boolean;
   updatedAt: number;
   access: string;
+  draft?: HostDraft;
+  editHost: ReturnType<typeof useFileDraft>['editHost'];
+  restoring: boolean;
   lookup?: LookupResourceInfo[];
 };
 
@@ -95,6 +88,8 @@ export function useHostSelection({
   canView,
   platformId,
   saved,
+  protectedFiles,
+  pendingProtection,
   host,
   review,
   project,
@@ -104,10 +99,14 @@ export function useHostSelection({
   selectable,
   updatedAt,
   access,
+  draft: recovered,
+  editHost,
+  restoring,
   lookup,
 }: Props) {
   const scope = JSON.stringify([access, stackId, platformId, host, project, importing]);
   const [view, setReview] = useState<HostFilesView>();
+  const [linkedView, setLinkedView] = useState<HostFilesView>();
   const [selection, setSelection] = useState(scope);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -120,6 +119,7 @@ export function useHostSelection({
   if (selection !== scope) {
     setSelection(scope);
     setReview(undefined);
+    setLinkedView(undefined);
     setError('');
     setBusy(false);
   }
@@ -139,16 +139,25 @@ export function useHostSelection({
   const path = absolute(host);
   const isComposePath = /\.ya?ml$/.test(path);
   const directory = path.replace(/\/+$/, '');
-  const target = JSON.stringify([discovery, stackId, directory]);
-  // Host source text can contain credentials. Keep it out of FormBuilder's
-  // persisted draft and discard it if the user or platform changes.
-  const [draft, setDraft] = useState<NewProject>();
-  if (draft && draft.target !== target) setDraft(undefined);
-  const draftDirty = !!draft && (draft.compose !== starter || draft.files.length > 0);
-  useDraftUnloadWarning(draftDirty);
+  const target = JSON.stringify([stackId, platformId, directory, saved?.target]);
+  const [inspected, setInspected] = useState<string>();
+  const [changeDirectory, setChangeDirectory] = useState(false);
+  if (inspected && inspected !== target) setInspected(undefined);
+  const local = recovered?.target === target ? recovered : undefined;
+  const draft = local && 'compose' in local ? local : inspected ? { target, compose: starter, files: [] } : undefined;
+  const edits = useMemo(() => new Map(local && 'edits' in local ? local.edits : []), [local]);
+  const draftDirty = !!local && 'compose' in local;
+  if (changeDirectory && !draftDirty) setChangeDirectory(false);
+  function changeDraft(set: FieldChange<StackInput>, value?: HostDraft) {
+    if (value && 'compose' in value && value.compose === starter && !value.files.length) {
+      setInspected(target);
+      value = undefined;
+    }
+    set({ hostDraftId: editHost(value) });
+  }
   const name = useMemo(() => project || projectName(directory, draft?.compose), [directory, draft?.compose, project]);
   const bindings = useMemo(() => lookup?.map((item) => item.name), [lookup]);
-  const locked = !selectable || (!!stackId && dirty === stackId) || (!admin && !canBrowse);
+  const locked = restoring || !selectable || (!!stackId && dirty === stackId) || (!admin && !canBrowse);
   const linked = !!stackId && JSON.stringify(saved) === JSON.stringify(host);
   const existing = view?.existingStackId && view.existingStackId !== stackId ? view.existingStackId : undefined;
   const ready =
@@ -186,7 +195,7 @@ export function useHostSelection({
           change(set, next);
         } else if (data.newProject && !importing) {
           setProjects(undefined);
-          setDraft({ target, compose: starter, files: [] });
+          setInspected(target);
           suggestName(name);
         } else {
           setError('Choose a directory with an existing Compose file.');
@@ -251,10 +260,18 @@ export function useHostSelection({
   }, [discovery, hintAttempt]);
 
   function change(set: FieldChange<StackInput>, patch: Partial<HostSelection>) {
-    set((prev) => ({ spec: { ...prev.spec, $type: 'Host', host: { ...host, ...patch } } as StackSpec }));
+    const retarget = patch.directory != null && patch.directory !== host.directory;
+    set((prev) => ({
+      spec: {
+        ...prev.spec,
+        $type: 'Host',
+        ...(retarget && (stackId || prev.spec?.sops) && { sops: null }),
+        host: { ...host, ...patch, sopsFiles: undefined },
+      } as StackSpec,
+    }));
   }
   const canLoad = !!platformId && path.startsWith('/') && !busy && !locked;
-  const files = defineGroupField<StackInput>({
+  const files = (sops: ReturnType<typeof useSopsReview>) => ({
     id: 'host-files',
     label: 'Files',
     title: 'Files',
@@ -290,15 +307,22 @@ export function useHostSelection({
                 </Button>
               )}
               {draftDirty && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    if (window.confirm('Discard the unsaved files and choose another project directory?'))
-                      setDraft(undefined);
-                  }}>
-                  Change directory
-                </Button>
+                <>
+                  <Button type="button" variant="outline" onClick={() => setChangeDirectory(true)}>
+                    Change directory
+                  </Button>
+                  <ConfirmDialog
+                    open={changeDirectory}
+                    onOpenChange={setChangeDirectory}
+                    title="Change project directory?"
+                    description="Choosing another directory discards unsaved files. Your Stack settings will be kept."
+                    confirmLabel="Discard files"
+                    onConfirm={() => {
+                      setInspected(undefined);
+                      changeDraft(set);
+                    }}
+                  />
+                </>
               )}
               {selectable && canBrowse && !draft && (
                 <Button
@@ -383,8 +407,7 @@ export function useHostSelection({
               <>
                 <div role="status">
                   <AlertMessage type="info" title="Unsaved host files" defaultExpanded className="my-0">
-                    Choose <strong>Create Stack</strong> to write these files to the Docker host. Reloading this page
-                    discards your edits.
+                    Choose <strong>Create Stack</strong> to write these files to the Docker host.
                   </AlertMessage>
                 </div>
                 {!name && (
@@ -403,36 +426,34 @@ export function useHostSelection({
                   canReveal
                   lookup={lookup}
                   bindings={bindings}
-                  change={(files) =>
-                    setDraft((current) => (current?.files === draft.files ? { ...current, files } : current))
-                  }>
+                  change={(files) => changeDraft(set, { ...draft, files })}>
                   <MonacoEditor
                     language="yaml"
                     filename="compose.yaml"
                     value={draft.compose}
-                    completionItems={bindings}
-                    completionItemDetail="Citadel variable or secret"
-                    completionMode="variable"
-                    onValueChange={(compose) =>
-                      setDraft((current) => (current?.target === target ? { ...current, compose } : current))
-                    }
+                    onValueChange={(compose) => changeDraft(set, { ...draft, compose })}
                   />
                 </StackFiles>
               </>
             )}
             {view && (
-              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm wrap-anywhere">
-                <strong>{view.project}</strong>
-                <span>
-                  <span className="text-muted-foreground">Services</span> {view.services.join(', ')}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm wrap-anywhere">
+                <Package className="size-4 text-muted-foreground" />
+                <strong className="font-medium">{view.project}</strong>
+                <span aria-hidden className="text-muted-foreground">
+                  ·
                 </span>
-                {view.containers.length ? (
-                  <span>
-                    <span className="text-muted-foreground">Containers</span> {view.containers.join(', ')}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">No existing containers</span>
-                )}
+                <Tooltip>
+                  <TooltipTrigger type="button" className="cursor-help text-muted-foreground hover:text-foreground">
+                    {view.services.length} {view.services.length === 1 ? 'service' : 'services'}
+                    {' · '}
+                    {view.containers.length || 'No'} {view.containers.length === 1 ? 'container' : 'containers'}
+                  </TooltipTrigger>
+                  <TooltipContent className="wrap-anywhere">
+                    <div>Services · {view.services.join(', ') || 'None'}</div>
+                    {!!view.containers.length && <div>Containers · {view.containers.join(', ')}</div>}
+                  </TooltipContent>
+                </Tooltip>
                 {existing && (
                   <Link className="underline" to={'/stacks/edit/' + existing + '/'}>
                     Open existing Stack
@@ -447,14 +468,32 @@ export function useHostSelection({
                 </AlertMessage>
               </div>
             )}
+            {platformId && !draft && !existing && !linked && !view && <SopsPanel model={sops.panel} set={set} />}
             {platformId && (linked || view) && !existing && (
               <HostEditor
                 controller={editor}
+                drafts={linked ? edits : new Map()}
+                onDraftsChange={(next) => changeDraft(set, next.size ? { target, edits: [...next] } : undefined)}
                 key={scope + (view?.revision ?? '')}
                 platformId={platformId}
                 request={linked ? { stackId } : { host, project: project || undefined }}
                 firstPath={host.composePaths[0]}
                 preview={view}
+                protectedFiles={protectedFiles}
+                pendingProtection={pendingProtection}
+                sopsPanel={<SopsPanel model={sops.panel} set={set} />}
+                sopsNames={sops.names}
+                onReview={
+                  linked
+                    ? (snapshot) =>
+                        setLinkedView(
+                          snapshot && {
+                            ...snapshot,
+                            files: snapshot.files.map(({ content: _content, original: _original, ...file }) => file),
+                          },
+                        )
+                    : undefined
+                }
                 onInvalidPreview={
                   linked
                     ? undefined
@@ -465,7 +504,7 @@ export function useHostSelection({
                 }
                 rowVersion={rowVersion}
                 canView={canView}
-                writable={linked && writable}
+                writable={linked && writable && !restoring}
                 updatedAt={linked ? updatedAt : undefined}
                 lookup={lookup}
               />
@@ -559,12 +598,16 @@ export function useHostSelection({
     editor,
     files,
     settings,
-    ready,
+    ready: ready && (!recovered || !!local),
     needsImport,
+    snapshot: linked ? linkedView : view,
+    reselect: () => {
+      picked.current = pickKey(host);
+    },
     revision: view?.revision,
     project: draft ? name : view?.project,
     dirty: draftDirty,
-    resetDraft: () => setDraft(undefined),
+    resetDraft: () => setInspected(undefined),
     newSelection,
     newHostFiles: draft && [
       { path: 'compose.yaml', content: draft.compose },

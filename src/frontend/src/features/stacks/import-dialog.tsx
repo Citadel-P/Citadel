@@ -132,7 +132,7 @@ function ProjectRow({
           hostReview: { ...review, project: row.project, directory: row.directory, composePaths: row.composePaths },
         }}>
         <Files />
-        Review files
+        {row.detail?.startsWith('SOPS') ? 'Set up SOPS' : 'Review files'}
       </Link>
     </Button>
   ) : (

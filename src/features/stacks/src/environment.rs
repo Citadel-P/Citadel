@@ -2,6 +2,25 @@
 //! Preserve the original file for Compose. Never consult the host environment.
 use crate::StackError;
 
+/// Compose can interpret these variables as CLI settings before the project loads.
+pub fn reserved_cli_key(key: &str) -> bool {
+    ["DOCKER_", "BUILDX_", "COMPOSE_"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+}
+
+pub fn has_cli_settings(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start_matches('\u{feff}').trim_start();
+        let key = line
+            .strip_prefix("export")
+            .filter(|tail| tail.starts_with(char::is_whitespace))
+            .unwrap_or(line)
+            .trim_start();
+        reserved_cli_key(key)
+    })
+}
+
 pub fn valid_key(key: &str) -> bool {
     let mut chars = key.bytes();
     chars

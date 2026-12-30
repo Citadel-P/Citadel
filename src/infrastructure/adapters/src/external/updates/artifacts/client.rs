@@ -20,22 +20,52 @@ pub struct GithubReleaseArtifacts {
     download_root: String,
 }
 
+pub(crate) fn release_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(1)
+        .user_agent("Citadel-Update-Check")
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() < 3 && permitted_redirect(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+}
+
+/// Manifests have an upper bound. Pinned binaries require an exact length,
+/// including when the release server streams without a Content-Length.
+pub(crate) async fn release_bytes(
+    request: reqwest::RequestBuilder,
+    sizes: std::ops::RangeInclusive<usize>,
+) -> Result<Vec<u8>, UpdateError> {
+    let mut response = request.send().await.map_err(|_| unavailable())?;
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|length| !usize::try_from(length).is_ok_and(|n| sizes.contains(&n)))
+    {
+        return Err(unavailable());
+    }
+    let mut body = Vec::with_capacity(*sizes.start());
+    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        if chunk.len() > sizes.end() - body.len() {
+            return Err(unavailable());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if !sizes.contains(&body.len()) {
+        return Err(unavailable());
+    }
+    Ok(body)
+}
+
 impl GithubReleaseArtifacts {
     pub fn new(process: Arc<dyn ProcessRunner>) -> Result<Self, UpdateError> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(1)
-            .user_agent("Citadel-Update-Check")
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() < 3 && permitted_redirect(attempt.url()) {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .build()
-            .map_err(|_| unavailable())?;
+        let client = release_client(Duration::from_secs(15)).map_err(|_| unavailable())?;
         Ok(Self {
             client,
             process,
@@ -45,37 +75,14 @@ impl GithubReleaseArtifacts {
         })
     }
 
-    async fn bytes(&self, url: &str, limit: usize) -> Result<Vec<u8>, UpdateError> {
-        let mut response = self
-            .client
-            .get(url)
-            .send()
-            .await
-            .map_err(|_| unavailable())?;
-        if !response.status().is_success() {
-            return Err(unavailable());
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
-            if chunk.len() > limit.saturating_sub(body.len()) {
-                return Err(unavailable());
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
-    }
-
     async fn published_image(&self, version: &str, agent: bool) -> Result<String, UpdateError> {
         let parsed = release_version(version)?;
-        let publication: Publication = serde_json::from_slice(
-            &self
-                .bytes(
-                    &format!("{}/releases/tags/v{version}", self.api_root),
-                    MAX_MANIFEST,
-                )
-                .await?,
-        )
-        .map_err(|_| unavailable())?;
+        let request = self
+            .client
+            .get(format!("{}/releases/tags/v{version}", self.api_root));
+        let publication: Publication =
+            serde_json::from_slice(&release_bytes(request, 0..=MAX_MANIFEST).await?)
+                .map_err(|_| unavailable())?;
         if publication.draft
             || publication.tag_name != format!("v{version}")
             || publication.prerelease == parsed.pre.is_empty()
@@ -93,10 +100,13 @@ impl GithubReleaseArtifacts {
         // Paths are derived from the requested canonical version and official
         // repository, never asset URLs supplied by downloaded metadata.
         let root = format!("{}/v{version}", self.download_root);
-        let manifest = self
-            .bytes(&format!("{root}/release-manifest.json"), MAX_MANIFEST)
-            .await?;
-        let checksum = self.bytes(&format!("{root}/SHA256SUMS"), 256).await?;
+        let manifest = release_bytes(
+            self.client.get(format!("{root}/release-manifest.json")),
+            0..=MAX_MANIFEST,
+        )
+        .await?;
+        let checksum =
+            release_bytes(self.client.get(format!("{root}/SHA256SUMS")), 0..=256).await?;
         let digest: String = Sha256::digest(&manifest)
             .iter()
             .map(|byte| format!("{byte:02x}"))

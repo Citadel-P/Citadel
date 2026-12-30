@@ -18,6 +18,7 @@ pub(super) struct Prepared {
     pub secret_directory: Option<PathBuf>,
     persistent_root: PathBuf,
     keep_secrets: bool,
+    private_run: Option<citadel_docker::stacks::PrivateRun>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 impl Drop for Prepared {
@@ -27,10 +28,12 @@ impl Drop for Prepared {
             .then(|| self.secret_directory.take())
             .flatten();
         let permit = self.permit.take();
+        let private_run = self.private_run.take();
         let cleanup = move || {
             // Keep the operation's admission slot until cleanup finishes. Tokio
             // owns this finite blocking work even if the request is cancelled.
             let _permit = permit;
+            let _run = private_run;
             for path in std::iter::once(root).chain(secret_directory) {
                 if let Err(error) = std::fs::remove_dir_all(path)
                     && error.kind() != std::io::ErrorKind::NotFound
@@ -173,6 +176,14 @@ pub(super) fn prepare_admitted(
             "Swarm apply does not support service selection or pre/post commands",
         ));
     }
+    if r.protected_dotenv
+        && (!r.private_environment
+            || r.pre_deploy.is_some()
+            || r.post_deploy.is_some()
+            || r.source_files.is_empty())
+    {
+        return Err(Status::invalid_argument("Invalid private Stack inputs"));
+    }
     if r.source_files.len() > 512
         || r.source_env_file_paths.len() > 512
         || r.source_files
@@ -237,18 +248,28 @@ pub(super) fn prepare_admitted(
     }
     // Hash the identity to avoid path traversal and sanitized-name collisions.
     let persistent_root = base.join(hex_name(&r.stack_name));
-    let root = base.join("runs").join(uuid::Uuid::now_v7().to_string());
+    let private_run = r
+        .protected_dotenv
+        .then(citadel_docker::stacks::PrivateRun::new)
+        .transpose()
+        .map_err(io)?;
+    let root = private_run.as_ref().map_or_else(
+        || base.join("runs").join(uuid::Uuid::now_v7().to_string()),
+        |run| run.source_directory(),
+    );
     private_directory(&root)?;
     let mut p = Prepared {
         root,
         persistent_root,
         secret_directory: None,
         keep_secrets: false,
+        private_run,
         permit,
         environment: Vec::new(),
         source: StackApplySource {
             host,
             config_volumes: r.config_volumes.clone().into_iter().collect(),
+            protected_dotenv: r.protected_dotenv,
             private_environment: r.private_environment,
             generated_env_path: r.environment_file_path.clone(),
             files: vec![],

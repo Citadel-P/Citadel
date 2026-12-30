@@ -29,17 +29,22 @@ pub enum Method {
     VaultKvV2,
     Infisical,
     Doppler,
+    SopsAge,
 }
 
 impl Method {
     pub fn is_secret_provider(self) -> bool {
         self.usage() == "SecretProvider"
     }
+    pub fn is_private(self) -> bool {
+        self.is_secret_provider() || self == Self::SopsAge
+    }
     pub fn usage(self) -> &'static str {
         match self {
             Self::Basic | Self::Token | Self::SshKey => "Git",
             Self::Custom | Self::GitHub | Self::DockerHub => "Registry",
             Self::VaultKvV2 | Self::Infisical | Self::Doppler => "SecretProvider",
+            Self::SopsAge => "Sops",
         }
     }
     pub fn name(self) -> &'static str {
@@ -53,6 +58,7 @@ impl Method {
             Self::VaultKvV2 => "VaultKvV2",
             Self::Infisical => "Infisical",
             Self::Doppler => "Doppler",
+            Self::SopsAge => "SopsAge",
         }
     }
 }

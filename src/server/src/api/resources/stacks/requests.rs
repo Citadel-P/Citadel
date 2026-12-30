@@ -360,6 +360,10 @@ pub struct HostFilesRequest {
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostFileEdit {
+    /// For new files, send Environment or Config with an empty revision.
+    /// Omit for replacements, which require the current file revision.
+    #[schema(value_type=Option<String>)]
+    pub kind: Option<citadel_stacks::files::FileKind>,
     pub path: String,
     pub revision: String,
     pub content: String,
@@ -431,4 +435,17 @@ impl From<HostImportInput> for citadel_stacks::HostImport {
 pub struct HostImportRequest {
     pub platform_id: Uuid,
     pub projects: Vec<HostImportInput>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSopsReviewRequest {
+    pub platform_id: Uuid,
+    pub stack_id: Option<Uuid>,
+    pub row_version: Option<i64>,
+    #[schema(value_type = crate::api::resources::schema_models::stacks::StackSpecSchema)]
+    pub spec: StackSpec,
+    #[serde(default)]
+    pub test: bool,
+    pub revision: Option<String>,
 }

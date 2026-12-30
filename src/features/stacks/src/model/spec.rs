@@ -302,6 +302,8 @@ const fn disabled_update() -> StackUpdateBehavior {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackSpecCommon {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sops: Option<crate::sops::SopsConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_set_id: Option<Uuid>,
     #[serde(default, skip_serializing)]
     pub files: Option<Vec<crate::files::StackFile>>,
@@ -356,10 +358,7 @@ impl StackSpec {
         Ok(())
     }
 
-    /// Only changes to the comparison inputs invalidate a Git observation.
-    /// Switching notification policy, for example, leaves the diff valid.
-    #[must_use]
-    pub fn git_tracking_changed(&self, next: &Self) -> bool {
+    fn git_inputs_changed(&self, next: &Self) -> bool {
         fn inputs(spec: &StackSpec) -> impl PartialEq + '_ {
             match spec {
                 StackSpec::WebEditor { .. } | StackSpec::Host { .. } => None,
@@ -371,7 +370,6 @@ impl StackSpec {
                     working_directory,
                     compose_env_files_from_repo,
                     additional_env_file_from_repo,
-                    watch_paths,
                     ..
                 } => Some((
                     git_repo_id,
@@ -381,11 +379,29 @@ impl StackSpec {
                     working_directory,
                     compose_env_files_from_repo,
                     additional_env_file_from_repo,
-                    watch_paths,
                 )),
             }
         }
         inputs(self) != inputs(next)
+    }
+
+    /// Watch paths invalidate Git observations without changing the files used by Compose.
+    #[must_use]
+    pub fn git_tracking_changed(&self, next: &Self) -> bool {
+        self.git_inputs_changed(next)
+            || self.common().sops != next.common().sops
+            || matches!((self, next), (Self::Git { watch_paths: old, .. }, Self::Git { watch_paths: new, .. }) if old != new)
+    }
+
+    /// Source inputs only. The credential and its file mappings are checked separately.
+    #[must_use]
+    pub fn sops_inputs_changed(&self, next: &Self) -> bool {
+        self.git_inputs_changed(next)
+            || self.compose_file() != next.compose_file()
+            || self.common().env_file_path != next.common().env_file_path
+            || self.common().file_set_id != next.common().file_set_id
+            || next.common().files.is_some()
+            || matches!((self, next), (Self::Host { host: old, .. }, Self::Host { host: new, .. }) if old != new)
     }
 
     #[must_use]
@@ -469,6 +485,12 @@ impl StackSpec {
     }
 
     pub fn validate(&self) -> Result<(), StackError> {
+        self.validate_sops()?;
+        self.validate_inputs()
+    }
+
+    // Git discovery also needs these checks before a binding is complete.
+    pub(crate) fn validate_inputs(&self) -> Result<(), StackError> {
         if let Some(files) = &self.common().files {
             crate::files::validate(files, self)?;
         }
@@ -623,6 +645,7 @@ impl StackSpec {
         }
         let common = copy.common_mut();
         common.files = None;
+        common.sops = None;
         common.file_set_id = None;
         common.project_name = None;
         common.pre_deploy = None;
@@ -671,12 +694,19 @@ impl StackSpec {
     }
 
     pub fn to_storage_value(&self) -> Result<Value, StackError> {
-        let api = serde_json::to_value(self).map_err(json_storage)?;
+        let mut api = serde_json::to_value(self).map_err(json_storage)?;
+        // Host request aliases are derived from sops.files, never persisted twice.
+        if let Some(host) = api.get_mut("host").and_then(Value::as_object_mut) {
+            host.remove("sopsFiles");
+        }
         Ok(pascalize_stack_spec(api))
     }
 
     pub fn from_storage_value(value: Value) -> Result<Self, StackError> {
-        serde_json::from_value(camelize_stack_spec(value)).map_err(json_storage)
+        let mut spec: Self =
+            serde_json::from_value(camelize_stack_spec(value)).map_err(json_storage)?;
+        spec.derive_host_mappings();
+        Ok(spec)
     }
 }
 
@@ -1067,6 +1097,42 @@ pub(crate) fn normalize_tags(values: &[Uuid]) -> Vec<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_and_credential_changes_invalidate_git_without_changing_source_inputs() {
+        let saved: StackSpec = serde_json::from_value(serde_json::json!({
+            "$type": "Git", "gitRepoId": Uuid::now_v7(), "branch": "main",
+            "composePaths": ["compose.yml"],
+            "sops": {"credentialId": Uuid::now_v7(), "files": [{"path":"app.env"}]}
+        }))
+        .unwrap();
+        let mut next = saved.clone();
+        let StackSpec::Git { watch_paths, .. } = &mut next else {
+            unreachable!()
+        };
+        watch_paths.push("docs/".into());
+        assert!(saved.git_tracking_changed(&next));
+        assert!(!saved.sops_inputs_changed(&next));
+        let StackSpec::Git { compose_paths, .. } = &mut next else {
+            unreachable!()
+        };
+        compose_paths.push("override.yml".into());
+        assert!(saved.sops_inputs_changed(&next));
+        let mut changed = saved.clone();
+        changed.common_mut().env_file_path = Some("generated.env".into());
+        assert!(saved.sops_inputs_changed(&changed));
+        let mut disconnected = saved.clone();
+        disconnected
+            .common_mut()
+            .sops
+            .as_mut()
+            .unwrap()
+            .credential_id = None;
+        assert!(saved.git_tracking_changed(&disconnected));
+        assert!(!saved.sops_inputs_changed(&disconnected));
+        disconnected.common_mut().file_set_id = Some(Uuid::now_v7());
+        assert!(saved.sops_inputs_changed(&disconnected));
+    }
 
     #[test]
     fn git_pins_require_full_object_ids_and_can_be_cleared() {

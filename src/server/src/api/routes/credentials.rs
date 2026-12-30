@@ -94,7 +94,7 @@ async fn list(
         &headers,
     )?;
     if script.is_some() {
-        credentials.retain(|c| !c.scope.method.is_secret_provider());
+        credentials.retain(|c| !c.scope.method.is_private());
     }
     let authorized = api_result(
         authorized_credentials(&state.identity, &principal, credentials).await,
@@ -146,7 +146,7 @@ async fn get(
             .map_err(credential_error),
         &headers,
     )?;
-    if script.is_some() && credential.scope.method.is_secret_provider() {
+    if script.is_some() && credential.scope.method.is_private() {
         return api_result(Err(ApiError::NotFound), &headers);
     }
     let grant = api_result(
@@ -225,7 +225,7 @@ async fn create(
         }),
         &headers,
     )?;
-    if script.is_some() && citadel_credentials::Method::from(input.method).is_secret_provider() {
+    if script.is_some() && citadel_credentials::Method::from(input.method).is_private() {
         return api_result(Err(ApiError::Forbidden), &headers);
     }
     let credential = api_result(
@@ -500,7 +500,7 @@ async fn require_script_credential(
             .map_err(credential_error),
         headers,
     )?;
-    if credential.scope.method.is_secret_provider() {
+    if credential.scope.method.is_private() {
         return api_result(Err(ApiError::NotFound), headers);
     }
     Ok(())
@@ -642,6 +642,14 @@ async fn test_credential(
             .map_err(credential_error),
         &headers,
     )?;
+    if value.scope.method == citadel_credentials::Method::SopsAge {
+        return api_result(
+            Err(crate::api::error::ApiError::Validation(
+                "Test SOPS access from the Stack's Bindings tab.".into(),
+            )),
+            &headers,
+        );
+    }
     if value.scope.method.is_secret_provider() {
         return api_result(
             Err(crate::api::error::ApiError::Validation(

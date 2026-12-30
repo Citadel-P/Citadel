@@ -164,6 +164,7 @@ database_string_enum! {
         StackImported,
         StackWebhookReceived,
         InstanceConfigurationUpdated,
+        InstanceToolChanged,
         InstanceRestarted,
         InstallationSettingsUpdated,
         InitialAdministratorCreated,
@@ -347,6 +348,7 @@ impl ActivityEventType {
             | Self::DashboardSharingChanged => ActivityResourceType::Dashboard,
             Self::InstanceHomeDashboardChanged
             | Self::InstanceConfigurationUpdated
+            | Self::InstanceToolChanged
             | Self::InstanceRestarted => ActivityResourceType::Instance,
             Self::InstallationSettingsUpdated
             | Self::InitialAdministratorCreated

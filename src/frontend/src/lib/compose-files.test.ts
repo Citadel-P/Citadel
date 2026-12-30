@@ -34,6 +34,57 @@ it('reports later project files and explicit bindings without reading masked fil
   );
 });
 
+it('uses only verified project keys from SOPS and ignores encrypted metadata and service keys', () => {
+  const project = {
+    path: 'input.env',
+    project: true,
+    content: 'TAG=ENC[...]\nPUBLIC=visible\nsops_mac=ENC[...]',
+  };
+  const text = '${TAG} ${PUBLIC} ${sops_mac} ${SERVICE}';
+  expect(composeVariables(text, [project], []).sources.every((s) => s.status === 'deferred')).toBe(true);
+  const { sources, highlights, items } = composeVariables(
+    text,
+    [
+      { ...project, sopsNames: ['TAG', 'PUBLIC'] },
+      { path: 'api.env', project: false, sopsNames: ['SERVICE'] },
+    ],
+    ['BINDING', 'OTHER'],
+  );
+  expect(items).toEqual(['BINDING', 'OTHER', 'TAG', 'PUBLIC']);
+  expect(sources.map((s) => s.status)).toEqual(['resolved', 'resolved', 'missing', 'missing']);
+  expect(highlights).toHaveLength(2);
+  expect(highlights.every((h) => h.sops)).toBe(true);
+});
+
+it('uses secret highlighting for approved SOPS project keys while respecting overrides and escapes', () => {
+  const project = { path: 'demo.enc.env', project: true, sopsNames: ['MODE', 'MESSAGE', 'TOKEN'] };
+  const override = { path: 'override.env', project: true, content: 'MESSAGE=public' };
+  const binding = { name: 'TOKEN', bindingId: 'v', kind: 'Variable', scope: 'Stack' };
+  const text = '${MODE:-development} ${MESSAGE} ${TOKEN} $$MODE ${MODE:+alternative}';
+  const { highlights } = composeVariables(text, [project, override], [], [{ id: 'v', name: 'TOKEN', binding }]);
+  expect(highlights.map((h) => [text.slice(h.startColumn - 1, h.endColumn - 1), !!h.sops, h.binding?.kind])).toEqual([
+    ['MODE', true, undefined],
+    ['${MESSAGE}', false, undefined],
+    ['${TOKEN}', false, 'Variable'],
+  ]);
+  expect(composeVariables('${MODE}', [project, { path: 'unknown.env', project: true }], []).highlights).toEqual([]);
+});
+
+it('highlights nested SOPS references in Compose defaults and alternatives without highlighting escapes', () => {
+  const text = '${A:-${B:-${TOKEN}}} ${A:+$TOKEN} ${B:-$${TOKEN}}';
+  const project = { path: '.env', project: true, sopsNames: ['TOKEN'] };
+  // Core does not request a scalar binding from an inner expression alone.
+  const { sources, highlights, diagnostics } = composeVariables(text, [project], ['TOKEN']);
+  expect(sources).toContainEqual(
+    expect.objectContaining({ key: 'TOKEN', sops: true, status: 'resolved', lines: [1, 1] }),
+  );
+  expect(highlights.map((h) => [text.slice(h.startColumn - 1, h.endColumn - 1), h.sops])).toEqual([
+    ['${TOKEN}', true],
+    ['$TOKEN', true],
+  ]);
+  expect(diagnostics).toEqual([]);
+});
+
 it('only attributes exact names requested by braced expressions to Citadel', () => {
   const binding = { name: 'TAG', bindingId: 'v', scope: 'Stack', kind: 'Variable' };
   const env = { path: '.env', project: true, content: 'TAG=canary' };

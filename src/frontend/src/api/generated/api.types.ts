@@ -869,6 +869,7 @@ export enum CredentialMethod {
   VaultKvV2 = "VaultKvV2",
   Infisical = "Infisical",
   Doppler = "Doppler",
+  SopsAge = "SopsAge",
 }
 
 export enum CpuArchitecture {
@@ -1313,6 +1314,7 @@ export enum ActivityEventType {
   StackImported = "StackImported",
   StackWebhookReceived = "StackWebhookReceived",
   InstanceConfigurationUpdated = "InstanceConfigurationUpdated",
+  InstanceToolChanged = "InstanceToolChanged",
   InstanceRestarted = "InstanceRestarted",
   InstallationSettingsUpdated = "InstallationSettingsUpdated",
   UpdateDiscovered = "UpdateDiscovered",
@@ -3113,6 +3115,12 @@ export interface ContainersResponse {
   stackBackupCoverage: Partial<Record<string, ResourceBackupSummaryView>>;
 }
 
+export interface CoreToolView {
+  bundled: boolean;
+  name: string;
+  version?: string | null;
+}
+
 export interface Count {
   /** @format int64 */
   count: number;
@@ -4551,12 +4559,18 @@ export interface HistoryPlatformStatSnapshot {
 
 export interface HostFileEdit {
   content: string;
+  /**
+   * For new files, send Environment or Config with an empty revision.
+   * Omit for replacements, which require the current file revision.
+   */
+  kind?: string | null;
   path: string;
   revision: string;
 }
 
 export interface HostFileView {
   content?: string | null;
+  encrypted?: boolean;
   original?: string | null;
   path: string;
   present: boolean;
@@ -4582,6 +4596,8 @@ export interface HostFilesRequest {
 }
 
 export interface HostFilesView {
+  /** The linked project has a writable directory on the executor. */
+  canAddFiles?: boolean;
   changedFiles: string[];
   composePath?: string | null;
   containers: string[];
@@ -4601,6 +4617,7 @@ export interface HostFilesView {
   services: string[];
   /** Present only when files reached disk but the settings update failed. */
   settingsError?: string | null;
+  target?: string | null;
   uncertain: string[];
 }
 
@@ -4662,6 +4679,7 @@ export interface HostSelection {
   envFilePaths: string[];
   envMode: HostEnvMode;
   profiles: string[];
+  sopsFiles?: SopsFile[];
   target?: string;
   workingDirectory?: string | null;
 }
@@ -6732,6 +6750,14 @@ export type PublicActivityEventInfo =
       previousMfaPolicy: string;
     }
   | {
+      $type: "InstanceToolChanged";
+      action: string;
+      outcome: string;
+      previousVersion?: string | null;
+      tool: string;
+      version?: string | null;
+    }
+  | {
       $type: "InstanceRestarted";
       /** @format date-time */
       completedAt?: string | null;
@@ -8722,6 +8748,33 @@ export interface SetupStatusView {
   updateChecksEnabled: boolean;
 }
 
+export interface SopsAvailabilityView {
+  approvedVersion?: string | null;
+  architecture?: string | null;
+  canManage: boolean;
+  message?: string | null;
+  ready: boolean;
+  revision: string;
+  /** @min 0 */
+  size?: number | null;
+  state?: string | null;
+  version?: string | null;
+}
+
+export interface SopsConfig {
+  approval?: string | null;
+  /** @format uuid */
+  credentialId?: string | null;
+  files: SopsFile[];
+  /** @format int64 */
+  materialRevision?: number | null;
+}
+
+export interface SopsFile {
+  path: string;
+  useAs?: string | null;
+}
+
 export interface StackActivityFilesRequest {
   /** @format uuid */
   activityId: string;
@@ -8990,6 +9043,38 @@ export interface StackServiceHistory {
   stats: ContainerStatView[];
 }
 
+export interface StackSopsInput {
+  encrypted: boolean;
+  missing: boolean;
+  /** Full key list from a successful explicit access test. */
+  names: string[];
+  path: string;
+  /** Project keys referenced by Compose under the saved approval. Discovery never decrypts values. */
+  referencedNames?: string[] | null;
+  required: boolean;
+  role: string;
+  services: string[];
+}
+
+export interface StackSopsReview {
+  approval?: string | null;
+  files: StackSopsInput[];
+  needsReview: boolean;
+  revision: string;
+}
+
+export interface StackSopsReviewRequest {
+  /** @format uuid */
+  platformId: string;
+  revision?: string | null;
+  /** @format int64 */
+  rowVersion?: number | null;
+  spec: StackSpec;
+  /** @format uuid */
+  stackId?: string | null;
+  test?: boolean;
+}
+
 export type StackSpec =
   | (StackSpecCommon & {
       applied?: boolean;
@@ -9036,6 +9121,7 @@ export interface StackSpecCommon {
   projectName?: string | null;
   /** @format uuid */
   registryId?: string | null;
+  sops?: SopsConfig | null;
 }
 
 export type StackSpecView =
@@ -9123,6 +9209,7 @@ export interface StackView {
   importedGitCommit?: string | null;
   latestActivityView: LatestActivityView | null;
   name: string;
+  needsSopsCredential: boolean;
   /** @format uuid */
   platformId: string | null;
   platformName: string | null;
@@ -16780,6 +16867,138 @@ export class Api<
     /**
      * No description
      *
+     * @tags Instance
+     * @name GetInstanceTools
+     * @summary List bundled and externally managed Core tools
+     * @request GET:/api/v1/instance/tools
+     * @secure
+     * @response `200` `(CoreToolView)[]` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getInstanceTools: (params: RequestParams = {}) =>
+      this.request<CoreToolView[], ProblemDetails>({
+        path: `/api/v1/instance/tools`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Instance
+     * @name GetSopsAvailability
+     * @summary Check whether Core can use SOPS
+     * @request GET:/api/v1/instance/tools/sops
+     * @secure
+     * @response `200` `SopsAvailabilityView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getSopsAvailability: (params: RequestParams = {}) =>
+      this.request<SopsAvailabilityView, ProblemDetails>({
+        path: `/api/v1/instance/tools/sops`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Instance
+     * @name InstallSops
+     * @summary Install the approved SOPS release from GitHub
+     * @request POST:/api/v1/instance/tools/sops/install
+     * @secure
+     * @response `200` `SopsAvailabilityView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    installSops: (params: RequestParams = {}) =>
+      this.request<SopsAvailabilityView, ProblemDetails>({
+        path: `/api/v1/instance/tools/sops/install`,
+        method: "POST",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Instance
+     * @name InstallOfflineSops
+     * @summary Install the approved raw SOPS binary offline
+     * @request POST:/api/v1/instance/tools/sops/offline
+     * @secure
+     * @response `200` `SopsAvailabilityView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    installOfflineSops: (data: ActorId, params: RequestParams = {}) =>
+      this.request<SopsAvailabilityView, ProblemDetails>({
+        path: `/api/v1/instance/tools/sops/offline`,
+        method: "POST",
+        body: data,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Instance
+     * @name RemoveSops
+     * @summary Remove unused SOPS from Core
+     * @request POST:/api/v1/instance/tools/sops/remove
+     * @secure
+     * @response `200` `SopsAvailabilityView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    removeSops: (params: RequestParams = {}) =>
+      this.request<SopsAvailabilityView, ProblemDetails>({
+        path: `/api/v1/instance/tools/sops/remove`,
+        method: "POST",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
      * @tags License
      * @name RemoveLicense
      * @summary Remove the installed license
@@ -22629,6 +22848,38 @@ export class Api<
     rollbackStack: (data: RollbackStackInput, params: RequestParams = {}) =>
       this.request<StackStreamItem[], ProblemDetails>({
         path: `/api/v1/stacks/rollback`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Stacks
+     * @name ReviewStackSops
+     * @summary Review protected Stack inputs or test an age credential
+     * @request POST:/api/v1/stacks/sops
+     * @secure
+     * @response `200` `StackSopsReview` Selected inputs and verified names only
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    reviewStackSops: (
+      data: StackSopsReviewRequest,
+      params: RequestParams = {},
+    ) =>
+      this.request<StackSopsReview, ProblemDetails>({
+        path: `/api/v1/stacks/sops`,
         method: "POST",
         body: data,
         secure: true,

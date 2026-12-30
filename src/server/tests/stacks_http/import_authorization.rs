@@ -4,24 +4,25 @@ use citadel_primitives::{PermissionLevel, ResourceType};
 use std::sync::atomic::AtomicUsize;
 
 #[derive(Default)]
-pub(super) struct Source(AtomicUsize);
+pub(super) struct Source {
+    calls: AtomicUsize,
+    pub(super) snapshot: Mutex<Option<citadel_stacks::GitStackSnapshot>>,
+}
 impl citadel_stacks::StackSourceMaterializerPort for Source {
     fn materialize<'a>(
         &'a self,
-        claim: &'a StackOperationClaim,
+        _: Uuid,
+        _: citadel_stacks::GitRevision<'a>,
+        _: Option<&'a [String]>,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackApplySource, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::GitStackSnapshot, StackError>> {
         Box::pin(async move {
-            if let citadel_stacks::StackSpec::Host {
-                host,
-                snapshot: Some(data),
-                ..
-            } = &claim.spec
-            {
-                return data.source(host);
-            }
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Err(StackError::NotFound)
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.snapshot
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or(StackError::NotFound)
         })
     }
 }
@@ -141,7 +142,7 @@ pub(super) async fn verify(
                     input["previewFingerprint"] = json!("stale");
                 }
                 let reads = runtime.import_reads.load(Ordering::Relaxed);
-                let materials = source.0.load(Ordering::Relaxed);
+                let materials = source.calls.load(Ordering::Relaxed);
                 let response = request(
                     app,
                     Method::POST,
@@ -161,7 +162,7 @@ pub(super) async fn verify(
                     "denial must precede runtime reads"
                 );
                 assert_eq!(
-                    source.0.load(Ordering::Relaxed),
+                    source.calls.load(Ordering::Relaxed),
                     materials,
                     "denial must precede materialization"
                 );

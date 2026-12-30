@@ -175,7 +175,7 @@ node docs/scripts/capture-guide-screenshots.mjs registry
 node docs/scripts/capture-guide-screenshots.mjs fleet
 node docs/scripts/capture-guide-screenshots.mjs build teamAccess edgeSecurity
 node docs/scripts/capture-guide-screenshots.mjs infisical
-node docs/scripts/capture-guide-screenshots.mjs doppler vault
+node docs/scripts/capture-guide-screenshots.mjs doppler vault sops
 node docs/scripts/capture-guide-screenshots.mjs adoption rollback updates webhooks oidc dashboard
 node docs/scripts/capture-guide-screenshots.mjs hostImport
 node docs/scripts/capture-guide-screenshots.mjs upgrade

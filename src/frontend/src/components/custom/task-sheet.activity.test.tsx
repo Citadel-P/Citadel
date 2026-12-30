@@ -386,6 +386,9 @@ describe('TaskSheet activity details', () => {
     );
     stackUpdate('Host', {}, {}, '', { saved: 2, hasDiff: true });
     expect(await screen.findByTestId('diff-original')).toHaveTextContent('# before');
+    expect(screen.getByText('2 files changed')).toBeVisible();
+    expect(screen.queryByText('Changed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Configuration' })).toBeNull();
     expect(screen.getByTestId('diff-modified')).toHaveTextContent('# after');
     expect(mocks.savePrivate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -396,6 +399,7 @@ describe('TaskSheet activity details', () => {
     fireEvent.click(screen.getByRole('button', { name: '.env' }));
     expect(await screen.findByTestId('diff-original')).toHaveTextContent('VERSION=1');
     expect(screen.getByTestId('diff-modified')).toHaveTextContent('VERSION=2');
+    expect(screen.getByText('2 files changed')).toBeVisible();
     expect(screen.queryByText('Host files saved')).toBeNull();
   });
 
@@ -403,7 +407,10 @@ describe('TaskSheet activity details', () => {
     const file =
       source === 'WebEditor' ? { path: 'compose.yml', role: 'compose' } : { path: '.env', role: 'environment' };
     mocks.savePrivate.mockResolvedValue({
-      data: [{ ...file, changed: true, original: '# first', content: '# second' }],
+      data: [
+        { ...file, changed: true, original: '# first', content: '# second' },
+        { path: 'unchanged.json', role: 'config', changed: false },
+      ],
     });
     stackUpdate(
       source,
@@ -420,8 +427,11 @@ describe('TaskSheet activity details', () => {
         data: { stackSource: source, platformId: 'platform', activityId: mocks.activity.id, path: undefined },
       }),
     );
-    expect(screen.getByRole('button', { name: 'Configuration' })).toHaveTextContent('Changed');
+    expect(screen.getByText('1 file changed')).toBeVisible();
+    expect(screen.queryByText('Changed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'unchanged.json' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Configuration' }));
+    expect(screen.getByText('1 file changed')).toBeVisible();
     expect(screen.getByTestId('diff-modified')).toHaveTextContent('Notify');
     expect(screen.getByTestId('monaco-diff')).not.toHaveTextContent(/fileSetId|hasFileChanges|# second/);
     fireEvent.click(screen.getByRole('button', { name: file.path }));
@@ -435,6 +445,16 @@ describe('TaskSheet activity details', () => {
     stackUpdate('Host', {}, {}, '', { saved: 1, hasDiff: true, settingsFailed: true });
     expect(await screen.findByTestId('diff-modified')).toHaveTextContent('# second');
     expect(screen.getByText('Not saved')).toBeVisible();
+  });
+
+  it('distinguishes confirmed Host writes from a failed link', async () => {
+    mocks.savePrivate.mockResolvedValue({
+      data: [{ path: 'app.json', role: 'config', changed: true, original: null, content: '{}' }],
+    });
+    stackUpdate('Host', {}, {}, '', { saved: 1, hasDiff: true, linkFailed: true });
+    expect(await screen.findByTestId('diff-modified')).toHaveTextContent('{}');
+    expect(screen.getByText('Saved on the host but not linked to this Stack')).toBeVisible();
+    expect(screen.queryByText('Not saved')).toBeNull();
   });
 
   it('shows only a file tab for a config deletion and preserves an empty file', async () => {
@@ -451,6 +471,7 @@ describe('TaskSheet activity details', () => {
     mocks.savePrivate.mockResolvedValue({ data: [] });
     stackUpdate('Git', { fileSetId: 'old' }, { fileSetId: 'new' }, 'changed settings', undefined, true);
     expect(await screen.findByText('Private file changes are unavailable.')).toBeVisible();
+    expect(screen.queryByText(/files? changed$/)).toBeNull();
     expect(screen.getByTestId('diff-modified')).toHaveTextContent('changed settings');
     expect(screen.queryByRole('group', { name: 'Project files' })).toBeNull();
   });
@@ -968,6 +989,27 @@ describe('Failed stack activity context', () => {
       mfaPolicy: 'RequiredForAllUsers',
     });
     expect(screen.queryByTestId('monaco-editor')).not.toBeInTheDocument();
+  });
+
+  it('does not present a blocked SOPS removal as a version change', () => {
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Instance',
+      eventType: 'InstanceToolChanged',
+      status: 'Failure',
+      info: {
+        $type: 'InstanceToolChanged',
+        action: 'Remove',
+        tool: 'SOPS',
+        previousVersion: '3.13.3',
+        version: null,
+        outcome: 'A Stack is using SOPS.',
+      },
+    } as ActivityView;
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.getByText('Previous version · 3.13.3')).toBeVisible();
+    expect(screen.getByText('A Stack is using SOPS.')).toBeVisible();
+    expect(screen.queryByText(/3.13.3 →/)).not.toBeInTheDocument();
   });
 
   it.each([

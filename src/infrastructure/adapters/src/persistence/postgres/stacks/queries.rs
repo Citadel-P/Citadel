@@ -11,6 +11,7 @@ SELECT s.id,s.name,s.description,s.stacksource,s.stackupdatestate,s.driftpolicy,
        workload_binding_status('Stack',s.id,s.lastappliedbindings) AS binding_status,
        (h.problem IS NOT NULL OR COALESCE(cardinality(h.changedfiles),0)>0 OR s.mixedfiles OR (s.importreference IS NULL AND r.spec->>'FileSetId' IS DISTINCT FROM s.lastappliedfilesetid::text)) files_pending,
        s.lastappliedspec IS NOT NULL AS has_applied,
+       (r.spec ? 'Sops' AND r.spec #>> '{Sops,CredentialId}' IS NULL) AS needs_sops_credential,
        CASE WHEN stack_import_git_matches(s.importreference,r.spec)
        THEN s.importreference ELSE s.importreference - 'git' END AS importreference,
        r.spec->>'ProjectName' desired_project,
@@ -81,6 +82,8 @@ pub(super) const PROJECTION: &str = stack_projection!(
       'NeedsContainerReview',EXISTS(SELECT FROM containers c WHERE c.platformid=r.platformid AND c.stack=h.project
           AND c.stackid IS DISTINCT FROM s.id),
       'ChangedFiles',h.changedfiles,'Applied',s.lastappliedspec IS NOT NULL) ELSE r.spec END spec,r.source,r.resourcebindings,NULL::jsonb catalog_git,
+    CASE WHEN s.stacksource='Git' AND s.lastappliedspec <> r.spec
+         THEN jsonb_build_object('ProjectName',r.spec->'ProjectName') || (s.lastappliedspec - 'Webhook') END git_drift_spec,
     CASE WHEN r.status='Created' AND s.stacksource<>'Host' THEN NULL
     WHEN p.platformdescriptor->>'$type'='DockerSwarm' AND EXISTS (
         SELECT 1 FROM swarmserviceprojections sp WHERE sp.platformid=r.platformid AND sp.stackid=s.id
@@ -99,7 +102,7 @@ pub(super) const PROJECTION: &str = stack_projection!(
     true
 );
 const CATALOG: &str = stack_projection!(
-    r#"NULL::jsonb spec,NULL::jsonb source,NULL::jsonb resourcebindings,NULL::jsonb published_ports,
+    r#"NULL::jsonb spec,NULL::jsonb source,NULL::jsonb resourcebindings,NULL::jsonb published_ports,NULL::jsonb git_drift_spec,
     CASE WHEN s.stacksource='Git' THEN jsonb_build_object(
         'gitRepositoryName',r.source->>'GitRepositoryName',
         'branch',CASE WHEN s.importreference IS NOT NULL THEN r.spec->>'Branch' ELSE r.source->>'Branch' END,

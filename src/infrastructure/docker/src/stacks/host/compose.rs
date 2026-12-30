@@ -38,7 +38,7 @@ pub(super) async fn preview(
     cancel: &CancellationToken,
 ) -> Result<Value, StackError> {
     let source = data.source(&data.selection)?;
-    let tmp = tempfile::tempdir().map_err(|_| denied())?;
+    let tmp = stacks::PrivateRun::new().map_err(|_| denied())?;
     let root = tmp.path().join("source");
     tokio::fs::create_dir(&root).await.map_err(|_| denied())?;
     stacks::stage_source(&root, &source).await?;

@@ -657,10 +657,10 @@ fn parse_merged_document(content: &str) -> Result<Value, StackError> {
     Ok(document)
 }
 
-// Expand aliases from the inside out. A single top-down apply_merge can
-// copy a nested << into a mapping it has already visited, losing inherited
-// networks or giving a later entry in a merge sequence precedence.
-fn resolve_compose_merges(value: &mut Value) -> Result<(), StackError> {
+/// Expand aliases from the inside out for both Core and executor file checks.
+/// A single top-down merge can lose inherited fields or give a later entry
+/// in a merge sequence precedence.
+pub fn resolve_compose_merges(value: &mut Value) -> Result<(), StackError> {
     match value {
         Value::Mapping(mapping) => {
             for child in mapping.values_mut() {

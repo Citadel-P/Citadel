@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -52,10 +52,12 @@ export function AddBinding({
   disabled,
   primary,
   onAdd,
+  children,
 }: {
   disabled?: boolean;
   primary?: boolean;
   onAdd: (draft: Draft) => void;
+  children?: ReactNode;
 }) {
   return (
     <DropdownMenu>
@@ -75,6 +77,7 @@ export function AddBinding({
           <CitadelIcons.Secret />
           Secret
         </DropdownMenuItem>
+        {children}
       </DropdownMenuContent>
     </DropdownMenu>
   );

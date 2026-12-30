@@ -91,17 +91,38 @@ fn concrete_persistence_and_security_implementations_stay_separate() {
 }
 
 #[test]
-fn secret_consumers_use_the_read_port_instead_of_the_vault_client() {
+fn secret_providers_stay_independent_of_storage_and_resources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let connectors = root.join("connectors/secret_providers");
     for path in sources(&root) {
-        if path.starts_with(root.join("connectors")) {
-            continue;
-        }
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            !text.contains("VaultClient") && !text.contains("connectors::vault"),
-            "Vault transport belongs in the connector, found a dependency in {}",
-            path.display()
-        );
+        if path.starts_with(&connectors) {
+            for forbidden in [
+                "sqlx::",
+                "persistence::",
+                "citadel_stacks::",
+                "citadel_deployments::",
+                "citadel_swarm_services::",
+            ] {
+                assert!(
+                    !text.contains(forbidden),
+                    "{} couples a provider to {forbidden}",
+                    path.display()
+                );
+            }
+        } else {
+            for forbidden in [
+                "impl ProviderReader for",
+                "impl FileDecryptor for",
+                "VaultClient",
+                "connectors::vault",
+            ] {
+                assert!(
+                    !text.contains(forbidden),
+                    "{} implements provider transport outside the connectors",
+                    path.display()
+                );
+            }
+        }
     }
 }

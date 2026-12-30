@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   description: 'Install, configure, operate, and secure Citadel.',
   icons: [
     { rel: 'icon', url: docsAssetUrl('/favicon.ico'), type: 'image/x-icon' },
-    { rel: 'icon', url: docsAssetUrl('/favicon.svg'), type: 'image/svg+xml', sizes: 'any' },
+    { rel: 'icon', url: docsAssetUrl('/favicon.svg?v=cube'), type: 'image/svg+xml', sizes: 'any' },
     { rel: 'apple-touch-icon', url: docsAssetUrl('/apple-touch-icon.png'), sizes: '180x180' },
   ],
 };

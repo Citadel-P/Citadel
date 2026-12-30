@@ -1,0 +1,52 @@
+name: Verify tool pins
+on:
+  pull_request:
+    paths:
+      - src/infrastructure/adapters/src/external/sops/pins.txt
+      - .github/workflows/tools.yml
+  push:
+    paths:
+      - src/infrastructure/adapters/src/external/sops/pins.txt
+      - .github/workflows/tools.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - name: Verify the signed checksum list and both Linux binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          pins="$PWD/src/infrastructure/adapters/src/external/sops/pins.txt"
+          cd "$(mktemp -d "$RUNNER_TEMP/sops-check.XXXXXXXX")"
+          [[ -s "$pins" ]]
+          while read -r version arch size digest || [[ -n "$version" ]]; do
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$arch" =~ ^(amd64|arm64)$ ]]
+            [[ "$digest" =~ ^[a-f0-9]{64}$ && "$size" =~ ^[0-9]+$ ]]
+            base="https://github.com/getsops/sops/releases/download/v$version"
+            checks="sops-v$version.checksums"
+            fetch() {
+              curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
+                --location --retry 2 --max-filesize 57671680 "$base/$1" --output "$1"
+            }
+            if [[ ! -f "$checks.txt" ]]; then
+              fetch "$checks.txt"
+              fetch "$checks.sigstore.json"
+              cosign verify-blob "$checks.txt" --bundle "$checks.sigstore.json" \
+                --certificate-identity="https://github.com/getsops/sops/.github/workflows/release.yml@refs/tags/v$version" \
+                --certificate-oidc-issuer=https://token.actions.githubusercontent.com
+            fi
+            asset="sops-v$version.linux.$arch"
+            grep -Fx "$digest  $asset" "$checks.txt"
+            fetch "$asset"
+            [[ "$(stat -c %s "$asset")" == "$size" ]]
+            printf '%s  %s\n' "$digest" "$asset" | sha256sum --check
+          done < "$pins"

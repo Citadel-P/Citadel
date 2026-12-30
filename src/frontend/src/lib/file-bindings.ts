@@ -82,13 +82,14 @@ export function fileReferences(text: string, environment: boolean) {
 }
 
 export const bindingEditorClass =
-  'm-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
+  'm-0 md:mx-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
 
 export type BindingHighlight = {
   lineNumber: number;
   startColumn: number;
   endColumn: number;
   binding?: Pick<FileBinding, 'kind' | 'scope'>;
+  sops?: boolean;
 };
 
 export function highlightBindings(
@@ -98,13 +99,15 @@ export function highlightBindings(
 ) {
   if (!references.length) return;
   const highlights = editor.createDecorationsCollection(
-    references.map(({ lineNumber, startColumn, endColumn, binding }) => ({
+    references.map(({ lineNumber, startColumn, endColumn, binding, sops }) => ({
       range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
       options: {
-        inlineClassName: !binding ? 'file-env' : binding.kind === 'Secret' ? 'file-secret' : 'file-variable',
+        inlineClassName: sops || binding?.kind === 'Secret' ? 'file-secret' : binding ? 'file-variable' : 'file-env',
         hoverMessage: !automatic
           ? undefined
-          : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
+          : sops
+            ? { value: 'SOPS secret · Decrypted on deploy' }
+            : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
       },
     })),
   );

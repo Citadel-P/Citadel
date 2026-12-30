@@ -3,6 +3,7 @@
   "pages": [
     "[Infisical](/guides/infisical)",
     "[Doppler](/guides/doppler)",
-    "[Vault / OpenBao](/guides/vault)"
+    "[Vault / OpenBao](/guides/vault)",
+    "[SOPS](/guides/sops)"
   ]
 }

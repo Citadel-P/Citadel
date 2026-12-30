@@ -12,6 +12,7 @@ chrono.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio-util.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 

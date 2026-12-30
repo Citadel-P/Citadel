@@ -27,12 +27,30 @@ impl PostgresCredentialRepository {
             .collect::<std::collections::BTreeSet<_>>()
         {
             authorize(&mut tx, actor, id, 4, 0).await?;
-            let name = sqlx::query_scalar("SELECT name FROM credentials WHERE id=$1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?
-                .ok_or(Error::NotFound)?;
+            let (name, sops): (String, bool) =
+                sqlx::query_as("SELECT name, usage='Sops' FROM credentials WHERE id=$1 FOR UPDATE")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?
+                    .ok_or(Error::NotFound)?;
+            // Association writers hold FOR SHARE on this credential. Check
+            // after taking the write lock so a concurrent attach cannot race us.
+            if sops && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (
+                SELECT FROM stacks s JOIN stackreleases r ON r.stackid=s.id
+                WHERE (r.id=s.currentstackreleaseid OR r.status='Applying' OR s.controlstate='Processing')
+                    AND r.spec #>> '{Sops,CredentialId}'=$1::uuid::text
+            )",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)? {
+                return Err(Error::Conflict(
+                    "Disconnect this credential from its Stacks before deleting it.".into(),
+                ));
+            }
             sqlx::query("DELETE FROM credentials WHERE id=$1")
                 .bind(id)
                 .execute(&mut *tx)

@@ -43,6 +43,12 @@
     WHERE $2 OR EXISTS (SELECT FROM grants WHERE resourcetype=3 AND resourceid IS NULL)
         OR r.id IN (SELECT resourceid FROM grants WHERE resourcetype=3 AND resourceid IS NOT NULL)
     UNION ALL
+    SELECT c.id, w.id, w.name, w.kind, false, false, ARRAY[]::text[]
+    FROM workloads w
+    JOIN stacks s ON w.kind='Stack' AND s.id=w.id
+    JOIN stackreleases r ON r.id=s.currentstackreleaseid
+    JOIN visible c ON c.usage='Sops' AND c.id::text=r.spec #>> '{Sops,CredentialId}'
+    UNION ALL
     SELECT credentialid, id, name, kind, false, false,
            array_agg(DISTINCT secret_name ORDER BY secret_name)
     FROM linked_secrets GROUP BY credentialid, kind, id, name

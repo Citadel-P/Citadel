@@ -38,10 +38,14 @@ pub struct Stack {
     pub import_reference: Option<StackImportReference>,
     /// Git commit acknowledged by the most recent successful full Apply on this platform.
     pub last_applied_git_commit: Option<String>,
+    /// Only present when a Git draft differs from the last successful full Apply.
+    pub git_drift_spec: Option<Box<StackSpec>>,
     pub files_pending: bool,
     /// A successful full Apply established a deployment on this Stack.
     pub has_applied: bool,
     pub has_pending_desired_changes: bool,
+    /// Also available on catalog rows that omit the specification.
+    pub needs_sops_credential: bool,
     pub binding_status: Option<String>,
     pub catalog_git: Option<StackCatalogGit>,
     pub published_ports: citadel_primitives::workload_ports::WorkloadPorts,

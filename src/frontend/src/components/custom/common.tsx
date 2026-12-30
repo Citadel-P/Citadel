@@ -209,6 +209,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   clearLabel = 'None',
   clearSelected,
   emptyMessage = 'No results found.',
+  createAction,
   isItemDisabled,
 }: {
   id?: string;
@@ -233,6 +234,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   /** Distinguish an explicit clear choice from a field that still needs a selection. */
   clearSelected?: boolean;
   emptyMessage?: ReactNode;
+  createAction?: { label: string; onSelect: () => void };
   isItemDisabled?: (item: T) => boolean;
 } & ({ targetType: LookupResourceType; items?: T[] } | { targetType?: never; items: T[] })) {
   const accessibility = useFormFieldAccessibility();
@@ -379,6 +381,19 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
                 })}
               </CommandGroup>
             ))}
+            {createAction && (
+              <CommandGroup className="border-t">
+                <CommandItem
+                  value="__create__"
+                  onSelect={() => {
+                    changeOpen(false);
+                    createAction.onSelect();
+                  }}>
+                  <Plus aria-hidden />
+                  {createAction.label}
+                </CommandItem>
+              </CommandGroup>
+            )}
           </CommandList>
         </Command>
       </PopoverContent>

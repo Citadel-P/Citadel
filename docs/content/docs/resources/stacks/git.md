@@ -18,6 +18,8 @@ To import a Compose project that is already running and use a Git repository
 as its authoritative source, see
 [Adopt existing workloads](/guides/adopting-existing-workloads).
 
+For encrypted dotenv files, see [Using SOPS with Stacks](/resources/stacks/sops).
+
 ## Deploy from a repository
 
 You need a connected Platform and a repository that has synced successfully in

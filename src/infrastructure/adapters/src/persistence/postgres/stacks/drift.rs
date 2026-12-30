@@ -44,7 +44,7 @@ pub(super) fn context(row: PgRow) -> Result<citadel_stacks::StackDriftContext, S
         deployed_commit: row.try_get("deployed_commit").map_err(storage)?,
         previous_fingerprint: row.try_get("previous_fingerprint").map_err(storage)?,
     }
-    .for_observation())
+    .for_observation(row.try_get("needs_sops_credential").map_err(storage)?))
 }
 
 pub(super) async fn record(

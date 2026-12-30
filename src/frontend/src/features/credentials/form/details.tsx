@@ -10,14 +10,14 @@ import { Button } from '@/components/ui/button';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { globalSearchResourceMetadata } from '@/features/search/global-search-metadata';
 import { CitadelIcons } from '@/lib/icons';
-import { methodIcons, methodLabels, usageOptions } from '../methods';
+import { methodIcons, methodLabels, usageOption } from '../methods';
 import { AuthorizedCredentialView } from '@/api/generated/api.types';
 import { useMutate, useRead } from '@/lib/hooks';
 
 type Props = { resource: AuthorizedCredentialView };
 
 export function CredentialSummary({ resource }: Props) {
-  const usage = usageOptions.find(({ value }) => value === resource.usage);
+  const usage = usageOption(resource.usage);
   const infisical = resource.method === 'Infisical';
   const details = [
     { icon: usage?.icon ?? CitadelIcons.Credential, label: 'Resource type', value: usage?.label ?? resource.usage },

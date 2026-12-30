@@ -19,12 +19,21 @@ vi.mock('@/lib/monaco', () => ({
   MonacoEditor: ({
     value,
     language,
+    readOnly,
     onValueChange,
   }: {
     value: string;
     language: string;
+    readOnly?: boolean;
     onValueChange: (value: string) => void;
-  }) => <textarea aria-label={language} value={value} onChange={(event) => onValueChange(event.target.value)} />,
+  }) => (
+    <textarea
+      aria-label={language}
+      readOnly={readOnly}
+      value={value}
+      onChange={(event) => onValueChange(event.target.value)}
+    />
+  ),
 }));
 
 const config = { path: 'app.json', kind: 'Config', project: false, revision: 'json', content: '{}' };
@@ -34,15 +43,18 @@ const yaml = 'services:\n  web: { image: "nginx:${TAG}" }';
 function WebEditor({
   saved = [],
   lookup,
+  moving,
 }: {
   saved?: StackFileView[];
   lookup?: import('@/api/generated/api.types').LookupResourceInfo[];
+  moving?: boolean;
 }) {
   const [files, change] = useState(saved);
   const [compose, setCompose] = useState(yaml);
   return (
     <StackFiles
       git={false}
+      sops={moving ? { moving, files: [] } : undefined}
       lookup={lookup}
       files={files}
       saved={saved}
@@ -85,6 +97,41 @@ it('shows missing Compose inputs, keeps file controls contextual and leaves revi
   expect(within(button('app.json')).getByTitle('Unsaved changes')).toBeInTheDocument();
 });
 
+it('attributes SOPS secrets in Web Editor even when the private file has never been opened', async () => {
+  const project = { ...env, path: 'demo.enc.env' };
+  const compose =
+    'services:\n  web:\n    environment:\n      MODE: ${APP_MODE:-development}\n      MESSAGE: ${APP_MESSAGE}';
+  const form = (names?: Map<string, string[]>) => (
+    <StackFiles
+      git={false}
+      files={[project]}
+      saved={[project]}
+      compose={compose}
+      stackId="stack"
+      sops={{ files: [{ path: project.path }], names }}
+      canWrite
+      canWriteEnv
+      canReveal
+      change={vi.fn()}>
+      <MonacoEditor value={compose} language="yaml" onValueChange={vi.fn()} />
+    </StackFiles>
+  );
+  const { user, rerender } = renderCitadel(form());
+  expect(within(button(project.path)).getByText('SOPS')).toBeVisible();
+  const summary = screen.getByText('Variable references');
+  expect(summary).toHaveTextContent('2');
+  expect(screen.getByText('Checked on deploy')).toBeVisible();
+  expect(screen.getByText('APP_MODE')).not.toBeVisible();
+  rerender(form(new Map([[project.path, ['APP_MODE', 'APP_MESSAGE']]])));
+  await user.click(summary);
+  const references = within(summary.closest('details')!);
+  expect(references.getAllByText('SOPS')).toHaveLength(2);
+  expect(references.getAllByText('SOPS')[0]).toHaveClass(categoryColors.amber.chip);
+  expect(references.getAllByText(project.path)[0]).toBeVisible();
+  expect(screen.queryByText('Checked on deploy')).toBeNull();
+  expect(screen.getByLabelText('yaml')).toHaveValue(compose);
+});
+
 it('shares reference counts, sources and line navigation without offering manual links for Compose', async () => {
   const lookup = ['HOST', 'TOKEN'].map((name, i) => ({
     id: name,
@@ -107,6 +154,7 @@ it('shares reference counts, sources and line navigation without offering manual
   expect(screen.queryByText('Stack')).toBeNull();
   expect(screen.getByText('Variable')).toHaveClass(categoryColors.emerald.chip);
   expect(screen.getByText('Secret')).toHaveClass(categoryColors.amber.chip);
+  await user.click(screen.getByText('Variable references'));
   expect(screen.getByText('3 references')).toBeVisible();
   expect(screen.getAllByText('.env')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: /Link variable|Link secret|Link all|Unlink/ })).toBeNull();
@@ -463,17 +511,112 @@ it.each(['Environment', 'Config'])('keeps the approved %s source through undo, s
   expect(saved[0].bindings).toEqual([]);
 });
 
+const encryptedText = 'TAG=ENC[first]\nsops_mac=ENC[mac]';
+
+function textFile(name: string, text: string) {
+  const file = new File([text], name);
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(text).buffer });
+  return file;
+}
+
 it('uses the referenced Config kind for a targeted .env upload', async () => {
   const { user, container } = renderCitadel(<WebEditor />);
   fireEvent.change(screen.getByLabelText('yaml'), {
     target: { value: 'services: {web: {configs: [app]}}\nconfigs: {app: {file: ./settings.env}}' },
   });
   await user.click(button('Upload'));
-  const file = new File(['test'], 'settings.env');
-  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode('test').buffer });
+  const file = textFile('settings.env', 'test');
   await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file);
   expect(await screen.findByText('Configuration')).toBeVisible();
   expect(screen.queryByText(/Service web needs/)).toBeNull();
+});
+
+it.each([
+  { host: true, restricted: false, error: 'load an existing Host project' },
+  { host: false, restricted: true, error: 'permission to manage private Stack files' },
+])(
+  'rejects the entire batch if an encrypted file cannot be uploaded (host $host)',
+  async ({ host, restricted, error }) => {
+    const change = vi.fn();
+    const { user, container } = renderCitadel(
+      <StackFiles
+        git={false}
+        host={host}
+        canWrite
+        canWriteEnv
+        canReveal
+        files={[]}
+        change={change}
+        sops={{ files: [], restricted }}
+      />,
+    );
+    const files = [textFile('app.env', 'MODE=demo'), textFile('api.enc.env', encryptedText)];
+    await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, files);
+    expect(await screen.findByRole('alert')).toHaveTextContent(error);
+    expect(change).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps an encrypted upload scoped to its service when Compose already references it', async () => {
+  const { user, container } = renderCitadel(<WebEditor />);
+  fireEvent.change(screen.getByLabelText('yaml'), {
+    target: { value: 'services:\n  api:\n    image: nginx\n    env_file: ./api.enc.env' },
+  });
+  const file = textFile('api.enc.env', encryptedText);
+  await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file);
+  expect(await screen.findByText('Read-only')).toBeVisible();
+  expect(screen.getByRole('switch', { name: 'Compose interpolation' })).not.toBeChecked();
+  expect(screen.getByText(/Used by api/)).toBeVisible();
+});
+
+it.each([
+  { servicePaths: undefined, project: false },
+  { servicePaths: ['api.env'], project: false },
+  { servicePaths: [], project: true },
+])('uses confirmed Git service paths $servicePaths for encrypted upload scope', async ({ servicePaths, project }) => {
+  const change = vi.fn();
+  const { user, container } = renderCitadel(
+    <StackFiles
+      git
+      canWrite
+      canWriteEnv
+      canReveal
+      files={[]}
+      change={change}
+      sops={{ files: [{ path: 'api.enc.env', useAs: 'api.env' }], servicePaths }}
+    />,
+  );
+  const file = textFile('api.enc.env', encryptedText);
+  await user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, file);
+  expect(change).toHaveBeenCalledWith([expect.objectContaining({ path: file.name, kind: 'Environment', project })]);
+});
+
+it('opens an uploaded SOPS file read-only and replaces ciphertext without renaming or enabling inline edits', async () => {
+  const { user, container, rerender } = renderCitadel(<WebEditor moving />);
+  const upload = (name: string, text: string) =>
+    user.upload(container.querySelector<HTMLInputElement>('input[type=file]')!, textFile(name, text));
+  const original = encryptedText;
+  await upload('secrets.enc', original);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Save the platform change');
+  expect(screen.queryByText('secrets.enc')).toBeNull();
+  rerender(<WebEditor />);
+  await upload('secrets.enc', original);
+  expect(await screen.findByText('Read-only')).toBeVisible();
+  const editor = screen.getByLabelText('key_value');
+  expect(screen.getByRole('switch', { name: 'Compose interpolation' })).toBeChecked();
+  expect(editor).toHaveAttribute('readonly');
+  expect(editor).toHaveValue(original);
+  expect(screen.queryByRole('button', { name: 'Rename file' })).toBeNull();
+  await user.click(button('Replace encrypted file'));
+  await upload('plain.env', 'TAG=plain');
+  expect(await screen.findByRole('alert')).toHaveTextContent('encrypted SOPS dotenv');
+  expect(editor).toHaveValue(original);
+  await user.click(button('Replace encrypted file'));
+  const updated = 'TAG=ENC[second]\nsops_mac=ENC[mac]';
+  await upload('other-name.env', updated);
+  expect(editor).toHaveValue(updated);
+  expect(button('secrets.enc')).toBeVisible();
+  expect(screen.queryByText('other-name.env')).toBeNull();
 });
 
 it.each([

@@ -19,6 +19,7 @@ impl ProviderReader for Fixture {
         &'a self,
         _: &'a Scope,
         _: &'a Material,
+        _: bool,
     ) -> BoxFuture<'a, Result<SecretTestResult, SecretValueError>> {
         unreachable!()
     }
@@ -84,8 +85,11 @@ async fn scoped_credentials_switch_deduplicate_and_recheck_grants() {
     let resolver = PostgresSecretValueResolver::with_readers(
         pool.clone(),
         protector,
-        citadel_adapters::connectors::secret_reader().unwrap(),
-        remote.clone(),
+        citadel_bindings::secret_providers::ProviderReaders {
+            infisical: remote.clone(),
+            doppler: remote.clone(),
+            ..citadel_adapters::connectors::secret_readers().unwrap()
+        },
     );
     let mut ids = Vec::new();
     let mut providers = Vec::new();

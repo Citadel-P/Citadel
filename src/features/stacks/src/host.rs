@@ -2,7 +2,7 @@
 use crate::files::{FileComparison, select_file};
 use crate::{StackApplySource, StackError, StackSourceFile};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub const HOST_SOURCE_LABEL: &str = "com.citadel.host-source";
@@ -22,6 +22,8 @@ pub struct HostSelection {
     pub env_file_paths: Vec<String>,
     #[serde(default)]
     pub profiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sops_files: Vec<crate::sops::SopsFile>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostEnvMode {
@@ -102,7 +104,23 @@ impl HostSelection {
         }
     }
 
+    pub fn physical_input<'a>(&'a self, logical: &'a str) -> &'a str {
+        self.sops_files
+            .iter()
+            .find(|f| f.logical() == logical)
+            .map_or(logical, |f| &f.path)
+    }
     pub fn validate(&self) -> Result<(), StackError> {
+        crate::sops::SopsFile::validate(&self.sops_files)?;
+        if self.sops_files.iter().any(|f| {
+            f.logical() == f.path
+                || self
+                    .compose_paths
+                    .iter()
+                    .any(|p| p == &f.path || p == f.logical())
+        }) {
+            return Err(StackError::Forbidden);
+        }
         if !self.directory.strip_prefix('/').is_some_and(valid_selector)
             || self.compose_paths.is_empty()
             || self.compose_paths.len() > 20
@@ -162,6 +180,14 @@ impl std::fmt::Debug for HostFile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostSnapshot {
+    /// This Stack's explicitly created paths, populated only by the repository.
+    /// Never take file approvals from the wire or a historical release.
+    #[serde(skip)]
+    pub editor_files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_add_files: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encrypted_paths: Vec<String>,
     pub selection: HostSelection,
     pub files: Vec<HostFile>,
     pub revision: String,
@@ -188,12 +214,31 @@ pub struct HostSnapshot {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct HostEdit {
+    /// Set only for exclusive file creation in a linked project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::files::FileKind>,
     pub path: String,
     pub revision: String,
     pub content: String,
 }
+impl HostEdit {
+    pub fn editor_role(&self) -> Option<&'static str> {
+        self.kind.map(|kind| match kind {
+            crate::files::FileKind::Environment => "extra_env",
+            crate::files::FileKind::Config => "extra_config",
+        })
+    }
+}
 #[derive(Serialize, Deserialize)]
 pub enum HostRequest {
+    /// An authenticated Core-only dry run. The reply never contains file contents.
+    ValidateSops {
+        restricted: bool,
+        host: HostSelection,
+        project: String,
+        revision: String,
+        inputs: Vec<(String, String)>,
+    },
     Discover,
     Hint {
         project: String,
@@ -242,8 +287,79 @@ impl HostSnapshot {
         self.files
             .iter()
             .map(|f| (f.path.clone(), f.role.clone()))
+            .chain(self.editor_files.iter().filter_map(|(path, kind)| {
+                let role = match kind.as_str() {
+                    "extra_env" => "env_file",
+                    "extra_config" => "configs",
+                    _ => return None,
+                };
+                Some((path.clone(), role.to_owned()))
+            }))
             .collect()
     }
+
+    /// The editor can also show files not yet used by Compose.
+    pub(crate) fn editor_approved(&self) -> Vec<(String, String)> {
+        let mut approved = self.approved();
+        approved.extend(self.editor_files.clone());
+        approved
+    }
+
+    pub fn validate_edits(&self, edits: &[HostEdit]) -> Result<(), StackError> {
+        if edits.is_empty() || edits.len() > 64 {
+            return Err(crate::validation(
+                "Save between 1 and 64 Host files at a time.",
+            ));
+        }
+        let mut paths = BTreeSet::new();
+        let mut count = self.editor_files.len();
+        let mut budget = 12 * 1024 * 1024_usize;
+        for edit in edits {
+            if !valid_selector(&edit.path)
+                || !paths.insert(&edit.path)
+                || edit.kind.is_some() != edit.revision.is_empty()
+                || edit.content.len() > 2 * 1024 * 1024
+                || edit.content.contains('\0')
+                || edit.content.len() > budget
+            {
+                return Err(crate::validation(
+                    "Check Host file paths, sizes and revisions before saving.",
+                ));
+            }
+            budget -= edit.content.len();
+            if edit.kind == Some(crate::files::FileKind::Config)
+                && edit.path.rsplit('/').next() == Some(".env")
+            {
+                return Err(crate::validation("Add .env as an environment file."));
+            }
+            if let Some(role) = edit.editor_role() {
+                match self.editor_files.get(&edit.path) {
+                    Some(previous) if previous != role => {
+                        return Err(crate::validation(
+                            "The selected file type does not match the previously created file.",
+                        ));
+                    }
+                    None => count += 1,
+                    _ => {}
+                }
+            }
+            if crate::sops::encrypted(&edit.content) {
+                if edit.kind != Some(crate::files::FileKind::Environment) {
+                    return Err(crate::validation(
+                        "Upload SOPS ciphertext as a new environment file.",
+                    ));
+                }
+                crate::sops::validate_upload(&edit.content)?;
+            }
+        }
+        if count > 64 {
+            return Err(crate::validation(
+                "A Host Stack can track up to 64 added files.",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn source(&self, host: &HostSelection) -> Result<StackApplySource, StackError> {
         if self.problem.is_some() || self.revision.is_empty() {
             return Err(StackError::Conflict(
@@ -253,6 +369,7 @@ impl HostSnapshot {
         Ok(StackApplySource {
             host: Some(host.clone()),
             config_volumes: Default::default(),
+            protected_dotenv: false,
             private_environment: true,
             generated_env_path: None,
             files: self
@@ -278,7 +395,7 @@ impl HostSnapshot {
                 .filter(|p| {
                     self.files
                         .iter()
-                        .any(|f| f.path == *p && f.content.is_some())
+                        .any(|f| f.path == host.physical_input(p) && f.content.is_some())
                 })
                 .collect(),
             working_directory: if host.base().is_empty() {
@@ -307,6 +424,9 @@ impl HostSnapshot {
         let mut paths = BTreeSet::new();
         for (a, b) in [(&self.files, &before.files), (&before.files, &self.files)] {
             for f in a {
+                if matches!(f.role.as_str(), "extra_config" | "extra_env") {
+                    continue;
+                }
                 if !b.iter().any(|old| {
                     old.path == f.path
                         && old.role == f.role
@@ -408,8 +528,8 @@ pub struct ReleaseFilesQuery {
     pub path: Option<String>,
 }
 
-/// Only confirmed replacements have a before/after pair. A subsequent read
-/// could already include a different writer's changes.
+/// Only confirmed saves enter the activity. A creation has no original text.
+/// A subsequent read could already include a different writer's changes.
 pub fn saved_files(disk: &HostSnapshot, edits: &[HostEdit]) -> Vec<FileComparison> {
     let mut files: Vec<_> = disk
         .save_originals
@@ -419,16 +539,24 @@ pub fn saved_files(disk: &HostSnapshot, edits: &[HostEdit]) -> Vec<FileCompariso
                 .iter()
                 .find(|e| e.path == prior.path && e.revision == prior.revision)?;
             if !prior.writable
-                || !matches!(prior.role.as_str(), "compose" | "project" | "env_file")
+                || !matches!(
+                    prior.role.as_str(),
+                    "compose" | "project" | "env_file" | "configs" | "extra_env" | "extra_config"
+                )
                 || !disk.saved.contains(&prior.path)
                 || disk.uncertain.contains(&prior.path)
-                || prior.content.as_ref().is_none_or(|t| t == &edit.content)
+                || prior.content.is_none() != edit.kind.is_some()
+                || prior.content.as_ref() == Some(&edit.content)
             {
                 return None;
             }
             Some(FileComparison {
                 path: prior.path.clone(),
-                role: prior.role.clone(),
+                role: match prior.role.as_str() {
+                    "configs" | "extra_config" => "config".into(),
+                    "extra_env" => "environment".into(),
+                    _ => prior.role.clone(),
+                },
                 changed: true,
                 original: prior.content.clone(),
                 content: Some(edit.content.clone()),
@@ -508,6 +636,74 @@ mod release_tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn editor_files_grant_only_matching_roles_and_do_not_change_deployment_inputs() {
+        let mut baseline = snapshot(&[("compose.yml", "compose", "services: {}")]);
+        baseline.revision = "initial".into();
+        baseline.editor_files = BTreeMap::from([
+            ("app.conf".into(), "extra_config".into()),
+            ("dev.env".into(), "extra_env".into()),
+        ]);
+        assert_eq!(
+            baseline.approved(),
+            [
+                ("compose.yml".into(), "compose".into()),
+                ("app.conf".into(), "configs".into()),
+                ("dev.env".into(), "env_file".into()),
+            ]
+        );
+        assert_eq!(baseline.editor_approved().len(), 5);
+        let mut disk = baseline.clone();
+        disk.files.extend(
+            snapshot(&[
+                ("dev.env", "extra_env", "X=test"),
+                ("app.conf", "extra_config", "port=80"),
+            ])
+            .files,
+        );
+        assert!(disk.changed_files(&baseline).is_empty());
+        assert_eq!(disk.source(&disk.selection).unwrap().files.len(), 1);
+        let decoded: HostSnapshot =
+            serde_json::from_value(serde_json::to_value(&disk).unwrap()).unwrap();
+        assert!(decoded.editor_files.is_empty());
+    }
+
+    #[test]
+    fn additions_require_valid_paths_exclusive_creation_and_a_valid_sops_document() {
+        use crate::files::FileKind;
+        let mut baseline = HostSnapshot::default();
+        let mut edit = HostEdit {
+            path: "dev.env".into(),
+            kind: Some(FileKind::Environment),
+            revision: String::new(),
+            content: "X=test".into(),
+        };
+        let check = |edit: &HostEdit| baseline.validate_edits(std::slice::from_ref(edit));
+        check(&edit).unwrap();
+        assert!(
+            baseline
+                .validate_edits(&[edit.clone(), edit.clone()])
+                .is_err()
+        );
+        edit.path = "../dev.env".into();
+        assert!(check(&edit).is_err());
+        edit.path = "dev.env".into();
+        edit.revision = "old".into();
+        assert!(check(&edit).is_err());
+        edit.revision.clear();
+        edit.content = "sops_version=3.13.3".into();
+        assert!(check(&edit).is_err());
+        edit.content = "TOKEN=ENC[AES256_GCM,...]\nsops_age__list_0__map_recipient=age1fixture\nsops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nsops_version=3.13.3\nsops_mac=ENC[AES256_GCM,...]\n".into();
+        check(&edit).unwrap();
+        edit.kind = Some(FileKind::Config);
+        assert!(check(&edit).is_err());
+        edit.content.clear();
+        baseline.editor_files = (0..64)
+            .map(|i| (format!("{i}.txt"), "extra_config".into()))
+            .collect();
+        assert!(baseline.validate_edits(&[edit]).is_err());
     }
 
     #[test]

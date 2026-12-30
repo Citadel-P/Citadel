@@ -26,7 +26,6 @@ impl DriftPass {
         materializer: Option<&dyn crate::StackSourceMaterializerPort>,
         cancel: &CancellationToken,
         stack: &StackDriftContext,
-        actor: ActorId,
     ) -> Result<Arc<BTreeSet<String>>, StackError> {
         if let Some(reference) = &stack.import_reference {
             return Ok(Arc::new(reference.services.iter().cloned().collect()));
@@ -71,13 +70,7 @@ impl DriftPass {
             StackSpec::WebEditor { compose_file, .. } => {
                 compile(std::slice::from_ref(compose_file))?
             }
-            StackSpec::Git { .. } => {
-                let claim = drift_source_claim(stack, actor)?;
-                let source = materializer.ok_or_else(|| {
-                    StackError::Runtime("Git Stack source reading is unavailable.".into())
-                })?;
-                compile(&source.compose_contents(&claim, cancel).await?)?
-            }
+            StackSpec::Git { .. } => compile(&git_compose(materializer, stack, cancel).await?)?,
         });
         // Include allowance for allocation and tree nodes, including empty models.
         let size = 128 + names.iter().map(|s| s.capacity() + 96).sum::<usize>();
@@ -87,4 +80,39 @@ impl DriftPass {
         }
         Ok(names)
     }
+}
+
+/// Drift always reads the deployed commit, never a moving branch or unapplied pin.
+pub(super) async fn git_compose(
+    reader: Option<&dyn StackSourceMaterializerPort>,
+    stack: &StackDriftContext,
+    cancel: &CancellationToken,
+) -> Result<Vec<String>, StackError> {
+    let Some(StackSpec::Git {
+        git_repo_id,
+        compose_paths,
+        ..
+    }) = &stack.spec
+    else {
+        return Err(validation("A Git Stack is required."));
+    };
+    stack.platform_id.ok_or(StackError::NotFound)?;
+    let commit = stack.deployed_commit.as_deref().filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| StackError::Conflict("The deployed Git commit is unavailable. Reapply the Stack to establish its drift baseline.".into()))?;
+    let reader = reader
+        .ok_or_else(|| StackError::Runtime("Git Stack source reading is unavailable.".into()))?;
+    let snapshot = reader
+        .materialize(
+            *git_repo_id,
+            GitRevision::Cached(commit),
+            Some(compose_paths),
+            cancel,
+        )
+        .await?;
+    if !snapshot.resolved_commit_sha.eq_ignore_ascii_case(commit) {
+        return Err(StackError::Conflict(
+            "The Git source did not resolve to the deployed commit.".into(),
+        ));
+    }
+    StackSourceFile::compose_contents(&snapshot.files, compose_paths)
 }

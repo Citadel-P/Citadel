@@ -113,6 +113,7 @@ pub struct StackOperationClaim {
 pub struct StackApplySource {
     pub host: Option<crate::host::HostSelection>,
     pub config_volumes: std::collections::BTreeMap<String, String>,
+    pub protected_dotenv: bool,
     pub private_environment: bool,
     pub generated_env_path: Option<String>,
     pub files: Vec<StackSourceFile>,
@@ -124,12 +125,32 @@ pub struct StackApplySource {
 }
 
 impl StackApplySource {
+    pub(crate) fn validate_input_size(&self, environment: &[String]) -> Result<(), StackError> {
+        let files = self.files.len() + usize::from(self.generated_env_path.is_some());
+        let bytes = self.files.iter().map(|f| f.content.len()).sum::<usize>()
+            + environment.iter().map(String::len).sum::<usize>();
+        if files > 512 || bytes > 12 * 1024 * 1024 {
+            return Err(validation(
+                "The combined Stack inputs exceed the file or byte limit.",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn compose_contents(&self) -> Result<Vec<String>, StackError> {
-        self.compose_paths
+        StackSourceFile::compose_contents(&self.files, &self.compose_paths)
+    }
+}
+
+impl StackSourceFile {
+    pub(crate) fn compose_contents(
+        files: &[Self],
+        paths: &[String],
+    ) -> Result<Vec<String>, StackError> {
+        paths
             .iter()
             .map(|path| {
-                let file = self
-                    .files
+                let file = files
                     .iter()
                     .find(|file| file.relative_path == *path)
                     .ok_or_else(|| validation(&format!("Compose file '{path}' is unavailable.")))?;

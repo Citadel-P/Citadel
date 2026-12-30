@@ -1,27 +1,18 @@
-use super::secret_resolver::{Resolved, unavailable};
+use super::secret_resolver::{PostgresSecretValueResolver, Resolved, unavailable};
 use citadel_bindings::{
     BindingError, ExternalReference, SecretProtector, SecretProviderTester, SecretTestResult,
     SecretValueError, TestSecretProviderInput,
-    secret_providers::{
-        MAX_PROVIDER_BYTES, ProviderReader, Values, VaultKvV2, VaultRead, VaultRecord,
-    },
+    secret_providers::{FileDecryptor, MAX_PROVIDER_BYTES, Values},
 };
 use citadel_credentials::{
     CredentialError, CredentialProtector, Material, Method, Scope, SealedCredential,
 };
 use futures_util::future::BoxFuture;
-use sqlx::PgPool;
-use std::{collections::HashMap, sync::Arc};
+use sqlx::{Postgres, Transaction};
+use std::collections::HashMap;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-#[derive(Clone)]
-pub(super) struct ProviderSources {
-    pub pool: PgPool,
-    pub protector: Arc<dyn SecretProtector>,
-    pub vault: Arc<dyn VaultKvV2>,
-    pub remote: Arc<dyn ProviderReader>,
-}
 pub(super) type Batch = HashMap<Uuid, HashMap<ExternalReference, Vec<Uuid>>>;
 struct Protector<'a>(&'a dyn SecretProtector);
 impl CredentialProtector for Protector<'_> {
@@ -67,17 +58,68 @@ impl Connection {
         }
         Ok(scope)
     }
-    fn open(&self, protector: &dyn SecretProtector) -> Result<Material, BindingError> {
+}
+
+impl PostgresSecretValueResolver {
+    fn open_connection(
+        &self,
+        connection: &Connection,
+        scope: &Scope,
+    ) -> Result<Material, BindingError> {
+        self.open_provider(
+            connection.id,
+            scope,
+            connection.materialrevision,
+            connection.protectedconfiguration.clone(),
+        )
+    }
+
+    fn open_provider(
+        &self,
+        id: Uuid,
+        scope: &Scope,
+        revision: i64,
+        envelope: String,
+    ) -> Result<Material, BindingError> {
         SealedCredential {
-            scope: self.scope()?,
-            revision: self.materialrevision,
-            envelope: self.protectedconfiguration.clone(),
+            scope: scope.clone(),
+            revision,
+            envelope,
         }
-        .open(self.id, &Protector(protector))
+        .open(id, &Protector(self.protector.as_ref()))
         .map_err(|_| BindingError::Credential)
     }
-}
-impl ProviderSources {
+
+    /// The consumer has authorized the source and locked the credential for share.
+    /// Open its material in that transaction, then release the lock before I/O.
+    pub(in crate::persistence::postgres) async fn file_provider(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+        scope: &Scope,
+        revision: i64,
+    ) -> Result<(&dyn FileDecryptor, Material), BindingError> {
+        let decryptor = self
+            .readers
+            .file_decryptor(scope.method)
+            .ok_or(BindingError::Credential)?;
+        let envelope = sqlx::query_scalar(
+            "SELECT protectedconfiguration FROM credentials
+             WHERE id=$1 AND method=$2 AND usage=$3 AND materialrevision=$4",
+        )
+        .bind(id)
+        .bind(scope.method.name())
+        .bind(scope.method.usage())
+        .bind(revision)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(super::storage)?;
+        Ok((
+            decryptor,
+            self.open_provider(id, scope, revision, envelope)?,
+        ))
+    }
+
     async fn connection(&self, id: Uuid) -> Result<Connection, BindingError> {
         sqlx::query_as("SELECT id,method,destination,mountpath,providerproject,providerenvironment,providerconfig,materialrevision,protectedconfiguration FROM credentials WHERE id=$1 AND usage='SecretProvider'")
             .bind(id).fetch_optional(&self.pool).await.map_err(super::storage)?.ok_or(BindingError::NotFound)
@@ -91,49 +133,16 @@ impl ProviderSources {
         if keys.iter().any(|key| key.method() != scope.method) {
             return Err(unavailable());
         }
-        if scope.method != Method::VaultKvV2 {
-            return self.remote.read(scope, material, keys).await;
+        let values = self
+            .readers
+            .get(scope.method)
+            .ok_or_else(unavailable)?
+            .read(scope, material, keys)
+            .await?;
+        if values.len() != keys.len() {
+            return Err(unavailable());
         }
-        let mut records: HashMap<VaultRecord<'_>, Vec<(usize, String)>> = HashMap::new();
-        for (i, key) in keys.iter().enumerate() {
-            let ExternalReference::VaultKvV2(reference) = key else {
-                return Err(unavailable());
-            };
-            records
-                .entry(reference.record())
-                .or_default()
-                .push((i, reference.external_key.clone()));
-        }
-        let mut bytes = 0usize;
-        let mut result = vec![None; keys.len()];
-        for (record, group) in records {
-            let (indices, fields): (Vec<_>, Vec<_>) = group.into_iter().unzip();
-            let values = self
-                .vault
-                .read(VaultRead {
-                    address: &scope.destination,
-                    mount: scope.mount_path.as_deref().ok_or_else(unavailable)?,
-                    path: record.path,
-                    fields: &fields,
-                    version: record.version,
-                    token: &material.secret,
-                })
-                .await?;
-            if values.len() != indices.len() {
-                return Err(unavailable());
-            }
-            for (idx, value) in indices.into_iter().zip(values) {
-                bytes = bytes.saturating_add(value.len());
-                if bytes > MAX_PROVIDER_BYTES {
-                    return Err(unavailable());
-                }
-                result[idx] = Some(value)
-            }
-        }
-        result
-            .into_iter()
-            .map(|v| v.ok_or_else(unavailable))
-            .collect()
+        Ok(values)
     }
     pub(super) async fn read(
         &self,
@@ -149,19 +158,13 @@ impl ProviderSources {
             if group.keys().any(|k| k.method() != scope.method) {
                 return Err(unavailable());
             }
-            prepared.push((
-                scope,
-                c.open(self.protector.as_ref()).map_err(|_| unavailable())?,
-                group,
-            ));
+            let material = self.open_connection(c, &scope).map_err(|_| unavailable())?;
+            prepared.push((scope, material, group));
         }
         let mut bytes = 0usize;
         for (scope, material, group) in prepared {
             let (keys, ids): (Vec<_>, Vec<_>) = group.into_iter().unzip();
             let results = self.read_group(&scope, &material, &keys).await?;
-            if results.len() != keys.len() {
-                return Err(unavailable());
-            }
             for (definitions, value) in ids.into_iter().zip(results) {
                 bytes = bytes.saturating_add(value.len().saturating_mul(definitions.len()));
                 if bytes > MAX_PROVIDER_BYTES {
@@ -192,8 +195,9 @@ impl ProviderSources {
         let (mut scope, material) = match input {
             Stored(_) => {
                 let c = current.as_ref().ok_or(BindingError::NotFound)?;
-                stored = c.open(self.protector.as_ref())?;
-                (c.scope()?, &stored)
+                let scope = c.scope()?;
+                stored = self.open_connection(c, &scope)?;
+                (scope, &stored)
             }
             New(scope, material) => (scope.clone(), material),
             Replacement {
@@ -220,46 +224,38 @@ impl ProviderSources {
             .map_err(|_| {
                 BindingError::Validation("Invalid provider settings or login material.".into())
             })?;
-        let result = if scope.method == Method::VaultKvV2 {
-            self.vault
-                .probe(
-                    &scope.destination,
-                    material.secret.as_str(),
-                    !matches!(input, Stored(_)),
-                )
-                .await
-        } else {
-            Ok(self
-                .remote
-                .probe(&scope, material)
-                .await
-                .unwrap_or_else(|e| SecretTestResult::new(false, e.to_string())))
-        };
+        let result = self
+            .readers
+            .get(scope.method)
+            .ok_or(BindingError::Credential)?
+            .probe(&scope, material, !matches!(input, Stored(_)))
+            .await
+            .unwrap_or_else(|e| SecretTestResult::new(false, e.to_string()));
         if let Some(c) = current
             && self.connection(c.id).await? != c
         {
             return Err(BindingError::Conflict("Connection changed.".into()));
         }
-        result
+        Ok(result)
     }
 }
-impl SecretProviderTester for ProviderSources {
+impl SecretProviderTester for PostgresSecretValueResolver {
     fn test_connection<'a>(
         &'a self,
         input: &'a TestSecretProviderInput,
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        Box::pin(self.probe(input))
+        timed_probe(self.probe(input))
     }
     fn test_external<'a>(
         &'a self,
         input: &'a ExternalReference,
     ) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
-        Box::pin(async move {
+        timed_probe(async move {
             let key = input.normalized()?;
             let c = self.connection(key.credential_id()).await?;
             let scope = c.scope()?;
             super::changes::check_method(&key, scope.method)?;
-            let material = c.open(self.protector.as_ref())?;
+            let material = self.open_connection(&c, &scope)?;
             let result = self.read_group(&scope, &material, &[key]).await.map(drop);
             if self.connection(c.id).await? != c {
                 return Err(BindingError::Conflict("Connection changed.".into()));
@@ -270,4 +266,14 @@ impl SecretProviderTester for ProviderSources {
             })
         })
     }
+}
+
+fn timed_probe<'a>(
+    f: impl Future<Output = Result<SecretTestResult, BindingError>> + Send + 'a,
+) -> BoxFuture<'a, Result<SecretTestResult, BindingError>> {
+    Box::pin(async move {
+        tokio::time::timeout(std::time::Duration::from_secs(90), f)
+            .await
+            .unwrap_or_else(|_| Ok(SecretTestResult::new(false, "Provider request timed out.")))
+    })
 }

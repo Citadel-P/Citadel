@@ -242,6 +242,28 @@ Deployment files require Docker API 1.45 or newer. The Stack harness
 suites when `CITADEL_RUN_SWARM_LIFECYCLE=true` and the daemon is already a
 Swarm manager. The zero-replica cases inspect manager state without starting tasks.
 
+### Encrypted Stack inputs
+
+Run `bash test/scripts/test-sops.sh` from the repository root on Linux with
+the disposable socket and matching `DOCKER_HOST` above. Preload
+`busybox:1.37.0`, put Docker Compose and `age-keygen` on PATH and point
+`CITADEL_TEST_SOPS_BINARY` at the approved raw Linux SOPS executable.
+The script verifies the binary and generates an isolated data directory,
+throwaway identity and encrypted fixtures. It checks integrity failures,
+ordered project inputs, a mapped service env file and rollback from B to A
+while the host stays on B. It also checks the prepared Git and Web Editor
+runtime inputs and Binding precedence. Set `CITADEL_RUN_SWARM_LIFECYCLE=true`
+on an active disposable manager to inspect the resulting zero-replica Swarm
+service environment. Discard the daemon after the run.
+Set `CITADEL_TEST_SOPS_DATABASE_URL` to a separate disposable PostgreSQL
+database to exercise Web Editor upload, Test access, saving, credential
+usage, dispatch to a test runtime and activity redaction through the Stack API.
+The Host fixture binds a credential after creation, checks the active services
+after a profile override, then rolls back after removing the live binding.
+The Tools checks cover the removal guard, a failed audit commit after removal,
+recovery on retry and offline reinstall. Add
+`CITADEL_TEST_SOPS_DOWNLOAD=true` to test an online install from GitHub.
+
 ### Host files
 
 Run `bash test/scripts/test-host-files.sh` separately for each disposable

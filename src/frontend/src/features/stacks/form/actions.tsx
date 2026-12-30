@@ -21,7 +21,7 @@ import {
 import { getStackGitUpdateState, getStackGitWarning, hasStackUpdateAvailable } from '../update-status';
 
 export function stackRedeployHint(stack: StackView) {
-  if (!canSuggestApply(stack) || getStackGitWarning(getStackGitUpdateState(stack))) return;
+  if (stack.needsSopsCredential || !canSuggestApply(stack) || getStackGitWarning(getStackGitUpdateState(stack))) return;
   if (stack.spec?.$type === 'Host') {
     if (stack.spec.changedFiles?.length) return 'Redeploy to apply the changes.';
   }
@@ -33,10 +33,10 @@ const { info: actions } = createActionsBuilder<StackView>()
     ...deployAction,
     secondary: {
       ...deployAction.secondary,
-      emphasized: hasStackUpdateAvailable,
+      emphasized: (resource) => !resource.needsSopsCredential && hasStackUpdateAvailable(resource),
       pendingHint: stackRedeployHint,
       updateHint: (resource) => {
-        if (!canSuggestApply(resource)) return undefined;
+        if (resource.needsSopsCredential || !canSuggestApply(resource)) return undefined;
         const git = getStackGitUpdateState(resource);
         if (
           git?.change === StackGitChange.Configuration &&

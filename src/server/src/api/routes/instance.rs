@@ -56,6 +56,7 @@ fn restart_routes() -> utoipa_axum::router::OpenApiRouter<InstanceHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
         .normalized_routes(utoipa_axum::routes!(get_instance_restart))
         .normalized_routes(utoipa_axum::routes!(restart_instance))
+        .merge(super::instance_tools::routes())
 }
 
 impl From<InstanceError> for ApiError {

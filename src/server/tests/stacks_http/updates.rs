@@ -295,30 +295,23 @@ impl GitSource {
 impl citadel_stacks::StackSourceMaterializerPort for GitSource {
     fn materialize<'a>(
         &'a self,
-        claim: &'a StackOperationClaim,
+        _: Uuid,
+        revision: citadel_stacks::GitRevision<'a>,
+        paths: Option<&'a [String]>,
         _: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<StackApplySource, StackError>> {
+    ) -> BoxFuture<'a, Result<citadel_stacks::GitStackSnapshot, StackError>> {
         Box::pin(async move {
-            if claim.name.starts_with("git-images-") {
-                let citadel_stacks::StackSpec::Git { commit_sha, .. } = &claim.spec else {
-                    panic!("expected Git")
-                };
+            let pinned = match revision {
+                citadel_stacks::GitRevision::Cached(revision) => Some(revision.to_owned()),
+                citadel_stacks::GitRevision::Synchronize { .. } => None,
+            };
+            if paths.is_some() {
                 assert_eq!(
-                    commit_sha.as_deref(),
-                    Some("c".repeat(40).as_str()),
-                    "image Apply must materialize the applied commit"
+                    pinned,
+                    Some("c".repeat(40)),
+                    "drift uses the deployed commit"
                 );
             }
-            if claim.operation == "Drift" {
-                let citadel_stacks::StackSpec::Git { commit_sha, .. } = &claim.spec else {
-                    panic!("expected Git")
-                };
-                assert_eq!(commit_sha.as_deref(), Some("c".repeat(40).as_str()));
-            }
-            let pinned = match &claim.spec {
-                citadel_stacks::StackSpec::Git { commit_sha, .. } => commit_sha.clone(),
-                _ => None,
-            };
             self.materialized.lock().unwrap().push(pinned.clone());
             if pinned.is_none() {
                 self.syncs.fetch_add(1, Ordering::SeqCst);
@@ -330,20 +323,12 @@ impl citadel_stacks::StackSourceMaterializerPort for GitSource {
                 self.looked_up.notify_one();
                 self.resume.notified().await;
             }
-            Ok(StackApplySource {
-                host: None,
-                config_volumes: Default::default(),
-                private_environment: false,
-                generated_env_path: None,
+            Ok(citadel_stacks::GitStackSnapshot {
                 files: vec![citadel_stacks::StackSourceFile {
                     relative_path: "compose.yml".into(),
                     content: b"services:\n  web:\n    image: nginx:alpine\n".to_vec(),
                 }],
-                compose_paths: vec!["compose.yml".into()],
-                env_file_paths: vec![],
-                working_directory: ".".into(),
-                labels_override_path: None,
-                resolved_commit_sha: Some(selected),
+                resolved_commit_sha: selected,
             })
         })
     }
@@ -732,6 +717,11 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
             "c".repeat(40)
         );
         if behavior == "StackAutoDeploy" {
+            assert_eq!(
+                source.materialized.lock().unwrap().last(),
+                Some(&Some("c".repeat(40))),
+                "image Apply must materialize the applied commit"
+            );
             let StackUpdateState::Git {
                 recreate_stack_on_new_commit_state: commit,
                 ..
@@ -750,6 +740,47 @@ async fn verify_git_update_producers(pool: &sqlx::PgPool, admin: &ActorPrincipal
         image_identities[0], image_identities[1],
         "new digests must have distinct alert identities"
     );
+    // Saving a different Compose path must not change drift's deployment baseline.
+    // A rename pins the previously implicit project name only on the release.
+    sqlx::query(
+        r#"WITH previous AS (UPDATE stacks SET lastappliedspec=lastappliedspec - 'ProjectName'
+           WHERE id=$1 RETURNING currentstackreleaseid)
+           UPDATE stackreleases SET spec=jsonb_set(spec,'{ComposePaths}','["draft.yml"]'), source=NULL
+           FROM previous WHERE id=previous.currentstackreleaseid"#,
+    )
+    .bind(stack.id)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(
+        !service
+            .drift(admin.actor_id, true, stack.id)
+            .await
+            .unwrap()
+            .has_drift
+    );
+    let candidate = store
+        .drift_monitor_candidates(None, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|candidate| candidate.id == stack.id)
+        .unwrap();
+    assert_eq!(candidate.deployed_commit, Some("c".repeat(40)));
+    assert_eq!(
+        candidate
+            .spec
+            .as_ref()
+            .unwrap()
+            .common()
+            .project_name
+            .as_deref(),
+        Some(project)
+    );
+    assert!(matches!(
+        candidate.spec,
+        Some(StackSpec::Git { compose_paths, .. }) if compose_paths == ["compose.yml"]
+    ));
     sqlx::query("DELETE FROM stacks WHERE id=$1")
         .bind(stack.id)
         .execute(pool)

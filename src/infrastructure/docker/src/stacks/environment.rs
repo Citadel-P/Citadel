@@ -17,7 +17,7 @@ pub(super) fn inputs(entries: &[String]) -> Result<(String, Vec<String>), StackE
             return Err(invalid());
         }
         // Compose interprets these names as CLI configuration when read from an env file.
-        if key.starts_with("COMPOSE_") || key.starts_with("BUILDX_") || key.starts_with("DOCKER_") {
+        if citadel_stacks::environment::reserved_cli_key(key) {
             return Err(StackError::Validation(format!(
                 "The Stack variable {key} is reserved for the Docker CLI. Set it in the service environment instead."
             )));

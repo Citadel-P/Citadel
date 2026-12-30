@@ -9,6 +9,8 @@ using SSH and Docker Compose. Linking a project leaves the files, containers,
 networks and volumes in place. Host files is available in Community. Optional
 Stack capabilities keep their usual license requirements.
 
+For encrypted dotenv files, see [Using SOPS with Stacks](/resources/stacks/sops).
+
 ## Create or link a project
 
 New rootful Linux installations and generated Platform Agent commands include
@@ -32,7 +34,8 @@ directories on that Platform. Deployment still requires Execute and Apply.
    For a new project, use an empty directory or a new child of an existing
    directory inside a `readWrite` root. Edit `compose.yaml` and add a
    `.env` or referenced files in the editor. Nothing is written until you
-   choose **Create Stack**. Keep a copy of unsaved text before reloading.
+   choose **Create Stack**. You can [resume an encrypted draft](#review-and-save-files)
+   in the same browser tab.
    For an existing project, check the selected Compose file.
    If **Browse projects** is available, you can instead select a suggested
    Compose file. Citadel loads it immediately. Selecting an override in the
@@ -223,15 +226,36 @@ downloads private. Viewing file contents requires Stack Write, permission
 to read bindings and permission to reveal private environment files.
 Saving requires administrator access or the Platform grant described above.
 
-- Edit existing Compose, project environment and service `env_file` inputs.
-  Config and label inputs are read-only, even if a service also uses the
-  same file as an environment file. Citadel never opens secret mounts
-  or data directories in the editor. Add extra files to an already linked project on the host.
+When Citadel shows **Private edits are encrypted in this tab**, you can leave
+the page and return in the same tab or reload it. The blue banner confirms
+the form was restored. Save before closing the tab or signing out. If edits
+are only in memory, save or copy them before leaving the page.
+
+- On a writable linked Stack, choose **Add file** to create an **Environment file**
+  or **Configuration file**, or select **Upload files**. You can also create or
+  upload a missing optional `.env` from its tab. Changes stay in the editor until
+  you select **Save Changes**. When uploading several files, Citadel checks
+  their names against Compose references, including unsaved edits.
+- Use a project-relative path. The parent directory must already exist.
+  Citadel creates files with owner-only access (`0600`) and never overwrites
+  an existing file when adding one. Upload text files
+  up to 500 KiB each and 4 MiB per batch. A Stack can track up to 64 additions.
+  If Citadel cannot verify a bind path, for example because it contains
+  a variable, **Add file** stays disabled.
+- Added files stay in the editor even before Compose uses them. The default
+  project `.env` applies automatically in **Default .env** mode. Reference
+  other files in Compose, for example with a service's `env_file` or a
+  top-level `configs` entry with a `file` path.
+- Edit writable Compose, environment and configuration files. Label files,
+  files with conflicting uses and [SOPS-encrypted files](./sops.md) stay
+  read-only. Citadel never opens secret mounts or data directories in the editor.
 - **Preview** compares each edited file with its current contents on disk.
   If you also changed Stack settings, select **Stack settings** to review them.
 - **Save Changes** writes edited files first, then saves any Stack settings.
   Saving does not deploy. External watchers and live mounts can react immediately.
-- **Reset** discards unsaved files and settings after confirmation. If someone
+- **Discard new file** removes only that file from your draft.
+- **Reset** immediately clears all unsaved file edits and Stack settings.
+  Files on the host stay unchanged. If someone
   edited the same file, use **Preview** to compare and copy your edits before
   resetting, then merge them into the latest version.
 - Citadel replaces each file separately. If a save is interrupted, check the
@@ -244,8 +268,10 @@ Saving requires administrator access or the Platform grant described above.
   saving, choose **Reload** to check the latest file before editing again.
 
 Open **Activities → Stack Updated** to compare each changed file immediately
-before and after that save. Select a file tab to switch comparisons. Partial
-saves show which writes were confirmed and counts for the remaining files.
+before and after that save. The count beside the tabs includes only changed
+files you can view. Select **Configuration** to compare Stack settings
+changed in the same save. Partial saves show which writes were confirmed
+and counts for the remaining files.
 Older events that recorded only counts cannot show a comparison.
 
 Open **Stack Created**, **Stack Imported** or **Stack Applied** to inspect
@@ -261,6 +287,8 @@ counts instead of private file contents. When you change files and settings
 together, open **Configuration** in the same event to see changes such as
 the registry ID and Auto Update mode. **Notify only** appears as `Notify`.
 If the files were saved but the settings failed, the event shows a warning.
+If it says the new files were saved but could not be linked, check the
+project directory and the Stack's file limit before retrying.
 
 ## Deploy and recover
 
@@ -272,8 +300,9 @@ Choose **View changes** in the **Pending host changes** banner on any Stack
 tab. Select a file to compare its current text on the host with the last
 successful full deployment, or with the initial files before the first
 deployment. The comparison shows actual values, including credentials, to
-people with file access. Citadel does not keep previous text for live-mounted
-configs. Secret and data mounts have no text preview.
+people with file access. Live-mounted config text is excluded from deployment
+comparisons. For edits saved through Citadel, use **Activities → Stack Updated**
+to compare that text. Secret and data mounts have no text preview.
 
 Under **Config → Files**, **Changed** marks files that differ on the host.
 Unsaved drafts stay separate. A manual **Deploy** or **Redeploy** reviews

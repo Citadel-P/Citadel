@@ -126,6 +126,7 @@ fn save_preserves_comments_mode_and_an_independent_ssh_edit() {
     let yaml = dir.join("compose.yaml");
     let original = fs::metadata(&yaml).unwrap();
     let edit = HostEdit {
+        kind: None,
         path: "compose.yaml".into(),
         revision: snapshot.files[0].revision.clone(),
         content: "# test\r\nservices: {}\r\n".into(),
@@ -146,6 +147,7 @@ fn save_preserves_comments_mode_and_an_independent_ssh_edit() {
     assert!(
         project
             .replace(&HostEdit {
+                kind: None,
                 path: ".env".into(),
                 revision: snapshot.files[1].revision.clone(),
                 content: "DRAFT=1".into()
@@ -269,6 +271,7 @@ fn preflight_prevents_partial_writes_and_interruption_preserves_the_competing_ed
         data.files
             .iter()
             .map(|file| HostEdit {
+                kind: None,
                 path: file.path.clone(),
                 revision: file.revision.clone(),
                 content: format!("# edited\n{}", file.content.as_deref().unwrap()),
@@ -278,18 +281,24 @@ fn preflight_prevents_partial_writes_and_interruption_preserves_the_competing_ed
     let mut stale = updates(&snapshot);
     stale[1].revision.clear();
     assert!(
-        super::project::save_batch(&mut snapshot, stale, |_| panic!(
+        super::project::save_batch(&project, &mut snapshot, &mut vec![], stale, |_| panic!(
             "stale batch wrote to disk"
         ))
         .is_err()
     );
     let edits = updates(&snapshot);
-    super::project::save_batch(&mut snapshot, edits.clone(), |edit| {
-        if edit.path == ".env" {
-            fs::write(dir.join(".env"), "A=ssh\n").unwrap()
-        }
-        project.replace(edit)
-    })
+    super::project::save_batch(
+        &project,
+        &mut snapshot,
+        &mut vec![],
+        edits.clone(),
+        |edit| {
+            if edit.path == ".env" {
+                fs::write(dir.join(".env"), "A=ssh\n").unwrap()
+            }
+            project.replace(edit)
+        },
+    )
     .unwrap();
     assert_eq!(snapshot.saved, ["compose.yaml"]);
     assert_eq!(snapshot.uncertain, [".env"]);
@@ -492,6 +501,7 @@ fn discovery_reports_scan_limits_without_splitting_projects() {
 
 fn draft(path: &str, text: &str) -> HostEdit {
     HostEdit {
+        kind: None,
         path: path.into(),
         revision: String::new(),
         content: text.into(),
@@ -709,4 +719,270 @@ async fn create_checks_compose_before_publishing_new_and_empty_projects() {
         assert_eq!(saved.target, linked.target);
         assert!(write(edits()).await.is_err());
     }
+}
+
+#[test]
+fn host_capture_resolves_nested_env_file_merges_in_compose_order() {
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::write(
+        dir.join("compose.yaml"),
+        "x-input: &input {env_file: api.env}\nx-base: &base {<<: *input}\nservices:\n  api: {image: test, <<: [*base, {env_file: fallback.env}]}",
+    )
+    .unwrap();
+    fs::write(dir.join("api.env"), "sops_version=3.13.3\n").unwrap();
+    let disk = capture(&project, &host, "fixture", None).unwrap();
+    assert_eq!(disk.encrypted_paths, ["api.env"]);
+    assert!(disk.problem.is_none());
+}
+
+#[test]
+fn sops_discovery_suggests_missing_input_and_keeps_mapped_source_read_only() {
+    let (_tmp, project, mut host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::write(
+        dir.join("compose.yaml"),
+        "services: {api: {image: test, env_file: [./api.env, ./api.env]}}",
+    )
+    .unwrap();
+    let missing = capture(&project, &host, "fixture", None).unwrap();
+    assert!(
+        missing
+            .files
+            .iter()
+            .any(|f| f.path == "api.env" && f.required && f.revision.is_empty())
+    );
+    fs::write(dir.join("api.enc.env"), "sops_version=3.13.3\n").unwrap();
+    host.sops_files.push(citadel_stacks::sops::SopsFile {
+        path: "api.enc.env".into(),
+        use_as: Some("api.env".into()),
+    });
+    let disk = capture(&project, &host, "fixture", None).unwrap();
+    assert!(disk.problem.is_none());
+    assert_eq!(disk.services, ["api"]);
+    assert_eq!(disk.encrypted_paths, ["api.enc.env"]);
+    assert!(
+        disk.files
+            .iter()
+            .all(|f| !f.writable || f.path != "api.enc.env")
+    );
+    assert!(!dir.join("api.env").exists());
+    fs::write(dir.join("api.env"), "").unwrap();
+    assert!(capture(&project, &host, "fixture", None).is_err());
+}
+
+fn addition(path: &str, content: &str, kind: citadel_stacks::files::FileKind) -> HostEdit {
+    HostEdit {
+        kind: Some(kind),
+        ..draft(path, content)
+    }
+}
+
+#[test]
+fn editor_creates_private_files_without_expanding_the_deployment_selection() {
+    use citadel_stacks::files::FileKind::{Config, Environment};
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::create_dir(dir.join("config")).unwrap();
+    let mut before = capture(&project, &host, "fixture", None).unwrap();
+    let edits = vec![
+        addition(".env", "MODE=dev", Environment),
+        addition("config/nginx.conf", "server {}", Config),
+        addition(
+            "secrets.enc.env",
+            "TOKEN=ENC[AES256_GCM,example]\nsops_age__list_0__map_enc=-----BEGIN AGE ENCRYPTED FILE-----\nsops_age__list_0__map_recipient=age1fixture\nsops_mac=ENC[AES256_GCM,mac]\nsops_version=3.13.3\n",
+            Environment,
+        ),
+    ];
+    let mut approved = before.approved();
+    super::project::save_batch(
+        &project,
+        &mut before,
+        &mut approved,
+        edits.clone(),
+        |edit| project.replace(edit),
+    )
+    .unwrap();
+    assert_eq!(before.save_originals.len(), edits.len());
+    for (prior, edit) in before.save_originals.iter().zip(&edits) {
+        assert!(prior.content.is_none() && prior.revision.is_empty() && prior.writable);
+        assert_eq!(Some(prior.role.as_str()), edit.editor_role());
+        let path = dir.join(&edit.path);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(path).unwrap(), edit.content);
+    }
+    let mut fresh = capture(&project, &host, "fixture", Some(&approved)).unwrap();
+    let deployed = fresh.clone();
+    assert!(fresh.encrypted_paths.is_empty());
+    assert_eq!(fresh.files.len(), 2);
+    let mut metadata = deployed.clone();
+    super::editor::view(&project, &mut metadata, &approved, None).unwrap();
+    assert_eq!(metadata.files[2].revision, "present");
+    assert!(metadata.files[2].writable && metadata.files[2].content.is_none());
+    super::editor::view(&project, &mut fresh, &approved, Some("config/nginx.conf")).unwrap();
+    assert!(fresh.can_add_files);
+    assert_eq!(fresh.files.len(), 4);
+    assert_eq!(fresh.revision, deployed.revision);
+    assert!(fresh.changed_files(&deployed).is_empty());
+    assert_eq!(fresh.source(&host).unwrap().files.len(), 2);
+    assert_eq!(fresh.files[2].content.as_deref(), Some("server {}"));
+    assert!(fresh.files[2].writable);
+    assert_eq!(fresh.files[3].content, None);
+    assert!(!fresh.files[3].writable);
+    assert_eq!(fresh.encrypted_paths, ["secrets.enc.env"]);
+    let mut update = draft("config/nginx.conf", "http {}");
+    update.revision.clone_from(&fresh.files[2].revision);
+    let mut disk = deployed;
+    super::project::save_batch(&project, &mut disk, &mut approved, vec![update], |edit| {
+        project.replace(edit)
+    })
+    .unwrap();
+    assert_eq!(disk.save_originals[0].content.as_deref(), Some("server {}"));
+    assert_eq!(
+        fs::read_to_string(dir.join("config/nginx.conf")).unwrap(),
+        "http {}"
+    );
+}
+
+#[test]
+fn selected_config_edits_use_the_actual_revision_without_freezing_live_mounts() {
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::write(dir.join("compose.yaml"), "configs: {app: {file: app.conf}}").unwrap();
+    fs::write(dir.join("app.conf"), "old").unwrap();
+    let mut disk = capture(&project, &host, "fixture", None).unwrap();
+    let mut preview = disk.clone();
+    super::editor::view(&project, &mut preview, &[], Some("app.conf")).unwrap();
+    let file = preview.files.iter().find(|f| f.role == "configs").unwrap();
+    assert_eq!(file.content.as_deref(), Some("old"));
+    assert!(file.writable);
+    assert_ne!(file.revision, "present");
+    let mut edit = draft("app.conf", "changed");
+    edit.revision.clone_from(&file.revision);
+    super::project::save_batch(&project, &mut disk, &mut vec![], vec![edit], |e| {
+        project.replace(e)
+    })
+    .unwrap();
+    let fresh = capture(&project, &host, "fixture", None).unwrap();
+    assert_eq!(disk.save_originals[0].content.as_deref(), Some("old"));
+    assert_eq!(fs::read_to_string(dir.join("app.conf")).unwrap(), "changed");
+    assert_eq!(fresh.revision, preview.revision);
+    assert!(
+        fresh
+            .files
+            .iter()
+            .find(|f| f.role == "configs")
+            .unwrap()
+            .content
+            .is_none()
+    );
+}
+
+#[test]
+fn editor_creation_rechecks_destination_and_never_partially_overwrites_a_competing_file() {
+    use citadel_stacks::files::FileKind::Environment;
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    let edits = vec![addition(".env", "MODE=local", Environment)];
+    let mut disk = capture(&project, &host, "fixture", None).unwrap();
+    assert!(
+        super::project::save_batch(&project, &mut disk, &mut vec![], edits, |edit| {
+            fs::write(dir.join(".env"), "MODE=ssh").unwrap();
+            project.replace(edit)
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(dir.join(".env")).unwrap(), "MODE=ssh");
+    assert!(disk.save_originals.is_empty());
+    assert_eq!(dir.read_dir().unwrap().count(), 2);
+}
+
+#[test]
+fn editor_rejects_non_project_inputs_and_checks_proposed_mounts_before_writing() {
+    use citadel_stacks::files::FileKind::Config;
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    fs::create_dir(dir.join("data")).unwrap();
+    symlink(dir.join("data"), dir.join("escaped")).unwrap();
+    let mut initial = capture(&project, &host, "fixture", None).unwrap();
+    let mut compose = draft(
+        "compose.yaml",
+        "services: {web: {image: nginx, volumes: ['./data:/etc', './logs/nginx:/logs']}}\nsecrets: {db: {file: db.key}, user: {file: keys/user}}",
+    );
+    compose.revision.clone_from(&initial.files[0].revision);
+    for path in [
+        "../secret",
+        "escaped/file",
+        "missing/file",
+        "compose.yaml",
+        "data/state",
+        "logs",
+        "keys",
+        "db.key",
+        ".env",
+    ] {
+        let edits = [compose.clone(), addition(path, "secret", Config)];
+        assert!(
+            super::editor::prepare(&project, &mut initial, &[], &edits).is_err(),
+            "{path}"
+        );
+    }
+    assert_eq!(dir.read_dir().unwrap().count(), 3);
+}
+
+#[test]
+fn editor_publishes_files_before_compose_and_approves_only_explicitly_created_roles() {
+    use citadel_stacks::files::FileKind::{Config, Environment};
+    let (_tmp, project, host) = fixture();
+    let mut disk = capture(&project, &host, "fixture", None).unwrap();
+    let mut approved = disk.approved();
+    let mut compose = draft(
+        "compose.yaml",
+        "services: {web: {image: nginx, env_file: app.env, configs: [app]}}\nconfigs: {app: {file: app.conf}}",
+    );
+    compose.revision.clone_from(&disk.files[0].revision);
+    let edits = vec![
+        compose,
+        addition("app.env", "MODE=web", Environment),
+        addition("app.conf", "port: 80", Config),
+    ];
+    super::project::save_batch(&project, &mut disk, &mut approved, edits, |edit| {
+        project.replace(edit)
+    })
+    .unwrap();
+    assert_eq!(disk.saved, ["app.env", "app.conf", "compose.yaml"]);
+    let mut fresh = capture(&project, &host, "fixture", Some(&approved)).unwrap();
+    assert!(fresh.problem.is_none());
+    super::editor::view(&project, &mut fresh, &approved, None).unwrap();
+    assert_eq!(fresh.files.len(), 4);
+    assert_eq!(fresh.files[2].role, "env_file");
+    assert_eq!(fresh.files[3].role, "configs");
+    assert!(!approved.contains(&("app.conf".into(), "env_file".into())));
+}
+
+#[test]
+fn oversized_attachments_keep_other_tabs_accessible_and_unresolved_binds_disable_creation() {
+    let (_tmp, project, host) = fixture();
+    let dir = Path::new(&host.directory);
+    let approved = vec![("other.env".into(), "extra_env".into())];
+    fs::File::create(dir.join("other.env"))
+        .unwrap()
+        .set_len(2097153)
+        .unwrap();
+    let mut disk = capture(&project, &host, "fixture", None).unwrap();
+    super::editor::view(&project, &mut disk, &approved, Some("compose.yaml")).unwrap();
+    assert!(disk.can_add_files);
+    assert_eq!(disk.files[2].revision, "present");
+    assert!(disk.files[2].content.is_none() && !disk.files[2].writable);
+    fs::write(
+        dir.join("compose.yaml"),
+        "services: {web: {image: nginx, volumes: ['${DATA}:/data']}}",
+    )
+    .unwrap();
+    let mut disk = capture(&project, &host, "fixture", None).unwrap();
+    super::editor::view(&project, &mut disk, &[], None).unwrap();
+    assert!(!disk.can_add_files);
+    super::editor::view(&project, &mut disk, &approved, Some("compose.yaml")).unwrap();
+    assert!(!disk.can_add_files);
+    assert_eq!(disk.files.len(), 2);
 }

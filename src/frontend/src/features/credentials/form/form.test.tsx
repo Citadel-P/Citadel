@@ -32,6 +32,7 @@ const resource: AuthorizedCredentialView = {
 
 beforeEach(() => {
   server.use(
+    http.get('*/api/v1/instance/tools/sops', () => HttpResponse.json({ ready: false, canManage: true })),
     http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('*/api/v1/credentials/login-1/usage', () => HttpResponse.json([])),
     http.get('*/api/v1/credentials/login-1/_cfg', () => HttpResponse.json(resource)),
@@ -884,6 +885,7 @@ it('drops private fields and scope when switching the inline provider method', a
   const { user } = renderCitadel(<CredentialForm mode="add" inline usage="SecretProvider" onCreated={vi.fn()} />);
   const choose = async (name: string) => {
     await user.click(screen.getByRole('combobox', { name: 'Method' }));
+    expect(screen.queryByRole('option', { name: 'SOPS (age)' })).toBeNull();
     await user.click(screen.getByRole('option', { name }));
   };
   await choose('Infisical');
@@ -1006,5 +1008,335 @@ it('discards late connection errors when credential access changes', async () =>
   } finally {
     release();
     error.mockRestore();
+  }
+});
+
+it('lists SOPS only under Secret Provider and disables just that method until Core is ready', async () => {
+  const { user } = renderCitadel(<CredentialForm mode="add" />);
+  await user.click(screen.getByRole('combobox', { name: 'Resource type' }));
+  expect(screen.queryByRole('option', { name: /SOPS|Stack/ })).toBeNull();
+  await user.click(screen.getByRole('option', { name: 'Secret Provider' }));
+  await user.click(screen.getByRole('combobox', { name: 'Method' }));
+  const option = screen.getByRole('option', { name: 'SOPS (age)' });
+  expect(await within(option).findByText(/Administration → Instance → Tools/)).toBeVisible();
+  expect(option).toHaveAttribute('aria-disabled', 'true');
+  await user.click(screen.getByRole('option', { name: 'Infisical' }));
+  expect(screen.getByLabelText('Client ID')).toBeVisible();
+  expect(screen.queryByLabelText('age identities')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
+});
+
+it('groups saved age keys with Secret Provider and keeps connection tests on the Stack', async () => {
+  server.use(
+    http.get('*/api/v1/credentials/login-1/_cfg', () =>
+      HttpResponse.json({ ...resource, method: CredentialMethod.SopsAge, usage: 'Sops', destination: 'git:repo' }),
+    ),
+  );
+  renderCredentialPage();
+  const summary = within(await screen.findByLabelText('Credential details'));
+  expect(summary.getByText('Secret Provider')).toBeVisible();
+  expect(summary.getByText('SOPS (age)')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull();
+});
+
+function renderAgeCredential() {
+  const saved = vi.fn();
+  server.use(
+    http.get('*/api/v1/instance/tools/sops', () => HttpResponse.json({ ready: true, canManage: false })),
+    http.post('*/api/v1/credentials', async ({ request }) => {
+      saved(await request.json());
+      return HttpResponse.json(resource);
+    }),
+  );
+  const view = renderCitadel(<CredentialForm mode="add" onCreated={vi.fn()} />, { auth: draftAuth });
+  const choose = async (label: string, option: string) => {
+    await view.user.click(await screen.findByRole('combobox', { name: label }));
+    const item = await screen.findByRole('option', { name: option });
+    await waitFor(() => expect(item).not.toHaveAttribute('aria-disabled', 'true'));
+    await view.user.click(item);
+  };
+  return { ...view, choose, saved };
+}
+
+it('keeps the active draft and clears private inputs when switching between Vault and SOPS', async () => {
+  const info = vi.spyOn(toast, 'info');
+  try {
+    const { user, choose } = renderAgeCredential();
+    await user.type(screen.getByLabelText('Name'), 'photos-age');
+    const version = JSON.parse(localStorage.getItem(draftKey)!).version;
+    await choose('Resource type', 'Secret Provider');
+    await user.type(screen.getByLabelText('Destination'), 'https://vault.test');
+    await user.type(screen.getByLabelText('Vault token'), 'vault-sentinel');
+    await choose('Method', 'SOPS (age)');
+    expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull();
+    expect(screen.queryByLabelText('Vault token')).toBeNull();
+    expect(screen.getByLabelText('age identities')).toHaveValue('');
+    await user.type(screen.getByLabelText('age identities'), 'private-sentinel');
+    expect(info).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(draftKey)!)).toMatchObject({ version, update: { name: 'photos-age' } });
+    await choose('Method', 'Vault / OpenBao · KV v2');
+    expect(screen.queryByLabelText('age identities')).toBeNull();
+    expect(screen.getByLabelText('Vault token')).toHaveValue('');
+    expect(screen.getByLabelText('Destination')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled();
+    await choose('Resource type', 'Git Repository');
+    expect(info).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(draftKey)!)).toMatchObject({ version, update: { name: 'photos-age' } });
+    expect(screen.queryByText(/Restored your settings/)).toBeNull();
+  } finally {
+    info.mockRestore();
+  }
+});
+
+it('restores a SOPS credential draft without restoring its destination or key', async () => {
+  const { user, choose, unmount } = renderAgeCredential();
+  await user.type(screen.getByLabelText('Name'), 'photos-age');
+  await choose('Resource type', 'Secret Provider');
+  await choose('Method', 'SOPS (age)');
+  await user.type(screen.getByLabelText('age identities'), 'private-sentinel');
+  unmount();
+
+  renderAgeCredential();
+  expect(await screen.findByText(/Restored your settings/)).toBeVisible();
+  expect(screen.getByLabelText('Name')).toHaveValue('photos-age');
+  expect(screen.getByRole('combobox', { name: 'Resource type' })).toHaveTextContent('Secret Provider');
+  expect(screen.getByRole('combobox', { name: 'Method' })).toHaveTextContent('SOPS (age)');
+  expect(await screen.findByLabelText('age identities')).toHaveValue('');
+  expect(screen.getAllByRole('button', { name: 'Save' })[0]).toBeDisabled();
+});
+
+it('requires a new identity after the SOPS field is removed and restored', async () => {
+  const { user, choose, queryClient } = renderAgeCredential();
+  await user.type(screen.getByLabelText('Name'), 'photos-age');
+  await choose('Resource type', 'Secret Provider');
+  await choose('Method', 'SOPS (age)');
+  await user.type(screen.getByLabelText('age identities'), 'private-sentinel');
+  const save = () => screen.getAllByRole('button', { name: 'Save' })[0];
+  expect(save()).toBeEnabled();
+  const availability = (ready: boolean) =>
+    act(() => {
+      queryClient.setQueriesData({ queryKey: ['getSopsAvailability'] }, { data: { ready } });
+    });
+  availability(false);
+  await waitFor(() => expect(screen.queryByLabelText('age identities')).toBeNull());
+  availability(true);
+  expect(await screen.findByLabelText('age identities')).toHaveValue('');
+  expect(save()).toBeDisabled();
+});
+
+it('cannot save a previous identity during a replacement upload or after a failed read', async () => {
+  const { user, choose, container } = renderAgeCredential();
+  await user.type(screen.getByLabelText('Name'), 'photos-age');
+  await choose('Resource type', 'Secret Provider');
+  await choose('Method', 'SOPS (age)');
+  const field = screen.getByLabelText('age identities');
+  await user.type(field, 'old-identity');
+  const save = screen.getAllByRole('button', { name: 'Save' })[0];
+  const upload = container.querySelector<HTMLInputElement>('input[type=file]')!;
+  let finish!: (value: ArrayBuffer) => void;
+  const pending = new Promise<ArrayBuffer>((resolve) => {
+    finish = resolve;
+  });
+  const next = new File(['new-identity'], 'keys.txt');
+  vi.spyOn(next, 'arrayBuffer').mockReturnValue(pending);
+  await user.upload(upload, next);
+  expect(save).toBeDisabled();
+  await act(async () => finish(new TextEncoder().encode('new-identity').buffer));
+  expect(field).toHaveValue('new-identity');
+  expect(save).toBeEnabled();
+  await user.upload(upload, new File([new Uint8Array([0xff])], 'invalid.txt'));
+  expect(field).toHaveValue('');
+  expect(save).toBeDisabled();
+});
+
+it('creates an age credential before any resource exists and keeps identities out of browser drafts', async () => {
+  const { user, choose, saved } = renderAgeCredential();
+  await user.type(screen.getByLabelText('Name'), 'photos-age');
+  await choose('Resource type', 'Secret Provider');
+  await choose('Method', 'SOPS (age)');
+  expect(screen.queryByRole('combobox', { name: /Stack source|Git Repository|Platform/ })).toBeNull();
+  expect(screen.queryByLabelText('Destination')).toBeNull();
+  expect(screen.queryByText('Destination and access')).toBeNull();
+  await user.type(screen.getByLabelText('age identities'), 'private-sentinel');
+  const draft = localStorage.getItem(draftKey)!;
+  expect(draft).toContain('photos-age');
+  expect(draft).not.toContain('private-sentinel');
+  await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+  await waitFor(() =>
+    expect(saved).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'photos-age',
+        method: 'SopsAge',
+        destination: '',
+        material: { secret: 'private-sentinel' },
+      }),
+    ),
+  );
+});
+
+it('lists reusable keys alongside exact source matches and clears the tested revision on revocation', async () => {
+  const connection = new FakeRealtimeConnection();
+  const target = 'host:platform:daemon:14:3020';
+  const credential = {
+    ...resource,
+    name: 'project-key',
+    usage: 'Sops',
+    method: CredentialMethod.SopsAge,
+    destination: target,
+  };
+  const revision = vi.fn();
+  server.use(
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: [
+          credential,
+          { ...credential, id: 'shared', name: 'reusable-key', destination: '' },
+          { ...credential, id: 'other', name: 'other-project-key', destination: target + '0' },
+          { ...credential, id: 'hidden', name: 'unusable-key', canUse: false },
+          resource,
+        ],
+        capabilities: {},
+      }),
+    ),
+  );
+  const { user } = renderCitadel(
+    <CredentialPicker
+      usage="Sops"
+      target={target}
+      value={{ kind: 'Credential', credentialId: credential.id }}
+      onChange={vi.fn()}
+      onRevisionChange={revision}
+    />,
+    { groups: { connectionFactory: () => connection, startConnection: (hub) => hub.start() } },
+  );
+  await waitFor(() => expect(connection.invoke).toHaveBeenCalledWith('JoinGroup', 'credentials'));
+  await waitFor(() => expect(revision).toHaveBeenLastCalledWith(3));
+  await user.click(screen.getByRole('combobox', { name: 'Credential' }));
+  expect(await screen.findAllByRole('option')).toHaveLength(2);
+  expect(screen.getByRole('option', { name: /project-key/ })).toBeVisible();
+  expect(screen.getByRole('option', { name: /reusable-key/ })).toBeVisible();
+  await user.keyboard('{Escape}');
+  act(() => connection.emit('CredentialInfoUpdated', { ...credential, materialRevision: 4 }, 'update'));
+  await waitFor(() => expect(revision).toHaveBeenLastCalledWith(4));
+  act(() => connection.emit('CredentialInfoUpdated', { ...credential, canUse: false }, 'update'));
+  await waitFor(() => expect(revision).toHaveBeenLastCalledWith(undefined));
+});
+
+it('keeps the inline age key input unmounted when SOPS is unavailable', async () => {
+  renderCitadel(
+    <CredentialForm
+      mode="add"
+      inline
+      usage="Sops"
+      method={CredentialMethod.SopsAge}
+      destination=""
+      onClose={vi.fn()}
+      onCreated={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText('Check SOPS availability')).toBeVisible();
+  expect(screen.queryByLabelText('age identities')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Create credential' })).toBeNull();
+});
+
+it('checks SOPS before inline import and sends the complete keys file only on explicit save', async () => {
+  const target = 'git:repo';
+  const credential = {
+    ...resource,
+    name: 'repo-age',
+    usage: 'Sops',
+    method: CredentialMethod.SopsAge,
+    destination: '',
+  };
+  const check = vi.fn(() => HttpResponse.json({ ready: true, state: 'Installed', revision: '1' }));
+  const change = vi.fn();
+  const saved = vi.fn();
+  server.use(
+    http.get('*/api/v1/instance/tools/sops', check),
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: saved.mock.calls.length ? [credential] : [],
+        capabilities: resource.capabilities,
+      }),
+    ),
+    http.post('*/api/v1/credentials', async ({ request }) => {
+      saved(await request.json());
+      return HttpResponse.json(credential);
+    }),
+  );
+  const { user } = renderCitadel(<CredentialPicker usage="Sops" target={target} onChange={change} />, {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  await user.click(await screen.findByRole('combobox', { name: 'Credential' }));
+  await user.click(await screen.findByRole('option', { name: 'Import age key' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Import age credential' });
+  await within(dialog).findByLabelText('age identities');
+  expect(check).toHaveBeenCalledOnce();
+  expect(within(dialog).queryByLabelText('Login username')).toBeNull();
+  await user.type(within(dialog).getByLabelText('Name'), credential.name);
+  const keys = '# test identities\nage-sentinel-one\nage-sentinel-two\n';
+  const upload = dialog.querySelector<HTMLInputElement>('input[type=file]')!;
+  await user.upload(upload, new File([keys], 'keys.txt', { type: 'text/plain' }));
+  await waitFor(() => expect(within(dialog).getByLabelText('age identities')).toHaveValue(keys));
+  expect(saved).not.toHaveBeenCalled();
+  expect(JSON.stringify(localStorage)).not.toContain('age-sentinel-one');
+  await user.click(within(dialog).getByRole('button', { name: 'Create credential' }));
+  await waitFor(() => expect(change).toHaveBeenCalledWith({ kind: 'Credential', credentialId: credential.id }));
+  expect(saved).toHaveBeenCalledWith(
+    expect.objectContaining({ method: 'SopsAge', destination: '', material: { secret: keys } }),
+  );
+});
+
+it('discards a late age import if the Stack source changes while saving', async () => {
+  const credential = {
+    ...resource,
+    name: 'repo-age',
+    usage: 'Sops',
+    method: CredentialMethod.SopsAge,
+    destination: '',
+  };
+  const change = vi.fn();
+  const started = vi.fn();
+  let resolve!: () => void;
+  const pending = new Promise<void>((done) => {
+    resolve = done;
+  });
+  const saved = vi.spyOn(toast, 'success');
+  server.use(
+    http.get('*/api/v1/instance/tools/sops', () =>
+      HttpResponse.json({ ready: true, state: 'Installed', revision: '1' }),
+    ),
+    http.get('*/api/v1/credentials', () =>
+      HttpResponse.json({
+        credentials: started.mock.calls.length ? [credential] : [],
+        capabilities: resource.capabilities,
+      }),
+    ),
+    http.post('*/api/v1/credentials', async () => {
+      started();
+      await pending;
+      return HttpResponse.json(credential);
+    }),
+  );
+  const picker = (target: string) => <CredentialPicker usage="Sops" target={target} onChange={change} />;
+  const { user, rerender } = renderCitadel(picker('git:repo'), {
+    groups: { realtimeTransport: 'Disabled' },
+  });
+  try {
+    await user.click(await screen.findByRole('combobox', { name: 'Credential' }));
+    await user.click(await screen.findByRole('option', { name: 'Import age key' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Import age credential' });
+    await user.type(await within(dialog).findByLabelText('Name'), credential.name);
+    await user.type(within(dialog).getByLabelText('age identities'), 'fixture-key');
+    await user.click(within(dialog).getByRole('button', { name: 'Create credential' }));
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    rerender(picker('git:other-repo'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    resolve();
+    await waitFor(() => expect(saved).toHaveBeenCalledWith('Credential saved'));
+    expect(change).not.toHaveBeenCalled();
+  } finally {
+    resolve();
+    saved.mockRestore();
   }
 });

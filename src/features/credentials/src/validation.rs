@@ -33,6 +33,38 @@ fn unencrypted_key(key: &str) -> bool {
     }
 }
 
+fn valid_sops_identities(secret: &str) -> bool {
+    use bech32::{Bech32, primitives::decode::CheckedHrpstring};
+    if secret.len() > 65536 || secret.contains('\0') {
+        return false;
+    }
+    let mut keys = 0;
+    for line in secret
+        .lines()
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+    {
+        keys += 1;
+        if keys > 32
+            || !matches!(
+                line.rsplit_once('1'),
+                Some(("AGE-SECRET-KEY-" | "AGE-SECRET-KEY-PQ-", _))
+            )
+        {
+            return false;
+        }
+        // Both native identity formats encode a 32-byte seed. Validate the
+        // checksum without allocating another copy of the key.
+        let Ok(parsed) = CheckedHrpstring::new::<Bech32>(line) else {
+            return false;
+        };
+        let data = parsed.data_part_ascii_no_checksum();
+        if data.len() != 52 || !matches!(data.last(), Some(b'Q' | b'S')) {
+            return false;
+        }
+    }
+    keys > 0
+}
+
 fn invalid() -> Error {
     Error::Validation("Invalid credential destination or incompatible target.".into())
 }
@@ -95,6 +127,7 @@ impl Scope {
             _ => {}
         }
         self.destination = match self.method {
+            Method::SopsAge if self.destination.is_empty() => String::new(),
             Method::Doppler if self.destination == "https://api.doppler.com" => {
                 self.destination.clone()
             }
@@ -191,6 +224,15 @@ impl Scope {
         Ok(())
     }
     pub fn validate_material(&self, m: &Material) -> Result<(), Error> {
+        if self.method == Method::SopsAge {
+            return if m.username.is_none() && valid_sops_identities(&m.secret) {
+                Ok(())
+            } else {
+                Err(Error::Validation(
+                    "Provide up to 32 native age identities or a valid age keys.txt (64 KiB maximum).".into(),
+                ))
+            };
+        }
         let user = m.username.as_deref().unwrap_or_default();
         let valid_user = if matches!(
             self.method,
