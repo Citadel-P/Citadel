@@ -13,7 +13,7 @@ tonic.workspace = true
 tonic-prost.workspace = true
 
 [build-dependencies]
-prost-build = "=0.14.4"
+prost-build = "=0.14.6"
 protoc-bin-vendored.workspace = true
 tonic-prost-build.workspace = true
 

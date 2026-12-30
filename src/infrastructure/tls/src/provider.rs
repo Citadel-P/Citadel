@@ -1,5 +1,5 @@
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
-use std::sync::LazyLock;
+use std::sync::Arc;
 
 /// Install before database admission, HTTP clients or listeners can select a provider.
 pub fn install_provider() -> Result<(), &'static str> {
@@ -10,15 +10,14 @@ pub fn install_provider() -> Result<(), &'static str> {
 
 /// Embedded listeners can bypass service startup. Reuse an embedding host's
 /// provider or initialize once before Rustls builds a server configuration.
-pub fn ensure_provider() -> std::io::Result<()> {
-    static READY: LazyLock<Result<(), &'static str>> = LazyLock::new(|| {
-        if CryptoProvider::get_default().is_some() {
-            Ok(())
-        } else {
-            install_provider()
-        }
-    });
-    (*READY).map_err(std::io::Error::other)
+pub fn ensure_provider() -> std::io::Result<Arc<CryptoProvider>> {
+    if CryptoProvider::get_default().is_none() {
+        // A concurrent initializer can win. Always use the installed provider.
+        let _ = install_provider();
+    }
+    CryptoProvider::get_default()
+        .cloned()
+        .ok_or_else(|| std::io::Error::other("Rustls provider unavailable"))
 }
 
 #[cfg(test)]
@@ -28,8 +27,8 @@ mod tests {
 
     #[test]
     fn embedded_initialization_is_repeatable_but_late_service_selection_fails() {
-        ensure_provider().unwrap();
-        ensure_provider().unwrap();
+        let provider = ensure_provider().unwrap();
+        assert!(Arc::ptr_eq(&provider, &ensure_provider().unwrap()));
         assert!(install_provider().is_err());
     }
 

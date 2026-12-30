@@ -44,7 +44,7 @@ async fn custom_url_preserves_redirect_support() {
 
 #[tokio::test]
 async fn direct_tls_probe_trusts_only_the_configured_chain() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    citadel_tls::ensure_provider().unwrap();
     let directory =
         std::env::temp_dir().join(format!("citadel-health-tls-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir(&directory).unwrap();

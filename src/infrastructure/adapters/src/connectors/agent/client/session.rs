@@ -435,7 +435,11 @@ fn bound_tls(
                 .map_err(|_| invalid())?;
         }
     }
-    let mut tls = rustls::ClientConfig::builder()
+    let provider =
+        citadel_tls::ensure_provider().map_err(|_| "Direct Agent TLS provider unavailable")?;
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "Invalid Direct Agent TLS provider")?
         .with_root_certificates(roots)
         .with_no_client_auth();
     tls.alpn_protocols = vec![b"h2".to_vec()];
