@@ -41,7 +41,7 @@ citadel-docker-api = { path = "../docker-api" }
 citadel-contracts = { path = "../contracts" }
 citadel-processes = { path = "../processes" }
 citadel-runtime = { path = "../runtime" }
-zbus = { version = "=5.13.2", default-features = false, features = ["tokio"] }
+zbus = { version = "=5.19.2", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true

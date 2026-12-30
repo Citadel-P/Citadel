@@ -137,12 +137,17 @@ fn configs() -> (Arc<ClientConfig>, Arc<ServerConfig>) {
     let key = PrivateKeyDer::from_pem_file(fixture.0.join("key.pem")).unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(cert.clone()).unwrap();
-    let mut client = ClientConfig::builder()
+    let provider = citadel_tls::ensure_provider().unwrap();
+    let mut client = ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
     client.resumption = rustls::client::Resumption::disabled();
     client.alpn_protocols = vec![b"h2".to_vec()];
-    let mut server = ServerConfig::builder()
+    let mut server = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
         .unwrap();

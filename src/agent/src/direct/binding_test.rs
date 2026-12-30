@@ -253,9 +253,12 @@ async fn exercise() {
     roots
         .add(CertificateDer::from_pem_file(&pem).unwrap())
         .unwrap();
-    let mut client = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut client =
+        rustls::ClientConfig::builder_with_provider(citadel_tls::ensure_provider().unwrap())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     client.alpn_protocols = vec![b"h2".to_vec()];
     client.resumption = rustls::client::Resumption::disabled();
     let client = Arc::new(client);

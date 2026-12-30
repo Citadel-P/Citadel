@@ -130,7 +130,7 @@ impl Peer {
 
 fn certificate() -> (Vec<u8>, rustls::ServerConfig) {
     use rustls::pki_types::PrivateKeyDer;
-    citadel_tls::ensure_provider().unwrap();
+    let provider = citadel_tls::ensure_provider().unwrap();
     let dir = tempfile::tempdir().unwrap();
     assert!(
         std::process::Command::new("openssl")
@@ -163,7 +163,9 @@ fn certificate() -> (Vec<u8>, rustls::ServerConfig) {
     );
     let cert = std::fs::read(dir.path().join("cert.pem")).unwrap();
     let key = PrivateKeyDer::from_pem_file(dir.path().join("key.pem")).unwrap();
-    let mut tls = rustls::ServerConfig::builder()
+    let mut tls = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![CertificateDer::from_pem_slice(&cert).unwrap()], key)
         .unwrap();
