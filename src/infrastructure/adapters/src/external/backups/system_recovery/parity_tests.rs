@@ -222,6 +222,19 @@ async fn postgres_tls_verifies_server_and_client_for_core_and_tools() {
     let pool = connect_pool(url.as_str(), 2, Duration::from_secs(5))
         .await
         .unwrap();
+    // pg_stat_ssl reports the TLS version, but not the negotiated group.
+    // A fresh direct connection to a single-group fixture proves interoperability.
+    if let Ok(group) = std::env::var("CITADEL_TEST_POSTGRES_TLS_GROUP") {
+        assert!(matches!(group.as_str(), "X25519MLKEM768" | "X25519"));
+        let (groups, version): (String, String) = sqlx::query_as(
+            "SELECT current_setting('ssl_groups'), version FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(groups, group);
+        assert_eq!(version, "TLSv1.3");
+    }
     let mut lease = CoreJobLease::acquire(url.as_str()).await.unwrap();
     lease.verify().await.unwrap();
     let _listener = PostgresNotifications::connect(&pool, "citadel_tls_test")

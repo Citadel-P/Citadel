@@ -136,6 +136,15 @@ SANs. Only `verify-ca` should accept that mismatch. The TLS fixtures run with
 SQLX_OFFLINE=true cargo test --locked -p citadel-adapters --lib postgres_tls_verifies -- --ignored --test-threads=1
 ```
 
+To test SQLx key exchange, run the same mTLS test directly against two fresh
+PG19 fixtures without a pooler or proxy. Require `ssl_min_protocol_version=TLSv1.3`
+and configure a single `ssl_groups` value on each server. Set
+`CITADEL_TEST_POSTGRES_TLS_GROUP` for the test process to the same value,
+first `X25519MLKEM768` and then `X25519`. Use a hybrid-capable TLS library
+for the server and PG19 tools. The test checks the server restriction and
+the connected session's protocol because `pg_stat_ssl` omits the group.
+Leave the variable unset for general mTLS testing.
+
 For the compatibility check, use a second disposable fixture with the same
 TLS requirements and an additional password-authenticated `hostnossl` rule.
 The test clears the URL query to exercise Core's previous plaintext default,
