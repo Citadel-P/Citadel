@@ -30,7 +30,12 @@ export function hasQueryTagFilter(queryKey: readonly unknown[]) {
 export async function reconcileEventPages(
   client: QueryClient,
   resource:
-    'listAlertEvents' | 'listRecentActivities' | 'listDashboardSources' | 'getDashboardFleet' | 'getUpcomingSchedules',
+    | 'listAlertEvents'
+    | 'listOperations'
+    | 'listRecentActivities'
+    | 'listDashboardSources'
+    | 'getDashboardFleet'
+    | 'getUpcomingSchedules',
   matches = hasQueryTagFilter,
 ) {
   // Mark cached scopes stale without reading pages that have no observers.

@@ -37,6 +37,8 @@ import {
   LayoutDashboard,
 } from 'lucide-react';
 
+export { ClipboardClock as HistoryIcon, ListVideo as OperationsIcon } from 'lucide-react';
+
 // Marks from infisical.com/images/v2/infisical-logo.svg, doppler.com/brand
 // and @hashicorp/flight-icons 5.3.0 (vault-24). Keep Doppler's gradient IDs isolated.
 function DopplerMarkIcon({ className }: { className?: string }) {

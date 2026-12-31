@@ -222,64 +222,211 @@ pub(super) async fn pull(
             &headers,
         ));
     };
+    let operation = Uuid::now_v7();
+    let (admitted, ready) = tokio::sync::oneshot::channel();
     let cancel = state.tasks.cancellation();
-    let guard = cancel.clone().drop_guard();
     let (sender, receiver) = tokio::sync::mpsc::channel(16);
     let (completed, completion) = tokio::sync::oneshot::channel();
     task.spawn(async move {
         let _permit = permit;
-        let result=tokio::time::timeout(std::time::Duration::from_secs(600),async {
-            let runtime = state.runtime.image_mutations(input.platform_id, &cancel).await?;
-            citadel_platforms::image_mutations::pull_and_persist(
-                state.image_store.as_ref(), runtime.as_ref(), &input, &image, auth.as_deref().map(String::as_str), &sender, &cancel,
-                |kind, operation, id| publish_runtime_change(&state, input.platform_id, kind, operation, id),
-            ).await
-        }).await;
-        let error = match result {
-            Ok(Ok(observed)) => {
-                // Inventory and invalidation are committed before refreshing metadata.
-                // Give this best-effort check its own deadline: a completed pull must
-                // not become a failure if metadata exhausts the pull's time budget.
-                let refresh = state.image_updates.refresh_after_pull(
-                    principal.actor_id, principal.is_administrator(), input.platform_id,
-                    &observed, input.registry_id, &image, &cancel,
-                );
-                match tokio::time::timeout(std::time::Duration::from_secs(45), refresh).await {
-                    Ok(Ok(())) => {},
-                    Ok(Err(error)) => tracing::warn!(platform_id=%input.platform_id,kind=?error.kind,"Could not refresh image update status after pull"),
-                    Err(_) => tracing::warn!(platform_id=%input.platform_id,"Image update status refresh after pull timed out"),
-                }
-                None
-            },
-            Ok(Err(e)) => Some(match e.kind {
-                RuntimeErrorKind::Remote | RuntimeErrorKind::Authentication => "Image pull failed. Check the image reference and Registry credentials.".into(),
-                RuntimeErrorKind::Unavailable => "Image pull could not complete or be persisted. Refresh inventory before retrying.".into(),
-                _ => e.message,
-            }),
-            Err(_) => Some("Image pull timed out. Refresh inventory before retrying.".into()),
+        // The task owns admission too. Dropping HTTP while the receipt commits
+        // must not leave a durable attempt with no executor.
+        if let Err(error) = state
+            .image_store
+            .begin_pull(
+                operation,
+                principal.actor_id.value(),
+                input.platform_id,
+                &image,
+            )
+            .await
+        {
+            let _ = admitted.send(Err(error));
+            return;
+        }
+        let _ = admitted.send(Ok(()));
+        // Detached or slow readers can lose progress hints. Completion has its own slot.
+        let (progress, pending) = tokio::sync::mpsc::channel(16);
+        let work = execute_pull(
+            &state,
+            &principal,
+            operation,
+            input,
+            (image, auth),
+            progress,
+            cancel,
+        );
+        let (mut logs, drain) = state.operation_logs.writer(format!("pull-{operation}"));
+        let run = async move {
+            logs.push(Some("pull"), "info", "Pulling image…");
+            let (error, registered) = tokio::join!(work, async {
+                forward_progress(pending, sender, Some(&mut logs)).await
+            });
+            if let Some(message) = error.as_ref().and_then(|e| e.error_message.as_deref()) {
+                logs.finish(None, "error", message);
+            } else if registered.is_some() {
+                logs.finish(Some("register"), "success", "Image registered.");
+            }
+            let _ = completed.send(error.or(registered));
         };
-        let terminal = error.map(|message| PullImageStreamItem {
-            error_message: Some(message.clone()),
-            error: Some(ImagePullError {
-                code: Some(500),
-                message: Some(message),
-            }),
-            ..Default::default()
-        });
-        // Completion must not wait for room in a stalled client's progress queue.
-        // The body drains queued progress before delivering this final error.
-        let _ = completed.send(terminal);
+        tokio::join!(run, drain);
     });
-    Ok(progress_response(receiver, completion, guard))
+    if let Err(error) = ready.await.unwrap_or_else(|_| {
+        Err(RuntimeCapabilityError::new(
+            RuntimeErrorKind::Unavailable,
+            "Image pull admission was interrupted. Check inventory before retrying.",
+            false,
+        ))
+    }) {
+        return Ok(runtime_error_response(error, &headers));
+    }
+    Ok(crate::api::progress::tracked(
+        progress_response(receiver, completion),
+        format!("pull-{operation}"),
+    ))
+}
+
+async fn execute_pull(
+    state: &PlatformsHttpState,
+    principal: &ActorPrincipal,
+    operation: Uuid,
+    input: citadel_platforms::image_pull::PullImageInput,
+    (image, auth): citadel_platforms::image_mutations::PreparedImagePull,
+    progress: tokio::sync::mpsc::Sender<PullImageStreamItem>,
+    cancel: CancellationToken,
+) -> Option<PullImageStreamItem> {
+    let _guard = cancel.clone().drop_guard();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(600), async {
+        let runtime = state
+            .runtime
+            .image_mutations(input.platform_id, &cancel)
+            .await?;
+        citadel_platforms::image_mutations::pull_and_persist(
+            operation,
+            state.image_store.as_ref(),
+            runtime.as_ref(),
+            &input,
+            &image,
+            auth.as_deref().map(String::as_str),
+            &progress,
+            &cancel,
+            |kind, operation, id| {
+                publish_runtime_change(state, input.platform_id, kind, operation, id)
+            },
+        )
+        .await
+    })
+    .await;
+    drop(progress);
+    let uncertain = matches!(
+        &result,
+        Err(_)
+            | Ok(Err(RuntimeCapabilityError {
+                kind: RuntimeErrorKind::Cancelled | RuntimeErrorKind::Unavailable,
+                ..
+            }))
+    );
+    let error = match result {
+        Ok(Ok(observed)) => {
+            // Inventory and invalidation are committed before refreshing metadata.
+            // Give this best-effort check its own deadline: a completed pull must
+            // not become a failure if metadata exhausts the pull's time budget.
+            let refresh = state.image_updates.refresh_after_pull(
+                principal.actor_id,
+                principal.is_administrator(),
+                input.platform_id,
+                &observed,
+                input.registry_id,
+                &image,
+                &cancel,
+            );
+            match tokio::time::timeout(std::time::Duration::from_secs(45), refresh).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(platform_id=%input.platform_id,kind=?error.kind,"Could not refresh image update status after pull")
+                }
+                Err(_) => {
+                    tracing::warn!(platform_id=%input.platform_id,"Image update status refresh after pull timed out")
+                }
+            }
+            None
+        }
+        Ok(Err(e)) => Some(match e.kind {
+            RuntimeErrorKind::Remote | RuntimeErrorKind::Authentication => {
+                "Image pull failed. Check the image reference and Registry credentials.".into()
+            }
+            RuntimeErrorKind::Unavailable => {
+                "Image pull could not complete or be persisted. Refresh inventory before retrying."
+                    .into()
+            }
+            _ => e.message,
+        }),
+        Err(_) => Some("Image pull timed out. Refresh inventory before retrying.".into()),
+    };
+    if error.is_some() {
+        if state
+            .image_store
+            .end_failed_pull(operation, uncertain)
+            .await
+            .is_ok()
+        {
+            publish_runtime_change(
+                state,
+                input.platform_id,
+                "platform",
+                "update",
+                &input.platform_id.to_string(),
+            );
+        } else {
+            tracing::warn!(%operation,"Could not record pull failure");
+        }
+    }
+    error.map(|message| PullImageStreamItem {
+        error_message: Some(message.clone()),
+        error: Some(ImagePullError {
+            code: Some(500),
+            message: Some(message),
+        }),
+        ..Default::default()
+    })
+}
+
+async fn forward_progress(
+    mut pending: tokio::sync::mpsc::Receiver<PullImageStreamItem>,
+    sender: tokio::sync::mpsc::Sender<PullImageStreamItem>,
+    mut logs: Option<&mut citadel_activities::operation_logs::Writer>,
+) -> Option<PullImageStreamItem> {
+    let mut registered = None;
+    let mut extracting = false;
+    let mut registering = false;
+    while let Some(item) = pending.recv().await {
+        if let Some(logs) = logs.as_deref_mut() {
+            match item.status.as_deref() {
+                Some("Extracting") if !extracting => {
+                    extracting = true;
+                    logs.push(Some("pull"), "info", "Extracting layers…");
+                }
+                Some("Registering") if !registering => {
+                    registering = true;
+                    logs.push(Some("register"), "info", "Registering image…");
+                }
+                _ => {}
+            }
+        }
+        if item.docker_image_id.is_some() {
+            registered = Some(item);
+        } else {
+            let _ = sender.try_send(item);
+        }
+    }
+    registered
 }
 
 fn progress_response(
     mut receiver: tokio::sync::mpsc::Receiver<PullImageStreamItem>,
     completion: tokio::sync::oneshot::Receiver<Option<PullImageStreamItem>>,
-    guard: tokio_util::sync::DropGuard,
 ) -> axum::response::Response {
     let items = async_stream::stream! {
-        let _guard = guard;
         while let Some(item) = receiver.recv().await {
             yield item;
         }
@@ -891,8 +1038,7 @@ mod image_pull_tests {
         for failed in [false, true] {
             let (sender, receiver) = tokio::sync::mpsc::channel(1);
             let (completed, completion) = tokio::sync::oneshot::channel();
-            let cancel = CancellationToken::new();
-            let response = progress_response(receiver, completion, cancel.clone().drop_guard());
+            let response = progress_response(receiver, completion);
             assert_eq!(response.headers()["x-accel-buffering"], "no");
             let mut stream = response.into_body().into_data_stream();
             let mut body = stream.next().await.unwrap().unwrap().to_vec();
@@ -909,14 +1055,12 @@ mod image_pull_tests {
                 let chunk = stream.next().await.unwrap().unwrap();
                 assert_eq!(chunk.as_ref(), b"\n");
                 assert_eq!(started.elapsed(), std::time::Duration::from_secs(15));
-                assert!(!cancel.is_cancelled());
                 body.extend_from_slice(&chunk);
             }
             drop(sender);
             // Closing the progress queue need not coincide with completion.
             let chunk = stream.next().await.unwrap().unwrap();
             assert_eq!(chunk.as_ref(), b"\n");
-            assert!(!cancel.is_cancelled());
             body.extend_from_slice(&chunk);
             assert!(
                 completed
@@ -939,21 +1083,38 @@ mod image_pull_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn dropping_pull_response_still_cancels_before_or_after_keepalive() {
+    async fn dropping_pull_response_does_not_interrupt_owned_progress_before_or_after_keepalive() {
         for poll in [false, true] {
-            let (_sender, receiver) = tokio::sync::mpsc::channel(1);
+            let (sender, receiver) = tokio::sync::mpsc::channel(1);
             let (_completed, completion) = tokio::sync::oneshot::channel();
-            let cancel = CancellationToken::new();
-            let mut stream = progress_response(receiver, completion, cancel.clone().drop_guard())
+            let mut stream = progress_response(receiver, completion)
                 .into_body()
                 .into_data_stream();
             if poll {
                 assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), b"[");
                 assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), b"\n");
             }
-            assert!(!cancel.is_cancelled());
             drop(stream);
-            assert!(cancel.is_cancelled());
+            let (progress, pending) = tokio::sync::mpsc::channel(1);
+            let send = async move {
+                for _ in 0..32 {
+                    assert!(progress.send(PullImageStreamItem::default()).await.is_ok());
+                }
+                assert!(
+                    progress
+                        .send(PullImageStreamItem {
+                            docker_image_id: Some("registered".into()),
+                            ..Default::default()
+                        })
+                        .await
+                        .is_ok()
+                );
+            };
+            let ((), receipt) = tokio::join!(send, forward_progress(pending, sender, None));
+            assert_eq!(
+                receipt.unwrap().docker_image_id.as_deref(),
+                Some("registered")
+            );
         }
     }
 
@@ -979,13 +1140,9 @@ mod image_pull_tests {
                 .is_ok()
         );
         drop(sender);
-        let cancel = CancellationToken::new();
-        let bytes = axum::body::to_bytes(
-            progress_response(receiver, completion, cancel.drop_guard()).into_body(),
-            4096,
-        )
-        .await
-        .unwrap();
+        let bytes = axum::body::to_bytes(progress_response(receiver, completion).into_body(), 4096)
+            .await
+            .unwrap();
         let items: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(items.as_array().unwrap().len(), 2);
         assert_eq!(items[0]["status"], "Pulling");

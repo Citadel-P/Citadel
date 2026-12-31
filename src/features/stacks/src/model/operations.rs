@@ -14,6 +14,7 @@ pub struct ResolvedStackBuildImageBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackProgressItem {
+    pub stage: Option<&'static str>,
     pub service: Option<String>,
     pub policy_rule: Option<StackPolicyRule>,
     pub event_type: StackApplyEventType,
@@ -56,6 +57,7 @@ impl StackProgressItem {
     #[must_use]
     pub fn system(message: impl Into<String>) -> Self {
         Self {
+            stage: None,
             service: None,
             policy_rule: None,
             event_type: StackApplyEventType::SystemMessage,
@@ -67,8 +69,17 @@ impl StackProgressItem {
     }
 
     #[must_use]
+    pub fn stage(stage: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            stage: Some(stage),
+            ..Self::system(message)
+        }
+    }
+
+    #[must_use]
     pub fn completed(status: StackReleaseStatus, message: impl Into<String>) -> Self {
         Self {
+            stage: None,
             service: None,
             policy_rule: None,
             event_type: StackApplyEventType::CommandCompleted,

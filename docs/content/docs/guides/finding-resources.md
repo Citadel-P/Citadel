@@ -38,9 +38,10 @@ view for its history.
 
 ## Investigate an operation
 
-Find the resource and time in **Activities**, then open the event to inspect its
-details. Use the event's copy-link control when sharing it with a teammate who
-has access. For a failed job, also inspect its run logs; for an alert, follow
+Open **Monitoring → History**. Use **Activities** to find who changed a resource
+and **Operations** to inspect a particular attempt and its logs. You can also
+open **History** on the workload. See [Activities and Operations](/resources#activities-and-operations)
+for examples and visibility rules. For an alert, follow
 [the investigation workflow](/resources/alert-rules#respond-to-an-alert).
 
 Saved configuration, a recorded operation, and current runtime state answer

@@ -110,7 +110,7 @@ pub async fn reconcile(pool: &PgPool) -> Result<Vec<&'static str>, sqlx::Error> 
 // Progress belongs to one scheduled invocation. Cancellation discards it; the next
 // tick discovers authoritative state again. Never remember tuple IDs between SQLs.
 struct RetentionSweep {
-    active: [bool; 5],
+    active: [bool; 7],
     counters: bool,
     builds: bool,
     statistics: Option<super::platforms::statistics::maintenance::RetentionSweep>,
@@ -118,7 +118,7 @@ struct RetentionSweep {
 impl RetentionSweep {
     fn new(days: Option<i32>) -> Self {
         Self {
-            active: [true; 5],
+            active: [true; 7],
             counters: true,
             builds: days.is_some_and(|d| d > 0),
             statistics: None,
@@ -138,6 +138,8 @@ impl RetentionSweep {
             STATS_RETENTION_SQL[1],
             ACTIVITY_RETENTION_SQL,
             SCRIPT_RETENTION_SQL,
+            "WITH expired AS MATERIALIZED (SELECT ctid FROM operationlogs WHERE createdat<now()-interval '30 days' ORDER BY createdat LIMIT 1000 FOR UPDATE SKIP LOCKED) DELETE FROM operationlogs target WHERE target.ctid=ANY(ARRAY(SELECT ctid FROM expired))",
+            "WITH expired AS MATERIALIZED (SELECT ctid FROM operationreceipts WHERE startedat<now()-interval '90 days' ORDER BY startedat LIMIT 1000 FOR UPDATE SKIP LOCKED) DELETE FROM operationreceipts target WHERE target.ctid=ANY(ARRAY(SELECT ctid FROM expired))",
         ]
         .into_iter()
         .enumerate()

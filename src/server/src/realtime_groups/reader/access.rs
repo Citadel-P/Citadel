@@ -76,7 +76,13 @@ impl ApplicationGroupReader {
                 self.activity_kind(p, g, Some(lease)).await?;
                 return Ok(());
             }
-            AlertEvents | Credentials | Registries | ManagedSwarmServices => return Ok(()), // The snapshot's SQL filters by this authenticated actor.
+            OperationHistory | AlertEvents | Credentials | Registries | ManagedSwarmServices => {
+                return Ok(());
+            } // The snapshot's SQL filters by this authenticated actor.
+            Operation(key) | OperationLogs(key) => {
+                self.operation_receipt(p, g, key, Some(lease)).await?;
+                return Ok(());
+            }
             ResourceCopy(id) => {
                 self.copy_eligibility
                     .as_ref()

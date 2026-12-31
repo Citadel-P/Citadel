@@ -139,6 +139,6 @@ Open **Configuration → Dashboards**. Use the row’s **Delete** action and ent
 
 ## See who changed a dashboard
 
-In **Activities**, filter by **Dashboard**. Open an edit event to compare configurations, or a creation or deletion event to see the saved configuration at that point. Snapshots omit descriptions, note text, and note links. Events without a snapshot show a summary.
+In **History → Activities**, filter by **Dashboard**. Open an edit event to compare configurations, or a creation or deletion event to see the saved configuration at that point. Snapshots omit descriptions, note text, and note links. Events without a snapshot show a summary.
 
 Private dashboard history is visible only to its owner. Shared dashboard history follows the board’s current audience. After deletion, only administrators can see a shared board’s history. To find a change to the instance home, filter by **Instance**.

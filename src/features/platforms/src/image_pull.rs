@@ -94,7 +94,7 @@ pub trait ImagePullPort: Send + Sync {
 }
 
 /// Forward bounded progress and confirm the requested image exists before persistence.
-/// The caller owns admission, deadlines, credentials, and response-body cancellation.
+/// The caller owns admission, deadlines, credentials, progress draining and task cancellation.
 pub async fn pull_and_observe(
     runtime: &(impl ImagePullPort + ImageInventoryPort + ?Sized),
     image: &str,

@@ -860,6 +860,7 @@ pub(crate) async fn run_stack_commands(
         .map_err(runtime_io)?
     {
         let item = StackProgressItem {
+            stage: None,
             service: None,
             policy_rule: None,
             event_type: StackApplyEventType::StdErr,
@@ -944,6 +945,7 @@ async fn report_assessment(
             .and_then(|(service, rule)| rule.message(service));
         let (service, policy_rule) = finding.unzip();
         let item = StackProgressItem {
+            stage: None,
             service,
             policy_rule,
             event_type: StackApplyEventType::PolicyFinding,
@@ -1097,6 +1099,7 @@ async fn collect_process(
     let mut messages = stdout;
     append_messages_bounded(&mut messages, stderr);
     let completed = StackProgressItem {
+        stage: None,
         service: None,
         policy_rule: None,
         event_type: StackApplyEventType::CommandCompleted,
@@ -1190,6 +1193,7 @@ pub(crate) async fn emit_process_line(
         *diagnostic = Some(reason);
     }
     let item = StackProgressItem {
+        stage: None,
         service: None,
         policy_rule: None,
         event_type,

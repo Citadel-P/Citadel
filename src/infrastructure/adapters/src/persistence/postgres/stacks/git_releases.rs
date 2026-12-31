@@ -83,6 +83,18 @@ async fn advance_git_release(
         .await
         .map_err(storage)?;
     sqlx::query(
+        "UPDATE operationreceipts SET releaseid=$4
+        WHERE targetid=$1 AND claimversion=$2 AND actorid=$3
+        AND kind IN ('Stack','Rollback') AND finishedat IS NULL",
+    )
+    .bind(claim.stack_id)
+    .bind(claim.row_version)
+    .bind(claim.actor_id)
+    .bind(next)
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
+    sqlx::query(
         "UPDATE stackswarmnamespacereservations SET applyingreleaseid=$3
          WHERE stackid=$1 AND applyingreleaseid=$2",
     )

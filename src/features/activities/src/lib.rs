@@ -15,13 +15,15 @@ pub use model::{
 };
 
 mod error;
+pub mod operation_logs;
 mod read_models;
 mod repository;
 mod service;
 pub use error::ActivityError;
 pub use read_models::{
     ActivityAccess, ActivityFilter, ActivityRecord, ActivitySummary, DEFAULT_ACTIVITY_PAGE_SIZE,
-    MAXIMUM_ACTIVITY_PAGE_SIZE, PagedActivityRecords, RecentActivity, ValidatedActivityFilter,
+    MAXIMUM_ACTIVITY_PAGE_SIZE, OperationFilter, OperationPage, OperationReceipt, OperationRecord,
+    PagedActivityRecords, RecentActivity, ValidatedActivityFilter,
 };
 pub use repository::{ActivityQueryStore, WebhookActivitySink};
 pub use service::ActivityService;

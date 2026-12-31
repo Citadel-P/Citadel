@@ -87,6 +87,7 @@ it('groups run and result details and opens metadata from the colored play contr
   button.focus();
   await user.keyboard('{Enter}');
   const sheet = await screen.findByRole('dialog');
+  expect(sheet).toHaveClass('top-0');
   expect(within(sheet).getByRole('heading', { name: 'Prune images logs' })).toBeVisible();
   expect(await within(sheet).findByText('admin')).toBeVisible();
   for (const label of ['Triggered by', 'Queued', 'Duration']) {

@@ -92,7 +92,7 @@ pub(super) async fn insert_snapshot_activity(
     services: &[String],
     status: ActivityStatus,
     info: impl FnOnce(StackActivitySnapshot) -> ActivityEventInfo,
-) -> Result<(), StackError> {
+) -> Result<Uuid, StackError> {
     let id = snapshot.id;
     let name = snapshot.name.clone();
     let files = match spec {
@@ -149,7 +149,7 @@ pub(super) async fn insert_snapshot_activity(
     if let Some(files) = files {
         save_activity_files(tx, key, actor, id, event, files).await?;
     }
-    Ok(())
+    Ok(event)
 }
 
 async fn save_activity_files(

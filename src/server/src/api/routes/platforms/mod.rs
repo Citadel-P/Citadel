@@ -105,6 +105,7 @@ pub struct PlatformsHttpState {
     pub runtime: Arc<dyn citadel_platforms::runtime_provider::PlatformRuntimeProvider>,
     pub tasks: citadel_runtime::DynamicTasks,
     pub volume_content: Arc<dyn citadel_platforms::volume_content::VolumeContentPort>,
+    pub operation_logs: citadel_activities::operation_logs::OperationLogs,
     pub volume_activity: Arc<dyn citadel_activities::VolumeDownloadActivitySink>,
     pub volume_coverage: Arc<dyn citadel_backups::runs::read_models::VolumeCoverageReader>,
     pub registry_browser: Arc<dyn citadel_registries::registry_images::RegistryBrowsePort>,

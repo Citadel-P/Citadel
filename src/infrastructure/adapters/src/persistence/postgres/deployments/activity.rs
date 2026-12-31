@@ -50,7 +50,13 @@ pub(super) async fn insert_apply_activity(
     .map_err(|error| DeploymentError::Storage(format!("invalid Deployment activity: {error}")))?;
     insert_activity(tx, &activity)
         .await
-        .map_err(|error| DeploymentError::Storage(error.to_string()))
+        .map_err(|error| DeploymentError::Storage(error.to_string()))?;
+    // Pre-upgrade claims may have no receipt.
+    sqlx::query("UPDATE operationreceipts SET status=$2,activityid=$3,finishedat=clock_timestamp() WHERE id=$1")
+        .bind(format!("deployment-{}-{}",claim.id,claim.row_version))
+        .bind(match status {ActivityStatus::Failure=>"Failed",ActivityStatus::Warning=>"Warning",_=>"Succeeded"})
+        .bind(activity.id()).execute(&mut **tx).await.map_err(storage)?;
+    Ok(())
 }
 
 pub(super) fn apply_result(

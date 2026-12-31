@@ -134,6 +134,7 @@ pub fn secure_router_with_grpc(
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(origins))
             .allow_credentials(true)
+            .expose_headers([HeaderName::from_static("x-citadel-operation-id")])
             .allow_methods([
                 Method::GET,
                 Method::POST,

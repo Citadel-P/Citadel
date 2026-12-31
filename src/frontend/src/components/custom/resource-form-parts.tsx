@@ -1,6 +1,8 @@
 import type { ComponentProps, ComponentType } from 'react';
 import { Activity, SlidersHorizontal } from 'lucide-react';
-import { ActivitiesTab } from '@/features/activities';
+import { HistoryIcon } from '@/lib/icons';
+import { ActivityResourceType } from '@/api/generated/api.types';
+import { ActivitiesTab, HistoryTabs } from '@/features/activities';
 import { ResourceHeaderTagsEditor } from '@/features/tags/components';
 import { hasCapability } from '@/lib/resource-capabilities';
 import type { ButtonActionComponent, ResourceTabElement } from '@/pages/types';
@@ -24,6 +26,19 @@ export function configTab<T>(Form: ComponentType<EditProps<T>>): ResourceTabElem
         disabled={!hasCapability(resource, 'canWrite')}
         metadataChanged={metadataChanged}
       />
+    ),
+  };
+}
+
+export function historyTab(
+  resourceType: 'Stack' | 'Deployment' | 'SwarmService' | 'Platform' | 'Script',
+): ResourceTabElement<{ id: string }> {
+  return {
+    label: 'History',
+    Icon: HistoryIcon,
+    alternateHashes: resourceType === 'Platform' ? ['activity'] : ['activities'],
+    Content: ({ resource }) => (
+      <HistoryTabs scope={{ resourceType: ActivityResourceType[resourceType], resourceId: resource.id }} />
     ),
   };
 }

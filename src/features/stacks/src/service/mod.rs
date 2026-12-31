@@ -101,6 +101,7 @@ pub struct StackService {
     pub(crate) shutdown: CancellationToken,
     pub(crate) entitlements: Option<Arc<dyn crate::StackEntitlements>>,
     timeout: Duration,
+    operation_logs: Option<citadel_activities::operation_logs::OperationLogs>,
     alerts: Option<Arc<dyn AlertEventSink>>,
 }
 impl StackService {
@@ -128,6 +129,7 @@ impl StackService {
             source_reviews: Arc::new(Semaphore::new(4)),
             shutdown,
             timeout: Duration::from_secs(15 * 60),
+            operation_logs: None,
             alerts: None,
             entitlements: None,
         }
@@ -160,6 +162,15 @@ impl StackService {
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    #[must_use]
+    pub fn with_operation_logs(
+        mut self,
+        logs: citadel_activities::operation_logs::OperationLogs,
+    ) -> Self {
+        self.operation_logs = Some(logs);
         self
     }
 

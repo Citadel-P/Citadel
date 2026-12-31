@@ -256,7 +256,7 @@ impl DeploymentService {
                         return Ok(());
                     }
                     let applied = async {
-                        let mut output = self
+                        let (_, mut output) = self
                             .apply_versioned(
                                 actor,
                                 true,

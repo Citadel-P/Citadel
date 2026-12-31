@@ -421,6 +421,29 @@ impl ApplicationGroupReader {
         Ok(snapshot)
     }
 
+    pub(super) async fn operation_receipt(
+        &self,
+        principal: &ActorPrincipal,
+        group: &Group,
+        key: &str,
+        lease: Option<&crate::realtime::AuthorizationLease>,
+    ) -> Result<crate::api::resources::activities::views::OperationReceiptView, RealtimeReadError>
+    {
+        let access = crate::api::resources::activities::authorized::activity_access(principal);
+        let receipt =
+            self.activities
+                .operation(&access, key)
+                .await
+                .map_err(|error| match error {
+                    citadel_activities::ActivityError::NotFound => RealtimeReadError::Authorization,
+                    error => failure(error),
+                })?;
+        if let Some(lease) = lease {
+            lease.set_scope(&group.name, receipt.target_id);
+        }
+        Ok(receipt.into())
+    }
+
     async fn read_group_data(
         &self,
         p: &ActorPrincipal,
@@ -637,6 +660,33 @@ impl ApplicationGroupReader {
             | Topic::BuildRun(..) => Build,
             Topic::BuildAgentPool(..) | Topic::BuildAgentPools => BuildAgentPool,
             Topic::ContainerInfo(..) => Platform, // resolved through its actual owner below
+            Topic::OperationHistory => {
+                // All row data, including counts, comes from the authorized page read.
+                return event("OperationHistoryChanged", Value::Null);
+            }
+            Topic::OperationLogs(key) => {
+                let access = crate::api::resources::activities::authorized::activity_access(p);
+                let entries = self
+                    .activities
+                    .operation_logs(&access, key, None, false)
+                    .await
+                    .map_err(|error| match error {
+                        citadel_activities::ActivityError::NotFound => {
+                            RealtimeReadError::Authorization
+                        }
+                        error => failure(error),
+                    })?;
+                return event(
+                    "OperationLogsUpdated",
+                    crate::api::resources::activities::views::OperationLogPage::new(key, entries),
+                );
+            }
+            Topic::Operation(key) => {
+                return event(
+                    "OperationReceiptUpdated",
+                    self.operation_receipt(p, g, key, lease).await?,
+                );
+            }
             Topic::ResourceCopy(id) => {
                 let copies = self
                     .copy_eligibility

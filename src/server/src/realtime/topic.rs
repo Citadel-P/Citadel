@@ -20,6 +20,7 @@ pub enum Topic {
     BuildProjects,
     BuildAgentPools,
     AlertEvents,
+    OperationHistory,
     Containers(Uuid),
     Images(Uuid),
     DockerDaemon(Uuid),
@@ -42,6 +43,8 @@ pub enum Topic {
     BackupRestoreRuns(Uuid),
     BackupRestoreRun(Uuid),
     ResourceCopy(Uuid),
+    Operation(String),
+    OperationLogs(String),
     BuildProject(Uuid),
     BuildAgentPool(Uuid),
     BuildRuns(Uuid),
@@ -92,6 +95,7 @@ impl Topic {
             ["backup-policies"] => Self::BackupPolicies,
             ["build-projects"] => Self::BuildProjects,
             ["build-agent-pools"] => Self::BuildAgentPools,
+            ["operation-history"] => Self::OperationHistory,
             ["alert-events"] => Self::AlertEvents,
             ["containers", id] => Self::Containers(non_nil(id)?),
             ["container-processes", id] => Self::ContainerProcesses(non_nil(id)?),
@@ -115,6 +119,8 @@ impl Topic {
             ["backup-runs", id] => Self::BackupRuns(non_nil(id)?),
             ["backup-run", id] => Self::BackupRun(non_nil(id)?),
             ["backup-restore-runs", id] => Self::BackupRestoreRuns(non_nil(id)?),
+            ["operation-logs", id] if valid_operation(id) => Self::OperationLogs((*id).into()),
+            ["operation", id] if valid_operation(id) => Self::Operation((*id).into()),
             ["resource-copy", id] => Self::ResourceCopy(non_nil(id)?),
             ["backup-restore-run", id] => Self::BackupRestoreRun(non_nil(id)?),
             ["build-project", id] => Self::BuildProject(non_nil(id)?),
@@ -169,6 +175,7 @@ impl Topic {
             Self::BackupPolicies => "backup-policies",
             Self::BuildProjects => "build-projects",
             Self::BuildAgentPools => "build-agent-pools",
+            Self::OperationHistory => "operation-history",
             Self::AlertEvents => "alert-events",
             Self::Containers(_) => "containers",
             Self::Images(_) => "images",
@@ -190,6 +197,8 @@ impl Topic {
             Self::BackupRuns(_) => "backup-runs",
             Self::BackupRun(_) => "backup-run",
             Self::BackupRestoreRuns(_) => "backup-restore-runs",
+            Self::OperationLogs(_) => "operation-logs",
+            Self::Operation(_) => "operation",
             Self::ResourceCopy(_) => "resource-copy",
             Self::BackupRestoreRun(_) => "backup-restore-run",
             Self::BuildProject(_) => "build-project",
@@ -243,7 +252,9 @@ impl Topic {
     }
     pub fn reference(&self) -> Option<&str> {
         match self {
-            Self::ContainerInfo(reference)
+            Self::OperationLogs(reference)
+            | Self::Operation(reference)
+            | Self::ContainerInfo(reference)
             | Self::ContainerLog(reference)
             | Self::ContainerExec { reference, .. } => Some(reference),
             Self::SwarmTaskExec { task, .. } => Some(task),
@@ -275,6 +286,20 @@ impl fmt::Display for Topic {
         }
     }
 }
+fn valid_operation(key: &str) -> bool {
+    if let Some(id) = key.strip_prefix("pull-") {
+        return non_nil(id).is_some();
+    }
+    let Some(("stack" | "deployment", claim)) = key.split_once('-') else {
+        return false;
+    };
+    claim.rsplit_once('-').is_some_and(|(id, version)| {
+        non_nil(id).is_some()
+            && version.bytes().all(|b| b.is_ascii_digit())
+            && version.parse::<i64>().is_ok()
+    })
+}
+
 fn non_nil(value: &str) -> Option<Uuid> {
     Uuid::parse_str(value).ok().filter(|id| !id.is_nil())
 }
@@ -343,6 +368,10 @@ mod tests {
             assert!(Topic::parse(&format!("{key}:{}", Uuid::nil())).is_none());
         }
         for name in [
+            format!("operation-logs:stack-{id}-42"),
+            format!("operation:pull-{id}"),
+            format!("operation:deployment-{id}-42"),
+            format!("operation:stack-{id}-3"),
             format!("container-info:{id}"),
             "container-info:arbitrary-ref".into(),
             "container-log:ABCDEF012345".into(),
@@ -361,6 +390,9 @@ mod tests {
         assert!(matches!(group.topic(), Topic::Containers(_)));
         for bad in [
             " containers:abc",
+            "operation:stack-bad-42",
+            "operation:pull-00000000-0000-0000-0000-000000000000",
+            "operation:deployment-019D0000000170008001000000000024-x",
             "platforms:extra",
             "container-log:abc",
             "container-exec:ABCDEF012345:has space",

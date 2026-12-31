@@ -214,19 +214,19 @@ describe('SwarmServiceFormComponents', () => {
     expect(screen.getByText('Service ownership conflict')).toBeVisible();
     expect(screen.queryByText(/service is currently healthy/)).not.toBeInTheDocument();
     expect(screen.queryByText('Update completed')).not.toBeInTheDocument();
-    expect(screen.getByText(/review Activities before retrying/)).toBeVisible();
+    expect(screen.getByText(/review History before retrying/)).toBeVisible();
     expect(screen.queryByText('Changes not applied')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Apply' })).not.toHaveClass('motion-safe:animate-pending-action');
   });
 
-  it('points to Activities when Docker rejected creation without a diagnostic', () => {
+  it('points to History when Docker rejected creation without a diagnostic', () => {
     const resource = managedService({
       dockerServiceId: null,
       health: SwarmServiceHealth.Failed,
       currentOperation: { state: SwarmServiceOperationState.Rejected } as ManagedSwarmServiceView['currentOperation'],
     });
     renderCitadel(serviceHeader(resource));
-    expect(screen.getByText(/Review the last operation in Activities/)).toBeVisible();
+    expect(screen.getByText(/Review the last operation in History/)).toBeVisible();
     expect(screen.queryByText(/Check the Runtime tasks/)).not.toBeInTheDocument();
   });
 

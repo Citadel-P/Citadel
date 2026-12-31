@@ -52,7 +52,7 @@ New Platforms start with **Disabled**. Existing Platforms keep their saved mode.
 
 To roll out enforcement, use **Evaluate** during normal workload operations. Review **Policy findings**, open the affected workloads, and correct their settings. The page shows both operation findings and observations from periodic runtime checks. Changing the policy queues a new check. Opening the tab reads the saved results. Switch to **Enforced** when you are ready to block future violations. Saving the policy leaves running workloads in place. If a Swarm Service operation is being prepared or submitted, wait for Docker to acknowledge it before saving a policy or override change.
 
-To see what changed, open **Platform Protections Changed** in the Platform’s **Activity** tab and compare the policy before and after the edit.
+To see what changed, open **Platform Protections Changed** in the Platform’s **History → Activities** view and compare the policy before and after the edit.
 
 ## Check deployed workloads
 
@@ -98,7 +98,7 @@ Deployment, Stack, and Swarm Service pages show the protections that apply to th
 
 To restart an externally managed Swarm Service through Citadel, adopt it first or import its Docker Stack. The managed operation evaluates the live Platform policy and the initiating user’s storage permissions.
 
-If a protection blocks a Deployment or Stack command, or a Swarm Service apply, scale, or task restart, open the workload’s **Activities** tab. The failed entry shows the requested command, who requested it, and the reason as an error. In a bulk request, the entry belongs to the workload that triggered the rejection.
+If a protection blocks a Deployment or Stack command, or a Swarm Service apply, scale, or task restart, open the workload’s **History → Activities** view. The failed entry shows the requested command, who requested it, and the reason as an error. In a bulk request, the entry belongs to the workload that triggered the rejection.
 
 Some operations also require permission to use the underlying host resource:
 
@@ -121,7 +121,7 @@ When **Isolate host namespaces** is enforced, Citadel requests a private cgroup 
 
 Open **Platform → Security → Policy findings** and expand a workload to see what Citadel found. A finding can identify a policy violation or explain what Docker could not verify. Each workload lists up to 64 distinct messages. For example, two replicas of the same service that report the same problem produce one entry here.
 
-**Latest check** gives the time associated with the saved result. An individual finding can be older when the most recent operation checked a different Stack service. A policy revision label identifies older evidence. Checking one Stack service preserves findings for its siblings. A workload can have findings and still lack a complete check under the current policy. A later clean check can clear the finding. The workload’s **Activities** tab keeps the original operation details.
+**Latest check** gives the time associated with the saved result. An individual finding can be older when the most recent operation checked a different Stack service. A policy revision label identifies older evidence. Checking one Stack service preserves findings for its siblings. A workload can have findings and still lack a complete check under the current policy. A later clean check can clear the finding. The workload’s **History → Activities** view keeps the original operation details.
 
 ## Resource limits
 

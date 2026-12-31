@@ -54,7 +54,7 @@ export const ResourceTabs = <T extends RequiredFormFields>({
     const hash = (location.hash || window.location.hash).replace(/^#/, '');
     if (!hash) return undefined;
 
-    return enabledTabs.find((tab) => getTabHash(tab.label) === hash);
+    return enabledTabs.find((tab) => getTabHash(tab.label) === hash || tab.alternateHashes?.includes(hash));
   }, [location.hash, enabledTabs]);
   const storedTab = enabledTabs.find((tab) => tab.label === activeTab && !tab.route?.matches);
   const effectiveTab = routeTab ?? hashTab ?? storedTab ?? enabledTabs[0];

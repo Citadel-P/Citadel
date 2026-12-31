@@ -9,6 +9,15 @@ body:has(.selection-toolbar:not([data-toast-fits])) .citadel-toaster[data-sonner
   --mobile-offset-bottom: var(--selection-bar-clearance) !important;
 }
 
+body:has(.selection-toolbar) {
+  --operation-tray-bottom: var(--selection-bar-clearance);
+}
+
+body:has([data-slot='operation-tray']) .citadel-toaster[data-sonner-toaster][data-y-position='bottom'] {
+  --offset-bottom: calc(var(--operation-tray-bottom, 1rem) + var(--operation-tray-height, 0px) + 0.75rem) !important;
+  --mobile-offset-bottom: var(--offset-bottom) !important;
+}
+
 .citadel-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
   align-items: flex-start;
   gap: 10px;

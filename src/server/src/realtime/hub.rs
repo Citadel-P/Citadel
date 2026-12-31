@@ -590,6 +590,18 @@ impl RealtimeHub {
         self.publish(None, resource_type, resource_id, event_kind, json!({}))
     }
 
+    pub fn publish_operation_logs(&self, id: &str) {
+        if self.inner.sender.receiver_count() > 0 {
+            self.publish(
+                None,
+                "OperationLog",
+                Uuid::nil(),
+                "appended",
+                json!({"operationId":id}),
+            );
+        }
+    }
+
     pub fn publish_build_log(&self, run_id: Uuid, entry: citadel_builds::BuildLogEntry) -> u64 {
         if self.inner.sender.receiver_count() == 0 {
             return self.current_revision();

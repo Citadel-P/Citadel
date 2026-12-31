@@ -218,7 +218,7 @@ function ScriptRunLogsSheet({
       <SheetContent
         onOpenAutoFocus={(event) => event.preventDefault()}
         side="top"
-        className="mx-auto w-300 max-w-[100vw] max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-b-md">
+        className="mx-auto w-300 max-w-[100vw] max-h-[90dvh] overflow-y-auto rounded-b-md">
         <div className="p-2 min-w-0">
           <SheetHeader className="pr-10">
             <SheetTitle>{run ? `${run.scriptName} logs` : 'Run logs'}</SheetTitle>

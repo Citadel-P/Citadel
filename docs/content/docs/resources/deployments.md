@@ -459,8 +459,9 @@ Citadel prepares the image, resolves configuration, applies the container change
 and saves the result. Policy warnings remain visible throughout the operation.
 When the operation finishes, the result appears above the stages.
 **Technical logs** opens automatically on failure when details are available.
-If you have closed the sheet, open the Deployment's **Activities** tab
-or the main **Activities** page and select the failed **Deployment Applied** event.
+If you closed the sheet, select the attempt in [Operations](/resources#follow-an-operation).
+Open **History → Operations** on the Deployment to inspect the failed attempt.
+In **History → Activities**, select the failed **Deployment Applied** event.
 The event details show the recorded configuration and failure message.
 
 An image pull can take several minutes without a new progress message. Citadel

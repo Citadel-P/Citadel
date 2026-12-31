@@ -661,9 +661,9 @@ async fn enqueue(
             )?
         }
     };
-    let mut receiver = match state
+    let (run_id, mut receiver) = match state
         .scripts
-        .run(
+        .run_tracked(
             principal.actor_id,
             id,
             trigger,
@@ -718,7 +718,7 @@ async fn enqueue(
         axum::http::header::CONTENT_TYPE,
         axum::http::HeaderValue::from_static("application/json; charset=utf-8"),
     );
-    Ok(response)
+    Ok(crate::api::progress::tracked(response, run_id.to_string()))
 }
 
 #[utoipa::path(
@@ -777,7 +777,7 @@ async fn list_runs(
         (status = 200, description = "Success", body = ScriptRunView, content_type = "application/json"),
         crate::openapi::errors::ResourceErrors
     ),
-    params(("id" = uuid::Uuid, Path), ("runId" = uuid::Uuid, Path)),
+    params(("id" = uuid::Uuid, Path), ("runId" = uuid::Uuid, Path), ("summary" = Option<bool>, Query, description = "Omit script source and logs.")),
     security(("Bearer" = [])),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(true)), ("x-citadel-setup-exempt" = json!(false)))
 )]
@@ -785,19 +785,18 @@ async fn get_run(
     State(state): State<ScriptHttpState>,
     principal: Option<Extension<ActorPrincipal>>,
     ApiPath((id, run_id)): ApiPath<(Uuid, Uuid)>,
+    ApiQuery(query): ApiQuery<RunQuery>,
     headers: HeaderMap,
 ) -> HttpResult {
     let principal = actor(principal, &headers)?;
     authorize(&state, &principal, id, PermissionLevel::Read, &headers).await?;
-    let run = api_result(
-        state
-            .scripts
-            .store()
-            .get_run(id, run_id)
-            .await
-            .map_err(map_error),
-        &headers,
-    )?;
+    let store = state.scripts.store();
+    let result = if query.summary {
+        store.get_run_summary(id, run_id).await
+    } else {
+        store.get_run(id, run_id).await
+    };
+    let run = api_result(result.map_err(map_error), &headers)?;
     Ok(no_store(
         Json(api_result(
             ScriptRunView::try_from(run).map_err(ApiError::internal),

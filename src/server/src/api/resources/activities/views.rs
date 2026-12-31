@@ -127,3 +127,137 @@ impl From<citadel_activities::ActivitySummary> for LatestActivityView {
         }
     }
 }
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OperationReceiptView {
+    id: String,
+    kind: String,
+    target_id: Uuid,
+    platform_id: Uuid,
+    name: String,
+    platform_name: Option<String>,
+    status: String,
+    started_at: chrono::DateTime<chrono::Utc>,
+    finished_at: Option<chrono::DateTime<chrono::Utc>>,
+    activity_id: Option<Uuid>,
+    release_id: Option<Uuid>,
+}
+impl From<citadel_activities::OperationReceipt> for OperationReceiptView {
+    fn from(r: citadel_activities::OperationReceipt) -> Self {
+        Self {
+            id: r.id,
+            kind: r.kind,
+            target_id: r.target_id,
+            platform_id: r.platform_id,
+            name: r.name,
+            platform_name: r.platform_name,
+            status: r.status,
+            started_at: r.started_at,
+            finished_at: r.finished_at,
+            activity_id: r.activity_id,
+            release_id: r.release_id,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OperationLogEntryView {
+    sequence: i32,
+    created_at: chrono::DateTime<chrono::Utc>,
+    stage: Option<String>,
+    severity: String,
+    message: String,
+    kind: String,
+    truncated: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OperationLogPage {
+    id: String,
+    has_more: bool,
+    expired: bool,
+    entries: Vec<OperationLogEntryView>,
+}
+
+impl OperationLogPage {
+    pub(crate) fn new(id: &str, page: citadel_activities::operation_logs::Page) -> Self {
+        Self {
+            id: id.into(),
+            has_more: page.has_more,
+            expired: page.expired,
+            entries: page
+                .entries
+                .into_iter()
+                .map(|r| OperationLogEntryView {
+                    sequence: r.sequence,
+                    created_at: r.created_at,
+                    stage: r.stage,
+                    severity: r.severity,
+                    message: r.message,
+                    kind: r.kind,
+                    truncated: r.truncated,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OperationHistoryView {
+    items: Vec<OperationHistoryItem>,
+    total_count: i64,
+}
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OperationHistoryItem {
+    id: String,
+    kind: String,
+    #[schema(value_type = crate::api::resources::vocabulary::ActivityResourceTypeSchema)]
+    resource_type: ActivityResourceType,
+    resource_name: Option<String>,
+    #[schema(value_type = Option<crate::api::resources::vocabulary::ActorTypeSchema>)]
+    actor_type: Option<ActorType>,
+    actor_name: Option<String>,
+    resource_id: Uuid,
+    name: String,
+    platform_name: Option<String>,
+    status: String,
+    trigger: Option<String>,
+    started_at: chrono::DateTime<chrono::Utc>,
+    finished_at: Option<chrono::DateTime<chrono::Utc>>,
+    activity_id: Option<Uuid>,
+}
+impl From<citadel_activities::OperationPage> for OperationHistoryView {
+    fn from(page: citadel_activities::OperationPage) -> Self {
+        Self {
+            total_count: page.total_count,
+            items: page
+                .items
+                .into_iter()
+                .map(|r| OperationHistoryItem {
+                    id: r.id,
+                    kind: r.kind,
+                    resource_type: r.resource_type,
+                    resource_name: r.resource_name,
+                    actor_type: r
+                        .actor_type
+                        .as_deref()
+                        .and_then(ActorType::from_database_str),
+                    actor_name: r.actor_name,
+                    resource_id: r.resource_id,
+                    name: r.name,
+                    platform_name: r.platform_name,
+                    status: r.status,
+                    trigger: r.trigger,
+                    started_at: r.started_at,
+                    finished_at: r.finished_at,
+                    activity_id: r.activity_id,
+                })
+                .collect(),
+        }
+    }
+}

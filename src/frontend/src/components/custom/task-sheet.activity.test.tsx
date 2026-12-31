@@ -3,6 +3,7 @@ import { renderCitadel } from '@/test/render-citadel';
 import { fireEvent, screen } from '@testing-library/react';
 import { TaskSheet } from './task-sheet';
 import { formatDateTime } from '@/lib/date-time';
+import { Operations } from '@/lib/operations';
 
 const mocks = vi.hoisted(() => ({
   savePrivate: vi.fn(),
@@ -42,7 +43,14 @@ vi.mock('@/lib/atoms', () => ({
 vi.mock('@/lib/hooks', () => ({
   useMutate: () => ({ savePrivate: mocks.savePrivate }),
   useRead: (resource: string) => ({
-    data: { data: resource === 'getProfilePreferences' ? mocks.preferences : mocks.activity },
+    data: {
+      data:
+        resource === 'getProfilePreferences'
+          ? mocks.preferences
+          : resource === 'listOperations'
+            ? { items: [{ id: 'stack-run', activityId: mocks.activity.id }] }
+            : mocks.activity,
+    },
     isLoading: false,
   }),
 }));
@@ -951,6 +959,28 @@ describe('Failed stack activity context', () => {
     expect(screen.getByText('Docker: port 8080 is already allocated')).toBeVisible();
     expect(screen.queryByText('Applied configuration')).not.toBeInTheDocument();
   });
+  it('places the linked operation beside the copy action in the activity title row', async () => {
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Stack',
+      eventType: 'StackApplied',
+      status: 'Failure',
+      info: { $type: 'StackApplied', stack: null, result: { message: 'Stack deployment failed.' } },
+    } as ActivityView;
+    const inspect = vi.fn();
+    const { user } = renderCitadel(
+      <Operations.Provider value={{ inspect, start: vi.fn(), track: vi.fn() }}>
+        <TaskSheet type="Activity" />
+      </Operations.Provider>,
+    );
+    const copy = screen.getByRole('button', { name: 'Copy activity link' });
+    const view = screen.getByRole('button', { name: 'View operation' });
+    expect(copy.parentElement).toBe(view.parentElement);
+    expect(view.querySelector('svg')).toBeInTheDocument();
+    await user.click(view);
+    expect(inspect).toHaveBeenCalledWith({ id: 'stack-run', activityId: mocks.activity.id });
+  });
+
   it('does not render a null configuration for an older failure', () => {
     mocks.activity = {
       ...mocks.activity,

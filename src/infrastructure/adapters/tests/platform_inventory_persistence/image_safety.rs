@@ -35,10 +35,46 @@ async fn image_safety_local_dependencies_reviews_authorization_and_tag_moves() {
         repo_tags: vec!["nginx:latest".into()],
         ..Default::default()
     };
+    let operation = Uuid::now_v7();
     store
-        .persist_pull(platform, Some(Uuid::from_u128(0x100)), &image)
+        .begin_pull(operation, actor, platform, "nginx:latest")
         .await
         .unwrap();
+    // A missing attempt must roll back the inventory write too.
+    assert!(
+        store
+            .persist_observed_pull(
+                Some(Uuid::now_v7()),
+                platform,
+                Some(Uuid::from_u128(0x100)),
+                &image
+            )
+            .await
+            .is_err()
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM images WHERE platformid=$1")
+        .bind(platform)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    store
+        .persist_observed_pull(
+            Some(operation),
+            platform,
+            Some(Uuid::from_u128(0x100)),
+            &image,
+        )
+        .await
+        .unwrap();
+    // Losing the transaction acknowledgement cannot downgrade committed success.
+    store.end_failed_pull(operation, true).await.unwrap();
+    let status: String = sqlx::query_scalar("SELECT status FROM operationreceipts WHERE id=$1")
+        .bind(format!("pull-{operation}"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "Succeeded");
     let image_id: Uuid = sqlx::query_scalar("SELECT id FROM images WHERE platformid=$1")
         .bind(platform)
         .fetch_one(&pool)

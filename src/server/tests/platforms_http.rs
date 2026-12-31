@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "support/operation_logs.rs"]
+mod operation_logs;
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -614,6 +616,7 @@ async fn fixture_with_license(cluster: String, team: bool) -> Fixture {
         image_updates: { let runtime = citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter::new(pool.clone(), docker.clone(), None, edge.clone()); Arc::new(citadel_platforms::image_updates::ImageUpdateService::new(Arc::new(runtime.clone()), Arc::new(citadel_adapters::connectors::registries::image_updates::ImageUpdateAdapter {credentials:None, pool:pool.clone(), runtime, cache:Arc::new(Default::default()) }), Arc::new(citadel_adapters::persistence::postgres::platforms::image_updates::PostgresImageUpdateStore(pool.clone())), )) },
         runtime: Arc::new(citadel_adapters::connectors::routing::platforms::runtime::PlatformRuntimeRouter::new(pool.clone(), docker.clone(), None, edge.clone())),
         tasks: citadel_runtime::DynamicTasks::new(tokio_util::sync::CancellationToken::new()),
+        operation_logs: citadel_activities::operation_logs::OperationLogs::new(Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())), |_| {}),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
     volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), Default::default())),
     registry_browser: Arc::new(citadel_adapters::connectors::registries::browser::DefaultRegistryBrowser::default()),

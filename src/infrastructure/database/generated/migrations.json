@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 10,
+  "schemaVersion": 14,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "e2ba15279f32e99c83d1259a77a6a6b14c84128bb40e8066294483fd27ef318c"
+    "sha256": "6caff4f1085beb8acd8cd54341119c120ce733a08dcfab7d609f0ad2d511e276"
   },
   "migrations": [
     {
@@ -82,6 +82,38 @@
       "name": "platform_maintenance",
       "file": "0010_platform_maintenance.sql",
       "sha256": "fe2ca8eb665cd0ec1f00f1c524a343fb0911786a0c7f0cf7e44d1da1a8c6a0b7",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0011",
+      "name": "operation_receipts",
+      "file": "0011_operation_receipts.sql",
+      "sha256": "0c7aae9dbd6330356fdb7285dde5086078ac0254e79bd1b8641b76f3db384b03",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0012",
+      "name": "stack_receipt_claim",
+      "file": "0012_stack_receipt_claim.sql",
+      "sha256": "3a3182c1c77df982dccfbb4965f4f0cba6a87079de8f16d0ce4ccc67f6366a46",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0013",
+      "name": "operation_logs",
+      "file": "0013_operation_logs.sql",
+      "sha256": "445b1971213f56481415c0e9ae23cadf5dd1d5cea5b5bbc33a48852c9d1cc5bb",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0014",
+      "name": "operation_log_metadata",
+      "file": "0014_operation_log_metadata.sql",
+      "sha256": "07b649ba52cea6a42dcf289f0b810e8b9a77930fa37fe0634eac732b49a2d2fa",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

@@ -89,8 +89,9 @@ impl StackService {
         administrator: bool,
         input: ApplyStack,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        self.start_apply(actor, administrator, input.id, None, None)
+        self.start_apply(actor.into(), administrator, input.id, None)
             .await
+            .map(|(_, stream)| stream)
     }
 
     pub async fn rollback(
@@ -99,31 +100,38 @@ impl StackService {
         administrator: bool,
         input: RollbackStack,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+        self.rollback_tracked(actor.into(), administrator, input)
+            .await
+            .map(|(_, stream)| stream)
+    }
+
+    pub async fn rollback_tracked(
+        &self,
+        caller: crate::StackCaller,
+        administrator: bool,
+        input: RollbackStack,
+    ) -> Result<(i64, mpsc::Receiver<StackProgressItem>), StackError> {
         self.start_apply(
-            actor,
+            caller,
             administrator,
             input.stack_id,
             Some(input.release_id),
-            None,
         )
         .await
     }
 
-    pub(crate) async fn start_apply(
+    async fn start_apply(
         &self,
-        actor: impl Into<crate::StackCaller>,
+        caller: crate::StackCaller,
         administrator: bool,
         id: Uuid,
         rollback: Option<Uuid>,
-        webhook_job_id: Option<Uuid>,
-    ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        let caller = actor.into();
+    ) -> Result<(i64, mpsc::Receiver<StackProgressItem>), StackError> {
         self.start_apply_versioned(
             caller.actor(),
             administrator,
             id,
             rollback,
-            webhook_job_id,
             crate::StackApplyOptions {
                 caller: Some(caller),
                 ..Default::default()
@@ -163,26 +171,37 @@ impl StackService {
         id: Uuid,
         options: crate::StackApplyOptions,
     ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
-        self.start_apply_versioned(actor, administrator, id, None, None, options)
+        self.apply_selected_tracked(actor, administrator, id, options)
+            .await
+            .map(|(_, stream)| stream)
+    }
+
+    pub async fn apply_selected_tracked(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        options: crate::StackApplyOptions,
+    ) -> Result<(i64, mpsc::Receiver<StackProgressItem>), StackError> {
+        self.start_apply_versioned(actor, administrator, id, None, options)
             .await
     }
 
-    pub(crate) async fn start_apply_versioned(
+    async fn start_apply_versioned(
         &self,
         actor: ActorId,
         administrator: bool,
         id: Uuid,
         rollback: Option<Uuid>,
-        webhook_job_id: Option<Uuid>,
         options: crate::StackApplyOptions,
-    ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+    ) -> Result<(i64, mpsc::Receiver<StackProgressItem>), StackError> {
         let permit = self.reserve_apply_capacity()?;
         self.start_apply_with_permit(
             actor,
             administrator,
             id,
             rollback,
-            webhook_job_id,
+            None,
             options,
             permit,
             None,
@@ -209,7 +228,7 @@ impl StackService {
         options: crate::StackApplyOptions,
         permit: tokio::sync::OwnedSemaphorePermit,
         applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
-    ) -> Result<mpsc::Receiver<StackProgressItem>, StackError> {
+    ) -> Result<(i64, mpsc::Receiver<StackProgressItem>), StackError> {
         let source_commit = options.source_commit.clone();
         let host_revision = options.host_revision.clone();
         let claim = self
@@ -229,33 +248,55 @@ impl StackService {
         let cancellation = self.shutdown.child_token();
         let timeout = self.timeout;
         let (sender, receiver) = mpsc::channel(32);
+        let logs = self
+            .operation_logs
+            .as_ref()
+            .map(|logs| logs.writer(format!("stack-{id}-{}", claim.row_version)));
         let rejected_claim = claim.clone();
         if !self.tasks.spawn(
             "stack.apply",
             Box::pin(async move {
                 let _permit = permit;
-                execute_apply(
-                    runtime,
-                    source_materializer,
-                    store,
-                    bindings,
-                    sops,
-                    build_images,
-                    notifier,
-                    alerts,
-                    update_scanner,
-                    actor,
-                    administrator,
-                    claim,
-                    webhook_job_id,
-                    source_commit,
-                    host_revision,
-                    cancellation,
-                    timeout,
-                    sender,
-                    applied_commit,
-                )
-                .await
+                let public_error = std::sync::OnceLock::new();
+                let execute = |sender| {
+                    execute_apply(
+                        runtime,
+                        source_materializer,
+                        store,
+                        bindings,
+                        sops,
+                        build_images,
+                        notifier,
+                        alerts,
+                        update_scanner,
+                        actor,
+                        administrator,
+                        claim,
+                        webhook_job_id,
+                        source_commit,
+                        host_revision,
+                        cancellation,
+                        timeout,
+                        sender,
+                        &public_error,
+                        applied_commit,
+                    )
+                };
+                if let Some((logs, drain)) = logs {
+                    let (tx, rx) = mpsc::channel(32);
+                    let (result, (), ()) = tokio::join!(
+                        execute(tx),
+                        drain,
+                        logs.forward(rx, sender, |logs, item| record_progress(
+                            logs,
+                            item,
+                            public_error.get().map(String::as_str)
+                        ))
+                    );
+                    result
+                } else {
+                    execute(sender).await
+                }
             }),
         ) {
             self.store
@@ -264,7 +305,7 @@ impl StackService {
             self.notifier.changed(id, "failed");
             return Err(StackError::Cancelled);
         }
-        Ok(receiver)
+        Ok((rejected_claim.row_version, receiver))
     }
 
     pub async fn reconcile_stale_operations(
@@ -413,6 +454,7 @@ pub(super) async fn execute_apply(
     cancellation: CancellationToken,
     timeout: Duration,
     sender: mpsc::Sender<StackProgressItem>,
+    public_error: &std::sync::OnceLock<String>,
     applied_commit: Option<tokio::sync::oneshot::Sender<String>>,
 ) -> Result<(), StackError> {
     // Preparation can fail before Docker sees a request. Settle the claim
@@ -435,7 +477,8 @@ pub(super) async fn execute_apply(
         Err(StackError::Runtime(message.to_owned()))
     };
     let _ = sender
-        .send(StackProgressItem::system(
+        .send(StackProgressItem::stage(
+            "prepare",
             "Resolving Stack variables and secrets...",
         ))
         .await;
@@ -704,7 +747,8 @@ pub(super) async fn execute_apply(
         return fail_before_runtime(&claim, &error.to_string()).await;
     }
     let _ = sender
-        .send(StackProgressItem::system(
+        .send(StackProgressItem::stage(
+            "apply",
             "Submitting Stack deployment to Docker...",
         ))
         .await;
@@ -760,14 +804,19 @@ pub(super) async fn execute_apply(
                     n => format!("{action} with {n} policy findings."),
                 }
             } else {
-                std::iter::once(apply_failure_message(&result))
+                // Keep the redacted Docker diagnostic in the reserved final
+                // entry even if the original output exceeded the log budget.
+                let diagnostic = apply_failure_message(&result);
+                let _ = public_error.set(diagnostic.clone());
+                std::iter::once(diagnostic)
                     .chain(findings)
                     .collect::<Vec<_>>()
                     .join("\n")
             };
             let persistence = if result.status == StackReleaseStatus::Healthy {
                 // Commit the release even when a progress observer has fallen behind.
-                let _ = sender.try_send(StackProgressItem::system("Saving Stack release..."));
+                let _ =
+                    sender.try_send(StackProgressItem::stage("save", "Saving Stack release..."));
                 let container_ids =
                     applied_container_ids(runtime.as_ref(), &claim, &cancellation).await;
                 let applied_at = chrono::Utc::now();
@@ -807,10 +856,14 @@ pub(super) async fn execute_apply(
                             tokio::time::sleep(Duration::from_millis(100 * (attempt + 1))).await;
                         }
                         Err(error) => {
-                            let _ = sender.send(StackProgressItem::completed(
+                            let mut terminal = StackProgressItem::completed(
                                 StackReleaseStatus::Unknown,
-                                format!("Docker completed the Stack deployment, but saving its result failed. Recovery will check the deployed Stack: {error}"),
-                            )).await;
+                                format!(
+                                    "Docker completed the Stack deployment, but saving its result failed. Recovery will check the deployed Stack: {error}"
+                                ),
+                            );
+                            terminal.stage = Some("save");
+                            let _ = sender.send(terminal).await;
                             notifier.changed(claim.stack_id, "outcomeUnknown");
                             return Err(error);
                         }
@@ -852,12 +905,16 @@ pub(super) async fn execute_apply(
                 notifier.changed(claim.stack_id, "failed");
                 persistence
             };
-            let _ = sender
-                .send(StackProgressItem::completed(
-                    result.status,
-                    outcome_message.lines().next().unwrap_or(&outcome_message),
-                ))
-                .await;
+            let mut terminal = StackProgressItem::completed(
+                result.status,
+                outcome_message.lines().next().unwrap_or(&outcome_message),
+            );
+            terminal.stage = Some(if result.status == StackReleaseStatus::Healthy {
+                "save"
+            } else {
+                "apply"
+            });
+            let _ = sender.send(terminal).await;
             persistence?;
             if result.status != StackReleaseStatus::Healthy {
                 return Err(StackError::Runtime(outcome_message));
@@ -875,6 +932,9 @@ pub(super) async fn execute_apply(
                 claim.stack_id,
                 if unknown { "outcomeUnknown" } else { "failed" },
             );
+            // The one-time response may include foreign Docker names. Save only
+            // the error permitted by Stack access if Platform access changes.
+            let _ = public_error.set(message.clone());
             let response = caller_error(
                 error,
                 store.as_ref(),
@@ -1001,5 +1061,33 @@ pub(super) fn git_source(
             compose_digest: Some(compose_digest(compose_files)),
         }),
         _ => None,
+    }
+}
+
+fn record_progress(
+    logs: &mut citadel_activities::operation_logs::Writer,
+    item: &StackProgressItem,
+    public_error: Option<&str>,
+) {
+    use crate::StackApplyEventType::*;
+    let message = item.message.as_deref().unwrap_or_default();
+    match item.event_type {
+        CommandCompleted => {
+            let level = if item.exit_code == Some(0) {
+                "success"
+            } else {
+                "error"
+            };
+            logs.finish(item.stage, level, public_error.unwrap_or(message));
+        }
+        PolicyFinding => logs.finding(message),
+        _ => {
+            let severity = if item.error_detail().is_some() {
+                "error"
+            } else {
+                item.severity.as_deref().unwrap_or("info")
+            };
+            logs.push(item.stage, severity, message);
+        }
     }
 }

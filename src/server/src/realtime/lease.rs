@@ -236,6 +236,40 @@ mod tests {
         }
     }
     #[test]
+    fn operation_groups_follow_only_the_authorized_target() {
+        use crate::realtime_groups::Group;
+        let lease = AuthorizationLease::new(ActorId::new(Uuid::now_v7()), None);
+        let hub = crate::realtime::RealtimeHub::new(
+            8,
+            std::sync::Arc::new(crate::metrics::Metrics::default()),
+        );
+        let mut receiver = hub.subscribe();
+        let target = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        for (resource, kind) in [("Deployment", "deployment"), ("Stack", "stack")] {
+            let group = Group::parse(&format!("operation:{kind}-{target}-42")).unwrap();
+            lease.set_scope(&group.name, target);
+            hub.publish_resource_changes(resource, &[other]);
+            assert!(!group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+            hub.publish_resource_changes(resource, &[other, target]);
+            assert!(group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+        }
+        let pull = Group::parse(&format!("operation:pull-{}", Uuid::now_v7())).unwrap();
+        lease.set_scope(&pull.name, target);
+        for (platform, resource, expected) in [
+            (other, "platform", false),
+            (target, "containerStats", false),
+            (target, "platform", true),
+        ] {
+            hub.publish_runtime_change(platform, resource, "update", platform.to_string());
+            assert_eq!(
+                pull.affected_with_lease(&receiver.try_recv().unwrap(), &lease),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn actor_fences_are_targeted_and_closed_watches_fail_closed() {
         let alice = principal(ActorId::new(Uuid::now_v7()));
         let bob = principal(ActorId::new(Uuid::now_v7()));

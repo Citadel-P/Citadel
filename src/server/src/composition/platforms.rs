@@ -163,6 +163,7 @@ pub(super) fn build(
         services: Arc::new(citadel_adapters::persistence::postgres::swarm_services::PostgresSwarmServiceRepository::new(pool.clone()).with_protector(runtime.secret_protector.clone())),
         runtime: Arc::new(container_runtime.runtime_router()),
         tasks: runtime.dynamic_tasks.clone(),
+        operation_logs: super::catalog::operation_logs(pool, realtime_hub),
         volume_activity: Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())),
     volume_coverage: Arc::new(citadel_adapters::persistence::postgres::backups::coverage::PostgresVolumeCoverageReader::new(pool.clone(), schedule_access)),
     registry_browser: runtime.registry_browser.clone(),

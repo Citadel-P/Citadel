@@ -39,7 +39,7 @@ it.each([
                     exitCode: 0,
                   },
                   {
-                    ...(deploy ? { status: 'Applying' } : { type: 'SystemMessage' }),
+                    ...(deploy ? { status: 'Applying' } : { type: 'SystemMessage', stage: 'apply' }),
                     progressMessage: deploy
                       ? 'Applying deployment to local...'
                       : 'Submitting Stack deployment to Docker...',
@@ -64,9 +64,10 @@ it.each([
   });
   const stages = screen.getByRole('navigation', { name: /stages/ });
   expect(stages).toAppearBefore(bar);
-  const action = kind === 'stackRollback' ? 'Rolling back' : 'Deploying';
-  expect(screen.getByRole('heading', { name: action + ' Application' })).toBeVisible();
-  expect(screen.getByText('p-01')).toBeVisible();
+  const action = kind === 'stackRollback' ? 'Roll back Stack' : deploy ? 'Apply Deployment' : 'Deploy Stack';
+  expect(screen.getByRole('heading', { name: 'Application' })).toBeVisible();
+  expect(screen.getByText(action + ' · p-01')).toBeVisible();
+  expect(screen.getByText('Running')).toBeVisible();
   expect(screen.getByTitle('Elapsed time')).toHaveTextContent(/s$/);
   expect(stages.querySelector('[aria-current]')).toHaveTextContent(kind === 'stackRollback' ? 'Rollback' : 'Deploy');
   expect(bar).not.toHaveAttribute('aria-valuenow');
@@ -84,7 +85,7 @@ it.each([
         JSON.stringify(
           deploy
             ? { status: 'Saving', progressMessage: 'Saving deployment result...' }
-            : { type: 'SystemMessage', progressMessage: 'Saving Stack release...' },
+            : { type: 'SystemMessage', stage: 'save', progressMessage: 'Saving Stack release...' },
         ),
     ),
   );
@@ -107,7 +108,8 @@ it.each([
   const result = await screen.findByText('Operation finished.');
   expect(result).toBeVisible();
   expect(screen.queryByText(/Health checks may still be running/)).not.toBeInTheDocument();
-  expect(result.closest('.bg-status-success-subtle')).toBeVisible();
+  expect(result.closest('.bg-status-success-subtle')).toBeNull();
+  expect(screen.getByText('Succeeded')).toBeVisible();
   expect(screen.getByText('1 policy finding')).toBeVisible();
   expect(screen.queryByText('Warnings')).not.toBeInTheDocument();
   expect(result).toAppearBefore(stages);
@@ -124,7 +126,7 @@ it('keeps an explicit error on the failing stage and ignores milestone text from
   server.use(
     http.post('http://localhost/api/v1/stacks/apply', () =>
       HttpResponse.json([
-        { type: 'SystemMessage', progressMessage: 'Submitting Stack deployment to Docker...' },
+        { type: 'SystemMessage', stage: 'apply', progressMessage: 'Starting Docker...' },
         { type: 'StdOut', progressMessage: 'Saving Stack release...' },
         { type: 'CommandCompleted', exitCode: 1, message: 'Compose failed.' },
       ]),
@@ -187,10 +189,11 @@ it('separates a successful Stack apply from grouped, collapsible policy findings
   );
   const { user } = renderCitadel(<TaskSheet type="Stack" />);
   const result = await screen.findByText('Stack applied successfully.');
-  expect(result.closest('.bg-status-success-subtle')).toBeVisible();
+  expect(result.closest('.bg-status-success-subtle')).toBeNull();
+  expect(screen.getByText('Succeeded')).toBeVisible();
   const dialog = screen.getByRole('dialog');
   expect(dialog.querySelectorAll('.bg-status-warning-subtle')).toHaveLength(1);
-  expect(screen.getByText('Application').parentElement?.querySelector('.text-status-success')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Application' })).toBeVisible();
   const summary = screen.getByText('4 policy findings across 2 services');
   expect(screen.getAllByText('2 findings')).toHaveLength(2);
   expect(screen.getByText('counter')).toAppearBefore(screen.getByText('redis'));
@@ -241,12 +244,18 @@ it('retains early findings through long Compose output and keeps unrelated warni
       ]),
     ),
   );
-  renderCitadel(<TaskSheet type="Stack" />);
+  const { user } = renderCitadel(<TaskSheet type="Stack" />);
   expect(await screen.findByText('Stack rolled back successfully.')).toBeVisible();
   expect(screen.getByText('Set a CPU limit.')).toBeVisible();
   expect(screen.getByText('Image pull skipped.')).toBeVisible();
   expect(screen.getByText('Image metadata unavailable.')).toBeVisible();
-  expect(screen.getByText('Application').parentElement?.querySelector('.text-status-warning')).toBeVisible();
+  expect(screen.getByText('Succeeded With Warnings')).toBeVisible();
+  const summary = screen.getByText('2 warnings');
+  await user.click(summary);
+  expect(screen.getByText('Image pull skipped.')).not.toBeVisible();
+  expect(screen.getByText('Set a CPU limit.')).toBeVisible();
+  await user.click(summary);
+  expect(screen.getByText('Image metadata unavailable.')).toBeVisible();
 });
 
 it('respects masked service names in Stack findings', async () => {

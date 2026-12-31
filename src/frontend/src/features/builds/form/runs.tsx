@@ -1,6 +1,7 @@
+import { RunCancelButton } from '@/components/custom/run-cancel-button';
 import { runQueuedColumn, runTriggerColumn, runStatusColumn } from '@/components/custom/run-columns';
 import { EmptyValue } from '@/features/tags/components';
-import { ActorType, AuthorizedProject, BuildLogEntry, BuildRunStatus, BuildRunView } from '@/api/generated/api.types';
+import { ActorType, AuthorizedProject, BuildRunStatus, BuildRunView } from '@/api/generated/api.types';
 import { BuildRunRecovery } from './run-recovery';
 import { runTableColumnClasses } from '@/components/custom/run-status-badge';
 import SortableCell from '@/components/custom/sortable-cell';
@@ -10,13 +11,12 @@ import { DataTable } from '@/components/ui/data-table';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useReconcileBuildRun } from '../cache';
 import { useRunHistoryGroup } from '@/hooks/useRunHistoryGroup';
-import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
+import { useBuildRunLogs } from '../hooks/useBuildRunLogs';
 import { parseCitadelDate } from '@/lib/date-time';
 import { useMutate, useRead } from '@/lib/hooks';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { StockFeatures, ColumnDef } from '@tanstack/react-table';
 import { useQueryClient } from '@tanstack/react-query';
-import { RealtimeConnection } from '@/lib/realtime-connection';
 import {
   Ban,
   Clock,
@@ -33,24 +33,27 @@ import {
   type LucideIcon,
   User,
 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { OperationScope } from '@/lib/operations';
 import { toast } from 'sonner';
 import { TaskProgress } from '@/components/custom/task-progress';
 import { StepIndicator } from '@/components/custom/step-indicator';
 import { AlertMessage } from '@/components/custom/alert-message';
-import {
-  hasBuildPush,
-  buildActivity,
-  formatBuildRunLogViewerEntries,
-  mergeBuildRunLogEntries,
-} from '../build-run-logs';
+import { buildActivity } from '../build-run-logs';
 import { isActiveBuildRun, isTerminalBuildRunStatus, pickMostAdvancedBuildRun } from '../build-run-state';
 import { useBuildRunQuery } from '../hooks/useBuildRunQuery';
 import { LogViewer, type LogEntry } from '@/components/custom/log-viewer';
 
-export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
-  const [selectedId, setSelectedId] = useState<string | undefined>();
-  const { runId: requestedRunId, clearRunId } = useBuildRunQuery();
+export function BuildRunsTab({
+  resource,
+  operation,
+}: {
+  resource: AuthorizedProject;
+  operation?: { id: string; close: () => void };
+}) {
+  const [selectedId, setSelectedId] = useState<string | undefined>(operation?.id);
+  const { runId, clearRunId } = useBuildRunQuery();
+  const requestedRunId = operation?.id ?? runId;
   const queryClient = useQueryClient();
   const reconcile = useReconcileBuildRun();
   const {
@@ -65,13 +68,7 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
   const readArgs = useMemo(() => ({ query: { projectId: resource.id, limit: 50 } }), [resource.id]);
   const { data, isLoading } = useRead('listBuildRuns', readArgs);
 
-  const [liveLogState, setLiveLogState] = useState<{ runId?: string; entries: BuildLogEntry[]; pushStarted: boolean }>({
-    entries: [],
-    pushStarted: false,
-  });
-
   const consumedRunIdRef = useRef<string | undefined>(undefined);
-  const joinedLogRunId = useRef<string | undefined>(undefined);
   const selectedRunQuery = useRead(
     'getBuildRun',
     { id: selectedId ?? '' },
@@ -101,28 +98,11 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
   );
   // A deep link can name a readable run from a different project.
   const logRunId = selectedRun?.id;
-  useEffect(() => {
-    if (!logRunId) joinedLogRunId.current = undefined;
-  }, [logRunId]);
+  const { logs, logEntries, logViewerEntries, pushStarted } = useBuildRunLogs(logRunId);
   const displayedRuns = useMemo(
     () => mergeSelectedRun(visibleRuns, selectedRun ?? undefined),
     [selectedRun, visibleRuns],
   );
-  const logs = useRead(
-    'getBuildRunLogs',
-    { id: logRunId ?? '' },
-    {
-      enabled: Boolean(logRunId),
-    },
-  );
-  const logEntries = useMemo(() => {
-    const liveLogs = liveLogState.runId === logRunId ? liveLogState.entries : [];
-    return mergeBuildRunLogEntries(logs.data?.data.logs ?? [], liveLogs);
-  }, [liveLogState, logRunId, logs.data?.data.logs]);
-  const savedPush = useMemo(() => hasBuildPush(logs.data?.data.logs ?? []), [logs.data?.data.logs]);
-  const pushStarted = savedPush || (liveLogState.runId === logRunId && liveLogState.pushStarted);
-  const logViewerEntries = useMemo(() => logEntries.flatMap(formatBuildRunLogViewerEntries), [logEntries]);
-
   const handleBuildRunInfoUpdated = useCallback(
     (run: BuildRunView, action: string, sourceGroup?: string) => {
       if (selectedId !== run.id) return;
@@ -145,42 +125,6 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
   );
   const matchesProject = useCallback((run: BuildRunView) => run.buildProjectId === resource.id, [resource.id]);
 
-  const handleBuildRunLogsAppended = useCallback(
-    (runId: string, entries: BuildLogEntry[]) => {
-      if (runId !== logRunId || entries.length === 0) return;
-
-      setLiveLogState((prev) => ({
-        runId,
-        pushStarted: (prev.runId === runId && prev.pushStarted) || hasBuildPush(entries),
-        entries: mergeBuildRunLogEntries(prev.runId === runId ? prev.entries : [], entries),
-      }));
-    },
-    [logRunId],
-  );
-
-  const setupLogEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.on('BuildRunLogsAppended', handleBuildRunLogsAppended);
-    },
-    [handleBuildRunLogsAppended],
-  );
-
-  const removeLogEventListeners = useCallback(
-    (hubConnection: RealtimeConnection) => {
-      hubConnection.off('BuildRunLogsAppended', handleBuildRunLogsAppended);
-    },
-    [handleBuildRunLogsAppended],
-  );
-
-  const handleRunGroupJoined = useCallback(() => {
-    if (!logRunId || joinedLogRunId.current === logRunId) return;
-    joinedLogRunId.current = logRunId;
-
-    // Fill the initial GET/subscription gap. The provider refreshes history on reconnect.
-    queryClient.invalidateQueries({ queryKey: ['getBuildRunLogs', { id: logRunId }], exact: true });
-    queryClient.invalidateQueries({ queryKey: ['getBuildRunRecovery', { id: logRunId }] });
-  }, [logRunId, queryClient]);
-
   useRunHistoryGroup<BuildRunView>({
     groupName: `build-runs:${resource.id}`,
     operation: 'listBuildRuns',
@@ -189,14 +133,6 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
     matches: matchesProject,
     merge: mergeBuildRun,
     onUpdate: handleBuildRunInfoUpdated,
-  });
-
-  useRealtimeGroup({
-    groupName: logRunId ? `build-run:${logRunId}` : undefined,
-    setupEventListeners: setupLogEventListeners,
-    removeEventListeners: removeLogEventListeners,
-    onJoinedGroup: handleRunGroupJoined,
-    skip: !logRunId,
   });
 
   const handleCancel = useCallback(
@@ -223,13 +159,15 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
       {selectedId && !selectedRun && (selectedRunQuery.isError || detail) && (
         <p className="text-sm text-muted-foreground">This run is unavailable for this build project.</p>
       )}
-      <DataTable
-        mobileColumns={['status', 'queuedAt']}
-        columnClassNames={runTableColumnClasses}
-        columns={columns}
-        data={displayedRuns}
-        isLoading={isLoading}
-      />
+      {!operation && (
+        <DataTable
+          mobileColumns={['status', 'queuedAt']}
+          columnClassNames={runTableColumnClasses}
+          columns={columns}
+          data={displayedRuns}
+          isLoading={isLoading}
+        />
+      )}
 
       <BuildRunLogsSheet
         open={Boolean(logRunId)}
@@ -241,9 +179,13 @@ export function BuildRunsTab({ resource }: { resource: AuthorizedProject }) {
         cancelPending={cancelPending}
         cancelRequested={cancellingId === logRunId}
         formatDateTime={formatDateTime}
-        onCancel={cancel}
+        operationCancel={
+          operation && cancel && selectedRun ? <RunCancelButton kind="build" runId={operation.id} /> : undefined
+        }
+        onCancel={operation ? undefined : cancel}
         onOpenChange={(open) => {
           if (!open) {
+            if (operation) return operation.close();
             consumedRunIdRef.current = undefined;
             setSelectedId(undefined);
             clearRunId();
@@ -377,6 +319,7 @@ function BuildRunLogsSheet({
   pushStarted,
   logEntryCount,
   isLoading,
+  operationCancel,
   cancelPending,
   cancelRequested,
   formatDateTime,
@@ -389,6 +332,7 @@ function BuildRunLogsSheet({
   pushStarted: boolean;
   logEntryCount: number;
   isLoading: boolean;
+  operationCancel?: React.ReactNode;
   cancelPending: boolean;
   cancelRequested: boolean;
   formatDateTime: ReturnType<typeof useProfileDateTimeFormatter>;
@@ -406,12 +350,15 @@ function BuildRunLogsSheet({
   const actor = canReadActor ? actorQuery.data?.data : undefined;
   const description = run ? `${run.trigger} run on ${run.branch}` : isLoading ? 'Loading build logs...' : 'Build logs';
 
+  const operation = useContext(OperationScope);
+  const side = operation && !operation.inspecting ? 'bottom' : 'top';
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
+        onMinimize={operation?.minimize}
         onOpenAutoFocus={(event) => event.preventDefault()}
-        side="bottom"
-        className="mx-auto h-auto max-h-[calc(100dvh-1rem)] w-300 max-w-[100vw] gap-0 rounded-t-md">
+        side={side}
+        className={`mx-auto h-auto max-h-[calc(100dvh-1rem)] w-300 max-w-[100vw] gap-0 ${side === 'top' ? 'rounded-b-md' : 'rounded-t-md'}`}>
         <div className="flex min-h-0 flex-1 flex-col">
           <SheetHeader className="border-b pr-12">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -439,6 +386,7 @@ function BuildRunLogsSheet({
                     <StateIndicator value={run.status} isProcessing={active} kind="buildRun" />
                     {run.status}
                   </span>
+                  {active && operationCancel}
                   {active && onCancel ? (
                     <Button
                       type="button"

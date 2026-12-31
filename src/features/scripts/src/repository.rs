@@ -92,6 +92,12 @@ pub trait ScriptRepository: Send + Sync {
         script_id: Uuid,
         run_id: Uuid,
     ) -> BoxFuture<'_, Result<ScriptRunStatus, ScriptError>>;
+    /// Same projection as run history, without source or logs.
+    fn get_run_summary(
+        &self,
+        script_id: Uuid,
+        run_id: Uuid,
+    ) -> BoxFuture<'_, Result<ScriptRun, ScriptError>>;
     fn get_run<'a>(
         &'a self,
         script_id: Uuid,

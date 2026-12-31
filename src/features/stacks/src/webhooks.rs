@@ -378,7 +378,7 @@ impl StackService {
                 )
                 .await
             {
-                Ok(mut output) => {
+                Ok((_, mut output)) => {
                     // Dropping HTTP or this worker cannot cancel an already-claimed Apply.
                     // The durable queue is settled by complete_apply/fail_apply in the same transaction.
                     while output.recv().await.is_some() {}

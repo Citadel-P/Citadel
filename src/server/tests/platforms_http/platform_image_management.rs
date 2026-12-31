@@ -46,22 +46,28 @@ pub(super) async fn daemon(
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn contextual_pull_moves_only_the_selected_tag_and_preserves_workloads() {
-    contextual_pull_case(true, true).await;
+    contextual_pull_case(true, true, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn contextual_pull_automatically_resolves_a_matching_registry() {
-    contextual_pull_case(false, true).await;
+    contextual_pull_case(false, true, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
 async fn contextual_pull_without_any_registry_persists_an_anonymous_image() {
-    contextual_pull_case(false, false).await;
+    contextual_pull_case(false, false, false).await;
 }
 
-async fn contextual_pull_case(explicit_registry: bool, registered: bool) {
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn contextual_pull_registers_inventory_after_the_response_is_dropped() {
+    contextual_pull_case(false, false, true).await;
+}
+
+async fn contextual_pull_case(explicit_registry: bool, registered: bool, disconnect: bool) {
     let mut f = fixture().await;
     if !registered {
         sqlx::query("UPDATE images SET registryid=NULL")
@@ -135,12 +141,52 @@ async fn contextual_pull_case(explicit_registry: bool, registered: bool) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let progress = json_body(response).await;
-    assert_eq!(
-        progress.as_array().unwrap().last().unwrap()["dockerImageId"],
-        new,
-        "{progress}"
-    );
+    let attempt = response.headers()["x-citadel-operation-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(attempt.starts_with("pull-"));
+    if disconnect {
+        drop(response);
+    } else {
+        let progress = json_body(response).await;
+        assert_eq!(
+            progress.as_array().unwrap().last().unwrap()["dockerImageId"],
+            new,
+            "{progress}"
+        );
+    }
+    tokio::time::timeout(StdDuration::from_secs(10), async {
+        loop {
+            let status: String = sqlx::query_scalar(
+                "SELECT status FROM operationreceipts WHERE id=$1 AND platformid=$2 AND actorid=$3",
+            )
+            .bind(&attempt)
+            .bind(f.platform_id)
+            .bind(f.administrator.actor_id.value())
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+            if status != "Running" {
+                assert_eq!(status, "Succeeded");
+                let saved: Vec<String> = sqlx::query_scalar(
+                    "SELECT message FROM operationlogs WHERE operationid=$1 ORDER BY sequence",
+                )
+                .bind(&attempt)
+                .fetch_all(&f.pool)
+                .await
+                .unwrap();
+                if saved.last().is_some_and(|last| last == "Image registered.") {
+                    assert_eq!(saved[0], "Pulling image…");
+                    assert!(saved.len() <= 4);
+                    break;
+                }
+            }
+            tokio::time::sleep(StdDuration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the server must finish even without an HTTP reader");
     let registry: Option<Uuid> = sqlx::query_scalar(
         "SELECT registryid FROM images WHERE platformid=$1 AND dockerimageid=$2",
     )
@@ -179,7 +225,27 @@ async fn contextual_pull_case(explicit_registry: bool, registered: bool) {
         input,
     )
     .await;
+    let retry = response.headers()["x-citadel-operation-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(retry, attempt);
     let progress = json_body(response).await;
+    let failed: String = sqlx::query_scalar("SELECT status FROM operationreceipts WHERE id=$1")
+        .bind(&retry)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(failed, "Failed");
+    crate::operation_logs::wait_for_terminal(&f.pool, &retry).await;
+    let last: String = sqlx::query_scalar(
+        "SELECT severity FROM operationlogs WHERE operationid=$1 ORDER BY sequence DESC LIMIT 1",
+    )
+    .bind(&retry)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(last, "error");
     assert!(
         progress.as_array().unwrap().last().unwrap()["errorMessage"]
             .as_str()

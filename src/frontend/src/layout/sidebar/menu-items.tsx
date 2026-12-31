@@ -1,6 +1,6 @@
 import { KeyRound, Settings, MonitorCog } from 'lucide-react';
 import { JSX } from 'react';
-import { CitadelIcons } from '@/lib/icons';
+import { CitadelIcons, HistoryIcon } from '@/lib/icons';
 interface IMenuItem {
   group: string;
   separator?: boolean;
@@ -66,7 +66,7 @@ const MenuItems: IMenuItem[] = [
     group: 'Monitoring',
     items: [
       { icon: renderIcon(CitadelIcons.Alert), label: 'Alerts', route: '/alerts' },
-      { icon: renderIcon(CitadelIcons.Activity), label: 'Activities', route: '/activities' },
+      { icon: renderIcon(HistoryIcon), label: 'History', route: '/activities' },
     ],
   },
 ];

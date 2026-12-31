@@ -23,6 +23,37 @@ struct Store {
     recent: Mutex<Vec<(Option<citadel_activities::ActivityEventType>, i32)>>,
 }
 impl ActivityQueryStore for Store {
+    fn operations<'a>(
+        &'a self,
+        _principal: &'a ActivityAccess,
+        _filter: citadel_activities::OperationFilter,
+    ) -> BoxFuture<'a, Result<citadel_activities::OperationPage, ActivityError>> {
+        Box::pin(async {
+            Ok(citadel_activities::OperationPage {
+                items: vec![],
+                total_count: 0,
+            })
+        })
+    }
+    fn operation_logs<'a>(
+        &'a self,
+        _: &'a ActivityAccess,
+        _: &'a str,
+        _: Option<i32>,
+        _: bool,
+    ) -> BoxFuture<'a, Result<Option<citadel_activities::operation_logs::Page>, ActivityError>>
+    {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn operation<'a>(
+        &'a self,
+        _: &'a ActivityAccess,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<citadel_activities::OperationReceipt>, ActivityError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn get_authorized<'a>(
         &'a self,
         access: &'a ActivityAccess,
@@ -311,4 +342,228 @@ async fn recent_activity_filters_before_limit_for_a_seeded_viewer() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(rows, serde_json::json!([]));
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_EXECUTION_DATABASE_URL"]
+async fn operation_receipts_are_attempt_specific_and_require_current_actor_access() {
+    use citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore;
+    let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
+    citadel_database::MigrationRunner::migrate(&url)
+        .await
+        .unwrap();
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let actor = Uuid::now_v7();
+    let platform = Uuid::now_v7();
+    let other = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,type,isenabled) VALUES($1,'User',true),($2,'User',true)")
+        .bind(actor)
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO users(id,actorid,createdbyactorid,name) VALUES
+         ($1,$1,$1,'History viewer'), ($2,$2,$1,'Script initiator')",
+    )
+    .bind(actor)
+    .bind(other)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO actorroles(actorid,roleid) SELECT $1,id FROM roles WHERE name='Viewer'",
+    )
+    .bind(actor)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount) VALUES($1,$2,'EdgeAgent',0,0,0,$2,0,'{}','Offline',0)")
+        .bind(platform).bind(platform.to_string()).execute(&pool).await.unwrap();
+    let app = activities_http::router(ActivitiesHttpState {
+        activities: Arc::new(ActivityService::new(Arc::new(PostgresActivityStore::new(
+            pool.clone(),
+        )))),
+    })
+    .layer(Extension(ActorPrincipal {
+        actor_id: ActorId::new(actor),
+        subject_id: actor,
+        name: "Viewer".into(),
+        principal_type: AuthenticatedPrincipalType::User,
+        credential_id: None,
+        roles: vec!["Viewer".into()],
+    }));
+    let mut urls = vec![];
+    for (owner, status) in [(actor, "Failed"), (actor, "Running"), (other, "Succeeded")] {
+        let id = format!("pull-{}", Uuid::now_v7());
+        sqlx::query("INSERT INTO operationreceipts(id,actorid,kind,targetid,platformid,name,status) VALUES($1,$2,'Pull',$3,$3,'demo:latest',$4)")
+            .bind(&id).bind(owner).bind(platform).bind(status).execute(&pool).await.unwrap();
+        urls.push(format!("/api/v1/operations/{id}"));
+    }
+    for (url, expected) in urls.iter().zip(["Failed", "Running"]) {
+        let (status, data) = get(&app, url).await;
+        assert_eq!(status, StatusCode::OK, "{data}");
+        assert_eq!(data["status"], expected);
+        assert_eq!(data["platformId"], platform.to_string());
+    }
+    assert_eq!(get(&app, &urls[2]).await.0, StatusCode::NOT_FOUND);
+    let list = "/api/v1/operations";
+    let (status, page) = get(
+        &app,
+        &format!("{list}?resourceType=Platform&resourceId={platform}&pageSize=1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let pull = &page["items"][0];
+    assert_eq!(pull["actorName"], "History viewer");
+    assert_eq!(pull["actorType"], "User");
+    assert_eq!(pull["resourceName"], platform.to_string());
+    assert_eq!(pull["name"], "demo:latest");
+    let filtered = get(
+        &app,
+        &format!("{list}?platformId={platform}&kind=Pull&status=Failed"),
+    )
+    .await
+    .1;
+    assert_eq!(filtered["totalCount"], 1);
+    assert_eq!(
+        filtered["items"][0]["id"],
+        urls[0].rsplit('/').next().unwrap()
+    );
+    assert_eq!(
+        get(&app, &format!("{list}?page=3&pageSize=1")).await.1["totalCount"],
+        2
+    );
+    assert_eq!(
+        get(&app, &format!("{list}?pageSize=0")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&app, &format!("{list}?kind=Unknown")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let script = Uuid::now_v7();
+    let run = Uuid::now_v7();
+    sqlx::query("INSERT INTO scripts(id,alertonfailure,code,createdbyactorid,enabled,name,runasactorid,scheduleenabled,scheduletimezone,timeoutseconds) VALUES($1,false,'',$2,true,'History script',$2,false,'UTC',5)").bind(script).bind(other).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO scriptruns(id,scriptid,scriptname,codehash,codesnapshot,runasactorid,status,timeoutseconds,trigger,triggeredbyactorid) VALUES($1,$2,'History script','','never-include-script-code',$3,'TimedOut',5,'Manual',$4)").bind(run).bind(script).bind(actor).bind(other).execute(&pool).await.unwrap();
+    let native = get(
+        &app,
+        &format!("{list}?resourceType=Script&resourceId={script}&status=Failed"),
+    )
+    .await
+    .1;
+    assert_eq!(native["items"][0]["id"], run.to_string(), "{native}");
+    assert_eq!(native["items"][0]["trigger"], "Manual");
+    assert_eq!(native["items"][0]["resourceName"], "History script");
+    assert_eq!(native["items"][0]["actorName"], "Script initiator");
+    assert!(!native.to_string().contains("never-include-script-code"));
+    sqlx::query("UPDATE scriptruns SET trigger='Webhook',triggeredbyactorid=NULL WHERE id=$1")
+        .bind(run)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let webhook = get(&app, &format!("{list}?id={run}")).await.1;
+    assert_eq!(webhook["items"][0]["trigger"], "Webhook");
+    assert!(webhook["items"][0]["actorName"].is_null());
+    assert!(webhook["items"][0]["actorType"].is_null());
+
+    let source = Uuid::now_v7();
+    sqlx::query(
+        r#"INSERT INTO resourcecopies(id,actorid,kind,sourceid,name,platformid,plan)
+           VALUES ($1,$2,'Stack',$3,'new stack',$4,'{"source":{"name":"original stack"}}')"#,
+    )
+    .bind(Uuid::now_v7())
+    .bind(actor)
+    .bind(source)
+    .bind(platform)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let copy = get(&app, &format!("{list}?kind=Copy")).await.1;
+    assert_eq!(copy["items"][0]["resourceId"], source.to_string());
+    assert_eq!(copy["items"][0]["resourceName"], "original stack");
+    assert_eq!(copy["items"][0]["name"], "new stack");
+    assert_eq!(copy["items"][0]["actorName"], "History viewer");
+    let output = format!("{}/logs", urls[0]);
+    assert_eq!(get(&app, &output).await.1["entries"], serde_json::json!([]));
+    let logs = citadel_activities::operation_logs::OperationLogs::new(
+        Arc::new(PostgresActivityStore::new(pool.clone())),
+        |_| {},
+    );
+    let (mut writer, drain) = logs.writer(urls[0].rsplit('/').next().unwrap().to_owned());
+    writer.push(Some("prepare"), "info", "TOKEN=do-not-store");
+    for i in 2..=67 {
+        writer.push(Some("pull"), "info", &format!("line {i}"));
+    }
+    writer.finding("Read-only filesystem recommended");
+    writer.finish(None, "error", "Failure");
+    drop(writer);
+    drain.await;
+    let (status, page) = get(&app, &output).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["entries"][0]["sequence"], 6);
+    assert_eq!(page["entries"][61]["message"], "line 67");
+    assert_eq!(page["entries"][62]["severity"], "warning");
+    assert_eq!(page["entries"][62]["kind"], "policy");
+    assert_eq!(page["entries"][63]["kind"], "terminal");
+    assert_eq!(page["entries"][63]["stage"], "pull");
+    let all = get(&app, &format!("{output}?all=true")).await.1;
+    assert_eq!(all["entries"].as_array().unwrap().len(), 69);
+    assert_eq!(all["hasMore"], false);
+    assert_eq!(all["expired"], false);
+    assert_eq!(
+        get(&app, &format!("{output}?all=true&before=4")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(page["hasMore"], true);
+    let older = get(&app, &format!("{output}?before=4")).await.1;
+    assert_eq!(older["entries"][0]["message"], "Sensitive output hidden.");
+    assert_eq!(older["entries"][2]["sequence"], 3);
+    assert_eq!(older["hasMore"], false);
+    assert_eq!(
+        get(&app, &format!("{output}?before=0")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&app, &format!("{}/logs", urls[1])).await.1["entries"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        get(&app, &format!("{}/logs", urls[2])).await.0,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query("UPDATE operationlogs SET createdat=now()-interval '31 days' WHERE sequence=1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        get(&app, &format!("{output}?before=4")).await.1["entries"][0]["sequence"],
+        2
+    );
+    sqlx::query(
+        "UPDATE operationreceipts SET startedat=now()-interval '11 minutes' WHERE actorid=$1",
+    )
+    .bind(actor)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(get(&app, &urls[1]).await.1["status"], "Unconfirmed");
+    sqlx::query("UPDATE operationreceipts SET startedat=now()-interval '32 days', finishedat=now()-interval '31 days' WHERE id=$1")
+        .bind(urls[1].rsplit('/').next().unwrap()).execute(&pool).await.unwrap();
+    let expired = get(&app, &format!("{}/logs", urls[1])).await.1;
+    assert_eq!(expired["expired"], true);
+    sqlx::query("DELETE FROM actorroles WHERE actorid=$1")
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(get(&app, list).await.1["totalCount"], 0);
+    assert_eq!(get(&app, &urls[0]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(&app, &output).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get(&app, &format!("{output}?all=true")).await.0,
+        StatusCode::NOT_FOUND
+    );
 }

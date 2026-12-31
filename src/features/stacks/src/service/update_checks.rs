@@ -309,7 +309,7 @@ impl StackService {
                     batch = new_batch();
                     let (reply, mut committed) = tokio::sync::oneshot::channel();
                     let applied = async {
-                        let mut output = self
+                        let (_, mut output) = self
                             .start_apply_with_permit(
                                 actor,
                                 true,

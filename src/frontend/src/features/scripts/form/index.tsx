@@ -1,4 +1,4 @@
-import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
+import { historyTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { History } from 'lucide-react';
 import { StateBadge } from '@/components/custom/state-badge';
 import { AuthorizedScript, ResourceControlState } from '@/api/generated/api.types';
@@ -54,7 +54,7 @@ export const ScriptFormComponents: RequiredFormComponents<ScriptFormResource> = 
         Icon: History,
         Content: ({ resource }) => <ScriptRunsTab resource={resource as AuthorizedScript} />,
       },
-      activitiesTab('Script'),
+      historyTab('Script'),
     ],
     useData(id: string) {
       const { data, isLoading, error, refetch, isFetching } = useScriptGroup(id);

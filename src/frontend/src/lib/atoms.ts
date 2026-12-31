@@ -2,7 +2,8 @@ import { ResourceType } from '@/api/types';
 import { atom, PrimitiveAtom, useAtom, useSetAtom } from 'jotai';
 import { atomFamily } from 'jotai-family';
 import { TaskSpec, TaskSheetState } from '@/components/custom/task-sheet';
-import { useCallback, useEffect } from 'react';
+import { Operations } from './operations';
+import { useCallback, useContext, useEffect } from 'react';
 import { useSearchParams } from 'react-router';
 import { ActivityEventType, ActivityResourceType, AlertResourceType, AlertType } from '@/api/generated/api.types';
 
@@ -164,7 +165,20 @@ export function useResourceFilter<T extends object = any>(key: ResourceType) {
 export function useTaskSheet(type: ResourceType) {
   const [state, setState] = useAtom(taskSheetAtom(type));
 
-  const open = useCallback((task: TaskSpec) => setState({ open: true, task }), [setState]);
+  const operations = useContext(Operations);
+  const open = useCallback(
+    (task: TaskSpec) => {
+      if (
+        operations &&
+        !['activity', 'alertEvent', 'backupRunLogs', 'backupRestoreRunLogs', 'build'].includes(task.kind)
+      ) {
+        operations.start(type, task);
+        return;
+      }
+      setState({ open: true, task });
+    },
+    [setState, type, operations],
+  );
   const close = useCallback(() => setState((s) => ({ ...s, open: false })), [setState]);
 
   return { state, open, close } as const;

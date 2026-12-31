@@ -9,6 +9,18 @@ impl DeploymentService {
         id: Uuid,
         recreate: bool,
     ) -> Result<mpsc::Receiver<DeploymentProgress>, DeploymentError> {
+        self.apply_tracked(actor_id, administrator, id, recreate)
+            .await
+            .map(|(_, stream)| stream)
+    }
+
+    pub async fn apply_tracked(
+        &self,
+        actor_id: ActorId,
+        administrator: bool,
+        id: Uuid,
+        recreate: bool,
+    ) -> Result<(i64, mpsc::Receiver<DeploymentProgress>), DeploymentError> {
         self.apply_versioned(actor_id, administrator, id, recreate, None)
             .await
     }
@@ -31,6 +43,7 @@ impl DeploymentService {
             }),
         )
         .await
+        .map(|(_, stream)| stream)
     }
 
     pub(super) async fn apply_versioned(
@@ -40,7 +53,7 @@ impl DeploymentService {
         id: Uuid,
         recreate: bool,
         expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
-    ) -> Result<mpsc::Receiver<DeploymentProgress>, DeploymentError> {
+    ) -> Result<(i64, mpsc::Receiver<DeploymentProgress>), DeploymentError> {
         if id.is_nil() {
             return Err(DeploymentError::Validation(
                 "A Deployment must be selected.".to_owned(),
@@ -63,7 +76,13 @@ impl DeploymentService {
             .await?;
         self.notifier.changed(id, "updated");
         let (sender, receiver) = mpsc::channel(32);
+        let logs = self
+            .operation_logs
+            .as_ref()
+            .map(|logs| logs.writer(format!("deployment-{id}-{}", claim.row_version)));
+        let (writer, drain) = logs.unzip();
         let operation = ApplyOperation {
+            writer,
             actor_id,
             recreate,
             claim: claim.clone(),
@@ -80,7 +99,14 @@ impl DeploymentService {
         let timeout = self.apply_timeout;
         if !self.tasks.spawn(
             "deployment.apply",
-            Box::pin(async move { operation.run(&shutdown, timeout).await }),
+            Box::pin(async move {
+                let (result, ()) = tokio::join!(operation.run(&shutdown, timeout), async move {
+                    if let Some(drain) = drain {
+                        drain.await;
+                    }
+                });
+                result
+            }),
         ) {
             self.store
                 .fail_apply(
@@ -94,7 +120,7 @@ impl DeploymentService {
             self.notifier.changed(id, "updated");
             return Err(DeploymentError::Cancelled);
         }
-        Ok(receiver)
+        Ok((claim.row_version, receiver))
     }
 
     pub async fn reconcile_stale_applies(
@@ -166,6 +192,7 @@ impl DeploymentService {
     }
 }
 struct ApplyOperation {
+    writer: Option<citadel_activities::operation_logs::Writer>,
     actor_id: ActorId,
     recreate: bool,
     claim: ApplyClaim,
@@ -244,9 +271,10 @@ impl ApplyOperation {
         super::mutations::validate_name(&self.claim.name)?;
         match &self.claim.spec.image {
             DeploymentImageInfo::External { image_tag, .. } => {
-                self.send(DeploymentProgress::info(format!(
-                    "Pulling image {image_tag}"
-                )));
+                self.send(DeploymentProgress {
+                    status: Some("Pulling".into()),
+                    ..DeploymentProgress::info(format!("Pulling image {image_tag}"))
+                });
             }
             DeploymentImageInfo::Local { .. } | DeploymentImageInfo::Build { .. } => {}
         }
@@ -563,8 +591,16 @@ impl ApplyOperation {
         Ok(())
     }
 
-    fn send(&self, item: DeploymentProgress) {
-        let _ = self.sender.try_send(item);
+    fn send(&mut self, item: DeploymentProgress) {
+        if let Some(logs) = &mut self.writer {
+            record_progress(logs, &item);
+        }
+        if item.error_message.is_some()
+            || item.status.as_deref() == Some("Completed")
+            || self.sender.capacity() > 1
+        {
+            let _ = self.sender.try_send(item);
+        }
     }
 }
 
@@ -614,5 +650,35 @@ pub(super) fn deployment_error_code(error: &DeploymentError) -> i64 {
         DeploymentError::Runtime(_) | DeploymentError::Storage(_) | DeploymentError::Cancelled => {
             500
         }
+    }
+}
+
+fn record_progress(
+    logs: &mut citadel_activities::operation_logs::Writer,
+    item: &DeploymentProgress,
+) {
+    let Some(text) = item
+        .error_message
+        .as_deref()
+        .or(item.progress_message.as_deref())
+        .or(item.stream.as_deref())
+    else {
+        return;
+    };
+    let stage = match item.status.as_deref() {
+        Some("Configuring") => Some("configure"),
+        Some("Applying") => Some("apply"),
+        Some("Saving") => Some("save"),
+        Some("Pulling") => Some("image"),
+        _ => None,
+    };
+    if item.error_message.is_some() {
+        logs.finish(stage, "error", text);
+    } else if item.status.as_deref() == Some("Completed") {
+        logs.finish(stage, "success", text);
+    } else if item.policy_violation {
+        logs.finding(text);
+    } else {
+        logs.push(stage, "info", text);
     }
 }

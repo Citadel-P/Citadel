@@ -24,8 +24,29 @@ pub trait ImageMutationStore: crate::image_usage::ImageUsageStore {
         registry: Option<Uuid>,
         reference: &'a str,
     ) -> BoxFuture<'a, Result<PreparedImagePull, RuntimeCapabilityError>>;
+    fn begin_pull<'a>(
+        &'a self,
+        id: Uuid,
+        actor: Uuid,
+        platform: Uuid,
+        reference: &'a str,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>>;
+    fn end_failed_pull(
+        &self,
+        id: Uuid,
+        uncertain: bool,
+    ) -> BoxFuture<'_, Result<(), RuntimeCapabilityError>>;
     fn persist_pull<'a>(
         &'a self,
+        platform: Uuid,
+        registry: Option<Uuid>,
+        image: &'a RuntimeImageSummary,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        self.persist_observed_pull(None, platform, registry, image)
+    }
+    fn persist_observed_pull<'a>(
+        &'a self,
+        operation: Option<Uuid>,
         platform: Uuid,
         registry: Option<Uuid>,
         image: &'a RuntimeImageSummary,
@@ -186,6 +207,7 @@ fn error(kind: RuntimeErrorKind, message: &str) -> RuntimeCapabilityError {
 /// Commit observed image state before publishing completion to subscribers.
 #[allow(clippy::too_many_arguments)]
 pub async fn pull_and_persist(
+    operation: Uuid,
     store: &dyn ImageMutationStore,
     runtime: &(
          impl crate::image_pull::ImagePullPort
@@ -226,7 +248,12 @@ pub async fn pull_and_persist(
     let observed =
         crate::image_pull::pull_and_observe(runtime, image, auth, sender, cancel).await?;
     store
-        .persist_pull(input.platform_id, input.registry_id, &observed)
+        .persist_observed_pull(
+            Some(operation),
+            input.platform_id,
+            input.registry_id,
+            &observed,
+        )
         .await?;
     changed("image", "create", &observed.id);
     if let Some(source) = &input.source_image_id {
@@ -332,8 +359,25 @@ mod tests {
         ) -> BoxFuture<'a, Result<PreparedImagePull, RuntimeCapabilityError>> {
             unreachable!()
         }
-        fn persist_pull<'a>(
+        fn begin_pull<'a>(
             &'a self,
+            _: Uuid,
+            _: Uuid,
+            _: Uuid,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+            unreachable!()
+        }
+        fn end_failed_pull(
+            &self,
+            _: Uuid,
+            _: bool,
+        ) -> BoxFuture<'_, Result<(), RuntimeCapabilityError>> {
+            unreachable!()
+        }
+        fn persist_observed_pull<'a>(
+            &'a self,
+            _: Option<Uuid>,
             _: Uuid,
             _: Option<Uuid>,
             _: &'a RuntimeImageSummary,
