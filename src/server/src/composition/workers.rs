@@ -41,6 +41,7 @@ pub struct WorkerSettings {
 }
 
 pub struct WorkerDependencies {
+    pub workflows: Arc<citadel_workflows::WorkflowService>,
     pub schedule_access:
         citadel_adapters::persistence::postgres::backups::scheduling::BackupScheduleAccess,
     pub license_changes: tokio::sync::watch::Receiver<()>,
@@ -160,6 +161,7 @@ pub async fn register(
             .run(Box::new(target_listener), cancellation.child_token()),
     );
     let WorkerDependencies {
+        workflows,
         schedule_access,
         license_changes,
         instance,
@@ -473,6 +475,16 @@ pub async fn register(
             cancellation.child_token(),
             Arc::clone(&stacks),
             realtime.clone(),
+        ),
+    );
+    supervisor.spawn(
+        "workflows",
+        citadel_primitives::JobCategory::Core,
+        crate::workers::workflows::run(
+            workflows,
+            admission.clone(),
+            cancellation.child_token(),
+            notifications.subscribe(RuntimeSignal::Workflows),
         ),
     );
     supervisor.spawn(

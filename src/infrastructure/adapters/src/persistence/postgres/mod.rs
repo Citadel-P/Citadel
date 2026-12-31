@@ -46,4 +46,5 @@ pub mod updates;
 
 pub mod instance;
 mod protected_fields;
+pub mod workflows;
 mod workload_ports;

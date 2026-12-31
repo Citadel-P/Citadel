@@ -660,6 +660,7 @@ impl ApplicationGroupReader {
             | Topic::BuildRun(..) => Build,
             Topic::BuildAgentPool(..) | Topic::BuildAgentPools => BuildAgentPool,
             Topic::ContainerInfo(..) => Platform, // resolved through its actual owner below
+            Topic::WorkflowRuns => return event("WorkflowRunsChanged", Value::Null),
             Topic::OperationHistory => {
                 // All row data, including counts, comes from the authorized page read.
                 return event("OperationHistoryChanged", Value::Null);

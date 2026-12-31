@@ -76,7 +76,8 @@ impl ApplicationGroupReader {
                 self.activity_kind(p, g, Some(lease)).await?;
                 return Ok(());
             }
-            OperationHistory | AlertEvents | Credentials | Registries | ManagedSwarmServices => {
+            WorkflowRuns | OperationHistory | AlertEvents | Credentials | Registries
+            | ManagedSwarmServices => {
                 return Ok(());
             } // The snapshot's SQL filters by this authenticated actor.
             Operation(key) | OperationLogs(key) => {

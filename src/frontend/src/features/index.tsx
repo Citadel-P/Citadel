@@ -70,6 +70,7 @@ export const ResourcePages: Partial<Record<ResourceType, ReturnType<typeof list>
   SwarmService: list(() => import('./swarm-services').then((m) => m.SwarmServiceComponents)),
   Stack: list(() => import('./stacks').then((m) => m.StackComponents)),
   Activity: list(() => import('./activities').then((m) => m.ActivityComponents)),
+  Workflow: list(() => import('./workflows').then((m) => m.WorkflowComponents)),
   AlertRule: list(() => import('./alerters/alert-rules').then((m) => m.AlertRuleComponents)),
   Alert: list(() => import('./alerters/alert-events').then((m) => m.AlertEventComponents)),
   GitRepository: list(() => import('./git-repos').then((m) => m.GitRepoComponents)),

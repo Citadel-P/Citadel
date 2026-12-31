@@ -14,6 +14,7 @@ pub(crate) mod scripts;
 pub(crate) mod stacks;
 pub(crate) mod swarm_services;
 pub(crate) mod volume_helpers;
+pub(crate) mod workflows;
 
 pub use crate::composition::workers::{WorkerDependencies, WorkerSettings, register};
 

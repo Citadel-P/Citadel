@@ -1,4 +1,5 @@
 mod model;
+mod notification;
 pub use model::AlertEvent;
 mod commands;
 pub use commands::NewAlertEvent;

@@ -30,6 +30,7 @@ citadel-dashboards = { path = "../../features/dashboards" }
 citadel-primitives = { path = "../../features/primitives" }
 citadel-licensing = { path = "../../features/licensing" }
 citadel-activities = { path = "../../features/activities" }
+citadel-workflows = { path = "../../features/workflows" }
 citadel-docker-api = { path = "../docker-api" }
 aes-gcm.workspace = true
 async-stream.workspace = true

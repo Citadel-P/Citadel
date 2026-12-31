@@ -979,6 +979,7 @@
           "Script",
           "Build",
           "BuildAgentPool",
+          "Workflow",
           "BackupPolicy",
           "License",
           "Updates",
@@ -1235,6 +1236,9 @@
             "format": "uuid",
             "type": "string"
           },
+          "isSystem": {
+            "type": "boolean"
+          },
           "limitedTo": {
             "items": {
               "$ref": "#/components/schemas/AlertResourceScope"
@@ -1278,6 +1282,7 @@
           }
         },
         "required": [
+          "isSystem",
           "capabilities",
           "id",
           "name",
@@ -1337,6 +1342,10 @@
           "WebhookStackGitDeployFailed",
           "ScriptRunFailed",
           "BuildRunFailed",
+          "WorkflowSucceeded",
+          "WorkflowFailed",
+          "WorkflowCancelled",
+          "WorkflowUnconfirmed",
           "BackupRunFailed",
           "BuildAgentPoolUnavailable",
           "LicenseEnteredGracePeriod",

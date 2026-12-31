@@ -33,7 +33,11 @@ fn rule_responses_expose_resource_classification_without_changing_write_inputs()
                 created_at: chrono::Utc::now(),
             },
         };
-        let view = AlertRuleView::try_from(rule).unwrap();
+        let view = AlertRuleView::try_from(rule.clone()).unwrap();
+        assert!(!view.is_system);
+        let mut builtin = rule;
+        builtin.audit.created_by_actor_id = citadel_primitives::ActorId::new(Uuid::from_u128(1));
+        assert!(AlertRuleView::try_from(builtin).unwrap().is_system);
         let json = serde_json::to_value(view).unwrap();
         assert_eq!(json["resourceType"], kind.resource_type().as_str());
         assert_eq!(json["type"], kind.as_str());

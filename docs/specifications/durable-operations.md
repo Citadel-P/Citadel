@@ -151,7 +151,45 @@ Publish terminal progress after persistence.
 have additional recovery rules because retrying their external effects can
 overwrite data or replace a running installation.
 
+## Manual workflow runs
+
+The built-in Back up and deploy workflow accepts a request UUID and the
+Stack and policy IDs, their selected row versions and optional rule IDs
+for success, failure, cancellation and unconfirmed outcomes. A
+repeated key for the same actor, targets and versions returns the existing
+record during retention, even after the native claim advanced a version.
+The run list prioritizes active runs and accepts an exact run ID or an
+active Stack filter under the same actor and resource read checks. A partial unique index admits one
+active run per Stack. Core reloads the initiating identity and checks the
+native permissions at dispatch. The first implementation supports one
+attempt per step in a fixed sequence.
+
+Backup enqueue and Stack Apply write the exact child identifier into
+`workflowruns` in their respective claim transactions. A stale workflow
+version cannot overwrite a concurrent cancellation or child admission.
+Cancellation
+is idempotent and skips future actions. If execution permissions change,
+Core still waits for an accepted native claim to settle before releasing
+the Stack. The native workers own recovery. The workflow rechecks backup
+availability, one-to-one mount coverage, the saved snapshot IDs and
+execution permissions before Apply. Stack completion records
+only the container IDs observed for that Apply. The workflow waits for the
+committed receipt and fresh, complete health evidence for its release and
+containers. A reported Docker probe time must postdate the receipt.
+Missing backup evidence or an unconfirmed receipt stops the run. The terminal
+write also records pending evaluation when that outcome has a selected
+rule. It releases the Stack independently of alert creation. The workflow
+worker reconciles pending evaluations using the same lease and due queue.
+See [workflow alert evaluation](monitoring-and-alerting.md#workflow-outcomes).
+
+Runs upgraded from direct channels during Backup, Deploy or Health
+retain their native child claims. Migration 0017 records
+`SkippedOnUpgrade` independently of the run outcome. Later transitions
+preserve that notice. Core cannot infer an authorized rule from a
+channel ID. It never replays an ambiguous direct send.
+
 ## Regression coverage
 
 - [Deployment service tests](../../src/features/deployments/src/service/tests.rs) cover disconnected callers, rejected admission, preflight failure, completion retries and stale claims.
 - [Backup admission](../../src/infrastructure/adapters/tests/backup_execution/admission.rs) and [completion tests](../../src/infrastructure/adapters/tests/backup_execution/completion.rs) exercise contention, recovery and failed result writes.
+- [Workflow admission and recovery](../../src/infrastructure/adapters/tests/stack_persistence.rs) exercises request replay, atomic child correlation, expired snapshots and cancellation fencing. [Health evidence tests](../../src/features/workflows/src/service/evidence.rs) reject stale, mismatched and partial observations.

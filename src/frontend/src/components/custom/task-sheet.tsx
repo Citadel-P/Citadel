@@ -367,6 +367,22 @@ function AlertHistory({ event }: { event: AlertEventView }) {
   );
 }
 
+function WorkflowRunLink({ runId, eventId }: { runId: string; eventId: string }) {
+  const { close } = useTaskSheet('Alert');
+  // The alert can be shared with a team. Only the initiator's authorized
+  // history can confirm that this exact run still exists and is readable.
+  const run = useRead('listWorkflowRuns', { query: { runId } }, { meta: { suppressErrorToast: true } });
+  if (!run.isSuccess || !run.data.data.some((r) => r.id === runId && r.alertEventId === eventId)) return null;
+  return (
+    <Link
+      to={'/workflows?run=' + encodeURIComponent(runId)}
+      onClick={close}
+      className="w-fit text-primary hover:underline">
+      View workflow run
+    </Link>
+  );
+}
+
 function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   const { data, isLoading, error } = useRead('getAlertEvent', { id: alertEventId });
   const { liveAlertEvents } = useAlertFeed();
@@ -413,6 +429,9 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
               resourceName={event.resourceName}
               resourcePath={event.resourcePath}
             />
+            {event.type.startsWith('Workflow') && typeof event.info?.WorkflowRunId === 'string' && (
+              <WorkflowRunLink runId={event.info.WorkflowRunId} eventId={event.id} />
+            )}
             <div className="flex flex-row gap-4">
               <AlertEventActions
                 status={event.status}

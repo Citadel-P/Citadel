@@ -77,6 +77,9 @@ impl Group {
         event: &PublishedRuntimeEvent,
         lease: &crate::realtime::AuthorizationLease,
     ) -> bool {
+        if matches!(self.topic(), Topic::WorkflowRuns) {
+            return self.affected_by(event) && lease.belongs_to(event.resource_id);
+        }
         if matches!(self.topic(), Topic::Operation(_)) {
             return self.affected_by(event) && event.affects_resource(lease.scope(&self.name));
         }
@@ -109,6 +112,9 @@ impl Group {
     }
 
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
+        if matches!(self.topic(), Topic::WorkflowRuns) {
+            return event.resource_type == "WorkflowRun";
+        }
         if matches!(self.topic(), Topic::OperationHistory) {
             return match event.resource_type {
                 "Platform" => {

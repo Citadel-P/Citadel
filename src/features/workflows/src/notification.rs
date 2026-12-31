@@ -1,0 +1,68 @@
+use crate::{Outcome, Run, Step};
+use chrono::{DateTime, Utc};
+use citadel_alerts::{AlertObservation, AlertType};
+
+impl Run {
+    pub fn observation(
+        &self,
+        name: String,
+        kind: AlertType,
+        observed_at: DateTime<Utc>,
+    ) -> AlertObservation {
+        // The worker passes the committed finish time, even on a delayed retry.
+        let elapsed = (observed_at - self.started_at).num_milliseconds().max(0);
+        let detail = self.outcome_detail();
+        let workflow = "Back up and deploy";
+        let message = format!("{workflow} · {name} · {}\n{detail}", self.outcome);
+        AlertObservation {
+            alert_type: kind.to_string(),
+            info: serde_json::json!({
+                "HumanMessage": message,
+                "WorkflowRunId": self.id,
+                "WorkflowName": workflow,
+                "DurationMs": elapsed,
+                "Outcome": self.outcome.as_str(),
+                "FailedStep": self.failed_step.map(|s|s.as_str()),
+                "Summary": detail,
+            }),
+            resource_id: self.targets.stack,
+            resource_name: name,
+            resource_type: "Stack".into(),
+            deduplication_component: self.id.to_string(),
+            observed_at,
+            value: None,
+            matched: true,
+        }
+    }
+
+    fn outcome_detail(&self) -> String {
+        match self.outcome {
+            Outcome::Succeeded => "Backup completed and Stack health verified.".into(),
+            Outcome::Cancelled => match self.step {
+                Step::Backup if self.backup.is_none() => {
+                    "Cancelled before backup. Deployment skipped."
+                }
+                Step::Backup => "Backup cancelled. Deployment skipped.",
+                Step::Deploy => "Backup completed. Deployment cancelled before it started.",
+                Step::Health => "Backup and deployment completed. Health verification cancelled.",
+                _ => "Remaining steps were cancelled.",
+            }
+            .into(),
+            _ => {
+                let reason = self
+                    .reason
+                    .as_deref()
+                    .unwrap_or("Review the workflow run for details.");
+                match self.failed_step {
+                    Some(Step::Health) if self.health_after.is_some() => {
+                        format!("Backup and deployment completed. {reason}")
+                    }
+                    Some(Step::Deploy) if !self.snapshots.is_empty() => {
+                        format!("Backup completed. {reason}")
+                    }
+                    _ => reason.to_owned(),
+                }
+            }
+        }
+    }
+}

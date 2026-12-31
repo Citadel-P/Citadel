@@ -439,6 +439,34 @@ impl PostgresStackRepository {
                 .bind(if claim.operation=="Rollback" {"Rollback"} else {"Stack"})
                 .bind(id).bind(platform_id).bind(&claim.name).bind(claim.row_version).bind(release_id)
                 .execute(&mut *tx).await.map_err(storage)?;
+            if let Some(citadel_stacks::StackCaller::Workflow { actor: owner, run }) =
+                options.caller
+            {
+                if owner != actor
+                    || rollback_release_id.is_some()
+                    || !matches!(claim.spec, StackSpec::WebEditor { .. })
+                {
+                    return Err(StackError::Forbidden);
+                }
+                // As with Restore, fence retention before the final snapshot check.
+                sqlx::query("SELECT r.id FROM backuprepositories r JOIN backupruns b ON b.backuprepositoryid=r.id
+                    JOIN workflowruns w ON w.backuprunid=b.id WHERE w.id=$1 AND r.archivedat IS NULL FOR UPDATE OF r,b")
+                    .bind(run).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
+                let attached = sqlx::query(include_str!("../workflows/attach_stack.sql"))
+                    .bind(run)
+                    .bind(actor.value())
+                    .bind(id)
+                    .bind(options.expected_version)
+                    .bind(format!("stack-{id}-{}", claim.row_version))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                if attached.rows_affected() != 1 {
+                    return Err(StackError::Conflict(
+                        "Workflow or snapshot changed before Apply.".into(),
+                    ));
+                }
+            }
             sqlx::query("SELECT pg_notify($1, '')")
                 .bind(citadel_runtime::RuntimeSignal::StackRecovery.channel())
                 .execute(&mut *tx)
@@ -606,6 +634,13 @@ impl PostgresStackRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
+                // Record only evidence captured for this Apply. The Stack inventory
+                // can retain older IDs when a post-Apply inspection fails.
+                if let Some(ids) = container_ids {
+                    sqlx::query("UPDATE workflowruns SET deployedcontainers=$2 WHERE operationid=$1 AND finishedat IS NULL")
+                        .bind(format!("stack-{}-{}",claim.stack_id,claim.row_version))
+                        .bind(&ids.applied).execute(&mut *tx).await.map_err(storage)?;
+                }
                 if let Some(commit) = applied_git_commit {
                     sqlx::query("DELETE FROM stackwebhookdeployqueue WHERE stackid=$1 AND expectedstackreleaseid=$2 AND expectedspecfingerprint=$3 AND lower(COALESCE(resolvedcommitsha,CASE WHEN NOT comparepaths THEN dispatchedcommitsha END))=lower($4) AND status='Queued' AND attempts>0")
                         .bind(claim.stack_id).bind(claim.release_id)

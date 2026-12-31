@@ -4,6 +4,7 @@ members = [
     "src/agent",
     "src/server",
     "src/features/activities",
+    "src/features/workflows",
     "src/features/updates",
     "src/features/alerts",
     "src/features/scripts",

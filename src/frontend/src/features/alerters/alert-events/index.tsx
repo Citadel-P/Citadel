@@ -61,11 +61,13 @@ function AlertEventsContent({ actions }: { actions: RequiredComponents['Dropdown
   );
 }
 
-const resourceOptions = Object.values(AlertResourceType).map((value) => ({
-  value,
-  label: value,
-  icon: CitadelIcons[value],
-}));
+const resourceOptions = Object.values(AlertResourceType)
+  .filter((type) => type !== AlertResourceType.Workflow)
+  .map((value) => ({
+    value,
+    label: value,
+    icon: CitadelIcons[value],
+  }));
 
 function SearchSection() {
   const [query, setQuery] = useAlertEventQuery();
@@ -125,6 +127,7 @@ function SearchSection() {
         className={filterFieldClassName}
       />
       {query.resourceType !== 'All' &&
+        query.resourceType !== AlertResourceType.Workflow &&
         query.resourceType !== AlertResourceType.Webhook &&
         query.resourceType !== AlertResourceType.Updates &&
         query.resourceType !== AlertResourceType.License && (
@@ -159,6 +162,7 @@ function getAlertTypeResourceType(type: AlertType): AlertResourceType {
   if (type.startsWith('Build')) return AlertResourceType.Build;
   if (type.startsWith('Deployment')) return AlertResourceType.Deployment;
   if (type.startsWith('SwarmService')) return AlertResourceType.SwarmService;
+  if (type.startsWith('Workflow')) return AlertResourceType.Stack;
   if (type.startsWith('Stack')) return AlertResourceType.Stack;
   return AlertResourceType.Platform;
 }

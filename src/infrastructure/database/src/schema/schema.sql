@@ -5259,3 +5259,83 @@ CREATE INDEX ix_operationlogs_retention ON operationlogs (createdat);
 ALTER TABLE operationlogs
     ADD COLUMN kind text NOT NULL DEFAULT 'output' CHECK (kind IN ('output','policy','terminal')),
     ADD COLUMN truncated boolean NOT NULL DEFAULT false;
+
+-- Manual runs of the built-in Back up and deploy workflow. Each child
+-- association is written inside the native admission transaction.
+CREATE TABLE workflowruns (
+    id uuid PRIMARY KEY,
+    actorid uuid NOT NULL,
+    stackid uuid NOT NULL,
+    policyid uuid NOT NULL,
+    channelid uuid NOT NULL,
+    stackversion bigint NOT NULL,
+    policyversion bigint NOT NULL,
+    channelversion text NOT NULL,
+    stage text NOT NULL CHECK (stage IN ('Backup','Deploy','Health','Notify','Delivering')),
+    status text NOT NULL DEFAULT 'Running' CHECK (status IN ('Running','Succeeded','Failed','Cancelled','Unconfirmed')),
+    cancelrequested boolean NOT NULL DEFAULT false,
+    backuprunid uuid UNIQUE,
+    operationid text UNIQUE,
+    releaseid uuid,
+    snapshots text[] NOT NULL DEFAULT '{}',
+    deployedcontainers text[] NOT NULL DEFAULT '{}',
+    failedstep text,
+    reason text,
+    delivery text,
+    healthafter timestamptz,
+    healthyat timestamptz,
+    startedat timestamptz NOT NULL DEFAULT clock_timestamp(),
+    finishedat timestamptz,
+    nextcheck timestamptz NOT NULL DEFAULT clock_timestamp(),
+    rowversion bigint NOT NULL DEFAULT 0,
+    CHECK ((status = 'Running') = (finishedat IS NULL)),
+    CHECK (operationid IS NULL OR (backuprunid IS NOT NULL AND cardinality(snapshots)>0))
+);
+CREATE UNIQUE INDEX ix_workflowruns_active ON workflowruns(stackid) WHERE finishedat IS NULL;
+CREATE INDEX ix_workflowruns_due ON workflowruns(nextcheck,id) WHERE finishedat IS NULL;
+CREATE INDEX ix_workflowruns_actor ON workflowruns(actorid,startedat DESC);
+
+-- Keep historical channel and delivery evidence. New runs select rules independently.
+ALTER TABLE workflowruns
+    ALTER COLUMN channelid DROP NOT NULL,
+    ALTER COLUMN channelversion DROP NOT NULL,
+    ADD COLUMN successruleid uuid,
+    ADD COLUMN failureruleid uuid,
+    ADD COLUMN cancellationruleid uuid,
+    ADD COLUMN unconfirmedruleid uuid,
+    ADD COLUMN alerteventid uuid,
+    ADD COLUMN alertstatus text CHECK (alertstatus IN ('Pending','Created','Suppressed','Failed'));
+CREATE INDEX ix_workflowruns_pending_alert ON workflowruns(nextcheck,id) WHERE alertstatus='Pending';
+
+-- Never replay a direct send whose outcome was not recorded before upgrading.
+UPDATE workflowruns SET
+    status=CASE WHEN failedstep IS NOT NULL THEN 'Failed'
+                WHEN stage='Delivering' THEN 'Unconfirmed'
+                WHEN cancelrequested THEN 'Cancelled' ELSE 'Succeeded' END,
+    delivery=CASE WHEN stage='Delivering' THEN 'Unknown' ELSE 'Skipped' END,
+    reason=COALESCE(reason,CASE WHEN stage='Delivering' THEN 'Prior notification outcome unknown. Check the original destination.' ELSE 'Direct notification skipped during upgrade.' END),
+    finishedat=clock_timestamp(),rowversion=rowversion+1
+WHERE finishedat IS NULL AND stage IN ('Notify','Delivering');
+
+INSERT INTO alertrules(id,createdbyactorid,limitedto,quiethours,name,type,severity,status) VALUES
+('019d0000-0001-7000-8002-000000000001','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Succeeded','WorkflowSucceeded','Info','Enabled'),
+('019d0000-0001-7000-8002-000000000002','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Failed','WorkflowFailed','Critical','Enabled'),
+('019d0000-0001-7000-8002-000000000003','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Cancelled','WorkflowCancelled','Info','Enabled'),
+('019d0000-0001-7000-8002-000000000004','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Unconfirmed','WorkflowUnconfirmed','Warning','Enabled');
+
+-- A channel selected before rule-based alerts has no equivalent authorized rule.
+-- Keep that fact visible through subsequent backup, deployment and health transitions.
+ALTER TABLE workflowruns DROP CONSTRAINT workflowruns_alertstatus_check,
+    ADD CONSTRAINT workflowruns_alertstatus_check
+        CHECK (alertstatus IN ('Pending','Created','Suppressed','Failed','SkippedOnUpgrade'));
+
+UPDATE workflowruns SET alertstatus='SkippedOnUpgrade', delivery='Skipped', rowversion=rowversion+1
+WHERE channelid IS NOT NULL AND delivery IS NULL AND alertstatus IS NULL
+  AND stage IN ('Backup','Deploy','Health') AND status <> 'Cancelled';
+
+-- A deleted custom rule removes its events. Retain the outcome and creation evidence.
+UPDATE workflowruns w SET alerteventid=NULL
+WHERE alerteventid IS NOT NULL AND NOT EXISTS (SELECT FROM alertevents e WHERE e.id=w.alerteventid);
+CREATE INDEX ix_workflowruns_alertevent ON workflowruns(alerteventid) WHERE alerteventid IS NOT NULL;
+ALTER TABLE workflowruns ADD CONSTRAINT fk_workflowruns_alertevent
+    FOREIGN KEY (alerteventid) REFERENCES alertevents(id) ON DELETE SET NULL;

@@ -70,6 +70,7 @@ pub(super) struct RuntimeContext {
 }
 
 pub struct ServerComponents {
+    pub workflows: Arc<citadel_workflows::WorkflowService>,
     pub restart: crate::restart::RestartControl,
     pub admission: citadel_runtime::admission::AdmissionGate,
     pub database_health: Arc<dyn citadel_runtime::database_health::DatabaseHealth>,
@@ -373,6 +374,18 @@ impl ServerComponents {
         let checker = updates::build(&pool, realtime_hub.clone())?;
         let agent_updates = agent_updates.with_core(checker.clone(), update_installation.clone());
         let checker = checker.with_agents(agent_updates.clone());
+        let changes =
+            citadel_server::realtime::owner_change_callback(realtime_hub.clone(), "WorkflowRun");
+        let workflows = Arc::new(citadel_workflows::WorkflowService {
+            store: Arc::new(
+                citadel_adapters::persistence::postgres::workflows::PostgresWorkflows(pool.clone()),
+            ),
+            identity: identity.clone(),
+            backups: backups.clone(),
+            stacks: stacks.clone(),
+            alerts: alert_store.clone(),
+            changed: Arc::new(move |actor| changes(Some(actor.value()))),
+        });
         let background_services = background::BackgroundServices {
             docker: docker.clone(),
             agent,
@@ -388,6 +401,7 @@ impl ServerComponents {
         };
         Ok((
             Self {
+                workflows,
                 admission,
                 database_health,
                 git_repositories,

@@ -37,6 +37,7 @@ impl TryFrom<citadel_alerts::AlertChannel> for AlertChannelView {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertRuleView {
+    pub is_system: bool,
     #[schema(required = true)]
     pub capabilities: Option<crate::api::resources::capabilities::ResourceCapabilitiesView>,
     pub id: Uuid,
@@ -70,6 +71,7 @@ impl TryFrom<citadel_alerts::AlertRule> for AlertRuleView {
     fn try_from(value: citadel_alerts::AlertRule) -> Result<Self, Self::Error> {
         let alert_type: AlertType = decode(value.alert_type.into())?;
         Ok(Self {
+            is_system: value.audit.created_by_actor_id.value() == Uuid::from_u128(1),
             capabilities: None,
             id: value.id,
             name: value.name,
@@ -237,7 +239,15 @@ pub(crate) struct Count {
     pub(crate) count: i64,
 }
 
-pub(crate) fn alert_resource_path(event: &citadel_alerts::AlertEvent) -> Option<String> {
+pub(crate) fn notification_path(event: &citadel_alerts::AlertEvent) -> Option<String> {
+    // Shared channel recipients can read an alert without owning the workflow run.
+    if event.alert_type.starts_with("Workflow") {
+        return Some(format!("/alerts/{}", event.id));
+    }
+    alert_resource_path(event)
+}
+
+fn alert_resource_path(event: &citadel_alerts::AlertEvent) -> Option<String> {
     let id = event.resource_id?;
     let prefix = match event.resource_type.as_str() {
         "Platform" => "platforms",

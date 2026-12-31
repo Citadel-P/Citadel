@@ -14,7 +14,7 @@ Notifications are delivered through notification channels. The Citadel server im
 
 ## Browse rules
 
-Rules are grouped automatically by **Alert Type**; **Applies to** limits which
+Rules are grouped automatically by resource type; **Applies to** limits which
 specific resources a rule covers. Expand a group to see its rules. Filter by
 severity or channel beside **Add Rule**, or search by name or ID.
 Group counts describe enabled/disabled configuration, not active incidents, and
@@ -170,6 +170,10 @@ Select the matching **Type** in Citadel, then enter the URL described below.
 The screenshots show Citadel's actual forms with demonstration values; replace
 all example credentials and destinations with your own.
 
+On channels that support titles, Citadel includes the severity, resource
+name and condition. For example, a failed backup can appear as
+`[Critical] nightly-backup · Backup failed`.
+
 ### Email (SMTP)
 
 Select **Email** to deliver notifications through an SMTP server.
@@ -239,6 +243,10 @@ in a channel intended for operational notifications.
 
 Select **Send Test Notification** and confirm the message appears in the chosen
 Discord channel. Then **Save** and assign it to a rule.
+
+Citadel keeps the title, summary and link together in one Discord card
+for short alerts. It sets `splitLines=false` when sending, including for
+existing channels. Long messages can still split at the sender's size limit.
 
 ### Microsoft Teams
 
@@ -446,7 +454,7 @@ Configuration -> Alert Rules -> Add Rule
 Set:
 
 - `Alert Type`: condition that produces the alert. This is fixed after the rule is created.
-- `Name`: stable name shown in alert events and notification titles.
+- **Name** helps you identify the rule in Alert Rules and workflow selectors.
 - `Status`: enabled rules can trigger; disabled rules are ignored.
 - `Severity`: default severity for alert events created by this rule.
 - `Cooldown`: minimum time before the same rule can trigger again for the same resource.
@@ -514,6 +522,7 @@ Choose a type based on the condition you need to investigate:
 | Stack Git and configuration | `StackGitUpdateAvailable`, `StackGitAutoUpdated`, `StackGitAutoDeployFailed`, `StackConfigurationResolutionFailed` |
 | Webhook | `WebhookAuthenticationFailed`, `WebhookDispatchFailed`, `WebhookGitRepoSyncFailed`, `WebhookStackGitDeployFailed` |
 | Scripts | `ScriptRunFailed` |
+| Workflow | `WorkflowSucceeded`, `WorkflowFailed`, `WorkflowCancelled`, `WorkflowUnconfirmed` |
 | Backups | `BackupRunFailed` |
 | Builds | `BuildRunFailed`, `BuildAgentPoolUnavailable` |
 | License | `LicenseEnteredGracePeriod`, `LicenseExpired` |
@@ -535,6 +544,45 @@ excluded. Each failed run is a separate incident with a link to its logs;
 reprocessing the same result does not create another incident. Configure channels
 on the seeded **Backup Run Failed** rule as described above. See
 [backup alerts](/resources/backups#alerts).
+
+### Workflow outcomes
+
+The **Workflow** group includes four built-in rules. Each starts enabled
+without channels. A run uses only the rule explicitly selected for its
+final outcome. Leaving all four selections empty runs the workflow silently.
+The notification includes the Stack name, outcome, workflow name, duration
+and a summary of what happened. For example, cancelling a backup produces
+`[Info] workflow-test · Workflow cancelled` with the message
+“Backup cancelled. Deployment skipped.” On Discord, **View alert** opens
+the shared alert. Independent monitoring rules can still send their own alerts.
+
+With Advanced Alerting, you can create another rule for the same outcome
+with different channels, severity, Stack scope, cooldown or quiet hours.
+For example, route production failures to the on-call team and test failures
+to a development channel. The selected rule takes precedence even if another
+rule has higher severity.
+
+Citadel checks the selected rule again when the run finishes. A disabled
+rule, changed scope, quiet hours or cooldown can suppress an alert.
+Deleting a selected rule or revoking access can prevent alert creation.
+The run keeps its original outcome in all these cases.
+
+**Alert created** means Citadel recorded the event. **View alert** opens
+its details. Deleting a custom rule removes its events and their links
+from run details. The run still records that Citadel created the alert.
+Each active channel receives a separate delivery job.
+Informational workflow events close immediately so they stay out of the
+unresolved count. Turn off **Unresolved only** in **Alerts** to see them.
+Warning and Critical events stay open for investigation. Events belong to
+the target Stack. Channel messages link to the alert so teammates with
+access to the event can open it. **View workflow run** appears in the
+alert for the initiating account while the run is retained and both
+the Stack and backup policy remain accessible.
+
+If a run was already backing up, deploying or checking health when you
+upgraded from direct channel notifications, it continues with a
+**Notification skipped during upgrade** notice. Check the result in
+**Workflows** and select rules for future runs.
 
 ## Recommended Rules
 

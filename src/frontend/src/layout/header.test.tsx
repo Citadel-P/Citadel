@@ -207,6 +207,35 @@ describe('AlertBell', () => {
     expect(screen.queryByRole('button', { name: 'Copy alert link' })).toBeNull();
   });
 
+  it.each([true, false])('opens the shared workflow alert and checks run visibility (owner %s)', async (owner) => {
+    const runId = '00000000-0000-0000-0000-000000000221';
+    const event = {
+      ...alertEvent,
+      type: AlertType.WorkflowFailed,
+      resourceType: AlertResourceType.Stack,
+      resourcePath: '/stacks/edit/' + alertEvent.resourceId,
+      info: { WorkflowRunId: runId },
+    };
+    const requested = vi.fn();
+    server.use(
+      http.get('*/api/v1/alertEvents/:id', () => HttpResponse.json(event)),
+      http.get('*/api/v1/workflows/runs', ({ request }) => {
+        requested(new URL(request.url).searchParams.get('runId'));
+        return HttpResponse.json(owner ? [{ id: runId, alertEventId: event.id }] : []);
+      }),
+    );
+    const { user } = renderCitadel(<AlertTestRoot event={event} />, { route: '/alerts/' + event.id });
+    expect(await screen.findByRole('heading', { name: 'Workflow Failed' })).toBeVisible();
+    await waitFor(() => expect(requested).toHaveBeenCalledWith(runId));
+    if (owner) {
+      await user.click(await screen.findByRole('link', { name: 'View workflow run' }));
+      expect(screen.getByTestId('location')).toHaveTextContent('/workflows?run=' + runId);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole('link', { name: 'View workflow run' })).not.toBeInTheDocument();
+    }
+  });
+
   it('opens the alert sheet when a shared URL is loaded', async () => {
     const { user } = renderCitadel(<AlertTestRoot />, {
       route: `/alerts/${alertEvent.id}`,

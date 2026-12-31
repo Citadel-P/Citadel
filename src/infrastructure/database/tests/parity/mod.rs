@@ -19,6 +19,7 @@ mod memory_breakdown;
 mod query_indexes;
 mod secret_providers;
 mod statistics_storage;
+mod workflow_alerts;
 mod workload_apply_baselines;
 
 // Dedicated child databases keep these destructive migration probes independent

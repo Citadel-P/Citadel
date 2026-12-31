@@ -50,6 +50,7 @@ pub fn router(
     config: &Config,
 ) -> Result<Routers, Box<dyn std::error::Error>> {
     let ServerComponents {
+        workflows,
         admission,
         docker,
         updates,
@@ -255,6 +256,9 @@ pub fn router(
             identity: Arc::clone(&identity),
             services: Arc::clone(&swarm_services),
         },
+    ))
+    .merge(citadel_server::api::routes::workflows::router(
+        citadel_server::api::routes::workflows::WorkflowsHttpState { workflows },
     ))
     .merge(stacks_http::router(stacks_http::StacksHttpState {
         copy_eligibility: Some(copies.clone()),

@@ -108,6 +108,64 @@ are not supported.
 
 New to Citadel? Start with the [quick start](/getting-started/quick-start).
 
+## Back up and deploy a Stack
+
+Open **Automation → Workflows** to run **Back up and deploy** once. Choose
+a running Docker Standalone Stack created with the Web Editor and an
+enabled Backup Policy for that Stack. You need Apply access to the Stack
+and Execute access to the policy. Every container needs a working health
+check. Stacks with host commands are excluded.
+
+### Optional alerts
+
+Expand **Alerts** to choose a rule for each outcome you care about.
+Each selector lists enabled Workflow rules for that outcome and Stack
+that you can execute. Leave **None** selected to skip that alert.
+Changing the Stack keeps your selections. If a rule no longer applies,
+expand **Alerts** and replace it or choose **None** before starting.
+Custom rules require Advanced Alerting. Built-in rules remain available
+on Community.
+
+To send failures to Discord and email, open **Configuration → Alert Rules**,
+expand **Workflow**, and attach both channels to **Workflow Failed**.
+In Workflows, select that rule under **On failure**. A rule with no
+channels can still create an in-app alert. See
+[workflow alert rules](/resources/alert-rules#workflow-outcomes) for
+scope, delivery and quiet hours.
+
+### Start and follow a run
+
+Review the detected storage before choosing **Run workflow**. If the Stack
+or policy changes after selection, choose **Refresh settings** and review
+the targets again. Citadel checks the selected versions at submission.
+
+The backup captures live files. It cannot guarantee application consistency
+for a database that is writing to disk. The deployment uses the saved Stack
+and its usual image pull settings. A moving tag can resolve to a new image.
+
+Citadel waits for a successful backup and checks the snapshot for every
+storage item again before deploying. A warning, missing snapshot or change
+in coverage blocks deployment. After deployment, Citadel waits up to five
+minutes for fresh healthy observations of the deployed containers. When
+Docker reports a probe timestamp, that probe must also be newer than the
+completed deployment.
+
+You can close the page while the run continues. Reopen it from **Your
+recent runs** or the workflow icon on the participating Stack while it
+runs. Select a log link to inspect the exact backup or deployment in
+**History → Operations**. Recent runs show up to 100 of your runs, with
+active runs first. Saved run links can open older records while you still
+have access to the Stack and policy. Completed run records are eligible
+for cleanup after 90 days. Backups and operation logs have their own
+retention rules.
+
+**Cancel run** requests cancellation of an active backup and skips later
+steps. A deployment already in progress can finish. Its release stays
+visible in the run. Cancelling after a step fails preserves that failure.
+Citadel does not automatically roll back the Stack or restore data.
+For an unconfirmed outcome, inspect the operation and current Stack before
+starting again.
+
 ## Activities and Operations
 
 Open **Monitoring → History** to investigate a change across resources. Choose

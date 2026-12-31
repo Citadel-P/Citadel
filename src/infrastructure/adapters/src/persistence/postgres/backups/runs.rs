@@ -23,6 +23,7 @@ impl PostgresBackupPersistence {
         trigger: &str,
         expected_webhook: Option<&'a citadel_primitives::WebhookConfig>,
         expected_row_version: Option<i64>,
+        workflow: Option<Uuid>,
     ) -> BoxFuture<'a, Result<BackupRun, BackupError>> {
         let trigger = trigger.to_owned();
         Box::pin(async move {
@@ -64,6 +65,22 @@ impl PostgresBackupPersistence {
                 .await
                 .map_err(storage)?;
             sqlx::query("UPDATE backuppolicies SET controlstate='Processing',currentrunid=$2,controlstartedat=EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::bigint,updatedat=CURRENT_TIMESTAMP,rowversion=rowversion+1 WHERE id=$1").bind(policy_id).bind(id).execute(&mut *tx).await.map_err(storage)?;
+            if let Some(run) = workflow {
+                let attached = sqlx::query(include_str!("../workflows/attach_backup.sql"))
+                    .bind(run)
+                    .bind(actor.value())
+                    .bind(policy_id)
+                    .bind(expected_row_version)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                if attached.rows_affected() != 1 {
+                    return Err(BackupError::Conflict(
+                        "Workflow changed before backup admission.".into(),
+                    ));
+                }
+            }
             record_run_activity(&mut tx, id).await?;
             tx.commit().await.map_err(storage)?;
             self.get_run(id).await
@@ -139,7 +156,7 @@ impl PostgresBackupPersistence {
         trigger: &str,
         expected_row_version: Option<i64>,
     ) -> BoxFuture<'_, Result<BackupRun, BackupError>> {
-        self.enqueue_run(actor, policy_id, trigger, None, expected_row_version)
+        self.enqueue_run(actor, policy_id, trigger, None, expected_row_version, None)
     }
 }
 
@@ -154,6 +171,7 @@ impl PostgresBackupPersistence {
             policy_id,
             "Webhook",
             Some(expected_webhook),
+            None,
             None,
         )
     }

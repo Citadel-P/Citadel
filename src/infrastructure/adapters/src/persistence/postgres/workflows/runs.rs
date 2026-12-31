@@ -1,0 +1,217 @@
+use citadel_primitives::{ActorId, ResourceType};
+use citadel_workflows::{
+    Outcome, ResultOf, Run, Settlement, Targets, WorkflowError as Error, WorkflowRepository,
+};
+use sqlx::{PgPool, Row, postgres::PgRow};
+use uuid::Uuid;
+
+pub struct PostgresWorkflows(pub PgPool);
+
+fn storage(e: sqlx::Error) -> Error {
+    if e.as_database_error()
+        .is_some_and(|e| e.is_unique_violation())
+    {
+        Error::Conflict
+    } else {
+        Error::Storage(e.to_string())
+    }
+}
+
+fn read(r: PgRow) -> Result<Run, Error> {
+    macro_rules! field {
+        ($col:literal) => {
+            r.try_get($col).map_err(storage)?
+        };
+    }
+    Ok(Run {
+        id: field!("id"),
+        actor: ActorId::new(field!("actorid")),
+        targets: Targets {
+            stack: field!("stackid"),
+            policy: field!("policyid"),
+            rules: citadel_workflows::OutcomeRules {
+                success: field!("successruleid"),
+                failure: field!("failureruleid"),
+                cancellation: field!("cancellationruleid"),
+                unconfirmed: field!("unconfirmedruleid"),
+            },
+        },
+        stack_version: field!("stackversion"),
+        policy_version: field!("policyversion"),
+        version: field!("rowversion"),
+        step: r
+            .try_get::<&str, _>("stage")
+            .map_err(storage)?
+            .parse()
+            .map_err(Error::Storage)?,
+        outcome: r
+            .try_get::<&str, _>("status")
+            .map_err(storage)?
+            .parse()
+            .map_err(Error::Storage)?,
+        failed_step: r
+            .try_get::<Option<&str>, _>("failedstep")
+            .map_err(storage)?
+            .map(str::parse)
+            .transpose()
+            .map_err(Error::Storage)?,
+        cancel_requested: field!("cancelrequested"),
+        backup: field!("backuprunid"),
+        snapshots: field!("snapshots"),
+        operation: field!("operationid"),
+        release: field!("releaseid"),
+        health_after: field!("healthafter"),
+        healthy_at: field!("healthyat"),
+        reason: field!("reason"),
+        alert_status: field!("alertstatus"),
+        alert_event_id: field!("alerteventid"),
+        started_at: field!("startedat"),
+        finished_at: field!("finishedat"),
+    })
+}
+impl WorkflowRepository for PostgresWorkflows {
+    fn insert(&self, id: Uuid, actor: ActorId, t: Targets, sv: i64, pv: i64) -> ResultOf<'_, Run> {
+        Box::pin(async move {
+            let mut tx = self.0.begin().await.map_err(storage)?;
+            let inserted=sqlx::query("INSERT INTO workflowruns(id,actorid,stackid,policyid,stackversion,policyversion,stage,
+                successruleid,failureruleid,cancellationruleid,unconfirmedruleid)
+                SELECT $1,$2,$3,$4,$5,$6,'Backup',$7,$8,$9,$10
+                WHERE EXISTS (SELECT FROM stacks WHERE id=$3 AND rowversion=$5)
+                AND EXISTS (SELECT FROM backuppolicies WHERE id=$4 AND rowversion=$6)
+                ON CONFLICT DO NOTHING RETURNING *")
+                .bind(id).bind(actor.value()).bind(t.stack).bind(t.policy).bind(sv).bind(pv)
+                .bind(t.rules.success).bind(t.rules.failure).bind(t.rules.cancellation).bind(t.rules.unconfirmed)
+                .fetch_optional(&mut *tx).await.map_err(storage)?;
+            if let Some(row) = inserted {
+                sqlx::query("SELECT pg_notify('citadel_workflow_work','')")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                tx.commit().await.map_err(storage)?;
+                return read(row);
+            }
+            tx.rollback().await.map_err(storage)?;
+            if let Some(run) = self.find(actor, id).await?
+                && run.matches_request(t, sv, pv)
+            {
+                return Ok(run);
+            }
+            Err(Error::Conflict)
+        })
+    }
+    fn find(&self, actor: ActorId, id: Uuid) -> ResultOf<'_, Option<Run>> {
+        Box::pin(async move {
+            sqlx::query("SELECT * FROM workflowruns WHERE id=$1 AND actorid=$2")
+                .bind(id)
+                .bind(actor.value())
+                .fetch_optional(&self.0)
+                .await
+                .map_err(storage)?
+                .map(read)
+                .transpose()
+        })
+    }
+    fn list(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        run_id: Option<Uuid>,
+        active_stack_id: Option<Uuid>,
+    ) -> ResultOf<'_, Vec<Run>> {
+        Box::pin(async move {
+            sqlx::query(concat!(
+                include_str!("../enabled_actor_scope.sql"),
+                " ",
+                include_str!("list.sql")
+            ))
+            .bind(actor.value())
+            .bind(admin)
+            .bind(ResourceType::Stack as i32)
+            .bind(ResourceType::BackupPolicy as i32)
+            .bind(run_id)
+            .bind(active_stack_id)
+            .fetch_all(&self.0)
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .map(read)
+            .collect()
+        })
+    }
+    fn cancel(&self, actor: ActorId, id: Uuid) -> ResultOf<'_, Run> {
+        Box::pin(async move {
+            let row=sqlx::query("UPDATE workflowruns SET cancelrequested=true,rowversion=rowversion+1,nextcheck=clock_timestamp()
+                WHERE actorid=$1 AND id=$2 AND finishedat IS NULL AND NOT cancelrequested RETURNING *")
+                .bind(actor.value()).bind(id).fetch_optional(&self.0).await.map_err(storage)?;
+            if let Some(row) = row {
+                return read(row);
+            }
+            self.find(actor, id)
+                .await?
+                .filter(|r| r.cancel_requested)
+                .ok_or(Error::NotCancellable)
+        })
+    }
+    fn next_check(&self) -> ResultOf<'_, Option<chrono::DateTime<chrono::Utc>>> {
+        Box::pin(async move {
+            sqlx::query_scalar("SELECT min(nextcheck) FROM workflowruns WHERE (finishedat IS NULL OR alertstatus='Pending')")
+                .fetch_one(&self.0)
+                .await
+                .map_err(storage)
+        })
+    }
+
+    fn due(&self) -> ResultOf<'_, Option<Run>> {
+        Box::pin(async move {
+            // The Core lease owns dispatch. This delay only spaces observations;
+            // it never releases a child claim or authorizes another submission.
+            sqlx::query(
+                "UPDATE workflowruns SET nextcheck=clock_timestamp()+interval '5 seconds'
+                WHERE id=(SELECT id FROM workflowruns WHERE (finishedat IS NULL OR alertstatus='Pending') AND nextcheck<=now()
+                ORDER BY nextcheck,id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *",
+            )
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?
+            .map(read)
+            .transpose()
+        })
+    }
+    fn save<'a>(&'a self, r: &'a Run) -> ResultOf<'a, bool> {
+        Box::pin(async move {
+            let saved=sqlx::query("UPDATE workflowruns SET stage=$3,status=$4,failedstep=$5,reason=$6,snapshots=$7,
+                releaseid=$8,healthafter=$9,healthyat=$10,alertstatus=CASE WHEN $11 THEN 'Pending' ELSE alertstatus END,
+                finishedat=CASE WHEN $12 THEN clock_timestamp() END,
+                nextcheck=clock_timestamp(),
+                rowversion=rowversion+1 WHERE id=$1 AND rowversion=$2 AND finishedat IS NULL")
+                .bind(r.id).bind(r.version).bind(r.step.as_str()).bind(r.outcome.as_str()).bind(r.failed_step.map(|s|s.as_str()))
+                .bind(&r.reason).bind(&r.snapshots).bind(r.release).bind(r.health_after).bind(r.healthy_at).bind(r.selected_rule().is_some())
+                .bind(r.outcome!=Outcome::Running).execute(&self.0).await.map_err(storage)?;
+            Ok(saved.rows_affected() == 1)
+        })
+    }
+    fn settlement<'a>(&'a self, r: &'a Run) -> ResultOf<'a, Option<Settlement>> {
+        Box::pin(async move {
+            let row=sqlx::query("SELECT o.status,o.releaseid,o.finishedat,o.claimversion+1 AS version,w.deployedcontainers
+                FROM operationreceipts o JOIN workflowruns w ON w.operationid=o.id WHERE o.id=$1 AND o.targetid=$2 AND o.actorid=$3
+                AND o.kind='Stack'")
+                .bind(&r.operation).bind(r.targets.stack).bind(r.actor.value()).fetch_optional(&self.0).await.map_err(storage)?;
+            let Some(row) = row else {
+                return Err(Error::NotFound);
+            };
+            if row.try_get::<&str, _>("status").map_err(storage)? == "Unconfirmed" {
+                return Err(Error::NotFound);
+            }
+            let Some(finished_at) = row.try_get("finishedat").map_err(storage)? else {
+                return Ok(None);
+            };
+            Ok(Some(Settlement {
+                success: row.try_get::<&str, _>("status").map_err(storage)? == "Succeeded",
+                release: row.try_get("releaseid").map_err(storage)?,
+                finished_at,
+                version: row.try_get("version").map_err(storage)?,
+                containers: row.try_get("deployedcontainers").map_err(storage)?,
+            }))
+        })
+    }
+}

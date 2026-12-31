@@ -28,6 +28,7 @@ function FilteredTable({ items }: { items: AlertRuleListItem[] }) {
 }
 
 const rule = (patch: Partial<AlertRuleListItem> = {}): AlertRuleListItem => ({
+  isSystem: false,
   id: 'cpu',
   name: 'CPU high',
   type: AlertType.PlatformCpuHigh,

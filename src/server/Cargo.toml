@@ -23,6 +23,7 @@ citadel-dashboards = { path = "../features/dashboards" }
 citadel-primitives = { path = "../features/primitives" }
 citadel-licensing = { path = "../features/licensing" }
 citadel-activities = { path = "../features/activities" }
+citadel-workflows = { path = "../features/workflows" }
 utoipa-axum.workspace = true
 utoipa.workspace = true
 axum.workspace = true

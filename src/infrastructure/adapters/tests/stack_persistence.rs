@@ -4632,3 +4632,508 @@ async fn host_apply_rollback_membership_and_offline_detach() {
             .is_none()
     );
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_reconnects_to_exact_native_claims_and_fences_stale_evidence() {
+    use citadel_adapters::persistence::postgres::{
+        backups::PostgresBackupPersistence, workflows::PostgresWorkflows,
+    };
+    use citadel_backups::BackupPersistence;
+    use citadel_stacks::{StackApplyOptions, StackCaller};
+    use citadel_workflows::{Step, Targets, WorkflowError, WorkflowRepository};
+
+    for captured in [false, true] {
+        let (pool, store, actor, stack) = concurrency_fixture().await;
+        let workflows = PostgresWorkflows(pool.clone());
+        let backups = PostgresBackupPersistence::new(pool.clone());
+        let id = Uuid::now_v7();
+        let t = Targets {
+            policy: Uuid::now_v7(),
+            stack: stack.id,
+            rules: Default::default(),
+        };
+        let repo = Uuid::now_v7();
+        let secret = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
+        )
+        .bind(secret)
+        .bind(secret.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO backuprepositories(id,name,normalizedname,createdbyactorid,type,spec,status,passwordsecretid)
+    VALUES($1,$2,$2,$3,'FileSystem','{}','Healthy',$4)").bind(repo).bind(repo.to_string()).bind(actor.value()).bind(secret).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO backuppolicies(id,name,normalizedname,createdbyactorid,runasactorid,source,backuprepositoryid)
+    VALUES($1,$2,$2,$3,$3,$4,$5)").bind(t.policy).bind(t.policy.to_string()).bind(actor.value())
+        .bind(serde_json::json!({"$type":"Stack","stackId":stack.id})).bind(repo).execute(&pool).await.unwrap();
+        let start = async |key| workflows.insert(key, actor, t, stack.row_version, 0).await;
+        // A cancellation must roll back the entire native enqueue, even with no alert configured.
+        {
+            let key = Uuid::now_v7();
+            start(key).await.unwrap();
+            let mut denied = workflows.cancel(actor, key).await.unwrap();
+            assert_eq!(
+                denied.version,
+                workflows.cancel(actor, key).await.unwrap().version
+            );
+            assert!(
+                backups
+                    .enqueue_workflow_backup(actor, t.policy, 0, key)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                workflows
+                    .find(actor, key)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .backup
+                    .is_none()
+            );
+            denied.outcome = citadel_workflows::Outcome::Cancelled;
+            assert!(workflows.save(&denied).await.unwrap());
+            assert!(
+                workflows
+                    .list(actor, true, None, Some(t.stack))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                workflows
+                    .list(actor, true, Some(key), None)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+        let original = start(id).await.unwrap();
+        assert_eq!(
+            workflows
+                .list(actor, true, None, Some(t.stack))
+                .await
+                .unwrap()[0]
+                .id,
+            id
+        );
+        assert!(
+            workflows
+                .list(actor, true, Some(Uuid::now_v7()), None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            workflows
+                .insert(id, actor, t, stack.row_version + 1, 0)
+                .await,
+            Err(WorkflowError::Conflict)
+        ));
+        assert_eq!(start(id).await.unwrap().id, id);
+        assert!(matches!(
+            start(Uuid::now_v7()).await,
+            Err(WorkflowError::Conflict)
+        ));
+        assert!(
+            workflows
+                .list(actor, true, None, None)
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.id == id)
+        );
+        assert!(
+            workflows
+                .list(ActorId::new(Uuid::now_v7()), true, Some(id), None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let backup = backups
+            .enqueue_workflow_backup(actor, t.policy, 0, id)
+            .await
+            .unwrap();
+        let reload = async || {
+            PostgresWorkflows(pool.clone())
+                .find(actor, id)
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let mut run = reload().await;
+        assert_eq!(run.backup, Some(backup.id));
+        assert!(!workflows.save(&original).await.unwrap());
+        sqlx::query("UPDATE backuppolicies SET controlstate='Idle',currentrunid=NULL WHERE id=$1")
+            .bind(t.policy)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            backups
+                .enqueue_workflow_backup(actor, t.policy, 1, id)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM backupruns WHERE backuppolicyid=$1")
+                .bind(t.policy)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            1
+        );
+        sqlx::query("UPDATE backupruns SET status='Succeeded',snapshotavailability='Expired',completedat=now() WHERE id=$1").bind(backup.id).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO backuprunitems(id,backuprunid,platformid,volumename,status,resticsnapshotid,completedat) VALUES($1,$2,$3,'data','Succeeded','exact',now())")
+        .bind(Uuid::now_v7()).bind(backup.id).bind(stack.platform_id).execute(&pool).await.unwrap();
+        run.step = Step::Deploy;
+        run.snapshots = vec!["exact".into()];
+        assert!(workflows.save(&run).await.unwrap());
+        let claim = async || {
+            store
+                .claim_apply_versioned(
+                    actor,
+                    true,
+                    t.stack,
+                    None,
+                    None,
+                    StackApplyOptions {
+                        expected_version: Some(stack.row_version),
+                        caller: Some(StackCaller::Workflow { actor, run: id }),
+                        ..Default::default()
+                    },
+                )
+                .await
+        };
+        assert!(claim().await.is_err());
+        assert!(reload().await.operation.is_none());
+        sqlx::query("UPDATE backupruns SET snapshotavailability='Available' WHERE id=$1")
+            .bind(backup.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO backuprepositoryleases(backuprepositoryid,ownerrunid,operationtype,createdat,expiresat)
+         VALUES($1,$2,'Backup',now(),now()+interval '10 minutes')")
+        .bind(repo).bind(backup.id).execute(&pool).await.unwrap();
+        assert!(claim().await.is_err());
+        sqlx::query("DELETE FROM backuprepositoryleases WHERE backuprepositoryid=$1")
+            .bind(repo)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let admitted = claim().await.unwrap();
+        assert!(claim().await.is_err());
+        let run = reload().await;
+        assert_eq!(
+            run.operation,
+            Some(format!("stack-{}-{}", stack.id, admitted.row_version))
+        );
+        assert!(workflows.settlement(&run).await.unwrap().is_none());
+        let containers = captured.then(|| citadel_stacks::AppliedStackContainers {
+            observed: vec!["exact-container".into()],
+            applied: vec!["exact-container".into()],
+            service_mounts: vec![],
+        });
+        store
+            .complete_apply(
+                actor,
+                &admitted,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                None,
+                containers.as_ref(),
+            )
+            .await
+            .unwrap();
+        let receipt = workflows.settlement(&run).await.unwrap().unwrap();
+        assert!(receipt.success);
+        assert_eq!(receipt.release, Some(admitted.release_id));
+        let expected = containers.map(|items| items.applied).unwrap_or_default();
+        assert_eq!(receipt.containers, expected);
+        assert_eq!(
+            receipt.version,
+            store
+                .get_authorized(actor, true, stack.id)
+                .await
+                .unwrap()
+                .row_version
+        );
+        sqlx::query("UPDATE stacks SET lastappliedcontainers=ARRAY['unrelated'] WHERE id=$1")
+            .bind(stack.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            workflows
+                .settlement(&run)
+                .await
+                .unwrap()
+                .unwrap()
+                .containers,
+            expected
+        );
+        sqlx::query(
+            "UPDATE operationreceipts SET status='Unconfirmed',finishedat=NULL WHERE id=$1",
+        )
+        .bind(&run.operation)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(matches!(
+            workflows.settlement(&run).await,
+            Err(WorkflowError::NotFound)
+        ));
+        let cancelled = workflows.cancel(actor, id).await.unwrap();
+        assert!(cancelled.cancel_requested);
+        assert!(!workflows.save(&run).await.unwrap());
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_outcome_uses_exact_rule_and_atomic_channel_fanout() {
+    use citadel_adapters::persistence::postgres::{
+        alerts::PostgresAlertRepository, identity::authentication::store::StaticEntitlementService,
+        workflows::PostgresWorkflows,
+    };
+    use citadel_alerts::{AlertRepository, AlertType};
+    use citadel_workflows::{Outcome, OutcomeRules, Targets, WorkflowAlerts, WorkflowRepository};
+    let (pool, _, actor, stack) = concurrency_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    let alerts = PostgresAlertRepository::new(pool.clone())
+        .with_entitlements(std::sync::Arc::new(StaticEntitlementService::new(true)));
+    let community = PostgresAlertRepository::new(pool.clone())
+        .with_entitlements(std::sync::Arc::new(StaticEntitlementService::new(false)));
+    let rule_id = async |kind: &str| {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM alertrules WHERE type=$1 AND createdbyactorid=$2",
+        )
+        .bind(kind)
+        .bind(actor.value())
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let failure = rule_id("WorkflowFailed").await;
+    let success_template = rule_id("WorkflowSucceeded").await;
+    let success = Uuid::now_v7();
+    let custom = Uuid::now_v7();
+    let user = Uuid::now_v7();
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Give this fixture private channel associations, including on repeat runs.
+    sqlx::query(
+        "INSERT INTO alertrules(id,name,type,status,severity,createdbyactorid,limitedto,quiethours)
+        SELECT $1,$2,type,status,severity,$3,limitedto,quiethours FROM alertrules WHERE id=$4",
+    )
+    .bind(success)
+    .bind(success.to_string())
+    .bind(user)
+    .bind(success_template)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO alertrules(id,name,type,status,severity,createdbyactorid,limitedto,quiethours) VALUES($1,$2,'WorkflowFailed','Enabled','Warning',$3,$4,'[]')")
+        .bind(custom).bind(custom.to_string()).bind(user).bind(serde_json::json!([{"resourceType":"Stack","resourceId":stack.id}])).execute(&pool).await.unwrap();
+    assert!(
+        alerts
+            .validate(
+                rule_id("BuildRunFailed").await,
+                AlertType::WorkflowFailed,
+                stack.id
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        alerts
+            .validate(success, AlertType::WorkflowFailed, stack.id)
+            .await
+            .is_err()
+    );
+    assert!(
+        alerts
+            .validate(custom, AlertType::WorkflowFailed, Uuid::now_v7())
+            .await
+            .is_err()
+    );
+    assert!(
+        community
+            .validate(custom, AlertType::WorkflowFailed, stack.id)
+            .await
+            .is_err()
+    );
+    community
+        .validate(failure, AlertType::WorkflowFailed, stack.id)
+        .await
+        .unwrap();
+    alerts
+        .validate(custom, AlertType::WorkflowFailed, stack.id)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let channel = Uuid::now_v7();
+        sqlx::query("INSERT INTO alertchannels(id,name,createdbyactorid,url,alertdestination) VALUES($1,$2,$3,'unused','Webhook')")
+            .bind(channel).bind(channel.to_string()).bind(actor.value()).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO alertrulechannels(alertruleid,alertchannelid) VALUES($1,$3),($2,$3)",
+        )
+        .bind(custom)
+        .bind(success)
+        .bind(channel)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let policy = Uuid::now_v7();
+    let repo = Uuid::now_v7();
+    let secret = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO secretdefinitions(id,name,providertype) VALUES($1,$2,'InternalEncrypted')",
+    )
+    .bind(secret)
+    .bind(secret.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO backuprepositories(id,name,normalizedname,createdbyactorid,type,spec,status,passwordsecretid)
+        VALUES($1,$2,$2,$3,'FileSystem','{}','Healthy',$4)").bind(repo).bind(repo.to_string()).bind(actor.value()).bind(secret).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO backuppolicies(id,name,normalizedname,createdbyactorid,runasactorid,source,backuprepositoryid)
+        VALUES($1,$2,$2,$3,$3,$4,$5)").bind(policy).bind(policy.to_string()).bind(actor.value())
+        .bind(serde_json::json!({"$type":"Stack","stackId":stack.id})).bind(repo).execute(&pool).await.unwrap();
+    let t = Targets {
+        policy,
+        stack: stack.id,
+        rules: OutcomeRules {
+            success: Some(success),
+            failure: Some(custom),
+            ..Default::default()
+        },
+    };
+    let finish = async |outcome| {
+        let mut r = workflows
+            .insert(Uuid::now_v7(), actor, t, stack.row_version, 0)
+            .await
+            .unwrap();
+        r.outcome = outcome;
+        assert!(workflows.save(&r).await.unwrap());
+        workflows.find(actor, r.id).await.unwrap().unwrap()
+    };
+    let cancelled = finish(Outcome::Cancelled).await;
+    assert!(cancelled.alert_status.is_none());
+    let mut created_failure = None;
+    for (outcome, expected) in [(Outcome::Failed, custom), (Outcome::Succeeded, success)] {
+        let run = finish(outcome).await;
+        assert_eq!(run.alert_status.as_deref(), Some("Pending"));
+        alerts.evaluate(&run, true).await.unwrap();
+        alerts.evaluate(&run, true).await.unwrap();
+        let finished = workflows.find(actor, run.id).await.unwrap().unwrap();
+        if outcome == Outcome::Failed {
+            created_failure = Some(run.id);
+        }
+        assert_eq!(finished.outcome, outcome);
+        assert_eq!(finished.alert_status.as_deref(), Some("Created"));
+        let event = alerts
+            .get_event(finished.alert_event_id.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(event.alert_rule_id, expected);
+        assert_eq!(event.resolved_at.is_some(), outcome == Outcome::Succeeded);
+        assert_eq!(event.info["WorkflowRunId"], run.id.to_string());
+        assert!(event.message.contains(&stack.name));
+        let deliveries: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM alertdeliveryoutbox WHERE alerteventid=$1")
+                .bind(event.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(deliveries, 2);
+        let events: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM alertevents WHERE resourceid=$1 AND info->>'WorkflowRunId'=$2",
+        )
+        .bind(stack.id)
+        .bind(run.id.to_string())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(events, 1);
+    }
+    for (statement, allowed, result) in [
+        (
+            "UPDATE alertrules SET cooldownseconds=600 WHERE id=$1",
+            true,
+            "Suppressed",
+        ),
+        (
+            "UPDATE alertrules SET status='Disabled' WHERE id=$1",
+            true,
+            "Suppressed",
+        ),
+        (
+            "UPDATE alertrules SET status='Enabled' WHERE id=$1",
+            false,
+            "Failed",
+        ),
+        (
+            r#"UPDATE alertrules SET cooldownseconds=NULL,quiethours='[{"$type":"Daily","name":"AM","startTime":"00:00","endTime":"12:00","timezone":"UTC"},{"$type":"Daily","name":"PM","startTime":"12:00","endTime":"00:00","timezone":"UTC"}]' WHERE id=$1"#,
+            true,
+            "Suppressed",
+        ),
+        ("DELETE FROM alertrules WHERE id=$1", true, "Failed"),
+    ] {
+        let r = finish(Outcome::Failed).await;
+        sqlx::query(statement)
+            .bind(custom)
+            .execute(&pool)
+            .await
+            .unwrap();
+        alerts.evaluate(&r, allowed).await.unwrap();
+        let updated = workflows.find(actor, r.id).await.unwrap().unwrap();
+        assert_eq!(updated.alert_status.as_deref(), Some(result));
+        assert_eq!(updated.outcome, Outcome::Failed);
+        assert!(updated.alert_event_id.is_none());
+    }
+    let previous = workflows
+        .find(actor, created_failure.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(previous.alert_status.as_deref(), Some("Created"));
+    assert!(previous.alert_event_id.is_none());
+    assert_eq!(previous.outcome, Outcome::Failed);
+
+    // Migration 0017 marks the old channel-only runs before Core resumes them.
+    let key = Uuid::now_v7();
+    let mut legacy = workflows
+        .insert(
+            key,
+            actor,
+            Targets {
+                rules: Default::default(),
+                ..t
+            },
+            stack.row_version,
+            0,
+        )
+        .await
+        .unwrap();
+    sqlx::query("UPDATE workflowruns SET alertstatus='SkippedOnUpgrade' WHERE id=$1")
+        .bind(key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    legacy.outcome = Outcome::Succeeded;
+    assert!(workflows.save(&legacy).await.unwrap());
+    let saved = workflows.find(actor, key).await.unwrap().unwrap();
+    assert_eq!(saved.alert_status.as_deref(), Some("SkippedOnUpgrade"));
+    assert_eq!(saved.outcome, Outcome::Succeeded);
+}

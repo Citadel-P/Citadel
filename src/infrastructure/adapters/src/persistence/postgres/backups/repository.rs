@@ -202,6 +202,22 @@ impl BackupPersistence for PostgresBackupPersistence {
         self.enqueue_backup_impl(actor, policy_id, trigger, expected_row_version)
     }
 
+    fn enqueue_workflow_backup(
+        &self,
+        actor: ActorId,
+        policy_id: Uuid,
+        policy_version: i64,
+        run: Uuid,
+    ) -> BoxFuture<'_, Result<BackupRun, BackupError>> {
+        self.enqueue_run(
+            actor,
+            policy_id,
+            "Manual",
+            None,
+            Some(policy_version),
+            Some(run),
+        )
+    }
     fn enqueue_webhook<'a>(
         &'a self,
         policy_id: Uuid,
