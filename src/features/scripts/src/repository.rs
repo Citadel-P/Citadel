@@ -42,6 +42,14 @@ pub trait ScriptRepository: Send + Sync {
         actor: ActorId,
     ) -> BoxFuture<'a, Result<Script, ScriptError>>;
     fn delete<'a>(&'a self, id: Uuid, actor: ActorId) -> BoxFuture<'a, Result<(), ScriptError>>;
+    fn enqueue_workflow<'a>(
+        &'a self,
+        actor: ActorId,
+        id: Uuid,
+        version: i64,
+        node: (Uuid, i32),
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Result<ScriptRun, ScriptError>>;
     fn enqueue<'a>(
         &'a self,
         actor: ActorId,

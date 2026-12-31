@@ -33,6 +33,7 @@ export async function reconcileEventPages(
     | 'listAlertEvents'
     | 'listOperations'
     | 'listWorkflowRuns'
+    | 'listWorkflowDefinitions'
     | 'listRecentActivities'
     | 'listDashboardSources'
     | 'getDashboardFleet'

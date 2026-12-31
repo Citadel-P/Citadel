@@ -11,6 +11,10 @@ use uuid::Uuid;
 
 fn run() -> Run {
     Run {
+        plan: None,
+        cursor: 0,
+        children: Default::default(),
+        resume_at: None,
         id: Uuid::now_v7(),
         actor: ActorId::new(Uuid::now_v7()),
         targets: Targets {
@@ -283,4 +287,143 @@ fn notification_summaries_follow_the_committed_workflow_boundary() {
         observe(&r)["Summary"],
         "Backup and deployment completed. Release superseded."
     );
+}
+
+fn definition(nodes: Vec<crate::Node>) -> crate::Definition {
+    crate::Definition {
+        id: Uuid::now_v7(),
+        name: "Before maintenance".into(),
+        targets: run().targets,
+        version: 1,
+        nodes,
+    }
+}
+
+#[test]
+fn workflow_validates_order_and_typed_node_settings() {
+    use crate::Node::*;
+    let script = Script {
+        script_id: Uuid::now_v7(),
+    };
+    let deployment = Deployment {
+        deployment_id: Uuid::now_v7(),
+    };
+    let backup = Backup {};
+    let deploy = Deploy {};
+    let health = Health {};
+    let valid = definition(vec![
+        script,
+        backup,
+        Delay { seconds: 1 },
+        deploy,
+        health,
+        deployment,
+    ]);
+    assert!(valid.validate().is_ok());
+    let json = serde_json::to_value(&valid).unwrap();
+    assert!(json["nodes"][0]["scriptId"].is_string());
+    assert_eq!(valid, serde_json::from_value(json).unwrap());
+    assert!(serde_json::from_str::<crate::Node>(r#"{"kind":"Backup","command":"extra"}"#).is_err());
+    for invalid in [
+        vec![],
+        vec![deploy, backup, health],
+        vec![backup, deploy],
+        vec![backup, health],
+        vec![backup, backup],
+        vec![backup, Delay { seconds: 0 }],
+        vec![backup, Delay { seconds: 86401 }],
+        vec![
+            backup,
+            deploy,
+            Delay { seconds: 125 },
+            Delay { seconds: 175 },
+            health,
+        ],
+        vec![backup, script, script],
+        vec![backup, deployment, deployment],
+        vec![backup; 33],
+    ] {
+        assert!(definition(invalid).validate().is_err());
+    }
+}
+
+#[test]
+fn workflow_advances_by_position_and_never_skips_failure_or_cancellation() {
+    use crate::Node;
+    let mut r = run();
+    r.plan = Some(crate::Plan {
+        definition: definition(vec![
+            Node::Backup {},
+            Node::Delay { seconds: 10 },
+            Node::Delay { seconds: 20 },
+        ]),
+        revisions: Default::default(),
+    });
+    r.step = Step::Deploy;
+    r.advance_node(Step::Backup);
+    assert_eq!(
+        (r.cursor, r.step, r.outcome),
+        (1, Step::Delay, Outcome::Running)
+    );
+    r.resume_at = Some(Utc::now());
+    r.advance_node(Step::Delay);
+    assert_eq!(r.cursor, 1);
+    for result in [Outcome::Cancelled, Outcome::Failed, Outcome::Unconfirmed] {
+        r.outcome = result;
+        r.advance_node(Step::Delay);
+        assert_eq!((r.cursor, r.outcome), (1, result));
+    }
+    r.outcome = Outcome::Succeeded;
+    r.advance_node(Step::Delay);
+    assert_eq!(
+        (r.cursor, r.step, r.outcome),
+        (2, Step::Delay, Outcome::Running)
+    );
+    assert!(r.resume_at.is_none());
+    r.outcome = Outcome::Succeeded;
+    r.advance_node(Step::Delay);
+    assert_eq!((r.cursor, r.outcome), (2, Outcome::Succeeded));
+    let event = r.observation(
+        "counter".into(),
+        r.outcome.alert_type().unwrap(),
+        Utc::now(),
+    );
+    assert_eq!(event.info["WorkflowName"], "Before maintenance");
+}
+
+#[test]
+fn workflow_checks_the_actual_remaining_health_window_and_reconciles_accepted_children() {
+    use crate::Node;
+    let now = Utc::now();
+    let mut r = run();
+    r.plan = Some(crate::Plan {
+        definition: definition(vec![
+            Node::Backup {},
+            Node::Deploy {},
+            Node::Delay { seconds: 60 },
+            Node::Script {
+                script_id: Uuid::now_v7(),
+            },
+            Node::Health {},
+        ]),
+        revisions: Default::default(),
+    });
+    r.cursor = 2;
+    r.step = Step::Delay;
+    r.health_after = Some(now - chrono::Duration::seconds(250));
+    let mut late = r.clone();
+    assert!(!late.check_health_window(now));
+    assert_eq!(late.outcome, Outcome::Failed);
+    r.resume_at = Some(now + chrono::Duration::seconds(5));
+    assert!(r.check_health_window(now));
+    r.outcome = Outcome::Succeeded;
+    r.advance_node(Step::Delay);
+    assert_eq!(r.cursor, 3);
+    let expired = now + chrono::Duration::seconds(60);
+    assert!(!r.clone().check_health_window(expired));
+    r.children.insert(3, Uuid::now_v7().to_string());
+    assert!(r.check_health_window(expired));
+    r.children.clear();
+    r.healthy_at = Some(now);
+    assert!(r.check_health_window(expired));
 }

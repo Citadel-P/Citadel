@@ -54,6 +54,43 @@ impl DeploymentService {
         recreate: bool,
         expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> Result<(i64, mpsc::Receiver<DeploymentProgress>), DeploymentError> {
+        self.apply_inner(
+            actor_id,
+            administrator,
+            id,
+            recreate,
+            expected_version,
+            None,
+        )
+        .await
+    }
+
+    pub async fn apply_workflow(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        version: i64,
+        node: (Uuid, i32),
+    ) -> Result<(), DeploymentError> {
+        let expected = citadel_primitives::auto_update::ApplyVersion {
+            row_version: version,
+            observation: None,
+        };
+        self.apply_inner(actor, administrator, id, false, Some(expected), Some(node))
+            .await
+            .map(|_| ())
+    }
+
+    async fn apply_inner(
+        &self,
+        actor_id: ActorId,
+        administrator: bool,
+        id: Uuid,
+        recreate: bool,
+        expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
+        workflow: Option<(Uuid, i32)>,
+    ) -> Result<(i64, mpsc::Receiver<DeploymentProgress>), DeploymentError> {
         if id.is_nil() {
             return Err(DeploymentError::Validation(
                 "A Deployment must be selected.".to_owned(),
@@ -70,10 +107,26 @@ impl DeploymentService {
             )
         })?
         .map_err(|_| DeploymentError::Runtime("Deployment Apply is shutting down.".to_owned()))?;
-        let claim = self
-            .store
-            .claim_apply_versioned(actor_id, administrator, id, expected_version)
-            .await?;
+        let claim = match workflow {
+            Some(node) => {
+                self.store
+                    .claim_workflow_apply(
+                        actor_id,
+                        administrator,
+                        id,
+                        expected_version.ok_or_else(|| {
+                            DeploymentError::Conflict("Missing Deployment version.".into())
+                        })?,
+                        node,
+                    )
+                    .await?
+            }
+            None => {
+                self.store
+                    .claim_apply_versioned(actor_id, administrator, id, expected_version)
+                    .await?
+            }
+        };
         self.notifier.changed(id, "updated");
         let (sender, receiver) = mpsc::channel(32);
         let logs = self

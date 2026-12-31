@@ -1,7 +1,7 @@
 use crate::{
     Outcome, Run, Step, Targets, WorkflowAlerts, WorkflowError as Error, WorkflowRepository,
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use citadel_backups::{
     BackupService, policies::read_models::BackupPreviewKind, spec::BackupSourceSpec,
 };
@@ -18,7 +18,7 @@ use super::evidence;
 use evidence::{healthy, snapshots};
 
 #[derive(PartialEq, Eq)]
-enum Transition {
+pub(super) enum Transition {
     // The feature owns this step. Save only if state changed.
     Local,
     // A native claim already persisted this step.
@@ -26,15 +26,18 @@ enum Transition {
 }
 
 pub struct WorkflowService {
+    pub scripts: Arc<citadel_scripts::ScriptService>,
+    pub deployments: Arc<citadel_deployments::DeploymentService>,
     pub store: Arc<dyn WorkflowRepository>,
     pub identity: Arc<IdentityService>,
     pub backups: Arc<BackupService>,
     pub stacks: Arc<StackService>,
     pub alerts: Arc<dyn WorkflowAlerts>,
+    pub definitions_changed: Arc<dyn Fn(ActorId) + Send + Sync>,
     pub changed: Arc<dyn Fn(ActorId) + Send + Sync>,
 }
 
-fn access(err: citadel_identity::IdentityError) -> Error {
+pub(super) fn access(err: citadel_identity::IdentityError) -> Error {
     match err {
         citadel_identity::IdentityError::Storage(e) => Error::Storage(e),
         _ => Error::Forbidden,
@@ -42,7 +45,11 @@ fn access(err: citadel_identity::IdentityError) -> Error {
 }
 
 impl WorkflowService {
-    async fn authorize(&self, actor: ActorId, t: Targets) -> Result<ActorPrincipal, Error> {
+    pub(super) async fn authorize(
+        &self,
+        actor: ActorId,
+        t: Targets,
+    ) -> Result<ActorPrincipal, Error> {
         let p = self
             .identity
             .execution_principal(actor)
@@ -75,28 +82,10 @@ impl WorkflowService {
             .await
     }
 
-    pub async fn start(
-        &self,
-        actor: ActorId,
-        id: Uuid,
-        t: Targets,
-        stack_version: i64,
-        policy_version: i64,
-    ) -> Result<Run, Error> {
-        let p = self.authorize(actor, t).await?;
-        if id.is_nil() {
-            return Err(Error::Invalid("Supply a unique request ID."));
-        }
-        if let Some(run) = self.store.find(actor, id).await? {
-            return if run.matches_request(t, stack_version, policy_version) {
-                Ok(run)
-            } else {
-                Err(Error::Conflict)
-            };
-        }
+    pub(super) async fn validate_rules(&self, p: &ActorPrincipal, t: Targets) -> Result<(), Error> {
         for (outcome, rule) in t.rules.selected() {
             self.identity
-                .require_resource::<citadel_alerts::permissions::ExecuteAlertRule>(&p, rule)
+                .require_resource::<citadel_alerts::permissions::ExecuteAlertRule>(p, rule)
                 .await
                 .map_err(access)?;
             self.alerts
@@ -109,6 +98,54 @@ impl WorkflowService {
                 )
                 .await?;
         }
+        Ok(())
+    }
+    pub async fn start(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        t: Targets,
+        stack_version: i64,
+        policy_version: i64,
+        saved: Option<(Uuid, i64)>,
+    ) -> Result<Run, Error> {
+        let p = self.authorize(actor, t).await?;
+        if id.is_nil() {
+            return Err(Error::Invalid("Supply a unique request ID."));
+        }
+        if let Some(run) = self.store.find(actor, id).await? {
+            return if run.matches_request(t, stack_version, policy_version)
+                && run
+                    .plan
+                    .as_ref()
+                    .map(|plan| (plan.definition.id, plan.definition.version))
+                    == saved
+            {
+                if let Some(plan) = &run.plan {
+                    for &node in &plan.definition.nodes {
+                        self.authorize_node(&p, node).await?;
+                    }
+                }
+                Ok(run)
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        self.validate_rules(&p, t).await?;
+        let plan = if let Some((key, version)) = saved {
+            let d = self
+                .store
+                .definitions(actor, p.is_administrator(), Some(key))
+                .await?
+                .pop()
+                .ok_or(Error::NotFound)?;
+            if d.version != version || t != d.targets {
+                return Err(Error::Changed);
+            }
+            Some(self.prepare_plan(&p, d).await?)
+        } else {
+            None
+        };
         let policy = self
             .backups
             .store()
@@ -118,7 +155,8 @@ impl WorkflowService {
         if policy.row_version != policy_version {
             return Err(Error::Changed);
         }
-        if !policy.enabled
+        if policy.archived_at.is_some()
+            || !policy.enabled
             || !policy.control_state.is_idle()
             || !matches!(policy.source,BackupSourceSpec::Stack{stack_id} if stack_id==t.stack)
         {
@@ -154,14 +192,18 @@ impl WorkflowService {
         }
         let run = self
             .store
-            .insert(id, actor, t, stack.row_version, policy.row_version)
+            .insert_plan(id, actor, t, stack.row_version, policy.row_version, plan)
             .await?;
         (self.changed)(actor);
         Ok(run)
     }
 
     pub async fn cancel(&self, actor: ActorId, id: Uuid) -> Result<Run, Error> {
-        let run = self.store.find(actor, id).await?.ok_or(Error::NotFound)?;
+        let run = self
+            .list(actor, Some(id), None)
+            .await?
+            .pop()
+            .ok_or(Error::NotFound)?;
         self.authorize(actor, run.targets).await?;
         let run = self.store.cancel(actor, id).await?;
         (self.changed)(actor);
@@ -175,7 +217,7 @@ impl WorkflowService {
             return Ok(false);
         };
         let actor = run.actor;
-        let before = (run.step, run.outcome);
+        let before = (run.step, run.outcome, run.cursor, run.resume_at);
         if run.outcome != Outcome::Running {
             if let Some(rule) = run.selected_rule() {
                 let allowed = match self.authorize(actor, run.targets).await {
@@ -196,13 +238,23 @@ impl WorkflowService {
             }
             return Ok(true);
         }
+        let mut revoked = false;
         if run.cancel_requested && !run.awaiting_child() {
             run.stop_remaining();
         } else {
-            match self.authorize(actor, run.targets).await {
+            let authorized = async {
+                let p = self.authorize(actor, run.targets).await?;
+                if let Some(node) = run.current_node() {
+                    self.authorize_node(&p, node).await?;
+                }
+                Ok(p)
+            }
+            .await;
+            match authorized {
                 Ok(p) => {
-                    if self.execute(&mut run, p.is_administrator(), stop).await?
-                        == Transition::Committed
+                    if run.check_health_window(Utc::now())
+                        && self.execute(&mut run, p.is_administrator(), stop).await?
+                            == Transition::Committed
                     {
                         (self.changed)(actor);
                         return Ok(true);
@@ -215,20 +267,30 @@ impl WorkflowService {
                         match run.step {
                             Step::Backup => self.observe_backup(&mut run, false).await?,
                             Step::Deploy => self.observe_release(&mut run, false).await?,
+                            Step::Script | Step::Deployment => {
+                                self.observe_node(&mut run).await?;
+                                Transition::Local
+                            }
                             _ => unreachable!(),
                         };
                         if run.awaiting_child() {
                             return Ok(true);
                         }
                     }
-                    if run.outcome == Outcome::Running {
-                        run.deny_execution();
-                    }
+                    revoked = true;
                 }
                 Err(e) => return Err(e),
             }
         }
-        if before != (run.step, run.outcome) && self.store.save(&run).await? {
+        // Preserve the actual outcome of the accepted child. A revoked
+        // grant blocks the next configured node, not a hardcoded successor.
+        run.advance_node(before.0);
+        if revoked && run.outcome == Outcome::Running {
+            run.deny_execution();
+        }
+        if before != (run.step, run.outcome, run.cursor, run.resume_at)
+            && self.store.save(&run).await?
+        {
             (self.changed)(actor);
         }
         Ok(true)
@@ -242,17 +304,34 @@ impl WorkflowService {
     ) -> Result<Transition, Error> {
         match run.step {
             Step::Backup if run.backup.is_some() => self.observe_backup(run, true).await,
-            Step::Backup => self.backup(run).await,
+            Step::Backup => self.backup(run, admin).await,
             Step::Deploy if run.operation.is_none() => self.deploy(run, admin, stop).await,
             Step::Deploy | Step::Health => self.observe_release(run, admin).await,
+            Step::Script | Step::Deployment | Step::Delay => self.execute_node(run, admin).await,
             Step::Notify | Step::Delivering => {
                 unreachable!("migration settles direct notifications")
             }
         }
     }
 
-    async fn backup(&self, run: &mut Run) -> Result<Transition, Error> {
+    async fn stack_ready(&self, run: &Run, admin: bool) -> bool {
+        self.stacks
+            .get(run.actor, admin, run.targets.stack)
+            .await
+            .is_ok_and(|s| {
+                s.row_version == run.stack_version
+                    && s.control_state.is_idle()
+                    && s.status == StackReleaseStatus::Healthy
+                    && evidence::ready(&s.probe_health, Utc::now().timestamp_millis())
+            })
+    }
+
+    async fn backup(&self, run: &mut Run, admin: bool) -> Result<Transition, Error> {
         let t = run.targets;
+        if !self.stack_ready(run, admin).await {
+            run.block("The Stack changed or is no longer healthy. Backup blocked.");
+            return Ok(Transition::Local);
+        }
         match self
             .backups
             .queue_workflow_backup(run.actor, t.policy, run.policy_version, run.id)
@@ -338,13 +417,7 @@ impl WorkflowService {
             run.block("Backup coverage changed or could not be verified. Deployment blocked.");
             return Ok(Transition::Local);
         }
-        let stack = self.stacks.get(run.actor, admin, t.stack).await;
-        if !stack.is_ok_and(|s| {
-            s.row_version == run.stack_version
-                && s.control_state.is_idle()
-                && s.status == StackReleaseStatus::Healthy
-                && evidence::ready(&s.probe_health, Utc::now().timestamp_millis())
-        }) {
+        if !self.stack_ready(run, admin).await {
             run.block("The Stack changed or is no longer healthy. Deployment blocked.");
             return Ok(Transition::Local);
         }
@@ -417,7 +490,7 @@ impl WorkflowService {
                 {
                     run.block("The deployed release was superseded.")
                 }
-                _ if now >= after + Duration::minutes(5) => run
+                _ if now >= after + crate::definition::HEALTH_WINDOW => run
                     .block("Timed out waiting for fresh health checks on the deployed containers."),
                 Ok(s)
                     if healthy(

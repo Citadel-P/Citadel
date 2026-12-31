@@ -80,6 +80,23 @@ impl ScriptRepository for PostgresScriptRepository {
         self.delete_impl(id, actor)
     }
 
+    fn enqueue_workflow<'a>(
+        &'a self,
+        actor: ActorId,
+        id: Uuid,
+        version: i64,
+        node: (Uuid, i32),
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Result<ScriptRun, ScriptError>> {
+        self.enqueue_run(
+            actor,
+            id,
+            "Workflow",
+            args,
+            None,
+            EnqueueMode::Workflow { version, node },
+        )
+    }
     fn enqueue<'a>(
         &'a self,
         actor: ActorId,

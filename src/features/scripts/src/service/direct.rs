@@ -1,6 +1,27 @@
 use super::*;
 
 impl ScriptService {
+    pub async fn queue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        version: i64,
+        node: (Uuid, i32),
+    ) -> Result<(), ScriptError> {
+        let script = self.store.get(id).await?;
+        if matches!(script.executor, ScriptExecutor::Automatic) {
+            self.ensure_automated_operations().await?;
+        }
+        self.options.validate_execution(script.timeout_seconds)?;
+        let args = serde_json::from_str(&script.default_args_json)
+            .map_err(|_| ScriptError::Validation("Invalid default arguments.".into()))?;
+        self.store
+            .enqueue_workflow(actor, id, version, node, &args)
+            .await?;
+        self.changed(Some(id));
+        Ok(())
+    }
+
     pub async fn run(
         self: &Arc<Self>,
         actor: ActorId,

@@ -305,6 +305,7 @@ export enum ScriptRunTrigger {
   Test = "Test",
   Schedule = "Schedule",
   Webhook = "Webhook",
+  Workflow = "Workflow",
 }
 
 export enum ScriptRunStatus {
@@ -9377,6 +9378,7 @@ export interface StartWorkflowInput {
   successRuleId?: string | null;
   /** @format uuid */
   unconfirmedRuleId?: string | null;
+  workflow?: WorkflowRevision | null;
 }
 
 export interface SwarmConfigView {
@@ -10590,6 +10592,66 @@ export interface WebhookView {
   provider: WebhookProvider;
 }
 
+export interface WorkflowDefinitionView {
+  /** @format uuid */
+  backupPolicyId: string;
+  /** @format uuid */
+  cancellationRuleId?: string | null;
+  /** @format uuid */
+  failureRuleId?: string | null;
+  /** @format uuid */
+  id: string;
+  name: string;
+  nodes: WorkflowNodeSchema[];
+  /** @format uuid */
+  stackId: string;
+  /** @format uuid */
+  successRuleId?: string | null;
+  /** @format uuid */
+  unconfirmedRuleId?: string | null;
+  /**
+   * Use zero to create, or the last saved revision to update.
+   * @format int64
+   */
+  version: number;
+}
+
+export type WorkflowNodeSchema =
+  | {
+      kind: "Backup";
+    }
+  | {
+      kind: "Deploy";
+    }
+  | {
+      kind: "Health";
+    }
+  | {
+      kind: "Script";
+      /** @format uuid */
+      scriptId: string;
+    }
+  | {
+      /** @format uuid */
+      deploymentId: string;
+      kind: "Deployment";
+    }
+  | {
+      kind: "Delay";
+      /**
+       * @format int32
+       * @min 0
+       */
+      seconds: number;
+    };
+
+export interface WorkflowRevision {
+  /** @format uuid */
+  id: string;
+  /** @format int64 */
+  version: number;
+}
+
 export interface WorkflowRunView {
   /** @format uuid */
   alertEventId?: string | null;
@@ -10599,6 +10661,9 @@ export interface WorkflowRunView {
   /** @format uuid */
   backupRunId?: string | null;
   cancelRequested: boolean;
+  /** @format int32 */
+  cursor?: number | null;
+  definition?: WorkflowDefinitionView | null;
   failedStep?: string | null;
   /** @format date-time */
   finishedAt?: string | null;
@@ -10606,10 +10671,13 @@ export interface WorkflowRunView {
   healthyAt?: string | null;
   /** @format uuid */
   id: string;
+  nodeOperations?: Record<string, string> | null;
   operationId?: string | null;
   reason?: string | null;
   /** @format uuid */
   releaseId?: string | null;
+  /** @format date-time */
+  resumeAt?: string | null;
   snapshotIds: string[];
   /** @format uuid */
   stackId: string;
@@ -25840,6 +25908,90 @@ export class Api<
      * No description
      *
      * @tags Workflows
+     * @name ListWorkflowDefinitions
+     * @request GET:/api/v1/workflows/definitions
+     * @secure
+     * @response `200` `(WorkflowDefinitionView)[]` List personal workflow definitions
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listWorkflowDefinitions: (params: RequestParams = {}) =>
+      this.request<WorkflowDefinitionView[], ProblemDetails>({
+        path: `/api/v1/workflows/definitions`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name SaveWorkflowDefinition
+     * @request PUT:/api/v1/workflows/definitions
+     * @secure
+     * @response `200` `WorkflowDefinitionView` Save personal workflow definition
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    saveWorkflowDefinition: (
+      data: WorkflowDefinitionView,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkflowDefinitionView, ProblemDetails>({
+        path: `/api/v1/workflows/definitions`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name DeleteWorkflowDefinition
+     * @request DELETE:/api/v1/workflows/definitions/{id}/{version}
+     * @secure
+     * @response `200` `boolean` Delete personal workflow definition
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    deleteWorkflowDefinition: (
+      id: string,
+      version: number,
+      params: RequestParams = {},
+    ) =>
+      this.request<boolean, ProblemDetails>({
+        path: `/api/v1/workflows/definitions/${id}/${version}`,
+        method: "DELETE",
+        secure: true,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
      * @name ListWorkflowRuns
      * @request GET:/api/v1/workflows/runs
      * @secure
@@ -25882,7 +26034,7 @@ export class Api<
      * @name StartWorkflow
      * @request POST:/api/v1/workflows/runs
      * @secure
-     * @response `200` `WorkflowRunView` Back up and deploy accepted
+     * @response `200` `WorkflowRunView` Manual run accepted
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden

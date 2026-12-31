@@ -113,7 +113,7 @@ impl Group {
 
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
         if matches!(self.topic(), Topic::WorkflowRuns) {
-            return event.resource_type == "WorkflowRun";
+            return matches!(event.resource_type, "WorkflowRun" | "WorkflowDefinition");
         }
         if matches!(self.topic(), Topic::OperationHistory) {
             return match event.resource_type {

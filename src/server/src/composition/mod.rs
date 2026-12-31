@@ -376,7 +376,14 @@ impl ServerComponents {
         let checker = checker.with_agents(agent_updates.clone());
         let changes =
             citadel_server::realtime::owner_change_callback(realtime_hub.clone(), "WorkflowRun");
+        let definitions = citadel_server::realtime::owner_change_callback(
+            realtime_hub.clone(),
+            "WorkflowDefinition",
+        );
         let workflows = Arc::new(citadel_workflows::WorkflowService {
+            definitions_changed: Arc::new(move |actor| definitions(Some(actor.value()))),
+            scripts: scripts.clone(),
+            deployments: deployments.clone(),
             store: Arc::new(
                 citadel_adapters::persistence::postgres::workflows::PostgresWorkflows(pool.clone()),
             ),

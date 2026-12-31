@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { WorkflowMembership } from './definitions';
 import { Link } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { resourceQueryKey } from '@/api/dispatch';
@@ -13,9 +14,13 @@ import { Button } from '@/components/ui/button';
 export function useRuns(activeStackId?: string) {
   const client = useQueryClient();
   const reconcile = useQueryReconciliation();
-  const invalidate = useCallback(() => {
-    void reconcileEventPages(client, 'listWorkflowRuns', () => true);
-  }, [client]);
+  const invalidate = useCallback(
+    (scope?: unknown) => {
+      if (scope === 'WorkflowDefinition') return;
+      void reconcileEventPages(client, 'listWorkflowRuns', () => true);
+    },
+    [client],
+  );
   useRealtimeGroup({
     groupName: 'workflow-runs',
     setupEventListeners: useCallback((hub) => hub.on('WorkflowRunsChanged', invalidate), [invalidate]),
@@ -45,10 +50,13 @@ export function useRuns(activeStackId?: string) {
 export function ActiveStackWorkflow({ stackId }: { stackId: string }) {
   const { history } = useRuns(stackId);
   const run = history.data?.data.find((r) => r.stackId === stackId && r.status === 'Running');
-  if (!run || history.isError) return null;
+  if (!run || history.isError) return <WorkflowMembership stackId={stackId} />;
   return (
     <Button variant="ghost" size="icon" className="size-8 text-primary" asChild>
-      <Link aria-label="View active workflow" title="Back up and deploy" to={'/workflows?run=' + run.id}>
+      <Link
+        aria-label="View active workflow"
+        title={run.definition?.name ?? 'Back up and deploy'}
+        to={'/workflows?run=' + run.id}>
         <CitadelIcons.Workflow className="size-4" />
       </Link>
     </Button>

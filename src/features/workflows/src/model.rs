@@ -2,19 +2,19 @@ use chrono::{DateTime, Utc};
 use citadel_primitives::{ActorId, status_enum};
 use uuid::Uuid;
 
-// The first published definition has one of each step. The run ID and
-// node kind identify an attempt independently of the browser and worker.
-status_enum! {pub enum Step { Backup, Deploy, Health, Notify, Delivering }}
+status_enum! {pub enum Step { Backup, Deploy, Health, Delay, Deployment, Script, Notify, Delivering }}
 status_enum! {pub enum Outcome { Running, Succeeded, Failed, Cancelled, Unconfirmed }}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Targets {
     pub stack: Uuid,
     pub policy: Uuid,
     pub rules: OutcomeRules,
 }
 
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OutcomeRules {
     pub success: Option<Uuid>,
     pub failure: Option<Uuid>,
@@ -50,6 +50,10 @@ impl Outcome {
 
 #[derive(Debug, Clone)]
 pub struct Run {
+    pub plan: Option<crate::Plan>,
+    pub cursor: i32,
+    pub children: std::collections::BTreeMap<i32, String>,
+    pub resume_at: Option<DateTime<Utc>>,
     pub id: Uuid,
     pub actor: ActorId,
     pub targets: Targets,
@@ -86,15 +90,13 @@ pub struct Settlement {
 pub enum WorkflowError {
     #[error("Workflow access denied.")]
     Forbidden,
-    #[error("Workflow run unavailable.")]
+    #[error("Workflow or run unavailable.")]
     NotFound,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("A workflow is already active for this Stack or the request key was reused.")]
     Conflict,
-    #[error(
-        "Stack or backup policy changed. Refresh the settings and review them before starting."
-    )]
+    #[error("Workflow or target changed. Refresh the settings and review them before starting.")]
     Changed,
     #[error("This run has already finished.")]
     NotCancellable,
@@ -116,7 +118,8 @@ impl Run {
 
     pub fn awaiting_child(&self) -> bool {
         self.outcome == Outcome::Running
-            && ((self.step == Step::Backup && self.backup.is_some())
+            && (self.children.contains_key(&self.cursor)
+                || (self.step == Step::Backup && self.backup.is_some())
                 || (self.step == Step::Deploy && self.operation.is_some()))
     }
 

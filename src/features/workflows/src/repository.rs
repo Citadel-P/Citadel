@@ -5,7 +5,32 @@ use uuid::Uuid;
 
 pub type ResultOf<'a, T> = BoxFuture<'a, Result<T, WorkflowError>>;
 
-pub trait WorkflowRepository: Send + Sync {
+pub trait WorkflowDefinitions: Send + Sync {
+    fn definitions(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        id: Option<Uuid>,
+    ) -> ResultOf<'_, Vec<crate::Definition>>;
+    fn put(&self, actor: ActorId, d: crate::Definition) -> ResultOf<'_, crate::Definition>;
+    fn remove(&self, actor: ActorId, id: Uuid, version: i64) -> ResultOf<'_, ()>;
+}
+pub trait WorkflowRepository: WorkflowDefinitions {
+    fn deployment_status<'a>(
+        &'a self,
+        actor: ActorId,
+        target: Uuid,
+        operation: &'a str,
+    ) -> ResultOf<'a, Option<crate::Outcome>>;
+    fn insert_plan(
+        &self,
+        id: Uuid,
+        actor: ActorId,
+        targets: Targets,
+        stack_version: i64,
+        policy_version: i64,
+        plan: Option<crate::Plan>,
+    ) -> ResultOf<'_, Run>;
     fn insert(
         &self,
         id: Uuid,
@@ -13,7 +38,9 @@ pub trait WorkflowRepository: Send + Sync {
         targets: Targets,
         stack_version: i64,
         policy_version: i64,
-    ) -> ResultOf<'_, Run>;
+    ) -> ResultOf<'_, Run> {
+        self.insert_plan(id, actor, targets, stack_version, policy_version, None)
+    }
     fn find(&self, actor: ActorId, id: Uuid) -> ResultOf<'_, Option<Run>>;
     fn list(
         &self,

@@ -1,9 +1,16 @@
 import { WorkflowAlerts, WorkflowAlertResult, useWorkflowAlerts } from './alerts';
-import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useRef, useState } from 'react';
+import { useDraftUnloadWarning } from '@/lib/form-drafts';
+import { ConfirmDialog } from '@/components/custom/confirm-delete-dialog';
+import { useSearchParams, useBlocker } from 'react-router';
 import { useRuns } from './runs';
-import { useWorkflowTargets } from './targets';
-import { Play } from 'lucide-react';
+import { useWorkflowTargets, useNodeTargets } from './targets';
+import { Canvas } from './canvas';
+import { SavedWorkflows, useDefinitions, useCommitDefinition } from './definitions';
+import { defaultNodes, graphIssue, type Node } from './nodes';
+import { Input } from '@/components/ui/input';
+import type { WorkflowDefinitionView } from '@/api/generated/api.types';
+import { Play, Save } from 'lucide-react';
 import type { StartWorkflowInput, WorkflowRunView } from '@/api/generated/api.types';
 import { SelectField } from '@/components/custom/common';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
@@ -21,7 +28,7 @@ import { WorkflowGraph } from './graph';
 export const WorkflowComponents: RegularResourceComponents = {
   Icon: CitadelIcons.Workflow,
   header: {
-    subtitle: 'Run a backup before deploying a Stack and verify its health.',
+    subtitle: 'Build repeatable steps around a Stack backup and follow each run.',
     variant: 'plain',
     showAdd: false,
     showSearch: false,
@@ -43,10 +50,100 @@ function blank(): StartWorkflowInput {
 
 const option = ({ id, name }: { id: string; name: string }) => ({ value: id, label: name });
 export function Workflows() {
-  const { history, accepted } = useRuns();
-  const { stackList, policyList, failed, pending, refreshTargets } = useWorkflowTargets();
+  const targets = useWorkflowTargets();
+  const definitions = useDefinitions();
   const [params, setParams] = useSearchParams();
-  const [input, configure] = useState(blank);
+  const key = params.has('run') ? null : (params.get('workflow') ?? params.get('copy'));
+  const source = definitions.data?.data.find((d) => d.id === key);
+  if (key && key !== 'new') {
+    if (definitions.isPending || targets.pending) return <Loader />;
+    if (definitions.isError && !source)
+      return <ResourceReadError error={definitions.error} refetch={definitions.refetch} />;
+    if (!source)
+      return (
+        <div className="p-4 text-sm">
+          Workflow unavailable.{' '}
+          <Button variant="link" onClick={() => setParams({})}>
+            Back to workflows
+          </Button>
+        </div>
+      );
+  }
+  return (
+    <WorkflowContent
+      key={params.toString()}
+      definitions={definitions}
+      targets={targets}
+      source={source}
+      editing={!!key}
+      copying={params.has('copy')}
+    />
+  );
+}
+
+function WorkflowContent({
+  targets,
+  definitions,
+  source,
+  editing,
+  copying,
+}: {
+  targets: ReturnType<typeof useWorkflowTargets>;
+  definitions: ReturnType<typeof useDefinitions>;
+  source?: WorkflowDefinitionView;
+  editing: boolean;
+  copying: boolean;
+}) {
+  const { history, accepted } = useRuns();
+  const { stackList, policyList, failed, pending, refreshTargets } = targets;
+  const [params, setParams] = useSearchParams();
+  const [base] = useState(source);
+  const [id] = useState(() => (!copying && base ? base.id : randomUuid()));
+  const [name, setName] = useState(() => (base ? (copying ? base.name.slice(0, 73) + ' (copy)' : base.name) : ''));
+  const [nodes, setNodes] = useState<Node[]>(base?.nodes ?? defaultNodes);
+  const [input, configure] = useState<StartWorkflowInput>(() =>
+    base
+      ? {
+          requestId: randomUuid(),
+          stackId: base.stackId,
+          backupPolicyId: base.backupPolicyId,
+          stackVersion: stackList.find((s) => s.id === base.stackId)?.rowVersion ?? 0,
+          backupPolicyVersion: policyList.find((p) => p.id === base.backupPolicyId)?.rowVersion ?? 0,
+          successRuleId: base.successRuleId,
+          failureRuleId: base.failureRuleId,
+          cancellationRuleId: base.cancellationRuleId,
+          unconfirmedRuleId: base.unconfirmedRuleId,
+          workflow: copying ? undefined : { id: base.id, version: base.version },
+        }
+      : blank(),
+  );
+  // Only edits to the saved settings count as changes. Refreshing a
+  // target version or opening an unedited duplicate can be discarded safely.
+  const [initial] = useState({ name, nodes, input });
+  const modified =
+    editing &&
+    (initial.name !== name ||
+      JSON.stringify(initial.nodes) !== JSON.stringify(nodes) ||
+      initial.input.stackId !== input.stackId ||
+      initial.input.backupPolicyId !== input.backupPolicyId ||
+      (initial.input.successRuleId ?? null) !== (input.successRuleId ?? null) ||
+      (initial.input.failureRuleId ?? null) !== (input.failureRuleId ?? null) ||
+      (initial.input.cancellationRuleId ?? null) !== (input.cancellationRuleId ?? null) ||
+      (initial.input.unconfirmedRuleId ?? null) !== (input.unconfirmedRuleId ?? null));
+  const dirty = !input.workflow || modified;
+  const leaving = useRef(false);
+  const stale = !copying && source?.version !== base?.version;
+  const commit = useCommitDefinition();
+  const save = useMutate('saveWorkflowDefinition', {
+    retry: false,
+    onSuccess: async ({ data }) => {
+      await commit(data);
+      leaving.current = true;
+      setParams({ workflow: data.id, revision: String(data.version) }, { replace: true });
+    },
+  });
+  const blocker = useBlocker(() => !leaving.current && (modified || save.isPending));
+  useDraftUnloadWarning(modified || save.isPending);
   const selected = params.get('run');
   const alerts = useWorkflowAlerts(input, !selected);
   const runs = history.isError ? [] : (history.data?.data ?? []);
@@ -60,6 +157,8 @@ export function Workflows() {
     },
   );
   const run = recent ?? (selected && !exact.isError ? exact.data?.data.find((r) => r.id === selected) : undefined);
+  const savedRun = run?.definition && definitions.data?.data.find((d) => d.id === run.definition?.id);
+  const nodeTargets = useNodeTargets(run?.definition?.nodes ?? nodes);
   const coverage = useRead(
     'getStackBackupSourcePreview',
     { stackId: input.stackId },
@@ -98,24 +197,38 @@ export function Workflows() {
       p.source.$type === 'Stack' &&
       p.source.stackId === stack?.id,
   );
-  const issue = changed
-    ? 'The Stack or backup policy changed. Refresh settings and review your selection.'
-    : !candidates.length
-      ? 'You need Apply access to a deployed Standalone Web Editor Stack.'
-      : !stack
-        ? undefined
-        : stack.controlState !== 'Idle' || stack.status !== 'Healthy'
-          ? 'Choose an idle, running Stack.'
-          : stack.probeHealth.status !== 'Healthy' ||
-              !stack.probeHealth.coverageComplete ||
-              stack.probeHealth.membersTruncated
-            ? 'Configure health checks for every container and wait for complete, healthy coverage.'
-            : !matching.length
-              ? 'Enable a backup policy for this Stack and check your Execute access.'
-              : runs.some((r) => r.stackId === stack.id && r.status === 'Running')
-                ? 'A workflow is already running on this Stack.'
-                : undefined;
+  const unavailable =
+    input.stackId && !candidates.some((s) => s.id === input.stackId)
+      ? 'The selected Stack is unavailable. Choose a different Stack.'
+      : input.backupPolicyId && !matching.some((p) => p.id === input.backupPolicyId)
+        ? 'The selected policy is unavailable. Choose an enabled backup policy for this Stack.'
+        : undefined;
+  const issue =
+    unavailable ??
+    (changed
+      ? 'The Stack or backup policy changed. Refresh settings and review your selection.'
+      : !candidates.length
+        ? 'You need Apply access to a deployed Standalone Web Editor Stack.'
+        : !stack
+          ? undefined
+          : stack.controlState !== 'Idle' || stack.status !== 'Healthy'
+            ? 'Choose an idle, running Stack.'
+            : stack.probeHealth.status !== 'Healthy' ||
+                !stack.probeHealth.coverageComplete ||
+                stack.probeHealth.membersTruncated
+              ? 'Configure health checks for every container and wait for complete, healthy coverage.'
+              : !matching.length
+                ? 'Enable a backup policy for this Stack and check your Execute access.'
+                : runs.some((r) => r.stackId === stack.id && r.status === 'Running')
+                  ? 'A workflow is already running on this Stack.'
+                  : undefined);
+  const problem = editing
+    ? definitions.isError
+      ? 'Refresh the workflow list before saving or running.'
+      : (graphIssue(nodes) ?? nodeTargets.issue)
+    : undefined;
   const ready =
+    !problem &&
     !issue &&
     alerts.ready &&
     !history.isError &&
@@ -126,21 +239,68 @@ export function Workflows() {
     candidates.some((s) => s.id === input.stackId) &&
     matching.some((p) => p.id === input.backupPolicyId && p.controlState === 'Idle');
   const change = (patch: Partial<StartWorkflowInput>) => configure({ ...input, ...patch, requestId: randomUuid() });
+
+  const busy = start.isPending || save.isPending;
+  const canSave =
+    !busy &&
+    !stale &&
+    !problem &&
+    !!name.trim() &&
+    alerts.ready &&
+    candidates.some((s) => s.id === input.stackId) &&
+    matching.some((p) => p.id === input.backupPolicyId);
+  function saveWorkflow() {
+    save.mutate({
+      data: {
+        id,
+        version: copying ? 0 : (base?.version ?? 0),
+        name,
+        nodes,
+        stackId: input.stackId,
+        backupPolicyId: input.backupPolicyId,
+        successRuleId: input.successRuleId,
+        failureRuleId: input.failureRuleId,
+        cancellationRuleId: input.cancellationRuleId,
+        unconfirmedRuleId: input.unconfirmedRuleId,
+      },
+    });
+  }
   return (
     <div className="space-y-4">
+      {blocker.state === 'blocked' && (
+        <ConfirmDialog
+          open
+          title="Discard workflow changes?"
+          description="Your edits have not been saved."
+          confirmLabel="Discard"
+          isPending={save.isPending}
+          onOpenChange={(open) => {
+            if (!open) blocker.reset();
+          }}
+          onConfirm={() => blocker.proceed()}
+        />
+      )}
+      {!selected && !editing && <SavedWorkflows read={definitions} stacks={stackList} />}
       <section className="overflow-hidden rounded-lg border">
         <header className="flex items-center justify-between gap-3 border-b px-4 py-3">
-          <h2 className="font-semibold">Back up and deploy</h2>
+          <h2 className="truncate font-semibold">
+            {run?.definition?.name ??
+              (editing ? (!copying && base ? base.name : 'New workflow') : 'Back up and deploy')}
+          </h2>
+          {editing && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setParams({})}>
+              Back to workflows
+            </Button>
+          )}
           {selected && (
             <Button
               variant="outline"
               size="sm"
               onClick={() => {
-                configure(blank());
-                setParams({});
+                setParams(savedRun ? { workflow: savedRun.id } : {});
                 void refreshTargets();
               }}>
-              New run
+              {savedRun ? 'Back to workflow' : run?.definition ? 'Back to workflows' : 'New run'}
             </Button>
           )}
         </header>
@@ -158,16 +318,29 @@ export function Workflows() {
           <Loader />
         ) : (
           <div className="grid md:grid-cols-2">
-            <div className="flex items-center bg-muted/30 p-5 md:border-r">
-              <WorkflowGraph
-                run={run}
-                labels={{
-                  Start: run ? 'Started manually' : 'Run once',
-                  Backup: policy?.name ?? run?.backupPolicyId ?? 'Choose a policy',
-                  Deploy: stack?.name ?? run?.stackId ?? 'Choose a Stack',
-                  Health: run?.healthyAt ? 'Fresh checks verified' : 'All deployed containers · 5 min timeout',
-                }}
-              />
+            <div className="flex min-w-0 items-center bg-muted/30 p-5 md:border-r">
+              {editing || run?.definition ? (
+                <fieldset className="w-full min-w-0" disabled={busy}>
+                  <Canvas
+                    targets={nodeTargets}
+                    nodes={run?.definition?.nodes ?? nodes}
+                    update={run ? undefined : setNodes}
+                    stack={stack?.name ?? run?.stackId ?? 'Choose a Stack'}
+                    policy={policy?.name ?? run?.backupPolicyId ?? 'Choose a policy'}
+                    run={run}
+                  />
+                </fieldset>
+              ) : (
+                <WorkflowGraph
+                  run={run}
+                  labels={{
+                    Start: run ? 'Started manually' : 'Run once',
+                    Backup: policy?.name ?? run?.backupPolicyId ?? 'Choose a policy',
+                    Deploy: stack?.name ?? run?.stackId ?? 'Choose a Stack',
+                    Health: run?.healthyAt ? 'Fresh checks verified' : 'All deployed containers · 5 min timeout',
+                  }}
+                />
+              )}
             </div>
             {run ? (
               <RunDetails run={run} cancel={() => cancel.mutate({ id: run.id })} pending={cancel.isPending} />
@@ -176,10 +349,28 @@ export function Workflows() {
                 className="flex flex-col gap-4 p-5 text-sm"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (ready && !start.isPending) start.mutate({ data: input });
+                  if (editing && dirty) {
+                    if (canSave) saveWorkflow();
+                    return;
+                  }
+                  // Enter in a name field may save changes, but only an
+                  // explicit press on the run button may start operations.
+                  if (!editing && ready && !busy && !stale) start.mutate({ data: input });
                 }}>
-                <fieldset disabled={start.isPending} className="min-w-0 space-y-4">
-                  <legend className="font-medium">Run settings</legend>
+                <fieldset disabled={busy} className="min-w-0 space-y-4">
+                  <legend className="font-medium">{editing ? 'Workflow settings' : 'Run settings'}</legend>
+                  {editing && (
+                    <label htmlFor="workflow-name" className="block space-y-1.5">
+                      <span>Name</span>
+                      <Input
+                        id="workflow-name"
+                        placeholder="Nightly maintenance"
+                        maxLength={80}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </label>
+                  )}
                   <div className="space-y-1.5">
                     Stack
                     <SelectField
@@ -248,22 +439,60 @@ export function Workflows() {
                   )}
                   <WorkflowAlerts alerts={alerts} change={change} />
                 </fieldset>
+                {editing && definitions.isError && (
+                  <ResourceReadError
+                    error={definitions.error}
+                    refetch={definitions.refetch}
+                    isFetching={definitions.isFetching}
+                  />
+                )}
+                {editing && nodeTargets.failed && (
+                  <ResourceReadError
+                    error={nodeTargets.failed.error}
+                    refetch={nodeTargets.failed.refetch}
+                    isFetching={nodeTargets.failed.isFetching}
+                  />
+                )}
                 <p role="status" className="text-sm text-muted-foreground">
-                  {issue ??
-                    'Applies the saved Stack after backup. Live file backups may be inconsistent. There is no automatic rollback.'}
+                  {stale
+                    ? 'This workflow changed elsewhere. Reopen it before saving or running.'
+                    : (problem ??
+                      issue ??
+                      (editing
+                        ? 'Steps run in order and stop on failure. Live file backups may be inconsistent. There is no automatic rollback.'
+                        : 'Applies the saved Stack after backup. Live file backups may be inconsistent. There is no automatic rollback.'))}
                 </p>
                 <div className="mt-auto flex flex-wrap gap-2">
-                  <Button type="submit" disabled={!ready || start.isPending}>
-                    <Play /> {start.isPending ? 'Starting…' : 'Run workflow'}
-                  </Button>
+                  {editing && dirty ? (
+                    <Button type="submit" disabled={!canSave}>
+                      <Save />
+                      {save.isPending ? 'Saving…' : 'Save workflow'}
+                    </Button>
+                  ) : (
+                    <Button
+                      type={editing ? 'button' : 'submit'}
+                      onClick={editing ? () => start.mutate({ data: input }) : undefined}
+                      disabled={!ready || busy || stale}>
+                      <Play /> {start.isPending ? 'Starting…' : 'Run workflow'}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"
-                    disabled={start.isPending}
-                    onClick={() => {
-                      configure(blank());
+                    disabled={busy}
+                    onClick={async () => {
                       start.reset();
-                      void refreshTargets();
+                      if (!editing) configure(blank());
+                      const [stacks, policies] = await refreshTargets();
+                      if (editing)
+                        configure((previous) => ({
+                          ...previous,
+                          requestId: randomUuid(),
+                          stackVersion:
+                            stacks.data?.data.stacks.find((s) => s.id === previous.stackId)?.rowVersion ?? 0,
+                          backupPolicyVersion:
+                            policies.data?.data.policies.find((p) => p.id === previous.backupPolicyId)?.rowVersion ?? 0,
+                        }));
                     }}>
                     Refresh settings
                   </Button>
@@ -293,7 +522,10 @@ export function Workflows() {
             )}
             onClick={() => setParams({ run: r.id })}>
             <CitadelIcons.Stack className="size-4" />
-            <span className="mr-auto">{stackList.find((s) => s.id === r.stackId)?.name ?? r.stackId}</span>
+            <span className="mr-auto">
+              {r.definition && r.definition.name + ' · '}
+              {stackList.find((s) => s.id === r.stackId)?.name ?? r.stackId}
+            </span>
             <StateBadge kind="run" value={r.status} tone={r.status === 'Unconfirmed' ? 'warning' : undefined} />
             <ProfileTimestamp value={r.startedAt} />
           </button>
@@ -313,6 +545,11 @@ function RunDetails({ run, cancel, pending }: { run: WorkflowRunView; cancel: ()
       <p>
         Started <ProfileTimestamp value={run.startedAt} />
       </p>
+      {run.status === 'Running' && run.step === 'Delay' && run.resumeAt && (
+        <p>
+          Resumes <ProfileTimestamp value={run.resumeAt} />
+        </p>
+      )}
       {run.reason && <p role="status">{run.reason}</p>}
       <WorkflowAlertResult run={run} />
       <dl className="space-y-2 break-all">
@@ -346,7 +583,7 @@ function RunDetails({ run, cancel, pending }: { run: WorkflowRunView; cancel: ()
       {run.status === 'Running' && (
         <>
           <p className="text-muted-foreground">
-            Cancellation skips remaining steps. A deployment already in progress may finish.
+            Cancellation skips remaining steps. A running Script or deployment may finish.
           </p>
           <Button variant="outline" disabled={pending || run.cancelRequested} onClick={cancel}>
             {run.cancelRequested ? 'Cancellation requested' : 'Cancel run'}

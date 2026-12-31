@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 pub struct PostgresWorkflows(pub PgPool);
 
-fn storage(e: sqlx::Error) -> Error {
+pub(super) fn storage(e: sqlx::Error) -> Error {
     if e.as_database_error()
         .is_some_and(|e| e.is_unique_violation())
     {
@@ -25,6 +25,16 @@ fn read(r: PgRow) -> Result<Run, Error> {
     }
     Ok(Run {
         id: field!("id"),
+        plan: r
+            .try_get::<Option<sqlx::types::Json<citadel_workflows::Plan>>, _>("plan")
+            .map_err(storage)?
+            .map(|p| p.0),
+        cursor: field!("nodeindex"),
+        children: r
+            .try_get::<sqlx::types::Json<_>, _>("children")
+            .map_err(storage)?
+            .0,
+        resume_at: field!("resumeat"),
         actor: ActorId::new(field!("actorid")),
         targets: Targets {
             stack: field!("stackid"),
@@ -70,17 +80,60 @@ fn read(r: PgRow) -> Result<Run, Error> {
     })
 }
 impl WorkflowRepository for PostgresWorkflows {
-    fn insert(&self, id: Uuid, actor: ActorId, t: Targets, sv: i64, pv: i64) -> ResultOf<'_, Run> {
+    fn deployment_status<'a>(
+        &'a self,
+        actor: ActorId,
+        target: Uuid,
+        operation: &'a str,
+    ) -> ResultOf<'a, Option<Outcome>> {
+        Box::pin(async move {
+            let row=sqlx::query("SELECT status,finishedat IS NOT NULL AS done FROM operationreceipts WHERE id=$1 AND actorid=$2 AND targetid=$3 AND kind='Deployment'")
+                .bind(operation).bind(actor.value()).bind(target).fetch_optional(&self.0).await.map_err(storage)?;
+            let Some(row) = row else {
+                return Ok(Some(Outcome::Unconfirmed));
+            };
+            if !row.try_get::<bool, _>("done").map_err(storage)? {
+                return Ok(None);
+            }
+            Ok(Some(
+                match row.try_get::<&str, _>("status").map_err(storage)? {
+                    "Succeeded" => Outcome::Succeeded,
+                    "Failed" => Outcome::Failed,
+                    _ => Outcome::Unconfirmed,
+                },
+            ))
+        })
+    }
+    fn insert_plan(
+        &self,
+        id: Uuid,
+        actor: ActorId,
+        t: Targets,
+        sv: i64,
+        pv: i64,
+        plan: Option<citadel_workflows::Plan>,
+    ) -> ResultOf<'_, Run> {
         Box::pin(async move {
             let mut tx = self.0.begin().await.map_err(storage)?;
+            let first = if let Some(plan) = &plan {
+                let d = &plan.definition;
+                d.validate()?;
+                if d.targets!=t || sqlx::query_scalar::<_,Uuid>("SELECT id FROM workflowdefinitions WHERE id=$1 AND actorid=$2 AND definition=$3 FOR SHARE")
+                    .bind(d.id).bind(actor.value()).bind(sqlx::types::Json(d)).fetch_optional(&mut *tx).await.map_err(storage)?.is_none() {
+                    return Err(Error::Changed);
+                }
+                d.nodes[0].step()
+            } else {
+                citadel_workflows::Step::Backup
+            };
             let inserted=sqlx::query("INSERT INTO workflowruns(id,actorid,stackid,policyid,stackversion,policyversion,stage,
-                successruleid,failureruleid,cancellationruleid,unconfirmedruleid)
-                SELECT $1,$2,$3,$4,$5,$6,'Backup',$7,$8,$9,$10
+                successruleid,failureruleid,cancellationruleid,unconfirmedruleid,plan)
+                SELECT $1,$2,$3,$4,$5,$6,$11,$7,$8,$9,$10,$12
                 WHERE EXISTS (SELECT FROM stacks WHERE id=$3 AND rowversion=$5)
                 AND EXISTS (SELECT FROM backuppolicies WHERE id=$4 AND rowversion=$6)
                 ON CONFLICT DO NOTHING RETURNING *")
                 .bind(id).bind(actor.value()).bind(t.stack).bind(t.policy).bind(sv).bind(pv)
-                .bind(t.rules.success).bind(t.rules.failure).bind(t.rules.cancellation).bind(t.rules.unconfirmed)
+                .bind(t.rules.success).bind(t.rules.failure).bind(t.rules.cancellation).bind(t.rules.unconfirmed).bind(first.as_str()).bind(plan.as_ref().map(sqlx::types::Json))
                 .fetch_optional(&mut *tx).await.map_err(storage)?;
             if let Some(row) = inserted {
                 sqlx::query("SELECT pg_notify('citadel_workflow_work','')")
@@ -93,6 +146,7 @@ impl WorkflowRepository for PostgresWorkflows {
             tx.rollback().await.map_err(storage)?;
             if let Some(run) = self.find(actor, id).await?
                 && run.matches_request(t, sv, pv)
+                && run.plan.as_ref().map(|p| &p.definition) == plan.as_ref().map(|p| &p.definition)
             {
                 return Ok(run);
             }
@@ -122,13 +176,17 @@ impl WorkflowRepository for PostgresWorkflows {
             sqlx::query(concat!(
                 include_str!("../enabled_actor_scope.sql"),
                 " ",
-                include_str!("list.sql")
+                include_str!("list.sql"),
+                include_str!("accessible.sql"),
+                " ORDER BY w.finishedat IS NULL DESC, w.startedat DESC, w.id DESC LIMIT 100"
             ))
             .bind(actor.value())
             .bind(admin)
             .bind(ResourceType::Stack as i32)
             .bind(ResourceType::BackupPolicy as i32)
             .bind(run_id)
+            .bind(ResourceType::Script as i32)
+            .bind(ResourceType::Deployment as i32)
             .bind(active_stack_id)
             .fetch_all(&self.0)
             .await
@@ -141,7 +199,7 @@ impl WorkflowRepository for PostgresWorkflows {
     fn cancel(&self, actor: ActorId, id: Uuid) -> ResultOf<'_, Run> {
         Box::pin(async move {
             let row=sqlx::query("UPDATE workflowruns SET cancelrequested=true,rowversion=rowversion+1,nextcheck=clock_timestamp()
-                WHERE actorid=$1 AND id=$2 AND finishedat IS NULL AND NOT cancelrequested RETURNING *")
+                WHERE actorid=$1 AND id=$2 AND finishedat IS NULL AND NOT cancelrequested RETURNING *,pg_notify('citadel_workflow_work','')")
                 .bind(actor.value()).bind(id).fetch_optional(&self.0).await.map_err(storage)?;
             if let Some(row) = row {
                 return read(row);
@@ -182,11 +240,11 @@ impl WorkflowRepository for PostgresWorkflows {
             let saved=sqlx::query("UPDATE workflowruns SET stage=$3,status=$4,failedstep=$5,reason=$6,snapshots=$7,
                 releaseid=$8,healthafter=$9,healthyat=$10,alertstatus=CASE WHEN $11 THEN 'Pending' ELSE alertstatus END,
                 finishedat=CASE WHEN $12 THEN clock_timestamp() END,
-                nextcheck=clock_timestamp(),
+                nodeindex=$13,resumeat=$14,nextcheck=CASE WHEN $12 THEN clock_timestamp() ELSE coalesce($14,clock_timestamp()) END,
                 rowversion=rowversion+1 WHERE id=$1 AND rowversion=$2 AND finishedat IS NULL")
                 .bind(r.id).bind(r.version).bind(r.step.as_str()).bind(r.outcome.as_str()).bind(r.failed_step.map(|s|s.as_str()))
                 .bind(&r.reason).bind(&r.snapshots).bind(r.release).bind(r.health_after).bind(r.healthy_at).bind(r.selected_rule().is_some())
-                .bind(r.outcome!=Outcome::Running).execute(&self.0).await.map_err(storage)?;
+                .bind(r.outcome!=Outcome::Running).bind(r.cursor).bind(r.resume_at).execute(&self.0).await.map_err(storage)?;
             Ok(saved.rows_affected() == 1)
         })
     }

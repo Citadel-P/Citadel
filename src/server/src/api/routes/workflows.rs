@@ -1,6 +1,8 @@
 use crate::api::error::{ApiError, HttpResult, api_result, no_store};
 use crate::api::request_validation::{ApiPath, ApiQuery, invalid_json};
-use crate::api::resources::workflows::{StartWorkflowInput, WorkflowRunView, WorkflowRunsQuery};
+use crate::api::resources::workflows::{
+    StartWorkflowInput, WorkflowDefinitionView, WorkflowRunView, WorkflowRunsQuery,
+};
 use crate::openapi::router::OpenApiRouterExt;
 use axum::{
     Json, Router,
@@ -23,6 +25,9 @@ pub fn router(state: WorkflowsHttpState) -> Router {
 
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<WorkflowsHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
+        .normalized_routes(utoipa_axum::routes!(list_workflow_definitions))
+        .normalized_routes(utoipa_axum::routes!(save_workflow_definition))
+        .normalized_routes(utoipa_axum::routes!(delete_workflow_definition))
         .normalized_routes(utoipa_axum::routes!(list_workflow_runs))
         .normalized_routes(utoipa_axum::routes!(start_workflow))
         .normalized_routes(utoipa_axum::routes!(cancel_workflow))
@@ -93,7 +98,7 @@ async fn list_workflow_runs(
     security(("Bearer" = [])),
     operation_id = "startWorkflow",
     request_body = StartWorkflowInput,
-    responses((status=200,description="Back up and deploy accepted",body=WorkflowRunView),crate::openapi::errors::ResourceMutationErrors),
+    responses((status=200,description="Manual run accepted",body=WorkflowRunView),crate::openapi::errors::ResourceMutationErrors),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
 )]
 async fn start_workflow(
@@ -121,6 +126,7 @@ async fn start_workflow(
                 },
                 i.stack_version,
                 i.backup_policy_version,
+                i.workflow.map(|v| (v.id, v.version)),
             )
             .await,
         &h,
@@ -147,4 +153,64 @@ async fn cancel_workflow(
     let actor = actor(p, &h)?;
     let run = result(s.workflows.cancel(actor, id).await, &h)?;
     Ok(no_store(Json(WorkflowRunView::from(run)).into_response()))
+}
+
+#[utoipa::path(
+    get,path="/api/v1/workflows/definitions",tag="Workflows",security(("Bearer"=[])),
+    operation_id="listWorkflowDefinitions",
+    responses((status=200,description="List personal workflow definitions",body=Vec<WorkflowDefinitionView>),crate::openapi::errors::AccessErrors),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn list_workflow_definitions(
+    State(s): State<WorkflowsHttpState>,
+    p: Option<Extension<ActorPrincipal>>,
+    h: HeaderMap,
+) -> HttpResult {
+    let actor = actor(p, &h)?;
+    let rows = result(s.workflows.definitions(actor).await, &h)?;
+    Ok(no_store(
+        Json(
+            rows.into_iter()
+                .map(WorkflowDefinitionView::from)
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+    ))
+}
+
+#[utoipa::path(
+    put,path="/api/v1/workflows/definitions",tag="Workflows",security(("Bearer"=[])),
+    operation_id="saveWorkflowDefinition",request_body=WorkflowDefinitionView,
+    responses((status=200,description="Save personal workflow definition",body=WorkflowDefinitionView),crate::openapi::errors::ResourceMutationErrors),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn save_workflow_definition(
+    State(s): State<WorkflowsHttpState>,
+    p: Option<Extension<ActorPrincipal>>,
+    h: HeaderMap,
+    input: Result<Json<WorkflowDefinitionView>, JsonRejection>,
+) -> HttpResult {
+    let actor = actor(p, &h)?;
+    let Json(input) = api_result(input.map_err(invalid_json), &h)?;
+    let saved = result(s.workflows.save_definition(actor, input.into()).await, &h)?;
+    Ok(no_store(
+        Json(WorkflowDefinitionView::from(saved)).into_response(),
+    ))
+}
+
+#[utoipa::path(
+    delete,path="/api/v1/workflows/definitions/{id}/{version}",tag="Workflows",security(("Bearer"=[])),
+    operation_id="deleteWorkflowDefinition",params(("id"=Uuid,Path),("version"=i64,Path)),
+    responses((status=200,description="Delete personal workflow definition",body=bool),crate::openapi::errors::ResourceMutationErrors),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn delete_workflow_definition(
+    State(s): State<WorkflowsHttpState>,
+    p: Option<Extension<ActorPrincipal>>,
+    h: HeaderMap,
+    ApiPath((id, version)): ApiPath<(Uuid, i64)>,
+) -> HttpResult {
+    let actor = actor(p, &h)?;
+    result(s.workflows.delete_definition(actor, id, version).await, &h)?;
+    Ok(no_store(Json(true).into_response()))
 }

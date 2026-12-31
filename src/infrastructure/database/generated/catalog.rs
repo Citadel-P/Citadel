@@ -17,4 +17,5 @@ const MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration { id: "0015", name: "workflow_runs", file: "0015_workflow_runs.sql", sql: include_str!("0015_workflow_runs.sql"), transactional: true },
     EmbeddedMigration { id: "0016", name: "workflow_alert_rules", file: "0016_workflow_alert_rules.sql", sql: include_str!("0016_workflow_alert_rules.sql"), transactional: true },
     EmbeddedMigration { id: "0017", name: "workflow_alert_history", file: "0017_workflow_alert_history.sql", sql: include_str!("0017_workflow_alert_history.sql"), transactional: true },
+    EmbeddedMigration { id: "0018", name: "workflow_definitions", file: "0018_workflow_definitions.sql", sql: include_str!("0018_workflow_definitions.sql"), transactional: true },
 ];

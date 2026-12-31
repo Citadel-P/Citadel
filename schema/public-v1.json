@@ -20956,7 +20956,8 @@
           "Manual",
           "Test",
           "Schedule",
-          "Webhook"
+          "Webhook",
+          "Workflow"
         ],
         "type": "string"
       },

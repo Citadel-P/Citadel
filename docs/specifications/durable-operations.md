@@ -161,8 +161,37 @@ record during retention, even after the native claim advanced a version.
 The run list prioritizes active runs and accepts an exact run ID or an
 active Stack filter under the same actor and resource read checks. A partial unique index admits one
 active run per Stack. Core reloads the initiating identity and checks the
-native permissions at dispatch. The first implementation supports one
-attempt per step in a fixed sequence.
+native permissions at dispatch. Each step has one attempt.
+
+Personal definitions use an ordered [typed node list](../../src/features/workflows/src/definition.rs).
+Manual start is implicit. Each definition has one Stack and policy, one backup,
+and optionally one Stack Apply followed by health verification. Scripts,
+Deployments and delays can be interleaved. The five-minute health budget
+starts at the Stack receipt. The editor and Core reject combined delays
+that consume the full budget before verification. Core checks the remaining
+time before each intervening step, including after a restart. It reconciles
+a claimed child even when the deadline has passed. Stack health and revision
+are checked again at the backup step. Writes check owner and revision. An exact save retry
+returns the existing revision. Deletion discards the saved settings and
+retains an owner, ID and revision marker so a delayed create cannot reuse
+the deleted identity. Admission checks
+the saved revision and targets, locks the definition and copies it with
+additional target versions into the run. Editing or deleting it cannot
+redirect an accepted run. A saved request key also binds to the definition
+ID and revision.
+
+The persisted node index identifies the current step within that snapshot.
+Delays persist a deadline and use the existing due queue. Cancellation wakes
+the worker. Script queue admission and versioned Deployment Apply record
+their native operation ID by node index in the same transaction. Each
+checks the target, pinned revision, current grants, actor, current step
+and cancellation flag before commit. A busy Script rolls back workflow
+admission without creating an unrelated rejected run.
+Core observes already accepted children to completion, including after
+permission loss. Missing receipts stop the workflow as unconfirmed.
+New claims require the native Execute or Apply permission. Script code and
+arguments stay in Script storage. Each Script or Deployment may occur once
+because a successful claim changes its revision.
 
 Backup enqueue and Stack Apply write the exact child identifier into
 `workflowruns` in their respective claim transactions. A stale workflow

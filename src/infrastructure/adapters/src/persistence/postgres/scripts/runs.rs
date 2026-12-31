@@ -24,6 +24,13 @@ impl PostgresScriptRepository {
                 .await
                 .map_err(storage)?
                 .ok_or(ScriptError::NotFound)?;
+            if let EnqueueMode::Workflow { version, .. } = mode
+                && script.try_get::<i64, _>("rowversion").map_err(storage)? != version
+            {
+                return Err(ScriptError::Conflict(
+                    "Script changed after workflow start.".into(),
+                ));
+            }
             let enabled: bool = script.try_get("enabled").map_err(storage)?;
             if let EnqueueMode::Draft(Some(draft)) = mode {
                 if trigger != "Test" {
@@ -71,7 +78,28 @@ impl PostgresScriptRepository {
                     "Script timeout must be between 1 and 86400 seconds.".to_owned(),
                 ));
             }
+            if let EnqueueMode::Workflow { node, version } = mode
+                && !super::super::workflows::link_child::<citadel_scripts::permissions::ExecuteScript>(
+                    &mut tx,
+                    actor,
+                    node,
+                    id,version,
+                    &run_id.to_string(),
+                )
+                .await
+                .map_err(storage)?
+            {
+                return Err(ScriptError::Conflict(
+                    "Workflow step no longer active.".into(),
+                ));
+            }
             if state != "Idle" {
+                // A failed workflow admission must also roll back its link.
+                if matches!(mode, EnqueueMode::Workflow { .. }) {
+                    return Err(ScriptError::Conflict(
+                        "Another Script run is already active.".into(),
+                    ));
+                }
                 let reason = "Another run for this Script is already queued or running.";
                 let row = sqlx::query("INSERT INTO scriptruns(id,scriptid,scriptname,argsjson,codehash,codesnapshot,queuedat,finishedat,runasactorid,status,timeoutseconds,trigger,triggeredbyactorid,errormessage) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$7,'Rejected',$8,$9,$10,$11) RETURNING *, false AS cleanuppending")
                     .bind(run_id).bind(id).bind(name).bind(args).bind(code_hash(&code)).bind(code)

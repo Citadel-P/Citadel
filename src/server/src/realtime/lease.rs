@@ -248,11 +248,13 @@ mod tests {
         );
         let mut receiver = hub.subscribe();
         let group = crate::realtime_groups::Group::parse("workflow-runs").unwrap();
-        let callback = crate::realtime::owner_change_callback(Some(hub), "WorkflowRun");
-        callback(Some(Uuid::now_v7()));
-        assert!(!group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
-        callback(Some(actor));
-        assert!(group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+        for resource in ["WorkflowRun", "WorkflowDefinition"] {
+            let callback = crate::realtime::owner_change_callback(Some(hub.clone()), resource);
+            callback(Some(Uuid::now_v7()));
+            assert!(!group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+            callback(Some(actor));
+            assert!(group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+        }
     }
 
     #[test]

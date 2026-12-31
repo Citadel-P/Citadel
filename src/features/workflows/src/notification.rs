@@ -12,7 +12,10 @@ impl Run {
         // The worker passes the committed finish time, even on a delayed retry.
         let elapsed = (observed_at - self.started_at).num_milliseconds().max(0);
         let detail = self.outcome_detail();
-        let workflow = "Back up and deploy";
+        let workflow = self
+            .plan
+            .as_ref()
+            .map_or("Back up and deploy", |p| p.definition.name.as_str());
         let message = format!("{workflow} · {name} · {}\n{detail}", self.outcome);
         AlertObservation {
             alert_type: kind.to_string(),
@@ -37,6 +40,8 @@ impl Run {
 
     fn outcome_detail(&self) -> String {
         match self.outcome {
+            Outcome::Succeeded if self.plan.is_some() => "All workflow steps completed.".into(),
+            Outcome::Cancelled if self.plan.is_some() => "Remaining steps were cancelled.".into(),
             Outcome::Succeeded => "Backup completed and Stack health verified.".into(),
             Outcome::Cancelled => match self.step {
                 Step::Backup if self.backup.is_none() => {

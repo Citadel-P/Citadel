@@ -1,11 +1,13 @@
 import { act, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import type { WorkflowRunView } from '@/api/generated/api.types';
-import { renderCitadel } from '@/test/render-citadel';
+import type { WorkflowDefinitionView, WorkflowRunView } from '@/api/generated/api.types';
+import { renderCitadel, renderCitadelRoutes } from '@/test/render-citadel';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 import { server } from '@/test/server';
 import { Workflows } from './index';
 import { ActiveStackWorkflow } from './runs';
+import { graphIssue } from './nodes';
+import { WorkflowMembership } from './definitions';
 import { nodeState } from './graph';
 
 const run: WorkflowRunView = {
@@ -23,7 +25,7 @@ const run: WorkflowRunView = {
 let fake: FakeRealtimeConnection;
 let failureStatus: string;
 function show(route = '/workflows') {
-  return renderCitadel(<Workflows />, {
+  return renderCitadelRoutes([{ path: '/workflows', element: <Workflows /> }], {
     route,
     auth: { accessToken: 'header.' + btoa(JSON.stringify({ sub: 'demo' })) + '.signature' },
     groups: {
@@ -45,6 +47,7 @@ beforeEach(() => {
     name: 'Nightly',
   };
   server.use(
+    http.get('*/api/v1/workflows/definitions', () => HttpResponse.json([])),
     http.get('*/api/v1/license/entitlements', () => HttpResponse.json({ capabilities: [] })),
     http.get('*/api/v1/stacks/stack/backup-source-preview', () =>
       HttpResponse.json({ volumes: [{ name: 'counter_data' }], warnings: [] }),
@@ -364,4 +367,315 @@ it('reports alert creation independently from external delivery', async () => {
   expect(await screen.findByRole('button', { name: 'View alert' })).toBeEnabled();
   expect(screen.getByText('Alert created')).toBeVisible();
   expect(screen.queryByText('Delivered')).not.toBeInTheDocument();
+});
+
+it('saves the reordered graph and runs the exact revision with its selected targets', async () => {
+  let saved: WorkflowDefinitionView | undefined;
+  let submitted: unknown;
+  server.use(
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+    http.get('*/api/v1/workflows/definitions', () => HttpResponse.json(saved ? [saved] : [])),
+    http.put('*/api/v1/workflows/definitions', async ({ request }) => {
+      const body = (await request.json()) as WorkflowDefinitionView;
+      saved = { ...body, version: body.version + 1 };
+      return HttpResponse.json(saved);
+    }),
+    http.post('*/api/v1/workflows/runs', async ({ request }) => {
+      submitted = await request.json();
+      return HttpResponse.json({ ...run, definition: saved, cursor: 1 });
+    }),
+  );
+  const { user } = show();
+  await user.click(await screen.findByRole('link', { name: 'New workflow' }));
+  await user.type(await screen.findByLabelText('Name'), 'Safe update');
+  for (const [name, value] of [
+    ['Stack', 'counter'],
+    ['Backup policy', 'Nightly'],
+  ]) {
+    await user.click(screen.getByRole('combobox', { name }));
+    await user.click(await screen.findByRole('option', { name: value }));
+  }
+  await user.click(screen.getByRole('button', { name: 'Add step' }));
+  await user.click(await screen.findByRole('button', { name: 'Delay' }));
+  await user.click(screen.getByRole('button', { name: 'Move Delay up' }));
+  await user.click(screen.getByRole('button', { name: 'Move Delay up' }));
+  await user.click(screen.getByRole('button', { name: 'Save workflow' }));
+  const start = await screen.findByRole('button', { name: 'Run workflow' });
+  expect(saved).toMatchObject({
+    name: 'Safe update',
+    version: 1,
+    stackId: 'stack',
+    backupPolicyId: 'policy',
+    nodes: [{ kind: 'Backup' }, { kind: 'Delay', seconds: 30 }, { kind: 'Deploy' }, { kind: 'Health' }],
+  });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(screen.getByLabelText('Name'));
+  await user.keyboard('{Enter}');
+  expect(submitted).toBeUndefined();
+  await user.click(start);
+  await waitFor(() =>
+    expect(submitted).toMatchObject({
+      workflow: { id: saved?.id, version: 1 },
+      stackVersion: 7,
+      backupPolicyVersion: 4,
+    }),
+  );
+});
+
+it('renders a saved run snapshot with distinct results for repeated steps and native logs', async () => {
+  server.use(
+    http.get('*/api/v1/scripts', () => HttpResponse.json({ scripts: [] })),
+    http.get('*/api/v1/workflows/runs', () =>
+      HttpResponse.json([
+        {
+          ...run,
+          status: 'Failed',
+          step: 'Script',
+          cursor: 2,
+          nodeOperations: { 2: 'child-script' },
+          definition: {
+            id: 'saved',
+            name: 'Old workflow',
+            nodes: [
+              { kind: 'Backup' },
+              { kind: 'Delay', seconds: 20 },
+              { kind: 'Script', scriptId: 'script' },
+              { kind: 'Delay', seconds: 20 },
+            ],
+          },
+        },
+      ]),
+    ),
+  );
+  show('/workflows?run=run');
+  const graph = within(await screen.findByRole('list', { name: 'Workflow steps' }));
+  expect(graph.getByText('Failed')).toBeVisible();
+  expect(graph.getByText('Skipped')).toBeVisible();
+  expect(graph.getAllByText('Succeeded')).toHaveLength(3);
+  expect(graph.getAllByText('View logs')[1]).toHaveAttribute(
+    'href',
+    '/activities?view=operations&operation=child-script',
+  );
+});
+
+it('duplicates as a new definition and protects the active editor from concurrent updates', async () => {
+  let original = {
+    id: 'demo',
+    version: 3,
+    name: 'Maintenance',
+    stackId: 'stack',
+    backupPolicyId: 'policy',
+    nodes: [{ kind: 'Backup' }],
+  };
+  server.use(
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+    http.get('*/api/v1/workflows/definitions', () => HttpResponse.json([original])),
+  );
+  const { user } = show();
+  await user.click(await screen.findByRole('link', { name: 'Duplicate Maintenance' }));
+  expect(await screen.findByLabelText('Name')).toHaveValue('Maintenance (copy)');
+  expect(screen.getByRole('button', { name: 'Save workflow' })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Back to workflows' }));
+  await user.click(await screen.findByRole('link', { name: 'Open' }));
+  const name = await screen.findByLabelText('Name');
+  await user.type(name, ' local');
+  original = { ...original, version: 4, name: 'Remote edit' };
+  act(() => fake.emit('WorkflowRunsChanged', null));
+  expect(await screen.findByText(/workflow changed elsewhere/i)).toBeVisible();
+  expect(name).toHaveValue('Maintenance local');
+  expect(screen.getByRole('button', { name: 'Save workflow' })).toBeDisabled();
+});
+
+it('confirms deletion of the displayed revision', async () => {
+  let deleted = false;
+  server.use(
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+    http.get('*/api/v1/workflows/definitions', () =>
+      HttpResponse.json(
+        deleted
+          ? []
+          : [
+              {
+                id: 'demo',
+                version: 3,
+                name: 'Maintenance',
+                stackId: 'stack',
+                backupPolicyId: 'policy',
+                nodes: [{ kind: 'Backup' }],
+              },
+            ],
+      ),
+    ),
+    http.delete('*/api/v1/workflows/definitions/demo/3', () => {
+      deleted = true;
+      return HttpResponse.json(true);
+    }),
+  );
+  const { user } = show();
+  await user.click(await screen.findByRole('button', { name: 'Delete Maintenance' }));
+  expect(deleted).toBe(false);
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Open' })).not.toBeInTheDocument());
+  expect(deleted).toBe(true);
+});
+
+it('links only participating Deployments and removes membership after realtime invalidation', async () => {
+  let exists = true;
+  server.use(
+    http.get('*/api/v1/workflows/definitions', () =>
+      HttpResponse.json(
+        exists
+          ? [
+              {
+                id: 'demo',
+                version: 1,
+                name: 'Maintenance',
+                stackId: 'stack',
+                backupPolicyId: 'policy',
+                nodes: [{ kind: 'Backup' }, { kind: 'Deployment', deploymentId: 'api' }],
+              },
+            ]
+          : [],
+      ),
+    ),
+  );
+  const { user } = renderCitadel(
+    <>
+      <WorkflowMembership deploymentId="api" />
+      <WorkflowMembership deploymentId="other" />
+    </>,
+    {
+      route: '/deployments/edit/api',
+      groups: {
+        connectionFactory: () => (fake = new FakeRealtimeConnection()),
+        startConnection: (connection) => connection.start(),
+      },
+    },
+  );
+  const button = await screen.findByRole('button', { name: 'Linked workflows' });
+  await user.click(button);
+  expect(await screen.findByRole('link', { name: 'Maintenance' })).toHaveAttribute('href', '/workflows?workflow=demo');
+  exists = false;
+  act(() => fake.emit('WorkflowRunsChanged', null));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Linked workflows' })).not.toBeInTheDocument());
+});
+
+it('limits the node pickers to enabled executable Scripts and applicable Deployments', async () => {
+  server.use(
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+    http.get('*/api/v1/scripts', () =>
+      HttpResponse.json({
+        scripts: [
+          { id: 'check', name: 'Smoke test', enabled: true, capabilities: { canExecute: true } },
+          { id: 'disabled', name: 'Disabled', enabled: false, capabilities: { canExecute: true } },
+          { id: 'read', name: 'Read only', enabled: true, capabilities: { canExecute: false } },
+        ],
+      }),
+    ),
+    http.get('*/api/v1/deployments', () =>
+      HttpResponse.json({
+        deployments: [
+          { id: 'api', name: 'API', platformName: 'local', capabilities: { canApply: true } },
+          { id: 'read', name: 'Read only', capabilities: { canApply: false } },
+          { id: 'adopted', name: 'Adopted', adopted: true, capabilities: { canApply: true } },
+        ],
+      }),
+    ),
+  );
+  const { user } = show('/workflows?workflow=new');
+  for (const [action, picker, name] of [
+    ['Run Script', 'Script', 'Smoke test'],
+    ['Apply Deployment', 'Deployment', 'API · local'],
+  ]) {
+    await user.click(await screen.findByRole('button', { name: 'Add step' }));
+    await user.click(await screen.findByRole('button', { name: action }));
+    await user.click(await screen.findByRole('combobox', { name: picker }));
+    const choice = await screen.findByRole('option', { name });
+    expect(screen.queryByRole('option', { name: /Disabled|Read only|Adopted/ })).not.toBeInTheDocument();
+    await user.click(choice);
+  }
+  expect(screen.queryByText('Choose a target for each action.')).not.toBeInTheDocument();
+});
+
+it('rejects delays that consume the health window but allows them after verification', () => {
+  const first = [{ kind: 'Backup' }, { kind: 'Deploy' }] as const;
+  expect(
+    graphIssue([...first, { kind: 'Delay', seconds: 120 }, { kind: 'Delay', seconds: 180 }, { kind: 'Health' }]),
+  ).toMatch(/five minutes/);
+  expect(
+    graphIssue([...first, { kind: 'Delay', seconds: 5 }, { kind: 'Health' }, { kind: 'Delay', seconds: 700 }]),
+  ).toBeUndefined();
+});
+
+it('blocks execution of a saved workflow when a Script is no longer executable', async () => {
+  server.use(
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+    http.get('*/api/v1/workflows/definitions', () =>
+      HttpResponse.json([
+        {
+          id: 'demo',
+          version: 1,
+          name: 'Maintenance',
+          stackId: 'stack',
+          backupPolicyId: 'policy',
+          nodes: [{ kind: 'Backup' }, { kind: 'Script', scriptId: 'test' }],
+        },
+      ]),
+    ),
+    http.get('*/api/v1/scripts', () =>
+      HttpResponse.json({
+        scripts: [{ id: 'test', name: 'Smoke test', enabled: true, capabilities: { canExecute: false } }],
+      }),
+    ),
+  );
+  show('/workflows?workflow=demo');
+  expect(await screen.findByText(/Script or Deployment is unavailable/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
+});
+
+it('refreshes only the affected list and reconciles both on reconnect', async () => {
+  let runs = 0,
+    definitions = 0;
+  server.use(
+    http.get('*/api/v1/workflows/runs', () => {
+      runs++;
+      return HttpResponse.json([]);
+    }),
+    http.get('*/api/v1/workflows/definitions', () => {
+      definitions++;
+      return HttpResponse.json([]);
+    }),
+  );
+  show();
+  await screen.findByRole('button', { name: 'Run workflow' });
+  await waitFor(() => expect(definitions).toBeGreaterThan(0));
+  const baseline = [runs, definitions];
+  act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
+  await waitFor(() => expect(runs).toBeGreaterThan(baseline[0]));
+  expect(definitions).toBe(baseline[1]);
+  const before = runs;
+  act(() => fake.emit('WorkflowRunsChanged', 'WorkflowDefinition'));
+  await waitFor(() => expect(definitions).toBeGreaterThan(baseline[1]));
+  expect(runs).toBe(before);
+  const after = definitions;
+  act(() => fake.emit('WorkflowRunsChanged', null));
+  await waitFor(() => {
+    expect(runs).toBeGreaterThan(before);
+    expect(definitions).toBeGreaterThan(after);
+  });
+});
+
+it('protects unsaved graph edits when leaving and allows explicit discard', async () => {
+  server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])));
+  const { user } = show('/workflows?workflow=new');
+  await user.type(await screen.findByLabelText('Name'), 'Nightly backup');
+  await user.click(screen.getByRole('button', { name: 'Back to workflows' }));
+  const prompt = within(await screen.findByRole('dialog'));
+  await user.click(prompt.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByLabelText('Name')).toHaveValue('Nightly backup');
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Back to workflows' }));
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }));
+  expect(await screen.findByRole('link', { name: 'New workflow' })).toBeVisible();
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
 });

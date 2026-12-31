@@ -160,6 +160,16 @@ impl DeploymentRepository for PostgresDeploymentRepository {
     ) -> BoxFuture<'a, Result<ApplyClaim, DeploymentError>> {
         self.claim_apply_impl(actor_id, administrator, id)
     }
+    fn claim_workflow_apply(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        version: citadel_primitives::auto_update::ApplyVersion,
+        node: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
+        self.claim_apply_versioned_impl(actor, administrator, id, Some(version), Some(node))
+    }
     fn claim_apply_versioned(
         &self,
         actor_id: ActorId,
@@ -167,7 +177,7 @@ impl DeploymentRepository for PostgresDeploymentRepository {
         id: Uuid,
         expected_version: Option<citadel_primitives::auto_update::ApplyVersion>,
     ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
-        self.claim_apply_versioned_impl(actor_id, administrator, id, expected_version)
+        self.claim_apply_versioned_impl(actor_id, administrator, id, expected_version, None)
     }
     fn save_apply_findings<'a>(
         &'a self,

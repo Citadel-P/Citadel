@@ -116,6 +116,45 @@ enabled Backup Policy for that Stack. You need Apply access to the Stack
 and Execute access to the policy. Every container needs a working health
 check. Stacks with host commands are excluded.
 
+### Save a workflow
+
+Choose **New workflow**, enter a name and select the Stack and its backup
+policy. The graph starts with **Manual start → Back up → Deploy Stack →
+Check health**. Use **Add step** to add an action. Drag a step by its handle
+or use the up and down arrows to move it. Use the × on a step to remove it.
+
+- Keep one **Back up** step. To skip Stack deployment, remove both
+  **Deploy Stack** and **Check health**. When included, they must follow
+  the backup in that order. Health must pass within five minutes of Apply,
+  including time spent in any intervening steps. Delays in that interval
+  must total less than five minutes. Put longer waits after **Check health**.
+  If a previous action uses up the available time, Citadel stops before
+  starting another action.
+- **Run Script** uses an enabled Script and its default arguments. You
+  need Execute access. Review the saved code and run-as identity first.
+- **Apply Deployment** applies a separate Deployment with your Apply
+  access. Its storage is outside the Stack backup. Apply adopted
+  Deployments manually first.
+- **Delay** waits between one second and 24 hours. Closing the page or
+  restarting Core does not restart the countdown.
+
+A workflow can have up to 32 actions. Each Script and Deployment can
+appear once. Steps run in order and stop on failure. For example, put
+a smoke test Script after **Check health** to test the application
+before sending the final outcome alert.
+
+Choose **Save workflow**, review the graph, then choose **Run workflow**.
+Saving alone never starts a run. Use the **Run workflow** button to
+start the saved version. If you navigate away with unsaved edits, choose
+**Cancel** to keep editing or **Discard** to leave. Citadel checks Stack
+health again when it reaches **Back up**, even if you placed other actions
+before it. From **Your workflows**, open a workflow
+to edit or run it, duplicate it to make an independent copy, or delete it.
+The workflow icon on a linked Stack or Deployment opens your saved workflows.
+Workflows are personal. Runs keep the steps and settings they started
+with, even after edits or deletion. If a Script or Deployment changes
+between starting the workflow and reaching its step, that step is blocked.
+
 ### Optional alerts
 
 Expand **Alerts** to choose a rule for each outcome you care about.
@@ -152,15 +191,15 @@ completed deployment.
 
 You can close the page while the run continues. Reopen it from **Your
 recent runs** or the workflow icon on the participating Stack while it
-runs. Select a log link to inspect the exact backup or deployment in
+runs. Select a log link to inspect the exact backup, Script or deployment in
 **History → Operations**. Recent runs show up to 100 of your runs, with
 active runs first. Saved run links can open older records while you still
-have access to the Stack and policy. Completed run records are eligible
+have access to the referenced resources. Completed run records are eligible
 for cleanup after 90 days. Backups and operation logs have their own
 retention rules.
 
 **Cancel run** requests cancellation of an active backup and skips later
-steps. A deployment already in progress can finish. Its release stays
+steps. A Script or deployment already in progress can finish. Its release stays
 visible in the run. Cancelling after a step fails preserves that failure.
 Citadel does not automatically roll back the Stack or restore data.
 For an unconfirmed outcome, inspect the operation and current Stack before
